@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"meteorcloud/meteorcli/internal/config"
+	"meteorcloud/meteorcli/internal/localrpc"
 	"meteorcloud/meteorcli/internal/osengine"
 	"meteorcloud/meteorcli/internal/state"
 )
@@ -979,5 +980,34 @@ func TestLostRecoveryRollsBackAgainWhileStillPending(t *testing.T) {
 	d.bootID = "boot-9"
 	if res, _ := m.Resume(ctx); !res.Reboot || !Busy(m.Store) {
 		t.Fatalf("still pending after the reboot = %+v busy %v", res, Busy(m.Store))
+	}
+}
+
+func TestAnInstallThatOutlivesTheCallIsAwaited(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1"}
+	m := newManager(t, d)
+	ctx := context.Background()
+	// The call times out while the engine keeps writing the slot.
+	d.failOp = map[string]error{"os.install": fmt.Errorf("helper os.install: os.install: no answer: %w", os.ErrDeadlineExceeded)}
+	res := m.Handle(ctx, menderTarget())
+	if res.Status != StatusUpdating || res.Phase != PhaseInstalling || res.Reboot {
+		t.Fatalf("lost answer = %+v", res)
+	}
+	// The next try finds it still running.
+	d.failOp = map[string]error{"os.install": localrpc.Errorf(localrpc.CodeRunning, "the OS engine's install is still running")}
+	if res := m.Handle(ctx, menderTarget()); res.Status != StatusUpdating || res.Phase != PhaseInstalling {
+		t.Fatalf("still running = %+v", res)
+	}
+	// It finished: the image is staged, and the reboot follows without a second install.
+	d.failOp, d.installed, d.pending = nil, "os-2", true
+	before := countCalls(d, "os.install")
+	res = m.Handle(ctx, menderTarget())
+	if !res.Reboot || res.Phase != PhaseRebooting || countCalls(d, "os.install") != before {
+		t.Fatalf("after the install = %+v (installs %d → %d)", res, before, countCalls(d, "os.install"))
+	}
+	// A real install failure still fails.
+	d2 := &device{engine: osengine.Mender, booted: "os-1", failOp: map[string]error{"os.install": errors.New("failed: artifact is corrupt")}}
+	if res := newManager(t, d2).Handle(ctx, menderTarget()); res.Status != StatusFailed {
+		t.Errorf("a broken install = %+v", res)
 	}
 }

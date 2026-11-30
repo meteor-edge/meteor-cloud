@@ -87,6 +87,29 @@ func TestOSInstallFile(t *testing.T) {
 	}
 }
 
+func TestOSInstallWhileAnInstallRuns(t *testing.T) {
+	o := newOSHost(t, osengine.Mender)
+	if err := os.WriteFile(filepath.Join(o.h.ArtifactsDir, "a1"), []byte("x"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	unit := "active\n"
+	o.h.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name == "systemctl" && slices.Equal(args, []string{"is-active", "meteorcli-os-install.service"}) {
+			return []byte(unit), nil
+		}
+		return nil, nil
+	}
+	req := OSRequest{Engine: osengine.Mender, ArtifactID: "a1", SHA256: strings.Repeat("a", 64)}
+	_, err := call(t, o.h, "os.install", req)
+	if localrpc.CodeOf(err) != localrpc.CodeRunning || o.args != nil {
+		t.Fatalf("second install while one runs: %v, ran %v", err, o.args)
+	}
+	unit = "inactive\n"
+	if _, err := call(t, o.h, "os.install", req); err != nil || o.args == nil {
+		t.Fatalf("install after the unit ended: %v, ran %v", err, o.args)
+	}
+}
+
 func TestOSInstallRefusals(t *testing.T) {
 	o := newOSHost(t, osengine.Mender)
 	sum := strings.Repeat("a", 64)
