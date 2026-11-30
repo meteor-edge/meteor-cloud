@@ -200,7 +200,7 @@ def agent_download_artifact(
             return RedirectResponse(
                 url,
                 status_code=302,
-                headers={"X-Checksum-SHA256": artifact.checksum_sha256, "Cache-Control": "no-store"},
+                headers={"X-Checksum-SHA256": artifact.checksum_sha256 or "", "Cache-Control": "no-store"},
             )
     artifact, stored = artifacts.open_content(
         organization_id=device.organization_id,

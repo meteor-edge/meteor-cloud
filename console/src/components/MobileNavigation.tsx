@@ -107,7 +107,7 @@ export function MobileNavigation() {
                         <NavLink to={`${organizationPath}/artifacts`} onClick={() => setOpen(false)} className={() => sectionClass(isPage("artifacts") && !artifactType)}>
                           Artifacts
                         </NavLink>
-                        <NavLink to={`${organizationPath}/artifacts?type=os_image`} onClick={() => setOpen(false)} className={() => sectionClass(isPage("artifacts") && artifactType === "os_image")}>
+                        <NavLink to={`${organizationPath}/artifacts?kind=os_image`} onClick={() => setOpen(false)} className={() => sectionClass(isPage("artifacts") && artifactType === "os_image")}>
                           OS images
                         </NavLink>
                         <NavLink to={`${organizationPath}/images`} onClick={() => setOpen(false)} className={() => sectionClass(isPage("images"))}>

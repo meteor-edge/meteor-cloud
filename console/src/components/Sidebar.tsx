@@ -273,7 +273,7 @@ export function Sidebar() {
                     All Artifacts
                   </SubLink>
                   <SubLink
-                    to={`${orgPath}/artifacts?type=os_image`}
+                    to={`${orgPath}/artifacts?kind=os_image`}
                     icon={HardDrive}
                     active={isPage("artifacts") && artifactType === "os_image"}
                   >

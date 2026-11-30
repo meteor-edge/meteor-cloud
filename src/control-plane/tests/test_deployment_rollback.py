@@ -17,7 +17,7 @@ def _systemd_release(client: TestClient, org_id, headers, version: str) -> dict:
     artifact = client.post(
         f"/api/v1/organizations/{org_id}/artifacts",
         headers=headers,
-        data={"name": "camera-agent", "version": version, "type": "systemd"},
+        data={"name": "camera-agent", "version": version, "kind": "systemd"},
         files={"file": ("camera-agent.service", UNIT, "text/plain")},
     ).json()
     created = client.post(
@@ -156,7 +156,7 @@ def test_release_of_another_kind_cannot_replace_a_workload(client: TestClient, d
     artifact = client.post(
         f"/api/v1/organizations/{org.id}/artifacts",
         headers=headers,
-        data={"name": "web-compose", "version": "1.0", "type": "docker_compose"},
+        data={"name": "web-compose", "version": "1.0", "kind": "docker_compose"},
         files={"file": ("web.zip", bundle.getvalue(), "application/zip")},
     ).json()
     compose = client.post(

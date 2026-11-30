@@ -46,7 +46,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters import object_storage as build_object_storage
-from app.artifacts.models import Artifact, ArtifactType
+from app.artifacts.kinds import ArtifactKind
+from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import ArtifactCreate
 from app.artifacts.service import ArtifactService
@@ -192,7 +193,7 @@ class _SeedRelease:
     kind: ReleaseKind
     description: str
     spec: dict[str, Any]
-    artifact_type: ArtifactType | None = None
+    artifact_kind: ArtifactKind | None = None
     file_name: str | None = None
     content_type: str | None = None
     content: bytes | None = None
@@ -222,7 +223,7 @@ def _demo_releases() -> tuple[_SeedRelease, ...]:
             kind=ReleaseKind.SYSTEMD,
             description="Stays active. Use to test a successful systemd Deploy.",
             spec={"unit_name": _SYSTEMD_UNIT, "start": True},
-            artifact_type=ArtifactType.SYSTEMD,
+            artifact_kind=ArtifactKind.SYSTEMD,
             file_name=_SYSTEMD_UNIT,
             content_type="text/plain",
             content=_SYSTEMD_OK_UNIT,
@@ -233,7 +234,7 @@ def _demo_releases() -> tuple[_SeedRelease, ...]:
             kind=ReleaseKind.SYSTEMD,
             description="Exits immediately. Use to test a failing systemd Deploy.",
             spec={"unit_name": _SYSTEMD_UNIT, "start": True},
-            artifact_type=ArtifactType.SYSTEMD,
+            artifact_kind=ArtifactKind.SYSTEMD,
             file_name=_SYSTEMD_UNIT,
             content_type="text/plain",
             content=_SYSTEMD_FAIL_UNIT,
@@ -268,7 +269,7 @@ def _demo_releases() -> tuple[_SeedRelease, ...]:
             kind=ReleaseKind.DOCKER_COMPOSE,
             description="Nginx + static HTML zip. Use to test a successful Compose Deploy.",
             spec={"project_name": _COMPOSE_PROJECT},
-            artifact_type=ArtifactType.DOCKER_COMPOSE,
+            artifact_kind=ArtifactKind.DOCKER_COMPOSE,
             file_name="seed-compose-ok.zip",
             content_type="application/zip",
             content=_compose_zip(_COMPOSE_OK_YAML, {"html/index.html": _COMPOSE_OK_HTML}),
@@ -279,7 +280,7 @@ def _demo_releases() -> tuple[_SeedRelease, ...]:
             kind=ReleaseKind.DOCKER_COMPOSE,
             description="Compose service that exits. Use to test a failing Compose Deploy.",
             spec={"project_name": _COMPOSE_PROJECT},
-            artifact_type=ArtifactType.DOCKER_COMPOSE,
+            artifact_kind=ArtifactKind.DOCKER_COMPOSE,
             file_name="seed-compose-fail.zip",
             content_type="application/zip",
             content=_compose_zip(_COMPOSE_FAIL_YAML),
@@ -364,7 +365,7 @@ def _seed_demo_software(
     for item in _demo_releases():
         artifact_id = None
         if item.content is not None:
-            if artifact_svc is None or item.artifact_type is None:
+            if artifact_svc is None or item.artifact_kind is None:
                 logger.warning(
                     "Skipping %s %s: needs an artifact and object storage is unavailable",
                     item.name,
@@ -374,7 +375,7 @@ def _seed_demo_software(
             existing_artifact = artifact_repo.find_duplicate(
                 organization_id=organization.id,
                 device_type_ids=[],
-                type=item.artifact_type,
+                kind=item.artifact_kind,
                 name=item.name,
                 version=item.version,
             )
@@ -386,7 +387,8 @@ def _seed_demo_software(
                         payload=ArtifactCreate(
                             name=item.name,
                             version=item.version,
-                            type=item.artifact_type,
+                            kind=item.artifact_kind,
+                            spec=item.spec,
                             description=item.description,
                             metadata={"seeded": True},
                         ),
@@ -400,7 +402,7 @@ def _seed_demo_software(
                     existing_artifact = artifact_repo.find_duplicate(
                         organization_id=organization.id,
                         device_type_ids=[],
-                        type=item.artifact_type,
+                        kind=item.artifact_kind,
                         name=item.name,
                         version=item.version,
                     )

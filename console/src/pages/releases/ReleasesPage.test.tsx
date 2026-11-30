@@ -36,7 +36,7 @@ vi.mock("@/api/fleet", async () => {
             id: "art-1",
             name: "camera-unit",
             version: "1.0",
-            type: "systemd",
+            kind: "systemd",
             file_name: "camera-agent.service",
           },
           description: null,
@@ -56,7 +56,7 @@ vi.mock("@/api/fleet", async () => {
       id: "art-1",
       name: "camera-unit",
       version: "1.0",
-      type: "systemd",
+      kind: "systemd",
       file_name: "camera-agent.service",
       release_count: 1,
     })),
@@ -105,7 +105,7 @@ describe("ReleasesPage", () => {
     const link = await screen.findByRole("link", { name: "camera-unit 1.0" });
     expect(link).toHaveAttribute(
       "href",
-      "/organizations/org-1/artifacts?type=systemd&search=camera-unit&version=1.0",
+      "/organizations/org-1/artifacts?kind=systemd&search=camera-unit&version=1.0",
     );
     expect(screen.getByText("camera-agent.service")).toBeInTheDocument();
   });

@@ -33,7 +33,7 @@ def _setup_release(client: TestClient, db_session: Session):
     artifact = client.post(
         f"/api/v1/organizations/{org.id}/artifacts",
         headers=headers,
-        data={"name": "camera-agent", "version": "1.0", "type": "systemd"},
+        data={"name": "camera-agent", "version": "1.0", "kind": "systemd"},
         files={"file": ("camera-agent.service", UNIT, "text/plain")},
     ).json()
     release = client.post(
@@ -173,7 +173,7 @@ def test_cancel_restores_previous_desired(client: TestClient, db_session: Sessio
     artifact2 = client.post(
         f"/api/v1/organizations/{org.id}/artifacts",
         headers=headers,
-        data={"name": "camera-agent", "version": "2.0", "type": "systemd"},
+        data={"name": "camera-agent", "version": "2.0", "kind": "systemd"},
         files={"file": ("camera-agent.service", UNIT, "text/plain")},
     ).json()
     release2 = client.post(
@@ -658,7 +658,7 @@ def test_rollback_while_paused_only_targets_activated(client: TestClient, db_ses
     artifact = client.post(
         f"/api/v1/organizations/{org.id}/artifacts",
         headers=headers,
-        data={"name": "camera-agent", "version": "3.0", "type": "systemd"},
+        data={"name": "camera-agent", "version": "3.0", "kind": "systemd"},
         files={"file": ("camera-agent.service", UNIT, "text/plain")},
     ).json()
     release2 = client.post(

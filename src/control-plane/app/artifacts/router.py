@@ -13,7 +13,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
 from app.artifacts.dependencies import ArtifactSvc
-from app.artifacts.models import Artifact, ArtifactType
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.models import Artifact
 from app.artifacts.schemas import ArtifactCreate, ArtifactDownloadLinkResponse, ArtifactResponse, ArtifactUpdate
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -27,7 +28,8 @@ def list_artifacts(
     organization_id: uuid.UUID,
     current_user: CurrentUser,
     service: ArtifactSvc,
-    type: Annotated[ArtifactType | None, Query()] = None,
+    kind: Annotated[ArtifactKind | None, Query()] = None,
+    source: Annotated[ArtifactSource | None, Query()] = None,
     device_type_id: Annotated[uuid.UUID | None, Query()] = None,
     version: Annotated[str | None, Query(max_length=64)] = None,
     search: Annotated[str | None, Query(max_length=120)] = None,
@@ -38,7 +40,8 @@ def list_artifacts(
     return service.list_artifacts(
         actor=current_user,
         organization_id=organization_id,
-        type=type,
+        kind=kind,
+        source=source,
         device_type_id=device_type_id,
         version=version,
         search=search,
@@ -55,7 +58,11 @@ def upload_artifact(
     file: Annotated[UploadFile, File()],
     name: Annotated[str, Form()],
     version: Annotated[str, Form()],
-    type: Annotated[str, Form()] = ArtifactType.OS_IMAGE.value,
+    kind: Annotated[str, Form()] = ArtifactKind.OS_IMAGE.value,
+    spec: Annotated[
+        str | None,
+        Form(description="JSON object: install defaults for docker, docker_compose and systemd artifacts"),
+    ] = None,
     device_type_ids: Annotated[
         list[str] | None,
         Form(description="Device types the artifact is for: repeat the field, or separate with commas"),
@@ -67,16 +74,18 @@ def upload_artifact(
 ) -> ArtifactResponse:
     """Validate multipart metadata and upload the file for an owner or admin.
 
-    Metadata is a JSON object; no device types means not hardware-specific.
-    Raise RequestValidationError for invalid JSON or metadata fields;
-    upload and authorization errors propagate from the service.
+    Metadata and spec are JSON objects; no device types means not hardware-specific.
+    Raise RequestValidationError for invalid JSON or metadata fields; a spec that does
+    not fit the kind, upload and authorization errors propagate from the service.
     """
     try:
-        parsed_metadata = json.loads(metadata) if metadata else {}
+        parsed_metadata = _json_object_field("metadata", metadata) or {}
+        parsed_spec = _json_object_field("spec", spec)
         payload = ArtifactCreate(
             name=name,
             version=version,
-            type=type,
+            kind=kind,
+            spec=parsed_spec,
             # HTML forms send "" for an unselected option.
             device_type_ids=[
                 value.strip()
@@ -88,10 +97,6 @@ def upload_artifact(
             metadata=parsed_metadata,
             published=published,
         )
-    except json.JSONDecodeError as exc:
-        raise RequestValidationError(
-            [{"loc": ("body", "metadata"), "msg": "Metadata must be a JSON object", "type": "json_invalid"}]
-        ) from exc
     except ValidationError as exc:
         raise RequestValidationError(
             [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)]
@@ -106,6 +111,21 @@ def upload_artifact(
         content_type=file.content_type,
         declared_size=file.size,
     )
+
+
+def _json_object_field(field: str, raw: str | None) -> dict | None:
+    """Parse an optional multipart field holding a JSON object; RequestValidationError otherwise."""
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        value = None
+    if not isinstance(value, dict):
+        raise RequestValidationError(
+            [{"loc": ("body", field), "msg": f"{field.capitalize()} must be a JSON object", "type": "json_invalid"}]
+        )
+    return value
 
 
 @router.get("/{artifact_id}", response_model=ArtifactResponse)
@@ -194,8 +214,8 @@ def stream_artifact(artifact: Artifact, stored: StoredObject) -> StreamingRespon
         media_type=artifact.content_type or stored.content_type or "application/octet-stream",
         headers={
             "Content-Length": str(stored.size),
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(artifact.file_name)}",
-            "X-Checksum-SHA256": artifact.checksum_sha256,
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(artifact.file_name or "artifact")}",
+            "X-Checksum-SHA256": artifact.checksum_sha256 or "",
             "Cache-Control": "no-store",
         },
     )

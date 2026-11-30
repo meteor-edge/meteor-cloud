@@ -1,7 +1,7 @@
-import type { Artifact, ArtifactType } from "@/api/fleet";
+import type { Artifact, ArtifactKind } from "@/api/fleet";
 
 /** Display order: OS images first since they are the primary artifact today. */
-export const ARTIFACT_TYPES: ArtifactType[] = [
+export const ARTIFACT_KINDS: ArtifactKind[] = [
   "os_image",
   "firmware",
   "docker",
@@ -11,7 +11,7 @@ export const ARTIFACT_TYPES: ArtifactType[] = [
   "other",
 ];
 
-export const ARTIFACT_TYPE_LABELS: Record<ArtifactType, string> = {
+export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Image",
   firmware: "Firmware",
   docker: "Docker image tarball",
@@ -21,7 +21,7 @@ export const ARTIFACT_TYPE_LABELS: Record<ArtifactType, string> = {
   other: "Other",
 };
 
-export const ARTIFACT_TYPE_SECTION_LABELS: Record<ArtifactType, string> = {
+export const ARTIFACT_KIND_SECTION_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Images",
   firmware: "Firmware",
   docker: "Docker tarballs",
@@ -30,6 +30,11 @@ export const ARTIFACT_TYPE_SECTION_LABELS: Record<ArtifactType, string> = {
   configuration: "Configuration",
   other: "Other",
 };
+
+/** The file's SHA-256, or an image's manifest digest; empty when neither is known. */
+export function artifactChecksum(artifact: Artifact): string {
+  return artifact.checksum_sha256 ?? artifact.image_digest ?? "";
+}
 
 /** Device types of an artifact, also for a server from before artifacts could have several. */
 export function artifactDeviceTypeIds(artifact: Artifact): string[] {

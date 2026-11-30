@@ -16,7 +16,7 @@ import { CreateReleaseDialog } from "@/components/releases/CreateReleaseDialog";
 import {
   artifactPath,
   deploymentsForReleasePath,
-  releaseKindForArtifactType,
+  releaseKindForArtifactKind,
 } from "@/components/releases/releaseArtifacts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,7 +59,7 @@ export function ReleasesPage() {
     enabled: Boolean(token && organizationId && artifactId),
   });
   const filterArtifact = artifactQuery.data;
-  const initialKind = filterArtifact ? releaseKindForArtifactType(filterArtifact.type) : null;
+  const initialKind = filterArtifact ? releaseKindForArtifactKind(filterArtifact.kind) : null;
 
   const params: ReleaseListParams = {
     artifact_id: artifactId || undefined,

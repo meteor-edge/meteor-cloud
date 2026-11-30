@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.artifacts.models import ArtifactType
+from app.artifacts.kinds import ArtifactKind
 from app.core.exceptions import ValidationAppError
 from app.releases.kinds import (
     ReleaseKind,
@@ -38,7 +38,7 @@ def test_artifact_mismatch() -> None:
     with pytest.raises(ValidationAppError) as exc:
         validate_artifact_for_kind(
             kind=ReleaseKind.SYSTEMD,
-            artifact_type=ArtifactType.OS_IMAGE,
+            artifact_kind=ArtifactKind.OS_IMAGE,
             artifact_id="x",
             spec={"unit_name": "a.service"},
         )

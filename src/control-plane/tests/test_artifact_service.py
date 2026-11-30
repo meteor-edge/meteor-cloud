@@ -11,7 +11,8 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.artifacts.models import Artifact, ArtifactType
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import ArtifactCreate
 from app.artifacts.service import ArtifactService, ArtifactTooLargeError, safe_file_name
@@ -184,7 +185,8 @@ def download_args(service, upload_args):
         storage_key="image",
         name="OS",
         version="1.0",
-        type=ArtifactType.OS_IMAGE,
+        kind=ArtifactKind.OS_IMAGE,
+        source=ArtifactSource.FILE,
     )
     service.artifacts.get.return_value = artifact
     service.storage.put("image", BytesIO(b"content"))

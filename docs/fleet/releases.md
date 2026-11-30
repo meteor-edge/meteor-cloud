@@ -19,7 +19,7 @@ Reading requires `artifact.read`. Creating and updating require `artifact.create
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `GET` | `/api/v1/organizations/{org}/releases` | Filters: `kind`, `version`, `search`, `artifact_id`, `page`, `page_size`. Each item includes `artifact` (`id`, `name`, `version`, `type`, `file_name`) or `null` |
+| `GET` | `/api/v1/organizations/{org}/releases` | Filters: `kind`, `version`, `search`, `artifact_id`, `page`, `page_size`. Each item includes `artifact` (`id`, `name`, `version`, `kind`, `file_name`) or `null` |
 | `POST` | `/api/v1/organizations/{org}/releases` | JSON: `name`, `version`, `kind`, optional `artifact_id`, `description`, `spec` |
 | `GET` | `/api/v1/organizations/{org}/releases/{id}` | |
 | `PATCH` | `/api/v1/organizations/{org}/releases/{id}` | `description` and/or `spec` |
