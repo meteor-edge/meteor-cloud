@@ -255,18 +255,23 @@ func TestExecInstallChecksTheFile(t *testing.T) {
 			t.Fatalf("installed a refused file: %v", c)
 		}
 	}
-	// The engine gets a private verified copy: neither a rename nor a write
-	// to the source after the check changes what it reads, and the copy is
-	// removed afterwards.
-	staging := filepath.Join(env.Root, DefaultStagingDir)
-	var stagedPath string
+	// The engine gets the file that was hashed (an open descriptor), locked
+	// read-only: a file renamed into place after the check is not what it
+	// reads, and the file can no longer be opened for writing.
 	f.seen = func(_ []string, name string, args []string) {
 		if name != "mender-update" || len(args) < 2 || args[0] != "install" {
 			return
 		}
-		stagedPath = args[1]
-		if filepath.Dir(args[1]) != staging {
-			t.Errorf("install got path %s, not a staged copy", args[1])
+		if !strings.HasPrefix(args[1], "/proc/") {
+			t.Errorf("install got path %s, not the verified descriptor", args[1])
+		}
+		if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o444 {
+			t.Errorf("the image is not read-only: %v %v", st, err)
+		}
+		if os.Geteuid() != 0 {
+			if _, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+				t.Error("the locked image opens for writing")
+			}
 		}
 		if err := os.WriteFile(path+".evil", []byte("other bytes"), 0o644); err != nil {
 			t.Fatal(err)
@@ -278,18 +283,12 @@ func TestExecInstallChecksTheFile(t *testing.T) {
 			t.Fatalf("the source was not replaced: %q", data)
 		}
 		if data, err := os.ReadFile(args[1]); err != nil || string(data) != "mender artifact bytes" {
-			t.Errorf("staged copy reads %q, %v", data, err)
+			t.Errorf("descriptor reads %q, %v", data, err)
 		}
 	}
 	r := Exec(ctx, env, Request{Op: OpInstall, Source: Source{File: path, SHA256: good}})
 	if !r.OK || r.State == nil || r.State.Booted != "next" {
 		t.Errorf("good file: %+v", r)
-	}
-	if _, err := os.Stat(stagedPath); stagedPath == "" || !os.IsNotExist(err) {
-		t.Errorf("the staged copy %q was kept (%v)", stagedPath, err)
-	}
-	if st, err := os.Stat(staging); err != nil || st.Mode().Perm() != 0o700 {
-		t.Errorf("staging dir: %v %v", st, err)
 	}
 	// A FIFO is refused without blocking.
 	fifo := filepath.Join(dir, "fifo")
