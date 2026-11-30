@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 )
@@ -42,9 +41,8 @@ type Response struct {
 }
 
 // Exec runs one operation as root. A file source (a regular file, not a
-// link) is copied into the root-only staging directory while it is hashed;
-// the engine installs that copy, which matches the signed SHA-256 and which
-// nobody else can change, and the copy is removed afterwards.
+// link) is made root-owned and read-only, hashed, and handed to the engine as
+// the very open file that was hashed (by /proc path).
 func Exec(ctx context.Context, env Env, req Request) Response {
 	eng, err := New(env)
 	if err != nil {
@@ -55,12 +53,12 @@ func Exec(ctx context.Context, env Env, req Request) Response {
 	switch req.Op {
 	case OpState:
 	case OpInstall:
-		var staged string
-		if staged, opErr = checkSource(eng.Caps(), req.Source, stagingDir(env)); opErr == nil {
+		var f *os.File
+		if f, opErr = checkSource(eng.Caps(), req.Source); opErr == nil {
 			src := req.Source
-			if staged != "" {
-				defer os.Remove(staged)
-				src.File = staged
+			if f != nil {
+				defer f.Close()
+				src.File = fmt.Sprintf("/proc/%d/fd/%d", os.Getpid(), f.Fd())
 			}
 			opErr = eng.Install(ctx, src)
 		}
@@ -94,80 +92,70 @@ func Exec(ctx context.Context, env Env, req Request) Response {
 	return resp
 }
 
-func stagingDir(env Env) string {
-	if env.StagingDir != "" {
-		return env.StagingDir
-	}
-	return filepath.Join(env.Root, DefaultStagingDir)
-}
-
 // checkSource refuses a source the engine does not take, and a file that is
-// not what the signed release says. For a file it returns the path of the
-// verified private copy (the caller removes it).
-func checkSource(caps Caps, src Source, staging string) (string, error) {
+// not what the signed release says. For a file it returns it open, locked
+// and verified (see LockVerified); the caller closes it.
+func checkSource(caps Caps, src Source) (*os.File, error) {
 	kind := src.Kind()
 	supported := false
 	for _, s := range caps.Sources {
 		supported = supported || s == kind
 	}
 	if !supported {
-		return "", fmt.Errorf("this OS engine does not install from %s sources", kind)
+		return nil, fmt.Errorf("this OS engine does not install from %s sources", kind)
 	}
 	if kind == SourceOCI {
 		if !ValidOCIRef(src.OCIRef) {
-			return "", fmt.Errorf("%q is not registry/repository@sha256:digest", src.OCIRef)
+			return nil, fmt.Errorf("%q is not registry/repository@sha256:digest", src.OCIRef)
 		}
-		return "", nil
+		return nil, nil
 	}
-	return StageVerified(src.File, src.SHA256, staging)
+	return LockVerified(src.File, src.SHA256)
 }
 
-// StageVerified copies path, which must be a regular file (a link, a FIFO or
-// a device is refused without blocking), into dir (made root-only) while
-// hashing it, and returns the copy when its SHA-256 is want. The copy is what
-// the engine reads: writes to path after this cannot change it.
-func StageVerified(path, want, dir string) (string, error) {
+// LockVerified opens path, which must be a regular file (a link, a FIFO or a
+// device is refused without blocking), makes that file root-owned and
+// read-only through the open descriptor, then hashes it and returns it at
+// offset 0 when its SHA-256 is want. The engine reads this descriptor: a
+// rename of another file into place changes nothing, and once the file is
+// locked the agent's account can no longer open it for writing. No copy is
+// made, so an OS update needs no more space than the image itself.
+func LockVerified(path, want string) (*os.File, error) {
 	want = strings.ToLower(want)
 	if len(want) != 64 {
-		return "", errors.New("a file source needs its sha256")
+		return nil, errors.New("a file source needs its sha256")
 	}
-	in, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
-			return "", fmt.Errorf("OS image %s is not a regular file (a link)", path)
+			return nil, fmt.Errorf("OS image %s is not a regular file (a link)", path)
 		}
-		return "", fmt.Errorf("OS image: %w", err)
+		return nil, fmt.Errorf("OS image: %w", err)
 	}
-	defer in.Close()
-	if st, err := in.Stat(); err != nil || !st.Mode().IsRegular() {
-		return "", fmt.Errorf("OS image %s is not a regular file", path)
+	fail := func(err error) (*os.File, error) {
+		f.Close()
+		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("OS image staging: %w", err)
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return fail(fmt.Errorf("OS image %s is not a regular file", path))
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return "", fmt.Errorf("OS image staging: %w", err)
+	if os.Geteuid() == 0 {
+		if err := f.Chown(0, 0); err != nil {
+			return fail(fmt.Errorf("OS image: %w", err))
+		}
 	}
-	out, err := os.CreateTemp(dir, "image-*.mender")
-	if err != nil {
-		return "", fmt.Errorf("OS image staging: %w", err)
-	}
-	staged := out.Name()
-	fail := func(err error) (string, error) {
-		out.Close()
-		os.Remove(staged)
-		return "", err
+	if err := f.Chmod(0o444); err != nil {
+		return fail(fmt.Errorf("OS image: %w", err))
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(out, h), in); err != nil {
-		return fail(fmt.Errorf("OS image staging: %w", err))
+	if _, err := io.Copy(h, f); err != nil {
+		return fail(fmt.Errorf("OS image: %w", err))
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
 		return fail(fmt.Errorf("OS image %s does not match the signed checksum", path))
 	}
-	if err := errors.Join(out.Sync(), out.Close()); err != nil {
-		os.Remove(staged)
-		return "", fmt.Errorf("OS image staging: %w", err)
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return fail(fmt.Errorf("OS image: %w", err))
 	}
-	return staged, nil
+	return f, nil
 }

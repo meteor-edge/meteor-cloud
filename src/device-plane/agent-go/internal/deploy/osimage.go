@@ -198,20 +198,13 @@ func (c *cycle) ensureOSImage(ctx context.Context, key, id, expected string) err
 		return err
 	}
 	defer f.Close()
-	// The root helper installs from a private copy (on the same partition), so
-	// the space for a second copy of the whole image is needed too.
 	need := func(remaining int64) error {
 		statfs := c.r.d.Host.Statfs
 		if statfs == nil {
 			return nil
 		}
-		have := int64(0)
-		if st, err := f.Stat(); err == nil {
-			have = st.Size()
-		}
-		want := remaining + (have + remaining) + osSpaceReserve
-		if _, _, avail, ok := statfs(dir); ok && avail < uint64(want) {
-			return fmt.Errorf("the OS image needs %d MiB more (the rest of the download, a copy to install from and a reserve), but %d MiB are free on %s", want>>20, avail>>20, dir)
+		if _, _, avail, ok := statfs(dir); ok && avail < uint64(remaining)+osSpaceReserve {
+			return fmt.Errorf("the OS image needs %d MiB more, but %d MiB are free on %s", (remaining+osSpaceReserve)>>20, avail>>20, dir)
 		}
 		return nil
 	}

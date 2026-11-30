@@ -99,15 +99,7 @@ type Env struct {
 	Image Image
 	// TempDir is where private files (registry credentials) go ("" for os.TempDir).
 	TempDir string
-	// StagingDir is where a file source is copied and checked before the
-	// engine reads it: root-only, on the data partition ("" for
-	// DefaultStagingDir under Root).
-	StagingDir string
 }
-
-// DefaultStagingDir is the root helper's own state directory (persistent on
-// A/B images, so on the same partition as the agent's artifacts).
-const DefaultStagingDir = "/var/lib/meteorcli-helper/os-staging"
 
 // Engine is the lowest common denominator of Mender and Kairos.
 type Engine interface {
