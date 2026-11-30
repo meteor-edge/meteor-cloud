@@ -210,7 +210,8 @@
               "run_options",
               "compose_registry"
             ],
-            "container_engine": "docker"
+            "container_engine": "docker",
+            "os_updates": false
           },
           "cpu_cores": "<inventory>",
           "cpu_model": "<inventory>",

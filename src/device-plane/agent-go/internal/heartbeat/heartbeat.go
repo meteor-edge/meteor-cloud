@@ -173,8 +173,9 @@ func (l *loop) capabilities(ctx context.Context) *api.Capabilities {
 		Systemd:         t.Systemd, Docker: t.Docker, DockerCompose: t.DockerCompose,
 		WireGuard: t.WireGuard, SSH: t.SSH,
 		Actions: l.m.Actions, DeployKinds: osupdate.DeployKinds(l.m.DeployKinds, osCaps), DeployFeatures: l.m.DeployFeatures,
-		Modules: l.d.Health.Snapshot(),
-		OS:      osCaps,
+		Modules:   l.d.Health.Snapshot(),
+		OSUpdates: osCaps != nil,
+		OS:        osCaps,
 	}
 }
 

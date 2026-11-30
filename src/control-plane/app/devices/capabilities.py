@@ -112,4 +112,10 @@ def normalize_capabilities(raw: dict[str, Any]) -> dict[str, Any]:
             out.pop(key)
         else:
             out[key] = value
+    # os_updates: whether the device can take full (A/B) OS updates. A boolean or
+    # nothing; an A/B engine report always means true.
+    if "os_updates" in out and not isinstance(out["os_updates"], bool):
+        out.pop("os_updates")
+    if "os" in out:
+        out["os_updates"] = True
     return out

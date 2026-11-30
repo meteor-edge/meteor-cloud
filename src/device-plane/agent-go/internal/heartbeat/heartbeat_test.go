@@ -119,6 +119,10 @@ func TestHeartbeatBodyAndWorkSignals(t *testing.T) {
 	if caps["systemd"] != false || caps["docker"] != false { // no /run/systemd in the fake root
 		t.Errorf("tools %v", caps)
 	}
+	// A stock image (no os-image.json in the fake root) says it cannot take OS updates.
+	if v, ok := caps["os_updates"]; !ok || v != false || caps["os"] != nil {
+		t.Errorf("os_updates %v, os %v", caps["os_updates"], caps["os"])
+	}
 	if a, _ := caps["actions"].([]any); len(a) != 1 || a[0] != "reboot" {
 		t.Errorf("actions %v", caps["actions"])
 	}

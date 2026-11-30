@@ -92,6 +92,9 @@ type Capabilities struct {
 	// DeployFeatures are the optional release settings this agent applies.
 	DeployFeatures []string                `json:"deploy_features"`
 	Modules        map[string]ModuleHealth `json:"modules,omitempty"`
+	// OSUpdates says whether this device can take full OS updates (it runs an
+	// A/B OS image); always sent, so false means a stock image.
+	OSUpdates bool `json:"os_updates"`
 	// OS is set on an A/B device (docs/fleet/os-updates.md); nil on a stock one.
 	OS *OSCapabilities `json:"os,omitempty"`
 }

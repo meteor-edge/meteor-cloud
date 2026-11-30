@@ -447,6 +447,10 @@
           },
           "description": "Module name to health. Optional; older agents have no modules."
         },
+        "os_updates": {
+          "type": "boolean",
+          "description": "The device runs an A/B OS image and can take full OS updates (os_image releases). False on a stock image; absent from older agents. Added in v1 (additive)."
+        },
         "os": {
           "$ref": "#/$defs/os_capabilities"
         }

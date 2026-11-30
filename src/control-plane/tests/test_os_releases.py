@@ -240,6 +240,14 @@ def test_capabilities_os_is_cleaned() -> None:
     assert "os" not in normalize_capabilities({"os": "mender"})
 
 
+def test_capabilities_os_updates() -> None:
+    # A stock image says false; an A/B report always means true; a wrong type goes.
+    assert normalize_capabilities({"os_updates": False})["os_updates"] is False
+    assert normalize_capabilities({"os_updates": False, "os": {"engine": "mender"}})["os_updates"] is True
+    assert "os_updates" not in normalize_capabilities({"os_updates": "yes"})
+    assert "os_updates" not in normalize_capabilities({})
+
+
 def test_heartbeat_reports_the_os_phase(client: TestClient, db_session: Session) -> None:
     org, headers, token = _setup(client, db_session)
     artifact = _upload(client, org.id, headers)

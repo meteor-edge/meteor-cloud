@@ -81,3 +81,32 @@ export function skipsOsRelease(
   }
   return typeof os.phase === "string" && BUSY_PHASES.has(os.phase);
 }
+
+const ENGINE_NAMES: Record<string, string> = { mender: "Mender", kairos: "Kairos" };
+
+/**
+ * The device overview's "Full OS updates" text: whether the device runs an A/B OS image
+ * (capabilities.os_updates / capabilities.os), with its engine, board, running OS and any
+ * OS update in progress.
+ */
+export function osUpdateSupport(device: OsDevice | undefined): string {
+  const os = osCaps(device);
+  const engine = deviceOsEngine(device);
+  if (os && engine) {
+    const parts = [`Supported: A/B (${ENGINE_NAMES[engine] ?? engine})`];
+    if (typeof os.device_type === "string" && os.device_type) parts.push(`board ${os.device_type}`);
+    if (typeof os.booted === "string" && os.booted) {
+      const version = typeof os.version === "string" && os.version ? ` (${os.version})` : "";
+      parts.push(`runs ${os.booted}${version}`);
+    }
+    const phase = osPhaseLabel(typeof os.phase === "string" ? os.phase : null);
+    if (phase) parts.push(`now ${phase}`);
+    else if (os.pending === true) parts.push("a new OS waits for its commit");
+    return parts.join(", ");
+  }
+  const caps = device?.metadata?.capabilities;
+  if (caps && typeof caps === "object" && (caps as Record<string, unknown>).os_updates === false) {
+    return "Not supported: stock OS image (reflash with an A/B image to receive OS releases)";
+  }
+  return "Unknown: the agent does not report it (update meteorcli)";
+}

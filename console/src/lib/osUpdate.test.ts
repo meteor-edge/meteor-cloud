@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { deviceOsEngine, osPhaseLabel, skipsOsRelease, versionTuple } from "@/lib/osUpdate";
+import {
+  deviceOsEngine,
+  osPhaseLabel,
+  osUpdateSupport,
+  skipsOsRelease,
+  versionTuple,
+} from "@/lib/osUpdate";
 
 describe("osPhaseLabel", () => {
   it("describes each phase", () => {
@@ -63,5 +69,39 @@ describe("skipsOsRelease mirrors the server's other checks", () => {
   it("reads versions like the server", () => {
     expect(versionTuple("v1.2.3-rc1")).toEqual([1, 2, 3]);
     expect(versionTuple("latest")).toBeNull();
+  });
+});
+
+describe("osUpdateSupport", () => {
+  it("describes an A/B device", () => {
+    const device = {
+      metadata: {
+        capabilities: {
+          os_updates: true,
+          os: {
+            engine: "mender",
+            device_type: "raspberrypi5_64",
+            booted: "meteor-os-1",
+            version: "1.0",
+          },
+        },
+      },
+    };
+    expect(osUpdateSupport(device)).toBe(
+      "Supported: A/B (Mender), board raspberrypi5_64, runs meteor-os-1 (1.0)",
+    );
+  });
+  it("shows an OS update in progress", () => {
+    const device = { metadata: { capabilities: { os: { engine: "kairos", phase: "verifying" } } } };
+    expect(osUpdateSupport(device)).toBe("Supported: A/B (Kairos), now checking the new OS");
+  });
+  it("says a stock image cannot take OS releases", () => {
+    expect(osUpdateSupport({ metadata: { capabilities: { os_updates: false } } })).toMatch(
+      /^Not supported: stock OS image/,
+    );
+  });
+  it("is unknown for an agent that does not report it", () => {
+    expect(osUpdateSupport({ metadata: { capabilities: { docker: true } } })).toMatch(/^Unknown/);
+    expect(osUpdateSupport(undefined)).toMatch(/^Unknown/);
   });
 });

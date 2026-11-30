@@ -83,6 +83,8 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
   release that needs a feature an agent with `deploy_kinds` did not list.
 - `modules` (new in v1, additive, optional): module name to health (`running`, `starting`,
   `waiting`, `failed`, `parked`, `stopped`). The Go agent sends it; older agents may omit it.
+- `os_updates` (new in v1, additive): `true` when the device runs an A/B OS image and can take
+  full OS updates (`os_image` releases), `false` on a stock image. Older agents omit it (unknown).
 - `os` (new in v1, additive, optional): sent only by a device running an A/B OS image
   (`/usr/lib/meteorcli/os-image.json`): `engine` (`mender` or `kairos`), `engine_version`,
   `device_type`, `booted` (the running OS's `artifact_name`), `version`, `active_slot`, `pending`,

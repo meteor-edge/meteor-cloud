@@ -173,6 +173,11 @@ registry image and no artifact. The workload key is always `os`; no app may use 
 
 ## Deploying
 
+**Which devices can take OS updates:** the device page's overview shows **Full OS updates**:
+*Supported* with the engine, board and running OS (and any OS update in progress) on an A/B
+image, *Not supported* on a stock image, or *Unknown* for an agent that does not report it.
+The agent sends this as `capabilities.os_updates` in every heartbeat.
+
 Deploy an OS release like any other ([Deployments](deployments.md)). Devices are
 **skipped**, with the reason in the deploy's device list, when:
 
