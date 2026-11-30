@@ -36,6 +36,7 @@ How to use the product day to day.
 | Releases (software versions) | [Releases](fleet/releases.md) |
 | Deployments (send a release) | [Deployments](fleet/deployments.md) · [Rollout strategies](fleet/deployments.md#rollout-strategies) |
 | A/B OS updates (Mender default, Kairos optional) | [OS updates](fleet/os-updates.md) |
+| Flashing devices for apps and OS updates (board, card, partition sizes) | [Flashing devices](fleet/flashing.md) |
 | Signed updates (device-side verification, key rotation) | [Signed updates](fleet/signed-updates.md) |
 | Device VPN + browser SSH | [Connectivity](fleet/connectivity.md) |
 | Device Wi-Fi from the console | [Wi-Fi](fleet/wifi.md) |

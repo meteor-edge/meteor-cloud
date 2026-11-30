@@ -18,7 +18,7 @@ signatures and history as apps. There is no separate OTA server.
 | --- | --- |
 | Update an app (container, Compose, systemd service) | A normal release ([Releases](releases.md)) |
 | Patch the OS: kernel, firmware, Debian packages, Docker itself | An `os_image` release (this page) |
-| Set up a new device | Flash an A/B image with Meteor Imager (an `os_image` **artifact**) |
+| Set up a new device | Flash an A/B image with Meteor Imager (an `os_image` **artifact**, see [Flashing devices](flashing.md)) |
 
 ## When to use OS updates
 
@@ -204,6 +204,9 @@ To go back to an older OS on purpose, deploy the older release: it is a normal u
 the other direction (a newer revision of the `os` workload).
 
 ## Building images
+
+Before you build, size the partitions and plan the flashing: see
+[Flashing devices](flashing.md) (board, card, slot and `/data` sizes, first-boot checks).
 
 The image files are in `src/device-plane/agent-go/packaging/os-image/`, the build scripts
 in `src/device-plane/agent-go/scripts/os-image/`.
