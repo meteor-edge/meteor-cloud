@@ -790,8 +790,12 @@ func TestADamagedRecordKeepsTheHold(t *testing.T) {
 	d := &device{engine: osengine.Mender, booted: "os-2", pending: true}
 	m := newManager(t, d)
 	damage(t, m.Store)
-	if !Busy(m.Store) || !Busy(m.Store) {
+	if !Busy(m.Store) {
 		t.Fatal("a damaged record reads as idle")
+	}
+	// The damaged file was moved aside by the first read: still busy.
+	if !Busy(m.Store) {
+		t.Fatal("the record reads as idle once the damaged file is moved aside")
 	}
 	res, ok := m.Resume(ctx)
 	if !ok || !res.Reboot || !slices.Contains(d.calls, "os.rollback") || !Busy(m.Store) {
