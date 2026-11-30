@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"time"
+	"strings"
 
 	"meteorcloud/meteorcli/internal/localrpc"
 	"meteorcloud/meteorcli/internal/osengine"
@@ -26,8 +26,8 @@ const OSUnitPrefix = "meteorcli-os-"
 
 // Timeouts of the os.* operations; install writes a whole root filesystem.
 const (
-	osInstallTimeout = 75 * time.Minute
-	osShortTimeout   = 5 * time.Minute
+	osInstallTimeout = osengine.InstallTimeout
+	osShortTimeout   = osengine.ShortTimeout
 )
 
 // artifactIDRe matches the control plane's artifact ids (as api.ValidArtifactID).
@@ -117,6 +117,15 @@ func (h Host) osRun(ctx context.Context, raw json.RawMessage, op string) (any, e
 	limit := osShortTimeout
 	if op == osengine.OpInstall {
 		limit = osInstallTimeout
+	}
+	// An earlier run of this operation is still going (its caller stopped
+	// waiting, or the agent restarted): say so instead of failing to start a
+	// second unit; the caller looks again later.
+	if h.Run != nil {
+		out, _ := h.Run(ctx, "systemctl", "is-active", OSUnitPrefix+op+".service")
+		if st := strings.TrimSpace(string(out)); st == "active" || st == "activating" {
+			return nil, localrpc.Errorf(localrpc.CodeRunning, "the OS engine's %s is still running", op)
+		}
 	}
 	args := []string{"--unit=" + OSUnitPrefix + op, "--collect", "--wait", "--pipe", "--quiet",
 		"--property=Description=meteorcli OS engine (" + op + ")",

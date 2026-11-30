@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 )
 
 // Engine names (os-image.json "engine", release spec "engine").
@@ -100,6 +101,14 @@ type Env struct {
 	// TempDir is where private files (registry credentials) go ("" for os.TempDir).
 	TempDir string
 }
+
+// InstallTimeout bounds one install (writing a whole root slot to an SD card
+// takes minutes); ShortTimeout bounds the other operations. The helper runs
+// the engine for at most this long, and the agent waits that long for it.
+const (
+	InstallTimeout = 75 * time.Minute
+	ShortTimeout   = 5 * time.Minute
+)
 
 // Engine is the lowest common denominator of Mender and Kairos.
 type Engine interface {

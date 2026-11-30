@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"os"
 	"sort"
 	"strings"
 	"time"
 
+	"meteorcloud/meteorcli/internal/localrpc"
 	"meteorcloud/meteorcli/internal/osengine"
 	"meteorcloud/meteorcli/internal/state"
 )
@@ -97,6 +100,14 @@ type helperResponse = osengine.Response
 // call runs an os.* operation.
 func (m *Manager) call(ctx context.Context, op string, req map[string]any) (helperResponse, error) {
 	var resp helperResponse
+	// Wait as long as the helper lets the engine run (an install writes a
+	// whole slot), not the default for helper calls.
+	limit := osengine.ShortTimeout
+	if op == osengine.OpInstall {
+		limit = osengine.InstallTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit+2*time.Minute)
+	defer cancel()
 	if err := m.Helper.Call(ctx, "os."+op, req, &resp); err != nil {
 		return resp, err
 	}
@@ -425,10 +436,26 @@ func (m *Manager) install(ctx context.Context, rec Record, st osengine.State) Re
 			// The agent is stopping; the unit may still run. Look again next time.
 			return m.progress(rec, "The install was interrupted; it is checked again next time.")
 		}
+		if stillInstalling(err) {
+			// The engine is still writing the slot (an earlier call stopped
+			// waiting for it): the next cycle asks the engine again, and a
+			// staged image goes on to the reboot without a second install.
+			return m.progress(rec, "The OS engine is still installing the image.")
+		}
 		return m.failed(&rec, "Install failed: "+err.Error())
 	}
 	m.Log.Info("OS image installed; rebooting into it", "to", rec.Target)
 	return m.staged(rec)
+}
+
+// stillInstalling reports an install that is still running, or whose answer
+// was lost (the call timed out while the engine kept going).
+func stillInstalling(err error) bool {
+	if localrpc.CodeOf(err) == localrpc.CodeRunning {
+		return true
+	}
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
 }
 
 // staged saves that the image waits for the reboot, and asks for it. When
