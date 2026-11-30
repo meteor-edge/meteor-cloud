@@ -211,7 +211,7 @@ func (m *Manager) Handle(ctx context.Context, t Target) Result {
 	if rec.same(t.ReleaseID, t.Revision) && (rec.Phase == PhaseFailed || rec.Phase == PhaseRolledBack) {
 		return m.finished(rec)
 	}
-	return m.start(ctx, t, st)
+	return m.start(ctx, t, st, rec)
 }
 
 // Resume advances an update whose release is no longer desired (cancelled,
@@ -239,8 +239,9 @@ func (m *Manager) Resume(ctx context.Context) (Result, bool) {
 	return m.step(ctx, rec, st), true
 }
 
-// start begins an update to t, or reports it as installed.
-func (m *Manager) start(ctx context.Context, t Target, st osengine.State) Result {
+// start begins an update to t, or reports it as installed. prev is the last
+// record (a finished or failed update).
+func (m *Manager) start(ctx context.Context, t Target, st osengine.State, prev Record) Result {
 	spec := t.Spec
 	if spec.Engine == st.Engine && st.Booted == spec.ArtifactName && spec.ArtifactName != "" && !st.Pending {
 		rec := Record{ReleaseID: t.ReleaseID, Revision: t.Revision, Version: t.Version, Engine: st.Engine, Target: spec.ArtifactName, From: st.Booted}
@@ -259,7 +260,16 @@ func (m *Manager) start(ctx context.Context, t Target, st osengine.State) Result
 	case spec.Engine != st.Engine:
 		return fail(fmt.Sprintf("This device's OS engine is %s; the release is for %s.", st.Engine, spec.Engine))
 	case st.Pending:
-		return fail("An earlier OS update is installed but not committed; reboot or roll it back first.")
+		if res, ok := m.adoptStaged(ctx, t, st, prev); ok {
+			return res
+		}
+		msg := "An earlier OS update is installed but not committed; reboot or roll it back first."
+		if prev.ArtifactID != "" {
+			// Keep the record that names the staged image, so a later deploy of
+			// that image can still adopt it; nothing changed on the device.
+			return Result{Status: StatusFailed, Phase: PhaseFailed, Error: msg}
+		}
+		return fail(msg)
 	case m.AgentUpdatePending != nil && m.AgentUpdatePending():
 		return Result{Status: StatusUpdating, Phase: PhaseIdle, Error: "Waiting for the agent update to finish."}
 	}
@@ -294,6 +304,34 @@ func (m *Manager) start(ctx context.Context, t Target, st osengine.State) Result
 	}
 	m.Log.Info("OS update started", "from", rec.From, "to", rec.Target, "engine", rec.Engine)
 	return m.step(ctx, rec, st)
+}
+
+// adoptStaged continues with an image an earlier attempt installed but never
+// rebooted into (it failed while the engine kept going, for example), when
+// that is provably t's image: the earlier record has the same artifact and
+// checksum, the same engine and artifact name, and the device still runs the
+// OS that attempt started from. The image is not installed again.
+func (m *Manager) adoptStaged(ctx context.Context, t Target, st osengine.State, prev Record) (Result, bool) {
+	spec := t.Spec
+	if !st.Caps.ExplicitCommit || prev.Phase.Active() || prev.Engine != st.Engine ||
+		prev.Target != spec.ArtifactName || prev.From == "" || st.Booted != prev.From ||
+		prev.ArtifactID == "" || prev.ArtifactID != t.ArtifactID ||
+		len(prev.SHA256) != 64 || !strings.EqualFold(prev.SHA256, t.SHA256) {
+		return Result{}, false
+	}
+	rec := Record{ReleaseID: t.ReleaseID, Revision: t.Revision, Version: t.Version, Engine: st.Engine,
+		Target: spec.ArtifactName, From: prev.From, CommitTimeout: spec.CommitTimeout,
+		ArtifactID: t.ArtifactID, SHA256: strings.ToLower(t.SHA256),
+		Baseline: prev.Baseline, PreHealth: prev.PreHealth}
+	waiting, err := m.enterInstall(&rec)
+	switch {
+	case err != nil:
+		return Result{Status: StatusFailed, Error: "Cannot save the OS update state: " + err.Error()}, true
+	case waiting:
+		return Result{Status: StatusUpdating, Phase: PhaseIdle, Error: "Waiting for the agent update to finish."}, true
+	}
+	m.Log.Info("the OS image an earlier attempt installed is this release's; continuing with it", "to", rec.Target)
+	return m.install(ctx, rec, st), true
 }
 
 // enterInstall moves rec into the swap (installing) unless an agent

@@ -1011,3 +1011,56 @@ func TestAnInstallThatOutlivesTheCallIsAwaited(t *testing.T) {
 		t.Errorf("a broken install = %+v", res)
 	}
 }
+
+func TestANewDeployAdoptsTheImageAFailedAttemptStaged(t *testing.T) {
+	ctx := context.Background()
+	run := func(t *testing.T, next Target) (Result, *device) {
+		d := &device{engine: osengine.Mender, booted: "os-1",
+			failOp: map[string]error{"os.install": errors.New("failed: unit already loaded")}}
+		m := newManager(t, d)
+		if res := m.Handle(ctx, menderTarget()); res.Status != StatusFailed {
+			t.Fatalf("first attempt = %+v", res)
+		}
+		// The engine finished writing the slot after the attempt failed.
+		d.failOp, d.installed, d.pending = nil, "os-2", true
+		before := countCalls(d, "os.install")
+		res := m.Handle(ctx, next)
+		if countCalls(d, "os.install") != before {
+			t.Errorf("installed again")
+		}
+		return res, d
+	}
+	// The same image in a new deploy: reboot into it.
+	again := menderTarget()
+	again.Revision++
+	if res, _ := run(t, again); !res.Reboot || res.Phase != PhaseRebooting {
+		t.Errorf("same image = %+v", res)
+	}
+	// Another image: refused, the staged one is left alone.
+	other := menderTarget()
+	other.Revision++
+	other.ArtifactID, other.SHA256 = "art-3", strings.Repeat("b", 64)
+	if res, _ := run(t, other); res.Status != StatusFailed || res.Reboot || !strings.Contains(res.Error, "not committed") {
+		t.Errorf("another image = %+v", res)
+	}
+}
+
+func TestARefusedDeployKeepsTheRecordOfTheStagedImage(t *testing.T) {
+	ctx := context.Background()
+	d := &device{engine: osengine.Mender, booted: "os-1",
+		failOp: map[string]error{"os.install": errors.New("failed: unit already loaded")}}
+	m := newManager(t, d)
+	m.Handle(ctx, menderTarget())
+	d.failOp, d.installed, d.pending = nil, "os-2", true
+	other := menderTarget()
+	other.Revision, other.ArtifactID, other.SHA256 = 8, "art-3", strings.Repeat("b", 64)
+	if res := m.Handle(ctx, other); res.Status != StatusFailed {
+		t.Fatalf("another image = %+v", res)
+	}
+	// The image that was staged can still be deployed again and adopted.
+	again := menderTarget()
+	again.Revision = 9
+	if res := m.Handle(ctx, again); !res.Reboot {
+		t.Errorf("after a refused deploy = %+v", res)
+	}
+}
