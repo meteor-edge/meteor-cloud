@@ -83,6 +83,9 @@ METEOR_ROOTFS_MB=4096 scripts/os-image/build-mender-ab.sh --image golden.img \
   A/B image, so the device is skipped until meteorcli is updated (see below).
 - Keep the `.img` and the `.mender` of every version you ship: the `.img` flashes new
   devices, the `.mender` updates the ones in the field.
+- Create an OS release from the `.mender` of the **flashed** version too, before the first
+  OS deploy. Rollback of a device's first OS deploy returns it to that release; without it
+  there is nothing to roll back to ([rolling back](os-updates.md#rolling-back-a-deploy)).
 
 ## Flash
 

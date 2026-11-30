@@ -200,8 +200,26 @@ failure budget that pauses the deploy. A device takes a few minutes and one or t
 Each device shows the phase (`downloading`, `installing`, `rebooting`, `verifying`,
 `rolling_back`) on its Software tab while the update runs.
 
-To go back to an older OS on purpose, deploy the older release: it is a normal update in
-the other direction (a newer revision of the `os` workload).
+### Rolling back a Deploy
+
+**Rollback** on the Deploy page works for OS releases like for apps
+([deployments](deployments.md#pause-resume-cancel-rollback)): each device installs the OS
+release it had before this Deploy, reboots into it, and checks and commits it like any OS
+update. The device's own automatic rollback (an OS that does not boot or does not pass the
+check) needs no button; Rollback is for an OS that committed but that you want gone.
+
+- **A device's first OS deploy:** the device ran the OS it was flashed with. Rollback returns
+  it to the newest OS release whose `artifact_name` and engine match what the device reported
+  running when the Deploy started. Create that release **before** the first OS deploy, from
+  the `.mender` that `build-mender-ab.sh` made together with the flashed `.img`.
+- Without such a release, Rollback leaves the device as is and says why (`422
+  no_previous_release` when no device can go back). Create the release and deploy it to go
+  back.
+- Rollback needs the Deploy to be finished or paused. The rollback Deploy downloads and
+  installs the older image, so it takes as long as an update.
+
+To go back to an older OS by hand, deploy the older release: it is a normal update in the
+other direction (a newer revision of the `os` workload).
 
 ## Building images
 

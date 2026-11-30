@@ -215,6 +215,9 @@ timed out (or failed) ends as **failed**.
 - Rollback is per **workload** (systemd `unit_name`, container `container_name`,
   Compose `project_name`): rolling back a Compose Deploy only touches that
   Compose app, never a systemd unit or another container on the same device.
+- OS releases roll back the same way: each device installs its previous OS release and
+  reboots into it. For a device's first OS deploy, the previous release is the OS release of
+  the OS it was flashed with, when one exists ([OS updates](os-updates.md#rolling-back-a-deploy)).
 - Each device goes back to **its own** previous release. Devices that had
   different previous releases get one rollback Deploy per release (largest
   group first); devices for which this Deploy was the first install are left

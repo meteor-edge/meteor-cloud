@@ -307,3 +307,93 @@ def test_heartbeat_reports_the_os_phase(client: TestClient, db_session: Session)
     # A malformed report is dropped, never fails the heartbeat (that would take the device offline).
     assert bad.status_code == 200
     assert software()["phase"] is None
+
+
+def _named_os_release(client: TestClient, org_id, headers, version: str, artifact_name: str) -> dict:
+    artifact = _upload(client, org_id, headers, name=f"meteor-os-{version}")
+    created = client.post(
+        f"/api/v1/organizations/{org_id}/releases",
+        headers=headers,
+        json={
+            "name": "meteor-os",
+            "version": version,
+            "kind": "os_image",
+            "artifact_id": artifact["id"],
+            "spec": {"engine": "mender", "artifact_name": artifact_name},
+        },
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def _os_device(client: TestClient, db_session: Session, token: str, name: str, mac: str) -> dict:
+    reg = client.post("/api/v1/agent/register", json={"token": token, "mac_addresses": [mac], "name": name}).json()
+    device = db_session.get(Device, uuid.UUID(reg["device_id"]))
+    assert device is not None
+    device.metadata_ = {"capabilities": _ab()}  # runs meteor-os-1, as flashed
+    device.agent_version = "0.6.0"
+    db_session.commit()
+    return reg
+
+
+def _report_os(client: TestClient, reg: dict, release: dict, booted: str) -> None:
+    response = client.post(
+        "/api/v1/agent/heartbeat",
+        headers={"Authorization": f"Bearer {reg['device_token']}"},
+        json={
+            "capabilities": _ab(booted=booted),
+            "software_report": [
+                {
+                    "workload_key": "os",
+                    "installed_release_id": release["id"],
+                    "installed_version": release["version"],
+                    "health": "healthy",
+                    "sync_status": "in_sync",
+                    "progress_percent": 100,
+                }
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_rollback_of_a_first_os_deploy_returns_to_the_flashed_os(client: TestClient, db_session: Session) -> None:
+    org, headers, token = _setup(client, db_session)
+    flashed = _named_os_release(client, org.id, headers, "1.0", "meteor-os-1")
+    newer = _named_os_release(client, org.id, headers, "2.0", "meteor-os-2")
+    reg = _os_device(client, db_session, token, "ab-rollback", "aa:bb:cc:dd:70:01")
+    deploy = client.post(
+        f"/api/v1/organizations/{org.id}/deployments",
+        headers=headers,
+        json={"release_id": newer["id"], "target": {"device_ids": [reg["device_id"]]}},
+    )
+    assert deploy.status_code == 201, deploy.text
+    _report_os(client, reg, newer, booted="meteor-os-2")
+
+    rolled = client.post(f"/api/v1/organizations/{org.id}/deployments/{deploy.json()['id']}/rollback", headers=headers)
+    assert rolled.status_code == 201, rolled.text
+    body = rolled.json()
+    assert [(item["release_id"], item["target"]["device_ids"]) for item in body["deployments"]] == [
+        (flashed["id"], [reg["device_id"]])
+    ]
+    software = client.get(f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}/software", headers=headers).json()
+    assert {row["workload_key"]: row["desired_release_id"] for row in software}["os"] == flashed["id"]
+
+
+def test_rollback_of_a_first_os_deploy_without_a_release_of_the_flashed_os(
+    client: TestClient, db_session: Session
+) -> None:
+    org, headers, token = _setup(client, db_session)
+    newer = _named_os_release(client, org.id, headers, "2.0", "meteor-os-2")
+    reg = _os_device(client, db_session, token, "ab-no-base", "aa:bb:cc:dd:70:02")
+    deploy = client.post(
+        f"/api/v1/organizations/{org.id}/deployments",
+        headers=headers,
+        json={"release_id": newer["id"], "target": {"device_ids": [reg["device_id"]]}},
+    ).json()
+    _report_os(client, reg, newer, booted="meteor-os-2")
+    rolled = client.post(f"/api/v1/organizations/{org.id}/deployments/{deploy['id']}/rollback", headers=headers)
+    assert rolled.status_code == 422, rolled.text
+    error = rolled.json()["error"]
+    assert error["code"] == "no_previous_release"
+    assert "flashed" in error["message"] and ".mender" in error["message"]

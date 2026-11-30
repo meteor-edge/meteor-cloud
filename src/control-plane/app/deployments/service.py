@@ -511,6 +511,11 @@ class DeploymentService:
         for device in devices:
             existing = self.software_rows.get_by_workload(device_id=device.id, workload_key=workload_key)
             previous_desired = existing.desired_release_id if existing else None
+            if previous_desired is None and release.kind == ReleaseKind.OS_IMAGE:
+                # A device's first OS deploy: the OS it was flashed with is what Rollback
+                # returns to, when a release of that OS exists.
+                flashed = self._release_of_running_os(organization_id, device, exclude=release.id)
+                previous_desired = flashed.id if flashed is not None else None
             unsupported = mismatches.get(device.id) or self.unsupported_reason(device, release.kind)
             if unsupported is not None:
                 status = DeploymentDeviceStatus.SKIPPED.value
@@ -1045,7 +1050,11 @@ class DeploymentService:
         if not groups:
             raise ValidationAppError(
                 "no_previous_release",
-                "No previous desired release is recorded for this deployment.",
+                "No earlier OS release is recorded for these devices: they ran the OS they were "
+                "flashed with. Create an OS release from that image's .mender (same artifact_name) "
+                "and deploy it to go back."
+                if self._release_kind(original) == ReleaseKind.OS_IMAGE
+                else "No previous desired release is recorded for this deployment.",
             )
 
         # Validate every group before creating any Deploy, so a refusal leaves nothing half done.
@@ -1120,15 +1129,53 @@ class DeploymentService:
         except Exception:
             self.session.rollback()
             logger.exception("audit write for deployment.rollback failed")
+        no_previous_reason = (
+            "No earlier OS release: the device ran the OS it was flashed with, and no OS release "
+            "of that OS existed when this Deploy started. Create one from that image's .mender "
+            "(same artifact_name) and deploy it to go back."
+            if self._release_kind(original) == ReleaseKind.OS_IMAGE
+            else "No previous release: this Deploy was its first install, so it was left as is."
+        )
         skipped = [
             RollbackSkippedDevice(
                 device_id=device_id,
                 device_name=devices_by_id[device_id].name if device_id in devices_by_id else str(device_id),
-                reason="No previous release: this Deploy was its first install, so it was left as is.",
+                reason=no_previous_reason,
             )
             for device_id in no_previous
         ]
         return RollbackResponse(deployments=created, skipped=skipped, failed=failed)
+
+    def _release_kind(self, deployment: Deployment) -> str | None:
+        release = self.session.get(Release, deployment.release_id)
+        return release.kind if release is not None else None
+
+    def _release_of_running_os(
+        self, organization_id: uuid.UUID, device: Device, *, exclude: uuid.UUID
+    ) -> Release | None:
+        """The organization's OS release of the OS the device runs now (its reported engine and
+        ``booted`` artifact name), newest first; None when there is none."""
+        caps = (device.metadata_ or {}).get("capabilities")
+        os_caps = caps.get("os") if isinstance(caps, dict) else None
+        if not isinstance(os_caps, dict):
+            return None
+        engine, booted = os_caps.get("engine"), os_caps.get("booted")
+        if not isinstance(engine, str) or not isinstance(booted, str) or not booted:
+            return None
+        candidates = self.session.scalars(
+            select(Release)
+            .where(
+                Release.organization_id == organization_id,
+                Release.kind == ReleaseKind.OS_IMAGE,
+                Release.id != exclude,
+            )
+            .order_by(Release.created_at.desc())
+        ).all()
+        for candidate in candidates:
+            spec = candidate.spec or {}
+            if spec.get("artifact_name") == booted and spec.get("engine", "mender") == engine:
+                return candidate
+        return None
 
     def _lock_deployment(self, deployment_id: uuid.UUID) -> Deployment | None:
         """Re-load the row with SELECT ... FOR UPDATE so concurrent ticks serialize."""
