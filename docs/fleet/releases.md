@@ -29,9 +29,9 @@ Reading requires `artifact.read`. Creating and updating require `artifact.create
 
 | Kind | Artifact | Spec |
 |------|----------|------|
-| `systemd` | type `systemd` (required) | `unit_name` (required), `start` (default true) |
-| `docker` | type `docker` tarball **or** none if pulling | `container_name`, and either `image` or an artifact |
-| `docker_compose` | type `docker_compose` (required) | `project_name`, optional `env`, `registry_images` |
+| `systemd` | kind `systemd` (required) | `unit_name` (required), `start` (default true) |
+| `docker` | kind `docker` tarball **or** none if pulling | `container_name`, and either `image` or an artifact |
+| `docker_compose` | kind `docker_compose` (required) | `project_name`, optional `env`, `registry_images` |
 
 Every kind also takes an optional `health_check`: devices wait for the update to be healthy
 and roll back to their previous release if it is not. See [automatic rollback](rollback.md).

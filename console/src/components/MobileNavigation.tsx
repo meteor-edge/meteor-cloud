@@ -30,7 +30,7 @@ export function MobileNavigation() {
   const organizationId = selectedOrganization?.id;
   const organizationPath = `/organizations/${organizationId}`;
   const isPage = (page: string) => pathname.startsWith(`${organizationPath}/${page}`);
-  const artifactType = new URLSearchParams(search).get("type");
+  const artifactType = new URLSearchParams(search).get("kind");
   const role = selectedOrganization?.current_user_role;
 
   return (

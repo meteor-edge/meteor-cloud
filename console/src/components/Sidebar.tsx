@@ -163,7 +163,7 @@ export function Sidebar() {
   const orgId = selectedOrganization?.id;
   const orgPath = `/organizations/${orgId}`;
   const isPage = (page: string) => pathname.startsWith(`${orgPath}/${page}`);
-  const artifactType = new URLSearchParams(search).get("type");
+  const artifactType = new URLSearchParams(search).get("kind");
   const role = selectedOrganization?.current_user_role;
   const showMembers = canManageMembers(role);
   const showTeams = canReadTeams(role);

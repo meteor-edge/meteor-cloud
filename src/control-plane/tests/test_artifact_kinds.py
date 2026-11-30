@@ -123,6 +123,10 @@ def test_upload_refuses_a_spec_that_does_not_fit_the_kind(
     not_object = _upload(client, org.id, headers, spec='["x"]')
     assert not_object.status_code == 422
 
+    # The field from before kinds is refused, not ignored (that would upload an os_image).
+    old_field = _upload(client, org.id, headers, type="systemd")
+    assert old_field.status_code == 422
+
     # Refused before anything is stored.
     assert object_storage.objects == {}
 
@@ -171,6 +175,8 @@ def test_image_artifact_has_no_file_to_download(client: TestClient, db_session: 
     download = client.get(f"{base}/download", headers=headers)
     assert download.status_code == 409
     assert download.json()["error"]["code"] == "artifact_has_no_file"
+    link = client.post(f"{base}/download-link", headers=headers)
+    assert link.status_code == 409
 
     # Deleting an image artifact touches no object storage.
     assert client.delete(base, headers=headers).status_code == 204

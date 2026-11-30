@@ -523,6 +523,7 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
         artifact = self._require_artifact(organization_id, artifact_id)
+        _require_file(artifact)
         expires_at = datetime.now(UTC) + timedelta(seconds=self.settings.artifact_download_link_ttl_seconds)
         # No "sub" claim: the ticket must never be accepted as a user access token.
         ticket = jwt.encode(

@@ -71,6 +71,7 @@ def upload_artifact(
     description: Annotated[str | None, Form()] = None,
     metadata: Annotated[str | None, Form(description="JSON object")] = None,
     published: Annotated[bool, Form(description="OS images only: list it in Meteor Imager")] = False,
+    type: Annotated[str | None, Form(description="Removed: use kind", include_in_schema=False)] = None,
 ) -> ArtifactResponse:
     """Validate multipart metadata and upload the file for an owner or admin.
 
@@ -78,6 +79,11 @@ def upload_artifact(
     Raise RequestValidationError for invalid JSON or metadata fields; a spec that does
     not fit the kind, upload and authorization errors propagate from the service.
     """
+    if type is not None:
+        # Ignoring it would silently upload an os_image.
+        raise RequestValidationError(
+            [{"loc": ("body", "type"), "msg": "type was renamed to kind", "type": "extra_forbidden"}]
+        )
     try:
         parsed_metadata = _json_object_field("metadata", metadata) or {}
         parsed_spec = _json_object_field("spec", spec)

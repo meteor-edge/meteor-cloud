@@ -45,7 +45,8 @@ export function ArtifactsPage() {
   const { organizationId = "" } = useParams();
   const { token } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const type = parseType(searchParams.get("kind"));
+  // "type" is the name from before artifact kinds; old bookmarks keep their filter.
+  const type = parseType(searchParams.get("kind") ?? searchParams.get("type"));
   const [deviceTypeId, setDeviceTypeId] = useState("");
   // `?search=` and `?version=` let a release's artifact link land on that artifact version.
   const [version, setVersion] = useState(searchParams.get("version") ?? "");
