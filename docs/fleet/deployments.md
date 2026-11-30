@@ -6,8 +6,9 @@ the release catalog. Who **executes** the Deploy is selected with
 `DEPLOYMENT_PROVIDER`.
 
 With the default **native** provider, MeteorCloud writes **desired** software on
-each target and agents apply it (`systemd`, `docker`, `docker_compose` — see
-[Releases](releases.md)). Optional MQTT `sync_desired` wakes them to poll sooner.
+each target and agents apply it (`systemd`, `docker`, `docker_compose`, and
+`os_image` for A/B OS updates — see [Releases](releases.md) and
+[OS updates](os-updates.md)). Optional MQTT `sync_desired` wakes them to poll sooner.
 Desired software is signed per organization and verified on the device ([Signed updates](signed-updates.md)).
 Devices that reported they lack the release runtime (e.g.
 `capabilities.systemd: false`) are marked **skipped**, and so are devices that
@@ -15,10 +16,9 @@ Devices that reported they lack the release runtime (e.g.
 `immediate`, `batched` (`batch_size`, optional `delay_seconds`) or `phased`
 (canary and percentage phases with a soak time and a failure budget, see
 [Rollout strategies](#rollout-strategies)). Use **Retry failed** and
-**Rollback** on the Deploy detail page when needed. A
-future **mender** provider would create the equivalent deployment in Mender and
-store Mender’s id as `provider_ref`, while operators still use the same Releases
-and Deployments UI/API.
+**Rollback** on the Deploy detail page when needed. OS updates go through the
+same native provider: the Mender (standalone) or Kairos client on the device
+does the A/B swap; there is no Mender server.
 
 Agents download release artifacts with their device token
 (`GET /api/v1/agent/artifacts/{id}/download`) only when that artifact is on the
@@ -237,10 +237,10 @@ phases, and offline devices pick up the release when they return. Where Mender
 schedules phases by start time, MeteorCloud phases advance on results: every
 activated device finished, the soak delay passed and the failure rate is under
 budget. **Balena** moves a whole fleet to a release (with per-device pinning)
-rather than running phased campaigns. Image-based A/B partition OTA (Mender's
-root filesystem updates, balenaOS host updates) is out of scope here:
-MeteorCloud Deploys update systemd services, containers and compose
-applications.
+rather than running phased campaigns. Image-based A/B root filesystem updates
+are an `os_image` release ([OS updates](os-updates.md)): the Mender client runs
+on the device in standalone mode, and MeteorCloud plays the server's role
+(rollout, health gate, history).
 
 ## Provider
 
@@ -248,15 +248,11 @@ applications.
 |-------|---------|
 | `native` (default) | MeteorCloud writes desired software; agents download/apply |
 | `none` | Deploy routes return 404 |
-| `mender` | Stub: Deploy execute/cancel return 501 until a Mender adapter exists. Releases and Deploy history/UI still work when you implement the adapter — same APIs, execution goes to Mender |
 
-The port is `DeploymentProvider` in `app/ports/deployment.py`. Adapters live under
-`app/adapters/` (`native_deployment`, `mender_deployment`). Domain services must
-not import Mender (or other vendor) clients directly.
-
-Planned OS A/B path (Mender-friendly Pi images, kind-based routing, BYO Mender):
-[Future: Mender-friendly OS A/B](../future/mender-friendly-os-ab.md) ·
-[Future plans](../future-plans.md).
+The port is `DeploymentProvider` in `app/ports/deployment.py`; the adapter is
+`app/adapters/native_deployment.py`. Domain services must not import vendor
+clients directly. The earlier `mender` provider stub is gone: A/B OS updates are
+the `os_image` release kind on the native provider ([OS updates](os-updates.md)).
 
 ## UI
 

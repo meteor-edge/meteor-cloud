@@ -16,6 +16,7 @@ import (
 	"meteorcloud/meteorcli/internal/config"
 	"meteorcloud/meteorcli/internal/fakecp"
 	"meteorcloud/meteorcli/internal/identity"
+	"meteorcloud/meteorcli/internal/osengine"
 	"meteorcloud/meteorcli/internal/platform"
 	"meteorcloud/meteorcli/internal/state"
 )
@@ -217,5 +218,29 @@ func TestFailedHeartbeatIsRetriedAndEnrolledBeatsAtOnce(t *testing.T) {
 	}
 	if gap := calls[1].At.Sub(calls[0].At); gap < 400*time.Millisecond || gap > 1100*time.Millisecond {
 		t.Errorf("retry after %s, want 0.5-1 s", gap)
+	}
+}
+
+func TestHeartbeatReportsTheOSEngine(t *testing.T) {
+	cp := fakecp.New(t)
+	cp.On("POST", route, answer(5))
+	d := deps(t, cp, true)
+	img := filepath.Join(d.Paths.Root, osengine.ImageFile)
+	if err := os.MkdirAll(filepath.Dir(img), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(img, []byte(`{"engine":"mender","artifact_name":"meteor-os-1","board":"raspberrypi4_64"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start(t, &Module{DeployKinds: []string{"docker"}}, d)
+	b := cp.Wait(t, "POST", route, 1, 5*time.Second)[0].Body
+	caps, _ := b["capabilities"].(map[string]any)
+	osCaps, _ := caps["os"].(map[string]any)
+	if osCaps["engine"] != "mender" || osCaps["booted"] != "meteor-os-1" || osCaps["device_type"] != "raspberrypi4_64" {
+		t.Errorf("capabilities.os = %v", caps["os"])
+	}
+	kinds, _ := caps["deploy_kinds"].([]any)
+	if len(kinds) != 2 || kinds[1] != "os_image" {
+		t.Errorf("deploy_kinds = %v", kinds)
 	}
 }

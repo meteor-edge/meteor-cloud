@@ -210,7 +210,7 @@ Copy `deploy/compose/.env.example` to `deploy/compose/.env` and adjust as needed
 | `CACHE_PROVIDER` | Rate-limit adapter: `redis` (shared) or `memory` (per process) |
 | `OBJECT_STORAGE_PROVIDER` | Artifacts: `s3` (any S3-compatible API) or `filesystem` (`OBJECT_STORAGE_PATH`) |
 | `MQTT_PROVIDER` | Broker adapter: `mosquitto` (default), `emqx`, `vernemq` |
-| `DEPLOYMENT_PROVIDER` | Who *executes* Deploys: `native` (default), `none`, or `mender` (stub until adapter exists). Releases/UI stay in MeteorCloud |
+| `DEPLOYMENT_PROVIDER` | Who *executes* Deploys: `native` (default) or `none`. Releases/UI stay in MeteorCloud. A/B OS updates use `native` too ([OS updates](fleet/os-updates.md)) |
 | `OTA_PROVIDER` | Deprecated; prefer `DEPLOYMENT_PROVIDER` |
 | `DEPLOY_TICK_INTERVAL_SECONDS` | Seconds between background Deploy sweeps (batched delays, phased soak, pending timeouts). Default `60`; `0` disables |
 | `IDENTITY_PROVIDER` | Member sign-in account directory (`local` only: PostgreSQL users) |

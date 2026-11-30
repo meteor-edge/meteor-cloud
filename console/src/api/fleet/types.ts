@@ -33,9 +33,17 @@ export type DeviceGroup = {
 };
 
 export type ArtifactType =
-  "os_image" | "firmware" | "docker" | "docker_compose" | "systemd" | "configuration" | "other";
+  | "os_image"
+  | "os_update"
+  | "firmware"
+  | "docker"
+  | "docker_compose"
+  | "systemd"
+  | "configuration"
+  | "other";
 
-export type ReleaseKind = "systemd" | "docker" | "docker_compose";
+/** os_image: an A/B OS update (docs/fleet/os-updates.md), always workload "os". */
+export type ReleaseKind = "systemd" | "docker" | "docker_compose" | "os_image";
 
 export type Release = {
   id: string;
@@ -324,6 +332,8 @@ export type DeviceSoftware = {
   health: string;
   sync_status: string;
   progress_percent: number;
+  /** OS releases: downloading, installing, rebooting, verifying or rolling_back while the update runs. */
+  phase?: string | null;
   attempt_count: number;
   last_error: string | null;
   /** A user stopped it from the console; absent from older servers. */

@@ -17,13 +17,20 @@ class ReleaseKind(enum.StrEnum):
     SYSTEMD = "systemd"
     DOCKER = "docker"
     DOCKER_COMPOSE = "docker_compose"
+    # The whole root filesystem, A/B (docs/fleet/os-updates.md). One per device: workload "os".
+    OS_IMAGE = "os_image"
 
+
+# The workload key of OS releases; no app workload may use it.
+OS_WORKLOAD_KEY = "os"
 
 # Artifact type required for each kind. docker may omit an artifact when pulling by image.
 REQUIRED_ARTIFACT_TYPE: dict[ReleaseKind, ArtifactType | None] = {
     ReleaseKind.SYSTEMD: ArtifactType.SYSTEMD,
     ReleaseKind.DOCKER: ArtifactType.DOCKER,
     ReleaseKind.DOCKER_COMPOSE: ArtifactType.DOCKER_COMPOSE,
+    # Mender: a .mender file. Kairos: none (an OCI image in the registry).
+    ReleaseKind.OS_IMAGE: None,
 }
 
 
@@ -160,10 +167,60 @@ class DockerComposeSpec(BaseModel):
         return cleaned
 
 
+_ARTIFACT_NAME_RE = r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$"
+_SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+
+class OsImageSpec(BaseModel):
+    """An A/B OS release (docs/fleet/os-updates.md).
+
+    ``engine`` must be the one in the device's image (``capabilities.os.engine``).
+    ``artifact_name`` is what the device reports as booted once the update runs: the
+    agent compares it to decide that the new OS came up. Mender releases carry a
+    ``.mender`` artifact (type ``os_update``); Kairos releases name an OCI image in the
+    organization's registry (``registry: meteorcloud``), pinned to its digest on save.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    engine: Literal["mender", "kairos"] = "mender"
+    artifact_name: str = Field(min_length=1, max_length=128, pattern=_ARTIFACT_NAME_RE)
+    # Board names (capabilities.os.device_type) the image is built for; empty: any.
+    compatible_device_types: list[str] = Field(default_factory=list, max_length=32)
+    # The agent must be at least this version (x.y.z) to run the update.
+    min_agent_version: str | None = Field(default=None, pattern=r"^\d+\.\d+\.\d+$")
+    # How long the new OS has, after it booted, to pass its checks before it is rolled back.
+    commit_timeout_seconds: int = Field(default=600, ge=60, le=3600)
+    registry: Literal["meteorcloud"] | None = None
+    image: str | None = Field(default=None, max_length=512)
+    image_digest: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
+
+    @field_validator("compatible_device_types")
+    @classmethod
+    def _check_types(cls, value: list[str]) -> list[str]:
+        if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name) for name in value):
+            raise ValueError("compatible_device_types lists board names such as raspberrypi4_64")
+        return sorted(set(value))
+
+    @field_validator("image")
+    @classmethod
+    def _strip_image(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip() or None
+
+
+def version_tuple(version: str | None) -> tuple[int, int, int] | None:
+    """(major, minor, patch) of an x.y.z version (a ``-dev``-style suffix is ignored), or None."""
+    match = _SEMVER_RE.match(str(version or "").lstrip("v"))
+    return (int(match[1]), int(match[2]), int(match[3])) if match else None
+
+
 _SPEC_MODELS: dict[ReleaseKind, type[BaseModel]] = {
     ReleaseKind.SYSTEMD: SystemdSpec,
     ReleaseKind.DOCKER: DockerSpec,
     ReleaseKind.DOCKER_COMPOSE: DockerComposeSpec,
+    ReleaseKind.OS_IMAGE: OsImageSpec,
 }
 
 
@@ -185,13 +242,18 @@ def validate_release_spec(kind: ReleaseKind, spec: dict[str, Any]) -> dict[str, 
     # Unbound workloads keep the spec shape they had before application bindings existed.
     if validated.get("meteorcloud") is None:
         validated.pop("meteorcloud", None)
-    for optional in ("volumes", "resources", "secret_env", "registry_images"):
+    for optional in ("volumes", "resources", "secret_env", "registry_images", "compatible_device_types"):
         if not validated.get(optional):
             validated.pop(optional, None)
-    if validated.get("registry") is None:
-        validated.pop("registry", None)
+    for nullable in ("registry", "image", "min_agent_version") if kind == ReleaseKind.OS_IMAGE else ("registry",):
+        if validated.get(nullable) is None:
+            validated.pop(nullable, None)
     if "image_digest" in validated and validated["image_digest"] is None:
         validated.pop("image_digest")
+    if kind != ReleaseKind.OS_IMAGE and workload_key_from_spec(kind, validated) == OS_WORKLOAD_KEY:
+        raise ValidationAppError(
+            "invalid_release_spec", f"{OS_WORKLOAD_KEY!r} is reserved for OS releases; choose another name."
+        )
     return validated
 
 
@@ -207,6 +269,9 @@ def validate_artifact_for_kind(
     Raise ValidationAppError when the combination is invalid.
     """
     required = REQUIRED_ARTIFACT_TYPE[kind]
+    if kind == ReleaseKind.OS_IMAGE:
+        _validate_os_artifact(artifact_type=artifact_type, artifact_id=artifact_id, spec=spec)
+        return
     if kind == ReleaseKind.DOCKER:
         has_image = bool(spec.get("image"))
         has_artifact = artifact_id is not None
@@ -239,8 +304,30 @@ def validate_artifact_for_kind(
         )
 
 
+def _validate_os_artifact(*, artifact_type: ArtifactType | None, artifact_id: Any, spec: dict[str, Any]) -> None:
+    if spec.get("engine", "mender") == "kairos":
+        if artifact_id is not None or spec.get("registry") != "meteorcloud" or not spec.get("image"):
+            raise ValidationAppError(
+                "invalid_release_spec",
+                "A Kairos OS release names an image in the container registry (registry: meteorcloud) "
+                "and has no artifact.",
+            )
+        return
+    if spec.get("registry") or spec.get("image") or spec.get("image_digest"):
+        raise ValidationAppError("invalid_release_spec", "A Mender OS release has no container image.")
+    if artifact_id is None or artifact_type is None:
+        raise ValidationAppError("artifact_required", "A Mender OS release requires a .mender artifact (os_update).")
+    if artifact_type != ArtifactType.OS_UPDATE:
+        raise ValidationAppError(
+            "artifact_type_mismatch",
+            f"A Mender OS release requires an os_update artifact (.mender), not {artifact_type.value}.",
+        )
+
+
 def workload_key_from_spec(kind: ReleaseKind, spec: dict[str, Any]) -> str:
     """Stable per-device workload key derived from the install spec."""
+    if kind == ReleaseKind.OS_IMAGE:
+        return OS_WORKLOAD_KEY
     if kind == ReleaseKind.SYSTEMD:
         return str(spec["unit_name"])
     if kind == ReleaseKind.DOCKER:

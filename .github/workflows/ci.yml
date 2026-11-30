@@ -246,6 +246,8 @@ jobs:
         run: ./test/systemd/run.sh
       - name: Installers under systemd (--token, upgrade, first boot from .meteorenv)
         run: ./test/install/run.sh
+      - name: A/B OS image files (persistence script, mount units)
+        run: ./test/os-image/run.sh
 
   agent-contract:
     name: Agent contract (Go meteorcli)

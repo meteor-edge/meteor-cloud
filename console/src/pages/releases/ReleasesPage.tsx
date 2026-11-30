@@ -28,6 +28,7 @@ const KIND_LABELS: Record<string, string> = {
   systemd: "systemd service",
   docker: "Single container",
   docker_compose: "Compose application",
+  os_image: "OS update",
 };
 
 const SELECT_CLASS = "h-10 rounded-md border border-input bg-field text-foreground px-3 text-sm";
@@ -159,6 +160,7 @@ export function ReleasesPage() {
           <option value="systemd">systemd service</option>
           <option value="docker">Single container</option>
           <option value="docker_compose">Compose application</option>
+          <option value="os_image">OS update</option>
         </select>
       </div>
 

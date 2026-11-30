@@ -3,6 +3,7 @@ import type { Artifact, ArtifactType } from "@/api/fleet";
 /** Display order: OS images first since they are the primary artifact today. */
 export const ARTIFACT_TYPES: ArtifactType[] = [
   "os_image",
+  "os_update",
   "firmware",
   "docker",
   "docker_compose",
@@ -13,6 +14,7 @@ export const ARTIFACT_TYPES: ArtifactType[] = [
 
 export const ARTIFACT_TYPE_LABELS: Record<ArtifactType, string> = {
   os_image: "OS Image",
+  os_update: "OS update (.mender)",
   firmware: "Firmware",
   docker: "Docker image tarball",
   docker_compose: "Docker Compose",
@@ -23,6 +25,7 @@ export const ARTIFACT_TYPE_LABELS: Record<ArtifactType, string> = {
 
 export const ARTIFACT_TYPE_SECTION_LABELS: Record<ArtifactType, string> = {
   os_image: "OS Images",
+  os_update: "OS updates",
   firmware: "Firmware",
   docker: "Docker tarballs",
   docker_compose: "Docker Compose",

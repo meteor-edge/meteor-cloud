@@ -21,12 +21,14 @@ import {
   suggestedEndpointPort,
 } from "@/components/deployments/ports";
 import { agentCapabilities, supportsDeployKind } from "@/lib/agentCapabilities";
+import { skipsOsRelease } from "@/lib/osUpdate";
 import { parseYamlObject, toYaml } from "@/lib/yaml";
 
 const KIND_LABELS: Record<string, string> = {
   systemd: "systemd service",
   docker: "Single container",
   docker_compose: "Compose application",
+  os_image: "OS update",
 };
 
 const KIND_CAPABILITY: Record<string, string> = {
@@ -165,6 +167,10 @@ export function DeployWizard({
     return devices.filter((device) => {
       if (!deviceIds.includes(device.id)) {
         return false;
+      }
+      // OS releases go only to A/B devices running the release's engine (the API skips the rest).
+      if (selectedRelease.kind === "os_image") {
+        return skipsOsRelease(device, selectedRelease.spec);
       }
       // The agent's code cannot install this kind (the API skips it too).
       if (!supportsDeployKind(agentCapabilities(device), selectedRelease.kind)) {

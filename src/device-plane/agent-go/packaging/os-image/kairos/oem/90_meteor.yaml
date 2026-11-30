@@ -1,0 +1,16 @@
+# MeteorCloud on Kairos: what must survive an OS update (docs/fleet/os-updates.md).
+# /usr/local is persistent on Kairos already; /etc and /var are rebuilt from the
+# image on every boot, so the agent's config and state are bind mounts from
+# COS_PERSISTENT.
+name: MeteorCloud
+stages:
+  rootfs:
+    - name: Keep meteorcli's config and state across OS updates
+      environment_file: /run/cos/cos-layout.env
+      environment:
+        CUSTOM_BIND_MOUNTS: "/etc/meteorcli /var/lib/meteorcli /var/lib/meteorcli-helper /var/lib/docker /var/lib/containerd /etc/NetworkManager/system-connections"
+  initramfs:
+    - name: Seed meteorcli on first boot
+      if: '[ ! -x /usr/local/bin/meteorcli ]'
+      commands:
+        - install -D -m 0755 /usr/lib/meteorcli/meteorcli /usr/local/bin/meteorcli

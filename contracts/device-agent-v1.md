@@ -83,6 +83,12 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
   release that needs a feature an agent with `deploy_kinds` did not list.
 - `modules` (new in v1, additive, optional): module name to health (`running`, `starting`,
   `waiting`, `failed`, `parked`, `stopped`). The Go agent sends it; older agents may omit it.
+- `os` (new in v1, additive, optional): sent only by a device running an A/B OS image
+  (`/usr/lib/meteorcli/os-image.json`): `engine` (`mender` or `kairos`), `engine_version`,
+  `device_type`, `booted` (the running OS's `artifact_name`), `version`, `active_slot`, `pending`,
+  `explicit_commit`, `data_free_bytes`, `root_mode` (`ro-overlay`, `ro`, `rw`) and `phase`. Such an
+  agent also lists `os_image` in `deploy_kinds`. The server sends `os_image` releases only to devices
+  whose `os.engine` matches; a device without `os` is skipped, unlike other kinds.
 
 The server stores the object as sent (unknown keys kept). It cleans the three lists it reads:
 a value of the wrong type is dropped, a module with an unknown state is left out, and lists
@@ -160,7 +166,18 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    those images from MeteorCloud's registry: the agent pulls each by digest with the pull token, which
    then covers all of them, and tags it locally before `compose up`.
 
-Deploy kinds today: `systemd`, `docker`, `docker_compose`.
+8. An `os_image` item (new in v1, additive) is an A/B OS update, always with `workload_key` `os`
+   ([docs/fleet/os-updates.md](../docs/fleet/os-updates.md)). `spec.engine` is `mender` or `kairos`;
+   `spec.artifact_name` is what the device reports as booted once the update took; `spec.commit_timeout_seconds`
+   is how long the new OS has to pass its checks. Mender items carry an artifact (a `.mender` file); the agent
+   downloads it with `Range: bytes=<n>-` to resume an interrupted download (a server may answer `200` with
+   the whole file instead). Kairos items have `spec.registry` `meteorcloud`, `spec.image` and
+   `spec.image_digest`, pulled with the pull token for workload `os`. Reports carry `phase`
+   (`downloading`, `installing`, `rebooting`, `verifying`, `rolling_back`) while the update runs; the
+   device reboots once (twice on a rollback) and then reports `in_sync` (committed) or `rolled_back` /
+   `failed`. While the OS is swapped, other items wait and are reported `pending`.
+
+Deploy kinds today: `systemd`, `docker`, `docker_compose`, `os_image`.
 
 A workload the user stopped from the console is reported `in_sync` with `health` `unknown` and
 `stopped_by_user: true` (new in v1, additive). The agent neither health-checks nor re-applies it, and

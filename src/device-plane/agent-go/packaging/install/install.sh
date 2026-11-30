@@ -110,7 +110,7 @@ say "installing $BIN, units, users and directories"
 rm -f "$BIN"
 mv -f "$BIN.new" "$BIN"
 install -m 0644 "$work/packaging/meteorcli.service" "$work/packaging/meteorcli-helper.service" \
-	"$work/packaging/meteorcli-helper.socket" "$UNIT_DIR/"
+	"$work/packaging/meteorcli-helper.socket" "$work/packaging/meteorcli-os-guard.service" "$UNIT_DIR/"
 install -D -m 0644 "$work/packaging/sysusers.d/meteorcli.conf" /usr/lib/sysusers.d/meteorcli.conf
 install -D -m 0644 "$work/packaging/tmpfiles.d/meteorcli.conf" /usr/lib/tmpfiles.d/meteorcli.conf
 systemd-sysusers /usr/lib/sysusers.d/meteorcli.conf
@@ -177,6 +177,8 @@ fi
 [[ $start -eq 1 ]] || { say "installed; start with: systemctl enable --now meteorcli-helper.socket meteorcli"; exit 0; }
 
 systemctl enable meteorcli-helper.socket meteorcli.service >/dev/null 2>&1
+# Runs only on A/B OS images (ConditionPathExists=/usr/lib/meteorcli/os-image.json).
+systemctl enable meteorcli-os-guard.service >/dev/null 2>&1 || true
 systemctl restart meteorcli-helper.socket meteorcli.service
 for _ in $(seq 50); do
 	[[ -S /run/meteorcli/agent.sock ]] && break

@@ -60,7 +60,7 @@ from app.endpoints.repository import EndpointRepository
 from app.identity.models import User
 from app.ports.deployment import DeploymentProvider
 from app.registry.images import RegistryImages
-from app.releases.kinds import ReleaseKind, docker_host_ports, workload_key_from_spec
+from app.releases.kinds import ReleaseKind, docker_host_ports, version_tuple, workload_key_from_spec
 from app.releases.models import Release
 from app.releases.repository import ReleaseRepository
 from app.tenancy.models import OrganizationMembership
@@ -71,6 +71,7 @@ _KIND_LABELS = {
     ReleaseKind.SYSTEMD.value: "systemd service",
     ReleaseKind.DOCKER.value: "Single container",
     ReleaseKind.DOCKER_COMPOSE.value: "Compose application",
+    ReleaseKind.OS_IMAGE.value: "OS update",
 }
 
 
@@ -203,6 +204,32 @@ class DeploymentService:
         if required is None or required not in caps or caps.get(required):
             return None
         return f"Device lacks {required} capability."
+
+    @staticmethod
+    def os_mismatch(device: Device, spec: dict[str, Any]) -> str | None:
+        """Why the device cannot take this OS release, or None.
+
+        Strict, unlike app kinds: a device that never said it runs an A/B image is skipped,
+        because installing a root filesystem on the wrong device can leave it unbootable.
+        """
+        caps = (device.metadata_ or {}).get("capabilities")
+        os_caps = caps.get("os") if isinstance(caps, dict) else None
+        if not isinstance(os_caps, dict) or not os_caps.get("engine"):
+            return f"{device.name} does not run an A/B OS image; reflash it with one to receive OS releases."
+        engine = spec.get("engine", "mender")
+        if os_caps.get("engine") != engine:
+            return f"{device.name} runs the {os_caps.get('engine')} OS engine; this release is for {engine}."
+        types = spec.get("compatible_device_types") or []
+        if types and os_caps.get("device_type") not in types:
+            board = os_caps.get("device_type") or "unknown board"
+            return f"{device.name} is a {board}; this OS is for {', '.join(types)}."
+        needed = version_tuple(spec.get("min_agent_version"))
+        have = version_tuple(device.agent_version)
+        if needed is not None and (have is None or have < needed):
+            return f"The agent on {device.name} is too old for this OS release (needs {spec['min_agent_version']})."
+        if os_caps.get("phase") in {"installing", "rebooting", "verifying", "rolling_back"}:
+            return f"{device.name} is in the middle of another OS update."
+        return None
 
     @staticmethod
     def missing_feature(device: Device, spec: dict[str, Any]) -> str | None:
@@ -410,6 +437,10 @@ class DeploymentService:
         workload_key = workload_key_from_spec(release.kind, release.spec)
         kind_value = release.kind.value if hasattr(release.kind, "value") else str(release.kind)
         cap_name = _KIND_CAPABILITY.get(kind_value, kind_value)
+        if payload.endpoint is not None and kind_value == ReleaseKind.OS_IMAGE.value:
+            raise ValidationAppError(
+                "endpoint_requires_container", "An OS release cannot be published on the internet."
+            )
         if payload.endpoint is not None and kind_value == ReleaseKind.SYSTEMD.value:
             # A systemd release declares no port to check or route to; publish containers only.
             raise ValidationAppError(
@@ -422,6 +453,11 @@ class DeploymentService:
         images = RegistryImages(self.session)
         platforms = images.platforms(organization_id, release.spec)
         for device in devices:
+            if kind_value == ReleaseKind.OS_IMAGE.value:
+                code = "os_image_mismatch"
+                if (mismatch := self.os_mismatch(device, release.spec)) is not None:
+                    mismatches[device.id] = mismatch
+                continue
             mismatch = self.missing_feature(device, release.spec)
             code = "agent_update_needed"
             if mismatch is None:

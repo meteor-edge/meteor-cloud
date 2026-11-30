@@ -54,6 +54,10 @@ class ReleaseService:
             self.authz.require(membership, "image.read")
             return RegistryImages(self.session, self.settings).pin_all(membership.organization_id, spec, previous)
         image = spec.get("image")
+        if kind == ReleaseKind.OS_IMAGE and spec.get("registry"):
+            # A Kairos OS image: the same registry pin as a docker release.
+            self.authz.require(membership, "image.read")
+            return RegistryImages(self.session, self.settings).pin(membership.organization_id, spec, previous)
         if kind != ReleaseKind.DOCKER or not image:
             return spec
         if spec.get("registry"):

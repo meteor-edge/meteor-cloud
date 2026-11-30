@@ -94,6 +94,7 @@ class DeviceSoftwareService:
             attempt_count=row.attempt_count,
             last_error=row.last_error,
             stopped_by_user=row.stopped_by_user,
+            phase=row.phase,
             reported_at=row.reported_at,
             created_at=row.created_at,
             updated_at=row.updated_at,
@@ -235,9 +236,7 @@ class DeviceSoftwareService:
                 continue
             if row.sync_status == SoftwareSyncStatus.CANCELLED.value:
                 continue
-            release = self.releases.get(
-                organization_id=organization_id, release_id=row.desired_release_id
-            )
+            release = self.releases.get(organization_id=organization_id, release_id=row.desired_release_id)
             if release is not None and release.artifact_id == artifact_id:
                 return True
         return False
@@ -264,9 +263,7 @@ class DeviceSoftwareService:
                 continue
             if row.sync_status == SoftwareSyncStatus.CANCELLED.value:
                 continue
-            release = self.releases.get(
-                organization_id=row.organization_id, release_id=row.desired_release_id
-            )
+            release = self.releases.get(organization_id=row.organization_id, release_id=row.desired_release_id)
             if release is None:
                 continue
             artifact_sha256 = None
@@ -308,9 +305,7 @@ class DeviceSoftwareService:
                 continue
 
             if report.installed_release_id is not None:
-                release = self.releases.get(
-                    organization_id=organization_id, release_id=report.installed_release_id
-                )
+                release = self.releases.get(organization_id=organization_id, release_id=report.installed_release_id)
                 if release is None:
                     continue
                 row.installed_release_id = release.id
@@ -328,6 +323,11 @@ class DeviceSoftwareService:
                     row.progress_percent = report.progress_percent
                 if "last_error" in report.model_fields_set:
                     row.last_error = report.last_error
+                # Progress-only reports carry no phase; a finished update clears it.
+                if "phase" in report.model_fields_set:
+                    row.phase = report.phase
+                elif report.sync_status not in (None, SoftwareSyncStatus.UPDATING, SoftwareSyncStatus.PENDING):
+                    row.phase = None
 
             if replaced:
                 pass  # the deploy keeps the status it has

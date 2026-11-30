@@ -5,6 +5,8 @@ export const ARTIFACT_TYPE_FOR_KIND: Record<ReleaseKind, ArtifactType> = {
   systemd: "systemd",
   docker: "docker",
   docker_compose: "docker_compose",
+  // Mender: a .mender file. Kairos OS releases name a registry image instead.
+  os_image: "os_update",
 };
 
 /** The release kind that can install an artifact of this type, if any. */

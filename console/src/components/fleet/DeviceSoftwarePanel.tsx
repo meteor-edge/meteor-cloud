@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
 import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fleet";
+import { osPhaseLabel } from "@/lib/osUpdate";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { formatRelativeTime } from "@/lib/utils";
@@ -149,6 +150,9 @@ export function DeviceSoftwarePanel({
               <td className="px-4 py-3">
                 {SYNC_LABELS[row.sync_status] ?? row.sync_status}
                 {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
+                {osPhaseLabel(row.phase) && (
+                  <span className="block text-xs text-muted-foreground">{osPhaseLabel(row.phase)}</span>
+                )}
               </td>
               <td className="px-4 py-3">
                 {row.stopped_by_user ? (

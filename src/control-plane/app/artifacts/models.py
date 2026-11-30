@@ -35,7 +35,10 @@ from app.devices.models import DeviceType
 
 
 class ArtifactType(enum.StrEnum):
+    # A flashable disk image (.img/.img.xz) for the public OS image API and the imager.
     OS_IMAGE = "os_image"
+    # An A/B update for devices already running an A/B image (a Mender .mender file).
+    OS_UPDATE = "os_update"
     FIRMWARE = "firmware"
     DOCKER = "docker"
     DOCKER_COMPOSE = "docker_compose"

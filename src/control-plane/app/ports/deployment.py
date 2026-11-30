@@ -6,7 +6,8 @@ history (``deployments`` / ``deployment_devices``).
 ``DeploymentProvider`` is only the *execution* engine:
 
 * ``native`` — write desired software + MQTT wake-up (MeteorCloud agents)
-* ``mender`` — create/cancel the equivalent deployment in Mender (adapter later)
+* OS updates are not a provider: the native engine sends ``os_image`` releases and the
+  Mender (standalone) or Kairos client on the device installs them (docs/fleet/os-updates.md)
 * ``none`` — Deploy routes disabled
 
 Releases stay in MeteorCloud regardless of provider. Switching

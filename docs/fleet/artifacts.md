@@ -4,6 +4,11 @@ An **artifact** is a versioned file that can later be deployed to devices: an
 OS image, firmware, a Docker Compose bundle, a systemd unit, a configuration
 file, or something else. OS images are the MVP use case.
 
+Two types hold an operating system: `os_image` is a disk image (`.img`) that
+Meteor Imager writes to a new card; `os_update` is an A/B update (a Mender
+`.mender` file) that an `os_image` **release** installs on devices already
+running an A/B image ([OS updates](os-updates.md)).
+
 Artifacts are organization-scoped. An artifact is for one or several
 [device types](device-types.md) (`device_type_ids`), for example one OS image for
 Raspberry Pi 3, 4 and 5. An empty list means it applies to any device type. The

@@ -1,0 +1,20 @@
+# A/B OS images: /home is a bind mount of /data/meteorcli/home, so it is the
+# same before and after an OS update (docs/fleet/os-updates.md). Made by
+# packaging/os-image/common/make-units.sh from persistent-paths.
+[Unit]
+Description=Persistent /home (A/B OS image)
+DefaultDependencies=no
+RequiresMountsFor=/data
+Requires=meteorcli-ab-persist.service
+After=meteorcli-ab-persist.service
+ConditionPathExists=/usr/lib/meteorcli/os-image.json
+Before=local-fs.target systemd-user-sessions.service
+
+[Mount]
+What=/data/meteorcli/home
+Where=/home
+Type=none
+Options=bind
+
+[Install]
+WantedBy=local-fs.target

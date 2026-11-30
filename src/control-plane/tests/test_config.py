@@ -73,9 +73,11 @@ def test_deployment_provider_defaults_to_native() -> None:
     assert Settings(_env_file=None).deployment_provider == "native"
 
 
-def test_deployment_provider_accepts_none_and_mender() -> None:
+def test_deployment_provider_accepts_none_and_refuses_mender() -> None:
     assert Settings(_env_file=None, DEPLOYMENT_PROVIDER="none").deployment_provider == "none"
-    assert Settings(_env_file=None, DEPLOYMENT_PROVIDER="mender").deployment_provider == "mender"
+    # OS updates run through the native provider (docs/fleet/os-updates.md); no Mender server.
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, DEPLOYMENT_PROVIDER="mender")
 
 
 def test_connectivity_and_shell_providers() -> None:

@@ -1,8 +1,8 @@
 # Releases
 
 A **release** is a version of software you can deploy to devices later: a name,
-version, kind (`systemd`, `docker`, or `docker_compose`), optional artifact, and
-kind-specific install spec.
+version, kind (`systemd`, `docker`, `docker_compose`, or `os_image` for an A/B OS
+update), optional artifact, and kind-specific install spec.
 
 Releases are organization-scoped. They reference [artifacts](artifacts.md) by ID
 when the kind needs a file (systemd unit, compose bundle, or docker tarball).
@@ -32,9 +32,11 @@ Reading requires `artifact.read`. Creating and updating require `artifact.create
 | `systemd` | type `systemd` (required) | `unit_name` (required), `start` (default true) |
 | `docker` | type `docker` tarball **or** none if pulling | `container_name`, and either `image` or an artifact |
 | `docker_compose` | type `docker_compose` (required) | `project_name`, optional `env`, `registry_images` |
+| `os_image` | type `os_update` (a `.mender` file) for `engine: mender`; none for `engine: kairos` | `engine`, `artifact_name`, optional `compatible_device_types`, `min_agent_version`, `commit_timeout_seconds`; Kairos: `registry: meteorcloud` + `image`. See [OS updates](os-updates.md) |
 
-Every kind also takes an optional `health_check`: devices wait for the update to be healthy
+Every app kind also takes an optional `health_check`: devices wait for the update to be healthy
 and roll back to their previous release if it is not. See [automatic rollback](rollback.md).
+`os_image` releases have their own check after the reboot (`commit_timeout_seconds`).
 
 Uniqueness is per organization on kind + name + version (case-insensitive).
 
@@ -84,5 +86,5 @@ Releases and artifacts link both ways in the console:
 ## Deployment provider
 
 Releases always live in MeteorCloud. Who **executes** a Deploy is selected with
-`DEPLOYMENT_PROVIDER` (`native`, `none`, or `mender` stub). See
+`DEPLOYMENT_PROVIDER` (`native` or `none`). See
 [Deployments](deployments.md).

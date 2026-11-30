@@ -36,7 +36,14 @@ const RELEASE_KINDS: { id: ReleaseKind; label: string; hint: string }[] = [
     label: "Compose application",
     hint: "An app defined by Docker Compose (one or more services)",
   },
+  {
+    id: "os_image",
+    label: "OS update (A/B)",
+    hint: "The whole operating system, installed into the spare slot and kept only if it boots and passes its checks",
+  },
 ];
+
+type OsEngine = "mender" | "kairos";
 
 type CreateReleaseDialogProps = {
   token: string;
@@ -67,6 +74,10 @@ export function CreateReleaseDialog({
   const [description, setDescription] = useState("");
   const [healthGate, setHealthGate] = useState(false);
   const [healthUrl, setHealthUrl] = useState("");
+  const [osEngine, setOsEngine] = useState<OsEngine>("mender");
+  const [osArtifactName, setOsArtifactName] = useState("");
+  const [osDeviceTypes, setOsDeviceTypes] = useState("");
+  const [osCommitTimeout, setOsCommitTimeout] = useState("600");
   const [yamlText, setYamlText] = useState(
     [
       "name: camera-agent",
@@ -113,7 +124,15 @@ export function CreateReleaseDialog({
 
 
   const kindMeta = RELEASE_KINDS.find((item) => item.id === kind)!;
-  const artifactRequired = kind !== "docker";
+  const kairos = kind === "os_image" && osEngine === "kairos";
+  const artifactRequired = kind !== "docker" && !kairos;
+  const commitTimeout = Number(osCommitTimeout);
+  const osValid =
+    Boolean(osArtifactName.trim()) &&
+    Number.isInteger(commitTimeout) &&
+    commitTimeout >= 60 &&
+    commitTimeout <= 3600 &&
+    (kairos ? Boolean(image.trim()) : Boolean(artifactId));
   const canSubmit =
     !saving &&
     name.trim() &&
@@ -121,7 +140,8 @@ export function CreateReleaseDialog({
     (kind !== "docker" || Boolean(artifactId) || Boolean(image.trim())) &&
     (kind !== "systemd" || (Boolean(artifactId) && Boolean(unitName.trim()))) &&
     (kind !== "docker_compose" || (Boolean(artifactId) && Boolean(projectName.trim()))) &&
-    (kind !== "docker" || Boolean(containerName.trim()));
+    (kind !== "docker" || Boolean(containerName.trim())) &&
+    (kind !== "os_image" || osValid);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -158,8 +178,26 @@ export function CreateReleaseDialog({
       }
     }
 
+    if (kind === "os_image" && !osValid) {
+      setError(
+        kairos
+          ? "An OS update needs the artifact name, a registry image and a commit timeout of 60 to 3600 seconds."
+          : "An OS update needs a .mender artifact, the artifact name and a commit timeout of 60 to 3600 seconds.",
+      );
+      return;
+    }
+
     let spec: Record<string, unknown>;
-    if (kind === "systemd") {
+    if (kind === "os_image") {
+      const deviceTypes = osDeviceTypes.split(/[\s,]+/).filter(Boolean);
+      spec = {
+        engine: osEngine,
+        artifact_name: osArtifactName.trim(),
+        commit_timeout_seconds: commitTimeout,
+        ...(deviceTypes.length > 0 ? { compatible_device_types: deviceTypes } : {}),
+        ...(kairos ? { registry: "meteorcloud", image: image.trim() } : {}),
+      };
+    } else if (kind === "systemd") {
       spec = { unit_name: unitName.trim(), start: true };
     } else if (kind === "docker") {
       spec = {
@@ -173,7 +211,7 @@ export function CreateReleaseDialog({
         ...(registryImages.length > 0 ? { registry_images: registryImages } : {}),
       };
     }
-    if (healthGate) {
+    if (healthGate && kind !== "os_image") {
       spec.health_check = healthUrl.trim() ? { http_url: healthUrl.trim() } : {};
     }
 
@@ -183,7 +221,7 @@ export function CreateReleaseDialog({
         name: name.trim(),
         version: version.trim(),
         kind,
-        artifact_id: artifactId || null,
+        artifact_id: kairos ? null : artifactId || null,
         description: description.trim() || null,
         spec,
       });
@@ -344,6 +382,25 @@ export function CreateReleaseDialog({
             />
           </div>
 
+          {kind === "os_image" && (
+            <div className="space-y-2">
+              <Label htmlFor="release-os-engine">OS engine</Label>
+              <select
+                id="release-os-engine"
+                className={SELECT_CLASS}
+                value={osEngine}
+                onChange={(event) => setOsEngine(event.target.value as OsEngine)}
+              >
+                <option value="mender">Mender (default): .mender file, Raspberry Pi OS based</option>
+                <option value="kairos">Kairos: container image in the registry</option>
+              </select>
+              <p className="text-xs text-muted-foreground">
+                Must match the engine of the image the devices run. Devices without an A/B image are
+                skipped.
+              </p>
+            </div>
+          )}
+
           {(artifactRequired || kind === "docker") && (
             <div className="space-y-2">
               <Label htmlFor="release-artifact">
@@ -387,6 +444,64 @@ export function CreateReleaseDialog({
                 maxLength={255}
               />
             </div>
+          )}
+
+          {kind === "os_image" && (
+            <>
+              {kairos && (
+                <div className="space-y-2">
+                  <Label htmlFor="release-os-image">Registry image</Label>
+                  <Input
+                    id="release-os-image"
+                    value={image}
+                    onChange={(event) => setImage(event.target.value)}
+                    placeholder="meteor-os:2.0"
+                    maxLength={512}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    An image in this organization&apos;s registry; it is pinned to its digest when saved.
+                  </p>
+                </div>
+              )}
+              <div className="space-y-2">
+                <Label htmlFor="release-os-artifact-name">Artifact name</Label>
+                <Input
+                  id="release-os-artifact-name"
+                  value={osArtifactName}
+                  onChange={(event) => setOsArtifactName(event.target.value)}
+                  placeholder="meteor-os-2.0"
+                  maxLength={128}
+                />
+                <p className="text-xs text-muted-foreground">
+                  The name the new OS reports once it runs (the Mender artifact_name). The device keeps
+                  the update only when it boots into this name.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="release-os-device-types">Boards (optional)</Label>
+                <Input
+                  id="release-os-device-types"
+                  value={osDeviceTypes}
+                  onChange={(event) => setOsDeviceTypes(event.target.value)}
+                  placeholder="raspberrypi4_64"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="release-os-commit-timeout">Commit timeout (seconds)</Label>
+                <Input
+                  id="release-os-commit-timeout"
+                  type="number"
+                  min={60}
+                  max={3600}
+                  value={osCommitTimeout}
+                  onChange={(event) => setOsCommitTimeout(event.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  After the reboot, the new OS must reach the server and keep the apps healthy within this
+                  time, or the device goes back to the OS it ran before.
+                </p>
+              </div>
+            </>
           )}
 
           {kind === "docker" && (
@@ -446,6 +561,7 @@ export function CreateReleaseDialog({
             </>
           )}
 
+          {kind !== "os_image" && (
           <div className="space-y-2">
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -472,6 +588,7 @@ export function CreateReleaseDialog({
               </>
             )}
           </div>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="release-description">Description (optional)</Label>

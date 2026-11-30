@@ -64,6 +64,27 @@ def _modules(value: Any) -> dict[str, dict[str, Any]] | None:
     return out
 
 
+_OS_STRINGS = ("engine", "engine_version", "device_type", "booted", "version", "active_slot", "root_mode", "phase")
+
+
+def _os(value: Any) -> dict[str, Any] | None:
+    """``capabilities.os``: the A/B OS engine of the image (docs/fleet/os-updates.md)."""
+    if not isinstance(value, dict) or not isinstance(value.get("engine"), str) or not value["engine"]:
+        return None
+    out: dict[str, Any] = {}
+    for key in _OS_STRINGS:
+        item = value.get(key)
+        if isinstance(item, str) and item:
+            out[key] = item[:128]
+    for key in ("pending", "explicit_commit"):
+        if isinstance(value.get(key), bool):
+            out[key] = value[key]
+    free = value.get("data_free_bytes")
+    if isinstance(free, int) and not isinstance(free, bool) and free >= 0:
+        out["data_free_bytes"] = free
+    return out
+
+
 def normalize_capabilities(raw: dict[str, Any]) -> dict[str, Any]:
     """Return ``raw`` with ``actions``, ``deploy_kinds`` and ``modules`` cleaned.
 
@@ -76,6 +97,7 @@ def normalize_capabilities(raw: dict[str, Any]) -> dict[str, Any]:
         ("deploy_kinds", _kinds),
         ("deploy_features", _kinds),
         ("modules", _modules),
+        ("os", _os),
     ):
         if key not in out:
             continue
