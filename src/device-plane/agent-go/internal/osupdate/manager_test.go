@@ -846,7 +846,7 @@ func TestAdmitExcludes(t *testing.T) {
 	select {
 	case <-entered:
 		t.Fatal("two admissions at once")
-	default:
+	case <-time.After(200 * time.Millisecond):
 	}
 	close(release)
 	<-entered
@@ -885,9 +885,99 @@ func TestGuardRebootsOnlyWithAFallback(t *testing.T) {
 		t.Errorf("record changed: %+v", rec)
 	}
 
+	// Mender: a failed reboot request puts the waiting record back, so the
+	// unit's retry reaches the reboot again.
+	ran = nil
+	failReboot := true
+	g.Engine = &fakeEngine{st: osengine.State{Engine: "mender", Booted: "os-2", Pending: true, Caps: osengine.Caps{ExplicitCommit: true}}}
+	g.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		ran = append(ran, append([]string{name}, args...))
+		if name == "systemctl" && failReboot {
+			return nil, errors.New("reboot refused")
+		}
+		return nil, nil
+	}
+	if err := g.Expire(ctx, "rel-k"); err == nil {
+		t.Fatal("a failed reboot was not reported")
+	}
+	if rec, _ := LoadRecord(st); rec.Phase != PhaseVerifying {
+		t.Fatalf("after a failed reboot the record is %+v", rec)
+	}
+	failReboot = false
+	if err := g.Expire(ctx, "rel-k"); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := LoadRecord(st); rec.Phase != PhaseRollingBack {
+		t.Fatalf("retry did not roll back: %+v", rec)
+	}
+
+	// A committed OS is never rolled back by a late expiry.
+	_ = SaveRecord(st, Record{ReleaseID: "rel-k", Target: "os-2", Phase: PhaseVerifying, BootID: "boot-1"})
+	g.Engine = &fakeEngine{st: osengine.State{Engine: "mender", Booted: "os-2", Caps: osengine.Caps{ExplicitCommit: true}}}
+	ran = nil
+	if err := g.Expire(ctx, "rel-k"); err != nil || len(ran) != 0 {
+		t.Fatalf("expiry after the commit: %v %v", err, ran)
+	}
+
 	// An unknown boot id is an error, never a reboot.
 	boot = ""
 	if err := g.Arm(ctx); err == nil {
 		t.Error("armed with an unknown boot id")
+	}
+}
+
+func TestAnUnreadableBootIDKeepsTheInstallRecoverable(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1"}
+	m := newManager(t, d)
+	ctx := context.Background()
+	d.bootID = "" // cannot be read while the image is staged
+	m.Deps.BootID = func() string { return d.bootID }
+	res := m.Handle(ctx, menderTarget())
+	if res.Reboot || res.Phase != PhaseInstalling {
+		t.Fatalf("staged with no boot id = %+v", res)
+	}
+	d.bootID = "boot-0"
+	installs := countCalls(d, "os.install")
+	res = m.Handle(ctx, menderTarget())
+	if !res.Reboot || res.Phase != PhaseRebooting {
+		t.Fatalf("once the boot id reads = %+v", res)
+	}
+	if n := countCalls(d, "os.install"); n != installs {
+		t.Errorf("installed again: %d installs, want %d", n, installs)
+	}
+	// An unreadable id during the reboot wait is not a new boot.
+	d.bootID = ""
+	if res := m.Handle(ctx, menderTarget()); res.Status == StatusFailed || res.Phase != PhaseRebooting {
+		t.Errorf("unreadable id read as a boot change: %+v", res)
+	}
+}
+
+func TestAStagedRebootIsAskedAgainWithoutEngineState(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1"}
+	m := newManager(t, d)
+	ctx := context.Background()
+	if res := m.Handle(ctx, menderTarget()); !res.Reboot {
+		t.Fatalf("first = %+v", res)
+	}
+	d.failOp = map[string]error{"os.state": errors.New("fw_printenv: no environment")}
+	d.now = d.now.Add(time.Hour) // past the reboot retry interval
+	if res := m.Handle(ctx, menderTarget()); !res.Reboot || res.Phase != PhaseRebooting {
+		t.Errorf("reboot not asked again with an unreadable engine state: %+v", res)
+	}
+}
+
+func TestLostRecoveryRollsBackAgainWhileStillPending(t *testing.T) {
+	ctx := context.Background()
+	d := &device{engine: osengine.Mender, booted: "os-2", pending: true}
+	m := newManager(t, d)
+	damage(t, m.Store)
+	d.failOp = map[string]error{"os.rollback": errors.New("fw_setenv failed")}
+	if res, _ := m.Resume(ctx); !res.Reboot {
+		t.Fatalf("first = %+v", res)
+	}
+	// The rollback did not take: the next boot is the trial again.
+	d.bootID = "boot-9"
+	if res, _ := m.Resume(ctx); !res.Reboot || !Busy(m.Store) {
+		t.Fatalf("still pending after the reboot = %+v busy %v", res, Busy(m.Store))
 	}
 }

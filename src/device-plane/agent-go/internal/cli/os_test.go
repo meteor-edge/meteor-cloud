@@ -100,6 +100,7 @@ func TestOSToolsComeFromTheFixedPath(t *testing.T) {
 }
 
 func TestOSToolLogsAreBounded(t *testing.T) {
+	note := "\n[meteorcli: further engine output is not shown here]\n"
 	var log bytes.Buffer
 	c := &cappedLog{w: &log, max: 10}
 	for i := 0; i < 5; i++ {
@@ -107,7 +108,39 @@ func TestOSToolLogsAreBounded(t *testing.T) {
 			t.Fatalf("Write = %d, %v", n, err)
 		}
 	}
-	if !strings.HasPrefix(log.String(), "0123456789\n[meteorcli:") || strings.Count(log.String(), "[meteorcli:") != 1 {
-		t.Errorf("log = %q", log.String())
+	// Output that fits exactly has no note; the first dropped byte adds it,
+	// and nothing follows it.
+	if got := log.String(); got != "0123456789"+note {
+		t.Errorf("log = %q", got)
+	}
+	// One oversized write (the tool then exits): the note comes right away.
+	log.Reset()
+	c = &cappedLog{w: &log, max: 4}
+	if n, _ := c.Write([]byte("0123456789")); n != 10 {
+		t.Fatalf("short write %d", n)
+	}
+	if got := log.String(); got != "0123"+note {
+		t.Errorf("oversized write: %q", got)
+	}
+	// Exactly the limit: no note.
+	log.Reset()
+	c = &cappedLog{w: &log, max: 4}
+	_, _ = c.Write([]byte("0123"))
+	if got := log.String(); got != "0123" {
+		t.Errorf("exact fit: %q", got)
+	}
+}
+
+func TestOSToolCaptureAndErrorAreBounded(t *testing.T) {
+	c := &capture{max: 8}
+	if n, _ := c.Write([]byte("0123456789")); n != 8 || !c.overflow || c.buf.String() != "01234567" {
+		t.Errorf("capture: n=%d overflow=%v %q", n, c.overflow, c.buf.String())
+	}
+	long := strings.Repeat("x", 10000) + "the error"
+	if e := excerpt(long, 100); len(e) > 100+len("…") || !strings.HasSuffix(e, "the error") {
+		t.Errorf("excerpt = %d bytes", len(e))
+	}
+	if e := excerpt("short", 100); e != "short" {
+		t.Errorf("excerpt of a short text = %q", e)
 	}
 }

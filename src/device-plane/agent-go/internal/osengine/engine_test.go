@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -131,6 +132,12 @@ func TestMenderStateNeedsTheBootEnvironment(t *testing.T) {
 	if _, err := eng.State(context.Background()); err == nil {
 		t.Error("State with only mender_boot_part should fail")
 	}
+	// The GRUB answer is valid: it is used whole, not mixed with U-Boot's.
+	f.answer["grub-mender-grubenv-print upgrade_available mender_boot_part"] = "upgrade_available=0\nmender_boot_part=a\n"
+	st, err := eng.State(context.Background())
+	if err != nil || st.Pending {
+		t.Fatalf("State with a valid GRUB answer = %+v, %v", st, err)
+	}
 }
 
 func TestMenderCommands(t *testing.T) {
@@ -248,24 +255,49 @@ func TestExecInstallChecksTheFile(t *testing.T) {
 			t.Fatalf("installed a refused file: %v", c)
 		}
 	}
-	// The engine gets the file that was hashed (an open descriptor), so a
-	// file renamed into place after the check is not what it reads.
+	// The engine gets a private verified copy: neither a rename nor a write
+	// to the source after the check changes what it reads, and the copy is
+	// removed afterwards.
+	staging := filepath.Join(env.Root, DefaultStagingDir)
+	var stagedPath string
 	f.seen = func(_ []string, name string, args []string) {
 		if name != "mender-update" || len(args) < 2 || args[0] != "install" {
 			return
 		}
-		if !strings.HasPrefix(args[1], "/proc/") {
-			t.Errorf("install got path %s, not the verified descriptor", args[1])
+		stagedPath = args[1]
+		if filepath.Dir(args[1]) != staging {
+			t.Errorf("install got path %s, not a staged copy", args[1])
 		}
-		_ = os.WriteFile(path+".evil", []byte("other bytes"), 0o644)
-		_ = os.Rename(path+".evil", path)
+		if err := os.WriteFile(path+".evil", []byte("other bytes"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".evil", path); err != nil {
+			t.Fatal(err)
+		}
+		if data, _ := os.ReadFile(path); string(data) != "other bytes" {
+			t.Fatalf("the source was not replaced: %q", data)
+		}
 		if data, err := os.ReadFile(args[1]); err != nil || string(data) != "mender artifact bytes" {
-			t.Errorf("descriptor reads %q, %v", data, err)
+			t.Errorf("staged copy reads %q, %v", data, err)
 		}
 	}
 	r := Exec(ctx, env, Request{Op: OpInstall, Source: Source{File: path, SHA256: good}})
 	if !r.OK || r.State == nil || r.State.Booted != "next" {
 		t.Errorf("good file: %+v", r)
+	}
+	if _, err := os.Stat(stagedPath); stagedPath == "" || !os.IsNotExist(err) {
+		t.Errorf("the staged copy %q was kept (%v)", stagedPath, err)
+	}
+	if st, err := os.Stat(staging); err != nil || st.Mode().Perm() != 0o700 {
+		t.Errorf("staging dir: %v %v", st, err)
+	}
+	// A FIFO is refused without blocking.
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := Exec(ctx, env, Request{Op: OpInstall, Source: Source{File: fifo, SHA256: good}}); r.OK || !strings.Contains(r.Error, "regular") {
+		t.Errorf("fifo: %+v", r)
 	}
 	f.seen = nil
 	// The install worked but the state cannot be read right after: still OK.

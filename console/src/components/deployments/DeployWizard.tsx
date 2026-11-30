@@ -297,7 +297,10 @@ export function DeployWizard({
         skippedDevices[0]?.id === deviceIds[0]
       ) {
         const device = skippedDevices[0];
-        if (selectedRelease && !supportsDeployKind(agentCapabilities(device), selectedRelease.kind)) {
+        if (
+          selectedRelease &&
+          !supportsDeployKind(agentCapabilities(device), selectedRelease.kind)
+        ) {
           // The runtime may be there; the agent itself cannot install this kind.
           setError(
             `The agent on ${device.name} cannot install this kind of release. Update meteorcli on the device (Manage device), then deploy again.`,
@@ -758,10 +761,11 @@ export function DeployWizard({
                 {skippedDevices.length > 0 && (
                   <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
                     {skippedDevices.length} selected device
-                    {skippedDevices.length === 1 ? "" : "s"} cannot install{" "}
-                    {selectedRelease?.kind ?? "this"} releases (no runtime, or an agent without that
-                    deploy kind) and will be skipped: {skippedDevices.map((d) => d.name).join(", ")}
-                    .
+                    {skippedDevices.length === 1 ? "" : "s"}{" "}
+                    {selectedRelease?.kind === "os_image"
+                      ? "cannot take this OS release (no A/B image, another engine or board, an agent too old, or an OS update in progress)"
+                      : `cannot install ${selectedRelease?.kind ?? "this"} releases (no runtime, or an agent without that deploy kind)`}{" "}
+                    and will be skipped: {skippedDevices.map((d) => d.name).join(", ")}.
                   </p>
                 )}
                 {error && <p className="text-sm text-destructive">{error}</p>}

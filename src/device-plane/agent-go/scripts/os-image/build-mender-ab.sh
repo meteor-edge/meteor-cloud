@@ -49,8 +49,10 @@ die() { echo "build-mender-ab: $*" >&2; exit 1; }
 [[ "$board" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "--board is a board name such as raspberrypi4_64"
 [[ -x "$convert/docker-mender-convert" ]] || die "--mender-convert: not a mender-convert checkout"
 if [[ -z "$config" ]]; then
-  [[ "$board" =~ ^raspberrypi([345])_64$ && "$osrel" =~ ^(bookworm|trixie)$ ]] ||
-    die "no known mender-convert config for --board $board --os $osrel: pass --board-config"
+  [[ "$osrel" =~ ^(bookworm|trixie)$ ]] || die "--os must be bookworm or trixie"
+  # Match the board last: BASH_REMATCH holds the captures of the latest match.
+  [[ "$board" =~ ^raspberrypi([345])_64$ ]] ||
+    die "no known mender-convert config for --board $board: pass --board-config"
   config="configs/raspberrypi/uboot/debian/raspberrypi${BASH_REMATCH[1]}_${osrel}_64bit_config"
 fi
 [[ -f "$convert/$config" ]] || die "no mender-convert board config $config (pass --board-config)"

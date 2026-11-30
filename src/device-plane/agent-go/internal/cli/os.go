@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"unicode/utf8"
 
 	"meteorcloud/meteorcli/internal/agent"
 	"meteorcloud/meteorcli/internal/osengine"
@@ -105,7 +106,16 @@ func osExec(ctx context.Context, env *Env, stdin io.Reader) int {
 // keeps at most 1 MiB, so the logs must never crowd the answer out.
 const osLogLimit = 256 << 10
 
-// cappedLog writes the first max bytes to w, then one note, then nothing.
+// osCaptureLimit bounds what is kept of one tool run for parsing (state
+// queries print a few lines) and for its error message.
+const osCaptureLimit = 64 << 10
+
+// osErrorExcerpt bounds the tool output quoted in an error (and so in the
+// answer the helper must receive whole).
+const osErrorExcerpt = 2 << 10
+
+// cappedLog writes the first max bytes to w; the first write that drops
+// bytes is followed by one note, and nothing is written after it.
 type cappedLog struct {
 	w         io.Writer
 	max, n    int
@@ -113,17 +123,38 @@ type cappedLog struct {
 }
 
 func (c *cappedLog) Write(p []byte) (int, error) {
-	if room := c.max - c.n; room > 0 {
-		chunk := p
-		if len(chunk) > room {
-			chunk = chunk[:room]
-		}
+	if c.truncated {
+		return len(p), nil
+	}
+	chunk := p
+	if room := c.max - c.n; len(chunk) > room {
+		chunk = chunk[:max(room, 0)]
+	}
+	if len(chunk) > 0 {
 		k, _ := c.w.Write(chunk)
 		c.n += k
-	} else if !c.truncated {
+	}
+	if len(chunk) < len(p) {
 		c.truncated = true
 		fmt.Fprintln(c.w, "\n[meteorcli: further engine output is not shown here]")
 	}
+	return len(p), nil
+}
+
+// capture keeps the first max bytes of a tool's output and says whether more came.
+type capture struct {
+	buf      bytes.Buffer
+	max      int
+	overflow bool
+}
+
+func (c *capture) Write(p []byte) (int, error) {
+	room := c.max - c.buf.Len()
+	if len(p) > room {
+		c.overflow = true
+		p = p[:max(room, 0)]
+	}
+	c.buf.Write(p)
 	return len(p), nil
 }
 
@@ -153,15 +184,41 @@ func runOSTool(log io.Writer) osengine.Runner {
 		}
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Env = append([]string{"PATH=" + osToolPath, "LANG=C.UTF-8"}, extra...)
-		var buf bytes.Buffer
+		got := &capture{max: osCaptureLimit}
 		// One writer for both streams: os/exec then copies them in one goroutine.
-		w := io.MultiWriter(&buf, logged)
+		w := &both{a: got, b: logged}
 		cmd.Stdout, cmd.Stderr = w, w
 		if err := cmd.Run(); err != nil {
-			return buf.Bytes(), fmt.Errorf("%s: %w: %s", name, err, lastLines(buf.String(), 3))
+			return got.buf.Bytes(), fmt.Errorf("%s: %w: %s", name, err, excerpt(lastLines(got.buf.String(), 3), osErrorExcerpt))
 		}
-		return buf.Bytes(), nil
+		if got.overflow {
+			return got.buf.Bytes(), fmt.Errorf("%s printed more than %d KiB; its output was not read", name, osCaptureLimit>>10)
+		}
+		return got.buf.Bytes(), nil
 	}
+}
+
+// both writes to a and b and always reports the whole write (a and b drop
+// what they do not keep; the tool must never see a short write).
+type both struct{ a, b io.Writer }
+
+func (w *both) Write(p []byte) (int, error) {
+	_, _ = w.a.Write(p)
+	_, _ = w.b.Write(p)
+	return len(p), nil
+}
+
+// excerpt cuts s to at most n bytes, keeping its end (where the error is),
+// on a UTF-8 boundary.
+func excerpt(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return "…" + s
 }
 
 func lastLines(s string, n int) string {

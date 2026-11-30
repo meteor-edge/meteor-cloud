@@ -18,8 +18,10 @@ ARG VERSION=""
 ARG BOARD=raspberrypi4_64
 # The static meteorcli for the image's architecture (make agent-go-build).
 ARG METEORCLI_BIN=bin/meteorcli-linux-arm64
-# Values go into os-image.json as they are: only characters JSON keeps.
-RUN echo "${ARTIFACT_NAME}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$' \
+# Values go into os-image.json as they are: only characters JSON keeps, on
+# one line (grep matches line by line, so a newline is refused first).
+RUN [ "$(printf '%s%s%s' "${ARTIFACT_NAME}" "${VERSION}" "${BOARD}" | wc -l)" -eq 0 ] \
+ && echo "${ARTIFACT_NAME}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$' \
  && { [ -z "${VERSION}" ] || echo "${VERSION}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$'; } \
  && echo "${BOARD}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
 

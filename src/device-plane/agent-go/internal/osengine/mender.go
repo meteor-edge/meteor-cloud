@@ -72,25 +72,27 @@ func (m *mender) deviceType() string {
 }
 
 // bootEnv reads bootloader variables: U-Boot (fw_printenv) on boards, the
-// GRUB environment (grub-mender-grubenv-print) on x86. Missing tools give an
-// empty map (State then fails).
+// GRUB environment (grub-mender-grubenv-print) on x86. The first tool whose
+// answer has a valid upgrade_available (0 or 1) is used, whole: variables of
+// two backends are never mixed. No valid answer gives an empty map (State
+// then fails).
 func (m *mender) bootEnv(ctx context.Context, names ...string) map[string]string {
-	out := map[string]string{}
 	for _, tool := range []string{"fw_printenv", "grub-mender-grubenv-print"} {
 		raw, err := m.env.Run(ctx, nil, tool, names...)
 		if err != nil && len(raw) == 0 {
 			continue
 		}
+		out := map[string]string{}
 		for _, line := range strings.Split(string(raw), "\n") {
 			if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
 				out[k] = strings.TrimSpace(v)
 			}
 		}
-		if len(out) > 0 {
+		if up := out["upgrade_available"]; up == "0" || up == "1" {
 			return out
 		}
 	}
-	return out
+	return map[string]string{}
 }
 
 func (m *mender) Install(ctx context.Context, src Source) error {

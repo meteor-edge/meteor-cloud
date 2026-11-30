@@ -4,7 +4,11 @@
 set -euo pipefail
 # The device runs these with GNU coreutils (chmod/chown --reference, stat -c):
 # say so instead of failing halfway on BSD tools (macOS).
-if ! chmod --reference=/ /dev/null 2>/dev/null && ! stat -c %a / >/dev/null 2>&1; then
+probe="$(mktemp)"
+gnu=1
+chmod --reference="$probe" "$probe" 2>/dev/null && stat -c %a "$probe" >/dev/null 2>&1 || gnu=0
+rm -f "$probe"
+if [ "$gnu" = 0 ]; then
   echo "skip: test/os-image/run.sh needs GNU coreutils (Linux, or gchmod/gstat first in PATH)"
   exit 0
 fi
@@ -92,6 +96,14 @@ render() { sed -e "s|@ENGINE@|mender|" -e "s|@ARTIFACT_NAME@|os-1|" -e "s|@VERSI
 check "a rendered os-image.json is valid JSON" 'render "2026.12.0+rc1" | python3 -c "import json,sys; assert json.load(sys.stdin)[\"version\"] == \"2026.12.0+rc1\""'
 mender_build="$here/../../scripts/os-image/build-mender-ab.sh"
 kairos_build="$here/../../scripts/os-image/build-kairos.sh"
+fake_convert="$(mktemp -d)"
+printf '#!/bin/sh\nexit 0\n' >"$fake_convert/docker-mender-convert"; chmod +x "$fake_convert/docker-mender-convert"
+touch "$fake_convert/golden.img"
+mender_cfg() { bash "$mender_build" --image "$fake_convert/golden.img" --artifact-name a --version 1.0 --mender-convert "$fake_convert" "$@" 2>&1 || true; }
+check "build-mender-ab.sh maps the default board to its config" 'mender_cfg | grep -q "raspberrypi4_bookworm_64bit_config"'
+check "build-mender-ab.sh maps --board raspberrypi5_64 --os trixie" 'mender_cfg --board raspberrypi5_64 --os trixie | grep -q "raspberrypi5_trixie_64bit_config"'
+check "the Kairos Dockerfile refuses multi-line build arguments" 'grep -q "wc -l" "$pkg/kairos/Dockerfile"'
+rm -rf "$fake_convert"
 check "build-mender-ab.sh refuses a version with quotes" 'grep -q "\-\-version must match" "$mender_build"'
 check "build-kairos.sh refuses a version with quotes" 'grep -q "\-\-version must match" "$kairos_build"'
 check "the Kairos Dockerfile checks the version" 'grep -q "VERSION" "$pkg/kairos/Dockerfile" && grep -q "grep -Eq" "$pkg/kairos/Dockerfile"'

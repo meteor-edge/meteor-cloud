@@ -53,8 +53,8 @@ releases only after it has been flashed with an A/B image.
    data partition. Interrupted downloads resume with `Range` requests (S3/R2/GCS storage;
    filesystem storage restarts from the beginning). The agent first checks that the file
    fits with 512 MiB to spare. Kairos pulls an OCI image by digest instead.
-3. **Install:** the root helper re-checks the file (a regular file under the artifacts
-   directory, the signed SHA-256) and runs the engine in a short-lived systemd unit
+3. **Install:** the root helper copies the file into a root-only directory, checks the copy
+   (a regular file, the signed SHA-256) and runs the engine in a short-lived systemd unit
    (`meteorcli-os-install`). The engine writes the inactive slot and arms the bootloader
    to try it **once**.
 4. **Reboot:** the agent sends its report first, then asks the helper to reboot.
@@ -186,7 +186,9 @@ Deploy an OS release like any other ([Deployments](deployments.md)). Devices are
   (when the registry knows the image's platforms). A `.mender` artifact is checked by the
   Mender client itself (`device_types_compatible`) and by `compatible_device_types`.
 
-The deploy wizard shows the same skips before you deploy.
+The deploy wizard shows the same skips before you deploy, except the Kairos architecture
+check (the wizard does not know the registry's platforms; the server skips those devices when
+the deploy starts).
 
 Use a **phased** rollout for OS releases: a canary device or two, then batches, with a
 failure budget that pauses the deploy. A device takes a few minutes and one or two reboots.
@@ -274,8 +276,10 @@ OS where its own directories are not persistent.
 Not kept: anything else written to the root filesystem, such as packages installed by hand
 with `apt`, files in `/etc` outside the list, `/var/log` (journald). App **systemd units**
 written by the agent are reinstalled by the agent from the release it keeps on `/data`
-during the check of the new OS. Users added with the *Add user* action must be added again
-after an OS update (known limitation).
+during the check of the new OS. Users added with the *Add user* action (and their sudo
+rules) are not kept (known limitation): on Mender they must be added again after an OS
+update; on **Kairos**, where `/etc` is rebuilt from the image at every boot, they are lost
+at **every reboot**, not only after an OS update.
 
 **The device's identity files are not kept yet:** `/etc/ssh/ssh_host_*` (the SSH host keys),
 `/etc/machine-id` and the hostname come from the new slot. After an OS update, SSH warns
@@ -321,17 +325,19 @@ not run them by hand.
   the organization can change the OS of its devices: protect release permissions
   accordingly. A separate offline OS key (Mender artifact signing with `ArtifactVerifyKey`
   in the image) can be added on top without changing this design.
-- `meteorcli os exec` opens the image without following links, hashes it, and gives the
-  engine that same open file (`/proc/<pid>/fd/<n>`): renaming another file into place after
-  the check changes nothing. The `meteor` account still owns the file and could write into
-  it; that account can already run commands as root through the helper's allowlisted
-  operations (an agent-written systemd unit is one), so it is trusted with the OS anyway.
-  Mender artifact signing adds a check that does not trust it.
+- `meteorcli os exec` opens the image without following links (a FIFO or device is
+  refused), copies it into the root-only `/var/lib/meteorcli-helper/os-staging` while
+  hashing it, and gives the engine that copy, which it removes afterwards: neither a rename
+  nor a write to the agent's file after the check changes what is installed.
+  The `meteor` account can still replace the file before the copy is made; it is trusted
+  with the OS anyway (it can run commands as root through the helper's allowlisted
+  operations), and Mender artifact signing adds a check that does not trust it.
 
 ## Limits
 
 - One OS update per device at a time; app updates wait during the swap.
-- An OS image needs room on the data partition (its size + 512 MiB).
+- An OS image needs room on the data partition for two copies plus 512 MiB: the download,
+  and the private copy the root helper checks and installs from (removed after the install).
 - Filesystem artifact storage serves downloads without `Range`: an interrupted download of
   a large `.mender` starts over. Use S3/R2/GCS storage for large fleets.
 - Kairos does not support Raspberry Pi 5.

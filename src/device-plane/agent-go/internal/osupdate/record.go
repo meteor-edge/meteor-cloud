@@ -13,6 +13,7 @@
 package osupdate
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -133,27 +134,54 @@ type Status struct {
 }
 
 // LoadRecord reads os-update.json; no file is the idle record. A damaged
-// file (the store moves it aside) is replaced by a Lost record, which is
-// busy: an unreadable record must never read as idle while a swap may be
-// unresolved. When even that cannot be written, the error makes Busy true.
+// file is replaced in place (an atomic rename, so no reader ever sees it
+// missing) by a Lost record, which is busy: an unreadable record must never
+// read as idle while a swap may be unresolved. The damaged bytes are kept in
+// os-update.json.damaged. When even that cannot be written, the damaged file
+// stays and the error makes Busy true.
 func LoadRecord(st *state.Store) (Record, error) {
 	var r Record
 	if st == nil {
 		return r, nil
 	}
-	_, err := st.Read(recordFile, &r)
+	path := filepath.Join(st.Dir(), recordFile)
+	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return Record{}, nil
-	case errors.Is(err, state.ErrCorrupt):
+	case err != nil:
+		return Record{}, fmt.Errorf("state %s: %w", recordFile, err)
+	case !recordParses(raw):
+		_ = os.WriteFile(path+".damaged", raw, 0o600)
 		lost := Record{Phase: PhaseVerifying, Since: time.Now().UTC(), Lost: true,
 			LastError: "The OS update state file was damaged; recovering from the OS engine's state."}
 		if werr := SaveRecord(st, lost); werr != nil {
-			return Record{}, fmt.Errorf("%w (and could not keep a recovery record: %v)", err, werr)
+			return Record{}, fmt.Errorf("state %s is damaged (and could not keep a recovery record: %v): %w", recordFile, werr, state.ErrCorrupt)
 		}
 		return lost, nil
 	}
+	_, err = st.Read(recordFile, &r)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Record{}, nil
+	}
 	return r, err
+}
+
+// recordParses reports whether raw is a record the store can read: a JSON
+// object with a non-negative integer version (as state.Store.Read checks).
+func recordParses(raw []byte) bool {
+	var head struct {
+		Version json.Number `json:"version"`
+		Record
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return false
+	}
+	if head.Version == "" {
+		return true
+	}
+	n, err := head.Version.Int64()
+	return err == nil && n >= 0
 }
 
 // SaveRecord writes os-update.json.
@@ -250,7 +278,9 @@ func Admit(st *state.Store, fn func() error) error {
 	if st == nil {
 		return fn()
 	}
-	f, err := os.OpenFile(filepath.Join(st.Dir(), admitFile), os.O_RDWR|os.O_CREATE, 0o600)
+	// Read-only is enough for flock, and 0644 lets the agent open a lock
+	// file the root guard created first.
+	f, err := os.OpenFile(filepath.Join(st.Dir(), admitFile), os.O_RDONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return fmt.Errorf("admission lock: %w", err)
 	}
