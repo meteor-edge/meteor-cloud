@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"meteorcloud/meteorcli/internal/api"
@@ -27,7 +28,7 @@ const statusPending = "pending"
 const waitingForOS = "Waiting for the OS update to finish."
 
 // osManager builds the OS update state machine for this cycle.
-func (c *cycle) osManager(accepted []item) *osupdate.Manager {
+func (c *cycle) osManager() *osupdate.Manager {
 	d := c.r.d
 	root := d.Paths.Root
 	return &osupdate.Manager{Deps: osupdate.Deps{
@@ -43,7 +44,7 @@ func (c *cycle) osManager(accepted []item) *osupdate.Manager {
 			}
 			return t.Username, t.Password, nil
 		},
-		Health: func(ctx context.Context) map[string]string { return c.appHealth(ctx, accepted) },
+		Health: c.appHealth,
 		Persistence: func() error {
 			if root != "" {
 				return nil // a test or development tree is never an A/B device
@@ -58,7 +59,7 @@ func (c *cycle) osManager(accepted []item) *osupdate.Manager {
 }
 
 // handleOS advances the desired OS release and returns its report.
-func (c *cycle) handleOS(ctx context.Context, it item, accepted []item) (report, bool) {
+func (c *cycle) handleOS(ctx context.Context, it item) (report, bool) {
 	release, revision, _ := it.identity()
 	rec, had := c.applied[osupdate.WorkloadKey]
 	var previous *osupdate.Spec
@@ -66,7 +67,7 @@ func (c *cycle) handleOS(ctx context.Context, it item, accepted []item) (report,
 		s := osupdate.SpecFrom(map[string]any(rec.Item.spec()))
 		previous = &s
 	}
-	res := c.osManager(accepted).Handle(ctx, osupdate.Target{
+	res := c.osManager().Handle(ctx, osupdate.Target{
 		ReleaseID: release, Version: it.version(), Revision: revision,
 		ArtifactID: it.artifactID(), SHA256: it.artifactSHA256(),
 		Spec: osupdate.SpecFrom(map[string]any(it.spec())), Previous: previous,
@@ -107,28 +108,73 @@ func osReport(it item, res osupdate.Result) report {
 }
 
 // heldBack is the report of an app item while the OS is swapped: nothing for
-// an installed one (its last report stands), pending for one not installed yet.
+// an installed one (its last report stands), pending for one not installed
+// yet. It carries the item's revision, so a late report cannot pass for the
+// result of a newer deploy.
 func (c *cycle) heldBack(it item) report {
 	if rec, ok := c.applied[it.key()]; ok && c.alreadyApplied(it, rec) {
 		return nil
 	}
-	return report{"workload_key": it.key(), "sync_status": statusPending, "progress_percent": 0,
+	rep := report{"workload_key": it.key(), "sync_status": statusPending, "progress_percent": 0,
 		"health": runtime.Unknown, "last_error": waitingForOS}
+	if _, revision, ok := it.identity(); ok {
+		rep["revision"] = revision
+	}
+	return rep
 }
 
-// appHealth is each installed app workload's health, for the OS health gate.
-func (c *cycle) appHealth(ctx context.Context, accepted []item) map[string]string {
+// appHealth is the health of each app workload this device has installed,
+// for the OS health gate. It probes what is installed (the applied record),
+// not what is desired: a revision that became desired during the swap is
+// not installed yet. A workload the user stopped is skipped (it is neither
+// health-checked nor applied again), and so is one that is no longer
+// installed. A workload whose runtime is missing is unhealthy. after (on the
+// new OS): an app the swap lost (a systemd unit lives on the root
+// filesystem) is installed again from its applied record before its health
+// counts, so the gate and reconciliation do not wait on each other.
+func (c *cycle) appHealth(ctx context.Context, after bool) map[string]string {
 	out := map[string]string{}
-	for _, it := range accepted {
-		if it.kind() == osupdate.Kind || !c.tools[it.kind()] {
+	keys := make([]string, 0, len(c.applied))
+	for key := range c.applied {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		rec := c.applied[key]
+		if key == osupdate.WorkloadKey || rec.Item == nil || rec.Item.kind() == osupdate.Kind {
 			continue
 		}
-		if rec, ok := c.applied[it.key()]; !ok || !c.alreadyApplied(it, rec) {
+		it := rec.Item
+		if _, ok := c.r.runtimes[it.kind()]; !ok {
 			continue
 		}
-		out[it.key()] = c.check1(ctx, it).Status
+		if c.r.stops.Get(key).Any() {
+			continue
+		}
+		if !c.tools[it.kind()] {
+			out[key] = runtime.Unhealthy
+			continue
+		}
+		h := c.check1(ctx, it)
+		if after && h.Status != runtime.Healthy && c.restoreAfterSwap(ctx, it) {
+			h = c.check1(ctx, it)
+		}
+		out[key] = h.Status
 	}
 	return out
+}
+
+// restoreAfterSwap installs an applied app again on the new OS (its unit file
+// was on the old root filesystem) and reports whether it was installed.
+func (c *cycle) restoreAfterSwap(ctx context.Context, it item) bool {
+	release, err := c.r.d.Workloads.Acquire(ctx)
+	if err != nil {
+		return false
+	}
+	defer release()
+	c.r.d.Log.Info("installing an app again after the OS swap", "workload", it.key())
+	restored, err := c.restore(ctx, it)
+	return err == nil && restored.status() == statusInSync
 }
 
 // ensureOSImage downloads an OS image, resuming a partial download, after
@@ -174,7 +220,7 @@ func (c *cycle) ensureOSImage(ctx context.Context, key, id, expected string) err
 			c.progress(ctx, key, percent)
 		}
 	}
-	sum, err := c.r.d.API.DownloadResume(ctx, c.token, id, f, need, onProgress)
+	sum, err := c.r.d.API.DownloadResume(ctx, c.token, id, expected, f, need, onProgress)
 	if c.refused {
 		return errAuth
 	}

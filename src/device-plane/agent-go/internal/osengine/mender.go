@@ -42,7 +42,15 @@ func (m *mender) State(ctx context.Context) (State, error) {
 	}
 	st.DeviceType = m.deviceType()
 	vars := m.bootEnv(ctx, "upgrade_available", "mender_boot_part")
-	st.Pending = vars["upgrade_available"] == "1"
+	// Without upgrade_available a trial boot cannot be told from a committed
+	// one: that is an error, never "nothing pending".
+	switch vars["upgrade_available"] {
+	case "1":
+		st.Pending = true
+	case "0":
+	default:
+		return st, errors.New("cannot read upgrade_available from the boot environment (fw_printenv, grub-mender-grubenv-print)")
+	}
 	st.ActiveSlot = vars["mender_boot_part"]
 	return st, nil
 }
@@ -65,7 +73,7 @@ func (m *mender) deviceType() string {
 
 // bootEnv reads bootloader variables: U-Boot (fw_printenv) on boards, the
 // GRUB environment (grub-mender-grubenv-print) on x86. Missing tools give an
-// empty map: the state is still useful without them.
+// empty map (State then fails).
 func (m *mender) bootEnv(ctx context.Context, names ...string) map[string]string {
 	out := map[string]string{}
 	for _, tool := range []string{"fw_printenv", "grub-mender-grubenv-print"} {

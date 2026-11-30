@@ -7,7 +7,8 @@ Status: **implemented** (2026-11-30). How to use it: [OS updates](../fleet/os-up
 - **One image file**, `/usr/lib/meteorcli/os-image.json` (`engine`, `artifact_name`, `version`, `board`), replaces `os-engine.json` and `os-release.json`. Its presence is the opt-in: there is **no `os_updates` flag**.
 - **Kairos ships now** as the optional engine (adapter, Dockerfile, `oem/90_meteor.yaml`, re-pin after rollback), not later. Mender stays the default.
 - **Persistence** uses systemd bind mount units generated from `A/packaging/os-image/common/persistent-paths`, seeded by `meteorcli-ab-persist`, instead of fstab lines. The journal, `machine-id`, hostname, SSH host keys, timesync and fake-hwclock state are **not** persisted yet (§4 rows 10–13, 17–18).
-- **Not built yet:** `meteorcli helper restore` (users from *Add user* are lost on an OS update; app systemd units are reinstalled by the agent), read-only root with a RAM overlay (§15 L2; `root_mode` is reported), maintenance windows, cancel narrowing by phase, forced phased rollouts, `Range` on filesystem-storage downloads, the image lint and QEMU CI, Meteor Imager labelling.
+- **Not built yet:** `meteorcli helper restore` (users from *Add user* are lost on an OS update; app systemd units are reinstalled by the agent during verification), read-only root with a RAM overlay (§15 L2; `root_mode` is reported), maintenance windows, cancel narrowing by phase (§6.4), forced phased rollouts, `Range` on filesystem-storage downloads, the image lint and QEMU CI, the image-pipeline version gate (§ R3: nothing reads `data_migration_ack` or compares Docker/containerd versions yet), Meteor Imager labelling.
+- **Everything below this section is the original proposal** (2026-11-30, before the code). Where it says something "is implemented", "has no code" or names a milestone, read it as the plan at that time; this section and [OS updates](../fleet/os-updates.md) describe what exists.
 - A cancelled OS release still finishes a swap that has begun (`osupdate.Manager.Resume`).
 
 Paths below are shortened: `A/` = `src/device-plane/agent-go/`, `CP/` = `src/control-plane/`, `IMG/` = `../meteor-imager/`. Every claim about today's code cites `path:line`. Anything not checked in code or on hardware is marked **UNVERIFIED**.
@@ -399,7 +400,7 @@ Rules (they go into `docs/fleet/os-updates.md` in M4 and into the pipeline check
    - OS components that write `/data` (Docker, containerd, NetworkManager, journald, Mender) must read data written by either neighbouring release.
 3. **R3: pin storage formats in the image.**
    - `daemon.json` sets `"storage-driver": "overlay2"` and pins the image-store choice explicitly (`"features": {"containerd-snapshotter": false}`), so a Docker upgrade can't flip the default. Defaults for new installs change across Docker majors (**UNVERIFIED** per version).
-   - The pipeline fails if Docker/containerd major.minor or the storage driver changes from the previous release manifest, unless the release is created with `data_migration_ack: true`. The console shows a red warning, and the forced-rollback drill (§10) must pass on that image.
+   - Planned, **not built**: the pipeline should fail if Docker/containerd major.minor or the storage driver changes from the previous release manifest, unless the release is created with `data_migration_ack: true`; the console would show a red warning, and the forced-rollback drill (§10) must pass on that image. Until then the guide's rule applies: no one-way data migrations in an OS release.
 4. **R4: Mender client version.** The previous and new images must use client versions that share the `/data/mender` store format. The pipeline compares versions (**UNVERIFIED** compatibility policy).
 5. **R5: state files stay additive.** Already true by design (`A/internal/state/store.go:77-108`). New fields only; readers accept an older `version`.
 6. **R6: clean up only after commit.** Delete the `.mender`, prune old images, etc. only in `committed`.
@@ -441,7 +442,7 @@ For `os_image`, cancel is narrower than the app semantics (`docs/fleet/deploymen
 - Restore the previous desired release **only** for devices still in `pending`/`queued`, or reporting `phase=downloading`.
 - Devices past `downloading` finish to `committed` or `rolled_back`, and the response lists them.
 - **Why:** restoring the previous desired release on a device mid-install would make it immediately flash the old OS back after committing the new one.
-- Implemented in `NativeDeploymentProvider.cancel` (`native_deployment.py:88-160`) with a kind check.
+- Planned in `NativeDeploymentProvider.cancel` (`native_deployment.py:88-160`) with a kind check; **not built yet**. Today a cancel drops a download, and a device past `downloading` still finishes its swap (`osupdate.Manager.Resume`).
 
 ### 6.5 Rollback of an OS deploy
 
@@ -781,7 +782,7 @@ Kairos has a read-only, throw-away OS built in. On Mender, the image has to set 
 
 - **Tampering doesn't survive an update.** Every update rewrites the whole inactive slot.
 - **The update path is signed.** The org Ed25519 signature covers the image hash, and the helper re-hashes the file before running the engine (§3.3, §7.4).
-- **The agent can't change the OS.** It runs as `meteor` with `ProtectSystem=strict` and writes only `/var/lib/meteorcli /run/meteorcli` (`A/packaging/meteorcli.service:36,41`). The root helper runs only allowlisted operations for the meteor uid (`A/internal/helper/ops.go:198-246`).
+- **The agent process can't write the OS directly.** It runs as `meteor` with `ProtectSystem=strict` and writes only `/var/lib/meteorcli /run/meteorcli` (`A/packaging/meteorcli.service:36,41`). The root helper runs only allowlisted operations for the meteor uid (`A/internal/helper/ops.go:198-246`). This is not a boundary against whoever controls the `meteor` account: some allowlisted operations are broad (`systemd.install_unit` checks a unit's shape, not its `ExecStart`), so control of that account can run commands as root through the helper, and with them change the OS.
 
 **What's still missing:** between updates, anyone with root on the device can change the running OS, and those changes stay until the next update.
 

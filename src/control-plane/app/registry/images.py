@@ -21,6 +21,8 @@ from app.registry.catalog import pin_tag, registry_client
 from app.registry.models import ContainerImage, RegistryNamespace
 from app.registry.schemas import PULL_PASSWORD_SECONDS, REFERENCE_RE, AgentPullTokenResponse
 from app.registry.service import namespace_for
+from app.releases.kinds import OS_WORKLOAD_KEY
+from app.releases.models import Release
 from app.tenancy.models import Organization
 
 logger = logging.getLogger(__name__)
@@ -193,11 +195,25 @@ class RegistryImages:
                 DeviceSoftware.organization_id == device.organization_id,
             )
         )
-        if row is None or row.desired_release_id is None or row.sync_status == SoftwareSyncStatus.CANCELLED.value:
+        if row is None:
             return set()
+        specs: list[dict[str, Any]] = []
+        if row.desired_release_id is not None and row.sync_status != SoftwareSyncStatus.CANCELLED.value:
+            specs.append(row.desired_spec or {})
+        if (
+            workload_key == OS_WORKLOAD_KEY
+            and row.installed_release_id is not None
+            and row.installed_release_id != row.desired_release_id
+        ):
+            # Kairos keeps a rollback only after re-installing the OS that ran before
+            # (docs/fleet/os-updates.md): its image stays pullable until the device
+            # reports the new release installed.
+            installed = self.session.get(Release, row.installed_release_id)
+            if installed is not None and installed.organization_id == device.organization_id:
+                specs.append(installed.spec or {})
         host = f"{self.settings.registry_public_host}/"
         found = set()
-        for image, _ in registry_images(row.desired_spec or {}):
+        for image, _ in (pair for spec in specs for pair in registry_images(spec)):
             repository = image.removeprefix(host).rpartition(":")[0]
             namespace = self.session.get(RegistryNamespace, repository.partition("/")[0])
             # Specs are written by us, but the namespace decides whose images a device can read.

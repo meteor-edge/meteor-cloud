@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { deviceOsEngine, osPhaseLabel, skipsOsRelease } from "@/lib/osUpdate";
+import { deviceOsEngine, osPhaseLabel, skipsOsRelease, versionTuple } from "@/lib/osUpdate";
 
 describe("osPhaseLabel", () => {
   it("describes each phase", () => {
@@ -31,5 +31,37 @@ describe("skipsOsRelease", () => {
     expect(skipsOsRelease({ metadata: null }, { engine: "mender" })).toBe(true);
     expect(skipsOsRelease(ab("kairos"), { engine: "mender" })).toBe(true);
     expect(deviceOsEngine(ab("mender"))).toBe("mender");
+  });
+});
+
+describe("skipsOsRelease mirrors the server's other checks", () => {
+  const pi4 = (extra: Record<string, unknown> = {}, agent: string | null = "0.6.0") => ({
+    agent_version: agent,
+    metadata: {
+      capabilities: { os: { engine: "mender", device_type: "raspberrypi4_64", ...extra } },
+    },
+  });
+
+  it("skips a board the release is not for", () => {
+    expect(skipsOsRelease(pi4(), { compatible_device_types: ["raspberrypi5_64"] })).toBe(true);
+    expect(skipsOsRelease(pi4(), { compatible_device_types: ["raspberrypi4_64"] })).toBe(false);
+    expect(skipsOsRelease(pi4(), { compatible_device_types: [] })).toBe(false);
+  });
+
+  it("skips an agent that is too old or does not say its version", () => {
+    expect(skipsOsRelease(pi4({}, "0.5.9"), { min_agent_version: "0.6.0" })).toBe(true);
+    expect(skipsOsRelease(pi4({}, null), { min_agent_version: "0.6.0" })).toBe(true);
+    expect(skipsOsRelease(pi4({}, "v0.6.1-dev"), { min_agent_version: "0.6.0" })).toBe(false);
+    expect(skipsOsRelease(pi4({}, "0.10.0"), { min_agent_version: "0.9.3" })).toBe(false);
+  });
+
+  it("skips a device in the middle of another OS update", () => {
+    expect(skipsOsRelease(pi4({ phase: "verifying" }), {})).toBe(true);
+    expect(skipsOsRelease(pi4({ phase: "downloading" }), {})).toBe(false);
+  });
+
+  it("reads versions like the server", () => {
+    expect(versionTuple("v1.2.3-rc1")).toEqual([1, 2, 3]);
+    expect(versionTuple("latest")).toBeNull();
   });
 });

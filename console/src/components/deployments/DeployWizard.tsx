@@ -168,7 +168,7 @@ export function DeployWizard({
       if (!deviceIds.includes(device.id)) {
         return false;
       }
-      // OS releases go only to A/B devices running the release's engine (the API skips the rest).
+      // OS releases: the same checks as the API (engine, board, agent version, an update in progress).
       if (selectedRelease.kind === "os_image") {
         return skipsOsRelease(device, selectedRelease.spec);
       }
@@ -192,8 +192,9 @@ export function DeployWizard({
   }, [selectedRelease, deviceIds, devices]);
 
   const singleDevice = deviceIds.length === 1 && groupIds.length === 0;
-  // A systemd release declares no port to route to; only containers can be published.
-  const publishableKind = selectedRelease?.kind !== "systemd";
+  // Only containers declare a port to route to: systemd and OS releases are never published.
+  const publishableKind =
+    selectedRelease?.kind === "docker" || selectedRelease?.kind === "docker_compose";
   const canPublish = singleDevice && publishableKind;
   const endpointsQuery = useQuery({
     queryKey: ["endpoints", organizationId, deviceIds[0], token],

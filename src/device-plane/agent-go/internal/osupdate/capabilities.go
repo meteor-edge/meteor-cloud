@@ -17,7 +17,7 @@ func Capabilities(p config.Paths, st *state.Store, statfs func(string) (total, f
 	}
 	c := &api.OSCapabilities{Engine: img.Engine, Booted: img.ArtifactName, Version: img.Version, DeviceType: img.Board,
 		ExplicitCommit: img.Engine == osengine.Mender, RootMode: RootMode(p.Root)}
-	if s, ok := LoadStatus(st); ok && s.Engine == img.Engine {
+	if s, ok := CurrentStatus(p.Root, st); ok && s.Engine == img.Engine {
 		c.EngineVersion, c.ActiveSlot, c.Pending, c.ExplicitCommit = s.Version, s.Slot, s.Pending, s.Explicit
 		if s.Booted != "" {
 			c.Booted = s.Booted
@@ -35,6 +35,16 @@ func Capabilities(p config.Paths, st *state.Store, statfs func(string) (total, f
 		c.Phase = string(r.Phase)
 	}
 	return c
+}
+
+// CurrentStatus is the cached engine state when it was read in this boot: a
+// state from before a reboot names the other slot, so it is not used.
+func CurrentStatus(root string, st *state.Store) (Status, bool) {
+	s, ok := LoadStatus(st)
+	if !ok || s.BootID == "" || s.BootID != BootID(root) {
+		return Status{}, false
+	}
+	return s, true
 }
 
 // DeployKinds adds os_image to kinds when this device can install OS releases.

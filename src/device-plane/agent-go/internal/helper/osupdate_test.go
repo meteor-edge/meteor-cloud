@@ -53,6 +53,9 @@ func TestOSStateRunsTheEngineInATransientUnit(t *testing.T) {
 	if err := json.Unmarshal(out, &resp); err != nil || !resp.OK || resp.State == nil || resp.State.Booted != "os-1" {
 		t.Fatalf("os.state = %s, %v", out, err)
 	}
+	if len(o.args) < 5 {
+		t.Fatalf("the engine did not run in a unit: args %v", o.args)
+	}
 	if o.args[0] != "systemd-run" || !slices.Contains(o.args, "--unit=meteorcli-os-state") || !slices.Contains(o.args, "--wait") {
 		t.Errorf("ran %v", o.args)
 	}

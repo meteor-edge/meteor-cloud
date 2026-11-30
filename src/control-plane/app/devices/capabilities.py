@@ -65,18 +65,24 @@ def _modules(value: Any) -> dict[str, dict[str, Any]] | None:
 
 
 _OS_STRINGS = ("engine", "engine_version", "device_type", "booted", "version", "active_slot", "root_mode", "phase")
+_OS_BOOLS = ("pending", "explicit_commit")
 
 
 def _os(value: Any) -> dict[str, Any] | None:
-    """``capabilities.os``: the A/B OS engine of the image (docs/fleet/os-updates.md)."""
+    """``capabilities.os``: the A/B OS engine of the image (docs/fleet/os-updates.md).
+
+    Known keys are cleaned (a wrong type is dropped); keys a newer agent sends are kept
+    as sent, like every other capability (contracts/device-agent-v1.md).
+    """
     if not isinstance(value, dict) or not isinstance(value.get("engine"), str) or not value["engine"]:
         return None
-    out: dict[str, Any] = {}
+    known = {*_OS_STRINGS, *_OS_BOOLS, "data_free_bytes"}
+    out: dict[str, Any] = {key: item for key, item in value.items() if key not in known}
     for key in _OS_STRINGS:
         item = value.get(key)
         if isinstance(item, str) and item:
             out[key] = item[:128]
-    for key in ("pending", "explicit_commit"):
+    for key in _OS_BOOLS:
         if isinstance(value.get(key), bool):
             out[key] = value[key]
     free = value.get("data_free_bytes")

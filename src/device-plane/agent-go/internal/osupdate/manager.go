@@ -24,9 +24,10 @@ const (
 // rebootRetry is how long a requested reboot may take before it is asked again.
 const rebootRetry = 10 * time.Minute
 
-// maxDownloadAttempts is how many cycles a failing download is retried
-// (resuming each time) before the update fails.
-const maxDownloadAttempts = 20
+// maxAttempts is how many cycles a failing step that may pass later (a
+// download, which resumes; a registry credential; a Kairos re-pin) is
+// retried before the update fails.
+const maxAttempts = 20
 
 // Caller is the root helper (helper.Client).
 type Caller interface {
@@ -70,8 +71,11 @@ type Deps struct {
 	RemoveArtifact func(artifactID string)
 	// PullCredential is a short-lived registry password for the os workload (Kairos).
 	PullCredential func(ctx context.Context) (username, password string, err error)
-	// Health returns each installed app workload's health (healthy, unhealthy, ...).
-	Health func(ctx context.Context) map[string]string
+	// Health returns each installed app workload's health (healthy, unhealthy,
+	// ...), keyed by workload; a workload that is no longer installed is not in
+	// it. after is true on the new OS: workloads the swap lost (systemd units
+	// live on the root filesystem) are installed again before they are checked.
+	Health func(ctx context.Context, after bool) map[string]string
 	// Persistence checks that identity, state and the agent live on storage
 	// that survives an OS swap; nil error when they do.
 	Persistence func() error
@@ -166,10 +170,16 @@ func (m *Manager) Handle(ctx context.Context, t Target) Result {
 
 	if rec.Phase.Active() && !rec.same(t.ReleaseID, t.Revision) {
 		if rec.Phase != PhaseDownloading {
-			// The swap has begun: finish it before anything else.
-			res := m.step(ctx, rec, st)
-			if res.Error == "" {
+			// The swap has begun: finish it before anything else. Its outcome
+			// is not this release's: t stays "updating" until its own update.
+			prev := m.step(ctx, rec, st)
+			res := Result{Status: StatusUpdating, Phase: prev.Phase, Percent: 0, Reboot: prev.Reboot,
+				Error: "Finishing an earlier OS update first."}
+			if rec.Target != "" {
 				res.Error = fmt.Sprintf("Finishing the OS update to %s first.", rec.Target)
+			}
+			if prev.Error != "" {
+				res.Error += " " + prev.Error
 			}
 			return res
 		}
@@ -216,7 +226,7 @@ func (m *Manager) Resume(ctx context.Context) (Result, bool) {
 // start begins an update to t, or reports it as installed.
 func (m *Manager) start(ctx context.Context, t Target, st osengine.State) Result {
 	spec := t.Spec
-	if st.Booted == spec.ArtifactName && spec.ArtifactName != "" && !st.Pending {
+	if spec.Engine == st.Engine && st.Booted == spec.ArtifactName && spec.ArtifactName != "" && !st.Pending {
 		rec := Record{ReleaseID: t.ReleaseID, Revision: t.Revision, Version: t.Version, Engine: st.Engine, Target: spec.ArtifactName, From: st.Booted}
 		_ = m.save(&rec, PhaseCommitted)
 		return Result{Status: StatusInSync, Percent: 100, Phase: PhaseCommitted, Healthy: true, Applied: true}
@@ -242,26 +252,47 @@ func (m *Manager) start(ctx context.Context, t Target, st osengine.State) Result
 	if t.Previous != nil {
 		rec.Previous = t.Previous.OCIRef()
 	}
-	first := PhaseDownloading
 	switch kind := sourceKind(st.Caps); kind {
 	case osengine.SourceFile:
 		if t.ArtifactID == "" || len(t.SHA256) != 64 {
 			return fail("The release has no OS image file (artifact) with a checksum.")
 		}
 		rec.ArtifactID, rec.SHA256 = t.ArtifactID, strings.ToLower(t.SHA256)
+		if err := m.save(&rec, PhaseDownloading); err != nil {
+			return Result{Status: StatusFailed, Error: "Cannot save the OS update state: " + err.Error()}
+		}
 	case osengine.SourceOCI:
 		if rec.OCIRef = spec.OCIRef(); !osengine.ValidOCIRef(rec.OCIRef) {
 			return fail("The release has no OS image pinned by digest.")
 		}
-		first = PhaseInstalling // the engine pulls the image itself
+		// The engine pulls the image itself: straight to the swap.
+		waiting, err := m.enterInstall(&rec)
+		switch {
+		case err != nil:
+			return Result{Status: StatusFailed, Error: "Cannot save the OS update state: " + err.Error()}
+		case waiting:
+			return Result{Status: StatusUpdating, Phase: PhaseIdle, Error: "Waiting for the agent update to finish."}
+		}
 	default:
 		return fail("This device's OS engine takes no source this agent knows.")
 	}
-	if err := m.save(&rec, first); err != nil {
-		return Result{Status: StatusFailed, Error: "Cannot save the OS update state: " + err.Error()}
-	}
 	m.Log.Info("OS update started", "from", rec.From, "to", rec.Target, "engine", rec.Engine)
 	return m.step(ctx, rec, st)
+}
+
+// enterInstall moves rec into the swap (installing) unless an agent
+// self-update holds the device. The check and the save happen under the
+// admission lock that update_agent takes too, so the two cannot both start.
+func (m *Manager) enterInstall(rec *Record) (waiting bool, err error) {
+	err = Admit(m.Store, func() error {
+		if m.AgentUpdatePending != nil && m.AgentUpdatePending() {
+			waiting = true
+			return nil
+		}
+		rec.Attempts = 0
+		return m.save(rec, PhaseInstalling)
+	})
+	return waiting, err
 }
 
 // ErrPermanent marks a download error that retrying cannot fix (wrong
@@ -280,6 +311,9 @@ func sourceKind(c osengine.Caps) string {
 // step runs the record's current phase, and the next ones while they need
 // no waiting.
 func (m *Manager) step(ctx context.Context, rec Record, st osengine.State) Result {
+	if rec.Lost {
+		return m.recoverLost(ctx, rec, st)
+	}
 	for {
 		switch rec.Phase {
 		case PhaseDownloading:
@@ -288,14 +322,18 @@ func (m *Manager) step(ctx context.Context, rec Record, st osengine.State) Resul
 				if ctx.Err() != nil {
 					return m.progress(rec, "The download was interrupted; it resumes next time.")
 				}
-				if rec.Attempts++; rec.Attempts < maxDownloadAttempts && !permanent(err) {
+				if rec.Attempts++; rec.Attempts < maxAttempts && !permanent(err) {
 					_ = SaveRecord(m.Store, rec)
 					return m.progress(rec, fmt.Sprintf("Download attempt %d failed (%v); it resumes next time.", rec.Attempts, err))
 				}
 				return m.failed(&rec, "Download failed: "+err.Error())
 			}
-			if err := m.save(&rec, PhaseInstalling); err != nil {
+			waiting, err := m.enterInstall(&rec)
+			switch {
+			case err != nil:
 				return m.failed(&rec, err.Error())
+			case waiting:
+				return m.progress(rec, "The OS image is downloaded; waiting for the agent update to finish.")
 			}
 		case PhaseInstalling:
 			return m.install(ctx, rec, st)
@@ -306,13 +344,17 @@ func (m *Manager) step(ctx context.Context, rec Record, st osengine.State) Resul
 			if st.Booted != rec.Target {
 				return m.bootedOther(ctx, rec, st)
 			}
-			rec.VerifyStart = m.Uptime()
+			rec.VerifyStart, rec.VerifyBootID = m.Uptime(), m.BootID()
 			if err := m.save(&rec, PhaseVerifying); err != nil {
 				return m.failed(&rec, err.Error())
 			}
 		case PhaseVerifying:
 			return m.verify(ctx, rec, st)
 		case PhaseRollingBack:
+			if rec.Repin {
+				// Kairos runs the previous OS; installing it again failed before.
+				return m.bootedOther(ctx, rec, st)
+			}
 			if m.BootID() == rec.BootID {
 				return m.awaitReboot(rec)
 			}
@@ -323,14 +365,37 @@ func (m *Manager) step(ctx context.Context, rec Record, st osengine.State) Resul
 	}
 }
 
-// install writes the inactive slot and asks for the reboot.
+// install writes the inactive slot and asks for the reboot. A restart can
+// land here after the engine already acted (power lost before rebooting was
+// saved), so the live state decides first: the target already runs (a trial
+// boot: verify it), the image is staged and waits for the reboot, or nothing
+// happened yet (install).
 func (m *Manager) install(ctx context.Context, rec Record, st osengine.State) Result {
+	if rec.From == "" {
+		rec.From = st.Booted
+	}
+	switch {
+	case rec.Target != rec.From && st.Booted == rec.Target:
+		m.Log.Info("the new OS already runs; verifying it", "os", rec.Target)
+		rec.VerifyStart, rec.VerifyBootID = m.Uptime(), m.BootID()
+		if err := m.save(&rec, PhaseVerifying); err != nil {
+			return m.failed(&rec, err.Error())
+		}
+		return m.verify(ctx, rec, st)
+	case st.Pending && st.Booted == rec.From:
+		m.Log.Info("the OS image is already installed; rebooting into it", "to", rec.Target)
+		return m.staged(rec)
+	}
 	req := map[string]any{"engine": rec.Engine}
 	if rec.OCIRef != "" {
 		req["oci_ref"] = rec.OCIRef
 		if m.PullCredential != nil {
 			user, pass, err := m.PullCredential(ctx)
 			if err != nil {
+				if rec.Attempts++; rec.Attempts < maxAttempts && ctx.Err() == nil {
+					_ = SaveRecord(m.Store, rec)
+					return m.progress(rec, fmt.Sprintf("No registry credential for the OS image yet (%v); trying again next time.", err))
+				}
 				return m.failed(&rec, "No registry credential for the OS image: "+err.Error())
 			}
 			req["username"], req["password"] = user, pass
@@ -338,10 +403,17 @@ func (m *Manager) install(ctx context.Context, rec Record, st osengine.State) Re
 	} else {
 		req["artifact_id"], req["sha256"] = rec.ArtifactID, rec.SHA256
 	}
-	if m.Health != nil {
-		rec.PreHealth = m.Health(ctx)
+	if !rec.Baseline {
+		// The health before the swap, kept before the engine acts so a restart
+		// after the install still has it.
+		if m.Health != nil {
+			rec.PreHealth = m.Health(ctx, false)
+		}
+		rec.Baseline = true
+		if err := SaveRecord(m.Store, rec); err != nil {
+			return m.failed(&rec, "Cannot save the OS update state: "+err.Error())
+		}
 	}
-	rec.From = st.Booted
 	m.Log.Info("installing the OS image into the inactive slot", "to", rec.Target)
 	if _, err := m.call(ctx, osengine.OpInstall, req); err != nil {
 		if ctx.Err() != nil {
@@ -350,11 +422,16 @@ func (m *Manager) install(ctx context.Context, rec Record, st osengine.State) Re
 		}
 		return m.failed(&rec, "Install failed: "+err.Error())
 	}
-	rec.BootID = m.BootID()
+	m.Log.Info("OS image installed; rebooting into it", "to", rec.Target)
+	return m.staged(rec)
+}
+
+// staged saves that the image waits for the reboot, and asks for it.
+func (m *Manager) staged(rec Record) Result {
+	rec.BootID, rec.Attempts = m.BootID(), 0
 	if err := m.save(&rec, PhaseRebooting); err != nil {
 		return m.failed(&rec, err.Error())
 	}
-	m.Log.Info("OS image installed; rebooting into it", "to", rec.Target)
 	res := m.progress(rec, "")
 	res.Reboot = true
 	return res
@@ -376,9 +453,18 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 	if st.Booted != rec.Target {
 		return m.bootedOther(ctx, rec, st)
 	}
-	problem := m.gate(ctx, rec)
-	if problem == "" {
-		if st.Caps.ExplicitCommit && st.Pending {
+	if rec.VerifyBootID != m.BootID() {
+		// Verification began in an earlier boot: this boot gets a full window.
+		rec.VerifyStart, rec.VerifyBootID = m.Uptime(), m.BootID()
+		_ = m.save(&rec, PhaseVerifying)
+	}
+	problem := ""
+	// An engine with an explicit commit that has nothing pending already
+	// committed this OS (the record could not be saved afterwards): finish,
+	// without asking the gate again.
+	if !(st.Caps.ExplicitCommit && !st.Pending) {
+		problem = m.gate(ctx, rec)
+		if problem == "" && st.Caps.ExplicitCommit {
 			if _, err := m.call(ctx, osengine.OpCommit, map[string]any{"engine": rec.Engine}); err != nil {
 				problem = "Commit failed: " + err.Error()
 			}
@@ -388,6 +474,7 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 		rec.LastError = ""
 		if err := m.save(&rec, PhaseCommitted); err != nil {
 			m.Log.Error("save the committed OS update", "err", err)
+			return m.progress(rec, "The new OS is committed, but saving that failed ("+err.Error()+"); trying again next time.")
 		}
 		if m.RemoveArtifact != nil && rec.ArtifactID != "" {
 			m.RemoveArtifact(rec.ArtifactID)
@@ -396,10 +483,6 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 		return Result{Status: StatusInSync, Percent: 100, Phase: PhaseCommitted, Healthy: true, Applied: true}
 	}
 	now := m.Uptime()
-	if now < rec.VerifyStart { // another boot of the same OS
-		rec.VerifyStart = now
-		_ = m.save(&rec, PhaseVerifying)
-	}
 	timeout := rec.CommitTimeout
 	if timeout <= 0 {
 		timeout = DefaultCommitTimeout
@@ -410,6 +493,12 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 	m.Log.Warn("the new OS failed its checks; rolling back", "os", rec.Target, "problem", problem)
 	rec.LastError = "The new OS failed its checks: " + problem
 	if _, err := m.call(ctx, osengine.OpRollback, map[string]any{"engine": rec.Engine}); err != nil {
+		if !(st.Caps.ExplicitCommit && st.Pending) {
+			// No uncommitted trial to abandon (Kairos keeps any OS that booted):
+			// a reboot would come back here. Try again next cycle.
+			_ = m.save(&rec, PhaseVerifying)
+			return m.progress(rec, rec.LastError+" Selecting the previous OS failed ("+err.Error()+"); trying again.")
+		}
 		// An uncommitted trial boot returns to the old slot on reboot anyway.
 		m.Log.Warn("engine rollback failed; rebooting without committing", "err", err)
 	}
@@ -434,10 +523,11 @@ func (m *Manager) gate(ctx context.Context, rec Record) string {
 	if m.Health == nil || len(rec.PreHealth) == 0 {
 		return ""
 	}
-	now := m.Health(ctx)
+	now := m.Health(ctx, true)
 	var bad []string
 	for key, before := range rec.PreHealth {
-		if before == "healthy" && now[key] != "healthy" {
+		// A workload removed since (no longer installed) is not a regression.
+		if after, installed := now[key]; installed && before == "healthy" && after != "healthy" {
 			bad = append(bad, key)
 		}
 	}
@@ -460,13 +550,24 @@ func (m *Manager) bootedOther(ctx context.Context, rec Record, st osengine.State
 	}
 	if !st.Caps.PersistentRollback {
 		// Kairos: a fallback boot lasts one boot. Install the previous image
-		// again so the next reboot keeps the old OS.
+		// again so the next reboot keeps the old OS; retry while it fails.
 		if rec.Previous == "" {
 			msg += " The rollback lasts until the next reboot: deploy the previous OS release to keep it."
-		} else if res := m.repin(ctx, &rec); res != "" {
-			msg += " " + res
+		} else if note := m.repin(ctx, &rec); note != "" {
+			if !rec.Repin {
+				rec.Repin, rec.Attempts = true, 0
+			}
+			if rec.Attempts++; rec.Attempts < maxAttempts {
+				rec.LastError = msg
+				if err := m.save(&rec, PhaseRollingBack); err != nil {
+					m.Log.Error("save the OS rollback", "err", err)
+				}
+				return m.progress(rec, msg+" "+note+" Trying again.")
+			}
+			msg += " " + note
 		}
 	}
+	rec.Repin = false
 	rec.LastError = msg
 	if err := m.save(&rec, PhaseRolledBack); err != nil {
 		m.Log.Error("save the rolled back OS update", "err", err)
@@ -483,14 +584,42 @@ func (m *Manager) bootedOther(ctx context.Context, rec Record, st osengine.State
 func (m *Manager) repin(ctx context.Context, rec *Record) string {
 	req := map[string]any{"engine": rec.Engine, "oci_ref": rec.Previous}
 	if m.PullCredential != nil {
-		if user, pass, err := m.PullCredential(ctx); err == nil {
-			req["username"], req["password"] = user, pass
+		user, pass, err := m.PullCredential(ctx)
+		if err != nil {
+			return "No registry credential to re-install the previous OS (" + err.Error() + "); the next reboot may return to " + rec.Target + "."
 		}
+		req["username"], req["password"] = user, pass
 	}
 	if _, err := m.call(ctx, osengine.OpInstall, req); err != nil {
 		return "Re-installing the previous OS failed (" + err.Error() + "); the next reboot may return to " + rec.Target + "."
 	}
 	return ""
+}
+
+// recoverLost resolves a Lost record (os-update.json was damaged) from the
+// engine's state: an uncommitted trial is rolled back to the committed OS
+// (the update it belonged to is unknown, so it cannot be verified); with
+// nothing pending the device keeps what it runs and the hold ends.
+func (m *Manager) recoverLost(ctx context.Context, rec Record, st osengine.State) Result {
+	if rec.Phase == PhaseRollingBack && rec.BootID == m.BootID() {
+		return m.awaitReboot(rec)
+	}
+	if st.Caps.ExplicitCommit && st.Pending && rec.Phase != PhaseRollingBack {
+		m.Log.Warn("the OS update state was lost during an uncommitted update; rolling back")
+		if _, err := m.call(ctx, osengine.OpRollback, map[string]any{"engine": st.Engine}); err != nil {
+			m.Log.Warn("engine rollback failed; rebooting without committing", "err", err)
+		}
+		rec.Engine, rec.BootID = st.Engine, m.BootID()
+		rec.LastError = "The OS update state was damaged during an uncommitted update; returning to the committed OS."
+		if err := m.save(&rec, PhaseRollingBack); err != nil {
+			return m.progress(rec, "Cannot save the OS update state: "+err.Error())
+		}
+		res := m.progress(rec, rec.LastError)
+		res.Reboot = true
+		return res
+	}
+	rec.Lost, rec.Repin = false, false
+	return m.failed(&rec, fmt.Sprintf("The OS update state was damaged; the OS engine has no uncommitted update, so the device keeps %s.", st.Booted))
 }
 
 func (m *Manager) failed(rec *Record, msg string) Result {

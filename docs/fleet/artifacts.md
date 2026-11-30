@@ -85,7 +85,8 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download-link` | Returns `url` and a short-lived `ticket` for browser downloads |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download` | Form field `ticket`, no auth header. The ticket is bound to user, organization, and artifact, and membership is re-checked. It travels in the body so it never appears in URLs or request logs |
 
-Types: `os_image`, `firmware`, `docker_compose`, `systemd`, `configuration`, `other`.
+Types: `os_image` (a flashable disk image), `os_update` (a `.mender` A/B OS update, see
+[OS updates](os-updates.md)), `firmware`, `docker_compose`, `systemd`, `configuration`, `other`.
 
 Downloads include `Content-Length`, `Content-Disposition`, and
 `X-Checksum-SHA256` headers.

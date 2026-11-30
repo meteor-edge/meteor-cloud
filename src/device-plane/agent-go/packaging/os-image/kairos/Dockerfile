@@ -18,7 +18,10 @@ ARG VERSION=""
 ARG BOARD=raspberrypi4_64
 # The static meteorcli for the image's architecture (make agent-go-build).
 ARG METEORCLI_BIN=bin/meteorcli-linux-arm64
-RUN test -n "${ARTIFACT_NAME}"
+# Values go into os-image.json as they are: only characters JSON keeps.
+RUN echo "${ARTIFACT_NAME}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$' \
+ && { [ -z "${VERSION}" ] || echo "${VERSION}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$'; } \
+ && echo "${BOARD}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
 
 # Docker for app workloads (Kairos core images have no container engine for apps).
 RUN apt-get update \
@@ -40,3 +43,11 @@ RUN chmod 0755 /usr/lib/meteorcli/meteorcli \
 # The image describes itself: its presence makes the agent take OS releases.
 RUN printf '{"engine":"kairos","artifact_name":"%s","version":"%s","board":"%s"}\n' \
       "${ARTIFACT_NAME}" "${VERSION}" "${BOARD}" > /usr/lib/meteorcli/os-image.json
+
+# An OS image, not a service container: there is nothing to health-check here
+# (the agent's verification gate checks the booted OS), and it runs as root
+# because it is the root filesystem whose systemd starts as PID 1; meteorcli
+# runs as its own user (User= in meteorcli.service).
+HEALTHCHECK NONE
+# trivy:ignore:DS-0002
+USER root

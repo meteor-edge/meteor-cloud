@@ -118,6 +118,21 @@ func TestMenderStateFallbacks(t *testing.T) {
 	}
 }
 
+func TestMenderStateNeedsTheBootEnvironment(t *testing.T) {
+	// Neither tool answers: a trial boot cannot be told from a committed one.
+	f := &fakeRun{answer: map[string]string{"mender-update show-artifact": "os-2"},
+		fail: map[string]bool{"fw_printenv": true, "grub-mender-grubenv-print": true}}
+	eng, _ := New(Env{Root: t.TempDir(), Run: f.run, Image: Image{Engine: Mender}})
+	if st, err := eng.State(context.Background()); err == nil {
+		t.Errorf("State without upgrade_available = %+v, want an error", st)
+	}
+	f.fail = nil
+	f.answer["fw_printenv upgrade_available mender_boot_part"] = "mender_boot_part=2\n"
+	if _, err := eng.State(context.Background()); err == nil {
+		t.Error("State with only mender_boot_part should fail")
+	}
+}
+
 func TestMenderCommands(t *testing.T) {
 	f := &fakeRun{}
 	eng, _ := New(Env{Run: f.run, Image: Image{Engine: Mender}})
@@ -213,7 +228,8 @@ func TestExecInstallChecksTheFile(t *testing.T) {
 	writeFile(t, path, "mender artifact bytes")
 	sum := sha256.Sum256([]byte("mender artifact bytes"))
 	good := hex.EncodeToString(sum[:])
-	f := &fakeRun{answer: map[string]string{"mender-update show-artifact": "next"}}
+	f := &fakeRun{answer: map[string]string{"mender-update show-artifact": "next",
+		"fw_printenv upgrade_available mender_boot_part": "upgrade_available=1\nmender_boot_part=3\n"}}
 	env := Env{Root: t.TempDir(), Run: f.run, Image: Image{Engine: Mender}}
 	ctx := context.Background()
 
@@ -232,9 +248,34 @@ func TestExecInstallChecksTheFile(t *testing.T) {
 			t.Fatalf("installed a refused file: %v", c)
 		}
 	}
+	// The engine gets the file that was hashed (an open descriptor), so a
+	// file renamed into place after the check is not what it reads.
+	f.seen = func(_ []string, name string, args []string) {
+		if name != "mender-update" || len(args) < 2 || args[0] != "install" {
+			return
+		}
+		if !strings.HasPrefix(args[1], "/proc/") {
+			t.Errorf("install got path %s, not the verified descriptor", args[1])
+		}
+		_ = os.WriteFile(path+".evil", []byte("other bytes"), 0o644)
+		_ = os.Rename(path+".evil", path)
+		if data, err := os.ReadFile(args[1]); err != nil || string(data) != "mender artifact bytes" {
+			t.Errorf("descriptor reads %q, %v", data, err)
+		}
+	}
 	r := Exec(ctx, env, Request{Op: OpInstall, Source: Source{File: path, SHA256: good}})
 	if !r.OK || r.State == nil || r.State.Booted != "next" {
 		t.Errorf("good file: %+v", r)
+	}
+	f.seen = nil
+	// The install worked but the state cannot be read right after: still OK.
+	writeFile(t, path, "mender artifact bytes")
+	delete(f.answer, "fw_printenv upgrade_available mender_boot_part")
+	if r := Exec(ctx, env, Request{Op: OpInstall, Source: Source{File: path, SHA256: good}}); !r.OK || r.State != nil || r.StateError == "" {
+		t.Errorf("install with an unreadable state: %+v", r)
+	}
+	if r := Exec(ctx, env, Request{Op: OpState}); r.OK || r.Error == "" {
+		t.Errorf("state that cannot be read: %+v", r)
 	}
 	if r := Exec(ctx, env, Request{Op: OpInstall, Source: Source{OCIRef: "r.example/os@sha256:" + strings.Repeat("d", 64)}}); r.OK {
 		t.Error("mender accepted an OCI source through Exec")
@@ -245,7 +286,8 @@ func TestExecInstallChecksTheFile(t *testing.T) {
 }
 
 func TestExecCommitAndRollback(t *testing.T) {
-	f := &fakeRun{fail: map[string]bool{"mender-update commit": true}}
+	f := &fakeRun{fail: map[string]bool{"mender-update commit": true},
+		answer: map[string]string{"fw_printenv upgrade_available mender_boot_part": "upgrade_available=0\n"}}
 	env := Env{Run: f.run, Image: Image{Engine: Mender, ArtifactName: "x"}}
 	ctx := context.Background()
 	if r := Exec(ctx, env, Request{Op: OpCommit}); r.OK || r.State == nil {

@@ -6,7 +6,9 @@ name: MeteorCloud
 stages:
   rootfs:
     - name: Keep meteorcli's config and state across OS updates
-      environment_file: /run/cos/cos-layout.env
+      # Kairos merges CUSTOM_BIND_MOUNTS into its persistent paths only from
+      # custom-layout.env (https://kairos.io/docs/advanced/customizing/#custom-mounts).
+      environment_file: /run/cos/custom-layout.env
       environment:
         CUSTOM_BIND_MOUNTS: "/etc/meteorcli /var/lib/meteorcli /var/lib/meteorcli-helper /var/lib/docker /var/lib/containerd /etc/NetworkManager/system-connections"
   initramfs:

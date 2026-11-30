@@ -44,8 +44,10 @@ func PersistentPaths(p config.Paths) []string {
 	}
 }
 
-// CheckPersistence returns an error naming the first path that is on the same
-// filesystem as the root filesystem: after the next swap it would be gone.
+// CheckPersistence returns an error naming the first path that does not live
+// on persistent storage: on the root filesystem (the next swap replaces it),
+// or on a filesystem a reboot empties (tmpfs, an overlay with a RAM upper
+// layer). A different device number alone is not enough.
 func CheckPersistence(root string, paths []string) error {
 	rootDev, err := devNum(filepath.Join(root, "/"))
 	if err != nil {
@@ -59,8 +61,72 @@ func CheckPersistence(root string, paths []string) error {
 		if dev == rootDev {
 			return fmt.Errorf("%s is on the root filesystem, not on persistent storage", p)
 		}
+		if fs, volatile := volatileMount(root, p); volatile {
+			return fmt.Errorf("%s is on %s, which a reboot empties, not on persistent storage", p, fs)
+		}
 	}
 	return nil
+}
+
+// volatileFS are filesystem types whose contents do not survive a reboot.
+var volatileFS = map[string]bool{"tmpfs": true, "ramfs": true, "devtmpfs": true, "overlay": true, "zram": true}
+
+// volatileMount reports the type of the mount that holds path when a reboot
+// empties it. It reads <root>/proc/self/mountinfo; the mount whose mount
+// point is the longest prefix of path wins (the last one of equal length,
+// which is on top). Unreadable mountinfo reports nothing.
+func volatileMount(root, path string) (string, bool) {
+	data, err := os.ReadFile(filepath.Join(root, "/proc/self/mountinfo"))
+	if err != nil {
+		return "", false
+	}
+	best, fsType := -1, ""
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		sep := -1
+		for i, v := range f {
+			if v == "-" {
+				sep = i
+				break
+			}
+		}
+		if len(f) < 5 || sep < 0 || sep+1 >= len(f) {
+			continue
+		}
+		mp := unescapeMount(f[4])
+		if !within(path, mp) || len(mp) < best {
+			continue
+		}
+		best, fsType = len(mp), f[sep+1]
+	}
+	return fsType, volatileFS[fsType]
+}
+
+// within reports whether path is dir or below it.
+func within(path, dir string) bool {
+	if dir == "/" {
+		return strings.HasPrefix(path, "/")
+	}
+	return path == dir || strings.HasPrefix(path, dir+"/")
+}
+
+// unescapeMount undoes mountinfo's octal escapes (\040 is a space).
+func unescapeMount(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func devNum(path string) (uint64, error) {

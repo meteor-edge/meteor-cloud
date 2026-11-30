@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -220,5 +221,68 @@ func TestOSReleaseCancelledMidSwapStillFinishes(t *testing.T) {
 	}
 	if reports["demo-app"].status() != statusInSync || e.host.count("docker.run") != 1 {
 		t.Errorf("app still held back: %v", reports["demo-app"])
+	}
+}
+
+// installApp runs one cycle with only app desired, so it is installed and
+// healthy before the OS update starts.
+func installApp(t *testing.T, e *env, app map[string]any) {
+	t.Helper()
+	e.desire(app)
+	if got := e.cycle()["demo-app"]; got.status() != statusInSync || got.health() != "healthy" {
+		t.Fatalf("app not installed: %v", got)
+	}
+}
+
+func TestOSGateInstallsAnAppTheSwapLost(t *testing.T) {
+	e, o := newOSEnv(t)
+	app := dockerItem(rel1, "1.0.0", 1, map[string]any{"container_name": "demo-app", "image": "demo/app:1.0"})
+	installApp(t, e, app)
+	e.desire(osItem(5), app)
+	e.artifact(artOS, osImage)
+	e.cycle()
+	runs := e.host.count("docker.run")
+
+	// The new OS comes up without the app (it lived on the old root): the
+	// gate installs it again from its applied record, then commits.
+	o.rebootInto(t, e.d.Paths.Root)
+	e.host.mu.Lock()
+	delete(e.host.containers, "demo-app")
+	e.host.mu.Unlock()
+	reports := e.cycle()
+	if reports["os"].status() != statusInSync || e.host.count("os.commit") != 1 {
+		t.Fatalf("os report %v, calls %v", reports["os"], e.host.calls)
+	}
+	if e.host.count("docker.run") != runs+1 {
+		t.Errorf("app not installed again before the gate: %d runs", e.host.count("docker.run")-runs)
+	}
+}
+
+func TestOSGateProbesTheInstalledRevision(t *testing.T) {
+	e, o := newOSEnv(t)
+	app := dockerItem(rel1, "1.0.0", 1, map[string]any{"container_name": "demo-app", "image": "demo/app:1.0"})
+	installApp(t, e, app)
+	e.desire(osItem(5), app)
+	e.artifact(artOS, osImage)
+	e.cycle()
+
+	// Revision 2 becomes desired during the swap: revision 1 still runs and
+	// is what the gate checks; the commit does not wait for the timeout.
+	app2 := dockerItem(rel1, "1.0.0", 2, map[string]any{"container_name": "demo-app", "image": "demo/app:1.0"})
+	e.desire(osItem(5), app2)
+	o.rebootInto(t, e.d.Paths.Root)
+	if got := e.cycle()["os"]; got.status() != statusInSync {
+		t.Fatalf("os report %v", got)
+	}
+}
+
+func TestHeldBackReportsCarryTheRevision(t *testing.T) {
+	e, _ := newOSEnv(t)
+	app := dockerItem(rel1, "1.0.0", 4, map[string]any{"container_name": "demo-app", "image": "demo/app:1.0"})
+	e.desire(osItem(5), app)
+	e.artifact(artOS, osImage)
+	got := e.cycle()["demo-app"]
+	if got.status() != statusPending || fmt.Sprint(got["revision"]) != "4" {
+		t.Errorf("held-back report %v", got)
 	}
 }

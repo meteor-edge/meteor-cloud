@@ -58,11 +58,13 @@ func osStatus(env *Env) int {
 	if err != nil {
 		return 0
 	}
-	if s, ok := osupdate.LoadStatus(st); ok {
+	if s, ok := osupdate.CurrentStatus(env.Paths.Root, st); ok {
 		fmt.Fprintf(env.Stdout, "Running:     %s (slot %s, engine %s)\n", s.Booted, orDash(s.Slot), orDash(s.Version))
 		if s.Pending {
 			fmt.Fprintln(env.Stdout, "Pending:     an installed OS waits for its commit")
 		}
+	} else {
+		fmt.Fprintln(env.Stdout, "Running:     - (the agent has not read the OS engine in this boot yet)")
 	}
 	if r, err := osupdate.LoadRecord(st); err == nil && r.Phase != osupdate.PhaseIdle {
 		fmt.Fprintf(env.Stdout, "Last update: %s -> %s: %s\n", orDash(r.From), r.Target, r.Phase)
@@ -98,19 +100,63 @@ func osExec(ctx context.Context, env *Env, stdin io.Reader) int {
 	return answer(osengine.Exec(ctx, osengine.Env{Root: env.Paths.Root, Run: runOSTool(env.Stderr), Image: img}, req))
 }
 
+// osLogLimit bounds how much tool output one `meteorcli os exec` copies to
+// stderr. The helper reads stderr and the final JSON answer from one pipe and
+// keeps at most 1 MiB, so the logs must never crowd the answer out.
+const osLogLimit = 256 << 10
+
+// cappedLog writes the first max bytes to w, then one note, then nothing.
+type cappedLog struct {
+	w         io.Writer
+	max, n    int
+	truncated bool
+}
+
+func (c *cappedLog) Write(p []byte) (int, error) {
+	if room := c.max - c.n; room > 0 {
+		chunk := p
+		if len(chunk) > room {
+			chunk = chunk[:room]
+		}
+		k, _ := c.w.Write(chunk)
+		c.n += k
+	} else if !c.truncated {
+		c.truncated = true
+		fmt.Fprintln(c.w, "\n[meteorcli: further engine output is not shown here]")
+	}
+	return len(p), nil
+}
+
+// lookOSTool finds name in the fixed root-owned osToolPath only: the
+// inherited PATH is never searched.
+func lookOSTool(name string) (string, error) {
+	if name == "" || strings.ContainsRune(name, '/') {
+		return "", fmt.Errorf("%q is not a tool name", name)
+	}
+	for _, dir := range strings.Split(osToolPath, ":") {
+		path := dir + "/" + name
+		if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("%s not found in %s", name, osToolPath)
+}
+
 // runOSTool runs an engine tool from the safe PATH; its output also goes to
-// stderr, so the journal of the transient unit shows it.
+// stderr (bounded), so the journal of the transient unit shows it.
 func runOSTool(log io.Writer) osengine.Runner {
+	logged := &cappedLog{w: log, max: osLogLimit}
 	return func(ctx context.Context, extra []string, name string, args ...string) ([]byte, error) {
-		path, err := exec.LookPath(name)
-		if err != nil || !strings.HasPrefix(path, "/") {
-			return nil, fmt.Errorf("%s not found", name)
+		path, err := lookOSTool(name)
+		if err != nil {
+			return nil, err
 		}
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Env = append([]string{"PATH=" + osToolPath, "LANG=C.UTF-8"}, extra...)
 		var buf bytes.Buffer
-		cmd.Stdout = io.MultiWriter(&buf, log)
-		cmd.Stderr = io.MultiWriter(&buf, log)
+		// One writer for both streams: os/exec then copies them in one goroutine.
+		w := io.MultiWriter(&buf, logged)
+		cmd.Stdout, cmd.Stderr = w, w
 		if err := cmd.Run(); err != nil {
 			return buf.Bytes(), fmt.Errorf("%s: %w: %s", name, err, lastLines(buf.String(), 3))
 		}

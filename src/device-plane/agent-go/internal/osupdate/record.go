@@ -14,8 +14,13 @@ package osupdate
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"meteorcloud/meteorcli/internal/state"
@@ -85,15 +90,27 @@ type Record struct {
 	Since time.Time `json:"since"`
 	// BootID is the boot in which the reboot (or the rollback reboot) was asked for.
 	BootID string `json:"boot_id"`
-	// VerifyStart is the uptime (seconds) when verification began in this boot.
+	// VerifyStart is the uptime (seconds) when verification began in the boot
+	// VerifyBootID; another boot restarts the commit window.
 	VerifyStart   float64 `json:"verify_start_uptime"`
+	VerifyBootID  string  `json:"verify_boot_id"`
 	CommitTimeout int     `json:"commit_timeout_seconds"`
 	// PreHealth is each workload's health before the reboot: only a workload
 	// that was healthy and no longer is blocks the commit.
 	PreHealth map[string]string `json:"pre_health"`
-	// Attempts counts failed download cycles.
+	// Baseline: PreHealth was taken (before the engine acted).
+	Baseline bool `json:"baseline_taken"`
+	// Attempts counts failed tries of the current step (download, registry
+	// credential, Kairos re-pin); it restarts at each step.
 	Attempts  int    `json:"attempts"`
 	LastError string `json:"last_error"`
+	// Repin: Kairos fell back to the previous OS, which still has to be
+	// installed again before the rollback lasts past the next reboot.
+	Repin bool `json:"repin"`
+	// Lost: os-update.json was damaged. What the swap was is unknown, so the
+	// update holds apps and agent updates back until the engine's own state
+	// resolves it (Manager.recoverLost).
+	Lost bool `json:"lost"`
 }
 
 // same reports whether r is the update of release/revision.
@@ -115,15 +132,26 @@ type Status struct {
 	Error     string    `json:"error"`
 }
 
-// LoadRecord reads os-update.json; no file is the idle record.
+// LoadRecord reads os-update.json; no file is the idle record. A damaged
+// file (the store moves it aside) is replaced by a Lost record, which is
+// busy: an unreadable record must never read as idle while a swap may be
+// unresolved. When even that cannot be written, the error makes Busy true.
 func LoadRecord(st *state.Store) (Record, error) {
 	var r Record
 	if st == nil {
 		return r, nil
 	}
 	_, err := st.Read(recordFile, &r)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, state.ErrCorrupt) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return Record{}, nil
+	case errors.Is(err, state.ErrCorrupt):
+		lost := Record{Phase: PhaseVerifying, Since: time.Now().UTC(), Lost: true,
+			LastError: "The OS update state file was damaged; recovering from the OS engine's state."}
+		if werr := SaveRecord(st, lost); werr != nil {
+			return Record{}, fmt.Errorf("%w (and could not keep a recovery record: %v)", err, werr)
+		}
+		return lost, nil
 	}
 	return r, err
 }
@@ -204,4 +232,32 @@ func (s Spec) OCIRef() string {
 		repo = repo[:colon]
 	}
 	return repo + "@" + s.ImageDigest
+}
+
+// admitFile is the lock file shared by the two admissions that must exclude
+// each other: an OS update entering its swap (installing) and an agent
+// self-update starting (agent-update.json). Each checks the other's state and
+// records its own while holding the lock, so both cannot pass.
+const admitFile = "os-admission.lock"
+
+// admitMu serializes callers in this process; the file lock covers others.
+var admitMu sync.Mutex
+
+// Admit runs fn while holding the admission lock in st's directory.
+func Admit(st *state.Store, fn func() error) error {
+	admitMu.Lock()
+	defer admitMu.Unlock()
+	if st == nil {
+		return fn()
+	}
+	f, err := os.OpenFile(filepath.Join(st.Dir(), admitFile), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("admission lock: %w", err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("admission lock: %w", err)
+	}
+	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
+	return fn()
 }

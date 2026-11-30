@@ -32,6 +32,7 @@ die() { echo "build-kairos: $*" >&2; exit 1; }
 [[ "$base" == *@sha256:* ]] || die "--base must be a Kairos image pinned by digest (name:tag@sha256:...)"
 [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$ ]] || die "--artifact-name must match [A-Za-z0-9][A-Za-z0-9._+-]*"
 [[ -n "$version" && -n "$tag" ]] || die "--version and --tag are required"
+[[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]] || die "--version must match [A-Za-z0-9][A-Za-z0-9._+-]*"
 bin="bin/meteorcli-linux-${platform#linux/}"
 [[ -x "$agent/$bin" ]] || die "build the agent first: $bin (make agent-go-build)"
 

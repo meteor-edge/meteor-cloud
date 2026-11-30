@@ -455,7 +455,14 @@ class DeploymentService:
         for device in devices:
             if kind_value == ReleaseKind.OS_IMAGE.value:
                 code = "os_image_mismatch"
-                if (mismatch := self.os_mismatch(device, release.spec)) is not None:
+                mismatch = self.os_mismatch(device, release.spec)
+                if mismatch is None:
+                    # A Kairos image in our registry knows its platforms: an image for
+                    # another architecture would leave the device on its fallback. A
+                    # .mender artifact is checked by the Mender client itself
+                    # (device_types_compatible) and by compatible_device_types.
+                    mismatch = images.platform_mismatch(platforms, device)
+                if mismatch is not None:
                     mismatches[device.id] = mismatch
                 continue
             mismatch = self.missing_feature(device, release.spec)

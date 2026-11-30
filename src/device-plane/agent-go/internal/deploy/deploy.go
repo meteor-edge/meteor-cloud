@@ -12,6 +12,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"meteorcloud/meteorcli/internal/agent"
@@ -53,6 +54,8 @@ type Module struct {
 	events map[string]string
 	// osImage: this is an A/B device (os-image.json), so OS releases apply.
 	osImage bool
+	// osImageErr: os-image.json exists but cannot be read.
+	osImageErr error
 }
 
 // Name implements agent.Module.
@@ -106,6 +109,12 @@ func (m *Module) setup(d agent.Deps) {
 	m.events = map[string]string{}
 	_, err := osengine.LoadImage(d.Paths.Root)
 	m.osImage = err == nil
+	if err != nil && !errors.Is(err, osengine.ErrNoImage) {
+		// The image file is there but unreadable: no OS release can start,
+		// but a swap already in progress still holds app deploys back.
+		m.osImageErr = err
+		d.Log.Error("cannot read the A/B OS image file", "err", err)
+	}
 }
 
 // reconcile runs one cycle and keeps its reports in the outbox.
@@ -138,7 +147,7 @@ func (m *Module) reconcile(ctx context.Context) {
 	}
 	if m.osImage {
 		// capabilities.os comes from what the engine said in this boot.
-		c.osManager(nil).RefreshIfStale(ctx)
+		c.osManager().RefreshIfStale(ctx)
 	}
 	reports, attempts := c.run(ctx)
 	var outcomes []report

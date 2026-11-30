@@ -23,10 +23,16 @@ const ErrNoSpace = "insufficient_space"
 // Range: bytes=<size>-. A server that ignores the range sends the whole file,
 // and f starts over. There is no total time limit, only the stall limit.
 //
+// want, when set, is the trusted (signed) SHA-256 of the whole file: a
+// partial file that already matches it is complete and is not fetched again.
+//
 // need, when set, is called with the bytes still to come before any is
-// written; an error stops the download (a free-space check). It returns the
-// SHA-256 of the whole file, checked against the server's checksum.
-func (c *Client) DownloadResume(ctx context.Context, deviceToken, artifactID string, f *os.File, need func(remaining int64) error, progress func(received, total int64)) (string, error) {
+// written; an error stops the download (a free-space check). When the size is
+// unknown it is called with 0 before the first write and again every
+// needCheckEvery bytes, so the reserve it keeps holds anyway. It returns the
+// SHA-256 of the whole file, checked against the server's checksum, which the
+// server must send.
+func (c *Client) DownloadResume(ctx context.Context, deviceToken, artifactID, want string, f *os.File, need func(remaining int64) error, progress func(received, total int64)) (string, error) {
 	base, shared := c.target()
 	if base == "" {
 		return "", ErrNoServer
@@ -43,6 +49,11 @@ func (c *Client) DownloadResume(ctx context.Context, deviceToken, artifactID str
 	offset, err := hashPrefix(f, digest)
 	if err != nil {
 		return "", fmt.Errorf("download %s: %w", artifactID, err)
+	}
+	resumed := offset > 0
+	if want = strings.ToLower(want); resumed && want != "" && hex.EncodeToString(digest.Sum(nil)) == want {
+		// Complete already (stopped before it was moved into place).
+		return want, nil
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -96,11 +107,14 @@ func (c *Client) DownloadResume(ctx context.Context, deviceToken, artifactID str
 	if expected == "" {
 		expected = strings.ToLower(strings.TrimSpace(resp.Header.Get(checksumHeader)))
 	}
+	if !isSHA256(expected) {
+		return "", &Error{Code: "missing_checksum", Message: "The server sent no valid SHA-256 for the artifact."}
+	}
 
 	total := int64(-1)
 	if resp.StatusCode == http.StatusPartialContent {
-		start, size, ok := parseContentRange(resp.Header.Get("Content-Range"))
-		if !ok || start != offset {
+		start, end, size, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if !ok || start != offset || end < start || end >= size {
 			return "", &Error{Code: "bad_range", Message: "The server resumed the download at the wrong place."}
 		}
 		total = size
@@ -114,18 +128,26 @@ func (c *Client) DownloadResume(ctx context.Context, deviceToken, artifactID str
 			total = n
 		}
 	}
-	if need != nil && total >= 0 {
-		if err := need(total - offset); err != nil {
+	if need != nil {
+		// Unknown size: at least the reserve must be free before the first byte.
+		if err := need(max(total-offset, 0)); err != nil {
 			return "", &Error{Code: ErrNoSpace, Message: err.Error()}
 		}
 	}
 
 	received := offset
+	checked := offset
 	buf := make([]byte, 256<<10)
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
 			stall.Reset(downloadStall)
+			if need != nil && total < 0 && received-checked >= needCheckEvery {
+				checked = received
+				if err := need(0); err != nil {
+					return "", &Error{Code: ErrNoSpace, Message: err.Error()}
+				}
+			}
 			if _, err := f.Write(buf[:n]); err != nil {
 				return "", fmt.Errorf("download %s: %w", artifactID, err)
 			}
@@ -146,12 +168,33 @@ func (c *Client) DownloadResume(ctx context.Context, deviceToken, artifactID str
 		}
 	}
 	actual := hex.EncodeToString(digest.Sum(nil))
-	if expected != "" && actual != expected {
+	if actual != expected {
 		// A corrupt prefix would fail every resume: start over next time.
 		_ = restart(f, digest)
+		if resumed {
+			// The prefix from an earlier attempt may be what was wrong: a
+			// clean download can still pass.
+			return "", &Error{Code: ErrResumeMismatch, Message: "The resumed download failed SHA-256 verification; starting over."}
+		}
 		return "", &Error{Code: "checksum_mismatch", Message: "Downloaded artifact failed SHA-256 verification."}
 	}
 	return actual, nil
+}
+
+// ErrResumeMismatch is the code of a resumed download whose checksum failed;
+// the partial file was emptied, so the next attempt starts from zero.
+const ErrResumeMismatch = "resume_checksum_mismatch"
+
+// needCheckEvery is how often the free space is checked again while a
+// download of unknown size runs.
+const needCheckEvery = 16 << 20
+
+func isSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
 }
 
 // followStorageRange is followStorage with the Range header (presigned S3 and
@@ -204,23 +247,24 @@ func restart(f *os.File, h hash.Hash) error {
 }
 
 // parseContentRange reads "bytes <start>-<end>/<size>".
-func parseContentRange(v string) (start, size int64, ok bool) {
+func parseContentRange(v string) (start, end, size int64, ok bool) {
 	v, found := strings.CutPrefix(strings.TrimSpace(v), "bytes ")
 	if !found {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	span, total, found := strings.Cut(v, "/")
 	if !found {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
-	first, _, found := strings.Cut(span, "-")
+	first, last, found := strings.Cut(span, "-")
 	if !found {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	start, err1 := strconv.ParseInt(first, 10, 64)
-	size, err2 := strconv.ParseInt(total, 10, 64)
-	if err1 != nil || err2 != nil || start < 0 {
-		return 0, 0, false
+	end, err2 := strconv.ParseInt(last, 10, 64)
+	size, err3 := strconv.ParseInt(total, 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil || start < 0 {
+		return 0, 0, 0, false
 	}
-	return start, size, true
+	return start, end, size, true
 }

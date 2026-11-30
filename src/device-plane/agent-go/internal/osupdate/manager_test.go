@@ -112,7 +112,7 @@ func newManager(t *testing.T, d *device) *Manager {
 		},
 		RemoveArtifact: func(id string) { d.removed = append(d.removed, id) },
 		PullCredential: func(context.Context) (string, string, error) { return "device", "pw", nil },
-		Health: func(context.Context) map[string]string {
+		Health: func(context.Context, bool) map[string]string {
 			out := map[string]string{}
 			for k, v := range d.health {
 				out[k] = v
@@ -476,7 +476,15 @@ func TestCapabilities(t *testing.T) {
 	img := filepath.Join(root, osengine.ImageFile)
 	_ = os.MkdirAll(filepath.Dir(img), 0o755)
 	_ = os.WriteFile(img, []byte(`{"engine":"mender","artifact_name":"os-1","version":"1.0","board":"raspberrypi4_64"}`), 0o644)
-	_ = saveStatus(st, Status{Engine: "mender", Booted: "os-1", Slot: "2", Version: "5.0.1", Explicit: true})
+	bootFile := filepath.Join(root, "/proc/sys/kernel/random/boot_id")
+	_ = os.MkdirAll(filepath.Dir(bootFile), 0o755)
+	_ = os.WriteFile(bootFile, []byte("boot-b\n"), 0o644)
+	// Read before the reboot: names the other slot, so it is not used.
+	_ = saveStatus(st, Status{BootID: "boot-a", Engine: "mender", Booted: "os-0", Slot: "3", Version: "5.0.1", Pending: true, Explicit: true})
+	if c := Capabilities(p, st, statfs); c.Booted != "os-1" || c.ActiveSlot != "" || c.Pending {
+		t.Errorf("a cached state from an earlier boot was used: %+v", c)
+	}
+	_ = saveStatus(st, Status{BootID: "boot-b", Engine: "mender", Booted: "os-1", Slot: "2", Version: "5.0.1", Explicit: true})
 	_ = SaveRecord(st, Record{Phase: PhaseVerifying})
 	c := Capabilities(p, st, statfs)
 	if c == nil || c.Engine != "mender" || c.Booted != "os-1" || c.ActiveSlot != "2" || c.DataFreeBytes != 40 ||
@@ -570,5 +578,312 @@ func TestResumeWithoutADesiredRelease(t *testing.T) {
 	res, ok := m2.Resume(ctx)
 	if !ok || res.Status != StatusInSync || !slices.Contains(d2.calls, "os.commit") || Busy(m2.Store) {
 		t.Errorf("swap not finished: %+v, calls %v", res, d2.calls)
+	}
+}
+
+// Recovery paths: restarts at awkward moments, retries, damaged state.
+
+func countCalls(d *device, op string) int {
+	n := 0
+	for _, c := range d.calls {
+		if c == op {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAnotherEngineWithTheSameArtifactNameIsNotApplied(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-2"}
+	m := newManager(t, d)
+	tgt := kairosTarget() // artifact_name os-2, engine kairos
+	if res := m.Handle(context.Background(), tgt); res.Applied || res.Status != StatusFailed || !strings.Contains(res.Error, "engine") {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestANewReleaseIsNotReportedWithTheOldOnesResult(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1"}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, menderTarget()) // rel-2 staged, rebooting
+	d.reboot()
+	other := menderTarget()
+	other.ReleaseID, other.Revision, other.ArtifactID, other.Spec.ArtifactName = "rel-3", 9, "art-3", "os-3"
+	// rel-2 commits in this cycle, but rel-3 is what is desired.
+	res := m.Handle(ctx, other)
+	if res.Applied || res.Status != StatusUpdating || !strings.Contains(res.Error, "os-2") {
+		t.Fatalf("rel-3 result = %+v", res)
+	}
+	if rec, _ := LoadRecord(m.Store); rec.ReleaseID != "rel-2" || rec.Phase != PhaseCommitted {
+		t.Fatalf("record = %+v", rec)
+	}
+	// The next cycle starts rel-3 itself.
+	if res := m.Handle(ctx, other); res.Phase != PhaseRebooting {
+		t.Errorf("rel-3 did not start: %+v", res)
+	}
+}
+
+func TestRegistryCredentialFailureIsRetried(t *testing.T) {
+	d := &device{engine: osengine.Kairos, booted: "os-1"}
+	m := newManager(t, d)
+	fails := 2
+	m.PullCredential = func(context.Context) (string, string, error) {
+		if fails > 0 {
+			fails--
+			return "", "", errors.New("HTTP 503")
+		}
+		return "device", "pw", nil
+	}
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if res := m.Handle(ctx, kairosTarget()); res.Status != StatusUpdating || res.Phase != PhaseInstalling {
+			t.Fatalf("cycle %d = %+v", i, res)
+		}
+	}
+	if res := m.Handle(ctx, kairosTarget()); !res.Reboot || countCalls(d, "os.install") != 1 {
+		t.Errorf("after the endpoint recovered = %+v, calls %v", res, d.calls)
+	}
+}
+
+func TestRestartAfterTheEngineStagedTheImage(t *testing.T) {
+	ctx := context.Background()
+	// Power lost after mender-update install armed the slot, before
+	// "rebooting" was saved: the record still says installing.
+	d := &device{engine: osengine.Mender, booted: "os-1", health: map[string]string{"web": "healthy"}}
+	m := newManager(t, d)
+	m.Handle(ctx, menderTarget())
+	rec, _ := LoadRecord(m.Store)
+	rec.Phase = PhaseInstalling
+	_ = SaveRecord(m.Store, rec)
+
+	res := m.Handle(ctx, menderTarget())
+	if !res.Reboot || res.Phase != PhaseRebooting || countCalls(d, "os.install") != 1 {
+		t.Fatalf("staged image = %+v, calls %v", res, d.calls)
+	}
+
+	// The reboot happened too: the target runs as a trial. It is verified, not
+	// installed again, and From stays the OS to roll back to.
+	rec, _ = LoadRecord(m.Store)
+	rec.Phase = PhaseInstalling
+	_ = SaveRecord(m.Store, rec)
+	d.reboot()
+	res = m.Handle(ctx, menderTarget())
+	if res.Status != StatusInSync || countCalls(d, "os.install") != 1 {
+		t.Fatalf("booted trial = %+v, calls %v", res, d.calls)
+	}
+	if rec, _ := LoadRecord(m.Store); rec.From != "os-1" {
+		t.Errorf("From = %q, want os-1", rec.From)
+	}
+}
+
+func TestTheHealthBaselineIsKeptBeforeTheInstall(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1", health: map[string]string{"web": "healthy"},
+		failOp: map[string]error{"os.install": context.Canceled}}
+	m := newManager(t, d)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the agent stops during the install
+	m.Handle(ctx, menderTarget())
+	rec, _ := LoadRecord(m.Store)
+	if !rec.Baseline || rec.PreHealth["web"] != "healthy" {
+		t.Errorf("record = %+v", rec)
+	}
+}
+
+func TestKairosRepinIsRetried(t *testing.T) {
+	d := &device{engine: osengine.Kairos, booted: "os-1"}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, kairosTarget())
+	d.installed = "" // the new image does not boot
+	d.reboot()
+	d.failOp = map[string]error{"os.install": errors.New("registry unreachable")}
+	res := m.Handle(ctx, kairosTarget())
+	if res.Status != StatusUpdating || res.Phase != PhaseRollingBack || !Busy(m.Store) {
+		t.Fatalf("failed re-pin = %+v", res)
+	}
+	d.failOp = nil
+	res = m.Handle(ctx, kairosTarget())
+	if res.Status != StatusRolledBack || strings.Contains(res.Error, "may return") {
+		t.Fatalf("re-pin retried = %+v", res)
+	}
+	last := d.requests[len(d.requests)-1]
+	if last["oci_ref"] != "registry.example/acme/os@sha256:"+strings.Repeat("0", 64) {
+		t.Errorf("re-installed %v", last)
+	}
+}
+
+func TestACommittedOSIsNotRolledBackLater(t *testing.T) {
+	// Mender committed, but saving "committed" failed: the record still says
+	// verifying. Apps break afterwards and the window passes.
+	d := &device{engine: osengine.Mender, booted: "os-2", pending: false, bootID: "boot-9", uptime: 5000,
+		health: map[string]string{"web": "unhealthy"}}
+	m := newManager(t, d)
+	_ = SaveRecord(m.Store, Record{ReleaseID: "rel-2", Revision: 7, Engine: osengine.Mender, Target: "os-2", From: "os-1",
+		Phase: PhaseVerifying, VerifyStart: 10, VerifyBootID: "boot-9", CommitTimeout: 600,
+		PreHealth: map[string]string{"web": "healthy"}, Baseline: true})
+	res := m.Handle(context.Background(), menderTarget())
+	if res.Status != StatusInSync || slices.Contains(d.calls, "os.rollback") {
+		t.Errorf("result = %+v, calls %v", res, d.calls)
+	}
+}
+
+func TestKairosRollbackWaitsForTheFallbackEntry(t *testing.T) {
+	d := &device{engine: osengine.Kairos, booted: "os-1", health: map[string]string{"web": "healthy"}}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, kairosTarget())
+	d.reboot()
+	d.health["web"] = "unhealthy"
+	m.Handle(ctx, kairosTarget())
+	d.uptime += 301
+	d.failOp = map[string]error{"os.rollback": errors.New("bootentry failed")}
+	res := m.Handle(ctx, kairosTarget())
+	if res.Reboot || res.Phase != PhaseVerifying || !strings.Contains(res.Error, "trying again") {
+		t.Fatalf("rebooted without a fallback: %+v", res)
+	}
+	d.failOp = nil
+	if res := m.Handle(ctx, kairosTarget()); !res.Reboot || res.Phase != PhaseRollingBack {
+		t.Errorf("retry = %+v", res)
+	}
+}
+
+func TestAWorkloadRemovedDuringTheSwapDoesNotBlockTheCommit(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1", health: map[string]string{"web": "healthy", "old": "healthy"}}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, menderTarget())
+	delete(d.health, "old") // no longer installed
+	d.reboot()
+	if res := m.Handle(ctx, menderTarget()); res.Status != StatusInSync {
+		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestEachBootGetsAFullCommitWindow(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1", health: map[string]string{"web": "healthy"}}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, menderTarget())
+	d.reboot()
+	d.health["web"] = "unhealthy"
+	d.uptime = 30
+	m.Handle(ctx, menderTarget()) // verification starts at uptime 30
+	// Another boot of the new OS (a power cut): uptime is past the old window
+	// on the first look, but this boot has not had its window yet.
+	d.bootID, d.uptime = "boot-again", 700
+	if res := m.Handle(ctx, menderTarget()); res.Phase != PhaseVerifying || slices.Contains(d.calls, "os.rollback") {
+		t.Errorf("rolled back on the first look of a new boot: %+v", res)
+	}
+}
+
+func damage(t *testing.T, st *state.Store) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(st.Dir(), recordFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestADamagedRecordKeepsTheHold(t *testing.T) {
+	ctx := context.Background()
+	// An uncommitted Mender trial: back to the committed OS.
+	d := &device{engine: osengine.Mender, booted: "os-2", pending: true}
+	m := newManager(t, d)
+	damage(t, m.Store)
+	if !Busy(m.Store) || !Busy(m.Store) {
+		t.Fatal("a damaged record reads as idle")
+	}
+	res, ok := m.Resume(ctx)
+	if !ok || !res.Reboot || !slices.Contains(d.calls, "os.rollback") || !Busy(m.Store) {
+		t.Fatalf("trial = %+v, calls %v", res, d.calls)
+	}
+	d.reboot()
+	if _, ok := m.Resume(ctx); !ok || Busy(m.Store) {
+		t.Errorf("hold not released after the rollback reboot")
+	}
+
+	// Nothing pending: the device keeps what it runs and the hold ends.
+	d2 := &device{engine: osengine.Kairos, booted: "os-2"}
+	m2 := newManager(t, d2)
+	damage(t, m2.Store)
+	res = m2.Handle(ctx, kairosTarget())
+	if res.Reboot || Busy(m2.Store) || slices.Contains(d2.calls, "os.rollback") {
+		t.Errorf("idle engine = %+v, busy %v", res, Busy(m2.Store))
+	}
+}
+
+func TestTheInstallWaitsForAnAgentUpdateThatStartedDuringTheDownload(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1", dlErr: []error{errors.New("slow")}}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, menderTarget()) // downloading, not busy
+	agentUpdate := true
+	m.AgentUpdatePending = func() bool { return agentUpdate }
+	res := m.Handle(ctx, menderTarget())
+	if res.Phase != PhaseDownloading || slices.Contains(d.calls, "os.install") || Busy(m.Store) {
+		t.Fatalf("installed under an agent update: %+v", res)
+	}
+	agentUpdate = false
+	if res := m.Handle(ctx, menderTarget()); !res.Reboot {
+		t.Errorf("after the agent update = %+v", res)
+	}
+}
+
+func TestAdmitExcludes(t *testing.T) {
+	st, _ := state.NewStore(t.TempDir())
+	inside := make(chan struct{})
+	release := make(chan struct{})
+	go func() {
+		_ = Admit(st, func() error { close(inside); <-release; return nil })
+	}()
+	<-inside
+	entered := make(chan struct{})
+	go func() { _ = Admit(st, func() error { close(entered); return nil }) }()
+	select {
+	case <-entered:
+		t.Fatal("two admissions at once")
+	default:
+	}
+	close(release)
+	<-entered
+}
+
+// failingEngine fails Rollback.
+type failingEngine struct{ fakeEngine }
+
+func (f *failingEngine) Rollback(context.Context) error { return errors.New("bootentry failed") }
+
+func TestGuardRebootsOnlyWithAFallback(t *testing.T) {
+	st, _ := state.NewStore(t.TempDir())
+	var ran [][]string
+	eng := &failingEngine{fakeEngine{st: osengine.State{Engine: "kairos", Booted: "os-2", Caps: osengine.Caps{}}}}
+	boot := "boot-2"
+	g := Guard{Store: st, Engine: eng, Bin: "/usr/local/bin/meteorcli", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		BootID: func() string { return boot },
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			ran = append(ran, append([]string{name}, args...))
+			return nil, nil
+		}}
+	ctx := context.Background()
+	_ = SaveRecord(st, Record{ReleaseID: "rel-k", Target: "os-2", Phase: PhaseVerifying, BootID: "boot-1"})
+	if err := g.Arm(ctx); err != nil || !slices.Contains(ran[0], "--property=Restart=on-failure") {
+		t.Fatalf("arm: %v %v", err, ran)
+	}
+	if err := g.Expire(ctx, "rel-k"); err == nil {
+		t.Fatal("Kairos expiry without a fallback succeeded")
+	}
+	for _, r := range ran {
+		if r[0] == "systemctl" {
+			t.Fatalf("rebooted without a fallback: %v", ran)
+		}
+	}
+	if rec, _ := LoadRecord(st); rec.Phase != PhaseVerifying {
+		t.Errorf("record changed: %+v", rec)
+	}
+
+	// An unknown boot id is an error, never a reboot.
+	boot = ""
+	if err := g.Arm(ctx); err == nil {
+		t.Error("armed with an unknown boot id")
 	}
 }

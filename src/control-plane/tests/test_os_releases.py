@@ -224,11 +224,18 @@ def test_capabilities_os_is_cleaned() -> None:
                 "data_free_bytes": 1024,
                 "explicit_commit": "yes",
                 "root_mode": 7,
-                "extra": "kept out",
+                "future_feature": True,
             }
         }
     )
-    assert caps["os"] == {"engine": "mender", "booted": "meteor-os-1", "pending": True, "data_free_bytes": 1024}
+    # Known keys with a wrong type go; keys a newer agent sends are kept.
+    assert caps["os"] == {
+        "engine": "mender",
+        "booted": "meteor-os-1",
+        "pending": True,
+        "data_free_bytes": 1024,
+        "future_feature": True,
+    }
     assert "os" not in normalize_capabilities({"os": {"engine": ""}})
     assert "os" not in normalize_capabilities({"os": "mender"})
 

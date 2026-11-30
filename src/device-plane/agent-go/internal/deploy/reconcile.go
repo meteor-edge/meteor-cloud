@@ -61,7 +61,11 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 			continue
 		}
 		if it.kind() == osupdate.Kind && !c.r.osImage {
-			reports = append(reports, failed(key, "This device has no A/B OS image, so it cannot install OS releases. Reflash it with an A/B image."))
+			why := "This device has no A/B OS image, so it cannot install OS releases. Reflash it with an A/B image."
+			if c.r.osImageErr != nil {
+				why = "This device's A/B OS image file cannot be read: " + c.r.osImageErr.Error()
+			}
+			reports = append(reports, failed(key, why))
 			attempts[key] = true
 			keep[key] = true
 			continue
@@ -106,7 +110,7 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 			continue
 		}
 		wantOS = true
-		rep, attempted := c.handleOS(ctx, it, accepted)
+		rep, attempted := c.handleOS(ctx, it)
 		if c.refused {
 			return nil, nil
 		}
@@ -121,11 +125,12 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 	if !wantOS && c.r.osImage {
 		// The OS release was cancelled or removed mid-update: finish the swap
 		// (commit or roll back) so the device ends on a committed OS.
-		if res, ok := c.osManager(accepted).Resume(ctx); ok && res.Reboot {
+		if res, ok := c.osManager().Resume(ctx); ok && res.Reboot {
 			c.reboot = true
 		}
 	}
-	osBusy := c.r.osImage && osupdate.Busy(c.r.d.State)
+	// An unreadable image file does not end a swap that is in progress.
+	osBusy := (c.r.osImage || c.r.osImageErr != nil) && osupdate.Busy(c.r.d.State)
 	for _, it := range accepted {
 		if it.kind() == osupdate.Kind {
 			continue
