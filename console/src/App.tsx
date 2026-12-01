@@ -50,17 +50,19 @@ export function App() {
         <Route path="register" element={<RegisterPage />} />
       </Route>
 
+      {/* Docs use the full page: no console sidebar or header, only a way back. */}
+      <Route
+        path="docs/*"
+        element={
+          <Suspense fallback={<p className="p-6 text-muted-foreground">Loading docs…</p>}>
+            <DocsPage />
+          </Suspense>
+        }
+      />
+
       <Route element={<AppLayout />}>
         <Route index element={<LandingPage />} />
         <Route path="health" element={<HealthPage />} />
-        <Route
-          path="docs/*"
-          element={
-            <Suspense fallback={<p className="text-muted-foreground">Loading docs…</p>}>
-              <DocsPage />
-            </Suspense>
-          }
-        />
         <Route
           path="organizations"
           element={

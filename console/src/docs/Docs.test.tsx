@@ -105,6 +105,21 @@ describe("DocsPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows only a way back, no console menus, and goes home from a docs tab of its own", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/docs"]}>
+        <Routes>
+          <Route path="docs/*" element={<DocsPage />} />
+          <Route index element={<p>Console home</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("navigation", { name: /main/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to console" }));
+    expect(screen.getByText("Console home")).toBeInTheDocument();
+  });
+
   it("says when a page does not exist", () => {
     renderDocs("/docs/missing.md");
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
