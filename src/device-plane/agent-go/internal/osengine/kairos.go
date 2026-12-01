@@ -38,8 +38,16 @@ func (k *kairos) State(ctx context.Context) (State, error) {
 		st.EngineVersion = firstLine(string(v))
 	}
 	st.ActiveSlot = k.bootEntry()
+	if ref, err := os.ReadFile(filepath.Join(k.env.Root, kairosStagedFile)); err == nil {
+		st.Staged = strings.TrimSpace(string(ref))
+	}
 	return st, nil
 }
+
+// kairosStagedFile names the image the last upgrade wrote in this boot. It is
+// root-only on /run, so a reboot clears it: Kairos has no pending flag, and without it a
+// completed install whose record could not be saved would be installed again.
+const kairosStagedFile = "/run/meteorcli-helper/os-staged"
 
 // bootEntry says which image booted, from the kernel command line
 // (cos-img/filename=/cOS/active.img, passive.img, or a recovery boot).
@@ -73,8 +81,13 @@ func (k *kairos) Install(ctx context.Context, src Source) error {
 		defer os.RemoveAll(dir)
 		env = []string{"DOCKER_CONFIG=" + dir}
 	}
+	staged := filepath.Join(k.env.Root, kairosStagedFile)
+	_ = os.Remove(staged)
 	if _, err := k.env.Run(ctx, env, "kairos-agent", "upgrade", "--source", "oci:"+src.OCIRef); err != nil {
 		return fmt.Errorf("kairos-agent upgrade: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(staged), 0o700); err == nil {
+		_ = os.WriteFile(staged, []byte(src.OCIRef+"\n"), 0o600)
 	}
 	return nil
 }

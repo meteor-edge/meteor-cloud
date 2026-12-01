@@ -47,16 +47,18 @@ updates only after it has been flashed with an A/B image.
             ◀── rolled_back ──────────    or rolling_back → reboot into the old slot
 ```
 
-1. The agent sees an `os_image` item for workload `os` in its desired software. It checks
+1. The agent sees an `os_update` item for workload `os` in its desired software. It checks
    the organization's Ed25519 signature first ([Signed updates](signed-updates.md)).
 2. **Download** (Mender): the `.mender` file goes to `/var/lib/meteorcli/artifacts` on the
    data partition. Interrupted downloads resume with `Range` requests (S3/R2/GCS storage;
    filesystem storage restarts from the beginning). The agent first checks that the file
    fits with 512 MiB to spare. Kairos pulls an OCI image by digest instead.
-3. **Install:** the root helper makes the file root-owned and read-only, checks it (a regular
-   file, the signed SHA-256) and runs the engine in a short-lived systemd unit
-   (`meteorcli-os-install`). The engine writes the inactive slot and arms the bootloader
-   to try it **once**.
+3. **Install:** the root helper runs the engine in a short-lived systemd unit
+   (`meteorcli-os-install`). Mender: the helper first makes the downloaded file root-owned
+   and read-only, and checks it (a regular file that no process still has open for writing,
+   the signed SHA-256). Kairos: `kairos-agent upgrade` pulls the OCI image pinned by its
+   digest, with a short-lived pull credential for the organization's registry. The engine
+   writes the inactive slot and arms the bootloader to try it **once**.
 4. **Reboot:** the agent sends its report first, then asks the helper to reboot.
 5. **Verify** on the new OS, within `commit_timeout_seconds` (default 600):
    - the device booted the update's `artifact_name` (otherwise the bootloader already fell
@@ -361,16 +363,17 @@ not run them by hand.
 - `meteorcli os exec` opens the image without following links (a FIFO or device is
   refused), makes it root-owned and read-only through that open file, hashes it, and gives
   the engine the same open file (`/proc/<pid>/fd/<n>`): renaming another file into place
-  after the check changes nothing, and the file can no longer be opened for writing. No copy
-  is made, so the update needs no more space than the image. A process of the `meteor`
-  account that kept the file open for writing from before could still change it; that
-  account is trusted with the OS anyway (it can run commands as root through the helper's
-  allowlisted operations), and Mender artifact signing adds a check that does not trust it.
+  after the check changes nothing, and the file can no longer be opened for writing. A file
+  that a process still has open for writing from before is refused (the kernel grants a read
+  lease only when there is no writer). No copy is made, so the update needs the image's size
+  plus the 512 MiB reserve on the data partition, not twice the image. Mender artifact
+  signing adds a check that does not trust the `meteor` account at all.
 
 ## Limits
 
 - One OS update per device at a time; app updates wait during the swap.
-- An OS image needs room on the data partition (its size + 512 MiB).
+- An OS image needs room on the data partition: its size plus a 512 MiB reserve. Size the
+  data partition for the largest image you will ship plus that reserve.
 - Filesystem artifact storage serves downloads without `Range`: an interrupted download of
   a large `.mender` starts over. Use S3/R2/GCS storage for large fleets.
 - Kairos does not support Raspberry Pi 5.

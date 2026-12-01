@@ -342,3 +342,31 @@ func stateEqual(a, b State) bool {
 		a.Caps.ExplicitCommit == b.Caps.ExplicitCommit && a.Caps.PersistentRollback == b.Caps.PersistentRollback &&
 		slices.Equal(a.Caps.Sources, b.Caps.Sources)
 }
+
+func TestLockVerifiedRefusesAnOpenWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "os.mender")
+	data := []byte("mender artifact bytes")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	want := hex.EncodeToString(sum[:])
+	// A writer that opened the file before it was locked could still change it.
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, err := LockVerified(path, want); err == nil {
+		f.Close()
+		w.Close()
+		t.Skip("this file system has no leases")
+	} else if !strings.Contains(err.Error(), "open for writing") {
+		t.Fatalf("open writer: %v", err)
+	}
+	w.Close()
+	f, err := LockVerified(path, want)
+	if err != nil {
+		t.Fatalf("no writer: %v", err)
+	}
+	f.Close()
+}

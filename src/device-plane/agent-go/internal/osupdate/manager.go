@@ -173,13 +173,8 @@ func (m *Manager) Handle(ctx context.Context, t Target) Result {
 	}
 	st, err := m.Refresh(ctx)
 	if err != nil {
-		if (rec.Phase == PhaseRebooting || rec.Phase == PhaseRollingBack) && !rec.Repin && rec.BootID != "" && m.BootID() == rec.BootID {
-			// The reboot was asked for and did not happen: ask again. Only a
-			// different boot needs the engine to say what runs.
-			return m.awaitReboot(rec)
-		}
 		if rec.Phase.Active() {
-			return m.progress(rec, "Waiting for the OS engine: "+err.Error())
+			return m.engineDown(rec, err)
 		}
 		return Result{Status: StatusFailed, Error: "Cannot read the OS engine state: " + err.Error()}
 	}
@@ -234,9 +229,21 @@ func (m *Manager) Resume(ctx context.Context) (Result, bool) {
 	}
 	st, err := m.Refresh(ctx)
 	if err != nil {
-		return m.progress(rec, "Waiting for the OS engine: "+err.Error()), true
+		return m.engineDown(rec, err), true
 	}
 	return m.step(ctx, rec, st), true
+}
+
+// engineDown is the result for an active record while the engine's state
+// cannot be read. A reboot that was asked for in this very boot (and whose
+// next boot is set) did not happen: ask again. Anything else waits, because
+// only the engine can say what a different boot runs.
+func (m *Manager) engineDown(rec Record, err error) Result {
+	rebootSet := rec.Phase == PhaseRebooting || (rec.Phase == PhaseRollingBack && rec.Fallback)
+	if rebootSet && !rec.Repin && !rec.Lost && rec.BootID != "" && m.BootID() == rec.BootID {
+		return m.awaitReboot(rec)
+	}
+	return m.progress(rec, "Waiting for the OS engine: "+err.Error())
 }
 
 // start begins an update to t, or reports it as installed. prev is the last
@@ -392,7 +399,10 @@ func (m *Manager) step(ctx context.Context, rec Record, st osengine.State) Resul
 		case PhaseInstalling:
 			return m.install(ctx, rec, st)
 		case PhaseRebooting:
-			if m.sameBoot(rec) {
+			switch m.bootOf(rec) {
+			case bootUnknown:
+				return m.progress(rec, "Waiting to read this boot's id.")
+			case bootSame:
 				return m.awaitReboot(rec)
 			}
 			if st.Booted != rec.Target {
@@ -409,7 +419,14 @@ func (m *Manager) step(ctx context.Context, rec Record, st osengine.State) Resul
 				// Kairos runs the previous OS; installing it again failed before.
 				return m.bootedOther(ctx, rec, st)
 			}
-			if m.sameBoot(rec) {
+			switch m.bootOf(rec) {
+			case bootUnknown:
+				return m.progress(rec, "Waiting to read this boot's id.")
+			case bootSame:
+				if !rec.Fallback {
+					// Saved before the previous OS was selected: select it now.
+					return m.rollBack(ctx, rec, st)
+				}
 				return m.awaitReboot(rec)
 			}
 			return m.bootedOther(ctx, rec, st)
@@ -436,7 +453,7 @@ func (m *Manager) install(ctx context.Context, rec Record, st osengine.State) Re
 			return m.failed(&rec, err.Error())
 		}
 		return m.verify(ctx, rec, st)
-	case st.Pending && st.Booted == rec.From:
+	case st.Booted == rec.From && (st.Pending || (rec.OCIRef != "" && st.Staged == rec.OCIRef)):
 		m.Log.Info("the OS image is already installed; rebooting into it", "to", rec.Target)
 		return m.staged(rec)
 	}
@@ -498,8 +515,9 @@ func stillInstalling(err error) bool {
 
 // staged saves that the image waits for the reboot, and asks for it. When
 // the boot id cannot be read or the save fails, the record stays installing:
-// the next cycle sees the staged image (the engine's pending flag) and tries
-// again without installing it again.
+// the next cycle sees the staged image (the engine's pending flag, or for
+// Kairos the image it staged in this boot) and tries again without
+// installing it again.
 func (m *Manager) staged(rec Record) Result {
 	boot := m.BootID()
 	if boot == "" {
@@ -515,11 +533,27 @@ func (m *Manager) staged(rec Record) Result {
 	return res
 }
 
-// sameBoot reports whether the device still runs the boot in which rec asked
-// for its reboot. An unreadable current id is not a boot change.
-func (m *Manager) sameBoot(rec Record) bool {
+// bootObservation is what the boot id says about the reboot rec asked for.
+type bootObservation int
+
+const (
+	// bootSame: the device still runs the boot that asked for the reboot.
+	bootSame bootObservation = iota
+	// bootOther: it rebooted since.
+	bootOther
+	// bootUnknown: this boot's id cannot be read; nothing can be concluded.
+	bootUnknown
+)
+
+func (m *Manager) bootOf(rec Record) bootObservation {
 	cur := m.BootID()
-	return cur == "" || cur == rec.BootID
+	switch {
+	case cur == "":
+		return bootUnknown
+	case cur == rec.BootID:
+		return bootSame
+	}
+	return bootOther
 }
 
 // awaitReboot asks for the reboot again when it did not happen.
@@ -540,8 +574,27 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 	}
 	if cur := m.BootID(); cur != "" && rec.VerifyBootID != cur {
 		// Verification began in an earlier boot: this boot gets a full window.
-		rec.VerifyStart, rec.VerifyBootID = m.Uptime(), m.BootID()
-		_ = m.save(&rec, PhaseVerifying)
+		// Under the admission lock, and only while the record is still this
+		// attempt: the guard may have started a rollback meanwhile.
+		earlier, changed := rec.VerifyBootID, false
+		err := Admit(m.Store, func() error {
+			disk, err := LoadRecord(m.Store)
+			if err != nil {
+				return err
+			}
+			if disk.Phase != PhaseVerifying || !disk.same(rec.ReleaseID, rec.Revision) || disk.VerifyBootID != earlier {
+				rec, changed = disk, true
+				return nil
+			}
+			rec.VerifyStart, rec.VerifyBootID = m.Uptime(), cur
+			return m.save(&rec, PhaseVerifying)
+		})
+		if changed {
+			return m.progress(rec, "The OS update changed while it was being checked.")
+		}
+		if err != nil {
+			m.Log.Warn("save the OS verification window", "err", err)
+		}
 	}
 	problem := ""
 	// An engine with an explicit commit that has nothing pending already
@@ -554,9 +607,16 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 		// The commit and its record are one step under the admission lock, so
 		// the guard's expiry (which takes it too) cannot roll back between them.
 		var saveErr error
+		var changed *Record
 		lockErr := Admit(m.Store, func() error {
-			if cur, err := LoadRecord(m.Store); err != nil || cur.Phase != PhaseVerifying || !cur.same(rec.ReleaseID, rec.Revision) {
-				problem = "The update changed while it was being committed."
+			cur, err := LoadRecord(m.Store)
+			if err != nil {
+				return err
+			}
+			if cur.Phase != PhaseVerifying || !cur.same(rec.ReleaseID, rec.Revision) {
+				// Another step owns the update now (the guard's rollback): leave
+				// the next action to it.
+				changed = &cur
 				return nil
 			}
 			if st.Caps.ExplicitCommit && st.Pending {
@@ -572,6 +632,9 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 			}
 			return nil
 		})
+		if changed != nil {
+			return m.progress(*changed, "The OS update changed while it was being committed.")
+		}
 		if lockErr != nil && problem == "" {
 			problem = lockErr.Error()
 		}
@@ -598,25 +661,55 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 	}
 	m.Log.Warn("the new OS failed its checks; rolling back", "os", rec.Target, "problem", problem)
 	rec.LastError = "The new OS failed its checks: " + problem
+	return m.rollBack(ctx, rec, st)
+}
+
+// rollBack returns from a verifying record to the previous OS. The intent
+// (rolling_back without Fallback) is saved first, under the admission lock,
+// so the commit gate is never entered again once the engine may point at the
+// previous OS; then the previous OS is selected, and only then is the reboot
+// asked for. A failed selection or save keeps the intent, and the next cycle
+// in this boot resumes it (step, rolling_back).
+func (m *Manager) rollBack(ctx context.Context, rec Record, st osengine.State) Result {
+	boot := m.BootID()
+	if boot == "" {
+		return m.progress(rec, rec.LastError+" This boot's id cannot be read; trying again.")
+	}
+	if rec.Phase != PhaseRollingBack || rec.BootID != boot {
+		next, changed := rec, false
+		err := Admit(m.Store, func() error {
+			disk, err := LoadRecord(m.Store)
+			if err != nil {
+				return err
+			}
+			if disk.Phase != rec.Phase || !disk.same(rec.ReleaseID, rec.Revision) {
+				next, changed = disk, true
+				return nil
+			}
+			next.BootID, next.Fallback = boot, false
+			return m.save(&next, PhaseRollingBack)
+		})
+		if changed {
+			return m.progress(next, "The OS update changed while it was being rolled back.")
+		}
+		if err != nil {
+			return m.progress(rec, rec.LastError+" Saving the rollback failed ("+err.Error()+"); trying again.")
+		}
+		rec = next
+	}
 	if _, err := m.call(ctx, osengine.OpRollback, map[string]any{"engine": rec.Engine}); err != nil {
 		if !(st.Caps.ExplicitCommit && st.Pending) {
 			// No uncommitted trial to abandon (Kairos keeps any OS that booted):
 			// a reboot would come back here. Try again next cycle.
-			_ = m.save(&rec, PhaseVerifying)
 			return m.progress(rec, rec.LastError+" Selecting the previous OS failed ("+err.Error()+"); trying again.")
 		}
 		// An uncommitted trial boot returns to the old slot on reboot anyway.
 		m.Log.Warn("engine rollback failed; rebooting without committing", "err", err)
 	}
-	rec.BootID = m.BootID()
-	if err := m.save(&rec, PhaseRollingBack); err != nil {
-		// The previous OS is selected: reboot anyway. The record still says
-		// verifying, and the next boot (the previous OS) is handled as a
-		// return to it.
-		m.Log.Error("save the OS rollback; rebooting anyway", "err", err)
-		res := m.progress(rec, rec.LastError)
-		res.Phase, res.Reboot = PhaseVerifying, true
-		return res
+	rec.Fallback = true
+	if err := SaveRecord(m.Store, rec); err != nil {
+		// The intent is saved: a retry in this boot selects again, which is harmless.
+		m.Log.Error("save the selected OS rollback", "err", err)
 	}
 	res := m.progress(rec, rec.LastError)
 	res.Reboot = true
@@ -713,18 +806,24 @@ func (m *Manager) repin(ctx context.Context, rec *Record) string {
 // (the update it belonged to is unknown, so it cannot be verified); with
 // nothing pending the device keeps what it runs and the hold ends.
 func (m *Manager) recoverLost(ctx context.Context, rec Record, st osengine.State) Result {
-	if rec.Phase == PhaseRollingBack && m.sameBoot(rec) {
-		return m.awaitReboot(rec)
+	if rec.Phase == PhaseRollingBack {
+		switch m.bootOf(rec) {
+		case bootUnknown:
+			return m.progress(rec, "Waiting to read this boot's id.")
+		case bootSame:
+			return m.awaitReboot(rec)
+		}
 	}
+	trial := st.Caps.ExplicitCommit && st.Pending
 	// Still pending (also after a reboot whose rollback did not take): roll
 	// back again, a few times at most.
-	if st.Caps.ExplicitCommit && st.Pending && rec.Attempts < 3 {
+	if trial && rec.Attempts < lostAttempts {
 		rec.Attempts++
 		m.Log.Warn("the OS update state was lost during an uncommitted update; rolling back")
 		if _, err := m.call(ctx, osengine.OpRollback, map[string]any{"engine": st.Engine}); err != nil {
 			m.Log.Warn("engine rollback failed; rebooting without committing", "err", err)
 		}
-		rec.Engine, rec.BootID = st.Engine, m.BootID()
+		rec.Engine, rec.BootID, rec.Fallback = st.Engine, m.BootID(), true
 		rec.LastError = "The OS update state was damaged during an uncommitted update; returning to the committed OS."
 		if err := m.save(&rec, PhaseRollingBack); err != nil {
 			// The rollback is armed: reboot anyway; the lost record stays.
@@ -734,12 +833,25 @@ func (m *Manager) recoverLost(ctx context.Context, rec Record, st osengine.State
 		res.Reboot = true
 		return res
 	}
-	rec.Lost, rec.Repin = false, false
-	if st.Caps.ExplicitCommit && st.Pending {
-		return m.failed(&rec, fmt.Sprintf("The OS update state was damaged and the device could not return to its committed OS; it runs %s uncommitted. Check the device.", st.Booted))
+	if trial {
+		// No more automatic reboots, but the hold stays (Lost, a busy phase)
+		// until the engine has no uncommitted update: apps and agent updates
+		// must not land on an unresolved trial.
+		msg := fmt.Sprintf("The OS update state was damaged and the device could not return to its committed OS; it runs %s uncommitted. Check the device: roll the OS back or commit it by hand.", st.Booted)
+		if rec.Phase != PhaseVerifying || rec.LastError != msg {
+			rec.LastError = msg
+			if err := m.save(&rec, PhaseVerifying); err != nil {
+				m.Log.Error("save the OS update state", "err", err)
+			}
+		}
+		return Result{Status: StatusFailed, Error: msg}
 	}
+	rec.Lost, rec.Repin = false, false
 	return m.failed(&rec, fmt.Sprintf("The OS update state was damaged; the OS engine has no uncommitted update, so the device keeps %s.", st.Booted))
 }
+
+// lostAttempts is how many times a Lost record rolls an uncommitted trial back.
+const lostAttempts = 3
 
 func (m *Manager) failed(rec *Record, msg string) Result {
 	rec.LastError = msg

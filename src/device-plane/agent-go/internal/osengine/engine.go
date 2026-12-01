@@ -62,7 +62,11 @@ type State struct {
 	// Pending: a trial boot is waiting for Commit (or a staged install waits
 	// for a reboot).
 	Pending bool `json:"pending"`
-	Caps    Caps `json:"caps"`
+	// Staged is the image an install wrote in this boot, waiting for the
+	// reboot, when the engine keeps no pending flag for it (Kairos: its OCI
+	// ref); "" when none.
+	Staged string `json:"staged,omitempty"`
+	Caps   Caps   `json:"caps"`
 }
 
 // Source is what to install.

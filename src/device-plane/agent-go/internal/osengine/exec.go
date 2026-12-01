@@ -115,11 +115,13 @@ func checkSource(caps Caps, src Source) (*os.File, error) {
 
 // LockVerified opens path, which must be a regular file (a link, a FIFO or a
 // device is refused without blocking), makes that file root-owned and
-// read-only through the open descriptor, then hashes it and returns it at
-// offset 0 when its SHA-256 is want. The engine reads this descriptor: a
-// rename of another file into place changes nothing, and once the file is
-// locked the agent's account can no longer open it for writing. No copy is
-// made, so an OS update needs no more space than the image itself.
+// read-only through the open descriptor, checks that no process still has it
+// open for writing, then hashes it and returns it at offset 0 when its
+// SHA-256 is want. The engine reads this descriptor: a rename of another file
+// into place changes nothing, once the file is locked the agent's account can
+// no longer open it for writing, and a writer that opened it before is
+// refused. No copy is made, so an OS update needs no more space than the
+// image itself.
 func LockVerified(path, want string) (*os.File, error) {
 	want = strings.ToLower(want)
 	if len(want) != 64 {
@@ -147,6 +149,9 @@ func LockVerified(path, want string) (*os.File, error) {
 	if err := f.Chmod(0o444); err != nil {
 		return fail(fmt.Errorf("OS image: %w", err))
 	}
+	if err := noWriters(f); err != nil {
+		return fail(fmt.Errorf("OS image %s: %w", path, err))
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return fail(fmt.Errorf("OS image: %w", err))
@@ -158,4 +163,21 @@ func LockVerified(path, want string) (*os.File, error) {
 		return fail(fmt.Errorf("OS image: %w", err))
 	}
 	return f, nil
+}
+
+// noWriters fails when any process has f's file open for writing: the kernel
+// grants a read lease only then (fcntl F_SETLEASE). The lease is let go at
+// once; the file is already read-only and root-owned, so no new writer can
+// open it. A file system without leases is not checked.
+func noWriters(f *os.File) error {
+	fd := f.Fd()
+	_, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETLEASE, syscall.F_RDLCK)
+	switch errno {
+	case 0:
+		_, _, _ = syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETLEASE, syscall.F_UNLCK)
+		return nil
+	case syscall.EAGAIN, syscall.EBUSY:
+		return errors.New("another process still has the file open for writing")
+	}
+	return nil
 }
