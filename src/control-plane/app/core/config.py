@@ -214,9 +214,9 @@ class Settings(BaseSettings):
     # "memory" keeps rate-limit counters per process: fine for one API replica, no Redis needed.
     cache_provider: Literal["redis", "memory"] = Field(default="redis", alias="CACHE_PROVIDER")
     mqtt_provider: Literal["mosquitto", "emqx", "vernemq"] = Field(default="mosquitto", alias="MQTT_PROVIDER")
-    # Who runs fleet deploys. "native" = MeteorCloud engine; "none" disables
-    # deploy routes; "mender" reserved (fail fast until implemented).
-    deployment_provider: Literal["native", "none", "mender"] = Field(
+    # Who runs fleet deploys. "native" = MeteorCloud engine (apps and A/B OS updates);
+    # "none" disables deploy routes.
+    deployment_provider: Literal["native", "none"] = Field(
         default="native",
         alias="DEPLOYMENT_PROVIDER",
     )

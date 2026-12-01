@@ -1,13 +1,14 @@
 import type { Artifact, ArtifactKind } from "@/api/fleet";
 
 /** Display order: what you deploy first; OS images last (flashed or updated, not deployed). */
-export const ARTIFACT_KINDS: ArtifactKind[] = ["docker", "docker_compose", "systemd", "os_image"];
+export const ARTIFACT_KINDS: ArtifactKind[] = ["docker", "docker_compose", "systemd", "os_update", "os_image"];
 
 /** Kinds made by uploading a file. Docker images come from registry pushes (or the API). */
-export const UPLOAD_KINDS: ArtifactKind[] = ["docker_compose", "systemd", "os_image"];
+export const UPLOAD_KINDS: ArtifactKind[] = ["docker_compose", "systemd", "os_update", "os_image"];
 
 export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Image",
+  os_update: "OS update",
   docker: "Docker image",
   docker_compose: "Docker Compose",
   systemd: "systemd",
@@ -15,6 +16,7 @@ export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
 
 export const ARTIFACT_KIND_SECTION_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Images",
+  os_update: "OS updates",
   docker: "Docker images",
   docker_compose: "Docker Compose",
   systemd: "systemd Units",
@@ -35,6 +37,7 @@ export const SPEC_EXAMPLES: Partial<Record<ArtifactKind, string>> = {
   systemd: '{ "unit_name": "camera.service" }',
   docker: '{ "container_name": "web", "image": "web:1.0", "ports": ["8080:80"] }',
   docker_compose: '{ "project_name": "stack" }',
+  os_update: '{ "engine": "mender", "artifact_name": "meteor-os-2.0" }',
 };
 
 /** The spec text as a JSON object, null when blank, or an error message. */

@@ -1,7 +1,7 @@
 import type { ArtifactKind, DeploymentArtifactBrief, WorkloadKind } from "@/api/fleet";
 import { artifactVersionsPath } from "@/components/artifacts/artifactTypes";
 
-const WORKLOAD_KINDS: readonly WorkloadKind[] = ["systemd", "docker", "docker_compose"];
+const WORKLOAD_KINDS: readonly WorkloadKind[] = ["systemd", "docker", "docker_compose", "os_update"];
 
 /** The workload kind a device installs this artifact kind as; null when it is not deployable. */
 export function workloadKindForArtifactKind(kind: ArtifactKind): WorkloadKind | null {

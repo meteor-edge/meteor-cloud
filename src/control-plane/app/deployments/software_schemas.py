@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -45,6 +45,8 @@ class DeviceSoftwareResponse(BaseModel):
     attempt_count: int
     last_error: str | None
     stopped_by_user: bool = False
+    # OS releases: the A/B update phase while one runs.
+    phase: str | None = None
     reported_at: datetime | None
     created_at: datetime
     updated_at: datetime
@@ -93,6 +95,8 @@ class SoftwareReportItem(BaseModel):
     stopped_by_user: bool = False
     # Added in v1 (additive): the desired revision this report is about.
     revision: int | None = Field(default=None, ge=0)
+    # Added in v1 (additive): OS releases, the A/B update phase (absent when none runs).
+    phase: Literal["downloading", "installing", "rebooting", "verifying", "rolling_back"] | None = None
 
     @field_validator("installed_version")
     @classmethod

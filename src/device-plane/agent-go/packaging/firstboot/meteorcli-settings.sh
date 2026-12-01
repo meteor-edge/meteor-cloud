@@ -19,7 +19,8 @@
 # on the config/boot partition after extending the partition while writing.
 #
 # Config partition, first match: a FAT partition labelled METEORCFG (any device
-# type), /boot/firmware (Raspberry Pi OS Bookworm+), /boot, /boot/efi (x86).
+# type), /boot/firmware (Raspberry Pi OS Bookworm+), /uboot (Mender A/B images),
+# /boot, /boot/efi (x86).
 # Format: KEY=value lines, parsed (never sourced). See README.md.
 set -euo pipefail
 
@@ -76,7 +77,7 @@ find_settings_file() {
       [[ -n "${dir}" ]] && dirs+=("${dir}")
     fi
   fi
-  dirs+=("${ROOT}/boot/firmware" "${ROOT}/boot" "${ROOT}/boot/efi")
+  dirs+=("${ROOT}/boot/firmware" "${ROOT}/uboot" "${ROOT}/boot" "${ROOT}/boot/efi")
   # meteorenv.txt is what the MeteorCloud console downloads: dot files are hidden on
   # macOS and renamed by browsers, so a person copying the file by hand needs a plain name.
   local name
@@ -467,7 +468,7 @@ ensure_ssh_host_keys() {
 # meteor-expand-rootfs on the boot/config partition (imager write).
 expand_rootfs_once() {
   local boot_flag="" d
-  for d in "${ROOT}/boot/firmware" "${ROOT}/boot" "${ROOT}/boot/efi"; do
+  for d in "${ROOT}/boot/firmware" "${ROOT}/uboot" "${ROOT}/boot" "${ROOT}/boot/efi"; do
     if [[ -f "${d}/${BOOT_EXPAND_NAME}" ]]; then
       boot_flag="${d}/${BOOT_EXPAND_NAME}"
       break
@@ -483,6 +484,12 @@ expand_rootfs_once() {
   rm -f "${EXPAND_FLAG}"
   if [[ -n "${boot_flag}" ]]; then
     rm -f "${boot_flag}" 2>/dev/null || remove_settings_file "${boot_flag}" || true
+  fi
+  if [[ -f "${ROOT}/usr/lib/meteorcli/os-image.json" ]]; then
+    # A/B image: both root slots have a fixed size; the data partition grows instead
+    # (mender-grow-data / Kairos COS_PERSISTENT). docs/fleet/os-updates.md.
+    log "A/B OS image: the root filesystem is not resized"
+    return 0
   fi
   [[ -z "${ROOT}" ]] || return 0
   local src name disk num last

@@ -83,7 +83,7 @@ class Deployment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         default="native",
         server_default="native",
     )
-    # Vendor-side id when provider is external (e.g. Mender deployment id).
+    # Vendor-side id when a provider is external (none today).
     provider_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

@@ -1,0 +1,20 @@
+# A/B OS images: /etc/NetworkManager/system-connections is a bind mount of /data/meteorcli/nm-connections, so it is the
+# same before and after an OS update (docs/fleet/os-updates.md). Made by
+# packaging/os-image/common/make-units.sh from persistent-paths.
+[Unit]
+Description=Persistent /etc/NetworkManager/system-connections (A/B OS image)
+DefaultDependencies=no
+RequiresMountsFor=/data
+Requires=meteorcli-ab-persist.service
+After=meteorcli-ab-persist.service
+ConditionPathExists=/usr/lib/meteorcli/os-image.json
+Before=local-fs.target NetworkManager.service meteorcli-settings.service
+
+[Mount]
+What=/data/meteorcli/nm-connections
+Where=/etc/NetworkManager/system-connections
+Type=none
+Options=bind
+
+[Install]
+WantedBy=local-fs.target

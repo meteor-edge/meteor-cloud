@@ -12,6 +12,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"meteorcloud/meteorcli/internal/agent"
@@ -19,6 +20,7 @@ import (
 	"meteorcloud/meteorcli/internal/bus"
 	"meteorcloud/meteorcli/internal/credstore"
 	"meteorcloud/meteorcli/internal/deploy/runtime"
+	"meteorcloud/meteorcli/internal/osengine"
 	"meteorcloud/meteorcli/internal/signing"
 	"meteorcloud/meteorcli/internal/state"
 	wl "meteorcloud/meteorcli/internal/workload"
@@ -50,6 +52,10 @@ type Module struct {
 	// events remembers the last event per workload, so a refusal repeated
 	// every cycle is announced once.
 	events map[string]string
+	// osImage: this is an A/B device (os-image.json), so OS releases apply.
+	osImage bool
+	// osImageErr: os-image.json exists but cannot be read.
+	osImageErr error
 }
 
 // Name implements agent.Module.
@@ -101,6 +107,14 @@ func (m *Module) setup(d agent.Deps) {
 		m.clock = realClock{}
 	}
 	m.events = map[string]string{}
+	_, err := osengine.LoadImage(d.Paths.Root)
+	m.osImage = err == nil
+	if err != nil && !errors.Is(err, osengine.ErrNoImage) {
+		// The image file is there but unreadable: no OS release can start,
+		// but a swap already in progress still holds app deploys back.
+		m.osImageErr = err
+		d.Log.Error("cannot read the A/B OS image file", "err", err)
+	}
 }
 
 // reconcile runs one cycle and keeps its reports in the outbox.
@@ -131,6 +145,10 @@ func (m *Module) reconcile(ctx context.Context) {
 			},
 		}
 	}
+	if m.osImage {
+		// capabilities.os comes from what the engine said in this boot.
+		c.osManager().RefreshIfStale(ctx)
+	}
 	reports, attempts := c.run(ctx)
 	var outcomes []report
 	var ids []string
@@ -151,6 +169,13 @@ func (m *Module) reconcile(ctx context.Context) {
 	m.sendNow(ctx, token, outcomes, ids)
 	if len(outcomes) > 0 {
 		d.Signals.Publish(agent.WorkloadsChanged{})
+	}
+	if c.reboot {
+		// The OS update installed the new slot (or rolled back): boot it.
+		d.Log.Info("rebooting for the OS update")
+		if err := m.helper.Call(ctx, "power.reboot", struct{}{}, nil); err != nil {
+			d.Log.Error("reboot for the OS update failed; asking again later", "err", err)
+		}
 	}
 }
 

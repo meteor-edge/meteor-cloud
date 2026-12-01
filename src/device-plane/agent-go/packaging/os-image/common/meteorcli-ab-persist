@@ -1,0 +1,48 @@
+#!/bin/sh
+# Prepare /data/meteorcli for the bind mounts of an A/B OS image (run by
+# meteorcli-ab-persist.service before the mounts listed in
+# /usr/lib/meteorcli/persistent-paths). docs/fleet/os-updates.md, "Persistence".
+#
+# First boot: each directory is copied from the image, so a device starts with
+# what the image had. After that the data partition wins: an OS update never
+# replaces the agent, its identity, its state, Docker's data or the Wi-Fi
+# profiles. The binary is seeded from /usr/lib/meteorcli/meteorcli only when
+# /usr/local/bin/meteorcli is missing; the agent's own updater keeps it current.
+set -eu
+R="${METEOR_ROOT:-}" # tests only: prefix for every path
+DATA="$R/data/meteorcli"
+LIST="${METEOR_PERSISTENT_PATHS:-$R/usr/lib/meteorcli/persistent-paths}"
+# Without the list nothing would be seeded and the mounts would hide the
+# agent's identity and data behind empty directories: fail instead, so the
+# units that require these mounts (Docker, the agent) do not start.
+if [ ! -r "$LIST" ]; then
+  echo "meteorcli-ab-persist: cannot read $LIST" >&2
+  exit 1
+fi
+mkdir -p "$DATA"
+chmod 0755 "$DATA"
+
+# The list is read by redirection, not a pipe: a failure inside the loop ends
+# the script with an error instead of being lost in a pipeline's status.
+# The images use GNU coreutils (chown/chmod --reference, cp -a).
+while read -r path dir _; do
+  case "$path" in "" | \#*) continue ;; esac
+  target="$DATA/$dir"
+  [ ! -e "$target/.meteor-seeded" ] || continue
+  mkdir -p "$target"
+  if [ -d "$R$path" ]; then
+    # Keep the image's owner and mode on the directory itself (e.g. 0700
+    # state). The owner may not exist yet in tests; the mode must be kept.
+    chown --reference="$R$path" "$target" 2>/dev/null || true
+    chmod --reference="$R$path" "$target"
+    cp -a "$R$path/." "$target/"
+  fi
+  touch "$target/.meteor-seeded"
+done <"$LIST"
+
+if [ ! -x "$DATA/usr-local/bin/meteorcli" ] && [ -x "$R/usr/lib/meteorcli/meteorcli" ]; then
+  mkdir -p "$DATA/usr-local/bin"
+  cp "$R/usr/lib/meteorcli/meteorcli" "$DATA/usr-local/bin/meteorcli.new"
+  chmod 0755 "$DATA/usr-local/bin/meteorcli.new"
+  mv -f "$DATA/usr-local/bin/meteorcli.new" "$DATA/usr-local/bin/meteorcli"
+fi

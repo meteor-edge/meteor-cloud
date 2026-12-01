@@ -1,0 +1,20 @@
+# The A/B OS update safety net (docs/fleet/os-updates.md). At boot, when an OS
+# update is waiting for its commit, it arms a timer (meteorcli-os-guard-expire)
+# that rolls back and reboots if the agent has not confirmed the new OS by the
+# commit timeout plus a grace period: a broken agent cannot keep a bad OS.
+# Stock (non A/B) devices skip it: there is no os-image.json.
+[Unit]
+Description=MeteorCloud A/B OS update guard
+Documentation=https://github.com/meteor-edge/meteor-cloud/blob/master/docs/fleet/os-updates.md
+ConditionPathExists=/usr/lib/meteorcli/os-image.json
+After=local-fs.target
+Before=meteorcli.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/meteorcli os guard
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

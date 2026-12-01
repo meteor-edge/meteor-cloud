@@ -27,7 +27,7 @@ from app.core.metrics import (
     inc_after_commit,
 )
 from app.deployments.install import Install, effective_spec, install_of, workload_kind
-from app.deployments.kinds import WorkloadKind, docker_host_ports
+from app.deployments.kinds import WorkloadKind, docker_host_ports, version_tuple
 from app.deployments.models import (
     Deployment,
     DeploymentDevice,
@@ -83,6 +83,7 @@ _KIND_LABELS = {
     WorkloadKind.SYSTEMD.value: "systemd service",
     WorkloadKind.DOCKER.value: "Single container",
     WorkloadKind.DOCKER_COMPOSE.value: "Compose application",
+    WorkloadKind.OS_UPDATE.value: "OS update",
 }
 
 
@@ -276,6 +277,32 @@ class DeploymentService:
         if required is None or required not in caps or caps.get(required):
             return None
         return f"Device lacks {required} capability."
+
+    @staticmethod
+    def os_mismatch(device: Device, spec: dict[str, Any]) -> str | None:
+        """Why the device cannot take this OS update, or None.
+
+        Strict, unlike app kinds: a device that never said it runs an A/B image is skipped,
+        because installing a root filesystem on the wrong device can leave it unbootable.
+        """
+        caps = (device.metadata_ or {}).get("capabilities")
+        os_caps = caps.get("os") if isinstance(caps, dict) else None
+        if not isinstance(os_caps, dict) or not os_caps.get("engine"):
+            return f"{device.name} does not run an A/B OS image; reflash it with one to receive OS updates."
+        engine = spec.get("engine", "mender")
+        if os_caps.get("engine") != engine:
+            return f"{device.name} runs the {os_caps.get('engine')} OS engine; this update is for {engine}."
+        types = spec.get("compatible_device_types") or []
+        if types and os_caps.get("device_type") not in types:
+            board = os_caps.get("device_type") or "unknown board"
+            return f"{device.name} is a {board}; this OS is for {', '.join(types)}."
+        needed = version_tuple(spec.get("min_agent_version"))
+        have = version_tuple(device.agent_version)
+        if needed is not None and (have is None or have < needed):
+            return f"The agent on {device.name} is too old for this OS update (needs {spec['min_agent_version']})."
+        if os_caps.get("phase") in {"installing", "rebooting", "verifying", "rolling_back"}:
+            return f"{device.name} is in the middle of another OS update."
+        return None
 
     @staticmethod
     def missing_feature(device: Device, spec: dict[str, Any]) -> str | None:
@@ -497,6 +524,8 @@ class DeploymentService:
             group_ids=payload.target.group_ids,
             device_type_ids=payload.target.device_type_ids,
         )
+        if payload.endpoint is not None and kind == WorkloadKind.OS_UPDATE:
+            raise ValidationAppError("endpoint_requires_container", "An OS update cannot be published on the internet.")
         if payload.endpoint is not None and kind == WorkloadKind.SYSTEMD:
             # A systemd service declares no port to check or route to; publish containers only.
             raise ValidationAppError(
@@ -510,6 +539,18 @@ class DeploymentService:
         images = RegistryImages(self.session)
         platforms = images.platforms(organization_id, spec)
         for device in devices:
+            if kind == WorkloadKind.OS_UPDATE:
+                code = "os_update_mismatch"
+                mismatch = self.os_mismatch(device, spec)
+                if mismatch is None:
+                    # A Kairos image in our registry knows its platforms: an image for
+                    # another architecture would leave the device on its fallback. A
+                    # .mender artifact is checked by the Mender client itself
+                    # (device_types_compatible) and by compatible_device_types.
+                    mismatch = images.platform_mismatch(platforms, device)
+                if mismatch is not None:
+                    mismatches[device.id] = mismatch
+                continue
             mismatch = self.missing_feature(device, spec)
             code = "agent_update_needed"
             if mismatch is None:

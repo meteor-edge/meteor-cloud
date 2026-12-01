@@ -19,6 +19,13 @@ each component, is in [docs/licensing.md](docs/licensing.md). Highlights:
   (Apache 2.0). If you give such an image to someone else, you redistribute GPL
   software: provide, or offer in writing, the corresponding source (the matching
   Raspberry Pi OS / Debian source packages) together with this notice.
+- **A/B OS images** (docs/fleet/os-updates.md) built with Mender add the **Mender
+  client** (Apache 2.0, Copyright Northern.tech AS; it bundles code under MIT, BSL-1.0,
+  CC0-1.0 and the Unlicense) and **U-Boot** (GPL-2.0, with Mender's integration patches).
+  Keep the Mender licence files in the image (`/usr/share/doc`), and offer the exact
+  U-Boot source used (the mender-convert release and its U-Boot tag) next to each
+  image you hand out. Images built with **Kairos** (Apache 2.0) carry the Kairos
+  components and the chosen distribution's packages under their own licences.
 
 Optional components that MeteorCloud can start, but does not include by default
 (Grafana, Loki and Alloy under AGPL-3.0; MinIO under AGPL-3.0; VerneMQ official

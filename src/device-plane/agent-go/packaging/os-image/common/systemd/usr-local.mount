@@ -1,0 +1,20 @@
+# A/B OS images: /usr/local is a bind mount of /data/meteorcli/usr-local, so it is the
+# same before and after an OS update (docs/fleet/os-updates.md). Made by
+# packaging/os-image/common/make-units.sh from persistent-paths.
+[Unit]
+Description=Persistent /usr/local (A/B OS image)
+DefaultDependencies=no
+RequiresMountsFor=/data
+Requires=meteorcli-ab-persist.service
+After=meteorcli-ab-persist.service
+ConditionPathExists=/usr/lib/meteorcli/os-image.json
+Before=local-fs.target meteorcli.service meteorcli-helper.socket
+
+[Mount]
+What=/data/meteorcli/usr-local
+Where=/usr/local
+Type=none
+Options=bind
+
+[Install]
+WantedBy=local-fs.target

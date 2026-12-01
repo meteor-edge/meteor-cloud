@@ -16,6 +16,7 @@ import (
 	"meteorcloud/meteorcli/internal/api"
 	"meteorcloud/meteorcli/internal/config"
 	"meteorcloud/meteorcli/internal/identity"
+	"meteorcloud/meteorcli/internal/osupdate"
 	"meteorcloud/meteorcli/internal/state"
 	"meteorcloud/meteorcli/internal/telemetry"
 )
@@ -162,12 +163,18 @@ func (l *loop) capabilities(ctx context.Context) *api.Capabilities {
 	if e, err := config.LoadEngine(l.d.Paths.EngineFile()); err == nil && t.Docker {
 		engine = e.Name
 	}
+	var statfs func(string) (uint64, uint64, uint64, bool)
+	if l.d.Host != nil {
+		statfs = l.d.Host.Statfs
+	}
+	osCaps := osupdate.Capabilities(l.d.Paths, l.d.State, statfs)
 	return &api.Capabilities{
 		ContainerEngine: engine,
 		Systemd:         t.Systemd, Docker: t.Docker, DockerCompose: t.DockerCompose,
 		WireGuard: t.WireGuard, SSH: t.SSH,
-		Actions: l.m.Actions, DeployKinds: l.m.DeployKinds, DeployFeatures: l.m.DeployFeatures,
+		Actions: l.m.Actions, DeployKinds: osupdate.DeployKinds(l.m.DeployKinds, osCaps), DeployFeatures: l.m.DeployFeatures,
 		Modules: l.d.Health.Snapshot(),
+		OS:      osCaps,
 	}
 }
 
