@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
@@ -139,6 +139,8 @@ class DeploymentCreate(BaseModel):
     name: str | None = Field(default=None, max_length=255)
     overrides: dict[str, Any] = Field(default_factory=dict)
     secrets: dict[str, SecretStr] = Field(default_factory=dict, max_length=100)
+    # Reuse the secret values stored with that Deploy ("Deploy again"); ``secrets`` add or replace.
+    secrets_from_deployment_id: uuid.UUID | None = None
     endpoint: EndpointSpec | None = None
     # Reinstall on devices that already run this artifact with these settings, instead of skipping them.
     force: bool = False
@@ -253,6 +255,68 @@ class DeploymentResponse(BaseModel):
     counts: DeploymentCounts = Field(default_factory=DeploymentCounts)
     created_by_user_id: uuid.UUID | None
     rollback_of_deployment_id: uuid.UUID | None
+    # A rollback Deploy was made from this one; resume and retry are refused then.
+    rolled_back: bool = False
+    # Names of the secret values stored with this Deploy (never the values).
+    secret_names: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
     devices: list[DeploymentDeviceResponse] | None = None
+
+
+class DeployedVersion(BaseModel):
+    """What a device runs now for the workload: the Deploy and its artifact version."""
+
+    deployment_id: uuid.UUID
+    artifact_id: uuid.UUID
+    name: str
+    version: str
+
+
+class PreviewDevice(BaseModel):
+    device_id: uuid.UUID
+    device_name: str
+    # install: the device gets this Deploy; skip: it is left as is (reason says why).
+    action: Literal["install", "skip"]
+    reason: str | None = None
+    current: DeployedVersion | None = None
+
+
+class PreviewCounts(BaseModel):
+    install: int = 0
+    skip: int = 0
+    total: int = 0
+
+
+class DeploymentPreview(BaseModel):
+    """What ``POST /deployments`` with the same body would do, without doing it.
+
+    Refusals (port conflicts, a workload of another kind, an artifact that cannot be deployed)
+    are returned as the same errors the create would return.
+    """
+
+    artifact: ArtifactBrief
+    kind: WorkloadKind
+    workload_key: str
+    # The settings devices would install with (artifact defaults + overrides, image pinned).
+    spec: dict[str, Any]
+    overrides: dict[str, Any] = Field(default_factory=dict)
+    devices: list[PreviewDevice]
+    counts: PreviewCounts
+
+
+class RollbackPreviewGroup(BaseModel):
+    previous_deployment_id: uuid.UUID
+    artifact: ArtifactBrief | None
+    device_ids: list[uuid.UUID]
+    device_names: list[str]
+
+
+class RollbackPreview(BaseModel):
+    """Where ``POST …/rollback`` would send each device, without doing it."""
+
+    groups: list[RollbackPreviewGroup]
+    skipped: list[RollbackSkippedDevice] = Field(default_factory=list)
+    # Why rollback is not possible now (in progress, nothing to go back to), or null.
+    blocked_code: str | None = None
+    blocked_reason: str | None = None

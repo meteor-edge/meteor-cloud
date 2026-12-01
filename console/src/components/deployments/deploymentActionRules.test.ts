@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+
+import type { Deployment } from "@/api/fleet";
+import { availableActions } from "@/components/deployments/deploymentActionRules";
+
+function deployment(overrides: Partial<Deployment>): Deployment {
+  return {
+    id: "dep-1",
+    status: "completed",
+    rollout: { strategy: "immediate" },
+    counts: {
+      pending: 0,
+      queued: 0,
+      updating: 0,
+      succeeded: 2,
+      failed: 0,
+      cancelled: 0,
+      skipped: 0,
+      timed_out: 0,
+      total: 2,
+    },
+    ...overrides,
+  } as Deployment;
+}
+
+const actions = (overrides: Partial<Deployment>) =>
+  [...availableActions(deployment(overrides))].sort();
+
+describe("availableActions", () => {
+  it("offers what each state allows", () => {
+    expect(actions({})).toEqual(["rollback"]);
+    expect(actions({ status: "in_progress" })).toEqual(["cancel"]);
+    expect(actions({ status: "in_progress", rollout: { strategy: "phased" } })).toEqual([
+      "cancel",
+      "pause",
+    ]);
+    expect(actions({ status: "paused", rollout: { strategy: "phased" } })).toEqual([
+      "cancel",
+      "resume",
+      "rollback",
+    ]);
+    const failed = { ...deployment({}).counts, failed: 1 };
+    expect(actions({ status: "failed", counts: failed })).toEqual(["retry", "rollback"]);
+  });
+
+  it("offers no retry, resume or second rollback once rolled back", () => {
+    const failed = { ...deployment({}).counts, failed: 1 };
+    expect(actions({ status: "failed", counts: failed, rolled_back: true })).toEqual([]);
+    expect(actions({ status: "paused", rolled_back: true })).toEqual(["cancel"]);
+  });
+});

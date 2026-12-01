@@ -32,10 +32,11 @@ vi.mock("@/api/fleet", async () => {
     getDeployment: vi.fn(),
     resumeDeployment: vi.fn(),
     rollbackDeployment: vi.fn(),
+    previewRollback: vi.fn(),
   };
 });
 
-import { getDeployment, resumeDeployment, rollbackDeployment } from "@/api/fleet";
+import { getDeployment, previewRollback, resumeDeployment, rollbackDeployment } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import type { DeploymentRollout, DeploymentStatus } from "@/api/fleet/types";
 
@@ -364,11 +365,37 @@ describe("DeploymentDetailPage", () => {
       ],
       skipped: [{ device_id: "dev-9", device_name: "edge-new", reason: "first install" }],
     });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(previewRollback).mockResolvedValue({
+      groups: [
+        {
+          previous_deployment_id: "dep-0",
+          artifact: {
+            id: "art-0",
+            name: "camera-agent",
+            version: "1.0.0",
+            kind: "systemd",
+            source: "file",
+            image_ref: null,
+          },
+          device_ids: ["dev-1"],
+          device_names: ["edge-01"],
+        },
+      ],
+      skipped: [{ device_id: "dev-9", device_name: "edge-new", reason: "first install" }],
+      blocked_code: null,
+      blocked_reason: null,
+    });
     const user = userEvent.setup();
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: "Rollback" }));
+    // The dialog says where each device goes before anything changes.
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/go back to/)).toHaveTextContent(
+      "1 device go back to camera-agent 1.0.0 with the settings they had: edge-01.",
+    );
+    expect(rollbackDeployment).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Roll back 1 device" }));
     expect(await screen.findByText(/rollback started/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "camera-agent 1.0.0" })).toHaveAttribute(
       "href",

@@ -11,7 +11,13 @@ from pydantic import BaseModel, Field
 from app.core.config import Settings, get_settings
 from app.deployments.apps import AppRedeployRequest, AppResponse, AppRunRequest, AppRunResponse, AppService
 from app.deployments.dependencies import DeploymentSvc
-from app.deployments.schemas import DeploymentCreate, DeploymentResponse, RollbackResponse
+from app.deployments.schemas import (
+    DeploymentCreate,
+    DeploymentPreview,
+    DeploymentResponse,
+    RollbackPreview,
+    RollbackResponse,
+)
 from app.deployments.secrets import DeploymentSecrets
 from app.devices.dependencies import CurrentDevice
 from app.devices.schemas import Page
@@ -128,6 +134,17 @@ def create_deployment(
     )
 
 
+@router.post("/preview", response_model=DeploymentPreview)
+def preview_deployment(
+    organization_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: DeploymentSvc,
+    payload: DeploymentCreate,
+) -> DeploymentPreview:
+    """Dry run of create: the settings and what each device would do. Nothing is written."""
+    return service.preview_deployment(actor=current_user, organization_id=organization_id, payload=payload)
+
+
 @router.get("/{deployment_id}", response_model=DeploymentResponse)
 def get_deployment(
     organization_id: uuid.UUID,
@@ -210,3 +227,14 @@ def rollback_deployment(
         organization_id=organization_id,
         deployment_id=deployment_id,
     )
+
+
+@router.get("/{deployment_id}/rollback-preview", response_model=RollbackPreview)
+def preview_rollback(
+    organization_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: DeploymentSvc,
+) -> RollbackPreview:
+    """Where a rollback would send each device; nothing is written."""
+    return service.preview_rollback(actor=current_user, organization_id=organization_id, deployment_id=deployment_id)

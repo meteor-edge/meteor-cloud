@@ -9,6 +9,7 @@ import {
   listDevices,
   listArtifacts,
   listEndpoints,
+  previewDeployment,
   suggestHostname,
 } from "@/api/fleet";
 import { DeployWizard } from "@/components/deployments/DeployWizard";
@@ -21,6 +22,7 @@ vi.mock("@/api/fleet", () => ({
   checkHostname: vi.fn(),
   listDevices: vi.fn(),
   listArtifacts: vi.fn(),
+  previewDeployment: vi.fn(),
 }));
 
 /** The wizard lists each deployable kind; answer with the artifacts of that kind. */
@@ -55,6 +57,24 @@ beforeEach(() => {
     hostname: "web.edge-01.acme.apps.example.com",
     available: true,
   } as never);
+  vi.mocked(previewDeployment).mockReset();
+  vi.mocked(previewDeployment).mockResolvedValue({
+    artifact: { id: "rel-1", name: "camera-agent", version: "1.2.0", kind: "systemd" },
+    kind: "systemd",
+    workload_key: "camera-agent.service",
+    spec: { unit_name: "camera-agent.service" },
+    overrides: {},
+    devices: [
+      {
+        device_id: "dev-1",
+        device_name: "edge-01",
+        action: "install",
+        reason: null,
+        current: { deployment_id: "d0", artifact_id: "a0", name: "camera-agent", version: "1.1.0" },
+      },
+    ],
+    counts: { install: 1, skip: 0, total: 1 },
+  } as never);
   vi.mocked(createDeployment).mockReset();
   vi.mocked(createDeployment).mockResolvedValue({ id: "dep-1" } as never);
 });
@@ -82,6 +102,8 @@ async function openReview() {
   await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
   await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
   await user.click(screen.getByRole("button", { name: "Next" }));
+  // Settings: keep the artifact's defaults.
+  await user.click(await screen.findByRole("button", { name: "Next" }));
   await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
   await user.click(screen.getByRole("button", { name: "Next" }));
   return user;
@@ -287,5 +309,59 @@ describe("DeployWizard", () => {
     expect(
       screen.getByText(/available for single container and compose artifacts/i),
     ).toBeInTheDocument();
+  });
+
+  it("sends changed settings as overrides and secrets, and shows the preview", async () => {
+    useDockerArtifact(["8080:80"]);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByLabelText("Ports")).toHaveValue("8080:80");
+    await user.clear(screen.getByLabelText("Ports"));
+    await user.type(screen.getByLabelText("Ports"), "9090:80");
+    await user.type(screen.getByLabelText("Environment"), "MODE=fast");
+    await user.type(screen.getByLabelText("Secrets"), "TOKEN=abc");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(await screen.findByText(/1 of 1 device install/)).toBeInTheDocument();
+    expect(screen.getByText("camera-agent 1.1.0")).toBeInTheDocument();
+    expect(vi.mocked(previewDeployment).mock.calls.at(-1)?.[2]).toMatchObject({
+      artifact_id: "rel-1",
+      overrides: { ports: ["9090:80"], env: { MODE: "fast" } },
+      secrets: { TOKEN: "abc" },
+    });
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      overrides: { ports: ["9090:80"], env: { MODE: "fast" } },
+      secrets: { TOKEN: "abc" },
+    });
+  });
+
+  it("refuses changing the image in other settings", async () => {
+    useDockerArtifact(["8080:80"]);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    const extra = await screen.findByLabelText("Other settings (JSON)");
+    await user.click(extra);
+    await user.paste('{"image": "evil:1"}');
+    expect(screen.getByText(/come from the artifact/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
   });
 });

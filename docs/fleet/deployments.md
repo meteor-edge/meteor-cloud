@@ -40,11 +40,13 @@ Device-group scoped operators can only target devices in their groups.
 |--------|------|-------|
 | `GET` | `/api/v1/organizations/{org}/deployments` | Filters: `status`, `artifact_id`, `page`, `page_size` |
 | `POST` | `/api/v1/organizations/{org}/deployments` | Start a Deploy |
+| `POST` | `/api/v1/organizations/{org}/deployments/preview` | Same body; returns the settings devices would get and, per device, `install` or `skip` with the reason and what it runs now. Writes nothing; refusals are the same errors as a create (`deployment.create`) |
 | `GET` | `/api/v1/organizations/{org}/deployments/{id}` | Detail + per-device rows |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/cancel` | Cancel an in-progress or paused Deploy |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/pause` | Stop activating new devices (batched/phased, in-progress only; `409` otherwise) |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/resume` | Resume a paused Deploy and tick it at once (`409` unless paused) |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/retry-failed` | Re-queue failed devices (`deployment.create`) |
+| `GET` | `/api/v1/organizations/{org}/deployments/{id}/rollback-preview` | Where a rollback would send each device (groups by previous Deploy, skipped devices) and `blocked_code` / `blocked_reason` when it cannot run now |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/rollback` | Returns `{ deployments, skipped, failed }`: one new Deploy per previous Deploy the devices ran (`deployment.rollback`) |
 
 ### Create body
@@ -75,7 +77,11 @@ Device-group scoped operators can only target devices in their groups.
 artifact's name (`team/web` runs as `web`). The result is checked against the kind
 (`422 invalid_deploy_spec`). `secrets` (single containers only) are environment values
 stored encrypted for this Deploy and fetched by the device when it starts the container;
-they are never returned.
+they are never returned (`secret_names` lists the names). `secrets_from_deployment_id` reuses
+the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them.
+
+Responses also carry `rolled_back` (a rollback was made from this Deploy, so resume and retry
+are refused).
 
 The artifact version must be a workload kind (`422 artifact_not_deployable` for OS images,
 firmware and the like). Registry images are pinned by digest, so every device gets the
@@ -283,8 +289,21 @@ Planned OS A/B path (Mender-friendly Pi images, kind-based routing, BYO Mender):
 
 ## UI
 
-**Deployments** in the organization menu: list, detail with Pause / Resume /
-Cancel, and a Deploy wizard (artifact version → devices/groups → review). The review
+**Deployments** in the organization menu: list, detail, and a Deploy wizard
+(artifact version → settings → devices/groups → review).
+
+Each row of the list, and the detail page, has the actions its state allows:
+**Retry failed** (failed devices), **Rollback** (paused or finished, not rolled back yet),
+**Pause** (batched or phased, in progress), **Resume** (paused) and **Cancel** (in progress
+or paused). Rollback opens a dialog from `rollback-preview`: how many devices go back to
+which version, and which are left as is, before anything changes. Each row shows a progress
+bar of succeeded, failed and installing devices.
+
+The **Settings** step starts from the artifact version's install defaults: ports and
+environment (one per line), secrets (single containers, stored encrypted), and other spec
+fields as JSON. Only what differs from the defaults is sent as `overrides`. The **Review**
+step asks the server for a preview: what each device runs now and whether it installs or is
+skipped (and why), plus the settings devices get. The review
 step picks **Immediate**, **Batched** or **Phased** (presets
 `Canary 1, then all` and `1 / 10% / 100%`, with an Advanced section for the
 failure threshold, max concurrent and pending timeout). The wizard defaults

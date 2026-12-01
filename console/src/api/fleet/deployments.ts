@@ -3,7 +3,9 @@ import type {
   Deployment,
   DeploymentCreatePayload,
   DeploymentListParams,
+  DeploymentPreview,
   Page,
+  RollbackPreview,
   RollbackResponse,
 } from "@/api/fleet/types";
 
@@ -104,5 +106,29 @@ export function rollbackDeployment(
   return apiRequest<RollbackResponse>(
     `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/rollback`,
     { method: "POST", token },
+  );
+}
+
+/** Dry run of createDeployment: the settings and what each device would do. */
+export function previewDeployment(
+  token: string,
+  organizationId: string,
+  payload: DeploymentCreatePayload,
+): Promise<DeploymentPreview> {
+  return apiRequest<DeploymentPreview>(
+    `/api/v1/organizations/${organizationId}/deployments/preview`,
+    { method: "POST", token, body: payload },
+  );
+}
+
+/** Where a rollback would send each device, and why it cannot run now (if so). */
+export function previewRollback(
+  token: string,
+  organizationId: string,
+  deploymentId: string,
+): Promise<RollbackPreview> {
+  return apiRequest<RollbackPreview>(
+    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/rollback-preview`,
+    { token },
   );
 }
