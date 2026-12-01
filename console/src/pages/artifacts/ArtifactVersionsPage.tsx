@@ -23,6 +23,7 @@ import {
 } from "@/components/artifacts/artifactTypes";
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
+import { StackUpdateOffers } from "@/components/stacks/StackUpdateOffers";
 import { Button } from "@/components/ui/button";
 import {
   canManageArtifacts,
@@ -207,6 +208,21 @@ export function ArtifactVersionsPage() {
             Show all versions
           </Button>
         </div>
+      )}
+
+      {isStack && latest && token && !version && (
+        <StackUpdateOffers
+          token={token}
+          organizationId={organizationId}
+          latest={latest}
+          canManage={canManage}
+          onSaved={async (saved) => {
+            setNotice(
+              `Saved version ${saved.version} with the new images. Deploy it to update devices.`,
+            );
+            await refresh();
+          }}
+        />
       )}
 
       {notice && <p className="rounded-md border border-border px-3 py-2 text-sm">{notice}</p>}

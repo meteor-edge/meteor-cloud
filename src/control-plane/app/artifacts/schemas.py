@@ -367,3 +367,17 @@ class StackSaveResponse(BaseModel):
     artifact: ArtifactResponse
     compose: str
     warnings: list[StackWarningResponse] = Field(default_factory=list)
+
+
+class StackUpdateOffer(BaseModel):
+    """A newer image pushed to the repository of one of a stack's services."""
+
+    service: str
+    current_image: str
+    current_digest: str | None = None
+    # host/namespace/repository:tag and its digest, ready for the stack's next version.
+    image: str
+    digest: str
+    pushed_at: datetime
+    # The service's own tag now points to another image.
+    tag_moved: bool = False

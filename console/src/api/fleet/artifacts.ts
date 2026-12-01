@@ -335,6 +335,30 @@ export function saveStack(
   });
 }
 
+/** A newer image pushed for one of a stack's services. */
+export type StackUpdateOffer = {
+  service: string;
+  current_image: string;
+  current_digest: string | null;
+  image: string;
+  digest: string;
+  pushed_at: string;
+  /** The service's own tag now points to another image. */
+  tag_moved: boolean;
+};
+
+/** Newer images pushed for a stack version's services ("Update stack to web:1.5?"). */
+export function getStackUpdates(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<StackUpdateOffer[]> {
+  return apiRequest<StackUpdateOffer[]>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/stack-updates`,
+    { token },
+  );
+}
+
 /** Validate a stack and render its Compose file without saving it. */
 export function previewStack(
   token: string,

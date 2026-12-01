@@ -107,6 +107,11 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
   Compose project. Zip bundles cannot be opened; build the stack from their images.
 - **Warnings** come back with the save: `plain_text_secret` for env values whose name looks like a
   secret (`*_PASSWORD`, `*_TOKEN`, `*_KEY`, …) and `image_not_pinned`.
+- **Update offers:** when a newer tag of a stack's registry image is pushed (or its own tag moves),
+  the stack's versions page offers **Update stack to web:1.5**, which saves the next version with that
+  image pinned to the offered digest and everything else unchanged. Devices change when it is
+  deployed. API: `GET …/artifacts/{id}/stack-updates` (newest image per service, pushed after the
+  pinned one; needs `artifact.read` and `image.read`).
 - **From the command line:** `meteorcli stack push` saves a version from a Compose file, building and
   pushing its images first ([Push a stack](../registry.md#push-a-stack)).
 - **Secrets:** `secret_env` lists names whose values are not stored with the stack. Services use

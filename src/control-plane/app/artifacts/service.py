@@ -49,6 +49,7 @@ from app.artifacts.schemas import (
     StackPreviewResponse,
     StackSave,
     StackSaveResponse,
+    StackUpdateOffer,
     StackWarningResponse,
 )
 from app.artifacts.stacks import (
@@ -907,6 +908,58 @@ class ArtifactService:
             compose=compose,
             warnings=self._warning_responses(warnings),
         )
+
+    def stack_updates(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID
+    ) -> list[StackUpdateOffer]:
+        """Images pushed after the ones a stack version pins, newest per service.
+
+        Only images of this platform's registry are looked at; others have no push history here.
+        """
+        from app.registry.catalog import PIN_PREFIX
+        from app.registry.models import ContainerImage
+        from app.registry.service import namespace_for
+        from app.tenancy.models import Organization
+
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.read")
+        artifact = self._require_artifact(organization_id, artifact_id)
+        services = (artifact.spec or {}).get("services") or []
+        if artifact.kind != ArtifactKind.DOCKER_COMPOSE or not self.authz.has_permission(membership, "image.read"):
+            return []
+        host = self.settings.registry_public_host
+        prefix = f"{host}/{namespace_for(self.session, self.session.get(Organization, organization_id))}/"
+        offers: list[StackUpdateOffer] = []
+        for service in services:
+            image, digest = service.get("image", ""), service.get("image_digest")
+            if not host or not image.startswith(prefix):
+                continue
+            repository, _, tag = image.removeprefix(prefix).rpartition(":")
+            rows = self.session.scalars(
+                select(ContainerImage).where(
+                    ContainerImage.organization_id == organization_id,
+                    ContainerImage.repository == repository,
+                    ContainerImage.tag.notlike(f"{PIN_PREFIX}%"),
+                )
+            ).all()
+            pinned_at = min((row.pushed_at for row in rows if row.digest == digest), default=None)
+            newer = [row for row in rows if row.digest != digest and (pinned_at is None or row.pushed_at > pinned_at)]
+            if not newer:
+                continue
+            best = max(newer, key=lambda row: (row.pushed_at, row.tag))
+            offers.append(
+                StackUpdateOffer(
+                    service=service["name"],
+                    current_image=image,
+                    current_digest=digest,
+                    image=f"{prefix}{repository}:{best.tag}",
+                    digest=best.digest,
+                    pushed_at=best.pushed_at,
+                    tag_moved=best.tag == tag,
+                )
+            )
+        self.session.commit()  # a namespace may have been claimed
+        return offers
 
     # ----------------------------------------------------------------- delete
     def update_artifact(

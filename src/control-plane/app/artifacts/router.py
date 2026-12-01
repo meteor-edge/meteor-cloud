@@ -29,6 +29,7 @@ from app.artifacts.schemas import (
     StackPreviewResponse,
     StackSave,
     StackSaveResponse,
+    StackUpdateOffer,
 )
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -207,6 +208,17 @@ def preview_stack(
 ) -> StackPreviewResponse:
     """Validate a stack and show the Compose file it renders, without saving it."""
     return service.preview_stack(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.get("/{artifact_id}/stack-updates", response_model=list[StackUpdateOffer])
+def stack_updates(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> list[StackUpdateOffer]:
+    """Newer images pushed for the stack's services: "Update stack to web:1.5?"."""
+    return service.stack_updates(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
 
 
 def _json_object_field(field: str, raw: str | None) -> dict | None:
