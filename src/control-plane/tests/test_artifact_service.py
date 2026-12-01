@@ -36,6 +36,8 @@ def service():
     service.organizations.get_for_user.return_value = (Mock(), Mock(role=OrganizationRole.OWNER, status="active"))
     service.artifacts = Mock(spec=ArtifactRepository)
     service.artifacts.find_duplicate.return_value = None
+    # Unshared content by default (a bare Mock is truthy); shared-content tests set True.
+    service.artifacts.others_share_content.return_value = False
     service.device_types = Mock(spec=DeviceTypeRepository)
     service.audit = Mock(spec=AuditRecorder)
     service.authz = Mock()
@@ -276,8 +278,11 @@ def test_download_distinguishes_missing_content_from_storage_outage(service, dow
 
 def test_delete_preserves_content_when_metadata_commit_fails(service, download_args):
     service.session.commit.side_effect = RuntimeError("db offline")
+    service.storage.delete = Mock(wraps=service.storage.delete)
     with pytest.raises(RuntimeError, match="db offline"):
         service.delete_artifact(**download_args)
+    # The object is unshared, so only the order (commit first) keeps it.
+    service.storage.delete.assert_not_called()
     assert service.storage.exists("image")
 
 
@@ -288,7 +293,6 @@ def test_delete_commits_metadata_before_best_effort_content_cleanup(service, dow
         raise OSError("offline")
 
     service.storage.delete = Mock(side_effect=delete)
-    service.artifacts.others_share_content.return_value = False
     service.delete_artifact(**download_args)
     service.storage.delete.assert_called_once_with("image")
     assert service.audit.record.call_args.kwargs["action"] == "artifact.delete"
