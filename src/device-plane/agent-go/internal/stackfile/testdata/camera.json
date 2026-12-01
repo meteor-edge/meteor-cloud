@@ -1,0 +1,138 @@
+{
+  "name": "camera",
+  "networks": {
+    "backend": {
+      "name": "camera_backend"
+    },
+    "default": {
+      "name": "camera_default"
+    }
+  },
+  "services": {
+    "camera-app": {
+      "build": {
+        "context": "/work/camera/app",
+        "dockerfile": "Dockerfile"
+      },
+      "command": [
+        "serve",
+        "--port",
+        "80"
+      ],
+      "container_name": "cam",
+      "depends_on": {
+        "mqtt-bridge": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      },
+      "deploy": {
+        "resources": {
+          "limits": {
+            "cpus": "0.5",
+            "memory": "256m"
+          }
+        }
+      },
+      "devices": [
+        {
+          "permissions": "rwm",
+          "source": "/dev/video0",
+          "target": "/dev/video0"
+        }
+      ],
+      "env_file": [
+        {
+          "path": "/work/camera/.env.app",
+          "required": true
+        }
+      ],
+      "environment": {
+        "DB_PASSWORD": "${DB_PASSWORD}",
+        "FROM_SHELL": null,
+        "MQTT_HOST": "mqtt-bridge"
+      },
+      "image": "camera-app:${TAG:-1.4}",
+      "networks": {
+        "backend": null,
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "protocol": "tcp",
+          "published": "8080",
+          "target": 80
+        },
+        {
+          "host_ip": "127.0.0.1",
+          "mode": "ingress",
+          "protocol": "udp",
+          "published": "9000",
+          "target": 9000
+        },
+        {
+          "mode": "ingress",
+          "protocol": "tcp",
+          "target": 5000
+        }
+      ],
+      "restart": "on-failure:3",
+      "volumes": [
+        {
+          "source": "frames",
+          "target": "/var/lib/frames",
+          "type": "volume",
+          "volume": {}
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "read_only": true,
+          "source": "/opt/models",
+          "target": "/models",
+          "type": "bind"
+        },
+        {
+          "bind": {
+            "create_host_path": true
+          },
+          "source": "/work/camera/local",
+          "target": "/x",
+          "type": "bind"
+        }
+      ]
+    },
+    "mqtt-bridge": {
+      "expose": [
+        "1883"
+      ],
+      "healthcheck": {
+        "interval": "10s",
+        "retries": 3,
+        "start_period": "1m30s",
+        "test": [
+          "CMD",
+          "mosquitto_sub",
+          "-t",
+          "$$SYS/#",
+          "-C",
+          "1"
+        ],
+        "timeout": "5s"
+      },
+      "image": "eclipse-mosquitto:2.0",
+      "mem_limit": "64m",
+      "networks": {
+        "backend": null
+      },
+      "restart": "always"
+    }
+  },
+  "volumes": {
+    "frames": {
+      "name": "camera_frames"
+    }
+  }
+}

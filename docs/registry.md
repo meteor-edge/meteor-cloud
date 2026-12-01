@@ -45,6 +45,43 @@ Then **Images → my-app → Run**, choose a device, turn on **Public URL**, and
   `"credHelpers": {"registry.example.com": "meteorcli"}` to `~/.docker/config.json`.
 - Build for the device's CPU: `docker buildx build --platform linux/arm64 …`.
 
+## Push a stack
+
+`meteorcli stack push` turns the Compose file you run locally into a [stack](fleet/artifacts.md#stacks)
+version. It needs a token whose access is **Push and save stacks** (`stack`): a push token that may also
+create artifacts (the creator needs `image.push` and `artifact.create`; a personal one follows its
+owner's role).
+
+```bash
+meteorcli login registry.example.com     # a "Push and save stacks" token
+cd my-project && meteorcli stack push    # reads compose.yaml
+```
+
+1. Reads the file with `docker compose config --format json --no-interpolate`, so `${VAR}`s stay
+   references and no value from your shell ends up in the stack (image names are the exception:
+   `image: web:${TAG:-1.0}` uses `$TAG`).
+2. Builds the services with `build:` (`docker compose build`) and pushes each image to the
+   organization's namespace: its own tag, or `--tag` (default: the time, such as `20261201-2215`).
+3. Saves the next version (`--version` for another). The server pins every image to its digest and
+   renders the `compose.yaml` devices get. A stack that exists keeps its Compose project, env,
+   secrets and device types; the stack name is the Compose project name unless `--name` is given.
+
+- What a stack cannot hold is printed as a warning and left out: `env_file:` (write the values under
+  `environment`, passwords as secrets), `container_name`, anonymous volumes, top-level `secrets:`, …
+  Binds of files inside the project are refused: a stack ships no files.
+- `--secret NAME` (repeatable) makes `${NAME}` a [stack secret](fleet/artifacts.md#stacks), whose value
+  each deploy gives. A `${NAME}` that is neither a secret nor stack env is reported.
+- CI bump without the file: `meteorcli stack push --name shop --set web=:1.5` saves the next version
+  of `shop` with a new tag of `web`'s image (`--set web=IMAGE` for any image).
+- `--no-build` uses images pushed already; `--dry-run` prints the stack and touches nothing;
+  `--device-type ID` (repeatable) picks device types.
+- `meteorcli stack ls` lists stacks (newest version each); `meteorcli stack get NAME` prints one.
+- API (HTTP Basic, password = the token): `GET /api/v1/registry/stacks`, `GET …/stacks/{name}`,
+  `POST …/stacks` with the stack builder's body. Other tokens get `403 stack_push_not_allowed`; a
+  token limited to a repository prefix may only use images under it (`403 image_not_allowed`).
+- `meteorcli` builds for Linux (amd64, arm64, 32-bit ARM); on macOS or Windows run it in WSL, a Linux VM
+  or the CI runner.
+
 ## Images page
 
 Console → **Software → Artifacts → Docker images → Registry images** lists the organization's images with tags, digest, platforms, size,

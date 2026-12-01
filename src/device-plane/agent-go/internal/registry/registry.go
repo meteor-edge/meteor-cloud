@@ -62,46 +62,63 @@ func insecure(host string) bool {
 	return name == "localhost" || name == "127.0.0.1"
 }
 
-// SignIn checks the token with the registry at host and returns the account.
-func SignIn(ctx context.Context, host, token string) (Account, error) {
-	host = strings.TrimSuffix(strings.TrimPrefix(host, "https://"), "/")
+// newClient is an HTTP client that never follows a redirect: it must not carry
+// the token elsewhere.
+func newClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// discover returns the sign-in address the registry at host names: MeteorCloud's
+// ".../api/v1/registry/token", over HTTPS (plain HTTP only on this machine).
+func discover(ctx context.Context, client *http.Client, host string) (*url.URL, error) {
 	if !hostRe.MatchString(host) {
-		return Account{}, fmt.Errorf("%q is not a registry host such as registry.example.com", host)
+		return nil, fmt.Errorf("%q is not a registry host such as registry.example.com", host)
 	}
 	scheme := "https://"
 	if insecure(host) {
 		scheme = "http://"
 	}
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-		// A redirect must not carry the token elsewhere.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+host+"/v2/", nil)
 	if err != nil {
-		return Account{}, err
+		return nil, err
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return Account{}, err
+		return nil, err
 	}
 	res.Body.Close()
 	m := realmRe.FindStringSubmatch(res.Header.Get("WWW-Authenticate"))
 	if res.StatusCode != http.StatusUnauthorized || m == nil {
-		return Account{}, fmt.Errorf("%s is not a MeteorCloud registry (HTTP %d)", host, res.StatusCode)
+		return nil, fmt.Errorf("%s is not a MeteorCloud registry (HTTP %d)", host, res.StatusCode)
 	}
 	realm, err := url.Parse(m[1])
 	if err != nil || !strings.HasSuffix(realm.Path, "/registry/token") ||
 		(realm.Scheme != "https" && !(realm.Scheme == "http" && insecure(realm.Host))) {
-		return Account{}, fmt.Errorf("%s names an unusable sign-in address", host)
+		return nil, fmt.Errorf("%s names an unusable sign-in address", host)
+	}
+	realm.RawQuery = ""
+	return realm, nil
+}
+
+// SignIn checks the token with the registry at host and returns the account.
+func SignIn(ctx context.Context, host, token string) (Account, error) {
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "https://"), "/")
+	client := newClient(30 * time.Second)
+	realm, err := discover(ctx, client, host)
+	if err != nil {
+		return Account{}, err
 	}
 	realm.Path = strings.TrimSuffix(realm.Path, "token") + "account"
-	realm.RawQuery = ""
-	if req, err = http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil); err != nil {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
+	if err != nil {
 		return Account{}, err
 	}
 	req.SetBasicAuth("meteorcli", token)
-	if res, err = client.Do(req); err != nil {
+	res, err := client.Do(req)
+	if err != nil {
 		return Account{}, err
 	}
 	defer res.Body.Close()

@@ -1,0 +1,490 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"meteorcloud/meteorcli/internal/registry"
+	"meteorcloud/meteorcli/internal/stackfile"
+)
+
+// composeFiles are the names `docker compose` looks for, in its order.
+var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"}
+
+// dockerOutput runs the docker CLI and returns what it prints (replaced by tests).
+var dockerOutput = func(ctx context.Context, env *Env, args ...string) ([]byte, error) {
+	path, err := exec.LookPath("docker")
+	if err != nil {
+		return nil, errors.New("docker is not installed")
+	}
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("docker %s: %s", strings.Join(args[:min(2, len(args))], " "), msg)
+		}
+		return nil, fmt.Errorf("docker %s failed", strings.Join(args[:min(2, len(args))], " "))
+	}
+	return out, nil
+}
+
+// stackAPI reaches the control plane's stack endpoints (replaced by tests).
+var stackAPI = func(ctx context.Context, a registry.Account) (stackClient, error) {
+	return registry.NewStacks(ctx, a)
+}
+
+type stackClient interface {
+	List(ctx context.Context) ([]registry.Stack, error)
+	Get(ctx context.Context, name string) (registry.Stack, error)
+	Push(ctx context.Context, save registry.StackSave) (registry.StackSaved, error)
+}
+
+// now is replaced by tests.
+var now = time.Now
+
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+
+// runStack is `meteorcli stack push|ls|get`.
+func runStack(ctx context.Context, env *Env, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(env.Stderr, "Usage: meteorcli stack push|ls|get ...   (meteorcli stack push -h for its options)")
+		return 2
+	}
+	switch args[0] {
+	case "push":
+		return runStackPush(ctx, env, args[1:])
+	case "ls", "list":
+		return runStackList(ctx, env, args[1:])
+	case "get":
+		return runStackGet(ctx, env, args[1:])
+	}
+	fmt.Fprintf(env.Stderr, "Unknown stack command %q: use push, ls or get.\n", args[0])
+	return 2
+}
+
+type pushOptions struct {
+	file, name, version, host, tag, description string
+	sets, secrets, deviceTypes                  multi
+	noBuild, dryRun                             bool
+}
+
+func runStackPush(ctx context.Context, env *Env, args []string) int {
+	var o pushOptions
+	fl := newFlags(env, "stack push", "[-f compose.yaml] [--name NAME] [--set SERVICE=IMAGE] ...")
+	fl.StringVar(&o.file, "f", "", "Compose file (default: compose.yaml, docker-compose.yml, ... in this directory).")
+	fl.StringVar(&o.name, "name", "", "Stack name (default: the Compose project name).")
+	fl.StringVar(&o.version, "version", "", "Version to save (default: the next whole number).")
+	fl.StringVar(&o.host, "registry", "", "Registry to use (default: the newest sign-in).")
+	fl.StringVar(&o.tag, "tag", "", "Tag for built images whose Compose image has none (default: the time, such as 20261201-2215).")
+	fl.StringVar(&o.description, "description", "", "Description of this version.")
+	fl.Var(&o.sets, "set", "SERVICE=IMAGE, or SERVICE=:TAG for a new tag of its image (repeatable).")
+	fl.Var(&o.secrets, "secret", "NAME of a ${NAME} whose value each deploy gives, encrypted (repeatable).")
+	fl.Var(&o.deviceTypes, "device-type", "ID of a device type the stack is for (repeatable; default: the last version's).")
+	fl.BoolVar(&o.noBuild, "no-build", false, "Do not build or push services with build: (their images must be pushed already).")
+	fl.BoolVar(&o.dryRun, "dry-run", false, "Print the stack that would be saved; build, push and save nothing.")
+	if code, done := parseFlags(fl, args); done {
+		return code
+	}
+	if fl.NArg() != 0 {
+		fl.Usage()
+		return 2
+	}
+	d, err := signedInDocker(env, o.host)
+	if err != nil {
+		return failRegistry(env, err)
+	}
+	var api stackClient
+	if !o.dryRun {
+		if api, err = stackAPI(ctx, d.Account); err != nil {
+			return failRegistry(env, err)
+		}
+	}
+	save, err := buildStack(ctx, env, d, api, o)
+	if err != nil {
+		return failRegistry(env, err)
+	}
+	if o.dryRun {
+		out, _ := json.MarshalIndent(save, "", "  ")
+		fmt.Fprintln(env.Stdout, string(out))
+		return 0
+	}
+	saved, err := api.Push(ctx, save)
+	if err != nil {
+		return failRegistry(env, err)
+	}
+	for _, w := range saved.Warnings {
+		fmt.Fprintf(env.Stderr, "warning: %s\n", w.Message)
+	}
+	fmt.Fprintf(env.Stdout, "Saved stack %s version %s (%d services). Deploy it from the console or roll it out to a group.\n",
+		saved.Artifact.Name, saved.Artifact.Version, len(save.Services))
+	return 0
+}
+
+// buildStack reads the Compose file (or the last version, for --set alone),
+// builds and pushes what it builds, and returns the stack to save. api is nil
+// for a dry run, which reads nothing from the server.
+func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClient, o pushOptions) (registry.StackSave, error) {
+	file, err := findComposeFile(o.file)
+	if err != nil {
+		return registry.StackSave{}, err
+	}
+	var services []map[string]any
+	var references []string
+	name := o.name
+	var latest *registry.Stack
+	getLatest := func() error {
+		if api == nil || name == "" {
+			return nil
+		}
+		s, err := api.Get(ctx, name)
+		if errors.Is(err, registry.ErrNoStack) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		latest = &s
+		return nil
+	}
+
+	project := ""
+	if file != "" {
+		dir, err := filepath.Abs(filepath.Dir(file))
+		if err != nil {
+			return registry.StackSave{}, err
+		}
+		out, err := dockerOutput(ctx, env, "compose", "-f", file, "config", "--format", "json", "--no-interpolate")
+		if err != nil {
+			return registry.StackSave{}, err
+		}
+		p, err := stackfile.Read(out, dir, env.Getenv)
+		if err != nil {
+			return registry.StackSave{}, fmt.Errorf("%s: %w", file, err)
+		}
+		for _, w := range p.Warnings {
+			fmt.Fprintf(env.Stderr, "warning: %s\n", w)
+		}
+		if name == "" {
+			name = p.Name
+		}
+		if name == "" {
+			return registry.StackSave{}, errors.New("give the stack a --name (the Compose file has no project name)")
+		}
+		project, services, references = p.Name, p.Services, p.References
+		if err := getLatest(); err != nil {
+			return registry.StackSave{}, err
+		}
+		if len(p.Builds) > 0 && !o.noBuild {
+			if err := buildAndPush(ctx, env, d, file, p.Builds, services, o); err != nil {
+				return registry.StackSave{}, err
+			}
+		}
+	} else {
+		if len(o.sets) == 0 || name == "" {
+			return registry.StackSave{}, errors.New("no Compose file here: give one with -f, or --name and --set to change images of a saved stack")
+		}
+		if o.dryRun {
+			return registry.StackSave{}, errors.New("--dry-run needs a Compose file")
+		}
+		if err := getLatest(); err != nil {
+			return registry.StackSave{}, err
+		}
+		if latest == nil {
+			return registry.StackSave{}, fmt.Errorf("there is no stack named %s", name)
+		}
+		services = servicesOf(latest.Spec)
+	}
+	if err := applySets(services, o.sets); err != nil {
+		return registry.StackSave{}, err
+	}
+
+	save := registry.StackSave{Name: name, Version: o.version, Services: services}
+	if o.description != "" {
+		save.Description = &o.description
+	}
+	secrets := map[string]bool{}
+	for _, s := range o.secrets {
+		secrets[s] = true
+	}
+	if latest != nil {
+		// A new version keeps the stack's settings, so devices update the same Compose project.
+		save.ProjectName, _ = latest.Spec["project_name"].(string)
+		save.Env = stringMap(latest.Spec["env"])
+		if hc, ok := latest.Spec["health_check"].(map[string]any); ok {
+			save.HealthCheck = hc
+		}
+		for _, s := range stringList(latest.Spec["secret_env"]) {
+			secrets[s] = true
+		}
+		save.DeviceTypeIDs = latest.DeviceTypeIDs
+	} else if project != "" {
+		save.ProjectName = project
+	}
+	if len(o.deviceTypes) > 0 {
+		save.DeviceTypeIDs = o.deviceTypes
+	}
+	for s := range secrets {
+		save.SecretEnv = append(save.SecretEnv, s)
+	}
+	sort.Strings(save.SecretEnv)
+	for _, ref := range references {
+		if _, inEnv := save.Env[ref]; !inEnv && !secrets[ref] {
+			fmt.Fprintf(env.Stderr, "warning: ${%s} is neither a stack secret (--secret %s) nor stack env; it is empty on devices\n", ref, ref)
+		}
+	}
+	return save, nil
+}
+
+func findComposeFile(given string) (string, error) {
+	if given != "" {
+		if _, err := os.Stat(given); err != nil {
+			return "", err
+		}
+		return given, nil
+	}
+	for _, name := range composeFiles {
+		if _, err := os.Stat(name); err == nil {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
+// buildAndPush builds the services with build:, pushes each image to the
+// registry and points the service at the pushed image, pinned to its digest.
+func buildAndPush(ctx context.Context, env *Env, d registry.Docker, file string, builds []stackfile.Build, services []map[string]any, o pushOptions) error {
+	tag := o.tag
+	if tag == "" {
+		tag = now().UTC().Format("20060102-1504")
+	}
+	targets := map[string]string{}
+	var names []string
+	for _, b := range builds {
+		target, err := pushTarget(d.Account, b, tag)
+		if err != nil {
+			return fmt.Errorf("service %s: %w", b.Service, err)
+		}
+		targets[b.Service] = target
+		names = append(names, b.Service)
+	}
+	if !o.dryRun {
+		if err := docker(ctx, env, append([]string{"compose", "-f", file, "build"}, names...)...); err != nil {
+			return err
+		}
+	}
+	for _, b := range builds {
+		target := targets[b.Service]
+		svc := serviceNamed(services, b.Service)
+		svc["image"] = target
+		if o.dryRun {
+			continue
+		}
+		if err := d.Push(ctx, b.Image, target); err != nil {
+			return fmt.Errorf("service %s: %w", b.Service, err)
+		}
+		fmt.Fprintf(env.Stdout, "Pushed %s\n", target)
+		if digest := repoDigest(ctx, env, target); digest != "" {
+			svc["image_digest"] = digest
+		}
+	}
+	return nil
+}
+
+// pushTarget is where a built image goes: its own name when it is in the
+// account's namespace already, else its last path part in that namespace,
+// with its tag or the push's tag.
+func pushTarget(a registry.Account, b stackfile.Build, tag string) (string, error) {
+	prefix := a.Host + "/" + a.Namespace + "/"
+	if strings.HasPrefix(b.Image, prefix) {
+		return a.Image(b.Image)
+	}
+	repo, imageTag := splitTag(b.Image)
+	if !b.Explicit || imageTag == "" {
+		imageTag = tag
+	}
+	return a.Image(repo[strings.LastIndex(repo, "/")+1:] + ":" + imageTag)
+}
+
+// splitTag splits "host:5000/a/b:1.0" into "host:5000/a/b" and "1.0".
+func splitTag(image string) (repo, tag string) {
+	image, _, _ = strings.Cut(image, "@")
+	i := strings.LastIndex(image, ":")
+	if i < 0 || strings.Contains(image[i:], "/") {
+		return image, ""
+	}
+	return image[:i], image[i+1:]
+}
+
+// repoDigest returns the digest the registry gave target, "" when unknown
+// (the server then pins the tag).
+func repoDigest(ctx context.Context, env *Env, target string) string {
+	out, err := dockerOutput(ctx, env, "image", "inspect", "--format", "{{json .RepoDigests}}", target)
+	if err != nil {
+		return ""
+	}
+	var digests []string
+	if json.Unmarshal(bytes.TrimSpace(out), &digests) != nil {
+		return ""
+	}
+	repo, _ := splitTag(target)
+	for _, entry := range digests {
+		if r, digest, ok := strings.Cut(entry, "@"); ok && r == repo {
+			return digest
+		}
+	}
+	return ""
+}
+
+func applySets(services []map[string]any, sets []string) error {
+	for _, set := range sets {
+		name, image, ok := strings.Cut(set, "=")
+		if !ok || name == "" || image == "" {
+			return fmt.Errorf("--set %q: use SERVICE=IMAGE or SERVICE=:TAG", set)
+		}
+		svc := serviceNamed(services, name)
+		if svc == nil {
+			return fmt.Errorf("--set %q: the stack has no service %s", set, name)
+		}
+		if strings.HasPrefix(image, ":") {
+			current, _ := svc["image"].(string)
+			repo, _ := splitTag(current)
+			image = repo + image
+		}
+		svc["image"] = image
+		delete(svc, "image_digest") // the server pins the new image
+	}
+	return nil
+}
+
+func serviceNamed(services []map[string]any, name string) map[string]any {
+	for _, s := range services {
+		if s["name"] == name {
+			return s
+		}
+	}
+	return nil
+}
+
+// servicesOf returns a saved stack's services, without the digests the server
+// pinned (it pins them again).
+func servicesOf(spec map[string]any) []map[string]any {
+	list, _ := spec["services"].([]any)
+	out := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			copied := make(map[string]any, len(m))
+			for k, v := range m {
+				copied[k] = v
+			}
+			delete(copied, "image_digest")
+			out = append(out, copied)
+		}
+	}
+	return out
+}
+
+func stringMap(v any) map[string]string {
+	m, _ := v.(map[string]any)
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, val := range m {
+		out[k] = fmt.Sprint(val)
+	}
+	return out
+}
+
+func stringList(v any) []string {
+	list, _ := v.([]any)
+	var out []string
+	for _, item := range list {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func signedInStacks(ctx context.Context, env *Env, host string) (stackClient, error) {
+	d, err := signedInDocker(env, host)
+	if err != nil {
+		return nil, err
+	}
+	return stackAPI(ctx, d.Account)
+}
+
+func runStackList(ctx context.Context, env *Env, args []string) int {
+	fl := newFlags(env, "stack ls", "[--registry HOST]")
+	host := fl.String("registry", "", "Registry to use (default: the newest sign-in).")
+	if code, done := parseFlags(fl, args); done {
+		return code
+	}
+	api, err := signedInStacks(ctx, env, *host)
+	if err != nil {
+		return failRegistry(env, err)
+	}
+	stacks, err := api.List(ctx)
+	if err != nil {
+		return failRegistry(env, err)
+	}
+	if len(stacks) == 0 {
+		fmt.Fprintln(env.Stdout, "No stacks yet. Save one with 'meteorcli stack push'.")
+		return 0
+	}
+	w := tabwriter.NewWriter(env.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tVERSION\tSERVICES\tSAVED")
+	for _, s := range stacks {
+		var names []string
+		for _, svc := range servicesOf(s.Spec) {
+			names = append(names, fmt.Sprint(svc["name"]))
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Name, s.Version, strings.Join(names, ","), s.CreatedAt)
+	}
+	_ = w.Flush()
+	return 0
+}
+
+func runStackGet(ctx context.Context, env *Env, args []string) int {
+	fl := newFlags(env, "stack get", "[--registry HOST] NAME")
+	host := fl.String("registry", "", "Registry to use (default: the newest sign-in).")
+	names, code, done := parseInterspersed(fl, args)
+	if done {
+		return code
+	}
+	if len(names) != 1 {
+		fl.Usage()
+		return 2
+	}
+	api, err := signedInStacks(ctx, env, *host)
+	if err != nil {
+		return failRegistry(env, err)
+	}
+	s, err := api.Get(ctx, names[0])
+	if errors.Is(err, registry.ErrNoStack) {
+		err = fmt.Errorf("there is no stack named %s", names[0])
+	}
+	if err != nil {
+		return failRegistry(env, err)
+	}
+	out, _ := json.MarshalIndent(map[string]any{
+		"name": s.Name, "version": s.Version, "device_type_ids": s.DeviceTypeIDs, "spec": s.Spec,
+	}, "", "  ")
+	fmt.Fprintln(env.Stdout, string(out))
+	return 0
+}

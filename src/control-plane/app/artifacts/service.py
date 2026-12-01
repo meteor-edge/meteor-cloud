@@ -12,8 +12,9 @@ import io
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 import jwt
 from sqlalchemy import func, select, tuple_
@@ -61,7 +62,14 @@ from app.artifacts.stacks import (
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError, ValidationAppError
+from app.core.exceptions import (
+    AppError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UnauthorizedError,
+    ValidationAppError,
+)
 from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device, DeviceType
@@ -71,6 +79,9 @@ from app.identity.models import User
 from app.ports.storage import ObjectStorage, StoredObject, StoredObjectNotFoundError
 from app.tenancy.models import OrganizationMembership
 from app.tenancy.repository import OrganizationRepository
+
+if TYPE_CHECKING:
+    from app.registry.service import StackPusher
 
 logger = logging.getLogger(__name__)
 
@@ -641,9 +652,16 @@ class ArtifactService:
         return bool(host) and image.startswith(f"{host}/")
 
     def _pin_stack_images(
-        self, membership: OrganizationMembership, organization_id: uuid.UUID, spec: dict[str, Any]
+        self,
+        require_image_read: Callable[[], None],
+        organization_id: uuid.UUID,
+        spec: dict[str, Any],
+        reaches: Callable[[str], bool] | None = None,
     ) -> tuple[dict[str, Any], list[StackWarning]]:
-        """Every service's image pinned to a digest; registry images also listed in ``registry_images``."""
+        """Every service's image pinned to a digest; registry images also listed in ``registry_images``.
+
+        ``reaches`` limits which of the organization's repositories may be used (a registry token's prefix).
+        """
         from app.registry.images import RegistryImages
 
         warnings: list[StackWarning] = []
@@ -655,9 +673,15 @@ class ArtifactService:
             image = service["image"]
             if self._is_registry_image(image):
                 if own is None:
-                    self.authz.require(membership, "image.read")
+                    require_image_read()
                     own = RegistryImages(self.session, self.settings, self.container_registry)
                 full, digest = own.pin_image(organization_id, image, service.get("image_digest"))
+                repository = full.split("/", 2)[2].rsplit(":", 1)[0]
+                if reaches is not None and not reaches(repository):
+                    raise ForbiddenError(
+                        "image_not_allowed",
+                        f"{service['name']}: this registry token cannot use {repository} (outside its repositories).",
+                    )
                 if registry_images.setdefault(full, digest) != digest:
                     raise ValidationAppError(
                         "invalid_artifact_spec", f"{full} is used with two different digests in this stack."
@@ -744,10 +768,74 @@ class ArtifactService:
         """
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.create")
+        return self._save_stack(
+            organization_id,
+            payload,
+            actor=actor,
+            created_by=actor.id,
+            require_image_read=lambda: self.authz.require(membership, "image.read"),
+        )
+
+    def save_stack_with_token(self, pusher: StackPusher, payload: StackSave) -> StackSaveResponse:
+        """`meteorcli stack push`: a stack registry token saves the next version (checked by the registry)."""
+        return self._save_stack(
+            pusher.organization_id,
+            payload,
+            actor=None,
+            created_by=pusher.user_id,
+            require_image_read=lambda: None,  # a stack token pulls the organization's images
+            reaches=pusher.reaches,
+            via_token=pusher.token_id,
+        )
+
+    def latest_stack(self, pusher: StackPusher, name: str) -> ArtifactResponse:
+        """The newest version of a stack, for `meteorcli stack get` and `stack push --set`."""
+        artifact = self.session.scalar(
+            select(Artifact)
+            .where(
+                Artifact.organization_id == pusher.organization_id,
+                Artifact.kind == ArtifactKind.DOCKER_COMPOSE,
+                func.lower(Artifact.name) == name.lower(),
+                Artifact.spec["services"].isnot(None),
+            )
+            .order_by(Artifact.created_at.desc())
+            .limit(1)
+        )
+        if artifact is None:
+            raise NotFoundError("stack_not_found", f"There is no stack named {name}.")
+        return self._to_responses([artifact])[0]
+
+    def list_stacks(self, pusher: StackPusher) -> list[ArtifactResponse]:
+        """The newest version of each stack, for `meteorcli stack ls`."""
+        rows = self.session.scalars(
+            select(Artifact)
+            .where(
+                Artifact.organization_id == pusher.organization_id,
+                Artifact.kind == ArtifactKind.DOCKER_COMPOSE,
+                Artifact.spec["services"].isnot(None),
+            )
+            .order_by(func.lower(Artifact.name), Artifact.created_at.desc())
+        ).all()
+        newest: dict[str, Artifact] = {}
+        for row in rows:
+            newest.setdefault(row.name.lower(), row)
+        return self._to_responses(list(newest.values())[:500])
+
+    def _save_stack(
+        self,
+        organization_id: uuid.UUID,
+        payload: StackSave,
+        *,
+        actor: User | None,
+        created_by: uuid.UUID | None,
+        require_image_read: Callable[[], None],
+        reaches: Callable[[str], bool] | None = None,
+        via_token: uuid.UUID | None = None,
+    ) -> StackSaveResponse:
         spec = self._stack_spec(payload)
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
         self._check_host_access(spec, device_types)
-        spec, warnings = self._pin_stack_images(membership, organization_id, spec)
+        spec, warnings = self._pin_stack_images(require_image_read, organization_id, spec, reaches)
         # Again with the pinned images: a deploy validates the same spec.
         spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, spec) or spec
         warnings = secret_warnings(spec) + host_network_warnings(spec) + warnings
@@ -786,7 +874,7 @@ class ArtifactService:
             checksum_sha256=hashlib.sha256(data).hexdigest(),
             platforms=[],
             metadata_={"stack": True},
-            created_by_user_id=actor.id,
+            created_by_user_id=created_by,
         )
         try:
             self.artifacts.create(artifact)
@@ -801,6 +889,7 @@ class ArtifactService:
                     "version": artifact.version,
                     "services": [service["name"] for service in spec["services"]],
                     "device_type_ids": [str(value) for value in payload.device_type_ids],
+                    **({"registry_token_id": str(via_token)} if via_token else {}),
                 },
             )
             self.session.commit()
