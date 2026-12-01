@@ -570,6 +570,8 @@ class ArtifactService:
         self.authz.require(membership, "artifact.update")
         if payload.published is not None:
             self.authz.require(membership, "artifact.publish")
+            # A prune holds this lock while it picks versions: a publish waits for it, or comes first.
+            self.artifacts.lock_names(organization_id=organization_id)
         artifact = self._require_artifact(organization_id, artifact_id)
         if payload.published and artifact.kind != ArtifactKind.OS_IMAGE:
             raise AppError(
@@ -757,15 +759,27 @@ class ArtifactService:
         ]
 
     def prune_versions(
-        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID, keep: int, dry_run: bool
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        artifact_id: uuid.UUID,
+        keep: int,
+        dry_run: bool,
+        expected_ids: list[uuid.UUID] | None = None,
     ) -> ArtifactPruneResponse:
         """Delete versions older than the newest ``keep``, except those that must stay.
 
         Deployed versions stay (deploy history and rollbacks use them), and so do OS images
-        shown in Meteor Imager. ``dry_run`` only lists what would happen.
+        shown in Meteor Imager. ``dry_run`` only lists what would happen. With ``expected_ids``
+        (what a preview listed) a real run deletes exactly those, or nothing when they changed.
         """
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.delete")
+        if not dry_run:
+            # Before anything is read: uploads and publishing take this lock too, so the versions
+            # and their published flags below are the committed ones and stay so until commit.
+            self.artifacts.lock_names(organization_id=organization_id)
         artifact = self._require_artifact(organization_id, artifact_id)
         older = self._package_versions(artifact)[keep:]
         deployed = self._deployment_counts([item.id for item in older])
@@ -777,11 +791,15 @@ class ArtifactService:
                 kept.append(KeptVersion(id=item.id, version=item.version, created_at=item.created_at, reason=reason))
             else:
                 deleted.append(PrunedVersion(id=item.id, version=item.version, created_at=item.created_at))
+        doomed = {item.id for item in deleted}
+        if not dry_run and expected_ids is not None and doomed != set(expected_ids):
+            raise ConflictError(
+                "prune_preview_changed",
+                "The versions to delete changed since the preview; nothing was deleted. Check again.",
+            )
         if dry_run or not deleted:
             return ArtifactPruneResponse(dry_run=dry_run, deleted=deleted, kept=kept)
 
-        self.artifacts.lock_names(organization_id=organization_id)
-        doomed = {item.id for item in deleted}
         keys: list[str] = []
         for item in older:
             if item.id not in doomed:

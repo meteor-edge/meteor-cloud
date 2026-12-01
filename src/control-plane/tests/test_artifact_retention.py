@@ -96,3 +96,26 @@ def test_running_devices_lists_every_version_newest_deploy_first(client: TestCli
     assert [(row["device_name"], row["version"]) for row in rows] == [("run-new", "2.0"), ("run-old", "1.2.0")]
     assert rows[0]["deployment_id"] == latest["id"] and rows[0]["workload_key"] == "camera-agent.service"
     assert idle["device_id"] not in {row["device_id"] for row in rows}
+
+
+def test_prune_deletes_only_what_the_preview_listed(client: TestClient, db_session: Session) -> None:
+    org, headers, _, v1 = _setup_release(client, db_session)  # camera-agent 1.2.0
+    spec = {"unit_name": "camera-agent.service"}
+    for n in range(2):
+        make_artifact(client, org.id, headers, name="camera-agent", version=f"2.{n}", spec=spec)
+    preview = _prune(client, org.id, headers, v1["id"], keep=2).json()
+    assert [item["version"] for item in preview["deleted"]] == ["1.2.0"]
+    shown = [item["id"] for item in preview["deleted"]]
+
+    # A new upload after the preview: keep=2 would now also delete 2.0, which nobody approved.
+    make_artifact(client, org.id, headers, name="camera-agent", version="2.2", spec=spec)
+    changed = _prune(client, org.id, headers, v1["id"], keep=2, dry_run=False, expected_ids=shown)
+    assert changed.status_code == 409, changed.text
+    assert changed.json()["error"]["code"] == "prune_preview_changed"
+    assert _versions(db_session) == ["1.2.0", "2.0", "2.1", "2.2"]
+
+    # Confirming what a fresh preview shows works.
+    fresh = [item["id"] for item in _prune(client, org.id, headers, v1["id"], keep=2).json()["deleted"]]
+    done = _prune(client, org.id, headers, v1["id"], keep=2, dry_run=False, expected_ids=fresh)
+    assert done.status_code == 200, done.text
+    assert _versions(db_session) == ["2.1", "2.2"]

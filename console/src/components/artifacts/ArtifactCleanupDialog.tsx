@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { pruneArtifactVersions, type Artifact } from "@/api/fleet";
@@ -33,8 +33,16 @@ export function ArtifactCleanupDialog({ token, organizationId, artifact, onClose
     retry: false,
   });
   const preview = previewQuery.data;
+  // Focus moves into the dialog and back to what opened it when it closes.
+  const keepInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    keepInput.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
 
   async function confirm() {
+    if (!preview) return;
     setBusy(true);
     setError(null);
     try {
@@ -44,9 +52,12 @@ export function ArtifactCleanupDialog({ token, organizationId, artifact, onClose
         artifact.id,
         keepCount,
         false,
+        // Exactly what this dialog showed; a change since then deletes nothing.
+        preview.deleted.map((item) => item.id),
       );
       onDone(result.deleted.length);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) void previewQuery.refetch();
       setError(err instanceof ApiError ? err.message : "Could not delete the old versions.");
     } finally {
       setBusy(false);
@@ -54,7 +65,12 @@ export function ArtifactCleanupDialog({ token, organizationId, artifact, onClose
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !busy) onClose();
+      }}
+    >
       <div
         role="dialog"
         aria-modal="true"
@@ -72,6 +88,8 @@ export function ArtifactCleanupDialog({ token, organizationId, artifact, onClose
             value={keep}
             onChange={(event) => setKeep(event.target.value)}
             aria-label="Versions to keep"
+            ref={keepInput}
+            disabled={busy}
           />
         </label>
         {previewQuery.isFetching && !preview && (

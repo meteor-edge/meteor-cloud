@@ -260,6 +260,7 @@ def prune_artifact_versions(
         artifact_id=artifact_id,
         keep=payload.keep,
         dry_run=payload.dry_run,
+        expected_ids=payload.expected_ids,
     )
 
 
