@@ -6,8 +6,8 @@
 #     --artifact-name meteor-os-2.0 --version 2.0 --board raspberrypi4_64 \
 #     --tag registry.example.com/acme/meteor-os:2.0 [--push]
 #
-# Then create an os_image release: engine kairos, registry meteorcloud, image
-# meteor-os:2.0, artifact_name meteor-os-2.0. The first install of a device is a
+# The push makes artifact meteor-os 2.0 (kind docker); add a version of it with kind
+# os_update and settings engine kairos, artifact_name meteor-os-2.0, then deploy it. The first install of a device is a
 # Kairos install (or a flashable image made with Kairos' AuroraBoot from the same
 # image); after that, MeteorCloud updates it with kairos-agent upgrade.
 set -euo pipefail

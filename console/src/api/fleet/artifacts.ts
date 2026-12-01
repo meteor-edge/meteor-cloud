@@ -1,12 +1,21 @@
 import { ApiError, apiRequest, type ApiErrorBody } from "@/api/http";
-import type { Artifact, ArtifactListParams, ArtifactType, Page } from "@/api/fleet/types";
+import type {
+  Artifact,
+  ArtifactKind,
+  ArtifactListParams,
+  ArtifactPackage,
+  ArtifactPackageListParams,
+  Page,
+} from "@/api/fleet/types";
 import { resolveApiBaseUrl } from "@/lib/apiBase";
 
 export type ArtifactUploadPayload = {
   file: File;
   name: string;
   version: string;
-  type: ArtifactType;
+  kind: ArtifactKind;
+  /** Install defaults, checked by the server against the kind (docker, docker_compose, systemd). */
+  spec?: Record<string, unknown> | null;
   /** Device types the artifact is for; none means not hardware-specific. */
   device_type_ids?: string[];
   description?: string | null;
@@ -15,7 +24,7 @@ export type ArtifactUploadPayload = {
 };
 
 /** Encode filters, omitting null, undefined, and empty strings; include '?' only when needed. */
-function buildQuery(params: ArtifactListParams): string {
+function buildQuery(params: ArtifactListParams | ArtifactPackageListParams): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== "") {
@@ -41,7 +50,41 @@ export function listArtifacts(
   );
 }
 
-/** One artifact's metadata, including how many releases use it. */
+/** Artifacts grouped by kind and name, newest upload first, with version and device counts. */
+export function listArtifactPackages(
+  token: string,
+  organizationId: string,
+  params: ArtifactPackageListParams = {},
+): Promise<Page<ArtifactPackage>> {
+  return apiRequest<Page<ArtifactPackage>>(
+    `/api/v1/organizations/${organizationId}/artifacts/packages${buildQuery(params)}`,
+    { token },
+  );
+}
+
+export type ArtifactVersionPayload = {
+  version: string;
+  /** Omit to copy the source version's install defaults; null clears them. */
+  spec?: Record<string, unknown> | null;
+  /** Omit to copy the source version's device types. */
+  device_type_ids?: string[];
+  description?: string | null;
+};
+
+/** New version with the same file or image and changed settings; nothing is uploaded. */
+export function createArtifactVersion(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+  payload: ArtifactVersionPayload,
+): Promise<Artifact> {
+  return apiRequest<Artifact>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/versions`,
+    { method: "POST", token, body: payload },
+  );
+}
+
+/** One artifact's metadata, including how many Deploys installed it. */
 export function getArtifact(
   token: string,
   organizationId: string,
@@ -114,7 +157,10 @@ export function uploadArtifact(
   const form = new FormData();
   form.set("name", payload.name);
   form.set("version", payload.version);
-  form.set("type", payload.type);
+  form.set("kind", payload.kind);
+  if (payload.spec) {
+    form.set("spec", JSON.stringify(payload.spec));
+  }
   for (const deviceTypeId of payload.device_type_ids ?? []) {
     form.append("device_type_ids", deviceTypeId);
   }
@@ -195,4 +241,54 @@ export async function downloadArtifact(
   document.body.append(form);
   form.submit();
   form.remove();
+}
+
+/** A device with a version of an artifact installed, and the Deploy it came with. */
+export type RunningDevice = {
+  device_id: string;
+  device_name: string;
+  artifact_id: string;
+  version: string;
+  workload_key: string;
+  deployment_id: string;
+  deployment_name: string | null;
+  deployed_at: string;
+};
+
+/** Devices with any version of this artifact installed, newest Deploy first. */
+export function listRunningDevices(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<RunningDevice[]> {
+  return apiRequest<RunningDevice[]>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/devices`,
+    { token },
+  );
+}
+
+export type ArtifactPruneResult = {
+  dry_run: boolean;
+  deleted: { id: string; version: string; created_at: string }[];
+  kept: { id: string; version: string; created_at: string; reason: "deployed" | "published" }[];
+};
+
+/** Delete versions older than the newest `keep` (not deployed or published ones); dry run by default. */
+export function pruneArtifactVersions(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+  keep: number,
+  dryRun = true,
+  /** What the preview listed: the server deletes exactly these, or nothing (409) if they changed. */
+  expectedIds?: string[],
+): Promise<ArtifactPruneResult> {
+  return apiRequest<ArtifactPruneResult>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/prune`,
+    {
+      method: "POST",
+      token,
+      body: { keep, dry_run: dryRun, ...(expectedIds ? { expected_ids: expectedIds } : {}) },
+    },
+  );
 }

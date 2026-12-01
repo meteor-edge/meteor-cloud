@@ -11,7 +11,7 @@ import (
 // there already (a rollback or a lost container works offline).
 func Pull(ctx context.Context, h Caller, image string, auth func(context.Context) (PullAuth, error)) error {
 	if !strings.Contains(image, "@sha256:") {
-		return Failf("An image in the MeteorCloud registry needs a digest; save the release again.")
+		return Failf("An image in the MeteorCloud registry needs a digest; deploy it again.")
 	}
 	var out helper.DockerOutput
 	if err := h.Call(ctx, "docker.has_image", helper.DockerImageRequest{Image: image}, &out); err != nil {

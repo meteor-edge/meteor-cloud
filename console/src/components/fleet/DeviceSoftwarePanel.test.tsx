@@ -38,13 +38,27 @@ function inSyncRow(overrides: Partial<DeviceSoftware> = {}): DeviceSoftware {
     device_id: "dev-1",
     workload_key: "app",
     kind: "docker",
-    desired_release_id: "rel-1",
+    desired_deployment_id: "dep-1",
     desired_revision: 1,
     desired_spec: {},
-    desired_release: { id: "rel-1", name: "app", version: "2.0", kind: "docker" },
-    installed_release_id: "rel-1",
+    desired: {
+      deployment_id: "dep-1",
+      deployment_name: null,
+      artifact_id: "art-1",
+      name: "app",
+      version: "2.0",
+      kind: "docker",
+    },
+    installed_deployment_id: "dep-1",
     installed_version: "2.0",
-    installed_release: { id: "rel-1", name: "app", version: "2.0", kind: "docker" },
+    installed: {
+      deployment_id: "dep-1",
+      deployment_name: null,
+      artifact_id: "art-1",
+      name: "app",
+      version: "2.0",
+      kind: "docker",
+    },
     health: "healthy",
     sync_status: "in_sync",
     progress_percent: 100,
@@ -127,7 +141,7 @@ describe("DeviceSoftwarePanel", () => {
     listMock.mockResolvedValue([]);
     renderPanel();
     expect(await screen.findByText(/no software assigned/i)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /deploy a release/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /deploy software/i })).not.toBeInTheDocument();
   });
 
   it("shows deploy CTA when canDeploy is set", async () => {
@@ -140,7 +154,7 @@ describe("DeviceSoftwarePanel", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByRole("link", { name: /deploy a release/i })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: /deploy software/i })).toHaveAttribute(
       "href",
       "/organizations/org-1/deployments?deploy=1&device_id=dev-1",
     );
@@ -156,7 +170,7 @@ describe("DeviceSoftwarePanel", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByRole("link", { name: /deploy a release/i })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: /deploy software/i })).toHaveAttribute(
       "href",
       "/organizations/org-1/deployments?deploy=1&device_id=dev-1",
     );
@@ -166,10 +180,10 @@ describe("DeviceSoftwarePanel", () => {
     listMock.mockResolvedValue([inSyncRow()]);
     renderPanel();
     expect(await screen.findByRole("table")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /deploy a release/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /deploy software/i })).not.toBeInTheDocument();
   });
 
-  it("lists desired vs installed releases", async () => {
+  it("lists desired vs installed software", async () => {
     listMock.mockResolvedValue([
       {
         id: "sw-1",
@@ -177,18 +191,20 @@ describe("DeviceSoftwarePanel", () => {
         device_id: "dev-1",
         workload_key: "camera-agent.service",
         kind: "systemd",
-        desired_release_id: "rel-1",
+        desired_deployment_id: "dep-1",
         desired_revision: 1,
         desired_spec: {},
-        desired_release: {
-          id: "rel-1",
+        desired: {
+          deployment_id: "dep-1",
+          deployment_name: null,
+          artifact_id: "art-1",
           name: "camera-agent",
           version: "1.2.0",
           kind: "systemd",
         },
-        installed_release_id: null,
+        installed_deployment_id: null,
         installed_version: null,
-        installed_release: null,
+        installed: null,
         health: "unknown",
         sync_status: "pending",
         progress_percent: 0,
@@ -213,18 +229,20 @@ describe("DeviceSoftwarePanel", () => {
         device_id: "dev-1",
         workload_key: "camera-agent.service",
         kind: "systemd",
-        desired_release_id: "rel-1",
+        desired_deployment_id: "dep-1",
         desired_revision: 1,
         desired_spec: {},
-        desired_release: {
-          id: "rel-1",
+        desired: {
+          deployment_id: "dep-1",
+          deployment_name: null,
+          artifact_id: "art-1",
           name: "camera-agent",
           version: "1.2.0",
           kind: "systemd",
         },
-        installed_release_id: null,
+        installed_deployment_id: null,
         installed_version: null,
-        installed_release: null,
+        installed: null,
         health: "unknown",
         sync_status: "updating",
         progress_percent: 42,
@@ -247,18 +265,20 @@ describe("DeviceSoftwarePanel", () => {
         device_id: "dev-1",
         workload_key: "camera-agent.service",
         kind: "systemd",
-        desired_release_id: "rel-1",
+        desired_deployment_id: "dep-1",
         desired_revision: 1,
         desired_spec: {},
-        desired_release: {
-          id: "rel-1",
+        desired: {
+          deployment_id: "dep-1",
+          deployment_name: null,
+          artifact_id: "art-1",
           name: "camera-agent",
           version: "1.2.0",
           kind: "systemd",
         },
-        installed_release_id: null,
+        installed_deployment_id: null,
         installed_version: null,
-        installed_release: null,
+        installed: null,
         health: "unhealthy",
         sync_status: "failed",
         progress_percent: 0,

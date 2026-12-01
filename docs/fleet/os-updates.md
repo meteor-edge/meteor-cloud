@@ -6,18 +6,18 @@ keeps running. The device reboots into it once, checks that it works, and keeps 
 anything goes wrong **before the new OS is kept**, it boots the old OS again, and a device
 is never left half-updated. The limits depend on the engine: Kairos keeps any OS that
 reached userspace (MeteorCloud's checks then roll it back, see [Safety nets](#safety-nets)),
-and a Kairos rollback lasts past the next reboot only when the previous OS release is known
+and a Kairos rollback lasts past the next reboot only when the previous OS is known
 ([Mender or Kairos](#mender-or-kairos)). Once an OS is committed, going back is a new
-update: deploy the older release.
+update: deploy the older version.
 
-OS updates are a release kind, `os_image`, sent with the normal
+OS updates are an artifact kind, `os_update`, deployed with the normal
 [Deployments](deployments.md): the same targeting, rollout strategies, failure budget,
 signatures and history as apps. There is no separate OTA server.
 
 | You want to… | Use |
 | --- | --- |
-| Update an app (container, Compose, systemd service) | A normal release ([Releases](releases.md)) |
-| Patch the OS: kernel, firmware, Debian packages, Docker itself | An `os_image` release (this page) |
+| Update an app (container, Compose, systemd service) | A normal Deploy of an app artifact ([Artifacts](artifacts.md)) |
+| Patch the OS: kernel, firmware, Debian packages, Docker itself | A Deploy of an `os_update` artifact (this page) |
 | Set up a new device | Flash an A/B image with Meteor Imager (an `os_image` **artifact**) |
 
 ## When to use OS updates
@@ -26,20 +26,20 @@ signatures and history as apps. There is no separate OTA server.
   `apt upgrade` over SSH can leave a device that never comes back.
 - **Security patching of the base OS** (kernel, OpenSSL, Docker) on a schedule, phased
   across the fleet with a failure budget.
-- **Identical devices.** Every device on release `meteor-os-2.0` runs byte-for-byte the
+- **Identical devices.** Every device on `meteor-os-2.0` runs byte-for-byte the
   same OS. Changes made by hand on a device are discarded by the next update.
 - **Regulated or unattended sites** that need a record of which OS each device ran and when.
 
 Stock devices (Raspberry Pi OS + `meteorcli` installed by hand) keep working exactly as
-before: they receive app releases and are skipped by OS releases. A device takes OS
-releases only after it has been flashed with an A/B image.
+before: they receive app Deploys and are skipped by OS updates. A device takes OS
+updates only after it has been flashed with an A/B image.
 
 ## How it works
 
 ```
  control plane                          device (agent, root helper, OS engine)
  ─────────────                          ─────────────────────────────────────
- os_image release ──signed desired──▶  1 downloading   .mender to /data (resumable, SHA-256 checked)
+ os_update deploy ──signed desired──▶  1 downloading   .mender to /data (resumable, SHA-256 checked)
  deploy (phased)                        2 installing    engine writes the spare slot
                                         3 rebooting     report sent, then reboot into the new slot
                                         4 verifying     booted the new name? state on /data? apps healthy?
@@ -59,7 +59,7 @@ releases only after it has been flashed with an A/B image.
    to try it **once**.
 4. **Reboot:** the agent sends its report first, then asks the helper to reboot.
 5. **Verify** on the new OS, within `commit_timeout_seconds` (default 600):
-   - the device booted the release's `artifact_name` (otherwise the bootloader already fell
+   - the device booted the update's `artifact_name` (otherwise the bootloader already fell
      back: reported `rolled_back`, "The new OS did not boot");
    - the agent reached the control plane (it only runs after fetching its desired software);
    - `/var/lib/meteorcli`, `/etc/meteorcli` and `/usr/local/bin` are on persistent storage:
@@ -68,14 +68,14 @@ releases only after it has been flashed with an A/B image.
    - no app that was healthy before the update is unhealthy now. The agent checks the apps
      it has **installed** (not a revision that became desired during the swap), skips apps a
      user stopped, and first reinstalls an app the swap lost (a systemd unit lives on the
-     root filesystem) from the release it keeps on `/data`. An app removed in the meantime
+     root filesystem) from the Deploy it keeps on `/data`. An app removed in the meantime
      does not count.
 6. **Commit** (Mender) makes the new slot permanent; the downloaded file is deleted. Kairos
    needs no commit: a boot that reached userspace is good.
 7. If a check still fails when the timeout runs out, the agent rolls back and reboots
    into the previous OS, and reports `rolled_back` with the reason.
 
-While the OS is being swapped, other releases for the device wait (`pending`, "Waiting for
+While the OS is being swapped, other Deploys for the device wait (`pending`, "Waiting for
 the OS update to finish."), and `update_agent` actions are refused. An OS update also waits
 for a running agent update to finish, also when that update started during the download.
 Both checks run under one lock (`os-admission.lock` in the state directory), so the two
@@ -93,7 +93,7 @@ can never start together.
 | `os-update.json` is damaged | It never reads as "no update": apps and agent updates stay held. An uncommitted Mender trial is rolled back to the committed OS; with nothing pending the device keeps what it runs and the hold ends |
 | A temporary error (registry credential, Kairos re-pin, a resumed download with a bad prefix) | Retried in later cycles (up to 20) before the update fails |
 | The agent restarts or is updated during the swap | Not possible: agent updates are refused while the OS is swapped |
-| A release is cancelled or replaced mid-download | The download is dropped. Once installing has begun, the device finishes the update first, and the new release is reported `updating` until its own update ends |
+| A Deploy is cancelled or replaced mid-download | The download is dropped. Once installing has begun, the device finishes the update first, and the new Deploy is reported `updating` until its own update ends |
 
 The agent itself is **not** part of the OS image's lifecycle: it lives on the data
 partition (`/usr/local` is persistent). An OS rollback never changes the agent version, and
@@ -102,7 +102,7 @@ an agent update (`update_agent`) never changes the OS.
 ## Mender or Kairos
 
 Two **OS engines** do the A/B work on the device. The engine is a property of the image the
-device was flashed with: a release names its engine, and the control plane sends it only to
+device was flashed with: an OS update names its engine, and the control plane sends it only to
 devices that run that engine (`capabilities.os.engine`).
 
 | | **Mender** (default) | **Kairos** (optional) |
@@ -129,56 +129,62 @@ devices that run that engine (`capabilities.os.engine`).
 - you want an **immutable** OS from day one, with `/etc` reset at every boot and no
   configuration drift;
 - the team already builds images with Dockerfiles and a container registry, and wants
-  OS releases to be container images (layers, `docker push`, same registry as apps);
+  OS updates to be container images (layers, `docker push`, same registry as apps);
 - devices are x86_64 or Raspberry Pi 3/4, and you can live with the one-boot rollback
-  (the agent makes it permanent, which needs the previous OS release to be known: deploy
-  OS releases through MeteorCloud from the first update on).
+  (the agent makes it permanent, which needs the previous OS to be known: deploy
+  OS updates through MeteorCloud from the first update on).
 
 When unsure, start with **Mender**: it is the default, covers every supported board, and
 keeps the Raspberry Pi OS your devices run today.
 
-## Releases
+## OS update artifacts
 
-Create an `os_image` release in the console (**Releases → Create → OS update (A/B)**) or
-with the API:
+An OS update is an artifact of kind `os_update` whose settings (install defaults) describe
+the OS. **Mender**: upload the `.mender` file in the console (**Artifacts → Upload → OS
+update**) or with the API:
 
-```json
-{
-  "name": "meteor-os",
-  "version": "2.0",
-  "kind": "os_image",
-  "artifact_id": "<id of the uploaded .mender, type os_update>",
-  "spec": {
-    "engine": "mender",
-    "artifact_name": "meteor-os-2.0",
-    "compatible_device_types": ["raspberrypi4_64"],
-    "min_agent_version": "0.6.0",
-    "commit_timeout_seconds": 600
-  }
-}
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  -F kind=os_update -F name=meteor-os -F version=2.0 \
+  -F 'spec={"engine": "mender", "artifact_name": "meteor-os-2.0",
+           "compatible_device_types": ["raspberrypi4_64"], "min_agent_version": "0.6.0"}' \
+  -F file=@meteor-os-2.0.mender \
+  "$API/api/v1/organizations/$ORG/artifacts"
 ```
 
-| Field | Meaning |
+**Kairos**: push the image to the organization's registry. The push makes a `docker`
+artifact (`meteor-os` `2.0`); add a version of it as an OS update:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"version": "2.0", "kind": "os_update",
+       "spec": {"engine": "kairos", "artifact_name": "meteor-os-2.0"}}' \
+  "$API/api/v1/organizations/$ORG/artifacts/<id of the pushed version>/versions"
+```
+
+| Setting | Meaning |
 | --- | --- |
 | `engine` | `mender` (default) or `kairos`. Must be the engine of the devices' image |
 | `artifact_name` | The name the new OS reports once it runs (Mender's `artifact_name`; for Kairos, the image's `os-image.json`). The device keeps the update only when it booted this name |
 | `compatible_device_types` | Board names (`capabilities.os.device_type`, Mender's `device_type`). Empty: any board with the engine |
 | `min_agent_version` | Devices with an older `meteorcli` are skipped |
-| `commit_timeout_seconds` | 60–3600. Time the new OS has to pass its checks |
-| `registry`, `image`, `image_digest` | Kairos only: `registry: meteorcloud` and an image in the organization's registry. The digest is filled in when the release is saved |
+| `commit_timeout_seconds` | 60–3600 (default 600). Time the new OS has to pass its checks |
 
-Rules: Mender releases need an `os_update` artifact and no image; Kairos releases need a
-registry image and no artifact. The workload key is always `os`; no app may use the name
-`os`. An OS release cannot have a public URL.
+Rules: a Mender update is an uploaded file; a Kairos update is an image in the organization's
+registry, and its reference and digest come from the artifact (the Deploy's settings carry
+`registry: meteorcloud`, `image` and `image_digest`). A Deploy may change
+`compatible_device_types`, `min_agent_version` and `commit_timeout_seconds`, but not `engine`
+or `artifact_name`. The workload key is always `os`; no app may use the name `os`. An OS update
+cannot have a public URL.
 
 ## Deploying
 
-Deploy an OS release like any other ([Deployments](deployments.md)). Devices are
+Deploy an OS update like any other artifact ([Deployments](deployments.md)). Devices are
 **skipped**, with the reason in the deploy's device list, when:
 
 - they never reported an A/B image ("does not run an A/B OS image") — unlike app kinds, a
   device that never reported capabilities is skipped too;
-- their engine is not the release's engine;
+- their engine is not the update's engine;
 - their board is not in `compatible_device_types`;
 - their agent is older than `min_agent_version`;
 - another OS update is still running on them;
@@ -190,12 +196,12 @@ The deploy wizard shows the same skips before you deploy, except the Kairos arch
 check (the wizard does not know the registry's platforms; the server skips those devices when
 the deploy starts).
 
-Use a **phased** rollout for OS releases: a canary device or two, then batches, with a
+Use a **phased** rollout for OS updates: a canary device or two, then batches, with a
 failure budget that pauses the deploy. A device takes a few minutes and one or two reboots.
 Each device shows the phase (`downloading`, `installing`, `rebooting`, `verifying`,
 `rolling_back`) on its Software tab while the update runs.
 
-To go back to an older OS on purpose, deploy the older release: it is a normal update in
+To go back to an older OS on purpose, deploy the older version: it is a normal update in
 the other direction (a newer revision of the `os` workload).
 
 ## Building images
@@ -228,7 +234,7 @@ in `src/device-plane/agent-go/scripts/os-image/`.
    `mender-convert` with `packaging/os-image/mender/meteor_config`. Out come
    `meteor-os-1.0.img` and `meteor-os-1.0.mender`.
 3. Upload the `.img` as an `os_image` artifact (Meteor Imager flashes it on new devices),
-   and each later `.mender` as an `os_update` artifact behind an `os_image` release.
+   and each later `.mender` as an `os_update` artifact to deploy.
 
 Mender runs **standalone**: the agent calls `mender-update install`, `commit` and
 `rollback`. No Mender server or account is involved, and the Mender daemon is masked.
@@ -246,7 +252,7 @@ scripts/os-image/build-kairos.sh --base quay.io/kairos/debian:<tag>-core-arm64-r
 The Dockerfile (`packaging/os-image/kairos/Dockerfile`) adds Docker, `meteorcli`, its units
 and `os-image.json`; `oem/90_meteor.yaml` keeps the agent's state across updates. Install a
 first device with Kairos' own tools (an installer ISO or AuroraBoot image built from the
-same OCI image); later versions go out as `os_image` releases with `engine: kairos`.
+same OCI image); later versions go out as `os_update` artifacts with `engine: kairos`.
 
 ## Persistence
 
@@ -275,7 +281,7 @@ OS where its own directories are not persistent.
 
 Not kept: anything else written to the root filesystem, such as packages installed by hand
 with `apt`, files in `/etc` outside the list, `/var/log` (journald). App **systemd units**
-written by the agent are reinstalled by the agent from the release it keeps on `/data`
+written by the agent are reinstalled by the agent from the Deploy it keeps on `/data`
 during the check of the new OS. Users added with the *Add user* action (and their sudo
 rules) are not kept (known limitation): on Mender they must be added again after an OS
 update; on **Kairos**, where `/etc` is rebuilt from the image at every boot, they are lost
@@ -289,7 +295,7 @@ warning off for a whole fleet. Tools keyed on `machine-id` see a new machine.
 
 Storage formats on `/data` must stay readable by the previous OS, because a rollback runs
 the old OS on the new data: do not change Docker's storage driver or make other one-way data
-migrations in an OS release.
+migrations in an OS update.
 
 ## Filesystem protection
 
@@ -321,8 +327,8 @@ not run them by hand.
   directory with the exact SHA-256 the agent passed, or an OCI reference pinned by digest.
   It never takes a URL or an arbitrary path. Registry passwords go to the engine on stdin
   and into a temporary 0600 Docker config, never on a command line or in the audit log.
-- The org signing key that signs app releases also signs OS releases. Whoever can sign for
-  the organization can change the OS of its devices: protect release permissions
+- The org signing key that signs app Deploys also signs OS updates. Whoever can sign for
+  the organization can change the OS of its devices: protect deploy permissions
   accordingly. A separate offline OS key (Mender artifact signing with `ArtifactVerifyKey`
   in the image) can be added on top without changing this design.
 - `meteorcli os exec` opens the image without following links (a FIFO or device is
@@ -343,7 +349,7 @@ not run them by hand.
 - Kairos does not support Raspberry Pi 5.
 - The Kairos architecture check needs the image's platforms in the registry catalog; when
   nobody knows them, the device is not skipped.
-- A Kairos device may pull the OS release it last installed until it reports the new one
+- A Kairos device may pull the OS it last installed until it reports the new one
   installed, so a rollback can re-install it from another repository.
 - Before relying on a new board or base OS, run one update and one forced rollback on real
   hardware (pull the power during `verifying`).

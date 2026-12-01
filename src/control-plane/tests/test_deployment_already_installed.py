@@ -1,10 +1,11 @@
-"""Deploy skips devices that already run the release healthily, unless forced."""
+"""Deploy skips devices that already run the same artifact version and settings healthily, unless forced."""
 
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from tests.deploy_helpers import current_deployment, make_artifact
 from tests.test_deploy_ports import _docker_release
 from tests.test_deployments import _register_device, _report, _setup_release
 
@@ -13,7 +14,7 @@ def _deploy(client: TestClient, org, headers: dict, release: dict, device_ids: l
     response = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": device_ids}, **extra},
+        json={"artifact_id": release["id"], "target": {"device_ids": device_ids}, **extra},
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -78,46 +79,29 @@ def test_device_still_installing_is_not_skipped(client: TestClient, db_session: 
     assert body["devices"][0]["status"] == "pending"
 
 
-def test_edited_release_spec_is_installed(client: TestClient, db_session: Session) -> None:
+def test_other_settings_are_installed(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     device = _installed_device(client, org, headers, token, release, mac="aa:bb:cc:dd:40:05")
-    edited = client.patch(
-        f"/api/v1/organizations/{org.id}/releases/{release['id']}",
-        headers=headers,
-        json={"spec": {"unit_name": "camera-agent.service", "start": False}},
-    )
-    assert edited.status_code == 200, edited.text
 
-    body = _deploy(client, org, headers, release, [device["device_id"]])
+    body = _deploy(client, org, headers, release, [device["device_id"]], overrides={"start": False})
 
     assert body["devices"][0]["status"] == "pending"
     assert _software(client, org, headers, device["device_id"])["desired_spec"]["start"] is False
 
 
-def test_other_release_with_the_same_artifact_is_installed(client: TestClient, db_session: Session) -> None:
+def test_a_new_version_with_the_same_content_is_installed(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     device = _installed_device(client, org, headers, token, release, mac="aa:bb:cc:dd:40:06")
-    same_artifact = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": release["name"],
-            "version": "1.3.0",
-            "kind": "systemd",
-            "artifact_id": release["artifact_id"],
-            "spec": release["spec"],
-        },
+    same_content = make_artifact(
+        client, org.id, headers, name=release["name"], version="1.3.0", spec=release["spec"], based_on=release["id"]
     )
-    assert same_artifact.status_code == 201, same_artifact.text
 
-    body = _deploy(client, org, headers, same_artifact.json(), [device["device_id"]])
+    body = _deploy(client, org, headers, same_content, [device["device_id"]])
 
     assert body["devices"][0]["status"] == "pending"
 
 
-def test_phased_rollout_leaves_installed_devices_out_of_its_waves(
-    client: TestClient, db_session: Session
-) -> None:
+def test_phased_rollout_leaves_installed_devices_out_of_its_waves(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     installed = _installed_device(client, org, headers, token, release, mac="aa:bb:cc:dd:40:07")
     fresh = _register_device(client, token, name="edge-fresh", mac="aa:bb:cc:dd:40:08")
@@ -145,7 +129,7 @@ def test_rollback_leaves_devices_that_were_skipped_alone(client: TestClient, db_
 
     # Nothing was installed by that Deploy, so there is nothing to go back from.
     assert rolled.status_code == 422, rolled.text
-    assert rolled.json()["error"]["code"] == "no_previous_release"
+    assert rolled.json()["error"]["code"] == "no_previous_deployment"
 
 
 def test_installed_app_can_be_published_without_a_reinstall(client: TestClient, db_session: Session) -> None:
@@ -160,7 +144,7 @@ def test_installed_app_can_be_published_without_a_reinstall(client: TestClient, 
             "software_report": [
                 {
                     "workload_key": "web",
-                    "installed_release_id": release["id"],
+                    "installed_deployment_id": current_deployment(client, device["device_token"]),
                     "installed_version": release["version"],
                     "health": "healthy",
                     "sync_status": "in_sync",
@@ -198,7 +182,7 @@ def test_publishing_still_needs_a_device_that_can_run_the_app(client: TestClient
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [device["device_id"]]},
             "endpoint": {"port": 8080},
         },

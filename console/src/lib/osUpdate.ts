@@ -57,12 +57,12 @@ function olderThan(a: [number, number, number], b: [number, number, number]): bo
 const BUSY_PHASES = new Set(["installing", "rebooting", "verifying", "rolling_back"]);
 
 /**
- * Whether the server will skip this device for an OS release, with the checks of its
+ * Whether the server will skip this device for an OS update, with the checks of its
  * os_mismatch in the same order: no A/B image (strict: a device that never said is
  * skipped), another engine, a board not in compatible_device_types, an agent older than
  * min_agent_version (or one that cannot be read), another OS update in progress.
  */
-export function skipsOsRelease(
+export function skipsOsUpdate(
   device: OsDevice | undefined,
   spec: Record<string, unknown> | null | undefined,
 ): boolean {

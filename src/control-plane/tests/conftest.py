@@ -9,7 +9,7 @@ from collections.abc import Generator
 os.environ["MQTT_ENABLED"] = "false"
 # Tests call sweep_deployments directly; no background sweeper against the test DB.
 os.environ["DEPLOY_TICK_INTERVAL_SECONDS"] = "0"
-# No registry lookups from tests; test_release_image_digest.py enables them with a fake.
+# No registry lookups from tests; test_image_digest.py enables them with a fake.
 os.environ.setdefault("RELEASE_RESOLVE_IMAGE_DIGESTS", "false")
 os.environ.setdefault("CONNECTIVITY_PROVIDER", "wireguard")
 os.environ.setdefault("SHELL_PROVIDER", "echo")
@@ -62,7 +62,6 @@ from app.main import create_app
 from app.network import models as _network_models  # noqa: F401
 from app.registry import models as _registry_models  # noqa: F401
 from app.registry.router import get_registry_rate_limiter
-from app.releases import models as _release_models  # noqa: F401
 from app.rules import models as _rule_models  # noqa: F401
 from app.shell import models as _shell_models  # noqa: F401
 from app.signing import models as _signing_models  # noqa: F401

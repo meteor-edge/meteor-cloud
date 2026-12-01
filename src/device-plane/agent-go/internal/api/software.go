@@ -96,13 +96,13 @@ func (c *Client) RegistryPullToken(ctx context.Context, deviceToken, workloadKey
 	return &out, nil
 }
 
-// ReleaseSecrets returns the values of a release's secret_env
+// DeploymentSecrets returns the values of a Deploy's secret_env
 // (software-secrets.response.json). They are secrets.
-func (c *Client) ReleaseSecrets(ctx context.Context, deviceToken, workloadKey, releaseID string) (map[string]string, error) {
+func (c *Client) DeploymentSecrets(ctx context.Context, deviceToken, workloadKey, deploymentID string) (map[string]string, error) {
 	var out struct {
 		Env map[string]string `json:"env"`
 	}
-	body := map[string]string{"workload_key": workloadKey, "release_id": releaseID}
+	body := map[string]string{"workload_key": workloadKey, "deployment_id": deploymentID}
 	if err := c.do(ctx, http.MethodPost, "/api/v1/agent/software/secrets", deviceToken, body, &out); err != nil {
 		return nil, err
 	}

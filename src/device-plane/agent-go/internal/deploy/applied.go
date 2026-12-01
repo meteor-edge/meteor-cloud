@@ -20,7 +20,7 @@ const appliedVersion = 1
 
 // workload is what is recorded for one workload.
 type workload struct {
-	ReleaseID string `json:"release_id"`
+	ReleaseID string `json:"deployment_id"`
 	Revision  int    `json:"revision"`
 	Item      item   `json:"item,omitempty"`
 	// RolledBackFrom is a release that failed its health check: it is not tried
@@ -35,7 +35,7 @@ type workload struct {
 }
 
 // workloadFields are the JSON names of workload's own fields.
-var workloadFields = []string{"release_id", "revision", "item", "rolled_back_from", "reapply"}
+var workloadFields = []string{"deployment_id", "revision", "item", "rolled_back_from", "reapply"}
 
 // UnmarshalJSON implements json.Unmarshaler, keeping unknown fields.
 func (w *workload) UnmarshalJSON(data []byte) error {
@@ -78,7 +78,7 @@ func (w workload) MarshalJSON() ([]byte, error) {
 }
 
 type failedRelease struct {
-	ReleaseID string `json:"release_id"`
+	ReleaseID string `json:"deployment_id"`
 	Revision  int    `json:"revision"`
 	Reason    string `json:"reason"`
 }

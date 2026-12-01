@@ -14,7 +14,7 @@ Each type has:
 - `capabilities` and `metadata` — optional JSON objects
 
 Responses also include `device_count` and `artifact_count`. A device type owns
-its [artifacts](artifacts.md) (OS images, firmware, …).
+its [artifacts](artifacts.md) (OS images, containers, …).
 
 ### API
 

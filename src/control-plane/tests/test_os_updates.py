@@ -1,24 +1,25 @@
-"""A/B OS releases (kind os_image): catalog rules, strict deploy targeting, reports.
+"""A/B OS updates (artifact kind os_update): spec rules, strict deploy targeting, reports.
 
 docs/fleet/os-updates.md.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.artifacts.kinds import ArtifactKind, validate_artifact_spec, version_tuple
 from app.core.exceptions import ValidationAppError
+from app.deployments.kinds import WorkloadKind, validate_workload_spec
 from app.devices.capabilities import normalize_capabilities
 from app.devices.models import Device
-from app.releases.kinds import ReleaseKind, validate_release_spec, version_tuple
 from tests.conftest import auth_header, create_org_with_owner, create_user
 
 MENDER = b"MENDER artifact (simulated tar)"
-UNIT = b"[Unit]\nDescription=x\n[Service]\nExecStart=/bin/true\n"
 
 
 def _setup(client: TestClient, db_session: Session):
@@ -31,28 +32,32 @@ def _setup(client: TestClient, db_session: Session):
     return org, headers, token
 
 
-def _upload(client: TestClient, org_id, headers, *, kind: str = "os_update", name: str = "meteor-os"):
-    response = client.post(
+def _upload(client: TestClient, org_id, headers, *, version: str = "2.0", **spec):
+    """A Mender OS update: a .mender file with its os_update settings."""
+    return client.post(
         f"/api/v1/organizations/{org_id}/artifacts",
         headers=headers,
-        data={"name": name, "version": "2.0", "type": kind},
+        data={
+            "name": "meteor-os",
+            "version": version,
+            "kind": "os_update",
+            "spec": json.dumps({"engine": "mender", "artifact_name": "meteor-os-2", **spec}),
+        },
         files={"file": ("meteor-os-2.mender", MENDER, "application/octet-stream")},
     )
+
+
+def _update(client: TestClient, org_id, headers, **spec) -> dict:
+    response = _upload(client, org_id, headers, **spec)
     assert response.status_code == 201, response.text
     return response.json()
 
 
-def _os_release(client: TestClient, org_id, headers, artifact_id, **spec):
+def _deploy(client: TestClient, org_id, headers, artifact_id, *device_ids, **extra):
     return client.post(
-        f"/api/v1/organizations/{org_id}/releases",
+        f"/api/v1/organizations/{org_id}/deployments",
         headers=headers,
-        json={
-            "name": "meteor-os",
-            "version": "2.0",
-            "kind": "os_image",
-            "artifact_id": artifact_id,
-            "spec": {"engine": "mender", "artifact_name": "meteor-os-2", **spec},
-        },
+        json={"artifact_id": artifact_id, "target": {"device_ids": list(device_ids)}, **extra},
     )
 
 
@@ -71,44 +76,44 @@ def _ab(engine: str = "mender", device_type: str = "raspberrypi4_64", **extra) -
     return {
         "systemd": True,
         "docker": True,
-        "deploy_kinds": ["systemd", "docker", "docker_compose", "os_image"],
+        "deploy_kinds": ["systemd", "docker", "docker_compose", "os_update"],
         "os": {"engine": engine, "device_type": device_type, "booted": "meteor-os-1", **extra},
     }
 
 
-def test_mender_release_needs_an_os_update_artifact(client: TestClient, db_session: Session) -> None:
+def test_mender_update_is_an_uploaded_file_with_settings(client: TestClient, db_session: Session) -> None:
     org, headers, _ = _setup(client, db_session)
-    artifact = _upload(client, org.id, headers)
-    created = _os_release(client, org.id, headers, artifact["id"], compatible_device_types=["raspberrypi4_64"])
-    assert created.status_code == 201, created.text
-    spec = created.json()["spec"]
-    assert spec == {
+    created = _update(client, org.id, headers, compatible_device_types=["raspberrypi4_64"])
+    assert created["kind"] == "os_update"
+    assert created["spec"] == {
         "engine": "mender",
         "artifact_name": "meteor-os-2",
         "compatible_device_types": ["raspberrypi4_64"],
         "commit_timeout_seconds": 600,
     }
-
-    wrong = _upload(client, org.id, headers, kind="systemd", name="unit")
-    refused = _os_release(client, org.id, headers, wrong["id"])
-    assert refused.status_code == 422
-    assert refused.json()["error"]["code"] == "artifact_type_mismatch"
-
-    missing = _os_release(client, org.id, headers, None)
-    assert missing.json()["error"]["code"] == "artifact_required"
-
-    with_image = _os_release(client, org.id, headers, artifact["id"], image="x/os:1")
+    # Where the image is comes from the artifact, never from its settings.
+    with_image = _upload(client, org.id, headers, version="2.1", image="x/os:1")
     assert with_image.status_code == 422
 
 
-def test_kairos_release_needs_a_registry_image_and_no_artifact(client: TestClient, db_session: Session) -> None:
-    org, headers, _ = _setup(client, db_session)
-    artifact = _upload(client, org.id, headers)
-    with_file = _os_release(client, org.id, headers, artifact["id"], engine="kairos")
-    assert with_file.status_code == 422
-    no_registry = _os_release(client, org.id, headers, None, engine="kairos", image="quay.io/kairos/os:1")
-    assert no_registry.status_code == 422
-    assert "registry" in no_registry.json()["error"]["message"]
+def test_kairos_update_must_be_a_registry_image(client: TestClient, db_session: Session) -> None:
+    org, headers, token = _setup(client, db_session)
+    uploaded = _update(client, org.id, headers, engine="kairos")
+    device = _device(client, db_session, token, "pi", "aa:bb:cc:00:09:01", _ab(engine="kairos"))
+    refused = _deploy(client, org.id, headers, uploaded["id"], device)
+    assert refused.status_code == 422
+    assert "registry" in refused.json()["error"]["message"]
+
+
+def test_deploy_cannot_change_what_the_os_is(client: TestClient, db_session: Session) -> None:
+    org, headers, token = _setup(client, db_session)
+    update = _update(client, org.id, headers)
+    device = _device(client, db_session, token, "pi", "aa:bb:cc:00:09:02", _ab())
+    refused = _deploy(client, org.id, headers, update["id"], device, overrides={"artifact_name": "other"})
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "override_not_allowed"
+    longer = _deploy(client, org.id, headers, update["id"], device, overrides={"commit_timeout_seconds": 900})
+    assert longer.status_code == 201, longer.text
 
 
 @pytest.mark.parametrize(
@@ -124,13 +129,13 @@ def test_kairos_release_needs_a_registry_image_and_no_artifact(client: TestClien
 )
 def test_os_spec_refusals(spec: dict) -> None:
     with pytest.raises(ValidationAppError):
-        validate_release_spec(ReleaseKind.OS_IMAGE, spec)
+        validate_artifact_spec(ArtifactKind.OS_UPDATE, spec)
 
 
 def test_os_workload_key_is_reserved() -> None:
     with pytest.raises(ValidationAppError, match="reserved"):
-        validate_release_spec(ReleaseKind.DOCKER, {"container_name": "os", "image": "nginx"})
-    assert validate_release_spec(ReleaseKind.DOCKER, {"container_name": "osx", "image": "nginx"})
+        validate_workload_spec(WorkloadKind.DOCKER, {"container_name": "os", "image": "nginx"})
+    assert validate_workload_spec(WorkloadKind.DOCKER, {"container_name": "osx", "image": "nginx"})
 
 
 def test_version_tuple() -> None:
@@ -142,10 +147,7 @@ def test_version_tuple() -> None:
 
 def test_deploy_targets_only_matching_ab_devices(client: TestClient, db_session: Session) -> None:
     org, headers, token = _setup(client, db_session)
-    artifact = _upload(client, org.id, headers)
-    release = _os_release(
-        client, org.id, headers, artifact["id"], compatible_device_types=["raspberrypi4_64"], min_agent_version="0.6.0"
-    ).json()
+    update = _update(client, org.id, headers, compatible_device_types=["raspberrypi4_64"], min_agent_version="0.6.0")
     devices = {
         "ok": _device(client, db_session, token, "pi4-ab", "aa:bb:cc:00:00:01", _ab()),
         "stock": _device(
@@ -157,11 +159,7 @@ def test_deploy_targets_only_matching_ab_devices(client: TestClient, db_session:
         "old": _device(client, db_session, token, "old-agent", "aa:bb:cc:00:00:06", _ab(), agent="0.5.9"),
         "busy": _device(client, db_session, token, "busy", "aa:bb:cc:00:00:07", _ab(phase="verifying")),
     }
-    created = client.post(
-        f"/api/v1/organizations/{org.id}/deployments",
-        headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": list(devices.values())}},
-    )
+    created = _deploy(client, org.id, headers, update["id"], *devices.values())
     assert created.status_code == 201, created.text
     rows = {row["device_id"]: row for row in created.json()["devices"]}
     assert rows[devices["ok"]]["status"] == "pending"
@@ -185,32 +183,18 @@ def test_deploy_targets_only_matching_ab_devices(client: TestClient, db_session:
 
 def test_deploy_refuses_when_no_device_matches(client: TestClient, db_session: Session) -> None:
     org, headers, token = _setup(client, db_session)
-    artifact = _upload(client, org.id, headers)
-    release = _os_release(client, org.id, headers, artifact["id"]).json()
+    update = _update(client, org.id, headers)
     stock = _device(client, db_session, token, "stock", "aa:bb:cc:00:01:01", {"systemd": True})
-    response = client.post(
-        f"/api/v1/organizations/{org.id}/deployments",
-        headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [stock]}},
-    )
+    response = _deploy(client, org.id, headers, update["id"], stock)
     assert response.status_code == 422
-    assert response.json()["error"]["code"] == "os_image_mismatch"
+    assert response.json()["error"]["code"] == "os_update_mismatch"
 
 
-def test_os_release_cannot_have_a_public_url(client: TestClient, db_session: Session) -> None:
+def test_os_update_cannot_have_a_public_url(client: TestClient, db_session: Session) -> None:
     org, headers, token = _setup(client, db_session)
-    artifact = _upload(client, org.id, headers)
-    release = _os_release(client, org.id, headers, artifact["id"]).json()
+    update = _update(client, org.id, headers)
     device = _device(client, db_session, token, "pi", "aa:bb:cc:00:02:01", _ab())
-    response = client.post(
-        f"/api/v1/organizations/{org.id}/deployments",
-        headers=headers,
-        json={
-            "release_id": release["id"],
-            "target": {"device_ids": [device]},
-            "endpoint": {"port": 80},
-        },
-    )
+    response = _deploy(client, org.id, headers, update["id"], device, endpoint={"port": 80})
     assert response.status_code == 422
 
 
@@ -242,8 +226,7 @@ def test_capabilities_os_is_cleaned() -> None:
 
 def test_heartbeat_reports_the_os_phase(client: TestClient, db_session: Session) -> None:
     org, headers, token = _setup(client, db_session)
-    artifact = _upload(client, org.id, headers)
-    release = _os_release(client, org.id, headers, artifact["id"]).json()
+    update = _update(client, org.id, headers)
     reg = client.post(
         "/api/v1/agent/register", json={"token": token, "mac_addresses": ["aa:bb:cc:00:03:01"], "name": "pi"}
     ).json()
@@ -259,15 +242,11 @@ def test_heartbeat_reports_the_os_phase(client: TestClient, db_session: Session)
         return response.json()
 
     beat()  # the capabilities arrive first
-    created = client.post(
-        f"/api/v1/organizations/{org.id}/deployments",
-        headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
-    )
+    created = _deploy(client, org.id, headers, update["id"], reg["device_id"])
     assert created.status_code == 201, created.text
     desired = beat()["desired_software"]
-    assert desired[0]["workload_key"] == "os" and desired[0]["kind"] == "os_image"
-    assert desired[0]["artifact_id"] == artifact["id"]
+    assert desired[0]["workload_key"] == "os" and desired[0]["kind"] == "os_update"
+    assert desired[0]["artifact_id"] == update["id"]
 
     def software() -> dict:
         listed = client.get(f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}/software", headers=headers)
@@ -283,7 +262,7 @@ def test_heartbeat_reports_the_os_phase(client: TestClient, db_session: Session)
             "workload_key": "os",
             "sync_status": "in_sync",
             "health": "healthy",
-            "installed_release_id": release["id"],
+            "installed_deployment_id": created.json()["id"],
             "installed_version": "2.0",
             "progress_percent": 100,
         }

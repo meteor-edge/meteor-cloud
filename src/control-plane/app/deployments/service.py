@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -12,9 +13,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.adapters import deployment_provider as resolve_deployment_provider
+from app.artifacts.models import Artifact
+from app.artifacts.repository import ArtifactRepository
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import get_settings
+from app.core.config import get_settings as _settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError, ValidationAppError
 from app.core.metrics import (
     DEPLOYMENT_DEVICE_RESULTS,
@@ -22,6 +26,8 @@ from app.core.metrics import (
     DEPLOYMENTS_FINISHED,
     inc_after_commit,
 )
+from app.deployments.install import Install, effective_spec, install_of, workload_kind
+from app.deployments.kinds import WorkloadKind, docker_host_ports, version_tuple
 from app.deployments.models import (
     Deployment,
     DeploymentDevice,
@@ -37,18 +43,25 @@ from app.deployments.rollout import (
     plan_tick,
 )
 from app.deployments.schemas import (
+    ArtifactBrief,
+    DeployedVersion,
     DeploymentCounts,
     DeploymentCreate,
     DeploymentDeviceResponse,
+    DeploymentPreview,
     DeploymentResponse,
     DeployRollout,
     DeployTarget,
     EndpointSpec,
-    ReleaseBrief,
+    PreviewCounts,
+    PreviewDevice,
     RollbackFailedGroup,
+    RollbackPreview,
+    RollbackPreviewGroup,
     RollbackResponse,
     RollbackSkippedDevice,
 )
+from app.deployments.secrets import DeploymentSecrets
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.deployments.software_service import DeviceSoftwareService
@@ -60,19 +73,45 @@ from app.endpoints.repository import EndpointRepository
 from app.identity.models import User
 from app.ports.deployment import DeploymentProvider
 from app.registry.images import RegistryImages
-from app.releases.kinds import ReleaseKind, docker_host_ports, version_tuple, workload_key_from_spec
-from app.releases.models import Release
-from app.releases.repository import ReleaseRepository
 from app.tenancy.models import OrganizationMembership
 
 logger = logging.getLogger(__name__)
 
+_NO_PREVIOUS_REASON = "Nothing ran before: this Deploy was its first install, so it was left as is."
+
 _KIND_LABELS = {
-    ReleaseKind.SYSTEMD.value: "systemd service",
-    ReleaseKind.DOCKER.value: "Single container",
-    ReleaseKind.DOCKER_COMPOSE.value: "Compose application",
-    ReleaseKind.OS_IMAGE.value: "OS update",
+    WorkloadKind.SYSTEMD.value: "systemd service",
+    WorkloadKind.DOCKER.value: "Single container",
+    WorkloadKind.DOCKER_COMPOSE.value: "Compose application",
+    WorkloadKind.OS_UPDATE.value: "OS update",
 }
+
+
+@dataclass
+class _DeviceOutcome:
+    """What a Deploy does on one target device."""
+
+    device: Device
+    # The device's desired Deploy for the workload before this one (a rollback goes back to it).
+    previous_desired: uuid.UUID | None
+    current: Deployment | None
+    install: bool
+    reason: str | None
+    # Skipped because it already runs this version with these settings (it can still be published).
+    installed: bool = False
+
+
+@dataclass
+class _DeployPlan:
+    artifact: Artifact
+    kind: WorkloadKind
+    spec: dict[str, Any]
+    overrides: dict[str, Any]
+    secrets: dict[str, str]
+    install: Install
+    devices: list[Device]
+    outcomes: list[_DeviceOutcome]
+    endpoint_device: Device | None
 
 
 def _kind_value(kind: Any) -> str:
@@ -90,30 +129,32 @@ _REPORTED_DEVICE_RESULTS = frozenset(
     }
 )
 
-# Capability flag required for each release kind (when the device has reported caps).
+# Capability flag required for each workload kind (when the device has reported caps).
 _KIND_CAPABILITY: dict[str, str] = {
-    ReleaseKind.SYSTEMD.value: "systemd",
-    ReleaseKind.DOCKER.value: "docker",
-    ReleaseKind.DOCKER_COMPOSE.value: "docker_compose",
+    WorkloadKind.SYSTEMD.value: "systemd",
+    WorkloadKind.DOCKER.value: "docker",
+    WorkloadKind.DOCKER_COMPOSE.value: "docker_compose",
 }
 
 
 ALREADY_INSTALLED_REASON = "Already installed and healthy. Use force to reinstall."
 
 
-def _already_installed(software: DeviceSoftware | None, release: Release) -> bool:
-    """Whether a new Deploy of this release would only reinstall what the device runs.
-
-    Unhealthy or failed devices are not skipped, because a reinstall may repair them. The spec
-    is compared too: a release's spec can be edited in place, and the edit has to reach devices.
+def _already_installed(
+    software: DeviceSoftware | None, current: Deployment | None, artifact_id: uuid.UUID, spec: dict[str, Any]
+) -> bool:
+    """Whether a new Deploy would only reinstall what the device runs: the same artifact version
+    with the same settings, installed and healthy. Unhealthy or failed devices are not skipped,
+    because a reinstall may repair them. ``current`` is the device's desired Deploy.
     """
     return (
         software is not None
-        and software.desired_release_id == release.id
-        and software.installed_release_id == release.id
+        and current is not None
+        and current.artifact_id == artifact_id
+        and software.installed_deployment_id == software.desired_deployment_id
         and software.sync_status == SoftwareSyncStatus.IN_SYNC.value
         and software.health == SoftwareHealth.HEALTHY.value
-        and software.desired_spec == release.spec
+        and software.desired_spec == spec
     )
 
 
@@ -129,7 +170,7 @@ class DeploymentService:
         self.session = session
         self.deployments = DeploymentRepository(session)
         self.devices = DeviceRepository(session)
-        self.releases = ReleaseRepository(session)
+        self.artifacts = ArtifactRepository(session)
         self.software = DeviceSoftwareService(session)
         self.software_rows = DeviceSoftwareRepository(session)
         self.authz = AuthzService(session)
@@ -160,11 +201,22 @@ class DeploymentService:
     def _require_membership(self, organization_id: uuid.UUID, user_id: uuid.UUID) -> OrganizationMembership:
         return self.authz.require_membership(user_id=user_id, organization_id=organization_id)
 
-    def _require_release(self, organization_id: uuid.UUID, release_id: uuid.UUID) -> Release:
-        release = self.releases.get(organization_id=organization_id, release_id=release_id)
-        if release is None:
-            raise NotFoundError("release_not_found", "Release was not found.")
-        return release
+    def _require_artifact(self, organization_id: uuid.UUID, artifact_id: uuid.UUID) -> Artifact:
+        artifact = self.artifacts.get(organization_id=organization_id, artifact_id=artifact_id)
+        if artifact is None:
+            raise NotFoundError("artifact_not_found", "Artifact was not found.")
+        return artifact
+
+    @staticmethod
+    def _install(deployment: Deployment, artifact: Artifact | None) -> Install:
+        label = f"{artifact.name} {artifact.version}" if artifact is not None else deployment.workload_key
+        return Install(
+            kind=WorkloadKind(deployment.kind),
+            spec=dict(deployment.spec or {}),
+            workload_key=deployment.workload_key,
+            label=label,
+            app_name=deployment.workload_key,
+        )
 
     def _require_deployment(self, organization_id: uuid.UUID, deployment_id: uuid.UUID) -> Deployment:
         deployment = self.deployments.get(organization_id=organization_id, deployment_id=deployment_id)
@@ -172,34 +224,55 @@ class DeploymentService:
             raise NotFoundError("deployment_not_found", "Deployment was not found.")
         return deployment
 
-    def _require_not_rolled_back(self, deployment: Deployment) -> None:
-        """Resume/retry would write the release again onto devices a rollback restored."""
-        rolled_back = self.session.scalar(
-            select(Deployment.id).where(Deployment.rollback_of_deployment_id == deployment.id).limit(1)
+    def _rolled_back(self, deployment: Deployment) -> bool:
+        return (
+            self.session.scalar(
+                select(Deployment.id).where(Deployment.rollback_of_deployment_id == deployment.id).limit(1)
+            )
+            is not None
         )
-        if rolled_back is not None:
+
+    def _has_previous(self, deployment: Deployment) -> bool:
+        """Whether a device that received this Deploy has a previous Deploy to go back to."""
+        return (
+            self.session.scalar(
+                select(DeploymentDevice.id)
+                .where(
+                    DeploymentDevice.deployment_id == deployment.id,
+                    DeploymentDevice.activated_at.is_not(None),
+                    DeploymentDevice.status != DeploymentDeviceStatus.SKIPPED.value,
+                    DeploymentDevice.previous_deployment_id.is_not(None),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    def _require_not_rolled_back(self, deployment: Deployment) -> None:
+        """Resume/retry would write this Deploy again onto devices a rollback restored."""
+        if self._rolled_back(deployment):
             raise ConflictError(
                 "deployment_rolled_back",
                 "This deployment was rolled back; create a new deployment instead.",
             )
 
-    def device_supports_kind(self, device: Device, kind: ReleaseKind | str) -> bool:
+    def device_supports_kind(self, device: Device, kind: WorkloadKind | str) -> bool:
         """False only when the device has reported capabilities and cannot install the kind."""
         return self.unsupported_reason(device, kind) is None
 
-    def unsupported_reason(self, device: Device, kind: ReleaseKind | str) -> str | None:
-        """Why the device cannot install releases of ``kind``, or None when it can (or never said).
+    def unsupported_reason(self, device: Device, kind: WorkloadKind | str) -> str | None:
+        """Why the device cannot install workloads of ``kind``, or None when it can (or never said).
 
         Its agent lists ``deploy_kinds`` without this kind (the agent's code cannot install
         it), or it reports the kind's runtime as missing (``docker: false``).
         """
-        kind_value = kind.value if isinstance(kind, ReleaseKind) else str(kind)
+        kind_value = kind.value if isinstance(kind, WorkloadKind) else str(kind)
         caps = (device.metadata_ or {}).get("capabilities")
         if not isinstance(caps, dict) or not caps:
             return None
         deploy_kinds = caps.get("deploy_kinds")
         if isinstance(deploy_kinds, list) and kind_value not in deploy_kinds:
-            return f"The device's agent cannot install {kind_value} releases."
+            return f"The device's agent cannot install {kind_value} workloads."
         required = _KIND_CAPABILITY.get(kind_value)
         if required is None or required not in caps or caps.get(required):
             return None
@@ -207,7 +280,7 @@ class DeploymentService:
 
     @staticmethod
     def os_mismatch(device: Device, spec: dict[str, Any]) -> str | None:
-        """Why the device cannot take this OS release, or None.
+        """Why the device cannot take this OS update, or None.
 
         Strict, unlike app kinds: a device that never said it runs an A/B image is skipped,
         because installing a root filesystem on the wrong device can leave it unbootable.
@@ -215,10 +288,10 @@ class DeploymentService:
         caps = (device.metadata_ or {}).get("capabilities")
         os_caps = caps.get("os") if isinstance(caps, dict) else None
         if not isinstance(os_caps, dict) or not os_caps.get("engine"):
-            return f"{device.name} does not run an A/B OS image; reflash it with one to receive OS releases."
+            return f"{device.name} does not run an A/B OS image; reflash it with one to receive OS updates."
         engine = spec.get("engine", "mender")
         if os_caps.get("engine") != engine:
-            return f"{device.name} runs the {os_caps.get('engine')} OS engine; this release is for {engine}."
+            return f"{device.name} runs the {os_caps.get('engine')} OS engine; this update is for {engine}."
         types = spec.get("compatible_device_types") or []
         if types and os_caps.get("device_type") not in types:
             board = os_caps.get("device_type") or "unknown board"
@@ -226,14 +299,14 @@ class DeploymentService:
         needed = version_tuple(spec.get("min_agent_version"))
         have = version_tuple(device.agent_version)
         if needed is not None and (have is None or have < needed):
-            return f"The agent on {device.name} is too old for this OS release (needs {spec['min_agent_version']})."
+            return f"The agent on {device.name} is too old for this OS update (needs {spec['min_agent_version']})."
         if os_caps.get("phase") in {"installing", "rebooting", "verifying", "rolling_back"}:
             return f"{device.name} is in the middle of another OS update."
         return None
 
     @staticmethod
     def missing_feature(device: Device, spec: dict[str, Any]) -> str | None:
-        """Why the device's agent would ignore a setting of the release, or None (also when it never said)."""
+        """Why the device's agent would ignore a setting of the Deploy, or None (also when it never said)."""
         caps = (device.metadata_ or {}).get("capabilities")
         if not isinstance(caps, dict) or not isinstance(caps.get("deploy_kinds"), list):
             return None
@@ -245,7 +318,7 @@ class DeploymentService:
         if any(spec.get(key) for key in ("volumes", "resources", "secret_env")):
             needed.add("run_options")
         if needed - set(caps.get("deploy_features") or []):
-            return f"The agent on {device.name} is too old for this release. Update meteorcli on the device."
+            return f"The agent on {device.name} is too old for these settings. Update meteorcli on the device."
         return None
 
     def expand_targets(
@@ -325,14 +398,6 @@ class DeploymentService:
         )
         return counts
 
-    def _release_brief(self, release: Release) -> ReleaseBrief:
-        return ReleaseBrief(
-            id=release.id,
-            name=release.name,
-            version=release.version,
-            kind=release.kind,
-        )
-
     def _device_map(self, device_ids: list[uuid.UUID]) -> dict[uuid.UUID, Device]:
         if not device_ids:
             return {}
@@ -345,12 +410,12 @@ class DeploymentService:
         *,
         include_devices: bool = False,
     ) -> DeploymentResponse:
-        release = self.releases.get(organization_id=deployment.organization_id, release_id=deployment.release_id)
+        artifact = self.artifacts.get(organization_id=deployment.organization_id, artifact_id=deployment.artifact_id)
         devices_payload: list[DeploymentDeviceResponse] | None = None
         if include_devices:
             rows = self.deployments.list_devices(deployment_id=deployment.id)
             devices = self._device_map([row.device_id for row in rows])
-            workload_key = workload_key_from_spec(release.kind, release.spec) if release is not None else None
+            workload_key = deployment.workload_key
             endpoint_availability = {
                 endpoint.device_id: endpoint.availability
                 for endpoint in self.session.scalars(
@@ -381,7 +446,7 @@ class DeploymentService:
                         reported_at=software_row.reported_at if software_row else None,
                         endpoint_availability=endpoint_availability.get(row.device_id),
                         activated_at=row.activated_at,
-                        previous_desired_release_id=row.previous_desired_release_id,
+                        previous_deployment_id=row.previous_deployment_id,
                         # A crash after install is reported on the software row, not this one.
                         last_error=(
                             software_row.last_error
@@ -395,8 +460,12 @@ class DeploymentService:
         return DeploymentResponse(
             id=deployment.id,
             organization_id=deployment.organization_id,
-            release_id=deployment.release_id,
-            release=self._release_brief(release) if release else None,
+            artifact_id=deployment.artifact_id,
+            artifact=ArtifactBrief.model_validate(artifact) if artifact is not None else None,
+            kind=WorkloadKind(deployment.kind),
+            workload_key=deployment.workload_key,
+            spec=dict(deployment.spec or {}),
+            overrides=dict(deployment.overrides or {}),
             name=deployment.name,
             target=dict(deployment.target or {}),
             rollout=dict(deployment.rollout or {}),
@@ -406,24 +475,48 @@ class DeploymentService:
             counts=self._counts(deployment.id),
             created_by_user_id=deployment.created_by_user_id,
             rollback_of_deployment_id=deployment.rollback_of_deployment_id,
+            rolled_back=self._rolled_back(deployment),
+            has_previous=self._has_previous(deployment),
+            secret_names=sorted(str(name) for name in (deployment.spec or {}).get("secret_env") or []),
             created_at=deployment.created_at,
             updated_at=deployment.updated_at,
             devices=devices_payload,
         )
 
-    def create_deployment(
+    def _plan(
         self,
         *,
-        actor: User,
+        membership: OrganizationMembership,
         organization_id: uuid.UUID,
         payload: DeploymentCreate,
-        rollback_of_deployment_id: uuid.UUID | None = None,
-    ) -> DeploymentResponse:
-        membership = self._require_membership(organization_id, actor.id)
-        self.authz.require(membership, "deployment.create")
-        provider = self._provider_or_404()
+        restore: Deployment | None = None,
+        secret_values: dict[str, str] | None = None,
+    ) -> _DeployPlan:
+        """Everything a Deploy would do, computed without writing: settings, targets, outcomes.
 
-        release = self._require_release(organization_id, payload.release_id)
+        Raise the same errors a create would (port conflicts, a workload of another kind, ...).
+        """
+        artifact = self._require_artifact(organization_id, payload.artifact_id)
+        kind = workload_kind(artifact)
+        if restore is not None:
+            secrets = DeploymentSecrets(self.session, _settings()).values(restore.id)
+            spec = dict(restore.spec)
+            overrides = dict(restore.overrides or {})
+        else:
+            if secret_values is not None:
+                secrets = dict(secret_values)
+            elif payload.secrets_from_deployment_id is not None:
+                source = self._require_deployment(organization_id, payload.secrets_from_deployment_id)
+                secrets = DeploymentSecrets(self.session, _settings()).values(source.id)
+                secrets.update({name: value.get_secret_value() for name, value in payload.secrets.items()})
+            else:
+                secrets = {name: value.get_secret_value() for name, value in payload.secrets.items()}
+            overrides = dict(payload.overrides)
+            spec = effective_spec(artifact, overrides, sorted(secrets))
+            if kind == WorkloadKind.DOCKER_COMPOSE and spec.get("registry_images"):
+                self.authz.require(membership, "image.read")
+                spec = RegistryImages(self.session).pin_all(organization_id, spec, None)
+        install = install_of(artifact, kind, spec)
         devices = self.expand_targets(
             membership=membership,
             organization_id=organization_id,
@@ -431,31 +524,24 @@ class DeploymentService:
             group_ids=payload.target.group_ids,
             device_type_ids=payload.target.device_type_ids,
         )
-        all_device_ids = [device.id for device in devices]
-        rollout = payload.rollout.to_record()
-        progressive = rollout.get("strategy") in {"batched", "phased"}
-        workload_key = workload_key_from_spec(release.kind, release.spec)
-        kind_value = release.kind.value if hasattr(release.kind, "value") else str(release.kind)
-        cap_name = _KIND_CAPABILITY.get(kind_value, kind_value)
-        if payload.endpoint is not None and kind_value == ReleaseKind.OS_IMAGE.value:
-            raise ValidationAppError(
-                "endpoint_requires_container", "An OS release cannot be published on the internet."
-            )
-        if payload.endpoint is not None and kind_value == ReleaseKind.SYSTEMD.value:
-            # A systemd release declares no port to check or route to; publish containers only.
+        if payload.endpoint is not None and kind == WorkloadKind.OS_UPDATE:
+            raise ValidationAppError("endpoint_requires_container", "An OS update cannot be published on the internet.")
+        if payload.endpoint is not None and kind == WorkloadKind.SYSTEMD:
+            # A systemd service declares no port to check or route to; publish containers only.
             raise ValidationAppError(
                 "endpoint_requires_container",
-                "Only Single container and Compose releases can be published on the internet.",
+                "Only Single container and Compose apps can be published on the internet.",
             )
-        # Devices without the release's runtime (or whose agent cannot install
+        # Devices without the workload's runtime (or whose agent cannot install
         # the kind) are skipped: they change no workload and bind nothing.
         mismatches: dict[uuid.UUID, str] = {}
+        code = "agent_update_needed"
         images = RegistryImages(self.session)
-        platforms = images.platforms(organization_id, release.spec)
+        platforms = images.platforms(organization_id, spec)
         for device in devices:
-            if kind_value == ReleaseKind.OS_IMAGE.value:
-                code = "os_image_mismatch"
-                mismatch = self.os_mismatch(device, release.spec)
+            if kind == WorkloadKind.OS_UPDATE:
+                code = "os_update_mismatch"
+                mismatch = self.os_mismatch(device, spec)
                 if mismatch is None:
                     # A Kairos image in our registry knows its platforms: an image for
                     # another architecture would leave the device on its fallback. A
@@ -465,7 +551,7 @@ class DeploymentService:
                 if mismatch is not None:
                     mismatches[device.id] = mismatch
                 continue
-            mismatch = self.missing_feature(device, release.spec)
+            mismatch = self.missing_feature(device, spec)
             code = "agent_update_needed"
             if mismatch is None:
                 code = "image_platform_mismatch"
@@ -475,22 +561,153 @@ class DeploymentService:
         if mismatches and len(mismatches) == len(devices):
             raise ValidationAppError(code, next(reversed(mismatches.values())))
         capable = [
-            device
-            for device in devices
-            if device.id not in mismatches and self.device_supports_kind(device, release.kind)
+            device for device in devices if device.id not in mismatches and self.device_supports_kind(device, kind)
         ]
-        self._reject_kind_change(release=release, workload_key=workload_key, devices=capable)
+        self._reject_kind_change(install=install, devices=capable)
         self._reject_port_conflicts(
-            release=release,
-            workload_key=workload_key,
+            install=install,
             devices=capable,
             endpoint_port=payload.endpoint.port if payload.endpoint is not None else None,
         )
 
+        outcomes: list[_DeviceOutcome] = []
+        for device in devices:
+            existing = self.software_rows.get_by_workload(device_id=device.id, workload_key=install.workload_key)
+            previous_desired = existing.desired_deployment_id if existing else None
+            current = self.session.get(Deployment, previous_desired) if previous_desired else None
+            unsupported = mismatches.get(device.id) or self.unsupported_reason(device, kind)
+            if unsupported is not None:
+                outcome = _DeviceOutcome(device, previous_desired, current, install=False, reason=unsupported)
+            elif not payload.force and _already_installed(existing, current, artifact.id, spec):
+                outcome = _DeviceOutcome(
+                    device, previous_desired, current, install=False, reason=ALREADY_INSTALLED_REASON, installed=True
+                )
+            else:
+                outcome = _DeviceOutcome(device, previous_desired, current, install=True, reason=None)
+            outcomes.append(outcome)
+
+        endpoint_device: Device | None = None
+        if payload.endpoint is not None:
+            # An app that is already installed can still be published, without a reinstall.
+            publishable = [item.device for item in outcomes if item.install or item.installed]
+            if len(publishable) != 1:
+                # Capability skips empty the list; do not blame "exactly one device".
+                if devices and not any(self.device_supports_kind(d, kind) for d in devices):
+                    raise ValidationAppError(
+                        "endpoint_requires_capable_device",
+                        f"None of the selected devices can run this {kind.value} artifact "
+                        f"(need {_KIND_CAPABILITY.get(kind.value, kind.value)} on the device). Install the "
+                        "runtime, let the agent heartbeat, then try again.",
+                    )
+                raise ValidationAppError(
+                    "endpoint_requires_one_device",
+                    "A public URL can only be attached when the Deploy targets exactly one device.",
+                )
+            endpoint_device = publishable[0]
+        return _DeployPlan(
+            artifact=artifact,
+            kind=kind,
+            spec=spec,
+            overrides=overrides,
+            secrets=secrets,
+            install=install,
+            devices=devices,
+            outcomes=outcomes,
+            endpoint_device=endpoint_device,
+        )
+
+    def preview_deployment(
+        self, *, actor: User, organization_id: uuid.UUID, payload: DeploymentCreate
+    ) -> DeploymentPreview:
+        """What creating this Deploy would do, per device, without writing anything."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "deployment.create")
+        self._provider_or_404()
+        plan = self._plan(membership=membership, organization_id=organization_id, payload=payload)
+        current_artifacts = {
+            artifact.id: artifact
+            for artifact in self.session.scalars(
+                select(Artifact).where(
+                    Artifact.id.in_({item.current.artifact_id for item in plan.outcomes if item.current is not None})
+                )
+            )
+        }
+        rows: list[PreviewDevice] = []
+        for item in plan.outcomes:
+            current = None
+            if item.current is not None and item.current.artifact_id in current_artifacts:
+                was = current_artifacts[item.current.artifact_id]
+                current = DeployedVersion(
+                    deployment_id=item.current.id, artifact_id=was.id, name=was.name, version=was.version
+                )
+            rows.append(
+                PreviewDevice(
+                    device_id=item.device.id,
+                    device_name=item.device.name,
+                    action="install" if item.install else "skip",
+                    reason=item.reason,
+                    current=current,
+                )
+            )
+        installs = sum(1 for row in rows if row.action == "install")
+        return DeploymentPreview(
+            artifact=ArtifactBrief.model_validate(plan.artifact),
+            kind=plan.kind,
+            workload_key=plan.install.workload_key,
+            spec=plan.spec,
+            overrides=plan.overrides,
+            devices=rows,
+            counts=PreviewCounts(install=installs, skip=len(rows) - installs, total=len(rows)),
+        )
+
+    def create_deployment(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        payload: DeploymentCreate,
+        rollback_of_deployment_id: uuid.UUID | None = None,
+        restore: Deployment | None = None,
+        secret_values: dict[str, str] | None = None,
+    ) -> DeploymentResponse:
+        """Record a Deploy of an artifact version and start it.
+
+        ``restore`` (rollback) installs that Deploy's artifact, settings and secrets again instead
+        of computing them from the payload. ``secret_values`` replaces ``payload.secrets`` for
+        callers that already hold plain values (an app redeploy keeps the current ones).
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "deployment.create")
+        provider = self._provider_or_404()
+        plan = self._plan(
+            membership=membership,
+            organization_id=organization_id,
+            payload=payload,
+            restore=restore,
+            secret_values=secret_values,
+        )
+        artifact, kind, spec, overrides, secrets, install = (
+            plan.artifact,
+            plan.kind,
+            plan.spec,
+            plan.overrides,
+            plan.secrets,
+            plan.install,
+        )
+        devices = plan.devices
+        all_device_ids = [device.id for device in devices]
+        rollout = payload.rollout.to_record()
+        progressive = rollout.get("strategy") in {"batched", "phased"}
+        workload_key = install.workload_key
+
         # MeteorCloud always records Deploy history; the provider only executes it.
         deployment = Deployment(
             organization_id=organization_id,
-            release_id=release.id,
+            artifact_id=artifact.id,
+            kind=kind.value,
+            workload_key=workload_key,
+            spec=spec,
+            overrides=overrides,
             name=payload.name,
             target={
                 "device_ids": [str(value) for value in payload.target.device_ids],
@@ -505,32 +722,27 @@ class DeploymentService:
             rollback_of_deployment_id=rollback_of_deployment_id,
         )
         self.deployments.create(deployment)
+        if secrets:
+            DeploymentSecrets(self.session, _settings()).store(deployment.id, secrets)
 
         deploy_ids: list[uuid.UUID] = []
         already_installed_ids: list[uuid.UUID] = []
-        for device in devices:
-            existing = self.software_rows.get_by_workload(device_id=device.id, workload_key=workload_key)
-            previous_desired = existing.desired_release_id if existing else None
-            unsupported = mismatches.get(device.id) or self.unsupported_reason(device, release.kind)
-            if unsupported is not None:
-                status = DeploymentDeviceStatus.SKIPPED.value
-                last_error = unsupported
-            elif not payload.force and _already_installed(existing, release):
-                status = DeploymentDeviceStatus.SKIPPED.value
-                last_error = ALREADY_INSTALLED_REASON
-                already_installed_ids.append(device.id)
-            else:
+        for item in plan.outcomes:
+            if item.install:
                 # Progressive rollouts start queued; the engine picks the first wave below.
                 status = DeploymentDeviceStatus.QUEUED.value if progressive else DeploymentDeviceStatus.PENDING.value
-                last_error = None
-                deploy_ids.append(device.id)
+                deploy_ids.append(item.device.id)
+            else:
+                status = DeploymentDeviceStatus.SKIPPED.value
+                if item.installed:
+                    already_installed_ids.append(item.device.id)
             self.deployments.create_device(
                 DeploymentDevice(
                     deployment_id=deployment.id,
-                    device_id=device.id,
+                    device_id=item.device.id,
                     status=status,
-                    previous_desired_release_id=previous_desired,
-                    last_error=last_error,
+                    previous_deployment_id=item.previous_desired,
+                    last_error=item.reason,
                 )
             )
         self.session.flush()
@@ -543,9 +755,9 @@ class DeploymentService:
             # Target order, so batched keeps picking the first batch_size devices.
             position = {device_id: index for index, device_id in enumerate(all_device_ids)}
             ordered = sorted(rows, key=lambda row: position.get(row.device_id, len(position)))
-            plan = plan_tick(self._rollout_rows(deployment, ordered, config), {}, config, now)
-            activate_ids = plan.ids_to_activate
-            state = plan.new_state
+            tick = plan_tick(self._rollout_rows(deployment, ordered, config), {}, config, now)
+            activate_ids = tick.ids_to_activate
+            state = tick.new_state
         else:
             activate_ids = list(deploy_ids)
         activate_set = set(activate_ids)
@@ -564,29 +776,13 @@ class DeploymentService:
         flag_modified(deployment, "rollout")
         self.session.flush()
 
-        if payload.endpoint is not None:
-            # An app that is already installed can still be published, without a reinstall.
-            endpoint_device_ids = deploy_ids + already_installed_ids
-            if len(endpoint_device_ids) != 1:
-                # Capability skips empty deploy_ids; do not blame "exactly one device".
-                capable = [d for d in devices if self.device_supports_kind(d, release.kind)]
-                if devices and not capable:
-                    raise ValidationAppError(
-                        "endpoint_requires_capable_device",
-                        f"None of the selected devices can run this {kind_value} release "
-                        f"(need {cap_name} on the device). Install the runtime, let the agent "
-                        "heartbeat, then try again.",
-                    )
-                raise ValidationAppError(
-                    "endpoint_requires_one_device",
-                    "A public URL can only be attached when the Deploy targets exactly one device.",
-                )
+        if plan.endpoint_device is not None and payload.endpoint is not None:
             self._attach_endpoint(
                 actor=actor,
                 organization_id=organization_id,
                 deployment_id=deployment.id,
-                device_id=endpoint_device_ids[0],
-                release=release,
+                device_id=plan.endpoint_device.id,
+                install=install,
                 spec=payload.endpoint,
             )
 
@@ -594,7 +790,6 @@ class DeploymentService:
             provider_ref = provider.deploy(
                 organization_id=organization_id,
                 deployment_id=deployment.id,
-                release_id=release.id,
                 device_ids=activate_ids,
                 rollout=rollout,
                 created_by_user_id=actor.id,
@@ -613,7 +808,10 @@ class DeploymentService:
             resource_type="deployment",
             resource_id=deployment.id,
             metadata={
-                "release_id": str(release.id),
+                "artifact_id": str(artifact.id),
+                "artifact": install.label,
+                "overrides": sorted(overrides),
+                "secret_names": sorted(secrets),
                 "device_count": len(all_device_ids),
                 "deployed_count": len(activate_ids),
                 "queued_count": len(deploy_ids) - len(activate_ids),
@@ -632,13 +830,14 @@ class DeploymentService:
             DEPLOYMENTS_FINISHED.labels(status=DeploymentStatus.COMPLETED.value).inc()
         return self._to_response(deployment, include_devices=True)
 
-    def _reject_kind_change(self, *, release: Release, workload_key: str, devices: list[Device]) -> None:
-        """Refuse replacing a workload with a release of another kind under the same name.
+    def _reject_kind_change(self, *, install: Install, devices: list[Device]) -> None:
+        """Refuse replacing a workload with one of another kind under the same name.
 
         A container named ``web`` and a Compose project ``web`` share the workload key, so the
         new Deploy would silently take over the other app (and rollback would cross kinds).
         """
-        kind_value = _kind_value(release.kind)
+        kind_value = install.kind.value
+        workload_key = install.workload_key
         clashes: list[str] = []
         for device in devices:
             existing = self.software_rows.get_by_workload(device_id=device.id, workload_key=workload_key)
@@ -650,8 +849,8 @@ class DeploymentService:
             raise ConflictError(
                 "workload_kind_mismatch",
                 f"'{workload_key}' already runs as a different kind on {shown}. A "
-                f"{_KIND_LABELS.get(kind_value, kind_value)} release cannot replace it; give the "
-                "release a different name (unit, container or project name).",
+                f"{_KIND_LABELS.get(kind_value, kind_value)} cannot replace it; give it a different "
+                "name (unit, container or project name).",
             )
 
     def _ports_used_by_other_workloads(self, *, device_id: uuid.UUID, workload_key: str) -> dict[tuple[int, str], str]:
@@ -665,7 +864,7 @@ class DeploymentService:
             if row.workload_key == workload_key:
                 continue  # the same workload is replaced, not run alongside
             kind = row.kind.value if hasattr(row.kind, "value") else str(row.kind)
-            if kind != ReleaseKind.DOCKER.value:
+            if kind != WorkloadKind.DOCKER.value:
                 continue
             for binding in docker_host_ports(dict(row.desired_spec or {})):
                 used.setdefault((binding.port, binding.protocol), row.workload_key)
@@ -679,8 +878,7 @@ class DeploymentService:
     def _reject_port_conflicts(
         self,
         *,
-        release: Release,
-        workload_key: str,
+        install: Install,
         devices: list[Device],
         endpoint_port: int | None,
     ) -> None:
@@ -689,10 +887,10 @@ class DeploymentService:
         Two workloads on one port means the second one fails to start (docker) or the public
         address routes to the wrong app, so it is caught here instead of on the device.
         """
-        kind_value = release.kind.value if hasattr(release.kind, "value") else str(release.kind)
+        workload_key = install.workload_key
         wanted: set[tuple[int, str]] = set()
-        if kind_value == ReleaseKind.DOCKER.value:
-            wanted |= {(b.port, b.protocol) for b in docker_host_ports(dict(release.spec or {}))}
+        if install.kind == WorkloadKind.DOCKER:
+            wanted |= {(b.port, b.protocol) for b in docker_host_ports(dict(install.spec))}
         if endpoint_port is not None:
             wanted.add((endpoint_port, "tcp"))
         if not wanted:
@@ -706,7 +904,7 @@ class DeploymentService:
             shown = "; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
             raise ConflictError(
                 "device_port_in_use",
-                f"{release.name} {release.version} would clash with software already on the device: "
+                f"{install.label} would clash with software already on the device: "
                 f"{shown}. Use a different port or replace that workload first.",
             )
 
@@ -717,24 +915,23 @@ class DeploymentService:
         organization_id: uuid.UUID,
         deployment_id: uuid.UUID,
         device_id: uuid.UUID,
-        release: Release,
+        install: Install,
         spec: EndpointSpec,
     ) -> None:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "endpoint.create")
-        kind_value = release.kind.value if hasattr(release.kind, "value") else str(release.kind)
-        if kind_value == ReleaseKind.DOCKER.value:
+        if install.kind == WorkloadKind.DOCKER:
             # The tunnel connects to <device WireGuard IP>:<port>, so the port is the host side.
-            bindings = [b for b in docker_host_ports(dict(release.spec or {})) if b.protocol == "tcp"]
+            bindings = [b for b in docker_host_ports(dict(install.spec)) if b.protocol == "tcp"]
             match = next((b for b in bindings if b.port == spec.port), None)
             if match is None:
                 # Without a fixed TCP host binding nothing on the device listens on the port.
                 listed = ", ".join(str(b.port) for b in bindings)
                 raise ValidationAppError(
                     "endpoint_port_mismatch",
-                    f"Endpoint port must be a host port this docker release publishes ({listed})."
+                    f"Endpoint port must be a host port this container publishes ({listed})."
                     if bindings
-                    else "This docker release publishes no fixed TCP host port, so nothing on the "
+                    else "This container publishes no fixed TCP host port, so nothing on the "
                     'device listens on the endpoint port. Add a ports entry such as "8080:80".',
                 )
             if match is not None and match.loopback_only:
@@ -747,7 +944,7 @@ class DeploymentService:
         from app.endpoints.service import EndpointService
 
         endpoints = EndpointService(self.session)
-        workload_key = workload_key_from_spec(release.kind, release.spec)
+        workload_key = install.workload_key
         # Redeploying an app that already has a public address keeps that address.
         # Prefer an enabled row, then the hostname, so the console and the API pick the same one.
         current = min(
@@ -773,7 +970,7 @@ class DeploymentService:
         hostname = (
             spec.hostname
             or endpoints.suggest_hostname(
-                actor=actor, organization_id=organization_id, device_id=device_id, app=release.name
+                actor=actor, organization_id=organization_id, device_id=device_id, app=install.app_name
             ).hostname
         )
         endpoints.create_endpoint(
@@ -796,7 +993,7 @@ class DeploymentService:
         actor: User,
         organization_id: uuid.UUID,
         status: str | None = None,
-        release_id: uuid.UUID | None = None,
+        artifact_id: uuid.UUID | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> Page[DeploymentResponse]:
@@ -806,7 +1003,7 @@ class DeploymentService:
         items, total = self.deployments.list_paginated(
             organization_id=organization_id,
             status=status,
-            release_id=release_id,
+            artifact_id=artifact_id,
             page=page,
             page_size=page_size,
         )
@@ -1008,12 +1205,12 @@ class DeploymentService:
         organization_id: uuid.UUID,
         deployment_id: uuid.UUID,
     ) -> RollbackResponse:
-        """Return every device that got this Deploy to the release it had before it.
+        """Return every device that got this Deploy to the Deploy it ran before it.
 
-        Devices are grouped by their own previous release (one rollback Deploy per group), so a
-        fleet with mixed history never lands on a version a device did not have. Devices with no
-        previous release (this Deploy was a first install) are skipped: there is nothing to go
-        back to, and installing another device's previous release would be wrong.
+        Devices are grouped by their own previous Deploy (one rollback Deploy per group), which is
+        installed again with its artifact version, settings and secrets, so a fleet with mixed
+        history never lands on something a device did not have. Devices with no previous Deploy
+        (this one was a first install) are skipped: there is nothing to go back to.
         """
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "deployment.rollback")
@@ -1022,34 +1219,14 @@ class DeploymentService:
         # Lock first: a concurrent resume or tick must not activate devices after targets are read.
         original = self._lock_deployment(deployment_id)
         assert original is not None
-        # Paused is allowed: activated devices may already run the bad release.
-        if original.status == DeploymentStatus.IN_PROGRESS.value:
-            raise ConflictError(
-                "deployment_still_in_progress",
-                "Cancel, pause, or wait for the deployment to finish before rolling back.",
-            )
-
-        # Only devices that received this release; queued devices never changed.
-        activated_rows = [
-            row
-            for row in self.deployments.list_devices(deployment_id=original.id)
-            if row.activated_at is not None and row.status != DeploymentDeviceStatus.SKIPPED.value
-        ]
-        groups: dict[uuid.UUID, list[uuid.UUID]] = {}
-        no_previous: list[uuid.UUID] = []
-        for row in activated_rows:
-            if row.previous_desired_release_id is None:
-                no_previous.append(row.device_id)
-            else:
-                groups.setdefault(row.previous_desired_release_id, []).append(row.device_id)
-        if not groups:
-            raise ValidationAppError(
-                "no_previous_release",
-                "No previous desired release is recorded for this deployment.",
-            )
+        blocked = self._rollback_blocked(original)
+        if blocked is not None:
+            raise blocked
+        groups, no_previous = self._rollback_groups(original)
 
         # Validate every group before creating any Deploy, so a refusal leaves nothing half done.
-        releases = {release_id: self._require_release(organization_id, release_id) for release_id in groups}
+        previous = {key: self._require_deployment(organization_id, key) for key in groups}
+        artifacts = {key: self._require_artifact(organization_id, item.artifact_id) for key, item in previous.items()}
         all_ids = [device_id for ids in groups.values() for device_id in ids] + no_previous
         devices_by_id = {
             device.id: device
@@ -1057,33 +1234,33 @@ class DeploymentService:
                 select(Device).where(Device.organization_id == organization_id, Device.id.in_(all_ids))
             ).all()
         }
-        for release_id, device_ids in groups.items():
-            release = releases[release_id]
+        for key, device_ids in groups.items():
+            install = self._install(previous[key], artifacts[key])
             targets = [devices_by_id[device_id] for device_id in device_ids if device_id in devices_by_id]
-            key = workload_key_from_spec(release.kind, release.spec)
-            self._reject_kind_change(release=release, workload_key=key, devices=targets)
-            self._reject_port_conflicts(release=release, workload_key=key, devices=targets, endpoint_port=None)
+            self._reject_kind_change(install=install, devices=targets)
+            self._reject_port_conflicts(install=install, devices=targets, endpoint_port=None)
 
         base_name = f"Rollback of {original.name or str(original.id)[:8]}"
         # Largest group first: the console opens that one when there are several.
         ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), str(item[0])))
         created: list[DeploymentResponse] = []
         failed: list[RollbackFailedGroup] = []
-        for release_id, device_ids in ordered:
-            release = releases[release_id]
-            name = base_name if len(ordered) == 1 else f"{base_name} → {release.name} {release.version}"
+        for key, device_ids in ordered:
+            artifact = artifacts[key]
+            name = base_name if len(ordered) == 1 else f"{base_name} → {artifact.name} {artifact.version}"
             try:
                 created.append(
                     self.create_deployment(
                         actor=actor,
                         organization_id=organization_id,
                         payload=DeploymentCreate(
-                            release_id=release.id,
+                            artifact_id=artifact.id,
                             name=name[:255],
                             target=DeployTarget(device_ids=device_ids),
                             rollout=DeployRollout(strategy="immediate"),
                         ),
                         rollback_of_deployment_id=original.id,
+                        restore=previous[key],
                     )
                 )
             except Exception as exc:
@@ -1092,10 +1269,10 @@ class DeploymentService:
                 if not created:
                     raise
                 self.session.rollback()
-                logger.exception("rollback group for release %s failed", release_id)
+                logger.exception("rollback group to deployment %s failed", key)
                 failed.append(
                     RollbackFailedGroup(
-                        release_id=release_id,
+                        previous_deployment_id=key,
                         device_ids=device_ids,
                         code=exc.code if isinstance(exc, AppError) else "internal_error",
                         message=exc.message if isinstance(exc, AppError) else "Could not create this rollback.",
@@ -1112,7 +1289,7 @@ class DeploymentService:
                 outcome="success" if not failed else "partial",
                 metadata={
                     "created_deployment_ids": [str(item.id) for item in created],
-                    "failed_release_ids": [str(item.release_id) for item in failed],
+                    "failed_previous_deployment_ids": [str(item.previous_deployment_id) for item in failed],
                     "skipped_devices": len(no_previous),
                 },
             )
@@ -1124,11 +1301,90 @@ class DeploymentService:
             RollbackSkippedDevice(
                 device_id=device_id,
                 device_name=devices_by_id[device_id].name if device_id in devices_by_id else str(device_id),
-                reason="No previous release: this Deploy was its first install, so it was left as is.",
+                reason=_NO_PREVIOUS_REASON,
             )
             for device_id in no_previous
         ]
         return RollbackResponse(deployments=created, skipped=skipped, failed=failed)
+
+    def _rollback_groups(self, original: Deployment) -> tuple[dict[uuid.UUID, list[uuid.UUID]], list[uuid.UUID]]:
+        """Devices that received this Deploy, by the Deploy each ran before; and those with none."""
+        # Only devices that received this Deploy; queued devices never changed.
+        activated_rows = [
+            row
+            for row in self.deployments.list_devices(deployment_id=original.id)
+            if row.activated_at is not None and row.status != DeploymentDeviceStatus.SKIPPED.value
+        ]
+        groups: dict[uuid.UUID, list[uuid.UUID]] = {}
+        no_previous: list[uuid.UUID] = []
+        for row in activated_rows:
+            if row.previous_deployment_id is None:
+                no_previous.append(row.device_id)
+            else:
+                groups.setdefault(row.previous_deployment_id, []).append(row.device_id)
+        return groups, no_previous
+
+    def _rollback_blocked(self, original: Deployment) -> AppError | None:
+        """Why this Deploy cannot be rolled back now, or None."""
+        # Paused is allowed: activated devices may already run the bad version.
+        if original.status == DeploymentStatus.IN_PROGRESS.value:
+            return ConflictError(
+                "deployment_still_in_progress",
+                "Cancel, pause, or wait for the deployment to finish before rolling back.",
+            )
+        groups, _ = self._rollback_groups(original)
+        if not groups:
+            return ValidationAppError(
+                "no_previous_deployment",
+                "No device of this deployment ran something before it, so there is nothing to roll back to.",
+            )
+        return None
+
+    def preview_rollback(self, *, actor: User, organization_id: uuid.UUID, deployment_id: uuid.UUID) -> RollbackPreview:
+        """Where a rollback would send each device; ``blocked_*`` says why it cannot run now."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "deployment.read")
+        original = self._require_deployment(organization_id, deployment_id)
+        groups, no_previous = self._rollback_groups(original)
+        devices = self._device_map([device_id for ids in groups.values() for device_id in ids] + no_previous)
+        previous = {
+            item.id: item
+            for item in self.session.scalars(select(Deployment).where(Deployment.id.in_(list(groups))))
+            if item.organization_id == organization_id
+        }
+        artifacts = {
+            artifact.id: artifact
+            for artifact in self.session.scalars(
+                select(Artifact).where(Artifact.id.in_({item.artifact_id for item in previous.values()}))
+            )
+        }
+        ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), str(item[0])))
+        blocked = self._rollback_blocked(original)
+        return RollbackPreview(
+            groups=[
+                RollbackPreviewGroup(
+                    previous_deployment_id=key,
+                    artifact=(
+                        ArtifactBrief.model_validate(artifacts[previous[key].artifact_id])
+                        if key in previous and previous[key].artifact_id in artifacts
+                        else None
+                    ),
+                    device_ids=ids,
+                    device_names=[devices[i].name if i in devices else str(i) for i in ids],
+                )
+                for key, ids in ordered
+            ],
+            skipped=[
+                RollbackSkippedDevice(
+                    device_id=device_id,
+                    device_name=devices[device_id].name if device_id in devices else str(device_id),
+                    reason=_NO_PREVIOUS_REASON,
+                )
+                for device_id in no_previous
+            ],
+            blocked_code=blocked.code if blocked is not None else None,
+            blocked_reason=blocked.message if blocked is not None else None,
+        )
 
     def _lock_deployment(self, deployment_id: uuid.UUID) -> Deployment | None:
         """Re-load the row with SELECT ... FOR UPDATE so concurrent ticks serialize."""
@@ -1181,18 +1437,15 @@ class DeploymentService:
             }
         unhealthy: set[uuid.UUID] = set()
         if config.failure_threshold_percent is not None:
-            release = self.releases.get(organization_id=deployment.organization_id, release_id=deployment.release_id)
-            if release is not None:
-                software = self.software_rows.by_device_for_workload(
-                    device_ids=[row.device_id for row in rows if row.status == DeploymentDeviceStatus.SUCCEEDED.value],
-                    workload_key=workload_key_from_spec(release.kind, release.spec),
-                )
-                unhealthy = {
-                    device_id
-                    for device_id, item in software.items()
-                    if item.health == SoftwareHealth.UNHEALTHY.value
-                    and item.desired_release_id == deployment.release_id
-                }
+            software = self.software_rows.by_device_for_workload(
+                device_ids=[row.device_id for row in rows if row.status == DeploymentDeviceStatus.SUCCEEDED.value],
+                workload_key=deployment.workload_key,
+            )
+            unhealthy = {
+                device_id
+                for device_id, item in software.items()
+                if item.health == SoftwareHealth.UNHEALTHY.value and item.desired_deployment_id == deployment.id
+            }
         return [
             RolloutRow(
                 device_id=row.device_id,
@@ -1246,7 +1499,6 @@ class DeploymentService:
             provider.deploy(
                 organization_id=deployment.organization_id,
                 deployment_id=deployment.id,
-                release_id=deployment.release_id,
                 device_ids=list(plan.ids_to_activate),
                 rollout=rollout,
                 created_by_user_id=deployment.created_by_user_id or uuid.UUID(int=0),
@@ -1271,13 +1523,13 @@ class DeploymentService:
         row = self.software_rows.get_by_workload(device_id=device_id, workload_key=workload_key)
         if row is None or row.organization_id != organization_id:
             return
-        if row.desired_release_id is None:
+        if row.desired_deployment_id is None:
             return
 
         status_map = {
             SoftwareSyncStatus.IN_SYNC.value: DeploymentDeviceStatus.SUCCEEDED.value,
             SoftwareSyncStatus.FAILED.value: DeploymentDeviceStatus.FAILED.value,
-            # The device restored the previous release: a failure for the Deploy and its
+            # The device restored the previous version: a failure for the Deploy and its
             # phased failure budget (docs/fleet/rollback.md).
             SoftwareSyncStatus.ROLLED_BACK.value: DeploymentDeviceStatus.FAILED.value,
             SoftwareSyncStatus.UPDATING.value: DeploymentDeviceStatus.UPDATING.value,
@@ -1291,7 +1543,7 @@ class DeploymentService:
         open_rows = self.deployments.list_active_for_device(
             organization_id=organization_id,
             device_id=device_id,
-            release_id=row.desired_release_id,
+            deployment_id=row.desired_deployment_id,
         )
         # Lock touched Deploys in id order before writing their rows, so two
         # heartbeats (or a heartbeat and a tick) cannot deadlock on each other.

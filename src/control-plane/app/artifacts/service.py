@@ -15,30 +15,40 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, BinaryIO
 
 import jwt
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.artifacts.models import Artifact, ArtifactType
+from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
+from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
+from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import (
     ArtifactCreate,
     ArtifactDownloadLinkResponse,
+    ArtifactPackageResponse,
+    ArtifactPruneResponse,
     ArtifactResponse,
     ArtifactUpdate,
+    ArtifactVersionCreate,
+    ExternalImageCreate,
+    KeptVersion,
+    PrunedVersion,
     PublicOsImage,
     PublicOsImageDeviceType,
+    RunningDevice,
 )
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError
-from app.devices.models import DeviceType
+from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError, ValidationAppError
+from app.deployments.models import Deployment
+from app.deployments.software_models import DeviceSoftware
+from app.devices.models import Device, DeviceType
 from app.devices.repository import DeviceTypeRepository
 from app.devices.schemas import Page
 from app.identity.models import User
 from app.ports.storage import ObjectStorage, StoredObject, StoredObjectNotFoundError
-from app.releases.models import Release
 from app.tenancy.models import OrganizationMembership
 from app.tenancy.repository import OrganizationRepository
 
@@ -93,6 +103,16 @@ def safe_file_name(file_name: str | None) -> str:
     return cleaned[:200] or "artifact.bin"
 
 
+def _require_file(artifact: Artifact) -> str:
+    """The storage key of a file artifact; ConflictError for an image, which is pulled from its registry."""
+    if artifact.source != ArtifactSource.FILE or artifact.storage_key is None:
+        raise ConflictError(
+            "artifact_has_no_file",
+            "This artifact is a container image; devices pull it from its registry, there is no file to download.",
+        )
+    return artifact.storage_key
+
+
 def build_storage_key(organization_id: uuid.UUID, artifact_id: uuid.UUID, file_name: str) -> str:
     # IDs, not slugs, so renaming an organization or device type never orphans content.
     """Build an organization/artifact ID path using an already sanitized file name."""
@@ -109,6 +129,8 @@ class ArtifactService:
         self.device_types = DeviceTypeRepository(session)
         self.audit = AuditRecorder(session)
         self.authz = AuthzService(session)
+        # Contacts public registries only; replaced in tests.
+        self.resolve_digest = resolve_image_digest
 
     # ---------------------------------------------------------------- helpers
     def _require_membership(self, organization_id: uuid.UUID, user_id: uuid.UUID) -> OrganizationMembership:
@@ -128,10 +150,13 @@ class ArtifactService:
         *,
         actor: User,
         organization_id: uuid.UUID,
-        type: ArtifactType | None = None,
+        kind: ArtifactKind | None = None,
+        source: ArtifactSource | None = None,
         device_type_id: uuid.UUID | None = None,
         version: str | None = None,
+        version_exact: bool = False,
         search: str | None = None,
+        name: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> Page[ArtifactResponse]:
@@ -145,16 +170,55 @@ class ArtifactService:
         self.authz.require(membership, "artifact.read")
         items, total = self.artifacts.list_paginated(
             organization_id=organization_id,
-            type=type,
+            kind=kind,
+            source=source,
             device_type_id=device_type_id,
             version=version,
+            version_exact=version_exact,
             search=search,
+            name=name,
             page=page,
             page_size=page_size,
         )
-        counts = self._release_counts([item.id for item in items])
-        return Page[ArtifactResponse](
-            items=[self._to_response(item, counts.get(item.id, 0)) for item in items],
+        return Page[ArtifactResponse](items=self._to_responses(items), total=total, page=page, page_size=page_size)
+
+    def list_packages(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        kind: ArtifactKind | None = None,
+        device_type_id: uuid.UUID | None = None,
+        search: str | None = None,
+        name: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> Page[ArtifactPackageResponse]:
+        """Artifacts grouped by kind and name, newest upload first, with version and device counts."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.read")
+        rows, total = self.artifacts.list_packages(
+            organization_id=organization_id,
+            kind=kind,
+            device_type_id=device_type_id,
+            search=search,
+            name=name,
+            page=page,
+            page_size=page_size,
+        )
+        latest = self._to_responses([artifact for artifact, _ in rows])
+        devices = self._package_device_counts(organization_id, [(a.kind, a.name) for a, _ in rows])
+        return Page[ArtifactPackageResponse](
+            items=[
+                ArtifactPackageResponse(
+                    name=artifact.name,
+                    kind=artifact.kind,
+                    latest=response,
+                    version_count=count,
+                    device_count=devices.get((artifact.kind, artifact.name.lower()), 0),
+                )
+                for (artifact, count), response in zip(rows, latest, strict=True)
+            ],
             total=total,
             page=page,
             page_size=page_size,
@@ -169,24 +233,63 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
         artifact = self._require_artifact(organization_id, artifact_id)
-        return self._to_response(artifact, self._release_counts([artifact.id]).get(artifact.id, 0))
+        return self._to_responses([artifact])[0]
 
-    def _release_counts(self, artifact_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
-        """How many releases reference each artifact, in one grouped query."""
+    def _to_responses(self, artifacts: list[Artifact]) -> list[ArtifactResponse]:
+        """Responses with deploy and installed-device counts, two grouped queries in all."""
+        ids = [artifact.id for artifact in artifacts]
+        deploys = self._deployment_counts(ids)
+        devices = self._device_counts(ids)
+        responses = []
+        for artifact in artifacts:
+            response = ArtifactResponse.model_validate(artifact)
+            response.deployment_count = deploys.get(artifact.id, 0)
+            response.device_count = devices.get(artifact.id, 0)
+            responses.append(response)
+        return responses
+
+    def _device_counts(self, artifact_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """How many devices have each artifact installed now."""
         if not artifact_ids:
             return {}
         rows = self.session.execute(
-            select(Release.artifact_id, func.count())
-            .where(Release.artifact_id.in_(artifact_ids))
-            .group_by(Release.artifact_id)
+            select(Deployment.artifact_id, func.count(func.distinct(DeviceSoftware.device_id)))
+            .join(Deployment, Deployment.id == DeviceSoftware.installed_deployment_id)
+            .where(Deployment.artifact_id.in_(artifact_ids))
+            .group_by(Deployment.artifact_id)
         ).all()
         return {artifact_id: int(count) for artifact_id, count in rows}
 
-    @staticmethod
-    def _to_response(artifact: Artifact, release_count: int) -> ArtifactResponse:
-        response = ArtifactResponse.model_validate(artifact)
-        response.release_count = release_count
-        return response
+    def _package_device_counts(
+        self, organization_id: uuid.UUID, packages: list[tuple[ArtifactKind, str]]
+    ) -> dict[tuple[ArtifactKind, str], int]:
+        """How many devices have any version of each (kind, name) installed, keyed by lowercase name."""
+        if not packages:
+            return {}
+        lower_name = func.lower(Artifact.name)
+        rows = self.session.execute(
+            select(Artifact.kind, lower_name, func.count(func.distinct(DeviceSoftware.device_id)))
+            .select_from(DeviceSoftware)
+            .join(Deployment, Deployment.id == DeviceSoftware.installed_deployment_id)
+            .join(Artifact, Artifact.id == Deployment.artifact_id)
+            .where(
+                Artifact.organization_id == organization_id,
+                tuple_(Artifact.kind, lower_name).in_([(kind, name.lower()) for kind, name in packages]),
+            )
+            .group_by(Artifact.kind, lower_name)
+        ).all()
+        return {(kind, name): int(count) for kind, name, count in rows}
+
+    def _deployment_counts(self, artifact_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """How many Deploys installed each artifact, in one grouped query."""
+        if not artifact_ids:
+            return {}
+        rows = self.session.execute(
+            select(Deployment.artifact_id, func.count())
+            .where(Deployment.artifact_id.in_(artifact_ids))
+            .group_by(Deployment.artifact_id)
+        ).all()
+        return {artifact_id: int(count) for artifact_id, count in rows}
 
     # ----------------------------------------------------------------- upload
     def upload_artifact(
@@ -206,7 +309,8 @@ class ArtifactService:
         SHA-256. declared_size is only an early size check; the configured
         inclusive byte limit is also enforced during reads. Sanitize file_name.
 
-        Raise NotFoundError for missing membership or a foreign/missing device
+        Raise ValidationAppError for a spec that does not fit the kind,
+        NotFoundError for missing membership or a foreign/missing device
         type, ForbiddenError for a non-manager, ArtifactTooLargeError above the
         limit, ConflictError for a duplicate or database integrity violation,
         and AppError for empty content (422) or storage/read failure (503).
@@ -223,9 +327,10 @@ class ArtifactService:
         max_bytes = self.settings.artifact_max_upload_bytes
         if declared_size is not None and declared_size > max_bytes:
             raise ArtifactTooLargeError(max_bytes)
+        spec = payload.validated_spec()
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
         # Checked before the (possibly long) upload, and again under a lock when the row is written.
-        self._refuse_duplicate(organization_id, payload.device_type_ids, payload.type, payload.name, payload.version)
+        self._refuse_duplicate(organization_id, payload.device_type_ids, payload.kind, payload.name, payload.version)
 
         artifact_id = uuid.uuid4()
         stored_name = safe_file_name(file_name)
@@ -257,13 +362,16 @@ class ArtifactService:
             device_types=device_types,
             name=payload.name,
             version=payload.version,
-            type=payload.type,
+            kind=payload.kind,
+            source=ArtifactSource.FILE,
+            spec=spec,
             description=payload.description,
             file_name=stored_name,
             content_type=content_type,
             storage_key=key,
             size_bytes=reader.size,
             checksum_sha256=reader.hexdigest(),
+            platforms=[],
             metadata_=payload.metadata,
             created_by_user_id=actor.id,
             published=payload.published,
@@ -271,7 +379,7 @@ class ArtifactService:
         try:
             self.artifacts.lock_names(organization_id=organization_id)
             self._refuse_duplicate(
-                organization_id, payload.device_type_ids, payload.type, payload.name, payload.version
+                organization_id, payload.device_type_ids, payload.kind, payload.name, payload.version
             )
             self.artifacts.create(artifact)
             self.audit.record(
@@ -283,7 +391,7 @@ class ArtifactService:
                 metadata={
                     "name": artifact.name,
                     "version": artifact.version,
-                    "type": artifact.type.value,
+                    "kind": artifact.kind.value,
                     "published": artifact.published,
                     "device_type_ids": [str(value) for value in artifact.device_type_ids],
                 },
@@ -294,7 +402,7 @@ class ArtifactService:
             self._discard_object(key)
             raise ConflictError(
                 "artifact_exists",
-                "An artifact with this name, type, and version already exists.",
+                "An artifact with this name, kind, and version already exists.",
             ) from exc
         except Exception:
             self.session.rollback()
@@ -302,6 +410,167 @@ class ArtifactService:
             raise
         self.session.refresh(artifact)
         return ArtifactResponse.model_validate(artifact)
+
+    def create_external_image(
+        self, *, actor: User, organization_id: uuid.UUID, payload: ExternalImageCreate
+    ) -> ArtifactResponse:
+        """A docker artifact for an image in another registry, pinned by digest when possible.
+
+        Refuse images of the organization's own registry (a push makes those), references that do
+        not parse, and a spec that does not fit (422). When the digest cannot be resolved the
+        artifact keeps its tag, unless RELEASE_REQUIRE_IMAGE_DIGESTS refuses it (422).
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        try:
+            reference = parse_reference(payload.image)
+        except DigestResolutionError as exc:
+            raise ValidationAppError("invalid_image_reference", str(exc)) from exc
+        own_host = self.settings.registry_public_host
+        if own_host and reference.registry == own_host:
+            raise ValidationAppError(
+                "use_registry_push",
+                "Images in this platform's registry become artifacts when they are pushed.",
+            )
+        image_ref = f"{reference.name}:{reference.tag}"
+        name = payload.name or reference.repository.removeprefix("library/")
+        version = payload.version or reference.tag
+        try:
+            version = ArtifactVersionCreate(version=version).version
+        except ValueError as exc:
+            raise ValidationAppError("invalid_version", f"Give a version: {reference.tag!r} cannot be one.") from exc
+        if len(name) > 120:
+            raise ValidationAppError("invalid_name", "Give a name of at most 120 characters.")
+        digest = reference.digest or payload.image_digest
+        if digest is None and self.settings.release_resolve_image_digests:
+            try:
+                digest = self.resolve_digest(image_ref)
+            except DigestResolutionError as exc:
+                if self.settings.release_require_image_digests:
+                    raise ValidationAppError(
+                        "image_digest_unresolved",
+                        f"Could not pin {image_ref} to a digest: {exc} Give image_digest.",
+                    ) from exc
+                logger.info("Image artifact %s stays pinned by tag: %s", image_ref, exc)
+        spec = validate_artifact_spec(ArtifactKind.DOCKER, payload.spec)
+        device_types = self._require_device_types(organization_id, payload.device_type_ids)
+        artifact = Artifact(
+            organization_id=organization_id,
+            device_types=device_types,
+            name=name,
+            version=version,
+            kind=ArtifactKind.DOCKER,
+            source=ArtifactSource.EXTERNAL_IMAGE,
+            spec=spec,
+            description=payload.description,
+            image_ref=image_ref,
+            image_digest=digest,
+            size_bytes=0,
+            platforms=[],
+            metadata_={},
+            created_by_user_id=actor.id,
+        )
+        self.artifacts.lock_names(organization_id=organization_id)
+        self._refuse_duplicate(organization_id, payload.device_type_ids, ArtifactKind.DOCKER, name, version)
+        self.artifacts.create(artifact)
+        self.audit.record(
+            actor=actor,
+            organization_id=organization_id,
+            action="artifact.create",
+            resource_type="artifact",
+            resource_id=artifact.id,
+            metadata={"name": name, "version": version, "image_ref": image_ref, "image_digest": digest},
+        )
+        self.session.commit()
+        self.session.refresh(artifact)
+        return self._to_responses([artifact])[0]
+
+    def create_version(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        artifact_id: uuid.UUID,
+        payload: ArtifactVersionCreate,
+    ) -> ArtifactResponse:
+        """A new version with the source version's content and changed settings, nothing uploaded.
+
+        The new row points to the same stored object or image, so a 2 GB file is not sent again
+        to change a port. Spec and device types are copied unless given; a spec that does not fit
+        the kind is refused (422 invalid_artifact_spec). Raise ConflictError when the version
+        already exists for one of the device types.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        # Held until commit: a delete of the source cannot remove the shared object meanwhile.
+        self.artifacts.lock_names(organization_id=organization_id)
+        source = self._require_artifact(organization_id, artifact_id)
+        kind = payload.kind or source.kind
+        if kind != source.kind:
+            if {kind, source.kind} != {ArtifactKind.DOCKER, ArtifactKind.OS_UPDATE} or (
+                source.source != ArtifactSource.REGISTRY_IMAGE
+            ):
+                raise ValidationAppError(
+                    "kind_change_not_allowed",
+                    "Only an image in the registry can change kind, between docker and os_update.",
+                )
+            if "spec" not in payload.model_fields_set:
+                raise ValidationAppError("invalid_artifact_spec", f"Give the {kind.value} settings in spec.")
+        spec = validate_artifact_spec(kind, payload.spec) if "spec" in payload.model_fields_set else source.spec
+        type_ids = payload.device_type_ids if payload.device_type_ids is not None else source.device_type_ids
+        device_types = self._require_device_types(organization_id, type_ids)
+        artifact = Artifact(
+            id=uuid.uuid4(),
+            organization_id=organization_id,
+            device_types=device_types,
+            name=source.name,
+            version=payload.version,
+            kind=kind,
+            source=source.source,
+            spec=spec,
+            description=payload.description,
+            file_name=source.file_name,
+            content_type=source.content_type,
+            storage_key=source.storage_key,
+            size_bytes=source.size_bytes,
+            checksum_sha256=source.checksum_sha256,
+            image_ref=source.image_ref,
+            image_digest=source.image_digest,
+            platforms=list(source.platforms),
+            # A copy is the user's choice of content, not a registry tag's history: registry pushes of
+            # a tag with this version leave it alone (sync_registry_artifact).
+            metadata_={**source.metadata_, "copied_from": str(source.id)},
+            created_by_user_id=actor.id,
+            # Showing an OS image publicly stays a separate, deliberate step.
+            published=False,
+        )
+        try:
+            self._refuse_duplicate(organization_id, type_ids, kind, source.name, payload.version)
+            self.artifacts.create(artifact)
+            self.audit.record(
+                actor=actor,
+                organization_id=organization_id,
+                action="artifact.version_create",
+                resource_type="artifact",
+                resource_id=artifact.id,
+                metadata={
+                    "name": artifact.name,
+                    "version": artifact.version,
+                    "kind": artifact.kind.value,
+                    "from_artifact_id": str(source.id),
+                    "from_version": source.version,
+                    "device_type_ids": [str(value) for value in type_ids],
+                },
+            )
+            self.session.commit()
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ConflictError(
+                "artifact_exists",
+                "An artifact with this name, kind, and version already exists.",
+            ) from exc
+        self.session.refresh(artifact)
+        return self._to_responses([artifact])[0]
 
     # ----------------------------------------------------------------- delete
     def update_artifact(
@@ -312,8 +581,10 @@ class ArtifactService:
         self.authz.require(membership, "artifact.update")
         if payload.published is not None:
             self.authz.require(membership, "artifact.publish")
+            # A prune holds this lock while it picks versions: a publish waits for it, or comes first.
+            self.artifacts.lock_names(organization_id=organization_id)
         artifact = self._require_artifact(organization_id, artifact_id)
-        if payload.published and artifact.type != ArtifactType.OS_IMAGE:
+        if payload.published and artifact.kind != ArtifactKind.OS_IMAGE:
             raise AppError(
                 "artifact_not_publishable",
                 "Only OS images can be shown in Meteor Imager.",
@@ -326,7 +597,7 @@ class ArtifactService:
             self._refuse_duplicate(
                 organization_id,
                 payload.device_type_ids,
-                artifact.type,
+                artifact.kind,
                 artifact.name,
                 artifact.version,
                 exclude_id=artifact.id,
@@ -347,7 +618,7 @@ class ArtifactService:
             )
             self.session.commit()
             self.session.refresh(artifact)
-        return self._to_response(artifact, self._release_counts([artifact.id]).get(artifact.id, 0))
+        return self._to_responses([artifact])[0]
 
     def _require_device_types(self, organization_id: uuid.UUID, type_ids: list[uuid.UUID]) -> list[DeviceType]:
         """The organization's device types with these IDs, or NotFoundError if one is missing or foreign."""
@@ -362,7 +633,7 @@ class ArtifactService:
         self,
         organization_id: uuid.UUID,
         device_type_ids: list[uuid.UUID],
-        type: ArtifactType,
+        kind: ArtifactKind,
         name: str,
         version: str,
         *,
@@ -371,16 +642,16 @@ class ArtifactService:
         if self.artifacts.find_duplicate(
             organization_id=organization_id,
             device_type_ids=device_type_ids,
-            type=type,
+            kind=kind,
             name=name,
             version=version,
             exclude_id=exclude_id,
         ):
             raise ConflictError(
                 "artifact_exists",
-                "An artifact with this name, type, and version already exists for one of these device types."
+                "An artifact with this name, kind, and version already exists for one of these device types."
                 if device_type_ids
-                else "An artifact with this name, type, and version already exists.",
+                else "An artifact with this name, kind, and version already exists.",
             )
 
     # ---------------------------------------------------- public (Meteor Imager)
@@ -394,10 +665,10 @@ class ArtifactService:
                 description=artifact.description,
                 device_type=", ".join(item.name for item in artifact.device_types) or None,
                 device_types=[PublicOsImageDeviceType.model_validate(item) for item in artifact.device_types],
-                file_name=artifact.file_name,
+                file_name=artifact.file_name or "",
                 content_type=artifact.content_type,
                 size_bytes=artifact.size_bytes,
-                checksum_sha256=artifact.checksum_sha256,
+                checksum_sha256=artifact.checksum_sha256 or "",
                 created_at=artifact.created_at,
                 download_url=f"/api/v1/os-images/{artifact.id}/download",
             )
@@ -421,7 +692,10 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.delete")
         artifact = self._require_artifact(organization_id, artifact_id)
-        key = artifact.storage_key
+        # Other versions made with a changed spec may still use the same object; the lock
+        # keeps a new one from being made from this artifact until the delete commits.
+        self.artifacts.lock_names(organization_id=organization_id)
+        key = None if self.artifacts.others_share_content(artifact) else artifact.storage_key
         self.audit.record(
             actor=actor,
             organization_id=organization_id,
@@ -437,10 +711,146 @@ class ArtifactService:
             self.session.rollback()
             raise ConflictError(
                 "artifact_in_use",
-                "This artifact cannot be deleted while releases still use it. Delete those releases first.",
+                "This artifact version was deployed; it is kept so the deploy history and rollbacks can use it.",
             ) from exc
         # Metadata is gone first so the artifact can never be listed without content.
-        self._discard_object(key)
+        if key is not None:
+            self._discard_object(key)
+
+    def _package_versions(self, artifact: Artifact) -> list[Artifact]:
+        """All versions of the artifact (same kind, name case-insensitive), newest first."""
+        return list(
+            self.session.scalars(
+                select(Artifact)
+                .where(
+                    Artifact.organization_id == artifact.organization_id,
+                    Artifact.kind == artifact.kind,
+                    func.lower(Artifact.name) == artifact.name.lower(),
+                )
+                .order_by(Artifact.created_at.desc(), Artifact.version.desc())
+            )
+        )
+
+    def running_devices(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID
+    ) -> list[RunningDevice]:
+        """Devices with any version of this artifact installed, newest Deploy first.
+
+        Group-scoped members only see devices in their groups.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.read")
+        artifact = self._require_artifact(organization_id, artifact_id)
+        rows = self.session.execute(
+            select(Device, DeviceSoftware, Deployment, Artifact)
+            .select_from(DeviceSoftware)
+            .join(Device, Device.id == DeviceSoftware.device_id)
+            .join(Deployment, Deployment.id == DeviceSoftware.installed_deployment_id)
+            .join(Artifact, Artifact.id == Deployment.artifact_id)
+            .where(
+                Artifact.organization_id == organization_id,
+                Artifact.kind == artifact.kind,
+                func.lower(Artifact.name) == artifact.name.lower(),
+            )
+            .order_by(Deployment.created_at.desc(), Device.name)
+        ).all()
+        return [
+            RunningDevice(
+                device_id=device.id,
+                device_name=device.name,
+                artifact_id=version.id,
+                version=version.version,
+                workload_key=software.workload_key,
+                deployment_id=deployment.id,
+                deployment_name=deployment.name,
+                deployed_at=deployment.created_at,
+            )
+            for device, software, deployment, version in rows
+            if self.authz.allows_device_group(membership, device.device_group_id)
+        ]
+
+    def prune_versions(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        artifact_id: uuid.UUID,
+        keep: int,
+        dry_run: bool,
+        expected_ids: list[uuid.UUID] | None = None,
+    ) -> ArtifactPruneResponse:
+        """Delete versions older than the newest ``keep``, except those that must stay.
+
+        Deployed versions stay (deploy history and rollbacks use them), and so do OS images
+        shown in Meteor Imager. ``dry_run`` only lists what would happen. With ``expected_ids``
+        (what a preview listed) a real run deletes exactly those, or nothing when they changed.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.delete")
+        if not dry_run:
+            # Before anything is read: uploads and publishing take this lock too, so the versions
+            # and their published flags below are the committed ones and stay so until commit.
+            self.artifacts.lock_names(organization_id=organization_id)
+        artifact = self._require_artifact(organization_id, artifact_id)
+        older = self._package_versions(artifact)[keep:]
+        deployed = self._deployment_counts([item.id for item in older])
+        deleted: list[PrunedVersion] = []
+        kept: list[KeptVersion] = []
+        for item in older:
+            reason = "deployed" if deployed.get(item.id) else "published" if item.published else None
+            if reason is not None:
+                kept.append(KeptVersion(id=item.id, version=item.version, created_at=item.created_at, reason=reason))
+            else:
+                deleted.append(PrunedVersion(id=item.id, version=item.version, created_at=item.created_at))
+        doomed = {item.id for item in deleted}
+        if not dry_run and expected_ids is not None and doomed != set(expected_ids):
+            raise ConflictError(
+                "prune_preview_changed",
+                "The versions to delete changed since the preview; nothing was deleted. Check again.",
+            )
+        if dry_run or not deleted:
+            return ArtifactPruneResponse(dry_run=dry_run, deleted=deleted, kept=kept)
+
+        keys: list[str] = []
+        for item in older:
+            if item.id not in doomed:
+                continue
+            # The stored object goes only when no remaining version uses it.
+            if item.storage_key and all(other.id in doomed for other in self._sharing(item)):
+                keys.append(item.storage_key)
+            self.artifacts.delete(item)
+        self.audit.record(
+            actor=actor,
+            organization_id=organization_id,
+            action="artifact.prune",
+            resource_type="artifact",
+            resource_id=artifact.id,
+            metadata={
+                "name": artifact.name,
+                "kind": artifact.kind.value,
+                "keep": keep,
+                "deleted_versions": [item.version for item in deleted],
+            },
+        )
+        try:
+            self.session.commit()
+        except IntegrityError as exc:
+            # A Deploy of one of them started meanwhile.
+            self.session.rollback()
+            raise ConflictError("artifact_in_use", "A version was deployed meanwhile; nothing was deleted.") from exc
+        for key in sorted(set(keys)):
+            self._discard_object(key)
+        return ArtifactPruneResponse(dry_run=False, deleted=deleted, kept=kept)
+
+    def _sharing(self, artifact: Artifact) -> list[Artifact]:
+        """Other artifacts stored under the same object."""
+        if not artifact.storage_key:
+            return []
+        return list(
+            self.session.scalars(
+                select(Artifact).where(Artifact.storage_key == artifact.storage_key, Artifact.id != artifact.id)
+            )
+        )
 
     def _discard_object(self, key: str) -> None:
         """Attempt object deletion, suppressing storage errors that may leave an orphan."""
@@ -476,12 +886,13 @@ class ArtifactService:
         bucket devices cannot reach, or signing failed).
         """
         artifact = self._require_artifact(organization_id, artifact_id)
+        storage_key = _require_file(artifact)
         presign = getattr(self.storage, "presigned_get_url", None)
         if presign is None:
             return artifact, None
         try:
             url = presign(
-                artifact.storage_key,
+                storage_key,
                 expires_in=self.settings.artifact_download_url_ttl_seconds,
                 file_name=artifact.file_name,
             )
@@ -503,6 +914,7 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
         artifact = self._require_artifact(organization_id, artifact_id)
+        _require_file(artifact)
         expires_at = datetime.now(UTC) + timedelta(seconds=self.settings.artifact_download_link_ttl_seconds)
         # No "sub" claim: the ticket must never be accepted as a user access token.
         ticket = jwt.encode(
@@ -562,10 +974,12 @@ class ArtifactService:
     def _open(self, artifact: Artifact) -> StoredObject:
         """Open content, mapping missing objects to NotFoundError and other failures to AppError (503).
 
-        Errors raised later by the chunk iterator are not converted.
+        Raise ConflictError for an image artifact, which has no file. Errors raised later
+        by the chunk iterator are not converted.
         """
+        storage_key = _require_file(artifact)
         try:
-            return self.storage.get(artifact.storage_key)
+            return self.storage.get(storage_key)
         except StoredObjectNotFoundError as exc:
             raise NotFoundError(
                 "artifact_content_missing",

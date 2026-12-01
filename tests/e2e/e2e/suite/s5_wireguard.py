@@ -105,7 +105,10 @@ def gateway_restart(ctx):
     ctx.sh(ctx.gw, "systemctl restart wg-quick@wg0")
     wait_for(lambda: device_key in ctx.sh(ctx.gw, "wg show wg0 peers").stdout, timeout=90,
              what="the gateway agent to re-add the device peer")
-    wait_for(lambda: gateway_can_reach(ctx, wg_address(ctx, 0)), timeout=120, what="the device to answer again")
+    # The restarted gateway has no session or endpoint for the device, so only the device can
+    # handshake again: WireGuard rekeys 120s after the last handshake (on the next keepalive),
+    # and the agent rebuilds wg0 once the handshake is 180s stale (checked every minute).
+    wait_for(lambda: gateway_can_reach(ctx, wg_address(ctx, 0)), timeout=270, what="the device to answer again")
     age = handshake_age(ctx, ctx.gw, device_key)
     expect(age is not None and age <= time.time() - restarted + 1, f"no new handshake since the restart (age={age})")
     return {"recovered_after_s": round(time.time() - restarted), "handshake_age_s": round(age or 0)}

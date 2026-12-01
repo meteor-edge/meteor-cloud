@@ -342,6 +342,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: console
+          build-contexts: docs=docs
           tags: meteorcloud/console:ci
           load: true
           push: false

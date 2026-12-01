@@ -24,7 +24,7 @@ export type AppRedeployPayload = Partial<AppSettings> & {
   secret_env?: Record<string, string | null>;
 };
 
-export type AppRun = { workload_key: string; release_id: string; deployment: Deployment };
+export type AppRun = { workload_key: string; artifact_id: string; deployment: Deployment };
 
 export type AppSpec = {
   image?: string;
@@ -39,8 +39,10 @@ export type AppSpec = {
 
 export type DeployedApp = {
   workload_key: string;
-  release_id: string;
-  release_version: string;
+  deployment_id: string;
+  artifact_id: string;
+  artifact_name: string;
+  artifact_version: string;
   spec: AppSpec;
   health: string;
   sync_status: string;

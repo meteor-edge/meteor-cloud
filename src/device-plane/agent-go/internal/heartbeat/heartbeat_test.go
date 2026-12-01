@@ -240,7 +240,7 @@ func TestHeartbeatReportsTheOSEngine(t *testing.T) {
 		t.Errorf("capabilities.os = %v", caps["os"])
 	}
 	kinds, _ := caps["deploy_kinds"].([]any)
-	if len(kinds) != 2 || kinds[1] != "os_image" {
+	if len(kinds) != 2 || kinds[1] != "os_update" {
 		t.Errorf("deploy_kinds = %v", kinds)
 	}
 }

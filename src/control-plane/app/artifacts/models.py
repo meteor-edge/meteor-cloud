@@ -1,15 +1,16 @@
 """Artifact domain model.
 
-An artifact is a stored, deployable file (OS image, firmware, compose bundle,
-…). Only metadata lives in PostgreSQL; the content lives in object storage under
-``storage_key``. Container images are out of scope: they belong to a future
-OCI registry.
+An artifact is an immutable, versioned, deployable unit (OS image, firmware, container,
+compose bundle, …). Only metadata lives in PostgreSQL. The content is exactly one
+``source``: a file in object storage under ``storage_key``, or a container image pinned
+by digest (``image_ref`` / ``image_digest``). Kinds a device installs as a workload carry
+their install ``spec`` (see ``app.artifacts.kinds``).
 """
 
 from __future__ import annotations
 
-import enum
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -17,34 +18,23 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    DateTime,
     Enum,
     ForeignKey,
     Index,
     String,
     Table,
     Text,
-    UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy import false as sa_false
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.core.models import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.devices.models import DeviceType
-
-
-class ArtifactType(enum.StrEnum):
-    # A flashable disk image (.img/.img.xz) for the public OS image API and the imager.
-    OS_IMAGE = "os_image"
-    # An A/B update for devices already running an A/B image (a Mender .mender file).
-    OS_UPDATE = "os_update"
-    FIRMWARE = "firmware"
-    DOCKER = "docker"
-    DOCKER_COMPOSE = "docker_compose"
-    SYSTEMD = "systemd"
-    CONFIGURATION = "configuration"
-    OTHER = "other"
 
 
 class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -64,11 +54,11 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     version: Mapped[str] = mapped_column(String(64), nullable=False)
-    # Stored as VARCHAR (not a native PG enum) so new types need no ALTER TYPE.
-    type: Mapped[ArtifactType] = mapped_column(
+    # Stored as VARCHAR (not a native PG enum) so new kinds need no ALTER TYPE.
+    kind: Mapped[ArtifactKind] = mapped_column(
         Enum(
-            ArtifactType,
-            name="artifact_type",
+            ArtifactKind,
+            name="artifact_kind",
             native_enum=False,
             length=32,
             values_callable=lambda enum_cls: [item.value for item in enum_cls],
@@ -77,11 +67,43 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    source: Mapped[ArtifactSource] = mapped_column(
+        Enum(
+            ArtifactSource,
+            name="artifact_source",
+            native_enum=False,
+            length=32,
+            values_callable=lambda enum_cls: [item.value for item in enum_cls],
+        ),
+        nullable=False,
+        default=ArtifactSource.FILE,
+        server_default=ArtifactSource.FILE.value,
+    )
+    # Install defaults for kinds in app.artifacts.kinds.SPEC_MODELS; None until one is given.
+    # Like the content, it does not change after creation: a change is a new version.
+    spec: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+    # source "file": the stored bytes.
+    file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    storage_key: Mapped[str] = mapped_column(String(1024), nullable=False)
+    storage_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    # Bytes of the file, or of the image (compressed layers and config) for image sources.
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    checksum_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    checksum_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # source "registry_image" / "external_image": "registry/repository:tag" and its manifest digest.
+    image_ref: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    image_digest: Mapped[str | None] = mapped_column(String(71), nullable=True)
+    # source "registry_image": when the tag was pushed again with other content. The row stays a
+    # deployable version and rollback target (pinned by digest); the tag's new content is a new row.
+    tag_moved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # OCI platforms of an image ({"os": "linux", "architecture": "arm64", ...}); empty for files.
+    platforms: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
 
     metadata_: Mapped[dict[str, Any]] = mapped_column(
         "metadata",
@@ -99,19 +121,46 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
 
     __table_args__ = (
-        CheckConstraint("NOT published OR type = 'os_image'", name="ck_artifacts_published_os_image"),
-        # Duplicates (same type, name and version on a shared device type) are refused in the
+        CheckConstraint("NOT published OR kind = 'os_image'", name="ck_artifacts_published_os_image"),
+        # Exactly one source: a file has its bytes, an image its reference and no file.
+        CheckConstraint(
+            "source <> 'file' OR (storage_key IS NOT NULL AND file_name IS NOT NULL AND checksum_sha256 IS NOT NULL)",
+            name="ck_artifacts_file_source",
+        ),
+        CheckConstraint(
+            "source = 'file' OR (image_ref IS NOT NULL AND storage_key IS NULL AND kind IN ('docker', 'os_update'))",
+            name="ck_artifacts_image_source",
+        ),
+        # Images in our own registry are always pinned; another registry may not tell us the digest.
+        CheckConstraint(
+            "source <> 'registry_image' OR image_digest IS NOT NULL",
+            name="ck_artifacts_registry_image_digest",
+        ),
+        # Duplicates (same kind, name and version on a shared device type) are refused in the
         # service; this index only makes that lookup fast.
         Index(
-            "ix_artifacts_org_type_name_version",
+            "ix_artifacts_org_kind_name_version",
             "organization_id",
-            "type",
+            "kind",
             func.lower(name),
             func.lower(version),
         ),
-        UniqueConstraint("storage_key", name="uq_artifacts_storage_key"),
+        # One artifact per pushed tag and digest in the organization's registry, per kind: a
+        # Kairos OS image can also be an os_update version with the same tag.
+        Index(
+            "uq_artifacts_registry_image",
+            "organization_id",
+            "kind",
+            func.lower(name),
+            func.lower(version),
+            "image_digest",
+            unique=True,
+            postgresql_where=text("source = 'registry_image'"),
+        ),
+        # Versions made with a changed spec share their source version's object.
+        Index("ix_artifacts_storage_key", "storage_key"),
         Index("ix_artifacts_organization_id", "organization_id"),
-        Index("ix_artifacts_org_type", "organization_id", "type"),
+        Index("ix_artifacts_org_kind", "organization_id", "kind"),
     )
 
     @property

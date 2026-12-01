@@ -1,18 +1,24 @@
 # Deployments
 
-A **Deploy** sends a [release](releases.md) to selected devices (or groups / types).
-MeteorCloud always records the Deploy (history + per-device progress) and keeps
-the release catalog. Who **executes** the Deploy is selected with
-`DEPLOYMENT_PROVIDER`.
+A **Deploy** sends an [artifact](artifacts.md) version to selected devices (or groups /
+types). Docker, Compose and systemd artifacts can be deployed; the artifact's install
+**spec** is the default, and a Deploy can change settings such as ports or env for this
+rollout with **overrides** (never the image or file itself: that is a new artifact
+version). MeteorCloud always records the Deploy (history + per-device progress). Who
+**executes** it is selected with `DEPLOYMENT_PROVIDER`.
+
+The settings devices install with (the artifact's spec plus the overrides) are stored on
+the Deploy when it is created (`spec` in the response) and never change afterwards. A
+rollback goes back to the previous Deploy, with its version, settings and secrets.
 
 With the default **native** provider, MeteorCloud writes **desired** software on
 each target and agents apply it (`systemd`, `docker`, `docker_compose`, and
-`os_image` for A/B OS updates — see [Releases](releases.md) and
+`os_update` for A/B OS updates — see [installing on devices](artifacts.md#installing-on-devices) and
 [OS updates](os-updates.md)). Optional MQTT `sync_desired` wakes them to poll sooner.
 Desired software is signed per organization and verified on the device ([Signed updates](signed-updates.md)).
-Devices that reported they lack the release runtime (e.g.
+Devices that reported they lack the runtime for the kind (e.g.
 `capabilities.systemd: false`) are marked **skipped**, and so are devices that
-[already run the release](#already-installed-devices). Rollout may be
+[already run this version with these settings](#already-installed-devices). Rollout may be
 `immediate`, `batched` (`batch_size`, optional `delay_seconds`) or `phased`
 (canary and percentage phases with a soak time and a failure budget, see
 [Rollout strategies](#rollout-strategies)). Use **Retry failed** and
@@ -20,7 +26,7 @@ Devices that reported they lack the release runtime (e.g.
 same native provider: the Mender (standalone) or Kairos client on the device
 does the A/B swap; there is no Mender server.
 
-Agents download release artifacts with their device token
+Agents download file artifacts with their device token
 (`GET /api/v1/agent/artifacts/{id}/download`) only when that artifact is on the
 device’s current desired software. The agent verifies `X-Checksum-SHA256`.
 
@@ -32,21 +38,25 @@ Device-group scoped operators can only target devices in their groups.
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `GET` | `/api/v1/organizations/{org}/deployments` | Filters: `status`, `release_id`, `page`, `page_size` |
+| `GET` | `/api/v1/organizations/{org}/deployments` | Filters: `status`, `artifact_id`, `page`, `page_size` |
 | `POST` | `/api/v1/organizations/{org}/deployments` | Start a Deploy |
+| `POST` | `/api/v1/organizations/{org}/deployments/preview` | Same body; returns the settings devices would get and, per device, `install` or `skip` with the reason and what it runs now. Writes nothing; refusals are the same errors as a create (`deployment.create`) |
 | `GET` | `/api/v1/organizations/{org}/deployments/{id}` | Detail + per-device rows |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/cancel` | Cancel an in-progress or paused Deploy |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/pause` | Stop activating new devices (batched/phased, in-progress only; `409` otherwise) |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/resume` | Resume a paused Deploy and tick it at once (`409` unless paused) |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/retry-failed` | Re-queue failed devices (`deployment.create`) |
-| `POST` | `/api/v1/organizations/{org}/deployments/{id}/rollback` | Returns `{ deployments, skipped, failed }`: one new Deploy per previous release (`deployment.rollback`) |
+| `GET` | `/api/v1/organizations/{org}/deployments/{id}/rollback-preview` | Where a rollback would send each device (groups by previous Deploy, skipped devices) and `blocked_code` / `blocked_reason` when it cannot run now |
+| `POST` | `/api/v1/organizations/{org}/deployments/{id}/rollback` | Returns `{ deployments, skipped, failed }`: one new Deploy per previous Deploy the devices ran (`deployment.rollback`) |
 
 ### Create body
 
 ```json
 {
-  "release_id": "<uuid>",
+  "artifact_id": "<uuid>",
   "name": "optional label",
+  "overrides": { "ports": ["8080:80"], "env": { "LOG_LEVEL": "info" } },
+  "secrets": { "API_TOKEN": "…" },
   "target": {
     "device_ids": ["<device-uuid>"],
     "group_ids": [],
@@ -59,6 +69,24 @@ Device-group scoped operators can only target devices in their groups.
   }
 }
 ```
+
+`overrides` (optional) is merged over the artifact's spec, key by key. `image`,
+`image_digest`, `registry` and `registry_images` come from the artifact and are refused
+(`422 override_not_allowed`); so is `secret_env`. A docker artifact without a
+`container_name` (or a Compose one without a `project_name`) gets the last part of the
+artifact's name (`team/web` runs as `web`). The result is checked against the kind
+(`422 invalid_deploy_spec`). `secrets` (single containers only) are environment values
+stored encrypted for this Deploy and fetched by the device when it starts the container;
+they are never returned (`secret_names` lists the names). `secrets_from_deployment_id` reuses
+the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them.
+
+Responses also carry `rolled_back` (a rollback was made from this Deploy, so resume and retry
+are refused) and `has_previous` (a device that received it ran an earlier Deploy, so a rollback
+has somewhere to go; false for a first install, where the console shows no **Rollback**).
+
+The artifact version must be a workload kind (`422 artifact_not_deployable` for OS images,
+firmware and the like). Registry images are pinned by digest, so every device gets the
+same bytes even if the tag moves.
 
 `endpoint` is optional and only valid when the Deploy targets **one** device.
 Each app/port needs its own hostname (80 and 8080 on the same device are two
@@ -76,15 +104,15 @@ Responses include `provider` (e.g. `native`) and optional `provider_ref` (vendor
 
 ### Already installed devices
 
-A Deploy skips a device that already runs the release, so an up-to-date device
-does not restart. It is skipped when its last report shows this release desired
-and installed, in sync and healthy, and the release spec has not been edited
-since the device received it. The row is marked **skipped** with the reason, and
+A Deploy skips a device that already runs this artifact version with the same
+settings, so an up-to-date device does not restart. It is skipped when its last
+report shows the current Deploy for that workload installed, in sync and healthy,
+and that Deploy installed the same artifact version with the same spec. The row is marked **skipped** with the reason, and
 a Deploy where every device is skipped completes straight away.
 
 Other devices install as usual. That includes unhealthy, failed or still
-installing devices, and any other release, even one that uses the same artifact
-(the artifact is not downloaded again if the device still has it).
+installing devices, another version, and the same version with other settings
+(a file artifact is not downloaded again if the device still has it).
 
 To reinstall anyway, for example to repair a device, send `"force": true` or tick
 **Reinstall where already installed** in the Deploy wizard. Skipped devices do not
@@ -97,11 +125,11 @@ With `endpoint`, an already installed app is published without a reinstall.
 Works on in-progress and paused Deploys. Pending, updating, queued and timed-out
 devices are marked cancelled. With the native provider, desired software on
 activated devices (pending, updating, timed out) is restored to the previous
-release when one was recorded; otherwise desired is cleared. A device whose
+Deploy when one was recorded; otherwise desired is cleared. A device whose
 desired software a newer Deploy has since written is left alone, even when that
-Deploy installs the same release (each Deploy records the `desired_revision` it
+Deploy installs the same version (each Deploy records the `desired_revision` it
 wrote). Queued devices
-never received the release and keep what they had. Devices that already succeeded stay
+never received the new version and keep what they had. Devices that already succeeded stay
 as they are.
 
 ## Rollout strategies
@@ -191,7 +219,7 @@ An activated device that is offline stays **pending** (the console shows
 set, it becomes **timed_out** that long after activation, which counts as
 terminal so the phase can move on, and is excluded from the failure rate.
 Desired software is left in place: when the device comes back it still
-installs the release, and its row moves to succeeded or failed. A late report
+installs the version, and its row moves to succeeded or failed. A late report
 never reopens a Deploy that already finished. A Deploy whose devices all
 timed out (or failed) ends as **failed**.
 
@@ -206,39 +234,41 @@ timed out (or failed) ends as **failed**.
   again unless the rate dropped: use **Retry failed** first (it keeps the
   Deploy paused), or cancel / roll back.
 - **Cancel** works while paused (see [Cancel](#cancel)).
-- Devices can also roll back on their own when a release has a `health_check`
+- Devices can also roll back on their own when the spec has a `health_check`
   ([automatic rollback](rollback.md)). Such a device counts as failed here.
 - **Rollback** works on paused and finished Deploys and only targets devices
-  that were activated (received the release). Queued devices are left alone.
+  that were activated (received the new version). Queued devices are left alone.
   Once a Deploy is rolled back, **Resume** and **Retry failed** on it return
-  `409 deployment_rolled_back`, so they cannot write the release again.
+  `409 deployment_rolled_back`, so they cannot write the version again.
 - Rollback is per **workload** (systemd `unit_name`, container `container_name`,
   Compose `project_name`): rolling back a Compose Deploy only touches that
   Compose app, never a systemd unit or another container on the same device.
-- Each device goes back to **its own** previous release. Devices that had
-  different previous releases get one rollback Deploy per release (largest
-  group first); devices for which this Deploy was the first install are left
-  as is and listed in `skipped`. If no device has a previous release the call
-  returns `422 no_previous_release` (there is no uninstall).
+- Each device goes back to **its own** previous Deploy
+  (`previous_deployment_id` on its row): the same artifact version, settings
+  and secrets. Devices that ran different previous Deploys get one rollback
+  Deploy each (largest group first); devices for which this Deploy was the
+  first install are left as is and listed in `skipped`. If no device has a
+  previous Deploy the call returns `422 no_previous_deployment` (there is no
+  uninstall).
 - Each group's Deploy is created on its own. If the first one fails, the call
   returns that error and nothing changed. If a later one fails, the call still
   returns `201` with the Deploys that were created, and lists the group that
-  failed (`release_id`, `device_ids`, `code`, `message`) in `failed`; those
+  failed (`previous_deployment_id`, `device_ids`, `code`, `message`) in `failed`; those
   devices were not rolled back.
 - A Deploy cannot replace a workload of another kind under the same name (a
   container `web` and a Compose project `web`): `409 workload_kind_mismatch`.
-  Give the release a different unit, container or project name.
+  Use a different unit, container or project name (an override).
 
 ### Compared with Balena and Mender
 
 We follow **Mender**'s model: phased, pull-based Deploys. Devices fetch
 desired software on their own schedule, a Deploy rolls out to the fleet in
-phases, and offline devices pick up the release when they return. Where Mender
+phases, and offline devices pick up the new version when they return. Where Mender
 schedules phases by start time, MeteorCloud phases advance on results: every
 activated device finished, the soak delay passed and the failure rate is under
 budget. **Balena** moves a whole fleet to a release (with per-device pinning)
 rather than running phased campaigns. Image-based A/B root filesystem updates
-are an `os_image` release ([OS updates](os-updates.md)): the Mender client runs
+are `os_update` artifacts ([OS updates](os-updates.md)): the Mender client runs
 on the device in standalone mode, and MeteorCloud plays the server's role
 (rollout, health gate, history).
 
@@ -252,20 +282,45 @@ on the device in standalone mode, and MeteorCloud plays the server's role
 The port is `DeploymentProvider` in `app/ports/deployment.py`; the adapter is
 `app/adapters/native_deployment.py`. Domain services must not import vendor
 clients directly. The earlier `mender` provider stub is gone: A/B OS updates are
-the `os_image` release kind on the native provider ([OS updates](os-updates.md)).
+the `os_update` artifact kind on the native provider ([OS updates](os-updates.md)).
 
 ## UI
 
-**Deployments** in the organization menu: list, detail with Pause / Resume /
-Cancel, and a Deploy wizard (release → devices/groups → review). The review
+**Deployments** in the organization menu: list, detail, and a Deploy wizard
+(artifact version → settings → devices/groups → review).
+
+Each row of the list, and the detail page, has the actions its state allows:
+**Retry failed** (failed devices), **Rollback** (paused or finished, not rolled back yet, and
+not a first install),
+**Pause** (batched or phased, in progress), **Resume** (paused) and **Cancel** (in progress
+or paused). Rollback opens a dialog from `rollback-preview`: how many devices go back to
+which version, and which are left as is, before anything changes. Each row shows a progress
+bar of succeeded, failed and installing devices.
+
+**Deploy again** on a Deploy's page opens the wizard with its version (also one older than the
+versions listed), settings, secrets (`secrets_from_deployment_id`), targets (device-type targets
+are kept; change them in Advanced YAML) and its whole rollout (batch size, phases, threshold,
+concurrency, timeout) filled in; change any of them first, for
+example pick another version. On the **Targets** step, **Devices running {artifact}** selects
+the devices on the newest Deploy of that artifact (`GET …/artifacts/{id}/devices`) and copies
+its settings; devices on other Deploys run other settings, so they are named and left for their
+own **Deploy again**, so moving a fleet to a newer or a previous
+version keeps its ports, env and secrets.
+
+The **Settings** step starts from the artifact version's install defaults: ports and
+environment (one per line), secrets (single containers, stored encrypted), and other spec
+fields as JSON. Only what differs from the defaults is sent as `overrides`. The **Review**
+step asks the server for a preview: what each device runs now and whether it installs or is
+skipped (and why), plus the settings devices get. The review
 step picks **Immediate**, **Batched** or **Phased** (presets
 `Canary 1, then all` and `1 / 10% / 100%`, with an Advanced section for the
 failure threshold, max concurrent and pending timeout). The wizard defaults
 are batch size `5` and max concurrent `50` (only binds when a phase holds
 more than 50 devices). **Advanced YAML**
 starts from the wizard's choices; once you edit the YAML it is kept until you
-press **Fill from wizard**. You can also start a Deploy from a release
-row or from a device's Software tab (the device is preselected).
+press **Fill from wizard**; `overrides` can be set there. You can also start a Deploy
+with the **Deploy** button of an artifact version (the version is preselected) or from a
+device's Software tab (the device is preselected).
 
 While any Deploy on the current page is in progress or paused, the list
 and the detail page poll every 5 seconds (progress arrives with device
@@ -277,8 +332,8 @@ page has a **Logs** link that opens that device's logs
 
 The Deploy detail page shows three things per device, and they are separate:
 
-- **Install** — did the agent install the release? A Deploy is **Succeeded**
-  once every device reports the release in-sync. It stays Succeeded even if
+- **Install** — did the agent install the version? A Deploy is **Succeeded**
+  once every device reports it in-sync. It stays Succeeded even if
   the process stops later.
 - **Health** — is it running now? The agent checks on every heartbeat
   (systemd unit active; container or every compose service running and
@@ -298,7 +353,7 @@ compose project was removed entirely): the device shows
 
 ## Related
 
-- [Releases](releases.md)
+- [Artifacts](artifacts.md)
 - [Automatic rollback on each device](rollback.md)
 - [Heartbeat](heartbeat.md)
 - [meteorcli](../meteorcli.md) (install on a device)

@@ -292,10 +292,12 @@ def test_delete_needs_permission_and_is_audited(
     fake.down = True
     assert registry.delete(base, headers=headers, params={"repository": "app"}).status_code == 503
     fake.down = False
+    # The pushes made artifact versions: their content is kept until those are deleted too.
+    pin = pin_tag("sha256:" + "a" * 64)
     assert registry.delete(base, headers=headers, params={"repository": "app", "tag": "1"}).status_code == 204
-    assert sorted(fake.images["acme/app"]) == ["2", "3"]
+    assert sorted(fake.images["acme/app"]) == ["2", "3", pin]
     assert registry.delete(base, headers=headers, params={"repository": "app"}).status_code == 204
-    assert fake.images["acme/app"] == {}
+    assert list(fake.images["acme/app"]) == [pin]
     events = db_session.scalars(select(AuditEvent).where(AuditEvent.action == "image.delete")).all()
     assert sorted(e.metadata_["tag"] for e in events) == ["1", "2", "3"]
 

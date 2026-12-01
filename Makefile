@@ -400,7 +400,7 @@ images: ## Build the backend, data API (also the MQTT forwarder), MQTT broker, a
 	docker build -t meteorcloud/backend:$(IMAGE_TAG) $(BACKEND_DIR)
 	docker build -t meteorcloud/data-api:$(IMAGE_TAG) $(DATA_API_DIR)
 	docker build -t meteorcloud/mosquitto:$(IMAGE_TAG) src/data-plane/broker/mosquitto
-	docker build -t meteorcloud/console:$(IMAGE_TAG) $(CONSOLE_DIR)
+	docker build -t meteorcloud/console:$(IMAGE_TAG) --build-context docs=docs $(CONSOLE_DIR)
 
 smoke: ## End-to-end HTTP smoke test (URL=http://localhost:8088)
 	python3 scripts/smoke_test.py $(or $(URL),http://localhost:$(K8S_HTTP_PORT))

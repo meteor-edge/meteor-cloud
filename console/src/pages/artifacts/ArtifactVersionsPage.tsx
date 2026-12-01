@@ -1,0 +1,321 @@
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+
+import {
+  listArtifactPackages,
+  listArtifacts,
+  listDeviceTypes,
+  type Artifact,
+  type ArtifactKind,
+} from "@/api/fleet";
+import { getOrganization } from "@/api/organizations";
+import { useAuth } from "@/auth/AuthContext";
+import { ArtifactCleanupDialog } from "@/components/artifacts/ArtifactCleanupDialog";
+import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDeviceTypesDialog";
+import { ArtifactNewVersionDialog } from "@/components/artifacts/ArtifactNewVersionDialog";
+import { ArtifactTable } from "@/components/artifacts/ArtifactTable";
+import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
+import {
+  ARTIFACT_KIND_LABELS,
+  ARTIFACT_KINDS,
+  suggestNextVersion,
+} from "@/components/artifacts/artifactTypes";
+import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
+import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
+import { Button } from "@/components/ui/button";
+import {
+  canManageArtifacts,
+  canManageDeployments,
+  canManageEnrollmentKeys,
+  canManageFleet,
+  canPublishOsImages,
+} from "@/lib/permissions";
+
+const PAGE_SIZE = 50;
+
+/** Every version of one artifact (kind + name), newest first, with where each one runs. */
+export function ArtifactVersionsPage() {
+  const { organizationId = "", kind: kindParam = "", name = "" } = useParams();
+  const kind = ARTIFACT_KINDS.find((item) => item === kindParam) as ArtifactKind | undefined;
+  const { token } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const version = searchParams.get("version") ?? "";
+  const [page, setPage] = useState(1);
+  const [showUpload, setShowUpload] = useState(false);
+  const [newVersionFrom, setNewVersionFrom] = useState<Artifact | null>(null);
+  const [editTypesOf, setEditTypesOf] = useState<Artifact | null>(null);
+  const [setupImage, setSetupImage] = useState<Artifact | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [cleanup, setCleanup] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const orgQuery = useQuery({
+    queryKey: ["organization", organizationId, token],
+    queryFn: () => getOrganization(token!, organizationId),
+    enabled: Boolean(token && organizationId),
+  });
+  const typesQuery = useQuery({
+    queryKey: ["device-types", organizationId, token],
+    queryFn: () => listDeviceTypes(token!, organizationId),
+    enabled: Boolean(token && organizationId),
+  });
+  // A selected version (a link from a Deploy) is an exact match: "1.0" must not also show "1.0.1".
+  const params = {
+    kind,
+    name,
+    version: version || undefined,
+    version_exact: version ? true : undefined,
+    page,
+    page_size: PAGE_SIZE,
+  };
+  const versionsQuery = useQuery({
+    queryKey: ["artifacts", organizationId, "versions", params, token],
+    queryFn: () => listArtifacts(token!, organizationId, params),
+    enabled: Boolean(token && organizationId && kind && name),
+  });
+  // The newest version overall, also when the list is filtered to one version.
+  const latestQuery = useQuery({
+    queryKey: ["artifacts", organizationId, "latest", kind, name, token],
+    queryFn: () => listArtifacts(token!, organizationId, { kind, name, page: 1, page_size: 1 }),
+    enabled: Boolean(token && organizationId && kind && name),
+  });
+
+  // Devices running any version, not only the versions on this page.
+  const packageQuery = useQuery({
+    queryKey: ["artifacts", organizationId, "package", kind, name, token],
+    queryFn: () =>
+      listArtifactPackages(token!, organizationId, { kind, name, page: 1, page_size: 1 }),
+    enabled: Boolean(token && organizationId && kind && name),
+  });
+
+  const canManage = canManageArtifacts(orgQuery.data?.current_user_role);
+  const canDeploy = canManageDeployments(orgQuery.data?.current_user_role);
+  const canPublish = canPublishOsImages(orgQuery.data?.current_user_role);
+  const canSetUpDevices = canManageFleet(orgQuery.data?.current_user_role);
+  const { onDownload, onDelete, onTogglePublished, refresh } = useArtifactActions(
+    token,
+    organizationId,
+    setError,
+  );
+  const deviceTypeNames = useMemo(
+    () => new Map((typesQuery.data ?? []).map((item) => [item.id, item.name])),
+    [typesQuery.data],
+  );
+
+  const versions = versionsQuery.data?.items ?? [];
+  const latest = latestQuery.data?.items[0];
+  const totalVersions = latestQuery.data?.total ?? 0;
+  const runningOn = packageQuery.data?.items[0]?.device_count ?? 0;
+  const total = versionsQuery.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // Deleting the last row of the last page leaves a page past the end: go back to the last one.
+  const lastPage = versionsQuery.isSuccess ? totalPages : null;
+  useEffect(() => {
+    if (lastPage !== null && page > lastPage) setPage(lastPage);
+  }, [lastPage, page]);
+  const isImage = (latest?.source ?? "file") !== "file";
+  const displayName = latest?.name ?? name;
+
+  if (!kind) {
+    return (
+      <section className="mx-auto max-w-6xl space-y-4">
+        <p className="text-muted-foreground">Unknown artifact kind “{kindParam}”.</p>
+        <Link to={`/organizations/${organizationId}/artifacts`} className="text-link">
+          Back to artifacts
+        </Link>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mx-auto max-w-6xl space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm text-muted-foreground">
+            <Link to={`/organizations/${organizationId}/artifacts`} className="text-link">
+              Artifacts
+            </Link>{" "}
+            ›{" "}
+            <Link
+              to={`/organizations/${organizationId}/artifacts?kind=${kind}`}
+              className="text-link"
+            >
+              {ARTIFACT_KIND_LABELS[kind]}
+            </Link>
+          </p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight">{displayName}</h1>
+          <p className="mt-2 text-muted-foreground">
+            {totalVersions} version{totalVersions === 1 ? "" : "s"}
+            {latest && (
+              <>
+                {" "}
+                · latest <span className="font-mono">{latest.version}</span>
+              </>
+            )}
+            {!version && runningOn > 0 && (
+              <>
+                {" "}
+                · installed on {runningOn} device{runningOn === 1 ? "" : "s"}
+              </>
+            )}
+          </p>
+        </div>
+        {canManage && latest && (
+          <div className="flex flex-wrap gap-2">
+            {totalVersions > 1 && (
+              <Button variant="outline" onClick={() => setCleanup(true)}>
+                Clean up old versions
+              </Button>
+            )}
+            {isImage ? (
+              <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
+                New version with changed settings
+              </Button>
+            ) : (
+              <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {version && (
+        <div className="flex items-center gap-3 rounded-md border border-border bg-card px-4 py-2 text-sm">
+          <span>
+            Showing version <span className="font-mono">{version}</span>
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => setSearchParams({})}>
+            Show all versions
+          </Button>
+        </div>
+      )}
+
+      {notice && <p className="rounded-md border border-border px-3 py-2 text-sm">{notice}</p>}
+
+      {error && (
+        <p className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">{error}</p>
+      )}
+
+      <ArtifactTable
+        artifacts={versions}
+        canManage={canManage}
+        canDeploy={canDeploy}
+        latestId={latest?.id}
+        showDevices
+        onNewVersion={setNewVersionFrom}
+        onDownload={(artifact) =>
+          artifact.kind === "os_image" && canSetUpDevices
+            ? setSetupImage(artifact)
+            : onDownload(artifact)
+        }
+        onDelete={onDelete}
+        onTogglePublished={kind === "os_image" ? onTogglePublished : undefined}
+        canPublish={canPublish}
+        deviceTypeNames={deviceTypeNames}
+        onEditDeviceTypes={setEditTypesOf}
+        organizationId={organizationId}
+        emptyMessage={
+          versionsQuery.isLoading
+            ? "Loading versions…"
+            : versionsQuery.isError
+              ? "Could not load the versions. Reload the page to try again."
+              : "No versions found."
+        }
+      />
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={page <= 1}
+            onClick={() => setPage((current) => Math.max(1, current - 1))}
+          >
+            Previous
+          </Button>
+          <span className="text-sm text-muted-foreground">
+            Page {page} of {totalPages}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={page >= totalPages}
+            onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+          >
+            Next
+          </Button>
+        </div>
+      )}
+
+      {showUpload && token && latest && (
+        <ArtifactUploadDialog
+          token={token}
+          organizationId={organizationId}
+          deviceTypes={typesQuery.data ?? []}
+          canPublish={canPublish}
+          basedOn={latest}
+          onClose={() => setShowUpload(false)}
+          onUploaded={async () => {
+            setShowUpload(false);
+            setSearchParams({});
+            await refresh();
+          }}
+        />
+      )}
+
+      {newVersionFrom && token && (
+        <ArtifactNewVersionDialog
+          token={token}
+          organizationId={organizationId}
+          source={newVersionFrom}
+          // Suggest a number after the newest version, not after an old one being copied.
+          suggestedVersion={suggestNextVersion(latest?.version ?? newVersionFrom.version)}
+          onClose={() => setNewVersionFrom(null)}
+          onCreated={async () => {
+            setNewVersionFrom(null);
+            setSearchParams({});
+            await refresh();
+          }}
+        />
+      )}
+
+      {setupImage && token && (
+        <DeviceSetupDialog
+          token={token}
+          organizationId={organizationId}
+          canCreateKey={canManageEnrollmentKeys(orgQuery.data?.current_user_role)}
+          image={setupImage}
+          onDownloadImage={onDownload}
+          onClose={() => setSetupImage(null)}
+        />
+      )}
+
+      {editTypesOf && token && (
+        <ArtifactDeviceTypesDialog
+          token={token}
+          organizationId={organizationId}
+          artifact={editTypesOf}
+          deviceTypes={typesQuery.data ?? []}
+          onClose={() => setEditTypesOf(null)}
+          onSaved={async () => {
+            setEditTypesOf(null);
+            await refresh();
+          }}
+        />
+      )}
+      {cleanup && latest && token && (
+        <ArtifactCleanupDialog
+          token={token}
+          organizationId={organizationId}
+          artifact={latest}
+          onClose={() => setCleanup(false)}
+          onDone={(deleted) => {
+            setCleanup(false);
+            setNotice(`Deleted ${deleted} old version${deleted === 1 ? "" : "s"}.`);
+            void refresh();
+          }}
+        />
+      )}
+    </section>
+  );
+}

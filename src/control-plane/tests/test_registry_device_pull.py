@@ -1,4 +1,4 @@
-"""Registry images in releases: pinning, platforms and device pulls."""
+"""Registry images in deploys: pinning, platforms and device pulls."""
 
 from __future__ import annotations
 
@@ -8,13 +8,16 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.models import Artifact
+from app.artifacts.registry_images import sync_registry_artifact
 from app.core.exceptions import ValidationAppError
+from app.deployments.kinds import DockerComposeSpec, WorkloadKind
+from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
 from app.registry import images as registry_images
 from app.registry.images import RegistryImages, image_architecture
-from app.releases.kinds import DockerComposeSpec, ReleaseKind
-from app.releases.models import Release
 from tests.test_deployments import _register_device
 from tests.test_registry import HOST, _access, _login, _setup, _token, registry, registry_settings  # noqa: F401
 from tests.test_registry_catalog import FakeRegistry
@@ -32,22 +35,28 @@ def fake(registry: TestClient, monkeypatch: pytest.MonkeyPatch) -> FakeRegistry:
 
     value = Fake()
     monkeypatch.setattr(registry_images, "registry_client", lambda session, settings: value)
-    for name in ("app.releases.service", "app.deployments.service"):
+    for name in ("app.deployments.apps", "app.deployments.service"):
         monkeypatch.setattr(f"{name}.RegistryImages", lambda s, *_: RegistryImages(s, registry_settings(), value))
     return value
 
 
-def _release(client: TestClient, org, headers, image: str, version: str = "1", **spec):
-    return client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": "web",
-            "version": version,
-            "kind": "docker",
-            "spec": {"container_name": "web", "image": image, "registry": "meteorcloud", **spec},
-        },
+def _artifact(db_session: Session, org, fake: FakeRegistry, image: str = "web:1.0") -> dict:
+    """The artifact version a push of ``image`` makes (pinned like a push notification would)."""
+    pinned = RegistryImages(db_session, registry_settings(), fake).pin(org.id, {"image": image}, None)
+    prefix, _, tag = pinned["image"].rpartition(":")
+    artifact = sync_registry_artifact(
+        db_session,
+        organization_id=org.id,
+        repository=prefix.split("/", 2)[-1],
+        tag=tag,
+        image_ref=pinned["image"],
+        digest=pinned["image_digest"],
+        size_bytes=1,
+        platforms=[],
     )
+    artifact.spec = {"container_name": "web"}
+    db_session.commit()
+    return {"id": str(artifact.id), "image_digest": artifact.image_digest}
 
 
 def _device(client: TestClient, org, headers, name: str = "pi", mac: str = "aa:bb:cc:dd:ee:01"):
@@ -58,11 +67,11 @@ def _device(client: TestClient, org, headers, name: str = "pi", mac: str = "aa:b
     return registered["device_id"], {"Authorization": f"Bearer {registered['device_token']}"}
 
 
-def _deploy(client: TestClient, org, headers, release_id: str, *device_ids: str):
+def _deploy(client: TestClient, org, headers, artifact_id: str, *device_ids: str):
     return client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release_id, "target": {"device_ids": list(device_ids)}},
+        json={"artifact_id": artifact_id, "target": {"device_ids": list(device_ids)}},
     )
 
 
@@ -73,18 +82,16 @@ def _pull_token(client: TestClient, device_headers):
 @pytest.mark.parametrize(
     "image", ["web:1.0", f"{HOST}/acme/web:1.0", f"web:1.0@{DIGEST_A}", f"{HOST}/acme/web:1.0@{DIGEST_A}"]
 )
-def test_release_is_pinned_to_the_registry(
+def test_images_are_pinned_to_the_registry(
     registry: TestClient,  # noqa: F811
     db_session: Session,
     fake: FakeRegistry,
     image: str,
 ) -> None:
-    org, headers = _setup(registry, db_session)
+    org, _ = _setup(registry, db_session)
     fake.push("acme/web", "1.0")
-    response = _release(registry, org, headers, image)
-    assert response.status_code == 201, response.text
-    spec = response.json()["spec"]
-    assert (spec["image"], spec["image_digest"]) == (f"{HOST}/acme/web:1.0", DIGEST_A)
+    pinned = RegistryImages(db_session, registry_settings(), fake).pin(org.id, {"image": image}, None)
+    assert (pinned["image"], pinned["image_digest"]) == (f"{HOST}/acme/web:1.0", DIGEST_A)
 
 
 @pytest.mark.parametrize(
@@ -92,50 +99,27 @@ def test_release_is_pinned_to_the_registry(
     [
         ("web:2.0", "image_not_found"),
         (f"web@{DIGEST_B}", "image_not_found"),
-        (f"{HOST}/other/web:1.0", "invalid_release_spec"),
-        (f"{HOST}/acme", "invalid_release_spec"),
-        ("../other/web:1.0", "invalid_release_spec"),
-        ("evil.example.com:5000/acme/web:1.0", "invalid_release_spec"),
+        (f"{HOST}/other/web:1.0", "invalid_deploy_spec"),
+        (f"{HOST}/acme", "invalid_deploy_spec"),
+        ("../other/web:1.0", "invalid_deploy_spec"),
+        ("evil.example.com:5000/acme/web:1.0", "invalid_deploy_spec"),
         ("other/web:1.0", "image_not_found"),
-        ("Web", "invalid_release_spec"),
+        ("Web", "invalid_deploy_spec"),
     ],
 )
-def test_release_refuses_images_outside_the_namespace(
+def test_images_outside_the_namespace_are_refused(
     registry: TestClient,  # noqa: F811
     db_session: Session,
     fake: FakeRegistry,
     image: str,
     code: str,
 ) -> None:
-    org, headers = _setup(registry, db_session)
+    org, _ = _setup(registry, db_session)
     fake.push("acme/web", "1.0")
     fake.push("other/web", "1.0")
-    response = _release(registry, org, headers, image)
-    assert (response.status_code, response.json()["error"]["code"]) == (422, code)
-
-
-def test_editing_keeps_the_pin(registry: TestClient, db_session: Session, fake: FakeRegistry) -> None:  # noqa: F811
-    org, headers = _setup(registry, db_session)
-    fake.push("acme/web", "1.0")
-    release = _release(registry, org, headers, "web:1.0").json()
-    fake.push("acme/web", "1.0", "b")
-    spec = {**release["spec"], "env": {"A": "1"}}
-    url = f"/api/v1/organizations/{org.id}/releases/{release['id']}"
-    edited = registry.patch(url, headers=headers, json={"spec": spec})
-    assert edited.status_code == 200, edited.text
-    assert edited.json()["spec"]["image_digest"] == DIGEST_A
-    fake.down = True
-    assert _release(registry, org, headers, "web:1.0", "2").status_code == 503
-
-
-def test_specs_without_the_registry_keep_their_shape(registry: TestClient, db_session: Session) -> None:  # noqa: F811
-    org, headers = _setup(registry, db_session)
-    response = registry.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={"name": "x", "version": "1", "kind": "docker", "spec": {"container_name": "x", "image": "nginx:1"}},
-    )
-    assert "registry" not in response.json()["spec"]
+    with pytest.raises(ValidationAppError) as exc:
+        RegistryImages(db_session, registry_settings(), fake).pin(org.id, {"image": image}, None)
+    assert exc.value.code == code
 
 
 def test_device_pulls_only_what_is_desired(
@@ -148,7 +132,7 @@ def test_device_pulls_only_what_is_desired(
     device_id, device_headers = _device(registry, org, headers)
     _, stranger = _device(registry, org, headers, "pi2", "aa:bb:cc:dd:ee:02")
     assert _pull_token(registry, device_headers).status_code == 404
-    release = _release(registry, org, headers, "web:1.0").json()
+    release = _artifact(db_session, org, fake)
     deployed = _deploy(registry, org, headers, release["id"], device_id)
     assert deployed.status_code == 201, deployed.text
     assert _pull_token(registry, stranger).status_code == 404
@@ -177,7 +161,7 @@ def test_disabled_device_and_forged_passwords(
     org, headers = _setup(registry, db_session)
     fake.push("acme/web", "1.0")
     device_id, device_headers = _device(registry, org, headers)
-    _deploy(registry, org, headers, _release(registry, org, headers, "web:1.0").json()["id"], device_id)
+    _deploy(registry, org, headers, _artifact(db_session, org, fake)["id"], device_id)
     password = _pull_token(registry, device_headers).json()["password"]
 
     # An access token is not a password.
@@ -205,7 +189,7 @@ def test_platform_mismatch(registry: TestClient, db_session: Session, fake: Fake
     registry.get(f"/api/v1/organizations/{org.id}/registry", headers=headers)  # claims the namespace
     fake.push("acme/web", "1.0")
     CatalogService(db_session, registry_settings(), fake).reconcile()  # linux/arm64
-    release = _release(registry, org, headers, "web:1.0").json()
+    release = _artifact(db_session, org, fake)
     ids = {}
     for number, architecture in enumerate(("x86_64", "aarch64", None)):
         device_id, _ = _device(registry, org, headers, f"d{number}", f"aa:bb:cc:dd:ee:1{number}")
@@ -230,7 +214,7 @@ def test_platform_check_outlives_the_tag(registry: TestClient, db_session: Sessi
     registry.get(f"/api/v1/organizations/{org.id}/registry", headers=headers)  # claims the namespace
     fake.push("acme/web", "1.0")
     fake.push("acme/web", "kept")  # the registry still has the old digest after the tag moves
-    release = _release(registry, org, headers, "web:1.0").json()
+    release = _artifact(db_session, org, fake)
     device_id, _ = _device(registry, org, headers)
     db_session.get(Device, uuid.UUID(device_id)).architecture = "x86_64"
     db_session.commit()
@@ -252,7 +236,7 @@ def test_platforms_are_read_once_per_deployment(
 ) -> None:
     org, headers = _setup(registry, db_session)
     fake.push("acme/web", "1.0")
-    release = _release(registry, org, headers, "web:1.0").json()
+    release = _artifact(db_session, org, fake)
     ids = [_device(registry, org, headers, f"d{n}", f"aa:bb:cc:dd:ee:2{n}")[0] for n in range(3)]
     for device_id in ids:
         db_session.get(Device, uuid.UUID(device_id)).architecture = "aarch64"
@@ -316,15 +300,23 @@ def test_compose_images_are_pinned_and_pullable(
             images.pin_all(org.id, {"registry_images": [bad]}, None)
 
     device_id, device_headers = _device(registry, org, headers)
-    release = Release(
-        organization_id=org.id, name="shop", version="1", kind=ReleaseKind.DOCKER_COMPOSE, spec=pinned
+    artifact = Artifact(
+        organization_id=org.id, name="shop", version="1", kind=ArtifactKind.DOCKER_COMPOSE,
+        source=ArtifactSource.FILE, storage_key="test/shop", checksum_sha256="0" * 64, size_bytes=1,
+        file_name="compose.yaml", content_type="application/yaml",
     )  # fmt: skip
-    db_session.add(release)
+    db_session.add(artifact)
+    db_session.flush()
+    deployment = Deployment(
+        organization_id=org.id, artifact_id=artifact.id, kind=WorkloadKind.DOCKER_COMPOSE.value,
+        workload_key="shop", spec=pinned, target={}, rollout={}, status="completed", provider="native",
+    )  # fmt: skip
+    db_session.add(deployment)
     db_session.flush()
     db_session.add(
         DeviceSoftware(
             organization_id=org.id, device_id=uuid.UUID(device_id), workload_key="shop", kind="docker_compose",
-            desired_release_id=release.id, desired_spec=pinned,
+            desired_deployment_id=deployment.id, desired_spec=pinned,
         )
     )  # fmt: skip
     db_session.flush()
@@ -348,15 +340,16 @@ def test_compose_platforms_outlive_the_tag(registry: TestClient, db_session: Ses
     assert images.platform_mismatch(platforms, Device(architecture="aarch64")) is None
 
 
-def _kairos_release(client: TestClient, org, headers, image: str, version: str, artifact_name: str):
+def _kairos_update(client: TestClient, db_session: Session, org, headers, fake, image: str, artifact_name: str):
+    """A pushed image made into a Kairos OS update (a new version of kind os_update)."""
+    pushed = _artifact(db_session, org, fake, image)
     return client.post(
-        f"/api/v1/organizations/{org.id}/releases",
+        f"/api/v1/organizations/{org.id}/artifacts/{pushed['id']}/versions",
         headers=headers,
         json={
-            "name": "meteor-os",
-            "version": version,
-            "kind": "os_image",
-            "spec": {"engine": "kairos", "artifact_name": artifact_name, "image": image, "registry": "meteorcloud"},
+            "version": image.rpartition(":")[2],
+            "kind": "os_update",
+            "spec": {"engine": "kairos", "artifact_name": artifact_name},
         },
     )
 
@@ -368,7 +361,7 @@ def _kairos_device(client: TestClient, db_session: Session, org, headers, name: 
     device.agent_version = "0.6.0"
     device.metadata_ = {
         "capabilities": {
-            "deploy_kinds": ["docker", "os_image"],
+            "deploy_kinds": ["docker", "os_update"],
             "os": {"engine": "kairos", "device_type": "raspberrypi4_64", "booted": "meteor-os-1"},
         }
     }
@@ -376,7 +369,7 @@ def _kairos_device(client: TestClient, db_session: Session, org, headers, name: 
     return device_id, device_headers
 
 
-def test_kairos_os_release_skips_another_architecture(
+def test_kairos_os_update_skips_another_architecture(
     registry: TestClient,  # noqa: F811
     db_session: Session,
     fake: FakeRegistry,
@@ -387,19 +380,44 @@ def test_kairos_os_release_skips_another_architecture(
     registry.get(f"/api/v1/organizations/{org.id}/registry", headers=headers)  # claims the namespace
     fake.push("acme/os", "2.0")
     CatalogService(db_session, registry_settings(), fake).reconcile()  # linux/arm64
-    release = _kairos_release(registry, org, headers, "os:2.0", "2.0", "meteor-os-2")
-    assert release.status_code == 201, release.text
+    update = _kairos_update(registry, db_session, org, headers, fake, "os:2.0", "meteor-os-2")
+    assert update.status_code == 201, update.text
+    assert update.json()["kind"] == "os_update"
     pi, _ = _kairos_device(registry, db_session, org, headers, "pi", "aa:bb:cc:dd:ee:31", "aarch64")
     pc, _ = _kairos_device(registry, db_session, org, headers, "pc", "aa:bb:cc:dd:ee:32", "x86_64")
 
-    refused = _deploy(registry, org, headers, release.json()["id"], pc)
+    refused = _deploy(registry, org, headers, update.json()["id"], pc)
     assert refused.status_code == 422
-    assert refused.json()["error"]["code"] == "os_image_mismatch"
+    assert refused.json()["error"]["code"] == "os_update_mismatch"
     assert "linux/arm64" in refused.json()["error"]["message"]
-    mixed = _deploy(registry, org, headers, release.json()["id"], pi, pc)
+    mixed = _deploy(registry, org, headers, update.json()["id"], pi, pc)
     assert mixed.status_code == 201, mixed.text
     by_device = {d["device_id"]: d["status"] for d in mixed.json()["devices"]}
     assert by_device == {pi: "pending", pc: "skipped"}
+    assert mixed.json()["spec"]["registry"] == "meteorcloud"
+    assert mixed.json()["spec"]["image_digest"].startswith("sha256:")
+
+
+def test_only_a_registry_image_changes_kind(
+    registry: TestClient,  # noqa: F811
+    db_session: Session,
+    fake: FakeRegistry,
+) -> None:
+    org, headers = _setup(registry, db_session)
+    fake.push("acme/os", "2.0")
+    pushed = _artifact(db_session, org, fake, "os:2.0")
+    no_spec = registry.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{pushed['id']}/versions",
+        headers=headers,
+        json={"version": "2.0", "kind": "os_update"},
+    )
+    assert no_spec.status_code == 422
+    systemd = registry.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{pushed['id']}/versions",
+        headers=headers,
+        json={"version": "2.0", "kind": "systemd", "spec": {"unit_name": "x.service"}},
+    )
+    assert systemd.json()["error"]["code"] == "kind_change_not_allowed"
 
 
 def test_kairos_device_can_pull_the_os_it_rolls_back_to(
@@ -410,17 +428,19 @@ def test_kairos_device_can_pull_the_os_it_rolls_back_to(
     org, headers = _setup(registry, db_session)
     fake.push("acme/os-old", "1.0")
     fake.push("acme/os", "2.0")
-    old = _kairos_release(registry, org, headers, "os-old:1.0", "1.0", "meteor-os-1").json()
-    new = _kairos_release(registry, org, headers, "os:2.0", "2.0", "meteor-os-2").json()
+    old = _kairos_update(registry, db_session, org, headers, fake, "os-old:1.0", "meteor-os-1").json()
+    new = _kairos_update(registry, db_session, org, headers, fake, "os:2.0", "meteor-os-2").json()
     device_id, device_headers = _kairos_device(registry, db_session, org, headers, "pi", "aa:bb:cc:dd:ee:33", "aarch64")
-    assert _deploy(registry, org, headers, old["id"], device_id).status_code == 201
+    first = _deploy(registry, org, headers, old["id"], device_id)
+    assert first.status_code == 201, first.text
     row = db_session.query(DeviceSoftware).filter_by(device_id=uuid.UUID(device_id), workload_key="os").one()
-    row.installed_release_id, row.sync_status = uuid.UUID(old["id"]), "in_sync"
+    row.installed_deployment_id, row.sync_status = uuid.UUID(first.json()["id"]), "in_sync"
     db_session.commit()
 
     # The new OS is desired; until the device reports it installed, the old one
     # (another repository) stays pullable: a Kairos rollback re-installs it.
-    assert _deploy(registry, org, headers, new["id"], device_id).status_code == 201
+    second = _deploy(registry, org, headers, new["id"], device_id)
+    assert second.status_code == 201, second.text
     issued = registry.post("/api/v1/agent/registry/pull-token", headers=device_headers, json={"workload_key": "os"})
     assert issued.status_code == 200, issued.text
     scopes = ("repository:acme/os:pull", "repository:acme/os-old:pull", "repository:acme/other:pull")
@@ -431,7 +451,7 @@ def test_kairos_device_can_pull_the_os_it_rolls_back_to(
 
     # Once the new OS is installed, only it is pullable.
     db_session.refresh(row)
-    row.installed_release_id = uuid.UUID(new["id"])
+    row.installed_deployment_id = uuid.UUID(second.json()["id"])
     db_session.commit()
     again = registry.post("/api/v1/agent/registry/pull-token", headers=device_headers, json={"workload_key": "os"})
     assert _access(registry, db_session, again.json()["password"], *scopes) == {"acme/os": ["pull"]}

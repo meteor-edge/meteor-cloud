@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { listDeployments } from "@/api/fleet";
+import { cancelDeployment, listDeployments } from "@/api/fleet";
 import { DeploymentsPage } from "@/pages/deployments/DeploymentsPage";
 
 vi.mock("@/auth/AuthContext", () => ({
@@ -27,12 +28,14 @@ vi.mock("@/api/fleet", async () => {
         {
           id: "dep-1",
           organization_id: "org-1",
-          release_id: "rel-1",
-          release: {
-            id: "rel-1",
+          artifact_id: "art-1",
+          artifact: {
+            id: "art-1",
             name: "camera-agent",
             version: "1.2.0",
             kind: "systemd",
+            source: "file",
+            image_ref: null,
           },
           name: "Plant A rollout",
           target: {},
@@ -60,7 +63,8 @@ vi.mock("@/api/fleet", async () => {
       page: 1,
       page_size: 20,
     })),
-    getRelease: vi.fn(async () => ({ id: "rel-1", name: "camera-agent", version: "1.2.0" })),
+    getArtifact: vi.fn(async () => ({ id: "art-1", name: "camera-agent", version: "1.2.0" })),
+    cancelDeployment: vi.fn(async () => ({})),
   };
 });
 
@@ -72,10 +76,7 @@ function renderPage(path = "/organizations/org-1/deployments") {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route
-            path="/organizations/:organizationId/deployments"
-            element={<DeploymentsPage />}
-          />
+          <Route path="/organizations/:organizationId/deployments" element={<DeploymentsPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -94,18 +95,31 @@ describe("DeploymentsPage", () => {
     expect(screen.getByRole("button", { name: /^deploy$/i })).toBeInTheDocument();
   });
 
-  it("links each Deploy to its release", async () => {
+  it("links each Deploy to its artifact version", async () => {
     renderPage();
     expect(await screen.findByRole("link", { name: "camera-agent 1.2.0" })).toHaveAttribute(
       "href",
-      "/organizations/org-1/releases?search=camera-agent",
+      "/organizations/org-1/artifacts/systemd/camera-agent?version=1.2.0",
     );
   });
 
-  it("filters to one release's Deploys", async () => {
-    renderPage("/organizations/org-1/deployments?release_id=rel-1");
-    expect(await screen.findByText(/deploys of release/i)).toBeInTheDocument();
-    expect(vi.mocked(listDeployments).mock.calls[0][2]).toMatchObject({ release_id: "rel-1" });
-    expect(await screen.findByText("camera-agent 1.2.0", { selector: "strong" })).toBeInTheDocument();
+  it("filters to one artifact version's Deploys", async () => {
+    renderPage("/organizations/org-1/deployments?artifact_id=art-1");
+    expect(await screen.findByText(/deploys of/i)).toBeInTheDocument();
+    expect(vi.mocked(listDeployments).mock.calls[0][2]).toMatchObject({ artifact_id: "art-1" });
+    expect(
+      await screen.findByText("camera-agent 1.2.0", { selector: "strong" }),
+    ).toBeInTheDocument();
+  });
+
+  it("cancels a running Deploy from its row", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Cancel Plant A rollout" }));
+    expect(cancelDeployment).toHaveBeenCalledWith("test-token", "org-1", "dep-1");
+    // An immediate Deploy in progress offers no pause, and nothing to roll back yet.
+    expect(screen.queryByRole("button", { name: /^Pause/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Rollback/ })).not.toBeInTheDocument();
   });
 });

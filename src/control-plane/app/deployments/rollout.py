@@ -187,12 +187,7 @@ def plan_tick(
 
     threshold = config.failure_threshold_percent
     # Pausing only matters while devices are still waiting to be activated.
-    if (
-        threshold is not None
-        and candidates
-        and failed > 0
-        and failed * 100 >= threshold * (succeeded + failed)
-    ):
+    if threshold is not None and candidates and failed > 0 and failed * 100 >= threshold * (succeeded + failed):
         plan.pause_reason = PAUSE_FAILURE_THRESHOLD
         new_state["paused_reason"] = PAUSE_FAILURE_THRESHOLD
         new_state["paused_at"] = now.isoformat()
@@ -225,9 +220,7 @@ def plan_tick(
         if next_phase is None or not candidates:
             return plan
         delay = int(_phase_value(config.phases[next_phase], "delay_seconds") or 0)
-        anchor = (
-            _parse_time(new_state.get("phase_started_at")) if config.delay_from_phase_start else completed_at
-        )
+        anchor = _parse_time(new_state.get("phase_started_at")) if config.delay_from_phase_start else completed_at
         if delay and anchor is not None and now < anchor + timedelta(seconds=delay):
             return plan
         phase = next_phase

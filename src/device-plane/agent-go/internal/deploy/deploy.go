@@ -247,12 +247,12 @@ func (m *Module) event(ctx context.Context, r report) {
 		"health": r.health(),
 	}
 	if v, ok := r["installed_version"]; ok {
-		ev["release_version"] = v
+		ev["artifact_version"] = v
 	}
 	if e := r.lastError(); e != "" {
 		ev["error"] = e
 	}
-	seen := r.status() + "|" + runtime.Stringify(r["installed_release_id"]) + "|" + r.lastError()
+	seen := r.status() + "|" + runtime.Stringify(r["installed_deployment_id"]) + "|" + r.lastError()
 	if m.events[key] == seen {
 		return
 	}

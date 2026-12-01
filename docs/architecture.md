@@ -157,7 +157,7 @@ is the minimum, bump it for a new minor or major version) and publishes the sign
 | `MQTTGateway` | Data-plane HTTP → broker | other transports |
 | `MqttBroker` | `mosquitto`, `emqx`, `vernemq` | other broker names |
 | Telemetry last-value | PostgreSQL columns on `Device` | `timescale`, `clickhouse` |
-| `OTAProvider` | `none` | A/B OS updates are the `os_image` release kind on the native deploy provider ([OS updates](fleet/os-updates.md)) |
+| `OTAProvider` | `none` | A/B OS updates are the `os_update` artifact kind on the native deploy provider ([OS updates](fleet/os-updates.md)) |
 | `DeviceConnectivityProvider` | `wireguard`, `none` | other tunnels later |
 | `DeviceShellProvider` | `ssh_gateway`, `echo` (tests), `none` | MQTT PTY later |
 | `ObjectStorage` | `s3`, `filesystem` | — |

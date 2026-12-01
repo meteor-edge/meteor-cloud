@@ -492,7 +492,7 @@ func TestCapabilities(t *testing.T) {
 		c.DeviceType != "raspberrypi4_64" || c.Phase != "verifying" || !c.ExplicitCommit {
 		t.Errorf("capabilities = %+v", c)
 	}
-	if got := DeployKinds([]string{"docker"}, c); !slices.Equal(got, []string{"docker", "os_image"}) {
+	if got := DeployKinds([]string{"docker"}, c); !slices.Equal(got, []string{"docker", "os_update"}) {
 		t.Errorf("deploy kinds = %v", got)
 	}
 	if got := DeployKinds([]string{"docker"}, nil); !slices.Equal(got, []string{"docker"}) {

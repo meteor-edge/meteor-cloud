@@ -326,7 +326,7 @@ def test_deploy_optional_endpoint_single_device(client: TestClient, db_session: 
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [reg["device_id"]]},
             "endpoint": {
                 "hostname": f"camera.{org.slug}.meteor-edge.com",

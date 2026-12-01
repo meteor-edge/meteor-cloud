@@ -11,7 +11,8 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.artifacts.models import Artifact, ArtifactType
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import ArtifactCreate
 from app.artifacts.service import ArtifactService, ArtifactTooLargeError, safe_file_name
@@ -35,6 +36,8 @@ def service():
     service.organizations.get_for_user.return_value = (Mock(), Mock(role=OrganizationRole.OWNER, status="active"))
     service.artifacts = Mock(spec=ArtifactRepository)
     service.artifacts.find_duplicate.return_value = None
+    # Unshared content by default (a bare Mock is truthy); shared-content tests set True.
+    service.artifacts.others_share_content.return_value = False
     service.device_types = Mock(spec=DeviceTypeRepository)
     service.audit = Mock(spec=AuditRecorder)
     service.authz = Mock()
@@ -184,7 +187,8 @@ def download_args(service, upload_args):
         storage_key="image",
         name="OS",
         version="1.0",
-        type=ArtifactType.OS_IMAGE,
+        kind=ArtifactKind.OS_IMAGE,
+        source=ArtifactSource.FILE,
     )
     service.artifacts.get.return_value = artifact
     service.storage.put("image", BytesIO(b"content"))
@@ -274,8 +278,11 @@ def test_download_distinguishes_missing_content_from_storage_outage(service, dow
 
 def test_delete_preserves_content_when_metadata_commit_fails(service, download_args):
     service.session.commit.side_effect = RuntimeError("db offline")
+    service.storage.delete = Mock(wraps=service.storage.delete)
     with pytest.raises(RuntimeError, match="db offline"):
         service.delete_artifact(**download_args)
+    # The object is unshared, so only the order (commit first) keeps it.
+    service.storage.delete.assert_not_called()
     assert service.storage.exists("image")
 
 

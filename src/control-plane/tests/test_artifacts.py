@@ -27,7 +27,7 @@ def _device_type(client: TestClient, org_id, headers, name: str = "Raspberry Pi 
 
 
 def _upload(client: TestClient, org_id, headers, *, content: bytes = IMAGE, **fields):
-    data = {"name": "MeteorCloud OS", "version": "1.1", "type": "os_image", **fields}
+    data = {"name": "MeteorCloud OS", "version": "1.1", "kind": "os_image", **fields}
     return client.post(
         f"/api/v1/organizations/{org_id}/artifacts",
         headers=headers,
@@ -51,7 +51,7 @@ def test_upload_list_download_and_delete_os_image(
     uploaded = _upload(client, org.id, headers, device_type_id=device_type["id"], description="Stable")
     assert uploaded.status_code == 201, uploaded.text
     artifact = uploaded.json()
-    assert artifact["type"] == "os_image"
+    assert artifact["kind"] == "os_image"
     assert artifact["device_type_id"] == device_type["id"]
     assert artifact["size_bytes"] == len(IMAGE)
     assert artifact["checksum_sha256"] == hashlib.sha256(IMAGE).hexdigest()
@@ -64,11 +64,11 @@ def test_upload_list_download_and_delete_os_image(
     assert object_storage.objects[key][0] == IMAGE
 
     listed = client.get(
-        f"/api/v1/organizations/{org.id}/artifacts?device_type_id={device_type['id']}&type=os_image",
+        f"/api/v1/organizations/{org.id}/artifacts?device_type_id={device_type['id']}&kind=os_image",
         headers=headers,
     ).json()
     assert listed["total"] == 1
-    assert client.get(f"/api/v1/organizations/{org.id}/artifacts?type=firmware", headers=headers).json()["total"] == 0
+    assert client.get(f"/api/v1/organizations/{org.id}/artifacts?kind=systemd", headers=headers).json()["total"] == 0
 
     type_detail = client.get(f"/api/v1/organizations/{org.id}/device-types/{device_type['id']}", headers=headers)
     assert type_detail.json()["artifact_count"] == 1
@@ -100,8 +100,8 @@ def test_duplicate_version_rejected_but_other_device_type_allowed(client: TestCl
     assert _upload(client, org.id, headers, device_type_id=rpi4["id"], version="1.2").status_code == 201
 
     # Organization-wide artifacts (no device type) are unique as well.
-    assert _upload(client, org.id, headers, type="configuration").status_code == 201
-    assert _upload(client, org.id, headers, type="configuration").status_code == 409
+    assert _upload(client, org.id, headers, kind="docker_compose").status_code == 201
+    assert _upload(client, org.id, headers, kind="docker_compose").status_code == 409
 
     # Name and version uniqueness ignore case (DB unique index uses lower()).
     assert _upload(client, org.id, headers, name="Case OS", version="2.0").status_code == 201
@@ -151,7 +151,7 @@ def test_one_artifact_for_several_device_types(
     uploaded = client.post(
         f"{base}/artifacts",
         headers=headers,
-        data={"name": "MeteorCloud OS", "version": "1.1", "type": "os_image", "device_type_ids": [pi3, pi4]},
+        data={"name": "MeteorCloud OS", "version": "1.1", "kind": "os_image", "device_type_ids": [pi3, pi4]},
         files={"file": ("os.img", IMAGE, "application/octet-stream")},
     )
     assert uploaded.status_code == 201, uploaded.text
@@ -199,8 +199,8 @@ def test_upload_validation(client: TestClient, db_session: Session, object_stora
     assert bad_version.status_code == 422
     assert bad_version.json()["error"]["code"] == "validation_error"
 
-    bad_type = _upload(client, org.id, headers, type="docker_image")
-    assert bad_type.status_code == 422
+    bad_kind = _upload(client, org.id, headers, kind="docker_image")
+    assert bad_kind.status_code == 422
 
     bad_metadata = _upload(client, org.id, headers, metadata="not json")
     assert bad_metadata.status_code == 422

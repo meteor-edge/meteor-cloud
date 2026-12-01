@@ -23,7 +23,7 @@ var nameKeys = map[string]string{"docker": "container_name", "docker_compose": "
 
 func installedFrom(it item) Installed {
 	return Installed{Key: it.key(), Kind: it.kind(), Name: it.spec().Text(nameKeys[it.kind()], it.key()),
-		ReleaseID: runtime.Stringify(it["release_id"]), Version: it.version(), Started: it.spec().Bool("start", true)}
+		ReleaseID: runtime.Stringify(it["deployment_id"]), Version: it.version(), Started: it.spec().Bool("start", true)}
 }
 
 // InstalledWorkloads returns what the applied state says this device runs, by key.

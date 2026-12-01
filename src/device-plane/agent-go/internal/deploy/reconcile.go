@@ -61,7 +61,7 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 			continue
 		}
 		if it.kind() == osupdate.Kind && !c.r.osImage {
-			why := "This device has no A/B OS image, so it cannot install OS releases. Reflash it with an A/B image."
+			why := "This device has no A/B OS image, so it cannot install OS updates. Reflash it with an A/B image."
 			if c.r.osImageErr != nil {
 				why = "This device's A/B OS image file cannot be read: " + c.r.osImageErr.Error()
 			}
@@ -71,7 +71,7 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 			continue
 		}
 		if _, ok := c.r.runtimes[it.kind()]; !ok && it.kind() != osupdate.Kind {
-			reports = append(reports, failed(key, "Unsupported release kind: "+pyRepr(it["kind"])))
+			reports = append(reports, failed(key, "Unsupported deploy kind: "+pyRepr(it["kind"])))
 			attempts[key] = true
 			keep[key] = true
 			continue
@@ -233,7 +233,7 @@ func (c *cycle) install(ctx context.Context, it item, rec workload, had, wasAppl
 	var app *runtime.App
 	if binding(it) != nil {
 		if it.kind() == "systemd" {
-			return failed(key, "A MeteorCloud application binding needs a docker or docker_compose release."), nil
+			return failed(key, "A MeteorCloud application binding needs a docker or docker_compose workload."), nil
 		}
 		var err error
 		if app, err = c.creds.forApply(ctx, d.API, c.token, it); err != nil {
@@ -241,7 +241,7 @@ func (c *cycle) install(ctx context.Context, it item, rec workload, had, wasAppl
 		}
 		if _, ok := runtime.BoundEnv(it.spec().Env("env"), app)["METEORCLOUD_ENDPOINT"]; !ok {
 			return failed(key, "The control plane has no data plane address (DATA_PLANE_PUBLIC_URL). "+
-				"Set it, or set METEORCLOUD_ENDPOINT in the release env."), nil
+				"Set it, or set METEORCLOUD_ENDPOINT in the deploy env."), nil
 		}
 	}
 	rep, err := c.apply(ctx, it, app, wasApplied)
@@ -293,11 +293,11 @@ func (c *cycle) apply(ctx context.Context, it item, app *runtime.App, wasApplied
 		}
 		artifact = path
 	case kind == "systemd":
-		return failed(key, "systemd release is missing an artifact_id."), nil
+		return failed(key, "systemd deploy is missing an artifact_id."), nil
 	case kind == "docker_compose":
-		return failed(key, "docker_compose release is missing an artifact_id."), nil
+		return failed(key, "docker_compose deploy is missing an artifact_id."), nil
 	case it.spec().Text("image", "") == "":
-		return failed(key, "docker release needs an image name or a tarball artifact."), nil
+		return failed(key, "docker deploy needs an image name or a tarball artifact."), nil
 	}
 	c.progress(ctx, key, 100)
 	if c.refused {
@@ -307,7 +307,7 @@ func (c *cycle) apply(ctx context.Context, it item, app *runtime.App, wasApplied
 		return failed(key, c.r.kinds[kind].missing), nil
 	}
 	w := runtime.Workload{
-		Key: key, Kind: kind, Release: runtime.Stringify(it["release_id"]), Spec: it.spec(), Artifact: artifact, App: app,
+		Key: key, Kind: kind, Release: runtime.Stringify(it["deployment_id"]), Spec: it.spec(), Artifact: artifact, App: app,
 		// The same release applied again with a binding: its token file was
 		// lost, and the containers must be created again to mount the new one.
 		ForceRecreate: kind == "docker_compose" && app != nil && wasApplied,
@@ -325,7 +325,7 @@ func (c *cycle) apply(ctx context.Context, it item, app *runtime.App, wasApplied
 	}
 	if kind == "docker" && len(it.spec().Strings("secret_env")) > 0 {
 		w.SecretEnv = func(ctx context.Context) (map[string]string, error) {
-			env, err := c.r.d.API.ReleaseSecrets(ctx, c.token, key, w.Release)
+			env, err := c.r.d.API.DeploymentSecrets(ctx, c.token, key, w.Release)
 			if err != nil {
 				secretErr = err
 				return nil, runtime.Failf("Could not get the app's secrets: %s", message(err))

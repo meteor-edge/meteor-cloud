@@ -12,7 +12,7 @@ function artifact(overrides: Partial<Artifact>): Artifact {
     device_type_id: null,
     name: "camera-unit",
     version: "1.0",
-    type: "systemd",
+    kind: "systemd",
     description: null,
     file_name: "camera-agent.service",
     content_type: "text/plain",
@@ -22,7 +22,7 @@ function artifact(overrides: Partial<Artifact>): Artifact {
     created_by_user_id: null,
     created_at: "2026-10-16T12:00:00Z",
     updated_at: "2026-10-16T12:00:00Z",
-    release_count: 0,
+    deployment_count: 0,
     ...overrides,
   };
 }
@@ -41,23 +41,23 @@ function renderTable(artifacts: Artifact[]) {
   );
 }
 
-describe("ArtifactTable release links", () => {
-  it("links to the releases using an artifact and blocks deleting it", () => {
-    renderTable([artifact({ release_count: 2 })]);
-    expect(screen.getByRole("link", { name: "2 releases" })).toHaveAttribute(
+describe("ArtifactTable deploy links", () => {
+  it("links to a version's Deploys and keeps a deployed version", () => {
+    renderTable([artifact({ deployment_count: 2 })]);
+    expect(screen.getByRole("link", { name: "2 deploys" })).toHaveAttribute(
       "href",
-      "/organizations/org-1/releases?artifact_id=art-1",
+      "/organizations/org-1/deployments?artifact_id=art-1",
     );
     expect(screen.getByRole("button", { name: /^Delete/ })).toBeDisabled();
   });
 
-  it("offers Create release for installable types only", () => {
-    renderTable([artifact({}), artifact({ id: "art-2", type: "os_image", name: "rpi-os" })]);
-    const links = screen.getAllByRole("link", { name: "Create release" });
+  it("offers Deploy for workload kinds only", () => {
+    renderTable([artifact({}), artifact({ id: "art-2", kind: "os_image", name: "rpi-os" })]);
+    const links = screen.getAllByRole("link", { name: /^Deploy / });
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute(
       "href",
-      "/organizations/org-1/releases?create=1&artifact_id=art-1",
+      "/organizations/org-1/deployments?deploy=1&artifact_id=art-1",
     );
     expect(screen.getAllByRole("button", { name: /^Delete/ })[0]).toBeEnabled();
   });
@@ -66,7 +66,7 @@ describe("ArtifactTable release links", () => {
 describe("ArtifactTable Meteor Imager column", () => {
   it("shows a switch for OS images only and reports toggles", () => {
     const onTogglePublished = vi.fn();
-    const image = artifact({ id: "art-2", type: "os_image", name: "rpi-os", published: true });
+    const image = artifact({ id: "art-2", kind: "os_image", name: "rpi-os", published: true });
     render(
       <MemoryRouter>
         <ArtifactTable
@@ -90,7 +90,7 @@ describe("ArtifactTable Meteor Imager column", () => {
     render(
       <MemoryRouter>
         <ArtifactTable
-          artifacts={[artifact({ type: "os_image", name: "rpi-os" })]}
+          artifacts={[artifact({ kind: "os_image", name: "rpi-os" })]}
           canManage
           onDownload={vi.fn()}
           onDelete={vi.fn()}
@@ -98,11 +98,39 @@ describe("ArtifactTable Meteor Imager column", () => {
         />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("checkbox", { name: "Show rpi-os 1.0 in Meteor Imager" })).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Show rpi-os 1.0 in Meteor Imager" }),
+    ).toBeDisabled();
   });
 
   it("hides the column when no handler is given", () => {
-    renderTable([artifact({ type: "os_image" })]);
+    renderTable([artifact({ kind: "os_image" })]);
     expect(screen.queryByText("Meteor Imager")).not.toBeInTheDocument();
+  });
+});
+
+describe("ArtifactTable registry images", () => {
+  it("marks a moved tag and offers no download for an image", () => {
+    renderTable([
+      artifact({
+        kind: "docker",
+        name: "web",
+        version: "1.4",
+        source: "registry_image",
+        file_name: null,
+        checksum_sha256: null,
+        image_ref: "registry.example.com/acme/web:1.4",
+        image_digest: "sha256:" + "a".repeat(64),
+        tag_moved_at: "2026-12-01T10:00:00Z",
+      }),
+    ]);
+    expect(screen.getByText("tag moved")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Download/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the download for files", () => {
+    renderTable([artifact({})]);
+    expect(screen.queryByText("tag moved")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Download/ })).toBeInTheDocument();
   });
 });

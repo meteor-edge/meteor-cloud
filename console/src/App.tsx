@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
@@ -8,10 +9,10 @@ import { RegisterPage } from "@/pages/auth/RegisterPage";
 import { HealthPage } from "@/pages/HealthPage";
 import { LandingPage } from "@/pages/LandingPage";
 import { ArtifactsPage } from "@/pages/artifacts/ArtifactsPage";
+import { ArtifactVersionsPage } from "@/pages/artifacts/ArtifactVersionsPage";
 import { DeploymentDetailPage } from "@/pages/deployments/DeploymentDetailPage";
 import { DeploymentsPage } from "@/pages/deployments/DeploymentsPage";
 import { EndpointsPage } from "@/pages/endpoints/EndpointsPage";
-import { ReleasesPage } from "@/pages/releases/ReleasesPage";
 import { SoftwareDetailPage } from "@/pages/fleet/SoftwareDetailPage";
 import { DeviceDetailPage } from "@/pages/fleet/DeviceDetailPage";
 import { DeviceGroupDetailPage } from "@/pages/fleet/DeviceGroupDetailPage";
@@ -38,6 +39,9 @@ import { DeviceHealthPage } from "@/pages/rules/DeviceHealthPage";
 import { RuleEditorPage } from "@/pages/rules/RuleEditorPage";
 import { RulesPage } from "@/pages/rules/RulesPage";
 
+// The docs bundle all of docs/: loaded only when opened.
+const DocsPage = lazy(() => import("@/docs/DocsPage"));
+
 export function App() {
   return (
     <Routes>
@@ -45,6 +49,16 @@ export function App() {
         <Route path="login" element={<LoginPage />} />
         <Route path="register" element={<RegisterPage />} />
       </Route>
+
+      {/* Docs use the full page: no console sidebar or header, only a way back. */}
+      <Route
+        path="docs/*"
+        element={
+          <Suspense fallback={<p className="p-6 text-muted-foreground">Loading docs…</p>}>
+            <DocsPage />
+          </Suspense>
+        }
+      />
 
       <Route element={<AppLayout />}>
         <Route index element={<LandingPage />} />
@@ -226,10 +240,10 @@ export function App() {
           }
         />
         <Route
-          path="organizations/:organizationId/releases"
+          path="organizations/:organizationId/artifacts/:kind/:name"
           element={
             <ProtectedRoute>
-              <ReleasesPage />
+              <ArtifactVersionsPage />
             </ProtectedRoute>
           }
         />
@@ -295,12 +309,7 @@ export function App() {
         />
         <Route
           path="organizations/:organizationId/registration-tokens"
-          element={
-            <Navigate
-              to="../devices"
-              replace
-            />
-          }
+          element={<Navigate to="../devices" replace />}
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

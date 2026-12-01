@@ -31,10 +31,9 @@ How to use the product day to day.
 | Device-initiated enroll | [Enrollment API keys](fleet/enrollment-api-keys.md) · [Request / approve / claim](fleet/device-request-enrollment.md) · [First-boot image](../src/device-plane/agent-go/packaging/firstboot/README.md) |
 | Device HTTP auth & heartbeat | [Device authentication](fleet/device-authentication.md) · [Heartbeat](fleet/heartbeat.md) |
 | MQTT connectivity | [MQTT](fleet/mqtt.md) |
-| Artifacts (images, firmware, …) | [Artifacts](fleet/artifacts.md) |
+| Artifacts (Docker images, Compose, systemd, OS images) | [Artifacts](fleet/artifacts.md) |
 | Container registry (push images) | [Registry](registry.md) |
-| Releases (software versions) | [Releases](fleet/releases.md) |
-| Deployments (send a release) | [Deployments](fleet/deployments.md) · [Rollout strategies](fleet/deployments.md#rollout-strategies) |
+| Deployments (send an artifact version) | [Deployments](fleet/deployments.md) · [Rollout strategies](fleet/deployments.md#rollout-strategies) |
 | A/B OS updates (Mender default, Kairos optional) | [OS updates](fleet/os-updates.md) |
 | Signed updates (device-side verification, key rotation) | [Signed updates](fleet/signed-updates.md) |
 | Device VPN + browser SSH | [Connectivity](fleet/connectivity.md) |

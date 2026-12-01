@@ -3,7 +3,14 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getDeployment, listDevices, listEndpoints, redeployApp, runApp, suggestHostname } from "@/api/fleet";
+import {
+  getDeployment,
+  listDevices,
+  listEndpoints,
+  redeployApp,
+  runApp,
+  suggestHostname,
+} from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { getRegistry, listImages, listImageTags } from "@/api/registry";
 import { RunAppSheet, runState } from "@/components/apps/RunAppSheet";
@@ -23,13 +30,19 @@ vi.mock("@/api/registry", () => ({
   listImageTags: vi.fn(),
 }));
 
-function deployment(status: string, health: string | null = null, last_error: string | null = null) {
+function deployment(
+  status: string,
+  health: string | null = null,
+  last_error: string | null = null,
+) {
   return { id: "dep-1", devices: [{ status, health, last_error }] } as never;
 }
 
 function renderSheet(props: Partial<Parameters<typeof RunAppSheet>[0]> = {}) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <MemoryRouter>
         <RunAppSheet
           token="t"
@@ -73,7 +86,7 @@ describe("RunAppSheet", () => {
   it("runs the newest tag with default ports, follows the Deploy and opens the URL", async () => {
     vi.mocked(runApp).mockResolvedValue({
       workload_key: "web",
-      release_id: "rel-1",
+      artifact_id: "art-1",
       deployment: deployment("pending"),
     });
     vi.mocked(getDeployment).mockResolvedValue(deployment("succeeded", "healthy"));
@@ -135,7 +148,7 @@ describe("RunAppSheet", () => {
   it("edits an app: keeps stored secrets, removes deleted ones, sets limits", async () => {
     vi.mocked(redeployApp).mockResolvedValue({
       workload_key: "web",
-      release_id: "rel-2",
+      artifact_id: "art-2",
       deployment: deployment("pending"),
     });
     vi.mocked(getDeployment).mockResolvedValue(deployment("failed", null, "pull failed"));

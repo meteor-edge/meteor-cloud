@@ -14,9 +14,7 @@ class DeviceSoftwareRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def get_by_workload(
-        self, *, device_id: uuid.UUID, workload_key: str
-    ) -> DeviceSoftware | None:
+    def get_by_workload(self, *, device_id: uuid.UUID, workload_key: str) -> DeviceSoftware | None:
         return self.session.scalar(
             select(DeviceSoftware).where(
                 DeviceSoftware.device_id == device_id,

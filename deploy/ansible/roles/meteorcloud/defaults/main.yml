@@ -36,7 +36,8 @@ db_max_overflow: 10
 access_log: ""
 metrics_enabled: true
 registration_require_https: false
-docs_public_url: http://localhost:3000/docs
+# Empty: the console's own /docs page.
+docs_public_url: ""
 
 # Nightly backups (scripts/backup.sh, docs/backups.md): PostgreSQL, ClickHouse and
 # artifacts into {{ platform_root }}/backups, kept backup_retention_days days. Set

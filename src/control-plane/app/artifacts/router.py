@@ -13,8 +13,20 @@ from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
 from app.artifacts.dependencies import ArtifactSvc
-from app.artifacts.models import Artifact, ArtifactType
-from app.artifacts.schemas import ArtifactCreate, ArtifactDownloadLinkResponse, ArtifactResponse, ArtifactUpdate
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.models import Artifact
+from app.artifacts.schemas import (
+    ArtifactCreate,
+    ArtifactDownloadLinkResponse,
+    ArtifactPackageResponse,
+    ArtifactPruneRequest,
+    ArtifactPruneResponse,
+    ArtifactResponse,
+    ArtifactUpdate,
+    ArtifactVersionCreate,
+    ExternalImageCreate,
+    RunningDevice,
+)
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
 from app.ports.storage import StoredObject
@@ -27,21 +39,62 @@ def list_artifacts(
     organization_id: uuid.UUID,
     current_user: CurrentUser,
     service: ArtifactSvc,
-    type: Annotated[ArtifactType | None, Query()] = None,
+    kind: Annotated[ArtifactKind | None, Query()] = None,
+    source: Annotated[ArtifactSource | None, Query()] = None,
     device_type_id: Annotated[uuid.UUID | None, Query()] = None,
     version: Annotated[str | None, Query(max_length=64)] = None,
+    type: Annotated[str | None, Query(description="Removed: use kind", include_in_schema=False)] = None,
+    version_exact: Annotated[
+        bool, Query(description="Match version exactly (case-insensitive) instead of as a substring")
+    ] = False,
     search: Annotated[str | None, Query(max_length=120)] = None,
+    name: Annotated[
+        str | None, Query(max_length=120, description="Exact name: with kind, one artifact's versions")
+    ] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[ArtifactResponse]:
     """Return a filtered artifact page for an organization member."""
+    if type is not None:
+        # Ignoring it would return every kind.
+        raise RequestValidationError(
+            [{"loc": ("query", "type"), "msg": "type was renamed to kind", "type": "extra_forbidden"}]
+        )
     return service.list_artifacts(
         actor=current_user,
         organization_id=organization_id,
-        type=type,
+        kind=kind,
+        source=source,
         device_type_id=device_type_id,
         version=version,
+        version_exact=version_exact,
         search=search,
+        name=name,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/packages", response_model=Page[ArtifactPackageResponse])
+def list_artifact_packages(
+    organization_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+    kind: Annotated[ArtifactKind | None, Query()] = None,
+    device_type_id: Annotated[uuid.UUID | None, Query()] = None,
+    search: Annotated[str | None, Query(max_length=120)] = None,
+    name: Annotated[str | None, Query(max_length=120, description="Exact name (case-insensitive)")] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> Page[ArtifactPackageResponse]:
+    """Artifacts grouped by kind and name, with the latest version and how many devices run one."""
+    return service.list_packages(
+        actor=current_user,
+        organization_id=organization_id,
+        kind=kind,
+        device_type_id=device_type_id,
+        search=search,
+        name=name,
         page=page,
         page_size=page_size,
     )
@@ -55,7 +108,11 @@ def upload_artifact(
     file: Annotated[UploadFile, File()],
     name: Annotated[str, Form()],
     version: Annotated[str, Form()],
-    type: Annotated[str, Form()] = ArtifactType.OS_IMAGE.value,
+    kind: Annotated[str, Form()] = ArtifactKind.OS_IMAGE.value,
+    spec: Annotated[
+        str | None,
+        Form(description="JSON object: install defaults for docker, docker_compose and systemd artifacts"),
+    ] = None,
     device_type_ids: Annotated[
         list[str] | None,
         Form(description="Device types the artifact is for: repeat the field, or separate with commas"),
@@ -64,19 +121,27 @@ def upload_artifact(
     description: Annotated[str | None, Form()] = None,
     metadata: Annotated[str | None, Form(description="JSON object")] = None,
     published: Annotated[bool, Form(description="OS images only: list it in Meteor Imager")] = False,
+    type: Annotated[str | None, Form(description="Removed: use kind", include_in_schema=False)] = None,
 ) -> ArtifactResponse:
     """Validate multipart metadata and upload the file for an owner or admin.
 
-    Metadata is a JSON object; no device types means not hardware-specific.
-    Raise RequestValidationError for invalid JSON or metadata fields;
-    upload and authorization errors propagate from the service.
+    Metadata and spec are JSON objects; no device types means not hardware-specific.
+    Raise RequestValidationError for invalid JSON or metadata fields; a spec that does
+    not fit the kind, upload and authorization errors propagate from the service.
     """
+    if type is not None:
+        # Ignoring it would silently upload an os_image.
+        raise RequestValidationError(
+            [{"loc": ("body", "type"), "msg": "type was renamed to kind", "type": "extra_forbidden"}]
+        )
     try:
-        parsed_metadata = json.loads(metadata) if metadata else {}
+        parsed_metadata = _json_object_field("metadata", metadata) or {}
+        parsed_spec = _json_object_field("spec", spec)
         payload = ArtifactCreate(
             name=name,
             version=version,
-            type=type,
+            kind=kind,
+            spec=parsed_spec,
             # HTML forms send "" for an unselected option.
             device_type_ids=[
                 value.strip()
@@ -88,10 +153,6 @@ def upload_artifact(
             metadata=parsed_metadata,
             published=published,
         )
-    except json.JSONDecodeError as exc:
-        raise RequestValidationError(
-            [{"loc": ("body", "metadata"), "msg": "Metadata must be a JSON object", "type": "json_invalid"}]
-        ) from exc
     except ValidationError as exc:
         raise RequestValidationError(
             [{**error, "loc": ("body", *error["loc"])} for error in exc.errors(include_url=False)]
@@ -108,6 +169,32 @@ def upload_artifact(
     )
 
 
+@router.post("/images", response_model=ArtifactResponse, status_code=201)
+def create_external_image_artifact(
+    organization_id: uuid.UUID,
+    payload: ExternalImageCreate,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> ArtifactResponse:
+    """Artifact for an image in another registry (e.g. ``nginx:1.27``), pinned by digest when possible."""
+    return service.create_external_image(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+def _json_object_field(field: str, raw: str | None) -> dict | None:
+    """Parse an optional multipart field holding a JSON object; RequestValidationError otherwise."""
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        value = None
+    if not isinstance(value, dict):
+        raise RequestValidationError(
+            [{"loc": ("body", field), "msg": f"{field.capitalize()} must be a JSON object", "type": "json_invalid"}]
+        )
+    return value
+
+
 @router.get("/{artifact_id}", response_model=ArtifactResponse)
 def get_artifact(
     organization_id: uuid.UUID,
@@ -117,6 +204,20 @@ def get_artifact(
 ) -> ArtifactResponse:
     """Return artifact metadata after checking organization membership."""
     return service.get_artifact(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+
+
+@router.post("/{artifact_id}/versions", response_model=ArtifactResponse, status_code=201)
+def create_artifact_version(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    payload: ArtifactVersionCreate,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> ArtifactResponse:
+    """New version with this version's content and changed settings, without uploading again."""
+    return service.create_version(
+        actor=current_user, organization_id=organization_id, artifact_id=artifact_id, payload=payload
+    )
 
 
 @router.patch("/{artifact_id}", response_model=ArtifactResponse)
@@ -130,6 +231,36 @@ def update_artifact(
     """Change an artifact's device types, or show or hide an OS image in Meteor Imager."""
     return service.update_artifact(
         actor=current_user, organization_id=organization_id, artifact_id=artifact_id, payload=payload
+    )
+
+
+@router.get("/{artifact_id}/devices", response_model=list[RunningDevice])
+def list_running_devices(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> list[RunningDevice]:
+    """Devices with any version of this artifact installed, newest Deploy first."""
+    return service.running_devices(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+
+
+@router.post("/{artifact_id}/prune", response_model=ArtifactPruneResponse)
+def prune_artifact_versions(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    payload: ArtifactPruneRequest,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> ArtifactPruneResponse:
+    """Delete old versions of this artifact, keeping the newest ``keep``, deployed and published ones."""
+    return service.prune_versions(
+        actor=current_user,
+        organization_id=organization_id,
+        artifact_id=artifact_id,
+        keep=payload.keep,
+        dry_run=payload.dry_run,
+        expected_ids=payload.expected_ids,
     )
 
 
@@ -194,8 +325,8 @@ def stream_artifact(artifact: Artifact, stored: StoredObject) -> StreamingRespon
         media_type=artifact.content_type or stored.content_type or "application/octet-stream",
         headers={
             "Content-Length": str(stored.size),
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(artifact.file_name)}",
-            "X-Checksum-SHA256": artifact.checksum_sha256,
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(artifact.file_name or 'artifact')}",
+            "X-Checksum-SHA256": artifact.checksum_sha256 or "",
             "Cache-Control": "no-store",
         },
     )

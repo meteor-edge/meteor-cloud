@@ -288,7 +288,7 @@ def test_deploy_without_hostname_uses_suggestion(client: TestClient, db_session:
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [device["device_id"]]},
             "endpoint": {"port": 80},
         },
@@ -366,7 +366,7 @@ def test_redeploy_keeps_short_address_however_it_is_spelled(client: TestClient, 
     release = _docker_web_release(client, org.id, headers)
     device = _register_device(client, token, name="pi", mac="aa:bb:cc:dd:10:09")
     deployments = f"/api/v1/organizations/{org.id}/deployments"
-    body = {"release_id": release["id"], "target": {"device_ids": [device["device_id"]]}}
+    body = {"artifact_id": release["id"], "target": {"device_ids": [device["device_id"]]}}
     first = client.post(
         deployments, headers=headers, json={**body, "endpoint": {"hostname": f"old.{org.slug}.{DOMAIN}", "port": 80}}
     )

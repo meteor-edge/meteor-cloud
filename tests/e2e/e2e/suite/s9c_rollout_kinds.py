@@ -58,22 +58,16 @@ def activation_times(deployment: dict) -> list:
 def systemd_release(ctx, version: str) -> dict:
     unit = UNIT_TEMPLATE.format(version=version, run_id=ctx.run_id, version_file=UNIT_VERSION_FILE)
     artifact = upload_artifact(ctx, name=f"e2e-fleet-unit-{ctx.run_id}", version=version, kind="systemd",
-                               filename=UNIT, data=unit.encode(), content_type="text/plain")
-    return ctx.admin().call("POST", ctx.org_path("/releases"), json_body={
-        "name": f"e2e-fleet-unit-{ctx.run_id}", "version": version, "kind": "systemd",
-        "artifact_id": artifact["id"], "spec": {"unit_name": UNIT},
-    }, expect=(201,))
+                               filename=UNIT, data=unit.encode(), content_type="text/plain",
+                               spec={"unit_name": UNIT})
+    return artifact
 
 
 def compose_release(ctx, version: str) -> dict:
-    artifact = upload_artifact(ctx, name=f"e2e-fleet-compose-{ctx.run_id}", version=version,
-                               kind="docker_compose", filename="compose.yml",
-                               data=COMPOSE_FILE.format(port=COMPOSE_PORT).encode(), content_type="text/yaml")
-    return ctx.admin().call("POST", ctx.org_path("/releases"), json_body={
-        "name": f"e2e-fleet-compose-{ctx.run_id}", "version": version, "kind": "docker_compose",
-        "artifact_id": artifact["id"],
-        "spec": {"project_name": COMPOSE_PROJECT, "env": {"RUN_ID": ctx.run_id, "VERSION": version}},
-    }, expect=(201,))
+    return upload_artifact(ctx, name=f"e2e-fleet-compose-{ctx.run_id}", version=version,
+                           kind="docker_compose", filename="compose.yml",
+                           data=COMPOSE_FILE.format(port=COMPOSE_PORT).encode(), content_type="text/yaml",
+                           spec={"project_name": COMPOSE_PROJECT, "env": {"RUN_ID": ctx.run_id, "VERSION": version}})
 
 
 def unit_state(ctx, index: int) -> str:

@@ -1,0 +1,75 @@
+import type { ArtifactKind, DeploymentArtifactBrief, WorkloadKind } from "@/api/fleet";
+import { artifactVersionsPath } from "@/components/artifacts/artifactTypes";
+
+const WORKLOAD_KINDS: readonly WorkloadKind[] = ["systemd", "docker", "docker_compose", "os_update"];
+
+/** The workload kind a device installs this artifact kind as; null when it is not deployable. */
+export function workloadKindForArtifactKind(kind: ArtifactKind): WorkloadKind | null {
+  return (WORKLOAD_KINDS as readonly string[]).includes(kind) ? (kind as WorkloadKind) : null;
+}
+
+/** Deployments list filtered to the Deploys of one artifact version. */
+export function deploymentsForArtifactPath(organizationId: string, artifactId: string): string {
+  return `/organizations/${organizationId}/deployments?artifact_id=${encodeURIComponent(artifactId)}`;
+}
+
+/** The Deploy wizard opened with this artifact version picked. */
+export function deployArtifactPath(organizationId: string, artifactId: string): string {
+  return `/organizations/${organizationId}/deployments?deploy=1&artifact_id=${encodeURIComponent(artifactId)}`;
+}
+
+/** An artifact version as the Deploy wizard shows it: what devices install and with which settings. */
+export type Deployable = {
+  id: string;
+  name: string;
+  version: string;
+  kind: WorkloadKind;
+  /** The artifact's install defaults, with the name the server gives when none is set. */
+  spec: Record<string, unknown>;
+};
+
+/** Like the server: ``team/web`` runs as container (or project) ``web``. */
+export function defaultWorkloadName(artifactName: string): string {
+  const last = artifactName.split("/").pop()?.toLowerCase() ?? "";
+  const cleaned = last.replace(/[^a-z0-9_.-]+/g, "-").replace(/^[-_.]+|[-_.]+$/g, "");
+  return cleaned.slice(0, 63).replace(/[-_.]+$/g, "") || "app";
+}
+
+export function deployableOf(artifact: {
+  id: string;
+  name: string;
+  version: string;
+  kind: ArtifactKind;
+  spec?: Record<string, unknown> | null;
+}): Deployable | null {
+  const kind = workloadKindForArtifactKind(artifact.kind);
+  if (!kind) return null;
+  const spec: Record<string, unknown> = { ...(artifact.spec ?? {}) };
+  if (kind === "docker" && !spec.container_name)
+    spec.container_name = defaultWorkloadName(artifact.name);
+  if (kind === "docker_compose" && !spec.project_name)
+    spec.project_name = defaultWorkloadName(artifact.name);
+  return { id: artifact.id, name: artifact.name, version: artifact.version, kind, spec };
+}
+
+/** "web 1.4" for a Deploy's artifact version; the id while it is not loaded. */
+export function deployedArtifactLabel(deployment: {
+  artifact: DeploymentArtifactBrief | null;
+  artifact_id: string;
+}): string {
+  return deployment.artifact
+    ? `${deployment.artifact.name} ${deployment.artifact.version}`
+    : deployment.artifact_id;
+}
+
+/** The artifact's versions page with this version shown. */
+export function deployedArtifactPath(
+  organizationId: string,
+  artifact: DeploymentArtifactBrief,
+): string {
+  return artifactVersionsPath(organizationId, {
+    kind: artifact.kind as ArtifactKind,
+    name: artifact.name,
+    version: artifact.version,
+  });
+}

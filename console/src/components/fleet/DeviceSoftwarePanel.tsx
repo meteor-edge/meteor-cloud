@@ -16,7 +16,7 @@ const SYNC_LABELS: Record<string, string> = {
   rolled_back: "Rolled back",
 };
 
-function releaseLabel(item: DeviceSoftware["desired_release"]): string {
+function deployLabel(item: DeviceSoftware["desired"]): string {
   if (!item) {
     return "—";
   }
@@ -79,13 +79,11 @@ export function DeviceSoftwarePanel({
       <div className="rounded-lg border border-dashed border-border bg-card/50 p-6 text-center">
         <p className="text-sm font-medium">No software assigned</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Deploy a release to this device to set desired software.
+          Deploy an artifact to this device to set desired software.
         </p>
         {canDeploy && (
           <Button type="button" className="mt-4" asChild>
-            <Link to={deployHref}>
-              Deploy a release
-            </Link>
+            <Link to={deployHref}>Deploy software</Link>
           </Button>
         )}
       </div>
@@ -97,94 +95,92 @@ export function DeviceSoftwarePanel({
       {canDeploy && (
         <div className="flex justify-end">
           <Button type="button" size="sm" asChild>
-            <Link to={deployHref}>Deploy a release</Link>
+            <Link to={deployHref}>Deploy software</Link>
           </Button>
         </div>
       )}
       <div className="overflow-x-auto rounded-md border border-border">
-      <table className="w-full min-w-[640px] text-left text-sm">
-        <thead className="border-b border-border bg-muted/40 text-muted-foreground">
-          <tr>
-            <th className="px-4 py-3 font-medium">Workload</th>
-            <th className="px-4 py-3 font-medium">Desired</th>
-            <th className="px-4 py-3 font-medium">Installed</th>
-            <th className="px-4 py-3 font-medium">Sync</th>
-            <th className="px-4 py-3 font-medium">Health</th>
-            <th className="px-4 py-3 font-medium">Error</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((row) => (
-            <tr key={row.id} className="border-b border-border last:border-0">
-              <td className="px-4 py-3">
-                <Link
-                  to={`/organizations/${organizationId}/devices/${deviceId}/software/${row.id}`}
-                  className="font-medium text-link hover:underline"
-                >
-                  {row.workload_key}
-                </Link>
-                {availableEndpoints
-                  .filter(
-                    (endpoint) =>
-                      endpoint.device_software_id === row.id ||
-                      endpoint.workload_key === row.workload_key,
-                  )
-                  .map((endpoint) => (
-                    <a
-                      key={endpoint.id}
-                      href={endpoint.public_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="mt-1 block break-all text-xs text-link hover:underline"
-                    >
-                      {endpoint.hostname}
-                    </a>
-                  ))}
-              </td>
-              <td className="px-4 py-3">{releaseLabel(row.desired_release)}</td>
-              <td className="px-4 py-3">
-                {row.installed_release
-                  ? releaseLabel(row.installed_release)
-                  : row.installed_version || "—"}
-              </td>
-              <td className="px-4 py-3">
-                {SYNC_LABELS[row.sync_status] ?? row.sync_status}
-                {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
-                {osPhaseLabel(row.phase) && (
-                  <span className="block text-xs text-muted-foreground">{osPhaseLabel(row.phase)}</span>
-                )}
-              </td>
-              <td className="px-4 py-3">
-                {row.stopped_by_user ? (
-                  <StoppedBadge />
-                ) : (
-                  <HealthBadge status={row.health} stale={!deviceOnline} />
-                )}
-                {row.reported_at && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    reported {formatRelativeTime(row.reported_at)}
-                  </p>
-                )}
-              </td>
-              <td className="px-4 py-3 text-muted-foreground">
-                {row.last_error || "—"}
-                {onViewLogs && (row.health === "unhealthy" || row.last_error) && (
-                  <a
-                    href="#device-logs"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      onViewLogs();
-                    }}
-                    className="ml-2 whitespace-nowrap text-link hover:underline"
-                  >
-                    View logs
-                  </a>
-                )}
-              </td>
+        <table className="w-full min-w-[640px] text-left text-sm">
+          <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+            <tr>
+              <th className="px-4 py-3 font-medium">Workload</th>
+              <th className="px-4 py-3 font-medium">Desired</th>
+              <th className="px-4 py-3 font-medium">Installed</th>
+              <th className="px-4 py-3 font-medium">Sync</th>
+              <th className="px-4 py-3 font-medium">Health</th>
+              <th className="px-4 py-3 font-medium">Error</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {items.map((row) => (
+              <tr key={row.id} className="border-b border-border last:border-0">
+                <td className="px-4 py-3">
+                  <Link
+                    to={`/organizations/${organizationId}/devices/${deviceId}/software/${row.id}`}
+                    className="font-medium text-link hover:underline"
+                  >
+                    {row.workload_key}
+                  </Link>
+                  {availableEndpoints
+                    .filter(
+                      (endpoint) =>
+                        endpoint.device_software_id === row.id ||
+                        endpoint.workload_key === row.workload_key,
+                    )
+                    .map((endpoint) => (
+                      <a
+                        key={endpoint.id}
+                        href={endpoint.public_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 block break-all text-xs text-link hover:underline"
+                      >
+                        {endpoint.hostname}
+                      </a>
+                    ))}
+                </td>
+                <td className="px-4 py-3">{deployLabel(row.desired)}</td>
+                <td className="px-4 py-3">
+                  {row.installed ? deployLabel(row.installed) : row.installed_version || "—"}
+                </td>
+                <td className="px-4 py-3">
+                  {SYNC_LABELS[row.sync_status] ?? row.sync_status}
+                  {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
+                  {osPhaseLabel(row.phase) && (
+                    <span className="block text-xs text-muted-foreground">{osPhaseLabel(row.phase)}</span>
+                  )}
+                </td>
+                <td className="px-4 py-3">
+                  {row.stopped_by_user ? (
+                    <StoppedBadge />
+                  ) : (
+                    <HealthBadge status={row.health} stale={!deviceOnline} />
+                  )}
+                  {row.reported_at && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      reported {formatRelativeTime(row.reported_at)}
+                    </p>
+                  )}
+                </td>
+                <td className="px-4 py-3 text-muted-foreground">
+                  {row.last_error || "—"}
+                  {onViewLogs && (row.health === "unhealthy" || row.last_error) && (
+                    <a
+                      href="#device-logs"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        onViewLogs();
+                      }}
+                      className="ml-2 whitespace-nowrap text-link hover:underline"
+                    >
+                      View logs
+                    </a>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );
