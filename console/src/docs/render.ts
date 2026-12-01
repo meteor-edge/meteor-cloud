@@ -6,9 +6,14 @@ const REPO_BLOB = "https://github.com/meteor-edge/meteor-cloud/blob/master/";
 
 /** GitHub-style heading ids, so links like `page.md#some-heading` work. */
 export function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/<[^>]+>/g, "")
+  let str = text.toLowerCase();
+  let previous: string;
+  do {
+    previous = str;
+    str = str.replace(/<[^>]+>/g, "");
+  } while (str !== previous);
+
+  return str
     .replace(/[^\p{L}\p{N}\s-]/gu, "")
     .trim()
     .replace(/\s/g, "-");
