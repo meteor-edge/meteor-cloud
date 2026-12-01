@@ -12,6 +12,8 @@ export default defineConfig({
   server: {
     host: true,
     port: 5173,
+    // The docs page bundles ../docs (the repository's docs/ folder).
+    fs: { allow: [__dirname, path.resolve(__dirname, "../docs")] },
   },
   test: {
     environment: "jsdom",

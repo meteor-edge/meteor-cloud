@@ -1,6 +1,6 @@
 # Operator console
 
-The console is the operator UI in this repository (`console/`). The browser talks **only** to the control-plane API (`VITE_API_BASE_URL`). Product docs links use `VITE_DOCS_BASE_URL` (default points at [meteor-edge.com](https://meteor-edge.com) docs in production).
+The console is the operator UI in this repository (`console/`). The browser talks **only** to the control-plane API (`VITE_API_BASE_URL`). **Documentation** (sidebar, header, footer) opens the console's own `/docs` page: this `docs/` folder, starting at [README](README.md), with a page list, working links between pages (links to files outside `docs/` open on GitHub) and search. Set `VITE_DOCS_BASE_URL` to link another docs site instead.
 
 ## Local development
 
@@ -14,10 +14,10 @@ Full stack (API + console + optional MQTT): `make dev`. See [Getting started](ge
 ## Production image
 
 ```bash
-docker build -f infrastructure/docker/Dockerfile.console \
+# docs=docs: the docs/ folder the /docs page is built from
+docker build --build-context docs=docs \
   --build-arg VITE_API_BASE_URL=https://api.example.com \
-  --build-arg VITE_DOCS_BASE_URL=https://meteor-edge.com/docs \
-  -t ghcr.io/meteor-edge/meteorcloud-console:0.1.0 .
+  -t ghcr.io/meteor-edge/meteorcloud-console:0.1.0 console
 ```
 
 Compose and Helm deploy the console next to the control plane. Point `VITE_API_BASE_URL` at the public API origin operators will use.
