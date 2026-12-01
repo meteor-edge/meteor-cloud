@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"time"
 
 	"meteorcloud/meteorcli/internal/config"
@@ -59,6 +61,7 @@ func (g Guard) Arm(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	g.handBack()
 	wait, err := g.waiting(r)
 	if err != nil {
 		return err
@@ -89,12 +92,40 @@ func (g Guard) Arm(ctx context.Context) error {
 // back and reboot. The decision and its record are made under the admission
 // lock the agent's commit takes too, re-reading the record and the engine
 // inside it, so a commit that lands at the same moment is never undone.
+//
+// The rollback is saved (rolling_back) before the engine is changed, and
+// again once the previous OS is selected. A failure returns an error and the
+// unit runs Expire again: in the same boot, a rollback record resumes where
+// it stopped (select the previous OS, or only ask for the reboot again); in
+// another boot, the reboot happened and there is nothing to do.
 func (g Guard) Expire(ctx context.Context, release string) error {
-	var r, before Record
+	reboot := false
 	err := Admit(g.Store, func() error {
-		var err error
-		if r, err = LoadRecord(g.Store); err != nil {
+		r, err := LoadRecord(g.Store)
+		if err != nil {
 			return err
+		}
+		g.handBack()
+		if r.Phase == PhaseRollingBack && !r.Lost && !r.Repin && r.ReleaseID == release && r.BootID != "" {
+			cur := g.BootID()
+			if cur == "" {
+				return errors.New("cannot read this boot's id")
+			}
+			if cur != r.BootID {
+				g.Log.Info("the OS rollback already rebooted; nothing to do")
+				return nil
+			}
+			if !r.Fallback {
+				if err := g.selectFallback(ctx); err != nil {
+					return err
+				}
+				r.Fallback = true
+				if err := g.save(r); err != nil {
+					g.Log.Error("save the OS rollback", "err", err)
+				}
+			}
+			reboot = true
+			return nil
 		}
 		wait, err := g.waiting(r)
 		if err != nil {
@@ -102,45 +133,73 @@ func (g Guard) Expire(ctx context.Context, release string) error {
 		}
 		if !wait || r.ReleaseID != release {
 			g.Log.Info("the OS update was confirmed or finished; nothing to do", "phase", r.Phase)
-			r = Record{}
 			return nil
 		}
 		st, err := g.Engine.State(ctx)
-		if err == nil && st.Booted == r.Target && st.Caps.ExplicitCommit && !st.Pending {
+		if err != nil {
+			// Never roll back blind: the commit may have succeeded and only its
+			// record failed. The unit tries again.
+			return fmt.Errorf("read the OS engine state: %w", err)
+		}
+		if st.Booted == r.Target && st.Caps.ExplicitCommit && !st.Pending {
 			g.Log.Info("the new OS is already committed")
-			r = Record{}
+			return nil
+		}
+		if r.From != "" && st.Booted == r.From && !st.Pending {
+			// The bootloader already returned to the previous OS; the agent
+			// records that when it runs.
+			g.Log.Info("the device already runs the previous OS", "os", r.From)
 			return nil
 		}
 		g.Log.Warn("the agent did not confirm the new OS in time; rolling back", "os", r.Target)
-		if err := g.Engine.Rollback(ctx); err != nil {
-			if !g.Engine.Caps().ExplicitCommit {
-				// Kairos keeps any OS that booted: rebooting without the fallback
-				// selected would boot this OS again. Fail, and the unit retries.
-				return fmt.Errorf("select the previous OS: %w", err)
-			}
-			// Mender: an uncommitted trial returns to the old slot on reboot anyway.
-			g.Log.Warn("engine rollback failed; rebooting without committing", "err", err)
-		}
-		before = r
 		r.LastError = "The agent did not confirm the new OS in time; the guard rolled it back."
-		r.BootID = g.BootID()
+		r.BootID, r.Fallback = g.BootID(), false
 		r.Phase, r.Since = PhaseRollingBack, time.Now().UTC()
 		if err := g.save(r); err != nil {
-			g.Log.Error("save the OS update state", "err", err)
+			return fmt.Errorf("save the OS rollback: %w", err)
 		}
+		if err := g.selectFallback(ctx); err != nil {
+			return err
+		}
+		r.Fallback = true
+		if err := g.save(r); err != nil {
+			g.Log.Error("save the OS rollback", "err", err)
+		}
+		reboot = true
 		return nil
 	})
-	if err != nil || r.Phase != PhaseRollingBack {
+	if err != nil || !reboot {
 		return err
 	}
 	if _, err := g.Run(ctx, "systemctl", "--no-block", "reboot"); err != nil {
-		// Put the waiting record back, so the unit's retry reaches the reboot again.
-		if serr := g.save(before); serr != nil {
-			g.Log.Error("restore the OS update state", "err", serr)
-		}
+		// The rollback record stays: the unit's retry in this boot asks only
+		// for the reboot.
 		return fmt.Errorf("reboot: %w", err)
 	}
 	return nil
+}
+
+// selectFallback makes the previous OS the next boot's.
+func (g Guard) selectFallback(ctx context.Context) error {
+	if err := g.Engine.Rollback(ctx); err != nil {
+		if !g.Engine.Caps().ExplicitCommit {
+			// Kairos keeps any OS that booted: rebooting without the fallback
+			// selected would boot this OS again. Fail, and the unit retries.
+			return fmt.Errorf("select the previous OS: %w", err)
+		}
+		// Mender: an uncommitted trial returns to the old slot on reboot anyway.
+		g.Log.Warn("engine rollback failed; rebooting without committing", "err", err)
+	}
+	return nil
+}
+
+// handBack gives os-update.json to the agent: a record the root side
+// replaced (a damaged file becomes a Lost record) must stay readable by it.
+func (g Guard) handBack() {
+	path := filepath.Join(g.Store.Dir(), recordFile)
+	if _, err := os.Stat(path); err == nil {
+		_ = g.Owner.Agent(path)
+	}
 }
 
 // save writes r (as root) and gives the file back to the agent.

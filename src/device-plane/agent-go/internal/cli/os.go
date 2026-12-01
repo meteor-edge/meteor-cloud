@@ -141,14 +141,21 @@ func (c *cappedLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// capture keeps the first max bytes of a tool's output and says whether more came.
+// capture keeps the first max bytes of a tool's output, for parsing, and
+// says whether more came. It also keeps the last osErrorExcerpt bytes, for an
+// error message: a tool says why it failed at the end of its output.
 type capture struct {
 	buf      bytes.Buffer
 	max      int
 	overflow bool
+	tail     []byte
 }
 
 func (c *capture) Write(p []byte) (int, error) {
+	c.tail = append(c.tail, p...)
+	if extra := len(c.tail) - osErrorExcerpt; extra > 0 {
+		c.tail = append(c.tail[:0], c.tail[extra:]...)
+	}
 	room := c.max - c.buf.Len()
 	if len(p) > room {
 		c.overflow = true
@@ -189,7 +196,7 @@ func runOSTool(log io.Writer) osengine.Runner {
 		w := &both{a: got, b: logged}
 		cmd.Stdout, cmd.Stderr = w, w
 		if err := cmd.Run(); err != nil {
-			return got.buf.Bytes(), fmt.Errorf("%s: %w: %s", name, err, excerpt(lastLines(got.buf.String(), 3), osErrorExcerpt))
+			return got.buf.Bytes(), fmt.Errorf("%s: %w: %s", name, err, excerpt(lastLines(string(got.tail), 3), osErrorExcerpt))
 		}
 		if got.overflow {
 			return got.buf.Bytes(), fmt.Errorf("%s printed more than %d KiB; its output was not read", name, osCaptureLimit>>10)

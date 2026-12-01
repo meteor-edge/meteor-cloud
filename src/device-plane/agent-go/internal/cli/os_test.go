@@ -144,3 +144,17 @@ func TestOSToolCaptureAndErrorAreBounded(t *testing.T) {
 		t.Errorf("excerpt of a short text = %q", e)
 	}
 }
+
+func TestOSToolErrorQuotesTheEndOfTheOutput(t *testing.T) {
+	c := &capture{max: 64}
+	for i := 0; i < 2000; i++ {
+		_, _ = c.Write([]byte("writing block\n"))
+	}
+	_, _ = c.Write([]byte("error: no space left on device\n"))
+	if !c.overflow || c.buf.Len() != 64 {
+		t.Errorf("parse capture: overflow=%v len=%d", c.overflow, c.buf.Len())
+	}
+	if len(c.tail) > osErrorExcerpt || !strings.Contains(lastLines(string(c.tail), 3), "no space left") {
+		t.Errorf("tail = %d bytes, last lines %q", len(c.tail), lastLines(string(c.tail), 3))
+	}
+}

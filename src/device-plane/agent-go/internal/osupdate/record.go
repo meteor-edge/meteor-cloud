@@ -13,6 +13,7 @@
 package osupdate
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,6 +109,11 @@ type Record struct {
 	// Repin: Kairos fell back to the previous OS, which still has to be
 	// installed again before the rollback lasts past the next reboot.
 	Repin bool `json:"repin"`
+	// Fallback: in rolling_back, the previous OS is selected for the next
+	// boot. A rolling_back record without it holds the intent only (saved
+	// before the engine is changed): the selection is retried in the same
+	// boot before any reboot.
+	Fallback bool `json:"fallback_selected"`
 	// Lost: os-update.json was damaged. What the swap was is unknown, so the
 	// update holds apps and agent updates back until the engine's own state
 	// resolves it (Manager.recoverLost).
@@ -160,16 +166,22 @@ func LoadRecord(st *state.Store) (Record, error) {
 		}
 		return lost, nil
 	}
-	_, err = st.Read(recordFile, &r)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Record{}, nil
+	// Decode the bytes just checked: reading the file again could see another
+	// state (the store also moves a file it cannot read aside, which would
+	// read as idle next time).
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return Record{}, fmt.Errorf("state %s: %w", recordFile, err)
 	}
-	return r, err
+	return r, nil
 }
 
 // recordParses reports whether raw is a record the store can read: a JSON
-// object with a non-negative integer version (as state.Store.Read checks).
+// object (not null) with a non-negative integer version (as state.Store.Read
+// checks).
 func recordParses(raw []byte) bool {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
 	var head struct {
 		Version json.Number `json:"version"`
 		Record

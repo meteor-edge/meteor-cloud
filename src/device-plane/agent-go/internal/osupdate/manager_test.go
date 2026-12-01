@@ -38,6 +38,8 @@ type device struct {
 	downloads int
 	dlErr     []error
 	removed   []string
+	// staged is the image a Kairos install staged in this boot (State.Staged).
+	staged string
 }
 
 func (d *device) caps() osengine.Caps {
@@ -69,7 +71,7 @@ func (d *device) Call(_ context.Context, op string, params, out any) error {
 		d.installed = ""
 		d.pending = false
 	}
-	st := osengine.State{Engine: d.engine, Booted: d.booted, Pending: d.pending, Caps: d.caps()}
+	st := osengine.State{Engine: d.engine, Booted: d.booted, Pending: d.pending, Staged: d.staged, Caps: d.caps()}
 	resp.State = &st
 	b, _ := json.Marshal(resp)
 	return json.Unmarshal(b, out)
@@ -740,9 +742,15 @@ func TestKairosRollbackWaitsForTheFallbackEntry(t *testing.T) {
 	d.uptime += 301
 	d.failOp = map[string]error{"os.rollback": errors.New("bootentry failed")}
 	res := m.Handle(ctx, kairosTarget())
-	if res.Reboot || res.Phase != PhaseVerifying || !strings.Contains(res.Error, "trying again") {
+	if res.Reboot || res.Phase != PhaseRollingBack || !strings.Contains(res.Error, "trying again") {
 		t.Fatalf("rebooted without a fallback: %+v", res)
 	}
+	// The intent is saved before the engine changes, so the commit gate is
+	// not entered again even when the workload recovers.
+	if rec, _ := LoadRecord(m.Store); rec.Phase != PhaseRollingBack || rec.Fallback {
+		t.Fatalf("record after a failed selection: %+v", rec)
+	}
+	d.health["web"] = "healthy"
 	d.failOp = nil
 	if res := m.Handle(ctx, kairosTarget()); !res.Reboot || res.Phase != PhaseRollingBack {
 		t.Errorf("retry = %+v", res)
@@ -794,7 +802,7 @@ func TestADamagedRecordKeepsTheHold(t *testing.T) {
 	if !Busy(m.Store) {
 		t.Fatal("a damaged record reads as idle")
 	}
-	// The damaged file was moved aside by the first read: still busy.
+	// A second read sees the Lost record: still busy.
 	if !Busy(m.Store) {
 		t.Fatal("the record reads as idle once the damaged file is moved aside")
 	}
@@ -858,6 +866,12 @@ type failingEngine struct{ fakeEngine }
 
 func (f *failingEngine) Rollback(context.Context) error { return errors.New("bootentry failed") }
 
+type stateErrEngine struct{ fakeEngine }
+
+func (f *stateErrEngine) State(context.Context) (osengine.State, error) {
+	return osengine.State{}, errors.New("mender-update: no state")
+}
+
 func TestGuardRebootsOnlyWithAFallback(t *testing.T) {
 	st, _ := state.NewStore(t.TempDir())
 	var ran [][]string
@@ -882,12 +896,13 @@ func TestGuardRebootsOnlyWithAFallback(t *testing.T) {
 			t.Fatalf("rebooted without a fallback: %v", ran)
 		}
 	}
-	if rec, _ := LoadRecord(st); rec.Phase != PhaseVerifying {
-		t.Errorf("record changed: %+v", rec)
+	if rec, _ := LoadRecord(st); rec.Phase != PhaseRollingBack || rec.Fallback {
+		t.Errorf("the rollback intent was not kept: %+v", rec)
 	}
 
-	// Mender: a failed reboot request puts the waiting record back, so the
-	// unit's retry reaches the reboot again.
+	// Mender: a failed reboot request keeps the rollback record; the unit's
+	// retry in the same boot asks only for the reboot again.
+	_ = SaveRecord(st, Record{ReleaseID: "rel-k", Target: "os-2", Phase: PhaseVerifying, BootID: "boot-1"})
 	ran = nil
 	failReboot := true
 	g.Engine = &fakeEngine{st: osengine.State{Engine: "mender", Booted: "os-2", Pending: true, Caps: osengine.Caps{ExplicitCommit: true}}}
@@ -901,15 +916,35 @@ func TestGuardRebootsOnlyWithAFallback(t *testing.T) {
 	if err := g.Expire(ctx, "rel-k"); err == nil {
 		t.Fatal("a failed reboot was not reported")
 	}
-	if rec, _ := LoadRecord(st); rec.Phase != PhaseVerifying {
+	if rec, _ := LoadRecord(st); rec.Phase != PhaseRollingBack || !rec.Fallback || rec.BootID != "boot-2" {
 		t.Fatalf("after a failed reboot the record is %+v", rec)
 	}
 	failReboot = false
+	ran = nil
+	g.Engine = &failingEngine{} // a retry must not select the fallback again
 	if err := g.Expire(ctx, "rel-k"); err != nil {
 		t.Fatal(err)
 	}
-	if rec, _ := LoadRecord(st); rec.Phase != PhaseRollingBack {
-		t.Fatalf("retry did not roll back: %+v", rec)
+	if len(ran) != 1 || ran[0][0] != "systemctl" {
+		t.Fatalf("retry = %v", ran)
+	}
+	// After the reboot (another boot), a late retry does nothing.
+	boot, ran = "boot-3", nil
+	if err := g.Expire(ctx, "rel-k"); err != nil || len(ran) != 0 {
+		t.Fatalf("retry after the reboot: %v %v", err, ran)
+	}
+	boot = "boot-2"
+
+	// An unreadable engine state is retried, never taken for a trial.
+	_ = SaveRecord(st, Record{ReleaseID: "rel-k", Target: "os-2", From: "os-1", Phase: PhaseVerifying, BootID: "boot-1"})
+	g.Engine, ran = &stateErrEngine{}, nil
+	if err := g.Expire(ctx, "rel-k"); err == nil || len(ran) != 0 {
+		t.Fatalf("expiry with an unreadable engine: %v %v", err, ran)
+	}
+	// Mender already returned to the previous OS: nothing to do.
+	g.Engine = &fakeEngine{st: osengine.State{Engine: "mender", Booted: "os-1", Caps: osengine.Caps{ExplicitCommit: true}}}
+	if err := g.Expire(ctx, "rel-k"); err != nil || len(ran) != 0 {
+		t.Fatalf("expiry on the previous OS: %v %v", err, ran)
 	}
 
 	// A committed OS is never rolled back by a late expiry.
@@ -1062,5 +1097,111 @@ func TestARefusedDeployKeepsTheRecordOfTheStagedImage(t *testing.T) {
 	again.Revision = 9
 	if res := m.Handle(ctx, again); !res.Reboot {
 		t.Errorf("after a refused deploy = %+v", res)
+	}
+}
+
+func TestANullRecordKeepsTheHold(t *testing.T) {
+	st, _ := state.NewStore(t.TempDir())
+	if err := os.WriteFile(filepath.Join(st.Dir(), recordFile), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if !Busy(st) {
+			t.Fatalf("read %d: a null record reads as idle", i+1)
+		}
+	}
+	if rec, err := LoadRecord(st); err != nil || !rec.Lost {
+		t.Errorf("record = %+v, %v", rec, err)
+	}
+}
+
+func TestExhaustedLostRecoveryKeepsTheHold(t *testing.T) {
+	ctx := context.Background()
+	d := &device{engine: osengine.Mender, booted: "os-2", pending: true}
+	m := newManager(t, d)
+	damage(t, m.Store)
+	d.failOp = map[string]error{"os.rollback": errors.New("fw_setenv failed")}
+	for i := 0; i < lostAttempts; i++ {
+		if res, _ := m.Resume(ctx); !res.Reboot {
+			t.Fatalf("attempt %d = %+v", i+1, res)
+		}
+		d.bootID = fmt.Sprintf("boot-%d", 10+i) // the rollback did not take
+	}
+	res, ok := m.Resume(ctx)
+	if !ok || res.Reboot || res.Status != StatusFailed || !strings.Contains(res.Error, "Check the device") {
+		t.Fatalf("exhausted = %+v", res)
+	}
+	if !Busy(m.Store) {
+		t.Fatal("the hold ended while the trial is still pending")
+	}
+	if res, _ := m.Resume(ctx); res.Reboot || !Busy(m.Store) {
+		t.Fatalf("again = %+v", res)
+	}
+	d.pending = false // resolved by hand
+	if _, ok := m.Resume(ctx); !ok || Busy(m.Store) {
+		t.Error("the hold stays once nothing is pending")
+	}
+}
+
+func TestAnUnknownBootIDNeverAsksForAReboot(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1"}
+	m := newManager(t, d)
+	ctx := context.Background()
+	if res := m.Handle(ctx, menderTarget()); !res.Reboot {
+		t.Fatalf("first = %+v", res)
+	}
+	d.bootID = ""
+	d.now = d.now.Add(time.Hour)
+	if res := m.Handle(ctx, menderTarget()); res.Reboot || res.Phase != PhaseRebooting {
+		t.Errorf("unknown boot id = %+v", res)
+	}
+}
+
+func TestResumeAsksForTheStagedRebootAgainWithoutEngineState(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1"}
+	m := newManager(t, d)
+	ctx := context.Background()
+	if res := m.Handle(ctx, menderTarget()); !res.Reboot {
+		t.Fatalf("first = %+v", res)
+	}
+	d.failOp = map[string]error{"os.state": errors.New("fw_printenv: no environment")}
+	d.now = d.now.Add(time.Hour)
+	if res, ok := m.Resume(ctx); !ok || !res.Reboot {
+		t.Errorf("resume = %+v", res)
+	}
+}
+
+func TestAKairosImageStagedInThisBootIsNotInstalledAgain(t *testing.T) {
+	d := &device{engine: osengine.Kairos, booted: "os-1"}
+	m := newManager(t, d)
+	ctx := context.Background()
+	target := kairosTarget()
+	ref := target.Spec.OCIRef()
+	// The install finished but saving "rebooting" failed: the record still says installing.
+	_ = SaveRecord(m.Store, Record{ReleaseID: target.ReleaseID, Revision: target.Revision, Engine: osengine.Kairos,
+		Target: "os-2", From: "os-1", OCIRef: ref, Phase: PhaseInstalling, Baseline: true})
+	d.staged = ref
+	res := m.Handle(ctx, target)
+	if !res.Reboot || res.Phase != PhaseRebooting || slices.Contains(d.calls, "os.install") {
+		t.Fatalf("staged image = %+v, calls %v", res, d.calls)
+	}
+}
+
+func TestAGuardRollbackIsNotCommittedOver(t *testing.T) {
+	d := &device{engine: osengine.Kairos, booted: "os-1", health: map[string]string{"web": "healthy"}}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, kairosTarget())
+	d.reboot()
+	d.health["web"] = "unhealthy"
+	m.Handle(ctx, kairosTarget()) // verifying
+	// The guard rolls back meanwhile; the workload then recovers.
+	rec, _ := LoadRecord(m.Store)
+	rec.Phase, rec.BootID, rec.Fallback = PhaseRollingBack, d.bootID, true
+	_ = SaveRecord(m.Store, rec)
+	d.health["web"] = "healthy"
+	res := m.Handle(ctx, kairosTarget())
+	if res.Status == StatusInSync || res.Phase != PhaseRollingBack {
+		t.Fatalf("committed over the guard's rollback: %+v", res)
 	}
 }
