@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   composeDocument,
   composeToStack,
+  moveToSecret,
   parseDuration,
   parseMemory,
+  secretCandidates,
   splitCommand,
   stackToCompose,
   unknownServiceReferences,
@@ -213,5 +215,37 @@ describe("helpers", () => {
     expect(unknownServiceReferences(services)).toEqual([
       "app: MQTT_HOST=mqtt names no service of this stack.",
     ]);
+  });
+});
+
+describe("stack secrets", () => {
+  const services: StackService[] = [
+    {
+      name: "db",
+      image: "postgres:16",
+      environment: { POSTGRES_PASSWORD: "hunter2", POSTGRES_DB: "app", API_KEY: "${API_KEY}" },
+    },
+    { name: "web", image: "nginx", environment: { DB_PASSWORD: "hunter2" } },
+  ];
+
+  it("finds secret-looking values written in plain text, not references", () => {
+    expect(secretCandidates(services)).toEqual([
+      { service: "db", name: "POSTGRES_PASSWORD" },
+      { service: "web", name: "DB_PASSWORD" },
+    ]);
+  });
+
+  it("replaces the value with a reference in that service only", () => {
+    const moved = moveToSecret(services, { service: "db", name: "POSTGRES_PASSWORD" });
+    expect(moved.secret).toBe("POSTGRES_PASSWORD");
+    expect(moved.services[0].environment?.POSTGRES_PASSWORD).toBe("${POSTGRES_PASSWORD}");
+    expect(moved.services[1]).toBe(services[1]);
+    expect(secretCandidates(moved.services)).toEqual([{ service: "web", name: "DB_PASSWORD" }]);
+    const dotted = moveToSecret([{ name: "a", image: "x", environment: { "app.token": "t" } }], {
+      service: "a",
+      name: "app.token",
+    });
+    expect(dotted.secret).toBe("app_token");
+    expect(dotted.services[0].environment?.["app.token"]).toBe("${app_token}");
   });
 });

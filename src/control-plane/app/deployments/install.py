@@ -87,14 +87,21 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
         spec.setdefault("project_name", default_workload_name(artifact.name))
         # A stack's services are already in its rendered Compose file (the artifact's content).
         spec.pop("services", None)
+    # A stack names the secrets its file needs; a Deploy must give each of them.
+    declared = sorted((artifact.spec or {}).get("secret_env") or []) if kind == WorkloadKind.DOCKER_COMPOSE else []
+    missing = sorted(set(declared) - set(secret_names))
+    if missing:
+        raise ValidationAppError(
+            "secrets_missing", f"This stack needs secret values for {', '.join(missing)}. Give them in secrets."
+        )
     if secret_names:
-        if kind != WorkloadKind.DOCKER:
-            raise ValidationAppError("secrets_not_supported", "Secrets are supported for single containers only.")
+        if kind == WorkloadKind.SYSTEMD:
+            raise ValidationAppError("secrets_not_supported", "Secrets are supported for containers and stacks only.")
         clash = sorted(set(secret_names) & set((spec.get("env") or {}).keys()))
         if clash:
             raise ValidationAppError("invalid_deploy_spec", f"{', '.join(clash)} is set in env and in secrets.")
         spec["secret_env"] = sorted(secret_names)
-    elif kind == WorkloadKind.DOCKER:
+    else:
         spec.pop("secret_env", None)
     return validate_workload_spec(kind, spec)
 

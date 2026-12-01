@@ -348,6 +348,22 @@ class DockerComposeSpec(BaseModel):
     registry_images: list[str] = Field(default_factory=list, max_length=20)
     # A stack made in the stack builder: the Compose file is rendered from these (app/artifacts/stacks.py).
     services: list[StackService] = Field(default_factory=list, max_length=30)
+    # Secret ${VAR}s of the file: values are given with each Deploy and kept encrypted (deploy secrets).
+    secret_env: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("secret_env")
+    @classmethod
+    def _check_secret_env(cls, value: list[str]) -> list[str]:
+        if any(not _ENV_NAME_RE.fullmatch(name) for name in value) or len(set(value)) != len(value):
+            raise ValueError("secret_env lists environment variable names once each")
+        return sorted(value)
+
+    @model_validator(mode="after")
+    def _secrets_are_not_env(self) -> DockerComposeSpec:
+        both = sorted(set(self.secret_env) & set(self.env))
+        if both:
+            raise ValueError(f"{', '.join(both)} is in env and in secret_env")
+        return self
 
     @field_validator("project_name")
     @classmethod

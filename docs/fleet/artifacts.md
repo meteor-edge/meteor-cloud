@@ -107,6 +107,10 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
   Compose project. Zip bundles cannot be opened; build the stack from their images.
 - **Warnings** come back with the save: `plain_text_secret` for env values whose name looks like a
   secret (`*_PASSWORD`, `*_TOKEN`, `*_KEY`, …) and `image_not_pinned`.
+- **Secrets:** `secret_env` lists names whose values are not stored with the stack. Services use
+  them as `${DB_PASSWORD}`; each Deploy must give their values (`secrets`, stored encrypted), and the
+  agent writes them to the project's root-only `.env.meteorcloud` before `compose up`. A name cannot
+  be in both `env` and `secret_env`. In the builder, **Move to secret** on an env value does this.
 
 ## Storage
 

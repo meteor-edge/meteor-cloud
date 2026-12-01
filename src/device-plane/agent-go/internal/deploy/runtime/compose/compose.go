@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -65,11 +66,28 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 		return runtime.Result{}, err
 	}
 	req := helper.ComposeRequest{Project: name, File: file, ForceRecreate: w.ForceRecreate}
-	if env := w.Spec.Env("env"); len(env) > 0 {
+	// Stack secrets join the env file, which only root can read. Names in both
+	// are refused by the server, so a secret never silently replaces a value.
+	env := w.Spec.Env("env")
+	secrets, err := w.Secrets(ctx)
+	if err != nil {
+		return runtime.Result{}, err
+	}
+	if len(secrets) > 0 {
+		env = maps.Clone(env)
+		if env == nil {
+			env = map[string]string{}
+		}
+		maps.Copy(env, secrets)
+	}
+	if len(env) > 0 {
 		req.EnvFile = filepath.Join(dir, envFile)
 		if err := config.WriteFileAtomic(req.EnvFile, envLines(env), 0o600); err != nil {
 			return runtime.Result{}, fmt.Errorf("compose %s: %w", name, err)
 		}
+	} else if err := os.Remove(filepath.Join(dir, envFile)); err != nil && !os.IsNotExist(err) {
+		// An old version's values (secrets too) must not reach this one.
+		return runtime.Result{}, fmt.Errorf("compose %s: %w", name, err)
 	}
 	override := filepath.Join(dir, overrideFile)
 	if w.App != nil {

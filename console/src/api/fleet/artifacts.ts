@@ -302,6 +302,8 @@ export type StackSavePayload = {
   project_name?: string;
   services: StackService[];
   env?: Record<string, string>;
+  /** ${NAME}s whose values are given, encrypted, with each deploy. */
+  secret_env?: string[];
   device_type_ids?: string[];
   description?: string | null;
 };

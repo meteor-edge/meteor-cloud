@@ -317,6 +317,8 @@ class StackSave(BaseModel):
     services: list[dict[str, Any]] = Field(min_length=1, max_length=30)
     # ${VAR} values of the Compose file, set for the whole stack.
     env: dict[str, str] = Field(default_factory=dict)
+    # ${VAR}s whose values are secrets: given with each Deploy, never stored in the stack.
+    secret_env: list[str] = Field(default_factory=list, max_length=100)
     health_check: dict[str, Any] | None = None
     meteorcloud: dict[str, Any] | None = None
     device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)

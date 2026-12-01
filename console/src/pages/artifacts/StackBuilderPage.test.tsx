@@ -135,8 +135,35 @@ describe("StackBuilderPage", () => {
       name: "camera-stack",
       version: undefined,
       services: [{ name: "app", image: "nginx:1.27" }],
+      secret_env: [],
       device_type_ids: [],
       description: null,
+    });
+  });
+
+  it("moves a plain-text password to a stack secret", async () => {
+    vi.mocked(saveStack).mockResolvedValue({
+      artifact: { kind: "docker_compose", name: "db-stack", version: "1" },
+      compose: "",
+      warnings: [],
+    } as never);
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByLabelText("Name"), "db-stack");
+    await user.type(screen.getByLabelText("Image"), "postgres:16");
+    fireEvent.change(screen.getByLabelText("Environment"), {
+      target: { value: "POSTGRES_PASSWORD=hunter2\nPOSTGRES_DB=app" },
+    });
+    await user.click(screen.getByRole("button", { name: "Move POSTGRES_PASSWORD to secret" }));
+    await user.type(screen.getByLabelText("New secret name"), "API_TOKEN");
+    await user.click(screen.getByRole("button", { name: "Add secret" }));
+    await user.click(screen.getByRole("button", { name: "Save stack" }));
+    await waitFor(() => expect(saveStack).toHaveBeenCalled());
+    const sent = vi.mocked(saveStack).mock.calls[0][2];
+    expect(sent.secret_env).toEqual(["API_TOKEN", "POSTGRES_PASSWORD"]);
+    expect(sent.services[0].environment).toEqual({
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}",
+      POSTGRES_DB: "app",
     });
   });
 

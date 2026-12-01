@@ -23,6 +23,9 @@ import { Label } from "@/components/ui/label";
 import { Tabs } from "@/components/ui/tabs";
 import {
   composeToStack,
+  moveToSecret,
+  SECRET_ENV_NAME,
+  secretCandidates,
   stackToCompose,
   unknownServiceReferences,
   type StackService,
@@ -66,6 +69,8 @@ export function StackBuilderPage() {
   const [projectName, setProjectName] = useState<string | undefined>(undefined);
   const [description, setDescription] = useState("");
   const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>([]);
+  const [secretEnv, setSecretEnv] = useState<string[]>([]);
+  const [newSecret, setNewSecret] = useState("");
   const [services, setServicesState] = useState<StackService[]>([{ ...NEW_SERVICE, name: "app" }]);
   const [yamlText, setYamlText] = useState(() => stackToCompose([{ ...NEW_SERVICE, name: "app" }]));
   const [yamlError, setYamlError] = useState<string | null>(null);
@@ -118,6 +123,8 @@ export function StackBuilderPage() {
     const project = source.spec?.project_name;
     setProjectName(typeof project === "string" ? project : undefined);
     if (importId) return;
+    const secrets = source.spec?.secret_env;
+    setSecretEnv(Array.isArray(secrets) ? secrets.filter((item) => typeof item === "string") : []);
     const loaded = servicesFromSpec(source.spec);
     if (loaded.length) setServices(loaded);
   }, [fromQuery.data]);
@@ -179,6 +186,12 @@ export function StackBuilderPage() {
     [imagesQuery.data],
   );
   const hints = useMemo(() => unknownServiceReferences(services), [services]);
+  const candidates = useMemo(() => secretCandidates(services), [services]);
+
+  function addSecret(secret: string) {
+    setSecretEnv((current) => (current.includes(secret) ? current : [...current, secret].sort()));
+    setChecked(null);
+  }
 
   function payload(): StackSavePayload {
     return {
@@ -186,6 +199,7 @@ export function StackBuilderPage() {
       version: version.trim() || undefined,
       project_name: projectName,
       services,
+      secret_env: secretEnv,
       device_type_ids: deviceTypeIds,
       description: description.trim() || null,
     };
@@ -377,6 +391,90 @@ export function StackBuilderPage() {
           )}
         </div>
       )}
+
+      <div
+        aria-label="Stack secrets"
+        className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-glow"
+      >
+        <div>
+          <h2 className="font-medium">Secrets</h2>
+          <p className="text-sm text-muted-foreground">
+            Values that are not stored in the stack. Services read them as <code>{"${NAME}"}</code>;
+            each deploy asks for them and keeps them encrypted.
+          </p>
+        </div>
+        {secretEnv.length > 0 && (
+          <ul className="flex flex-wrap gap-2">
+            {secretEnv.map((secret) => (
+              <li
+                key={secret}
+                className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 font-mono text-xs"
+              >
+                {secret}
+                <button
+                  type="button"
+                  aria-label={`Remove secret ${secret}`}
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => setSecretEnv(secretEnv.filter((item) => item !== secret))}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {candidates.length > 0 && (
+          <ul className="space-y-1 text-sm">
+            {candidates.map((candidate) => (
+              <li
+                key={`${candidate.service}/${candidate.name}`}
+                className="flex items-center gap-2"
+              >
+                <span>
+                  {candidate.service}: {candidate.name} is written in plain text.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const moved = moveToSecret(services, candidate);
+                    setServices(moved.services);
+                    addSecret(moved.secret);
+                  }}
+                >
+                  Move {candidate.name} to secret
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const secret = newSecret.trim();
+            if (!SECRET_ENV_NAME.test(secret)) return;
+            addSecret(secret);
+            setNewSecret("");
+          }}
+        >
+          <Input
+            aria-label="New secret name"
+            className="max-w-xs font-mono"
+            placeholder="DB_PASSWORD"
+            value={newSecret}
+            onChange={(event) => setNewSecret(event.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={!SECRET_ENV_NAME.test(newSecret.trim())}
+          >
+            Add secret
+          </Button>
+        </form>
+      </div>
 
       {(yamlWarnings.length > 0 || hints.length > 0 || serverWarnings.length > 0) && (
         <ul

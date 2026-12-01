@@ -25,6 +25,7 @@ import {
   settingsForm,
   supportsEnv,
   supportsPorts,
+  requiredSecrets,
   supportsSecrets,
   type SettingsForm,
 } from "@/components/deployments/deploySettings";
@@ -320,7 +321,8 @@ export function DeployWizard({
   const settingsResult = useMemo(() => {
     if (!selected) return { overrides: {}, secrets: {}, error: null as string | null };
     try {
-      return { ...buildSettings(selected.kind, selected.spec, settings), error: null };
+      const reused = secretsFrom?.names ?? [];
+      return { ...buildSettings(selected.kind, selected.spec, settings, reused), error: null };
     } catch (err) {
       return {
         overrides: {},
@@ -328,7 +330,7 @@ export function DeployWizard({
         error: err instanceof Error ? err.message : "Invalid settings.",
       };
     }
-  }, [selected, settings]);
+  }, [selected, settings, secretsFrom]);
   const devices = devicesQuery.data?.items ?? [];
   const groups = groupsQuery.data ?? [];
 
@@ -409,7 +411,7 @@ export function DeployWizard({
         ? { overrides: settingsResult.overrides }
         : {}),
       ...(Object.keys(settingsResult.secrets).length ? { secrets: settingsResult.secrets } : {}),
-      ...(secretsFrom && selected?.kind === "docker"
+      ...(secretsFrom && selected && supportsSecrets(selected.kind)
         ? { secrets_from_deployment_id: secretsFrom.id }
         : {}),
       name: name.trim() || null,
@@ -716,7 +718,7 @@ export function DeployWizard({
                   {copiedFrom ? `, with the settings of ${copiedFrom}` : ""}. Changes apply to this
                   Deploy only; the artifact stays as it is.
                 </p>
-                {secretsFrom && selected.kind === "docker" && (
+                {secretsFrom && supportsSecrets(selected.kind) && (
                   <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     Secrets {secretsFrom.names.join(", ")} are reused from {copiedFrom}. A line
                     below with the same name replaces one.
@@ -772,6 +774,10 @@ export function DeployWizard({
                     <span className="text-xs text-muted-foreground">
                       Stored encrypted and fetched by the device when it starts the container; never
                       shown again.
+                      {requiredSecrets(selected.kind, selected.spec).length > 0 &&
+                        ` This stack needs ${requiredSecrets(selected.kind, selected.spec)
+                          .map((name) => `${name}=…`)
+                          .join(", ")}.`}
                     </span>
                   </label>
                 )}

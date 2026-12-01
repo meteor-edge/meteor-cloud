@@ -8,7 +8,9 @@
 import { parseYamlObject, toYaml } from "@/lib/yaml";
 
 export type DependsOnCondition =
-  "service_started" | "service_healthy" | "service_completed_successfully";
+  | "service_started"
+  | "service_healthy"
+  | "service_completed_successfully";
 export type RestartPolicy = "no" | "always" | "on-failure" | "unless-stopped";
 
 export type StackHealthcheck = {
@@ -443,4 +445,46 @@ export function unknownServiceReferences(services: StackService[]): string[] {
     }
   }
   return found;
+}
+
+// Same names the server warns about (app/artifacts/stacks.py).
+const SECRET_NAME =
+  /PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL/;
+const REFERENCE = /^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-?][^}]*)?\}$/;
+export const SECRET_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export type SecretCandidate = { service: string; name: string };
+
+/** Environment values that look like secrets written in plain text. */
+export function secretCandidates(services: StackService[]): SecretCandidate[] {
+  const found: SecretCandidate[] = [];
+  for (const service of services) {
+    for (const [name, value] of Object.entries(service.environment ?? {})) {
+      if (value && SECRET_NAME.test(name.toUpperCase()) && !REFERENCE.test(value.trim())) {
+        found.push({ service: service.name, name });
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Takes a plain value out of the stack: the service reads ${SECRET} instead, and the
+ * value is given with each deploy. Returns the services and the secret's name.
+ */
+export function moveToSecret(
+  services: StackService[],
+  candidate: SecretCandidate,
+): { services: StackService[]; secret: string } {
+  const secret = SECRET_ENV_NAME.test(candidate.name)
+    ? candidate.name
+    : candidate.name.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "_$1");
+  return {
+    secret,
+    services: services.map((service) =>
+      service.name === candidate.service && service.environment
+        ? { ...service, environment: { ...service.environment, [candidate.name]: `\${${secret}}` } }
+        : service,
+    ),
+  };
 }

@@ -299,7 +299,9 @@ class DeploymentService:
             needed.add("registry")
         if spec.get("registry_images"):
             needed.add("compose_registry")
-        if any(spec.get(key) for key in ("volumes", "resources", "secret_env")):
+        if spec.get("project_name") and spec.get("secret_env"):
+            needed.add("compose_secrets")
+        elif any(spec.get(key) for key in ("volumes", "resources", "secret_env")):
             needed.add("run_options")
         if needed - set(caps.get("deploy_features") or []):
             return f"The agent on {device.name} is too old for these settings. Update meteorcli on the device."

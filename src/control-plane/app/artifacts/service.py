@@ -607,6 +607,7 @@ class ArtifactService:
             "project_name": payload.project_name or default_workload_name(payload.name),
             "env": payload.env,
             "services": payload.services,
+            "secret_env": payload.secret_env,
         }
         if payload.health_check is not None:
             spec["health_check"] = payload.health_check
