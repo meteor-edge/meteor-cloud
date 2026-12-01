@@ -90,12 +90,26 @@ class _DeviceTypeFields(BaseModel):
         return _strip_optional(value)
 
 
+def _check_capabilities(value: dict[str, Any] | None) -> dict[str, Any] | None:
+    """``capabilities.stack`` must be valid stack host access (StackHostAccess); the rest is free-form."""
+    from app.artifacts.kinds import StackHostAccess
+
+    if value is not None and value.get("stack") is not None:
+        value = {**value, "stack": StackHostAccess.model_validate(value["stack"]).model_dump()}
+    return value
+
+
 class DeviceTypeCreateRequest(_DeviceTypeFields):
     """``slug`` is derived from ``name`` when omitted."""
 
     name: str = Field(min_length=1, max_length=120)
     capabilities: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("capabilities")
+    @classmethod
+    def _check_stack_access(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _check_capabilities(value)
 
     @field_validator("name")
     @classmethod
@@ -110,6 +124,11 @@ class DeviceTypeUpdateRequest(_DeviceTypeFields):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     capabilities: dict[str, Any] | None = None
     metadata: dict[str, Any] | None = None
+
+    @field_validator("capabilities")
+    @classmethod
+    def _check_stack_access(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _check_capabilities(value)
 
     @field_validator("name")
     @classmethod

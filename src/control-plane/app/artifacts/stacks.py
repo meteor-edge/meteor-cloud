@@ -61,6 +61,21 @@ def secret_warnings(spec: dict[str, Any]) -> list[StackWarning]:
     return found
 
 
+def host_network_warnings(spec: dict[str, Any]) -> list[StackWarning]:
+    """Services on the device's network, which the others cannot reach by service name."""
+    return [
+        StackWarning(
+            code="host_network",
+            message=f"{service['name']} uses the device's network: other services reach it at the "
+            "device's address, not by its name.",
+            service=service["name"],
+            field="network_mode",
+        )
+        for service in spec.get("services") or []
+        if service.get("network_mode") == "host" and len(spec.get("services") or []) > 1
+    ]
+
+
 def _duration(seconds: int) -> str:
     return f"{seconds}s"
 
@@ -90,9 +105,15 @@ def compose_document(spec: dict[str, Any]) -> dict[str, Any]:
             out["ports"] = list(service["ports"])
         if service.get("expose"):
             out["expose"] = list(service["expose"])
-        if service.get("volumes"):
-            out["volumes"] = list(service["volumes"])
-            volumes.update(entry.split(":", 1)[0] for entry in service["volumes"])
+        if service.get("volumes") or service.get("binds"):
+            out["volumes"] = list(service.get("volumes") or []) + list(service.get("binds") or [])
+            volumes.update(entry.split(":", 1)[0] for entry in service.get("volumes") or [])
+        if service.get("devices"):
+            out["devices"] = list(service["devices"])
+        if service.get("network_mode"):
+            out["network_mode"] = service["network_mode"]
+        if service.get("privileged"):
+            out["privileged"] = True
         if service.get("depends_on"):
             out["depends_on"] = {
                 name: {"condition": condition} for name, condition in sorted(service["depends_on"].items())

@@ -21,6 +21,7 @@ import { ARTIFACT_KIND_SECTION_LABELS, ARTIFACT_KINDS } from "@/components/artif
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import { DeviceListTable } from "@/components/fleet/DeviceListTable";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
+import { StackHostAccessCard } from "@/components/fleet/StackHostAccessCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -339,6 +340,14 @@ function DeviceTypeOverview({
           <Detail label="Description" value={deviceType.description} />
         </div>
       </div>
+
+      <StackHostAccessCard
+        deviceType={deviceType}
+        canManage={canManage}
+        token={token}
+        organizationId={organizationId}
+        onSaved={onSaved}
+      />
 
       {canManage && (
         <form

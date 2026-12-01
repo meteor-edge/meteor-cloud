@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.adapters import deployment_provider as resolve_deployment_provider
+from app.artifacts.kinds import host_access_problem, stack_host_access, stack_host_needs
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.audit.service import AuditRecorder
@@ -65,7 +66,7 @@ from app.deployments.secrets import DeploymentSecrets
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.deployments.software_service import DeviceSoftwareService
-from app.devices.models import Device
+from app.devices.models import Device, DeviceType
 from app.devices.repository import DeviceRepository
 from app.devices.schemas import Page
 from app.endpoints.models import ApplicationEndpoint
@@ -276,6 +277,16 @@ class DeploymentService:
         if required is None or required not in caps or caps.get(required):
             return None
         return f"Device lacks {required} capability."
+
+    def _host_access_mismatch(self, device: Device, needs: list[tuple[str, str]]) -> str | None:
+        """Why a stack that uses the device itself may not run on it (its device type's stack settings)."""
+        device_type = self.session.get(DeviceType, device.device_type_id) if device.device_type_id else None
+        if device_type is None:
+            return (
+                "The stack uses the device itself (devices, host paths, host network or privileged mode); "
+                "the device has no device type that allows it."
+            )
+        return host_access_problem(needs, stack_host_access(device_type.capabilities), device_type.name)
 
     @staticmethod
     def missing_feature(device: Device, spec: dict[str, Any]) -> str | None:
@@ -509,12 +520,16 @@ class DeploymentService:
         code = "agent_update_needed"
         images = RegistryImages(self.session)
         platforms = images.platforms(organization_id, spec)
+        host_needs = stack_host_needs(artifact.spec)
         for device in devices:
             mismatch = self.missing_feature(device, spec)
             code = "agent_update_needed"
             if mismatch is None:
                 code = "image_platform_mismatch"
                 mismatch = images.platform_mismatch(platforms, device)
+            if mismatch is None and host_needs:
+                code = "host_access_not_allowed"
+                mismatch = self._host_access_mismatch(device, host_needs)
             if mismatch is not None:
                 mismatches[device.id] = mismatch
         if mismatches and len(mismatches) == len(devices):

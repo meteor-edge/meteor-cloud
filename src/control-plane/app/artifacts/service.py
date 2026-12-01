@@ -21,7 +21,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
-from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
+from app.artifacts.kinds import (
+    ArtifactKind,
+    ArtifactSource,
+    host_access_problem,
+    stack_host_access,
+    stack_host_needs,
+    validate_artifact_spec,
+)
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import (
@@ -47,6 +54,7 @@ from app.artifacts.stacks import (
     COMPOSE_CONTENT_TYPE,
     COMPOSE_FILE_NAME,
     StackWarning,
+    host_network_warnings,
     render_compose,
     secret_warnings,
 )
@@ -606,6 +614,25 @@ class ArtifactService:
         assert validated is not None
         return validated
 
+    @staticmethod
+    def _check_host_access(spec: dict[str, Any], device_types: list[DeviceType]) -> None:
+        """Devices, host paths, host network and privileged mode need device types that allow them."""
+        needs = stack_host_needs(spec)
+        if not needs:
+            return
+        if not device_types:
+            raise ValidationAppError(
+                "host_access_not_allowed",
+                "This stack uses the device itself (devices, host paths, host network or privileged mode). "
+                "Choose the device types it is for; their settings must allow it.",
+            )
+        for device_type in device_types:
+            problem = host_access_problem(needs, stack_host_access(device_type.capabilities), device_type.name)
+            if problem:
+                raise ValidationAppError(
+                    "host_access_not_allowed", f"{problem} Allow it in the device type's stack settings."
+                )
+
     def _is_registry_image(self, image: str) -> bool:
         host = self.settings.registry_public_host
         return bool(host) and image.startswith(f"{host}/")
@@ -700,7 +727,9 @@ class ArtifactService:
         self.authz.require(membership, "artifact.read")
         spec = self._stack_spec(payload)
         return StackPreviewResponse(
-            spec=spec, compose=render_compose(spec), warnings=self._warning_responses(secret_warnings(spec))
+            spec=spec,
+            compose=render_compose(spec),
+            warnings=self._warning_responses(secret_warnings(spec) + host_network_warnings(spec)),
         )
 
     def save_stack(self, *, actor: User, organization_id: uuid.UUID, payload: StackSave) -> StackSaveResponse:
@@ -714,10 +743,11 @@ class ArtifactService:
         self.authz.require(membership, "artifact.create")
         spec = self._stack_spec(payload)
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
+        self._check_host_access(spec, device_types)
         spec, warnings = self._pin_stack_images(membership, organization_id, spec)
         # Again with the pinned images: a deploy validates the same spec.
         spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, spec) or spec
-        warnings = secret_warnings(spec) + warnings
+        warnings = secret_warnings(spec) + host_network_warnings(spec) + warnings
         compose = render_compose(spec)
         data = compose.encode()
 

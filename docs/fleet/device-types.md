@@ -13,7 +13,26 @@ Each type has:
 - `description`, `manufacturer`, `model`, `architecture` — optional text
 - `capabilities` and `metadata` — optional JSON objects
 
-Responses also include `device_count` and `artifact_count`. A device type owns
+Responses also include `device_count` and `artifact_count`.
+
+### Stack host access
+
+`capabilities.stack` says what [stacks](artifacts.md#stacks) may use of a device of this type.
+Nothing is allowed until it is set (on the device type's **Overview** tab, **Stack host access**):
+
+```json
+{"stack": {"devices": ["/dev/video0", "/dev/ttyUSB*"], "host_paths": ["/opt/models"], "host_network": false, "privileged": false}}
+```
+
+- `devices`: exact paths, or a family ending in `*`.
+- `host_paths`: directories a stack may mount, with everything under them (`/opt/models` allows
+  `/opt/models/yolo`, not `/opt/models2`).
+- `host_network`: services may use `network_mode: host`. `privileged`: privileged containers.
+
+Saving a stack that uses any of these needs device types, and every chosen type must allow it
+(`422 host_access_not_allowed`). A Deploy skips devices whose type does not allow it (no type
+counts as nothing allowed), and is refused when that leaves no device. Other keys of
+`capabilities` stay free-form; `stack` is validated when a device type is created or changed. A device type owns
 its [artifacts](artifacts.md) (OS images, containers, …).
 
 ### API

@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.exceptions import ValidationAppError
 
@@ -161,6 +161,8 @@ class DockerSpec(BaseModel):
 
 _SERVICE_NAME = r"^[a-z0-9][a-z0-9_-]{0,62}$"
 _EXPOSE_RE = re.compile(r"[0-9]{1,5}(-[0-9]{1,5})?(/(tcp|udp))?")
+_DEVICE_RE = re.compile(r"(/dev/[A-Za-z0-9._/-]+)(:/dev/[A-Za-z0-9._/-]+)?(:[rwm]{1,3})?")
+_BIND_RE = re.compile(r"(/[^:\s]*):(/[^:\s]+)(:ro|:rw)?")
 DependsOnCondition = Literal["service_started", "service_healthy", "service_completed_successfully"]
 
 
@@ -213,6 +215,50 @@ class StackService(BaseModel):
     resources: DockerResources | None = None
     # Named networks of the stack; none means the stack's default network.
     networks: list[str] = Field(default_factory=list, max_length=10)
+    # Host access: only on device types that allow it (StackHostAccess).
+    # "/dev/video0", or "/dev/ttyUSB0:/dev/ttyACM0:rw" (device path in the container, permissions).
+    devices: list[str] = Field(default_factory=list, max_length=20)
+    # "/opt/models:/models:ro": a path on the device mounted into the container.
+    binds: list[str] = Field(default_factory=list, max_length=20)
+    # "host": share the device's network (other services cannot reach it by name).
+    network_mode: Literal["host"] | None = None
+    privileged: bool = False
+
+    @field_validator("devices")
+    @classmethod
+    def _check_devices(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            match = _DEVICE_RE.fullmatch(entry)
+            if match is None or ".." in entry.split("/"):
+                raise ValueError(f"{entry!r} is not /dev/name or /dev/name:/dev/name[:rwm]")
+        return value
+
+    @field_validator("binds")
+    @classmethod
+    def _check_binds(cls, value: list[str]) -> list[str]:
+        targets = set()
+        for entry in value:
+            match = _BIND_RE.fullmatch(entry)
+            if match is None or any(".." in path.split("/") for path in (match[1], match[2])):
+                raise ValueError(f"{entry!r} is not /path/on/device:/path/in/container or ...:ro")
+            host, target = match[1].rstrip("/") or "/", match[2].rstrip("/")
+            if host == "/":
+                raise ValueError("the device's whole file system cannot be mounted")
+            if not target or target == "/run" or target.startswith("/run/secrets"):
+                raise ValueError(f"nothing can be mounted at {match[2]}")
+            if target in targets:
+                raise ValueError(f"two paths are mounted at {target}")
+            targets.add(target)
+        return value
+
+    @model_validator(mode="after")
+    def _host_network_has_no_ports(self) -> StackService:
+        if self.network_mode == "host" and (self.ports or self.expose or self.networks):
+            raise ValueError(
+                f"{self.name} uses the device's network: its ports are the device's, so it takes no "
+                "ports, expose or networks"
+            )
+        return self
 
     @field_validator("environment")
     @classmethod
@@ -358,7 +404,7 @@ def _compact(value: dict[str, Any]) -> dict[str, Any]:
     for key, item in value.items():
         if isinstance(item, dict):
             item = _compact(item) if key != "environment" and key != "depends_on" else item
-        if item is None or item == [] or item == {}:
+        if item is None or item is False or item == [] or item == {}:
             continue
         out[key] = item
     return out
@@ -486,3 +532,78 @@ def _reject_wide_host_ranges(ports: list[str]) -> list[str]:
                 f"publish fewer than {_MAX_RANGE} ports per entry"
             )
     return ports
+
+
+class StackHostAccess(BaseModel):
+    """What stacks may use of a device, set on its device type (``capabilities.stack``).
+
+    Nothing is allowed by default. ``devices`` entries are exact paths or end with ``*``
+    (``/dev/ttyUSB*``); ``host_paths`` are directories whose contents may be mounted.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    devices: list[str] = Field(default_factory=list, max_length=50)
+    host_paths: list[str] = Field(default_factory=list, max_length=50)
+    host_network: bool = False
+    privileged: bool = False
+
+    @field_validator("devices")
+    @classmethod
+    def _check_devices(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            if not re.fullmatch(r"/dev/[A-Za-z0-9._/-]*\*?", entry) or ".." in entry.split("/"):
+                raise ValueError(f"{entry!r} is not a device path such as /dev/video0 or /dev/ttyUSB*")
+        return sorted(set(value))
+
+    @field_validator("host_paths")
+    @classmethod
+    def _check_host_paths(cls, value: list[str]) -> list[str]:
+        cleaned = []
+        for entry in value:
+            path = entry.rstrip("/")
+            if not path.startswith("/") or ".." in path.split("/") or re.search(r"[:\s]", path):
+                raise ValueError(f"{entry!r} is not an absolute directory such as /opt/models")
+            cleaned.append(path)
+        return sorted(set(cleaned))
+
+
+def stack_host_access(capabilities: dict[str, Any] | None) -> StackHostAccess:
+    """A device type's stack host access; nothing allowed when unset or not valid."""
+    try:
+        return StackHostAccess.model_validate((capabilities or {}).get("stack") or {})
+    except Exception:
+        return StackHostAccess()
+
+
+def stack_host_needs(spec: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """What a stack uses of the device: ``(kind, value)`` with kind device, host_path, host_network or privileged."""
+    needs: list[tuple[str, str]] = []
+    for service in (spec or {}).get("services") or []:
+        needs.extend(("device", entry.split(":", 1)[0]) for entry in service.get("devices") or [])
+        needs.extend(("host_path", entry.split(":", 1)[0].rstrip("/")) for entry in service.get("binds") or [])
+        if service.get("network_mode") == "host":
+            needs.append(("host_network", service["name"]))
+        if service.get("privileged"):
+            needs.append(("privileged", service["name"]))
+    return list(dict.fromkeys(needs))
+
+
+def _under(path: str, directory: str) -> bool:
+    return directory == "/" or path == directory or path.startswith(directory + "/")
+
+
+def host_access_problem(needs: list[tuple[str, str]], access: StackHostAccess, type_name: str) -> str | None:
+    """Why a device type does not allow what a stack needs, or None when it does."""
+    for kind, value in needs:
+        if kind == "device" and not any(
+            value == allowed or (allowed.endswith("*") and value.startswith(allowed[:-1])) for allowed in access.devices
+        ):
+            return f"Device type {type_name} does not allow {value}."
+        if kind == "host_path" and not any(_under(value, allowed) for allowed in access.host_paths):
+            return f"Device type {type_name} does not allow mounting {value}."
+        if kind == "host_network" and not access.host_network:
+            return f"Device type {type_name} does not allow the device's network ({value})."
+        if kind == "privileged" and not access.privileged:
+            return f"Device type {type_name} does not allow privileged containers ({value})."
+    return None

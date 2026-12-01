@@ -81,7 +81,11 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
 
 - **Spec:** `spec.services` holds the services (model `StackService` in
   `app/artifacts/kinds.py`). Unknown keys are refused, so `build:` and the like never reach a
-  device; host paths are not allowed (named volumes only).
+  device.
+- **Host access:** `devices` (`/dev/video0`), `binds` (`/opt/models:/models:ro`),
+  `network_mode: host` and `privileged` are only allowed on device types whose
+  [stack host access](device-types.md#stack-host-access) allows them, checked on save and on
+  deploy.
 - **Networking:** every service joins the stack's own network and reaches the others by service
   name (`mqtt-bridge:1883`). `expose` lists ports only other services use; `ports` publishes on
   the device. Optional `networks` puts services on named networks of the stack.
