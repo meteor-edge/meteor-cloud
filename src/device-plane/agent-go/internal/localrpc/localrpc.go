@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -155,7 +156,11 @@ func (s *Server) Serve(ctx context.Context, l *net.UnixListener) error {
 	var inFlight int
 	perUser := map[uint32]int{}
 	open := map[*net.UnixConn]bool{}
+	// A handler frees its slot just before it writes the answer, and waits until
+	// this loop took it: a caller that got its answer and connects again at once
+	// never finds its previous connection still counted.
 	finished := make(chan ended)
+	var handlers sync.WaitGroup
 	var idle <-chan time.Time
 	resetIdle := func() {
 		if s.Idle > 0 && inFlight == 0 {
@@ -195,9 +200,13 @@ loop:
 			perUser[peer.UID]++
 			open[c] = true
 			idle = nil
+			handlers.Add(1)
 			go func() { // owned: Serve waits for it below
-				defer func() { finished <- ended{peer.UID, c} }()
-				s.handle(ctx, c, peer)
+				defer handlers.Done()
+				var once sync.Once
+				release := func() { once.Do(func() { finished <- ended{peer.UID, c} }) }
+				defer release()
+				s.handle(ctx, c, peer, release)
 			}()
 		case e := <-finished:
 			inFlight--
@@ -217,6 +226,7 @@ loop:
 	for ; inFlight > 0; inFlight-- {
 		<-finished
 	}
+	handlers.Wait()
 	<-done
 	return result
 }
@@ -237,13 +247,16 @@ func (s *Server) admit(p Peer, inFlight, fromPeer int) string {
 	return ""
 }
 
-func (s *Server) handle(ctx context.Context, c *net.UnixConn, peer Peer) {
+// handle serves one connection. release frees its slot; it is called before the
+// answer is written.
+func (s *Server) handle(ctx context.Context, c *net.UnixConn, peer Peer, release func()) {
 	defer c.Close()
 	start := time.Now()
 
 	req, err := s.read(c)
 	if err != nil {
 		s.Log.Warn("bad request", "uid", peer.UID, "pid", peer.PID, "err", err)
+		release()
 		write(c, nil, Errorf(CodeBadRequest, "%v", err))
 		return
 	}
@@ -253,6 +266,7 @@ func (s *Server) handle(ctx context.Context, c *net.UnixConn, peer Peer) {
 	} else {
 		result, err = s.call(ctx, peer, req)
 	}
+	release()
 	write(c, result, err)
 
 	outcome := "ok"

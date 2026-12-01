@@ -376,6 +376,8 @@ export type ArtifactListParams = {
   source?: ArtifactSource;
   device_type_id?: string;
   version?: string;
+  /** Match `version` exactly instead of as a substring. */
+  version_exact?: boolean;
   search?: string;
   /** Exact name, case-insensitive: with kind, the versions of one artifact. */
   name?: string;
@@ -397,6 +399,8 @@ export type ArtifactPackageListParams = {
   kind?: ArtifactKind;
   device_type_id?: string;
   search?: string;
+  /** Exact name (case-insensitive): one artifact per kind. */
+  name?: string;
   page?: number;
   page_size?: number;
 };

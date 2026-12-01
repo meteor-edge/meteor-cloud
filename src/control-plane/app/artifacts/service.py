@@ -146,6 +146,7 @@ class ArtifactService:
         source: ArtifactSource | None = None,
         device_type_id: uuid.UUID | None = None,
         version: str | None = None,
+        version_exact: bool = False,
         search: str | None = None,
         name: str | None = None,
         page: int = 1,
@@ -165,6 +166,7 @@ class ArtifactService:
             source=source,
             device_type_id=device_type_id,
             version=version,
+            version_exact=version_exact,
             search=search,
             name=name,
             page=page,
@@ -180,6 +182,7 @@ class ArtifactService:
         kind: ArtifactKind | None = None,
         device_type_id: uuid.UUID | None = None,
         search: str | None = None,
+        name: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> Page[ArtifactPackageResponse]:
@@ -191,6 +194,7 @@ class ArtifactService:
             kind=kind,
             device_type_id=device_type_id,
             search=search,
+            name=name,
             page=page,
             page_size=page_size,
         )

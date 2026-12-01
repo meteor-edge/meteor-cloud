@@ -358,3 +358,23 @@ func TestLongHandlerTimeoutAndRetryAfter(t *testing.T) {
 		t.Errorf("busy = %#v", err)
 	}
 }
+
+// A caller that got its answer may connect again at once: the finished
+// connection's slot is free before the answer is written, so back-to-back calls
+// never hit the per-user limit (CI saw "too many connections" from this race).
+func TestBackToBackCallsFitInOneSlot(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root is exempt from the connection limits")
+	}
+	s := &Server{
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Authorize: func(Peer, string) error { return nil },
+		MaxPerUser: 1,
+		Handlers:   map[string]Handler{"status": {Run: func(context.Context, Peer, json.RawMessage) (any, error) { return "ok", nil }}},
+	}
+	path := serve(t, s)
+	for i := range 500 {
+		if err := Call(context.Background(), path, "status", nil, nil); err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+}
