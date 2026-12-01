@@ -97,6 +97,26 @@ def test_packages_group_versions_under_the_latest(client: TestClient, db_session
     assert client.get(url, headers=headers, params={"kind": "systemd"}).json()["total"] == 1
     assert client.get(url, headers=headers, params={"search": "cam"}).json()["total"] == 2
     assert client.get(url, headers=headers, params={"search": "nothing"}).json()["total"] == 0
+    # An exact name is one artifact per kind, not every name containing it.
+    _upload(client, org.id, headers, name="camera-old", version="0.1")
+    exact = client.get(url, headers=headers, params={"kind": "systemd", "name": "Camera"}).json()
+    assert [(item["latest"]["name"], item["device_count"]) for item in exact["items"]] == [("CAMERA", 3)]
+
+
+def test_version_filter_is_a_substring_unless_exact(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    for version in ("1.0", "1.0.1", "2.1.0"):
+        _upload(client, org.id, headers, version=version)
+    url = f"/api/v1/organizations/{org.id}/artifacts"
+    params = {"kind": "systemd", "name": "camera", "version": "1.0"}
+
+    def versions(**extra) -> list[str]:
+        response = client.get(url, headers=headers, params={**params, **extra})
+        assert response.status_code == 200, response.text
+        return sorted(item["version"] for item in response.json()["items"])
+
+    assert versions() == ["1.0", "1.0.1", "2.1.0"]
+    assert versions(version_exact="true") == ["1.0"]
 
 
 def test_versions_list_and_device_counts(client: TestClient, db_session: Session) -> None:
@@ -232,3 +252,10 @@ def test_new_version_needs_create_permission(client: TestClient, db_session: Ses
         json={"version": "1.1"},
     )
     assert response.status_code == 403
+
+
+def test_list_refuses_the_removed_type_filter(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    response = client.get(f"/api/v1/organizations/{org.id}/artifacts", headers=headers, params={"type": "os_image"})
+    assert response.status_code == 422
+    assert "type was renamed to kind" in response.text
