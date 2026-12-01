@@ -28,9 +28,13 @@ const PAGE_SIZE = 20;
 
 type TypeTab = ArtifactKind | "all";
 
+// OS images have their own Software tab, so the kind filter leaves them out.
 const TYPE_TABS: { id: TypeTab; label: string }[] = [
   { id: "all", label: "All artifacts" },
-  ...ARTIFACT_KINDS.map((value) => ({ id: value, label: ARTIFACT_KIND_SECTION_LABELS[value] })),
+  ...ARTIFACT_KINDS.filter((value) => value !== "os_image").map((value) => ({
+    id: value,
+    label: ARTIFACT_KIND_SECTION_LABELS[value],
+  })),
 ];
 
 function parseType(value: string | null): ArtifactKind | undefined {
@@ -96,10 +100,13 @@ export function ArtifactsPage() {
     <section className="mx-auto max-w-6xl space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">
+            {type === "os_image" ? "OS Images" : "Artifacts"}
+          </h1>
           <p className="mt-2 text-muted-foreground">
-            What you install on devices: OS images, containers, services, and more. Each artifact
-            keeps all its versions.
+            {type === "os_image"
+              ? "Operating system images for flashing and over-the-air updates. Each image keeps all its versions."
+              : "What you install on devices: containers, services, Compose stacks and more. Each artifact keeps all its versions."}
           </p>
         </div>
         {canManage && (
@@ -109,7 +116,14 @@ export function ArtifactsPage() {
         )}
       </div>
 
-      <Tabs tabs={TYPE_TABS} active={type ?? "all"} onChange={onTypeChange} label="Artifact kind" />
+      {type !== "os_image" && (
+        <Tabs
+          tabs={TYPE_TABS}
+          active={type ?? "all"}
+          onChange={onTypeChange}
+          label="Artifact kind"
+        />
+      )}
 
       <div className="grid gap-3 rounded-lg border border-border bg-card p-4 shadow-glow md:grid-cols-2">
         <Input
@@ -176,7 +190,7 @@ export function ArtifactsPage() {
           token={token}
           organizationId={organizationId}
           deviceTypes={typesQuery.data ?? []}
-          defaultType={type ?? "os_image"}
+          defaultType={type ?? "docker"}
           canPublish={canPublish}
           basedOn={upload === "new" ? undefined : upload}
           onClose={() => setUpload(null)}
