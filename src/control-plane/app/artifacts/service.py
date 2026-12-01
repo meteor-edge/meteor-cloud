@@ -15,18 +15,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, BinaryIO
 
 import jwt
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import (
     ArtifactCreate,
     ArtifactDownloadLinkResponse,
+    ArtifactPackageResponse,
     ArtifactResponse,
     ArtifactUpdate,
+    ArtifactVersionCreate,
     PublicOsImage,
     PublicOsImageDeviceType,
 )
@@ -34,6 +36,7 @@ from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError
+from app.deployments.software_models import DeviceSoftware
 from app.devices.models import DeviceType
 from app.devices.repository import DeviceTypeRepository
 from app.devices.schemas import Page
@@ -144,6 +147,7 @@ class ArtifactService:
         device_type_id: uuid.UUID | None = None,
         version: str | None = None,
         search: str | None = None,
+        name: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> Page[ArtifactResponse]:
@@ -162,12 +166,47 @@ class ArtifactService:
             device_type_id=device_type_id,
             version=version,
             search=search,
+            name=name,
             page=page,
             page_size=page_size,
         )
-        counts = self._release_counts([item.id for item in items])
-        return Page[ArtifactResponse](
-            items=[self._to_response(item, counts.get(item.id, 0)) for item in items],
+        return Page[ArtifactResponse](items=self._to_responses(items), total=total, page=page, page_size=page_size)
+
+    def list_packages(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        kind: ArtifactKind | None = None,
+        device_type_id: uuid.UUID | None = None,
+        search: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> Page[ArtifactPackageResponse]:
+        """Artifacts grouped by kind and name, newest upload first, with version and device counts."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.read")
+        rows, total = self.artifacts.list_packages(
+            organization_id=organization_id,
+            kind=kind,
+            device_type_id=device_type_id,
+            search=search,
+            page=page,
+            page_size=page_size,
+        )
+        latest = self._to_responses([artifact for artifact, _ in rows])
+        devices = self._package_device_counts(organization_id, [(a.kind, a.name) for a, _ in rows])
+        return Page[ArtifactPackageResponse](
+            items=[
+                ArtifactPackageResponse(
+                    name=artifact.name,
+                    kind=artifact.kind,
+                    latest=response,
+                    version_count=count,
+                    device_count=devices.get((artifact.kind, artifact.name.lower()), 0),
+                )
+                for (artifact, count), response in zip(rows, latest, strict=True)
+            ],
             total=total,
             page=page,
             page_size=page_size,
@@ -182,7 +221,52 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
         artifact = self._require_artifact(organization_id, artifact_id)
-        return self._to_response(artifact, self._release_counts([artifact.id]).get(artifact.id, 0))
+        return self._to_responses([artifact])[0]
+
+    def _to_responses(self, artifacts: list[Artifact]) -> list[ArtifactResponse]:
+        """Responses with release and installed-device counts, two grouped queries in all."""
+        ids = [artifact.id for artifact in artifacts]
+        releases = self._release_counts(ids)
+        devices = self._device_counts(ids)
+        responses = []
+        for artifact in artifacts:
+            response = ArtifactResponse.model_validate(artifact)
+            response.release_count = releases.get(artifact.id, 0)
+            response.device_count = devices.get(artifact.id, 0)
+            responses.append(response)
+        return responses
+
+    def _device_counts(self, artifact_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """How many devices have each artifact installed now."""
+        if not artifact_ids:
+            return {}
+        rows = self.session.execute(
+            select(Release.artifact_id, func.count(func.distinct(DeviceSoftware.device_id)))
+            .join(Release, Release.id == DeviceSoftware.installed_release_id)
+            .where(Release.artifact_id.in_(artifact_ids))
+            .group_by(Release.artifact_id)
+        ).all()
+        return {artifact_id: int(count) for artifact_id, count in rows}
+
+    def _package_device_counts(
+        self, organization_id: uuid.UUID, packages: list[tuple[ArtifactKind, str]]
+    ) -> dict[tuple[ArtifactKind, str], int]:
+        """How many devices have any version of each (kind, name) installed, keyed by lowercase name."""
+        if not packages:
+            return {}
+        lower_name = func.lower(Artifact.name)
+        rows = self.session.execute(
+            select(Artifact.kind, lower_name, func.count(func.distinct(DeviceSoftware.device_id)))
+            .select_from(DeviceSoftware)
+            .join(Release, Release.id == DeviceSoftware.installed_release_id)
+            .join(Artifact, Artifact.id == Release.artifact_id)
+            .where(
+                Artifact.organization_id == organization_id,
+                tuple_(Artifact.kind, lower_name).in_([(kind, name.lower()) for kind, name in packages]),
+            )
+            .group_by(Artifact.kind, lower_name)
+        ).all()
+        return {(kind, name): int(count) for kind, name, count in rows}
 
     def _release_counts(self, artifact_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
         """How many releases reference each artifact, in one grouped query."""
@@ -194,12 +278,6 @@ class ArtifactService:
             .group_by(Release.artifact_id)
         ).all()
         return {artifact_id: int(count) for artifact_id, count in rows}
-
-    @staticmethod
-    def _to_response(artifact: Artifact, release_count: int) -> ArtifactResponse:
-        response = ArtifactResponse.model_validate(artifact)
-        response.release_count = release_count
-        return response
 
     # ----------------------------------------------------------------- upload
     def upload_artifact(
@@ -321,6 +399,80 @@ class ArtifactService:
         self.session.refresh(artifact)
         return ArtifactResponse.model_validate(artifact)
 
+    def create_version(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        artifact_id: uuid.UUID,
+        payload: ArtifactVersionCreate,
+    ) -> ArtifactResponse:
+        """A new version with the source version's content and changed settings, nothing uploaded.
+
+        The new row points to the same stored object or image, so a 2 GB file is not sent again
+        to change a port. Spec and device types are copied unless given; a spec that does not fit
+        the kind is refused (422 invalid_artifact_spec). Raise ConflictError when the version
+        already exists for one of the device types.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        # Held until commit: a delete of the source cannot remove the shared object meanwhile.
+        self.artifacts.lock_names(organization_id=organization_id)
+        source = self._require_artifact(organization_id, artifact_id)
+        spec = validate_artifact_spec(source.kind, payload.spec) if "spec" in payload.model_fields_set else source.spec
+        type_ids = payload.device_type_ids if payload.device_type_ids is not None else source.device_type_ids
+        device_types = self._require_device_types(organization_id, type_ids)
+        artifact = Artifact(
+            id=uuid.uuid4(),
+            organization_id=organization_id,
+            device_types=device_types,
+            name=source.name,
+            version=payload.version,
+            kind=source.kind,
+            source=source.source,
+            spec=spec,
+            description=payload.description,
+            file_name=source.file_name,
+            content_type=source.content_type,
+            storage_key=source.storage_key,
+            size_bytes=source.size_bytes,
+            checksum_sha256=source.checksum_sha256,
+            image_ref=source.image_ref,
+            image_digest=source.image_digest,
+            platforms=list(source.platforms),
+            metadata_=dict(source.metadata_),
+            created_by_user_id=actor.id,
+            # Showing an OS image publicly stays a separate, deliberate step.
+            published=False,
+        )
+        try:
+            self._refuse_duplicate(organization_id, type_ids, source.kind, source.name, payload.version)
+            self.artifacts.create(artifact)
+            self.audit.record(
+                actor=actor,
+                organization_id=organization_id,
+                action="artifact.version_create",
+                resource_type="artifact",
+                resource_id=artifact.id,
+                metadata={
+                    "name": artifact.name,
+                    "version": artifact.version,
+                    "kind": artifact.kind.value,
+                    "from_artifact_id": str(source.id),
+                    "from_version": source.version,
+                    "device_type_ids": [str(value) for value in type_ids],
+                },
+            )
+            self.session.commit()
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ConflictError(
+                "artifact_exists",
+                "An artifact with this name, kind, and version already exists.",
+            ) from exc
+        self.session.refresh(artifact)
+        return self._to_responses([artifact])[0]
+
     # ----------------------------------------------------------------- delete
     def update_artifact(
         self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID, payload: ArtifactUpdate
@@ -365,7 +517,7 @@ class ArtifactService:
             )
             self.session.commit()
             self.session.refresh(artifact)
-        return self._to_response(artifact, self._release_counts([artifact.id]).get(artifact.id, 0))
+        return self._to_responses([artifact])[0]
 
     def _require_device_types(self, organization_id: uuid.UUID, type_ids: list[uuid.UUID]) -> list[DeviceType]:
         """The organization's device types with these IDs, or NotFoundError if one is missing or foreign."""
@@ -439,7 +591,10 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.delete")
         artifact = self._require_artifact(organization_id, artifact_id)
-        key = artifact.storage_key
+        # Other versions made with a changed spec may still use the same object; the lock
+        # keeps a new one from being made from this artifact until the delete commits.
+        self.artifacts.lock_names(organization_id=organization_id)
+        key = None if self.artifacts.others_share_content(artifact) else artifact.storage_key
         self.audit.record(
             actor=actor,
             organization_id=organization_id,

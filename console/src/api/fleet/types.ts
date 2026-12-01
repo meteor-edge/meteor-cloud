@@ -365,6 +365,8 @@ export type Artifact = {
   updated_at: string;
   /** Releases that install this artifact; it cannot be deleted while above zero. */
   release_count?: number;
+  /** Devices that have this version installed now. */
+  device_count?: number;
   /** OS images only: listed and downloadable without login in Meteor Imager. */
   published?: boolean;
 };
@@ -374,6 +376,26 @@ export type ArtifactListParams = {
   source?: ArtifactSource;
   device_type_id?: string;
   version?: string;
+  search?: string;
+  /** Exact name, case-insensitive: with kind, the versions of one artifact. */
+  name?: string;
+  page?: number;
+  page_size?: number;
+};
+
+/** All versions of one artifact (same kind and name), summarized by the newest upload. */
+export type ArtifactPackage = {
+  name: string;
+  kind: ArtifactKind;
+  latest: Artifact;
+  version_count: number;
+  /** Devices that have any version installed now. */
+  device_count: number;
+};
+
+export type ArtifactPackageListParams = {
+  kind?: ArtifactKind;
+  device_type_id?: string;
   search?: string;
   page?: number;
   page_size?: number;

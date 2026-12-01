@@ -90,6 +90,7 @@ class ArtifactRepository:
         device_type_id: uuid.UUID | None = None,
         version: str | None = None,
         search: str | None = None,
+        name: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[Artifact], int]:
@@ -98,7 +99,8 @@ class ArtifactRepository:
         Pages are one-based and ordered newest first, then by ID. Kind, source and
         device type filters are exact (an artifact matches each of its device types);
         None omits a filter. Version and name/file-name search use case-insensitive SQL LIKE patterns, with
-        surrounding wildcards; supplied percent and underscore remain wildcards.
+        surrounding wildcards; supplied percent and underscore remain wildcards. Name is an exact,
+        case-insensitive match: with kind it lists the versions of one artifact.
         """
         statement = select(Artifact).where(Artifact.organization_id == organization_id)
         if kind is not None:
@@ -114,6 +116,8 @@ class ArtifactRepository:
                 )
                 .exists()
             )
+        if name:
+            statement = statement.where(func.lower(Artifact.name) == name.lower())
         if version:
             statement = statement.where(func.lower(Artifact.version).like(f"%{version.lower()}%"))
         if search:
@@ -133,6 +137,62 @@ class ArtifactRepository:
             .limit(page_size)
         )
         return list(self.session.scalars(statement).all()), total
+
+    def list_packages(
+        self,
+        *,
+        organization_id: uuid.UUID,
+        kind: ArtifactKind | None = None,
+        device_type_id: uuid.UUID | None = None,
+        search: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[tuple[Artifact, int]], int]:
+        """A page of artifacts grouped by kind and name, each as (latest version, version count).
+
+        The latest version is the newest upload. Packages are ordered by their latest upload,
+        newest first. Filters apply to versions before grouping, so a device type filter counts
+        only the versions for that device type. Name search is a case-insensitive LIKE.
+        """
+        package = (Artifact.kind, func.lower(Artifact.name))
+        ranked = select(
+            Artifact.id.label("id"),
+            func.row_number()
+            .over(partition_by=package, order_by=(Artifact.created_at.desc(), Artifact.id.asc()))
+            .label("rank"),
+            func.count().over(partition_by=package).label("version_count"),
+        ).where(Artifact.organization_id == organization_id)
+        if kind is not None:
+            ranked = ranked.where(Artifact.kind == kind)
+        if device_type_id is not None:
+            ranked = ranked.where(
+                select(artifact_device_types.c.artifact_id)
+                .where(
+                    artifact_device_types.c.artifact_id == Artifact.id,
+                    artifact_device_types.c.device_type_id == device_type_id,
+                )
+                .exists()
+            )
+        if search:
+            ranked = ranked.where(func.lower(Artifact.name).like(f"%{search.lower()}%"))
+        latest = ranked.subquery()
+        total = int(self.session.scalar(select(func.count()).select_from(latest).where(latest.c.rank == 1)) or 0)
+        statement = (
+            select(Artifact, latest.c.version_count)
+            .join(latest, latest.c.id == Artifact.id)
+            .where(latest.c.rank == 1)
+            .order_by(Artifact.created_at.desc(), Artifact.id.asc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        return [(artifact, int(count)) for artifact, count in self.session.execute(statement).all()], total
+
+    def others_share_content(self, artifact: Artifact) -> bool:
+        """Whether another artifact (a version made with a changed spec) uses this one's stored object."""
+        if artifact.storage_key is None:
+            return False
+        statement = select(Artifact.id).where(Artifact.storage_key == artifact.storage_key, Artifact.id != artifact.id)
+        return self.session.scalars(statement.limit(1)).first() is not None
 
     def count_by_device_type(self, *, organization_id: uuid.UUID) -> dict[uuid.UUID, int]:
         """Count artifacts per device type they are for, omitting types with no artifacts."""

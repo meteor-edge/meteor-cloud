@@ -23,7 +23,6 @@ from sqlalchemy import (
     String,
     Table,
     Text,
-    UniqueConstraint,
     func,
 )
 from sqlalchemy import false as sa_false
@@ -140,7 +139,8 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             func.lower(name),
             func.lower(version),
         ),
-        UniqueConstraint("storage_key", name="uq_artifacts_storage_key"),
+        # Versions made with a changed spec share their source version's object.
+        Index("ix_artifacts_storage_key", "storage_key"),
         Index("ix_artifacts_organization_id", "organization_id"),
         Index("ix_artifacts_org_kind", "organization_id", "kind"),
     )

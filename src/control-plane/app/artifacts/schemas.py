@@ -16,6 +16,25 @@ _MAX_DEVICE_TYPES = 50
 _VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 
 
+def _clean_version(value: str) -> str:
+    """Trim a free-form version and reject unsafe or empty values with ValueError.
+
+    The first character must be an ASCII letter or digit; later characters
+    may also be periods, underscores, plus signs, or hyphens.
+    """
+    cleaned = value.strip()
+    if not _VERSION_PATTERN.fullmatch(cleaned):
+        raise ValueError("Version may only contain letters, numbers, '.', '_', '+', and '-'")
+    return cleaned
+
+
+def _clean_description(value: str | None) -> str | None:
+    """Trim the description, returning None for missing or blank text."""
+    if value is None:
+        return None
+    return value.strip() or None
+
+
 class ArtifactCreate(BaseModel):
     """Metadata submitted alongside an uploaded artifact file."""
 
@@ -57,23 +76,41 @@ class ArtifactCreate(BaseModel):
     @field_validator("version")
     @classmethod
     def _validate_version(cls, value: str) -> str:
-        """Trim a free-form version and reject unsafe or empty values with ValueError.
-
-        The first character must be an ASCII letter or digit; later characters
-        may also be periods, underscores, plus signs, or hyphens.
-        """
-        cleaned = value.strip()
-        if not _VERSION_PATTERN.fullmatch(cleaned):
-            raise ValueError("Version may only contain letters, numbers, '.', '_', '+', and '-'")
-        return cleaned
+        return _clean_version(value)
 
     @field_validator("description")
     @classmethod
     def _strip_description(cls, value: str | None) -> str | None:
-        """Trim the description, returning None for missing or blank text."""
-        if value is None:
-            return None
-        return value.strip() or None
+        return _clean_description(value)
+
+
+class ArtifactVersionCreate(BaseModel):
+    """A new version of an artifact with the same content and changed settings.
+
+    Saves uploading a large file again just to change a port. Omitted fields are copied
+    from the source version, except the description, which belongs to each version.
+    A spec sent as null clears the install defaults.
+    """
+
+    version: str = Field(min_length=1, max_length=64)
+    spec: dict[str, Any] | None = None
+    device_type_ids: list[uuid.UUID] | None = Field(default=None, max_length=_MAX_DEVICE_TYPES)
+    description: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("version")
+    @classmethod
+    def _validate_version(cls, value: str) -> str:
+        return _clean_version(value)
+
+    @field_validator("description")
+    @classmethod
+    def _strip_description(cls, value: str | None) -> str | None:
+        return _clean_description(value)
+
+    @field_validator("device_type_ids")
+    @classmethod
+    def _distinct_device_types(cls, value: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
+        return None if value is None else list(dict.fromkeys(value))
 
 
 class ArtifactResponse(BaseModel):
@@ -106,7 +143,20 @@ class ArtifactResponse(BaseModel):
     updated_at: datetime
     # Releases that install this artifact; it cannot be deleted while this is above zero.
     release_count: int = 0
+    # Devices that have this version installed now.
+    device_count: int = 0
     published: bool = False
+
+
+class ArtifactPackageResponse(BaseModel):
+    """All versions of one artifact (same kind and name), summarized by the newest upload."""
+
+    name: str
+    kind: ArtifactKind
+    latest: ArtifactResponse
+    version_count: int
+    # Devices that have any version of it installed now.
+    device_count: int = 0
 
 
 class ArtifactUpdate(BaseModel):

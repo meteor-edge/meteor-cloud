@@ -1,0 +1,231 @@
+"""Artifact versions: packages, new version with changed settings, where versions run (issue #165)."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.artifacts.models import Artifact
+from app.audit.models import AuditEvent
+from app.deployments.software_models import DeviceSoftware
+from app.devices.models import Device
+from app.releases.kinds import ReleaseKind
+from app.releases.models import Release
+from app.tenancy.models import OrganizationRole
+from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.storage import InMemoryObjectStorage
+
+UNIT = b"[Service]\nExecStart=/usr/bin/camera\n"
+
+
+def _setup(client: TestClient, db_session: Session):
+    owner = create_user(db_session, email="owner@example.com")
+    org, _ = create_org_with_owner(db_session, owner)
+    return org, auth_header(client, "owner@example.com")
+
+
+def _upload(client: TestClient, org_id, headers, **fields) -> dict:
+    data = {"name": "camera", "version": "1.0", "kind": "systemd", **fields}
+    response = client.post(
+        f"/api/v1/organizations/{org_id}/artifacts",
+        headers=headers,
+        data=data,
+        files={"file": ("camera.service", UNIT, "text/plain")},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _install(db_session: Session, org_id, artifact_id, *, devices: int, name: str = "camera") -> None:
+    """Mark the artifact as installed on new devices, through a release as deploys do today."""
+    release = Release(
+        organization_id=org_id,
+        name=name,
+        version=str(artifact_id)[:8],
+        kind=ReleaseKind.SYSTEMD,
+        artifact_id=artifact_id,
+        spec={"unit_name": "camera.service"},
+    )
+    db_session.add(release)
+    db_session.flush()
+    for index in range(devices):
+        device = Device(organization_id=org_id, name=f"{name}-{release.version}-{index}")
+        db_session.add(device)
+        db_session.flush()
+        db_session.add(
+            DeviceSoftware(
+                organization_id=org_id,
+                device_id=device.id,
+                workload_key=name,
+                kind="systemd",
+                desired_release_id=release.id,
+                installed_release_id=release.id,
+                desired_spec=release.spec,
+            )
+        )
+    db_session.commit()
+
+
+# --------------------------------------------------------------------- packages
+def test_packages_group_versions_under_the_latest(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    first = _upload(client, org.id, headers, version="1.0")
+    second = _upload(client, org.id, headers, version="1.1")
+    # Same name, other kind: a different artifact.
+    _upload(client, org.id, headers, version="1.0", kind="configuration")
+    # Names group without regard to case.
+    _upload(client, org.id, headers, name="CAMERA", version="1.2")
+    _install(db_session, org.id, first["id"], devices=2)
+    _install(db_session, org.id, second["id"], devices=1)
+
+    url = f"/api/v1/organizations/{org.id}/artifacts/packages"
+    page = client.get(url, headers=headers)
+    assert page.status_code == 200, page.text
+    body = page.json()
+    assert body["total"] == 2
+    by_kind = {item["kind"]: item for item in body["items"]}
+    systemd = by_kind["systemd"]
+    assert systemd["latest"]["version"] == "1.2"
+    assert systemd["version_count"] == 3
+    assert systemd["device_count"] == 3
+    assert by_kind["configuration"]["version_count"] == 1
+    assert by_kind["configuration"]["device_count"] == 0
+
+    assert client.get(url, headers=headers, params={"kind": "systemd"}).json()["total"] == 1
+    assert client.get(url, headers=headers, params={"search": "cam"}).json()["total"] == 2
+    assert client.get(url, headers=headers, params={"search": "nothing"}).json()["total"] == 0
+
+
+def test_versions_list_and_device_counts(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    first = _upload(client, org.id, headers, version="1.0")
+    _upload(client, org.id, headers, version="1.1")
+    _upload(client, org.id, headers, name="camera-tools", version="1.0")
+    _install(db_session, org.id, first["id"], devices=2)
+
+    versions = client.get(
+        f"/api/v1/organizations/{org.id}/artifacts",
+        headers=headers,
+        params={"kind": "systemd", "name": "Camera"},
+    ).json()
+    assert [item["version"] for item in versions["items"]] == ["1.1", "1.0"]
+    assert [item["device_count"] for item in versions["items"]] == [0, 2]
+
+    shown = client.get(f"/api/v1/organizations/{org.id}/artifacts/{first['id']}", headers=headers).json()
+    assert shown["device_count"] == 2 and shown["release_count"] == 1
+
+
+def test_packages_need_membership(client: TestClient, db_session: Session) -> None:
+    org, _ = _setup(client, db_session)
+    create_user(db_session, email="stranger@example.com")
+    stranger = auth_header(client, "stranger@example.com")
+    assert client.get(f"/api/v1/organizations/{org.id}/artifacts/packages", headers=stranger).status_code == 404
+
+
+# ------------------------------------------------------------- new version
+def test_new_version_reuses_content_and_copies_settings(
+    client: TestClient, db_session: Session, object_storage: InMemoryObjectStorage
+) -> None:
+    org, headers = _setup(client, db_session)
+    source = _upload(client, org.id, headers, spec='{"unit_name": "camera.service"}', description="first")
+
+    created = client.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{source['id']}/versions",
+        headers=headers,
+        json={"version": "1.0.1", "description": "same file"},
+    )
+    assert created.status_code == 201, created.text
+    version = created.json()
+    assert version["id"] != source["id"]
+    assert version["name"] == "camera" and version["kind"] == "systemd"
+    assert version["spec"] == source["spec"]
+    assert version["checksum_sha256"] == source["checksum_sha256"]
+    assert version["description"] == "same file"
+    assert len(object_storage.objects) == 1
+    row = db_session.get(Artifact, version["id"])
+    assert row is not None and row.storage_key == db_session.get(Artifact, source["id"]).storage_key
+
+    download = client.get(f"/api/v1/organizations/{org.id}/artifacts/{version['id']}/download", headers=headers)
+    assert download.status_code == 200 and download.content == UNIT
+
+    event = db_session.query(AuditEvent).filter_by(action="artifact.version_create").one()
+    assert event.metadata_["from_version"] == "1.0"
+
+
+def test_new_version_with_changed_or_cleared_spec(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    source = _upload(client, org.id, headers, spec='{"unit_name": "camera.service"}')
+    url = f"/api/v1/organizations/{org.id}/artifacts/{source['id']}/versions"
+
+    changed = client.post(url, headers=headers, json={"version": "1.1", "spec": {"unit_name": "cam2.service"}})
+    assert changed.status_code == 201, changed.text
+    assert changed.json()["spec"]["unit_name"] == "cam2.service"
+
+    cleared = client.post(url, headers=headers, json={"version": "1.2", "spec": None})
+    assert cleared.status_code == 201, cleared.text
+    assert cleared.json()["spec"] is None
+
+    invalid = client.post(url, headers=headers, json={"version": "1.3", "spec": {"container_name": "web"}})
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["code"] == "invalid_artifact_spec"
+
+
+def test_new_version_refuses_an_existing_version(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    source = _upload(client, org.id, headers)
+    url = f"/api/v1/organizations/{org.id}/artifacts/{source['id']}/versions"
+    assert client.post(url, headers=headers, json={"version": "1.0"}).status_code == 409
+    assert client.post(url, headers=headers, json={"version": "bad version"}).status_code == 422
+
+
+def test_new_version_of_an_image_artifact(client: TestClient, db_session: Session) -> None:
+    from tests.test_artifact_kinds import DIGEST, _image_artifact
+
+    org, headers = _setup(client, db_session)
+    image = _image_artifact(org.id)
+    db_session.add(image)
+    db_session.commit()
+
+    created = client.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{image.id}/versions",
+        headers=headers,
+        json={"version": "1.4-p8081", "spec": {"container_name": "web", "ports": ["8081:80"]}},
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["source"] == "registry_image" and body["image_digest"] == DIGEST
+    assert body["spec"]["ports"] == ["8081:80"]
+
+
+def test_shared_content_is_deleted_with_its_last_version(
+    client: TestClient, db_session: Session, object_storage: InMemoryObjectStorage
+) -> None:
+    org, headers = _setup(client, db_session)
+    source = _upload(client, org.id, headers)
+    version = client.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{source['id']}/versions",
+        headers=headers,
+        json={"version": "1.1"},
+    ).json()
+
+    assert client.delete(f"/api/v1/organizations/{org.id}/artifacts/{source['id']}", headers=headers).status_code == 204
+    assert len(object_storage.objects) == 1
+    download = client.get(f"/api/v1/organizations/{org.id}/artifacts/{version['id']}/download", headers=headers)
+    assert download.status_code == 200
+
+    base = f"/api/v1/organizations/{org.id}/artifacts"
+    assert client.delete(f"{base}/{version['id']}", headers=headers).status_code == 204
+    assert object_storage.objects == {}
+
+
+def test_new_version_needs_create_permission(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    source = _upload(client, org.id, headers)
+    viewer = create_user(db_session, email="viewer@example.com")
+    add_member(db_session, org, viewer, OrganizationRole.VIEWER)
+    response = client.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{source['id']}/versions",
+        headers=auth_header(client, "viewer@example.com"),
+        json={"version": "1.1"},
+    )
+    assert response.status_code == 403

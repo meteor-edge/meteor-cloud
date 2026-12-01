@@ -2,7 +2,15 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { uploadArtifact, type Artifact, type ArtifactKind, type DeviceType } from "@/api/fleet";
 import { ApiError } from "@/api/http";
-import { ARTIFACT_KIND_LABELS, ARTIFACT_KINDS } from "@/components/artifacts/artifactTypes";
+import {
+  ARTIFACT_KIND_LABELS,
+  ARTIFACT_KINDS,
+  artifactDeviceTypeIds,
+  parseSpecText,
+  SPEC_EXAMPLES,
+  specText as toSpecText,
+  suggestNextVersion,
+} from "@/components/artifacts/artifactTypes";
 import { DeviceTypeChecklist } from "@/components/artifacts/DeviceTypeChecklist";
 import { UploadProgress, type UploadProgressState } from "@/components/artifacts/UploadProgress";
 import { Button } from "@/components/ui/button";
@@ -19,6 +27,11 @@ type ArtifactUploadDialogProps = {
   fixedDeviceType?: DeviceType;
   /** Owners and admins only: offers "Show in Meteor Imager" for OS images. */
   canPublish?: boolean;
+  /**
+   * Upload the next version of this artifact: name and kind are fixed, device types and
+   * install defaults are copied, and the version field suggests the next number.
+   */
+  basedOn?: Artifact;
   onClose: () => void;
   onUploaded: (artifact: Artifact) => void;
 };
@@ -26,27 +39,6 @@ type ArtifactUploadDialogProps = {
 /** Speed is averaged over this window so the estimate reacts to changes without jitter. */
 const SPEED_WINDOW_MS = 5000;
 const MIN_SPEED_SAMPLE_MS = 1000;
-
-/** Kinds a device installs as a workload; their install defaults (spec) can be given at upload. */
-const SPEC_EXAMPLES: Partial<Record<ArtifactKind, string>> = {
-  systemd: '{ "unit_name": "camera.service" }',
-  docker: '{ "container_name": "web", "image": "web:1.0", "ports": ["8080:80"] }',
-  docker_compose: '{ "project_name": "stack" }',
-};
-
-/** The spec text as a JSON object, null when blank, or an error message. */
-function parseSpecText(text: string): { spec: Record<string, unknown> | null } | { error: string } {
-  if (!text.trim()) return { spec: null };
-  try {
-    const value: unknown = JSON.parse(text);
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      return { spec: value as Record<string, unknown> };
-    }
-  } catch {
-    // Reported below.
-  }
-  return { error: "Install defaults must be a JSON object." };
-}
 
 const SELECT_CLASS =
   "flex h-10 w-full rounded-md border border-input bg-field text-foreground px-3 text-sm";
@@ -63,18 +55,19 @@ export function ArtifactUploadDialog({
   defaultType = "os_image",
   fixedDeviceType,
   canPublish = false,
+  basedOn,
   onClose,
   onUploaded,
 }: ArtifactUploadDialogProps) {
   const [file, setFile] = useState<File | null>(null);
-  const [name, setName] = useState("");
-  const [version, setVersion] = useState("");
-  const [type, setType] = useState<ArtifactKind>(defaultType);
+  const [name, setName] = useState(basedOn?.name ?? "");
+  const [version, setVersion] = useState(suggestNextVersion(basedOn?.version));
+  const [type, setType] = useState<ArtifactKind>(basedOn?.kind ?? defaultType);
   const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>(
-    fixedDeviceType ? [fixedDeviceType.id] : [],
+    fixedDeviceType ? [fixedDeviceType.id] : basedOn ? artifactDeviceTypeIds(basedOn) : [],
   );
   const [description, setDescription] = useState("");
-  const [specText, setSpecText] = useState("");
+  const [specText, setSpecText] = useState(toSpecText(basedOn?.spec));
   const [published, setPublished] = useState(false);
   const [progress, setProgress] = useState<UploadProgressState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,9 +102,11 @@ export function ArtifactUploadDialog({
       elapsedMs >= MIN_SPEED_SAMPLE_MS ? ((loaded - oldest.loaded) * 1000) / elapsedMs : null;
     setProgress({ loaded, total, bytesPerSecond });
   }
-  const title = fixedDeviceType
-    ? `Upload ${ARTIFACT_KIND_LABELS[type]} for ${fixedDeviceType.name}`
-    : "Upload artifact";
+  const title = basedOn
+    ? `Upload new version of ${basedOn.name}`
+    : fixedDeviceType
+      ? `Upload ${ARTIFACT_KIND_LABELS[type]} for ${fixedDeviceType.name}`
+      : "Upload artifact";
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -177,7 +172,9 @@ export function ArtifactUploadDialog({
         <div>
           <h2 className="text-lg font-semibold">{title}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            The file is stored in object storage. Size and SHA-256 checksum are computed on upload.
+            {basedOn
+              ? `Latest is ${basedOn.version}. Settings are copied from it; change what you need.`
+              : "The file is stored in object storage. Size and SHA-256 checksum are computed on upload."}
           </p>
         </div>
 
@@ -211,6 +208,7 @@ export function ArtifactUploadDialog({
               onChange={(event) => setName(event.target.value)}
               placeholder="e.g. MeteorCloud OS"
               disabled={uploading}
+              readOnly={Boolean(basedOn)}
               required
             />
           </div>
@@ -232,7 +230,7 @@ export function ArtifactUploadDialog({
               className={SELECT_CLASS}
               value={type}
               onChange={(event) => setType(event.target.value as ArtifactKind)}
-              disabled={uploading}
+              disabled={uploading || Boolean(basedOn)}
             >
               {ARTIFACT_KINDS.map((value) => (
                 <option key={value} value={value}>

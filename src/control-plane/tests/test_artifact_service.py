@@ -288,6 +288,7 @@ def test_delete_commits_metadata_before_best_effort_content_cleanup(service, dow
         raise OSError("offline")
 
     service.storage.delete = Mock(side_effect=delete)
+    service.artifacts.others_share_content.return_value = False
     service.delete_artifact(**download_args)
     service.storage.delete.assert_called_once_with("image")
     assert service.audit.record.call_args.kwargs["action"] == "artifact.delete"

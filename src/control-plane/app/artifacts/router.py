@@ -15,7 +15,14 @@ from pydantic import ValidationError
 from app.artifacts.dependencies import ArtifactSvc
 from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.artifacts.models import Artifact
-from app.artifacts.schemas import ArtifactCreate, ArtifactDownloadLinkResponse, ArtifactResponse, ArtifactUpdate
+from app.artifacts.schemas import (
+    ArtifactCreate,
+    ArtifactDownloadLinkResponse,
+    ArtifactPackageResponse,
+    ArtifactResponse,
+    ArtifactUpdate,
+    ArtifactVersionCreate,
+)
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
 from app.ports.storage import StoredObject
@@ -33,6 +40,9 @@ def list_artifacts(
     device_type_id: Annotated[uuid.UUID | None, Query()] = None,
     version: Annotated[str | None, Query(max_length=64)] = None,
     search: Annotated[str | None, Query(max_length=120)] = None,
+    name: Annotated[
+        str | None, Query(max_length=120, description="Exact name: with kind, one artifact's versions")
+    ] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[ArtifactResponse]:
@@ -44,6 +54,30 @@ def list_artifacts(
         source=source,
         device_type_id=device_type_id,
         version=version,
+        search=search,
+        name=name,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/packages", response_model=Page[ArtifactPackageResponse])
+def list_artifact_packages(
+    organization_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+    kind: Annotated[ArtifactKind | None, Query()] = None,
+    device_type_id: Annotated[uuid.UUID | None, Query()] = None,
+    search: Annotated[str | None, Query(max_length=120)] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> Page[ArtifactPackageResponse]:
+    """Artifacts grouped by kind and name, with the latest version and how many devices run one."""
+    return service.list_packages(
+        actor=current_user,
+        organization_id=organization_id,
+        kind=kind,
+        device_type_id=device_type_id,
         search=search,
         page=page,
         page_size=page_size,
@@ -145,6 +179,20 @@ def get_artifact(
     return service.get_artifact(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
 
 
+@router.post("/{artifact_id}/versions", response_model=ArtifactResponse, status_code=201)
+def create_artifact_version(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    payload: ArtifactVersionCreate,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> ArtifactResponse:
+    """New version with this version's content and changed settings, without uploading again."""
+    return service.create_version(
+        actor=current_user, organization_id=organization_id, artifact_id=artifact_id, payload=payload
+    )
+
+
 @router.patch("/{artifact_id}", response_model=ArtifactResponse)
 def update_artifact(
     organization_id: uuid.UUID,
@@ -220,7 +268,7 @@ def stream_artifact(artifact: Artifact, stored: StoredObject) -> StreamingRespon
         media_type=artifact.content_type or stored.content_type or "application/octet-stream",
         headers={
             "Content-Length": str(stored.size),
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(artifact.file_name or "artifact")}",
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(artifact.file_name or 'artifact')}",
             "X-Checksum-SHA256": artifact.checksum_sha256 or "",
             "Cache-Control": "no-store",
         },
