@@ -264,7 +264,7 @@ export function Sidebar() {
 
                 <NavSection
                   icon={Rocket}
-                  label="Delivery"
+                  label="Software"
                   active={["artifacts", "images", "deployments"].some(isPage)}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}

@@ -545,8 +545,8 @@ describe("Navigation", () => {
     await userEvent.setup().click(devicesSection);
     expect(devicesSection).toHaveAttribute("aria-expanded", "false");
     expect(within(nav).queryByRole("link", { name: "Groups" })).not.toBeInTheDocument();
-    // Delivery holds Artifacts (with Images and OS Images as tabs) and Deployments.
-    expect(within(nav).getByRole("button", { name: "Delivery" })).toHaveAttribute(
+    // Software holds Artifacts (one tab per kind) and Deployments.
+    expect(within(nav).getByRole("button", { name: "Software" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );

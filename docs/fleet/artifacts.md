@@ -4,7 +4,7 @@ An **artifact** is an immutable, versioned unit for devices: a Docker image, a D
 Compose bundle, a systemd unit, or an OS image. All but OS images can be deployed; OS
 images are flashed with Meteor Imager or updated over the air.
 
-In the console, **Delivery → Artifacts** lists them with one tab per kind (Docker images,
+In the console, **Software → Artifacts** lists them with one tab per kind (Docker images,
 Docker Compose, systemd Units, OS Images). Docker image versions come from registry pushes
 (**Registry images** on that tab); the others are uploaded files.
 
