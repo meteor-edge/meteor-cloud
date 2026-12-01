@@ -116,7 +116,7 @@ export function ArtifactsPage() {
           )}
           {canManage && type !== "docker" && type !== "docker_compose" && (
             <Button
-              variant={!type || type === "docker_compose" ? "secondary" : undefined}
+              variant={!type ? "secondary" : undefined}
               onClick={() => setUpload("new")}
             >
               {type === "os_image" ? "Upload OS image" : "Upload artifact"}
