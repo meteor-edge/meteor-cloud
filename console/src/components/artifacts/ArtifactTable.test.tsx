@@ -126,6 +126,8 @@ describe("ArtifactTable registry images", () => {
     ]);
     expect(screen.getByText("tag moved")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Download/ })).not.toBeInTheDocument();
+    // A release needs an uploaded file: the API refuses an image.
+    expect(screen.queryByRole("link", { name: "Create release" })).not.toBeInTheDocument();
   });
 
   it("keeps the download for files", () => {

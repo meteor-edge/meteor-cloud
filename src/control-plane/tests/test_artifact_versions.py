@@ -249,3 +249,10 @@ def test_new_version_needs_create_permission(client: TestClient, db_session: Ses
         json={"version": "1.1"},
     )
     assert response.status_code == 403
+
+
+def test_list_refuses_the_removed_type_filter(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    response = client.get(f"/api/v1/organizations/{org.id}/artifacts", headers=headers, params={"type": "os_image"})
+    assert response.status_code == 422
+    assert "type was renamed to kind" in response.text

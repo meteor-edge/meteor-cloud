@@ -119,7 +119,9 @@ export function ArtifactTable({
           )}
           {artifacts.map((artifact) => {
             const releaseCount = artifact.release_count ?? 0;
-            const releaseKind = releaseKindForArtifactKind(artifact.kind);
+            // Only uploaded files can back a release (the API refuses images).
+            const isFile = (artifact.source ?? "file") === "file";
+            const releaseKind = isFile ? releaseKindForArtifactKind(artifact.kind) : null;
             return (
               <tr key={artifact.id} className="border-b border-border align-top">
                 <td className="min-w-[11rem] max-w-[15rem] px-3 py-3">

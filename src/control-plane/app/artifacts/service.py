@@ -522,7 +522,9 @@ class ArtifactService:
             image_ref=source.image_ref,
             image_digest=source.image_digest,
             platforms=list(source.platforms),
-            metadata_=dict(source.metadata_),
+            # A copy is the user's choice of content, not a registry tag's history: registry pushes of
+            # a tag with this version leave it alone (sync_registry_artifact).
+            metadata_={**source.metadata_, "copied_from": str(source.id)},
             created_by_user_id=actor.id,
             # Showing an OS image publicly stays a separate, deliberate step.
             published=False,
