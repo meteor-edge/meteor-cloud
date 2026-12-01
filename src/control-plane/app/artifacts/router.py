@@ -43,6 +43,10 @@ def list_artifacts(
     source: Annotated[ArtifactSource | None, Query()] = None,
     device_type_id: Annotated[uuid.UUID | None, Query()] = None,
     version: Annotated[str | None, Query(max_length=64)] = None,
+    type: Annotated[str | None, Query(description="Removed: use kind", include_in_schema=False)] = None,
+    version_exact: Annotated[
+        bool, Query(description="Match version exactly (case-insensitive) instead of as a substring")
+    ] = False,
     search: Annotated[str | None, Query(max_length=120)] = None,
     name: Annotated[
         str | None, Query(max_length=120, description="Exact name: with kind, one artifact's versions")
@@ -51,6 +55,11 @@ def list_artifacts(
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[ArtifactResponse]:
     """Return a filtered artifact page for an organization member."""
+    if type is not None:
+        # Ignoring it would return every kind.
+        raise RequestValidationError(
+            [{"loc": ("query", "type"), "msg": "type was renamed to kind", "type": "extra_forbidden"}]
+        )
     return service.list_artifacts(
         actor=current_user,
         organization_id=organization_id,
@@ -58,6 +67,7 @@ def list_artifacts(
         source=source,
         device_type_id=device_type_id,
         version=version,
+        version_exact=version_exact,
         search=search,
         name=name,
         page=page,
@@ -73,6 +83,7 @@ def list_artifact_packages(
     kind: Annotated[ArtifactKind | None, Query()] = None,
     device_type_id: Annotated[uuid.UUID | None, Query()] = None,
     search: Annotated[str | None, Query(max_length=120)] = None,
+    name: Annotated[str | None, Query(max_length=120, description="Exact name (case-insensitive)")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[ArtifactPackageResponse]:
@@ -83,6 +94,7 @@ def list_artifact_packages(
         kind=kind,
         device_type_id=device_type_id,
         search=search,
+        name=name,
         page=page,
         page_size=page_size,
     )
@@ -248,6 +260,7 @@ def prune_artifact_versions(
         artifact_id=artifact_id,
         keep=payload.keep,
         dry_run=payload.dry_run,
+        expected_ids=payload.expected_ids,
     )
 
 

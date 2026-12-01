@@ -227,7 +227,13 @@ class CatalogService:
             image = self.session.scalar(
                 select(ContainerImage).filter_by(organization_id=organization_id, repository=path, tag=tag)
             )
-            if image is not None and image.artifact_digest != image.digest:
+            # Only while the registry still has this tag at this digest (read under the lock):
+            # a stale row is removed by the caller, a moved tag was handled by sync_tag.
+            if (
+                image is not None
+                and image.artifact_digest != image.digest
+                and self.registry.digest(repository, tag) == image.digest
+            ):
                 self._sync_artifact(
                     organization_id,
                     repository,

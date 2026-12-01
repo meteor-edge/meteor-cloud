@@ -280,9 +280,15 @@ export function pruneArtifactVersions(
   artifactId: string,
   keep: number,
   dryRun = true,
+  /** What the preview listed: the server deletes exactly these, or nothing (409) if they changed. */
+  expectedIds?: string[],
 ): Promise<ArtifactPruneResult> {
   return apiRequest<ArtifactPruneResult>(
     `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/prune`,
-    { method: "POST", token, body: { keep, dry_run: dryRun } },
+    {
+      method: "POST",
+      token,
+      body: { keep, dry_run: dryRun, ...(expectedIds ? { expected_ids: expectedIds } : {}) },
+    },
   );
 }

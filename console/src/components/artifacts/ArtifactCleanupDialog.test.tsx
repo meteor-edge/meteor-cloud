@@ -37,7 +37,30 @@ describe("ArtifactCleanupDialog", () => {
     expect(screen.getByText(/stays/)).toHaveTextContent("1.1 stays: deployed");
     expect(pruneArtifactVersions).toHaveBeenLastCalledWith("t", "org-1", "a9", 5, true);
     await user.click(screen.getByRole("button", { name: "Delete 1" }));
-    expect(pruneArtifactVersions).toHaveBeenLastCalledWith("t", "org-1", "a9", 5, false);
+    // Only what the dialog showed: the server refuses if that changed.
+    expect(pruneArtifactVersions).toHaveBeenLastCalledWith("t", "org-1", "a9", 5, false, ["a1"]);
     expect(onDone).toHaveBeenCalledWith(1);
+  });
+
+  it("takes focus and closes on Escape", async () => {
+    vi.mocked(pruneArtifactVersions).mockResolvedValue({ dry_run: true, deleted: [], kept: [] });
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ArtifactCleanupDialog
+          token="t"
+          organizationId="org-1"
+          artifact={{ id: "a9", name: "web" } as Artifact}
+          onClose={onClose}
+          onDone={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByLabelText("Versions to keep")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalled();
   });
 });

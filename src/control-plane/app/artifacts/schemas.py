@@ -280,6 +280,9 @@ class ArtifactPruneRequest(BaseModel):
     keep: int = Field(ge=1, le=1000)
     # The default only lists what would be deleted.
     dry_run: bool = True
+    # The ids a preview listed: a real run deletes exactly these, or nothing (409) when the
+    # candidates changed since (a new upload, a Deploy, a publish).
+    expected_ids: list[uuid.UUID] | None = Field(default=None, max_length=1000)
 
 
 class PrunedVersion(BaseModel):

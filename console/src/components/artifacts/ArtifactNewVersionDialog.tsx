@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { createArtifactVersion, type Artifact } from "@/api/fleet";
 import { ApiError } from "@/api/http";
@@ -65,12 +65,23 @@ export function ArtifactNewVersionDialog({
     }
   }
 
+  // Focus moves into the dialog and back to what opened it when it closes.
+  const versionInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    versionInput.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !saving) onClose();
+      }}
     >
       <form
         className="w-full max-w-lg space-y-4 rounded-lg border border-border bg-card p-6 shadow-glow"
@@ -92,6 +103,7 @@ export function ArtifactNewVersionDialog({
             onChange={(event) => setVersion(event.target.value)}
             placeholder="e.g. 1.4.1"
             disabled={saving}
+            ref={versionInput}
             required
           />
         </div>

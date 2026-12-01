@@ -458,6 +458,13 @@ describe("Artifact versions", () => {
       page: 1,
       page_size: 50,
     });
+    // The header counts devices on every version, also those not on this page.
+    vi.mocked(fleetApi.listArtifactPackages).mockResolvedValue({
+      items: [{ name: "camera", kind: "systemd", latest, version_count: 60, device_count: 9 }],
+      total: 1,
+      page: 1,
+      page_size: 1,
+    });
 
     renderApp(["/organizations/org-1/artifacts/systemd/camera"]);
     expect(await screen.findByRole("heading", { name: "camera" })).toBeInTheDocument();
@@ -475,7 +482,27 @@ describe("Artifact versions", () => {
     const olderRow = screen.getByText("1.0.0").closest("tr") as HTMLElement;
     expect(within(olderRow).queryByText("latest")).not.toBeInTheDocument();
     expect(within(olderRow).getByText("4 devices")).toBeInTheDocument();
-    expect(screen.getByText(/installed on 4 devices/i)).toBeInTheDocument();
+    expect(await screen.findByText(/installed on 9 devices/i)).toBeInTheDocument();
+    expect(fleetApi.listArtifactPackages).toHaveBeenCalledWith(
+      "token-123",
+      "org-1",
+      expect.objectContaining({ kind: "systemd", name: "camera" }),
+    );
+  });
+
+  it("shows exactly the selected version and a load error instead of an empty list", async () => {
+    vi.mocked(fleetApi.listArtifacts).mockImplementation(async (_token, _org, params) => {
+      if (params?.version) throw new Error("offline");
+      return { items: [latest], total: 1, page: 1, page_size: 1 };
+    });
+    renderApp(["/organizations/org-1/artifacts/systemd/camera?version=1.0"]);
+    expect(await screen.findByText(/could not load the versions/i)).toBeInTheDocument();
+    expect(screen.queryByText("No versions found.")).not.toBeInTheDocument();
+    expect(fleetApi.listArtifacts).toHaveBeenCalledWith(
+      "token-123",
+      "org-1",
+      expect.objectContaining({ version: "1.0", version_exact: true }),
+    );
   });
 
   it("makes a new version with changed settings without uploading", async () => {

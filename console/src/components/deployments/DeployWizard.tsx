@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import {
   createDeployment,
   listDeviceGroups,
   listEndpoints,
+  getArtifact,
   getDeployment,
   listArtifacts,
   listDevices,
@@ -129,10 +130,14 @@ export function DeployWizard({
   const [artifactId, setArtifactId] = useState(initialArtifactId ?? "");
   const [deviceIds, setDeviceIds] = useState<string[]>(initialDeviceId ? [initialDeviceId] : []);
   const [groupIds, setGroupIds] = useState<string[]>([]);
+  // Device-type targets of an earlier Deploy: the guided steps cannot pick them, but they are kept.
+  const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [strategy, setStrategy] = useState<Strategy>("immediate");
   const [batchSize, setBatchSize] = useState(DEFAULT_BATCH_SIZE);
   const [preset, setPreset] = useState("canary");
+  // The phases of an earlier Deploy ("Deploy again"), offered as the "source" preset.
+  const [sourcePhases, setSourcePhases] = useState<RolloutPhase[] | null>(null);
   const [failureThreshold, setFailureThreshold] = useState("10");
   const [maxConcurrent, setMaxConcurrent] = useState(DEFAULT_MAX_CONCURRENT);
   const [pendingTimeout, setPendingTimeout] = useState("86400");
@@ -163,6 +168,11 @@ export function DeployWizard({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const fromQuery = useQuery({
+    queryKey: ["deployment", organizationId, fromDeploymentId, token],
+    queryFn: () => getDeployment(token, organizationId, fromDeploymentId!),
+    enabled: Boolean(fromDeploymentId),
+  });
   const artifactsQuery = useQuery({
     queryKey: ["artifacts", organizationId, "deploy-wizard", token],
     // Only kinds a device installs as a workload can be deployed.
@@ -187,7 +197,23 @@ export function DeployWizard({
     queryFn: () => listDeviceGroups(token, organizationId),
   });
 
-  const deployables = useMemo(() => artifactsQuery.data ?? [], [artifactsQuery.data]);
+  // "Deploy again" of a version older than the first 100: load it by its id.
+  const sourceArtifactId = fromQuery.data?.artifact_id ?? null;
+  const sourceMissing = Boolean(
+    sourceArtifactId &&
+    artifactsQuery.data &&
+    !artifactsQuery.data.some((item) => item.id === sourceArtifactId),
+  );
+  const sourceArtifactQuery = useQuery({
+    queryKey: ["artifact", organizationId, sourceArtifactId, token],
+    queryFn: () => getArtifact(token, organizationId, sourceArtifactId!),
+    enabled: sourceMissing,
+  });
+  const deployables = useMemo(() => {
+    const list = artifactsQuery.data ?? [];
+    const extra = sourceArtifactQuery.data ? deployableOf(sourceArtifactQuery.data) : null;
+    return extra && !list.some((item) => item.id === extra.id) ? [...list, extra] : list;
+  }, [artifactsQuery.data, sourceArtifactQuery.data]);
   // One group per artifact, newest version first (the list comes newest first).
   const deployableGroups = useMemo(() => {
     const byName = new Map<string, Deployable[]>();
@@ -217,47 +243,77 @@ export function DeployWizard({
     setCopiedFrom(source.name || deployedArtifactLabel(source));
   }
 
-  const fromQuery = useQuery({
-    queryKey: ["deployment", organizationId, fromDeploymentId, token],
-    queryFn: () => getDeployment(token, organizationId, fromDeploymentId!),
-    enabled: Boolean(fromDeploymentId),
-  });
   const [prefilled, setPrefilled] = useState(false);
   useEffect(() => {
     const source = fromQuery.data;
     if (!source || prefilled) return;
     setPrefilled(true);
     if (!initialArtifactId) setArtifactId(source.artifact_id);
-    const target = source.target as { device_ids?: string[]; group_ids?: string[] };
+    const target = source.target as {
+      device_ids?: string[];
+      group_ids?: string[];
+      device_type_ids?: string[];
+    };
     setDeviceIds(target.device_ids ?? []);
     setGroupIds(target.group_ids ?? []);
-    const previous = source.rollout.strategy;
+    setDeviceTypeIds(target.device_type_ids ?? []);
+    // The whole rollout, not only its strategy: a smaller batch or slower phases stay as they were.
+    const rollout = source.rollout;
+    const previous = rollout.strategy;
     if (STRATEGIES.some((item) => item.value === previous)) setStrategy(previous as Strategy);
+    if (rollout.batch_size) setBatchSize(String(rollout.batch_size));
+    if (rollout.phases?.length) {
+      setSourcePhases(rollout.phases);
+      setPreset("source");
+    }
+    const text = (value: number | null | undefined) => (value == null ? "" : String(value));
+    if (previous === "phased") {
+      setFailureThreshold(text(rollout.failure_threshold_percent));
+      setMaxConcurrent(text(rollout.max_concurrent));
+      setPendingTimeout(text(rollout.pending_timeout_seconds));
+    }
     copySettingsFrom(source);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromQuery.data, prefilled]);
 
   const [runningNote, setRunningNote] = useState<string | null>(null);
+  // The artifact version now selected, read after each request of the lookup below.
+  const selectedRef = useRef<string | undefined>(undefined);
+  selectedRef.current = selected?.id;
   async function selectRunningDevices() {
     if (!selected) return;
+    const started = selected;
     setRunningNote(null);
     try {
-      const rows = await listRunningDevices(token, organizationId, selected.id);
+      const rows = await listRunningDevices(token, organizationId, started.id);
+      if (selectedRef.current !== started.id) return;
       if (rows.length === 0) {
-        setRunningNote(`No device runs ${selected.name} yet.`);
+        setRunningNote(`No device runs ${started.name} yet.`);
         return;
       }
-      setDeviceIds([...new Set(rows.map((row) => row.device_id))]);
+      // One Deploy has one set of settings: take the devices on the newest Deploy (rows come
+      // newest first) and name the others, so nobody gets settings that are not theirs.
+      const newestId = rows[0].deployment_id;
+      const same = rows.filter((row) => row.deployment_id === newestId);
+      const others = rows.filter((row) => row.deployment_id !== newestId);
+      // Settings first: if this fails, the targets and settings stay as they were.
+      const newest = await getDeployment(token, organizationId, newestId);
+      if (selectedRef.current !== started.id) return;
+      setDeviceIds([...new Set(same.map((row) => row.device_id))]);
       setGroupIds([]);
+      setDeviceTypeIds([]);
       setEndpointHostname(null);
-      // Keep the settings the devices run now; only the version changes.
-      const newest = await getDeployment(token, organizationId, rows[0].deployment_id);
       copySettingsFrom(newest);
-      const versions = [...new Set(rows.map((row) => row.version))].join(", ");
+      const versions = [...new Set(same.map((row) => row.version))].join(", ");
+      const label = newest.name || deployedArtifactLabel(newest);
+      const rest = others.length
+        ? ` ${new Set(others.map((row) => row.device_id)).size} other device(s) (${[...new Set(others.map((row) => row.device_name))].join(", ")}) run other settings: deploy them from their own Deploy with Deploy again.`
+        : "";
       setRunningNote(
-        `Selected ${new Set(rows.map((row) => row.device_id)).size} device(s) running ${selected.name} ${versions}; settings copied from ${newest.name || deployedArtifactLabel(newest)}.`,
+        `Selected ${new Set(same.map((row) => row.device_id)).size} device(s) running ${started.name} ${versions}; settings copied from ${label}.${rest}`,
       );
     } catch (err) {
+      if (selectedRef.current !== started.id) return;
       setRunningNote(err instanceof ApiError ? err.message : "Could not list the devices.");
     }
   }
@@ -335,7 +391,7 @@ export function DeployWizard({
     if (strategy === "phased") {
       return {
         strategy: "phased",
-        phases: PHASED_PRESETS[preset].phases,
+        phases: preset === "source" && sourcePhases ? sourcePhases : PHASED_PRESETS[preset].phases,
         ...(failureThreshold.trim() ? { failure_threshold_percent: Number(failureThreshold) } : {}),
         ...(maxConcurrent.trim() ? { max_concurrent: Number(maxConcurrent) } : {}),
         ...(pendingTimeout.trim() ? { pending_timeout_seconds: Number(pendingTimeout) } : {}),
@@ -360,6 +416,7 @@ export function DeployWizard({
       target: {
         device_ids: deviceIds,
         group_ids: groupIds,
+        ...(deviceTypeIds.length ? { device_type_ids: deviceTypeIds } : {}),
       },
       rollout,
       endpoint:
@@ -388,7 +445,7 @@ export function DeployWizard({
       setError("Select an artifact version.");
       return;
     }
-    if (deviceIds.length === 0 && groupIds.length === 0) {
+    if (deviceIds.length === 0 && groupIds.length === 0 && deviceTypeIds.length === 0) {
       setError("Select at least one device or group.");
       return;
     }
@@ -448,6 +505,12 @@ export function DeployWizard({
           raw.overrides && typeof raw.overrides === "object" && !Array.isArray(raw.overrides)
             ? (raw.overrides as Record<string, unknown>)
             : {},
+        ...(raw.secrets && typeof raw.secrets === "object" && !Array.isArray(raw.secrets)
+          ? { secrets: raw.secrets as Record<string, string> }
+          : {}),
+        ...(raw.secrets_from_deployment_id
+          ? { secrets_from_deployment_id: String(raw.secrets_from_deployment_id) }
+          : {}),
         name: raw.name == null ? null : String(raw.name),
         target: {
           device_ids: Array.isArray(target.device_ids) ? target.device_ids.map(String) : [],
@@ -620,8 +683,26 @@ export function DeployWizard({
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
+                {sourceMissing && sourceArtifactQuery.isLoading && (
+                  <p className="text-sm text-muted-foreground">
+                    Loading the version of the earlier Deploy…
+                  </p>
+                )}
+                {sourceMissing && sourceArtifactQuery.isError && (
+                  <p className="text-sm text-destructive">
+                    Could not load the version of the earlier Deploy.{" "}
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void sourceArtifactQuery.refetch()}
+                    >
+                      Try again
+                    </button>{" "}
+                    or pick a version above.
+                  </p>
+                )}
                 <div className="flex justify-end gap-2 pt-2">
-                  <Button type="button" disabled={!artifactId} onClick={() => setStep(2)}>
+                  <Button type="button" disabled={!selected} onClick={() => setStep(2)}>
                     Next
                   </Button>
                 </div>
@@ -742,6 +823,12 @@ export function DeployWizard({
 
             {step === 3 && (
               <div className="mt-6 space-y-6">
+                {deviceTypeIds.length > 0 && (
+                  <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                    Also targets {deviceTypeIds.length} device type(s) from the earlier Deploy. Use
+                    Advanced YAML to change them.
+                  </p>
+                )}
                 {selected && (
                   <div className="space-y-1">
                     <Button
@@ -805,7 +892,9 @@ export function DeployWizard({
                   </Button>
                   <Button
                     type="button"
-                    disabled={deviceIds.length === 0 && groupIds.length === 0}
+                    disabled={
+                      deviceIds.length === 0 && groupIds.length === 0 && deviceTypeIds.length === 0
+                    }
                     onClick={() => setStep(4)}
                   >
                     Next
@@ -945,13 +1034,20 @@ export function DeployWizard({
                         value={preset}
                         onChange={(event) => setPreset(event.target.value)}
                       >
+                        {sourcePhases && (
+                          <option value="source">As in {copiedFrom ?? "the earlier Deploy"}</option>
+                        )}
                         {Object.entries(PHASED_PRESETS).map(([key, item]) => (
                           <option key={key} value={key}>
                             {item.label}
                           </option>
                         ))}
                       </select>
-                      <p className="text-xs text-muted-foreground">{PHASED_PRESETS[preset].hint}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {preset === "source" && sourcePhases
+                          ? `${sourcePhases.length} phase(s), copied from the earlier Deploy.`
+                          : PHASED_PRESETS[preset].hint}
+                      </p>
                       <details className="rounded-md border border-border p-3">
                         <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
                         <div className="mt-3 grid gap-3 sm:grid-cols-3">

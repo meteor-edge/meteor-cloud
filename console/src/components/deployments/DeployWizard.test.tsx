@@ -7,6 +7,7 @@ import {
   createDeployment,
   listDeviceGroups,
   listDevices,
+  getArtifact,
   getDeployment,
   listArtifacts,
   listEndpoints,
@@ -26,6 +27,7 @@ vi.mock("@/api/fleet", () => ({
   listArtifacts: vi.fn(),
   previewDeployment: vi.fn(),
   getDeployment: vi.fn(),
+  getArtifact: vi.fn(),
   listRunningDevices: vi.fn(),
 }));
 
@@ -379,7 +381,7 @@ describe("DeployWizard", () => {
       overrides: { ports: ["9090:80"], command: "serve" },
       secret_names: ["TOKEN"],
       target: { device_ids: ["dev-1"], group_ids: [] },
-      rollout: { strategy: "batched" },
+      rollout: { strategy: "batched", batch_size: 1 },
     } as never);
     const user = userEvent.setup();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -408,8 +410,143 @@ describe("DeployWizard", () => {
       overrides: { ports: ["9090:80"], command: "serve" },
       secrets_from_deployment_id: "dep-0",
       target: { device_ids: ["dev-1"] },
-      rollout: { strategy: "batched" },
+      // The source's batch size, not the default.
+      rollout: { strategy: "batched", batch_size: 1 },
     });
+  });
+
+  it("starts from an older version, its phases and its device-type targets", async () => {
+    useDockerArtifact(["8080:80"]);
+    // Not among the versions the wizard lists: loaded by id.
+    vi.mocked(getArtifact).mockResolvedValue({
+      id: "rel-old",
+      name: "camera-agent",
+      version: "0.9.0",
+      kind: "docker",
+      spec: { container_name: "web" },
+    } as never);
+    const phases = [{ count: 2 }, { percent: 100, delay_seconds: 60 }];
+    vi.mocked(getDeployment).mockResolvedValue({
+      id: "dep-1",
+      name: "Fleet 0.9",
+      artifact_id: "rel-old",
+      artifact: null,
+      overrides: {},
+      secret_names: [],
+      target: { device_type_ids: ["type-1"] },
+      rollout: {
+        strategy: "phased",
+        phases,
+        failure_threshold_percent: 5,
+        max_concurrent: 3,
+        pending_timeout_seconds: 600,
+      },
+    } as never);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard
+          token="t"
+          organizationId="org-1"
+          fromDeploymentId="dep-1"
+          onClose={vi.fn()}
+          onCreated={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 0.9.0/ });
+    expect(getArtifact).toHaveBeenCalledWith("t", "org-1", "rel-old");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    expect(await screen.findByText(/Also targets 1 device type/)).toBeInTheDocument();
+    // Device types alone are a target.
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      artifact_id: "rel-old",
+      target: { device_type_ids: ["type-1"] },
+      rollout: {
+        strategy: "phased",
+        phases,
+        failure_threshold_percent: 5,
+        max_concurrent: 3,
+        pending_timeout_seconds: 600,
+      },
+    });
+  });
+
+  it("takes only the devices on the newest Deploy when settings differ", async () => {
+    useDockerArtifact(["8080:80"]);
+    const row = {
+      artifact_id: "rel-1",
+      version: "1.2.0",
+      workload_key: "web",
+      deployment_name: null,
+      deployed_at: "2026-11-30T10:00:00Z",
+    };
+    vi.mocked(listRunningDevices).mockResolvedValue([
+      { ...row, device_id: "dev-1", device_name: "edge-01", deployment_id: "dep-5" },
+      { ...row, device_id: "dev-2", device_name: "edge-02", deployment_id: "dep-4" },
+    ]);
+    vi.mocked(getDeployment).mockResolvedValue({
+      id: "dep-5",
+      name: "Shop new",
+      artifact_id: "rel-1",
+      artifact: null,
+      overrides: {},
+      secret_names: [],
+      target: {},
+      rollout: { strategy: "immediate" },
+    } as never);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Devices running camera-agent" }));
+    expect(await screen.findByText(/Selected 1 device/)).toHaveTextContent(
+      "1 other device(s) (edge-02) run other settings",
+    );
+    expect(getDeployment).toHaveBeenLastCalledWith("t", "org-1", "dep-5");
+    expect(getDeployment).not.toHaveBeenCalledWith("t", "org-1", "dep-4");
+  });
+
+  it("keeps the targets when the settings of the running devices cannot be read", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listRunningDevices).mockResolvedValue([
+      {
+        device_id: "dev-1",
+        device_name: "edge-01",
+        artifact_id: "rel-1",
+        version: "1.2.0",
+        workload_key: "web",
+        deployment_id: "dep-5",
+        deployment_name: null,
+        deployed_at: "2026-11-30T10:00:00Z",
+      },
+    ]);
+    vi.mocked(getDeployment).mockRejectedValue(new Error("offline"));
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Devices running camera-agent" }));
+    expect(await screen.findByText("Could not list the devices.")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "edge-01" })).not.toBeChecked();
   });
 
   it("selects the devices running the artifact and keeps their settings", async () => {
