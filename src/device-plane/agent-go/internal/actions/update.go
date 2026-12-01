@@ -9,6 +9,7 @@ import (
 
 	"meteorcloud/meteorcli/internal/api"
 	"meteorcloud/meteorcli/internal/helper"
+	"meteorcloud/meteorcli/internal/osupdate"
 	"meteorcloud/meteorcli/internal/update"
 )
 
@@ -29,12 +30,24 @@ func startUpdate(ctx context.Context, e env, a api.Action) error {
 	if e.state == nil {
 		return errors.New("the agent has no state directory")
 	}
-	if err := update.CheckNoPending(e.state); err != nil {
-		return fmt.Errorf("another meteorcli update is running: %w", err)
-	}
-	p := update.Pending{ActionID: a.ID, FromVersion: e.version, StartedAt: e.now().UTC()}
-	if err := e.state.Write(update.PendingFile, update.FileVersion, p); err != nil {
-		return fmt.Errorf("could not keep the update action: %w", err)
+	// The OS update checks agent-update.json under the same lock before it
+	// starts its swap, so the two cannot both start.
+	err := osupdate.Admit(e.state, func() error {
+		if err := update.CheckNoPending(e.state); err != nil {
+			return fmt.Errorf("another meteorcli update is running: %w", err)
+		}
+		if osupdate.Busy(e.state) {
+			// The agent must not restart under an OS swap (it confirms the new OS).
+			return errors.New("an OS update is in progress; update meteorcli after it finishes")
+		}
+		p := update.Pending{ActionID: a.ID, FromVersion: e.version, StartedAt: e.now().UTC()}
+		if err := e.state.Write(update.PendingFile, update.FileVersion, p); err != nil {
+			return fmt.Errorf("could not keep the update action: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if err := e.helper.Call(ctx, "update.start", helper.UpdateStartRequest{ActionID: a.ID}, nil); err != nil {
 		if rerr := e.state.Remove(update.PendingFile); rerr != nil {

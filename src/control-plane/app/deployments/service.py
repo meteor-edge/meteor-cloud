@@ -27,7 +27,7 @@ from app.core.metrics import (
     inc_after_commit,
 )
 from app.deployments.install import Install, effective_spec, install_of, workload_kind
-from app.deployments.kinds import WorkloadKind, docker_host_ports
+from app.deployments.kinds import WorkloadKind, docker_host_ports, version_tuple
 from app.deployments.models import (
     Deployment,
     DeploymentDevice,
@@ -78,11 +78,22 @@ from app.tenancy.models import OrganizationMembership
 logger = logging.getLogger(__name__)
 
 _NO_PREVIOUS_REASON = "Nothing ran before: this Deploy was its first install, so it was left as is."
+_NO_PREVIOUS_OS_REASON = (
+    "No earlier OS update: the device ran the OS it was flashed with, and that OS had not been "
+    "deployed when this Deploy started. Upload that image's .mender as an os_update (same "
+    "artifact_name) and deploy it to go back."
+)
+
+
+def _no_previous_reason(deployment: Deployment) -> str:
+    return _NO_PREVIOUS_OS_REASON if deployment.kind == "os_update" else _NO_PREVIOUS_REASON
+
 
 _KIND_LABELS = {
     WorkloadKind.SYSTEMD.value: "systemd service",
     WorkloadKind.DOCKER.value: "Single container",
     WorkloadKind.DOCKER_COMPOSE.value: "Compose application",
+    WorkloadKind.OS_UPDATE.value: "OS update",
 }
 
 
@@ -276,6 +287,32 @@ class DeploymentService:
         if required is None or required not in caps or caps.get(required):
             return None
         return f"Device lacks {required} capability."
+
+    @staticmethod
+    def os_mismatch(device: Device, spec: dict[str, Any]) -> str | None:
+        """Why the device cannot take this OS update, or None.
+
+        Strict, unlike app kinds: a device that never said it runs an A/B image is skipped,
+        because installing a root filesystem on the wrong device can leave it unbootable.
+        """
+        caps = (device.metadata_ or {}).get("capabilities")
+        os_caps = caps.get("os") if isinstance(caps, dict) else None
+        if not isinstance(os_caps, dict) or not os_caps.get("engine"):
+            return f"{device.name} does not run an A/B OS image; reflash it with one to receive OS updates."
+        engine = spec.get("engine", "mender")
+        if os_caps.get("engine") != engine:
+            return f"{device.name} runs the {os_caps.get('engine')} OS engine; this update is for {engine}."
+        types = spec.get("compatible_device_types") or []
+        if types and os_caps.get("device_type") not in types:
+            board = os_caps.get("device_type") or "unknown board"
+            return f"{device.name} is a {board}; this OS is for {', '.join(types)}."
+        needed = version_tuple(spec.get("min_agent_version"))
+        have = version_tuple(device.agent_version)
+        if needed is not None and (have is None or have < needed):
+            return f"The agent on {device.name} is too old for this OS update (needs {spec['min_agent_version']})."
+        if os_caps.get("phase") in {"installing", "rebooting", "verifying", "rolling_back"}:
+            return f"{device.name} is in the middle of another OS update."
+        return None
 
     @staticmethod
     def missing_feature(device: Device, spec: dict[str, Any]) -> str | None:
@@ -497,6 +534,8 @@ class DeploymentService:
             group_ids=payload.target.group_ids,
             device_type_ids=payload.target.device_type_ids,
         )
+        if payload.endpoint is not None and kind == WorkloadKind.OS_UPDATE:
+            raise ValidationAppError("endpoint_requires_container", "An OS update cannot be published on the internet.")
         if payload.endpoint is not None and kind == WorkloadKind.SYSTEMD:
             # A systemd service declares no port to check or route to; publish containers only.
             raise ValidationAppError(
@@ -510,6 +549,18 @@ class DeploymentService:
         images = RegistryImages(self.session)
         platforms = images.platforms(organization_id, spec)
         for device in devices:
+            if kind == WorkloadKind.OS_UPDATE:
+                code = "os_update_mismatch"
+                mismatch = self.os_mismatch(device, spec)
+                if mismatch is None:
+                    # A Kairos image in our registry knows its platforms: an image for
+                    # another architecture would leave the device on its fallback. A
+                    # .mender artifact is checked by the Mender client itself
+                    # (device_types_compatible) and by compatible_device_types.
+                    mismatch = images.platform_mismatch(platforms, device)
+                if mismatch is not None:
+                    mismatches[device.id] = mismatch
+                continue
             mismatch = self.missing_feature(device, spec)
             code = "agent_update_needed"
             if mismatch is None:
@@ -534,6 +585,10 @@ class DeploymentService:
             existing = self.software_rows.get_by_workload(device_id=device.id, workload_key=install.workload_key)
             previous_desired = existing.desired_deployment_id if existing else None
             current = self.session.get(Deployment, previous_desired) if previous_desired else None
+            if previous_desired is None and kind == WorkloadKind.OS_UPDATE:
+                # A device's first OS deploy: Rollback returns to the OS it was flashed with,
+                # through an earlier Deploy of that OS when there is one.
+                previous_desired = self._deploy_of_running_os(organization_id, device, exclude=artifact.id)
             unsupported = mismatches.get(device.id) or self.unsupported_reason(device, kind)
             if unsupported is not None:
                 outcome = _DeviceOutcome(device, previous_desired, current, install=False, reason=unsupported)
@@ -1260,11 +1315,39 @@ class DeploymentService:
             RollbackSkippedDevice(
                 device_id=device_id,
                 device_name=devices_by_id[device_id].name if device_id in devices_by_id else str(device_id),
-                reason=_NO_PREVIOUS_REASON,
+                reason=_no_previous_reason(original),
             )
             for device_id in no_previous
         ]
         return RollbackResponse(deployments=created, skipped=skipped, failed=failed)
+
+    def _deploy_of_running_os(
+        self, organization_id: uuid.UUID, device: Device, *, exclude: uuid.UUID
+    ) -> uuid.UUID | None:
+        """The newest Deploy of the OS the device runs now (its reported engine and ``booted``
+        artifact name) in the organization, other than one of artifact ``exclude``; None when
+        there is none."""
+        caps = (device.metadata_ or {}).get("capabilities")
+        os_caps = caps.get("os") if isinstance(caps, dict) else None
+        if not isinstance(os_caps, dict):
+            return None
+        engine, booted = os_caps.get("engine"), os_caps.get("booted")
+        if not isinstance(engine, str) or not isinstance(booted, str) or not booted:
+            return None
+        candidates = self.session.scalars(
+            select(Deployment)
+            .where(
+                Deployment.organization_id == organization_id,
+                Deployment.kind == WorkloadKind.OS_UPDATE.value,
+                Deployment.artifact_id != exclude,
+            )
+            .order_by(Deployment.created_at.desc())
+        ).all()
+        for candidate in candidates:
+            spec = candidate.spec or {}
+            if spec.get("artifact_name") == booted and spec.get("engine", "mender") == engine:
+                return candidate.id
+        return None
 
     def _rollback_groups(self, original: Deployment) -> tuple[dict[uuid.UUID, list[uuid.UUID]], list[uuid.UUID]]:
         """Devices that received this Deploy, by the Deploy each ran before; and those with none."""
@@ -1295,7 +1378,11 @@ class DeploymentService:
         if not groups:
             return ValidationAppError(
                 "no_previous_deployment",
-                "No device of this deployment ran something before it, so there is nothing to roll back to.",
+                "No earlier OS update is recorded for these devices: they ran the OS they were flashed "
+                "with. Upload that image's .mender as an os_update (same artifact_name) and deploy it "
+                "to go back."
+                if original.kind == WorkloadKind.OS_UPDATE.value
+                else "No device of this deployment ran something before it, so there is nothing to roll back to.",
             )
         return None
 
@@ -1337,7 +1424,7 @@ class DeploymentService:
                 RollbackSkippedDevice(
                     device_id=device_id,
                     device_name=devices[device_id].name if device_id in devices else str(device_id),
-                    reason=_NO_PREVIOUS_REASON,
+                    reason=_no_previous_reason(original),
                 )
                 for device_id in no_previous
             ],

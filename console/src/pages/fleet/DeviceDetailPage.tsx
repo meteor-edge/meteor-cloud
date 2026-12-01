@@ -57,6 +57,7 @@ import {
   canViewDeviceLogs,
 } from "@/lib/permissions";
 import { agentCapabilities, supportsAction } from "@/lib/agentCapabilities";
+import { osUpdateSupport } from "@/lib/osUpdate";
 import { formatDateTime } from "@/lib/utils";
 
 function Detail({ label, value }: { label: string; value: string | null | undefined }) {
@@ -522,6 +523,7 @@ export function DeviceDetailPage() {
             <Detail label="MAC address" value={device.mac_addresses.join(", ")} />
             <Detail label="Local IP" value={device.local_ip} />
             <Detail label="Agent version" value={device.agent_version} />
+            <Detail label="Full OS updates" value={osUpdateSupport(device)} />
             <Detail
               label="Last seen"
               value={device.last_seen_at ? formatDateTime(device.last_seen_at) : "Never"}

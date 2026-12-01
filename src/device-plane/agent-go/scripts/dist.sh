@@ -31,7 +31,7 @@ fi
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/packaging"
-cp -r packaging/meteorcli.service packaging/meteorcli-helper.service packaging/meteorcli-helper.socket \
+cp -r packaging/meteorcli.service packaging/meteorcli-helper.service packaging/meteorcli-helper.socket packaging/meteorcli-os-guard.service \
 	packaging/sysusers.d packaging/tmpfiles.d packaging/libexec packaging/sudoers.d "$stage/packaging/"
 tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/meteorcli-packaging.tar.gz" packaging
 

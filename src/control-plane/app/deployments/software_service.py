@@ -99,6 +99,7 @@ class DeviceSoftwareService:
             attempt_count=row.attempt_count,
             last_error=row.last_error,
             stopped_by_user=row.stopped_by_user,
+            phase=row.phase,
             reported_at=row.reported_at,
             created_at=row.created_at,
             updated_at=row.updated_at,
@@ -322,6 +323,11 @@ class DeviceSoftwareService:
                     row.progress_percent = report.progress_percent
                 if "last_error" in report.model_fields_set:
                     row.last_error = report.last_error
+                # Progress-only reports carry no phase; a finished update clears it.
+                if "phase" in report.model_fields_set:
+                    row.phase = report.phase
+                elif report.sync_status not in (None, SoftwareSyncStatus.UPDATING, SoftwareSyncStatus.PENDING):
+                    row.phase = None
 
             if replaced:
                 pass  # the deploy keeps the status it has

@@ -95,6 +95,8 @@ function phaseSummary(deployment: Deployment, now: number): string | null {
 type RollbackNotice = {
   others: { id: string; label: string }[];
   skipped: string[];
+  /** The server's reason for the skipped devices (the same for all of them). */
+  skippedReason?: string;
   failed: string[];
 };
 
@@ -159,6 +161,7 @@ export function DeploymentDetailPage() {
     const notice: RollbackNotice = {
       others: others.map((item) => ({ id: item.id, label: deployedArtifactLabel(item) })),
       skipped: result.skipped.map((item) => item.device_name),
+      skippedReason: result.skipped[0]?.reason,
       failed: (result.failed ?? []).map(
         (item) =>
           `${item.device_ids.length} device${item.device_ids.length === 1 ? "" : "s"} (${item.message})`,
@@ -251,8 +254,8 @@ export function DeploymentDetailPage() {
             )}
             {rollbackNotice.skipped.length > 0 && (
               <p className="text-muted-foreground">
-                Left as is (this Deploy was their first install):{" "}
-                {rollbackNotice.skipped.join(", ")}.
+                Left as is: {rollbackNotice.skipped.join(", ")}.{" "}
+                {rollbackNotice.skippedReason ?? "This Deploy was their first install."}
               </p>
             )}
             {rollbackNotice.failed.length > 0 && (

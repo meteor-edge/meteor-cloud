@@ -505,7 +505,18 @@ class ArtifactService:
         # Held until commit: a delete of the source cannot remove the shared object meanwhile.
         self.artifacts.lock_names(organization_id=organization_id)
         source = self._require_artifact(organization_id, artifact_id)
-        spec = validate_artifact_spec(source.kind, payload.spec) if "spec" in payload.model_fields_set else source.spec
+        kind = payload.kind or source.kind
+        if kind != source.kind:
+            if {kind, source.kind} != {ArtifactKind.DOCKER, ArtifactKind.OS_UPDATE} or (
+                source.source != ArtifactSource.REGISTRY_IMAGE
+            ):
+                raise ValidationAppError(
+                    "kind_change_not_allowed",
+                    "Only an image in the registry can change kind, between docker and os_update.",
+                )
+            if "spec" not in payload.model_fields_set:
+                raise ValidationAppError("invalid_artifact_spec", f"Give the {kind.value} settings in spec.")
+        spec = validate_artifact_spec(kind, payload.spec) if "spec" in payload.model_fields_set else source.spec
         type_ids = payload.device_type_ids if payload.device_type_ids is not None else source.device_type_ids
         device_types = self._require_device_types(organization_id, type_ids)
         artifact = Artifact(
@@ -514,7 +525,7 @@ class ArtifactService:
             device_types=device_types,
             name=source.name,
             version=payload.version,
-            kind=source.kind,
+            kind=kind,
             source=source.source,
             spec=spec,
             description=payload.description,
@@ -534,7 +545,7 @@ class ArtifactService:
             published=False,
         )
         try:
-            self._refuse_duplicate(organization_id, type_ids, source.kind, source.name, payload.version)
+            self._refuse_duplicate(organization_id, type_ids, kind, source.name, payload.version)
             self.artifacts.create(artifact)
             self.audit.record(
                 actor=actor,

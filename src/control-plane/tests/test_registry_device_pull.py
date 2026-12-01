@@ -338,3 +338,120 @@ def test_compose_platforms_outlive_the_tag(registry: TestClient, db_session: Ses
     assert [[p["architecture"] for p in built_for] for built_for in platforms.values()] == [["arm64"], ["arm64"]]
     assert "linux/amd64" in (images.platform_mismatch(platforms, Device(architecture="x86_64")) or "")
     assert images.platform_mismatch(platforms, Device(architecture="aarch64")) is None
+
+
+def _kairos_update(client: TestClient, db_session: Session, org, headers, fake, image: str, artifact_name: str):
+    """A pushed image made into a Kairos OS update (a new version of kind os_update)."""
+    pushed = _artifact(db_session, org, fake, image)
+    return client.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{pushed['id']}/versions",
+        headers=headers,
+        json={
+            "version": image.rpartition(":")[2],
+            "kind": "os_update",
+            "spec": {"engine": "kairos", "artifact_name": artifact_name},
+        },
+    )
+
+
+def _kairos_device(client: TestClient, db_session: Session, org, headers, name: str, mac: str, architecture: str):
+    device_id, device_headers = _device(client, org, headers, name, mac)
+    device = db_session.get(Device, uuid.UUID(device_id))
+    device.architecture = architecture
+    device.agent_version = "0.6.0"
+    device.metadata_ = {
+        "capabilities": {
+            "deploy_kinds": ["docker", "os_update"],
+            "os": {"engine": "kairos", "device_type": "raspberrypi4_64", "booted": "meteor-os-1"},
+        }
+    }
+    db_session.commit()
+    return device_id, device_headers
+
+
+def test_kairos_os_update_skips_another_architecture(
+    registry: TestClient,  # noqa: F811
+    db_session: Session,
+    fake: FakeRegistry,
+) -> None:
+    from app.registry.catalog import CatalogService
+
+    org, headers = _setup(registry, db_session)
+    registry.get(f"/api/v1/organizations/{org.id}/registry", headers=headers)  # claims the namespace
+    fake.push("acme/os", "2.0")
+    CatalogService(db_session, registry_settings(), fake).reconcile()  # linux/arm64
+    update = _kairos_update(registry, db_session, org, headers, fake, "os:2.0", "meteor-os-2")
+    assert update.status_code == 201, update.text
+    assert update.json()["kind"] == "os_update"
+    pi, _ = _kairos_device(registry, db_session, org, headers, "pi", "aa:bb:cc:dd:ee:31", "aarch64")
+    pc, _ = _kairos_device(registry, db_session, org, headers, "pc", "aa:bb:cc:dd:ee:32", "x86_64")
+
+    refused = _deploy(registry, org, headers, update.json()["id"], pc)
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "os_update_mismatch"
+    assert "linux/arm64" in refused.json()["error"]["message"]
+    mixed = _deploy(registry, org, headers, update.json()["id"], pi, pc)
+    assert mixed.status_code == 201, mixed.text
+    by_device = {d["device_id"]: d["status"] for d in mixed.json()["devices"]}
+    assert by_device == {pi: "pending", pc: "skipped"}
+    assert mixed.json()["spec"]["registry"] == "meteorcloud"
+    assert mixed.json()["spec"]["image_digest"].startswith("sha256:")
+
+
+def test_only_a_registry_image_changes_kind(
+    registry: TestClient,  # noqa: F811
+    db_session: Session,
+    fake: FakeRegistry,
+) -> None:
+    org, headers = _setup(registry, db_session)
+    fake.push("acme/os", "2.0")
+    pushed = _artifact(db_session, org, fake, "os:2.0")
+    no_spec = registry.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{pushed['id']}/versions",
+        headers=headers,
+        json={"version": "2.0", "kind": "os_update"},
+    )
+    assert no_spec.status_code == 422
+    systemd = registry.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{pushed['id']}/versions",
+        headers=headers,
+        json={"version": "2.0", "kind": "systemd", "spec": {"unit_name": "x.service"}},
+    )
+    assert systemd.json()["error"]["code"] == "kind_change_not_allowed"
+
+
+def test_kairos_device_can_pull_the_os_it_rolls_back_to(
+    registry: TestClient,  # noqa: F811
+    db_session: Session,
+    fake: FakeRegistry,
+) -> None:
+    org, headers = _setup(registry, db_session)
+    fake.push("acme/os-old", "1.0")
+    fake.push("acme/os", "2.0")
+    old = _kairos_update(registry, db_session, org, headers, fake, "os-old:1.0", "meteor-os-1").json()
+    new = _kairos_update(registry, db_session, org, headers, fake, "os:2.0", "meteor-os-2").json()
+    device_id, device_headers = _kairos_device(registry, db_session, org, headers, "pi", "aa:bb:cc:dd:ee:33", "aarch64")
+    first = _deploy(registry, org, headers, old["id"], device_id)
+    assert first.status_code == 201, first.text
+    row = db_session.query(DeviceSoftware).filter_by(device_id=uuid.UUID(device_id), workload_key="os").one()
+    row.installed_deployment_id, row.sync_status = uuid.UUID(first.json()["id"]), "in_sync"
+    db_session.commit()
+
+    # The new OS is desired; until the device reports it installed, the old one
+    # (another repository) stays pullable: a Kairos rollback re-installs it.
+    second = _deploy(registry, org, headers, new["id"], device_id)
+    assert second.status_code == 201, second.text
+    issued = registry.post("/api/v1/agent/registry/pull-token", headers=device_headers, json={"workload_key": "os"})
+    assert issued.status_code == 200, issued.text
+    scopes = ("repository:acme/os:pull", "repository:acme/os-old:pull", "repository:acme/other:pull")
+    assert _access(registry, db_session, issued.json()["password"], *scopes) == {
+        "acme/os": ["pull"],
+        "acme/os-old": ["pull"],
+    }
+
+    # Once the new OS is installed, only it is pullable.
+    db_session.refresh(row)
+    row.installed_deployment_id = uuid.UUID(second.json()["id"])
+    db_session.commit()
+    again = registry.post("/api/v1/agent/registry/pull-token", headers=device_headers, json={"workload_key": "os"})
+    assert _access(registry, db_session, again.json()["password"], *scopes) == {"acme/os": ["pull"]}

@@ -205,10 +205,16 @@ function RollbackDialog({
                 with the settings they had: {group.device_names.join(", ")}.
               </p>
             ))}
+            {deployment.kind === "os_update" && preview.groups.length > 0 && (
+              <p className="text-muted-foreground">
+                Each device installs that OS and reboots into it, then checks and keeps it like
+                any OS update.
+              </p>
+            )}
             {preview.skipped.length > 0 && (
               <p className="text-muted-foreground">
-                Left as is (this was their first install):{" "}
-                {preview.skipped.map((item) => item.device_name).join(", ")}.
+                Left as is: {preview.skipped.map((item) => item.device_name).join(", ")}.{" "}
+                {preview.skipped[0].reason}
               </p>
             )}
             {preview.blocked_reason && <p className="text-destructive">{preview.blocked_reason}</p>}

@@ -92,6 +92,34 @@ type Capabilities struct {
 	// DeployFeatures are the optional release settings this agent applies.
 	DeployFeatures []string                `json:"deploy_features"`
 	Modules        map[string]ModuleHealth `json:"modules,omitempty"`
+	// OSUpdates says whether this device can take full OS updates (it runs an
+	// A/B OS image); always sent, so false means a stock image.
+	OSUpdates bool `json:"os_updates"`
+	// OS is set on an A/B device (docs/fleet/os-updates.md); nil on a stock one.
+	OS *OSCapabilities `json:"os,omitempty"`
+}
+
+// OSCapabilities describe an A/B device's OS engine and running OS
+// (common.json#/$defs/os_capabilities).
+type OSCapabilities struct {
+	// Engine is mender or kairos: fixed by the flashed image.
+	Engine        string `json:"engine"`
+	EngineVersion string `json:"engine_version,omitempty"`
+	// DeviceType is the engine's board name (Mender device_type).
+	DeviceType string `json:"device_type,omitempty"`
+	// Booted is the running OS release (the release spec's artifact_name).
+	Booted     string `json:"booted,omitempty"`
+	Version    string `json:"version,omitempty"`
+	ActiveSlot string `json:"active_slot,omitempty"`
+	// Pending: an installed OS waits for its commit.
+	Pending        bool `json:"pending"`
+	ExplicitCommit bool `json:"explicit_commit"`
+	// DataFreeBytes is the space for a downloaded OS image.
+	DataFreeBytes uint64 `json:"data_free_bytes"`
+	// RootMode is ro-overlay, ro or rw.
+	RootMode string `json:"root_mode,omitempty"`
+	// Phase is the OS update in progress ("" when none).
+	Phase string `json:"phase,omitempty"`
 }
 
 // MarshalJSON always sends actions and deploy_kinds as arrays (never null), as

@@ -45,7 +45,7 @@ Shortcuts: pin Redis to **7.2**; Mosquitto is the default MQTT broker; EMQX **5.
 | `src/data-plane/` | MQTT ingest (Go MQTT forwarder, `go/cmd/mqtt-forwarder`) and the Mosquitto image; HTTP to the control plane only. |
 | `src/data-plane/go/` | Application data plane (Go): `meteor/v1/...` topics, `/v1` API. Reads control-plane state only through the policy snapshot. Contract: `contracts/data-plane-v1.md`. |
 | `sdk/python/` | Public SDK. Talks to the data plane API only; no imports from `src/`. |
-| `src/device-plane/agent-go/` | `meteorcli` on the device (Go, the released agent from 0.5.0). Contract: `contracts/device-agent-v1.md`. Standard library first; no imports from `src/data-plane/go/internal`. First-boot and OS image scripts in `packaging/firstboot/`. See `docs/meteorcli.md` and `docs/meteorcli-go.md`. |
+| `src/device-plane/agent-go/` | `meteorcli` on the device (Go, the released agent from 0.5.0). Contract: `contracts/device-agent-v1.md`. Standard library first; no imports from `src/data-plane/go/internal`. First-boot and OS image scripts in `packaging/firstboot/`; A/B OS images (Mender default, Kairos optional) in `packaging/os-image/` and `scripts/os-image/` ([OS updates](docs/fleet/os-updates.md)). See `docs/meteorcli.md` and `docs/meteorcli-go.md`. |
 | `src/device-plane/gateway/` | Host process: poll `/internal/connectivity/*`, `wg set`. HTTP only. |
 | `deploy/` | Images, Compose, Ansible, Helm, env. Not business logic. |
 

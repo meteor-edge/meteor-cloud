@@ -7,6 +7,7 @@ import (
 
 	"meteorcloud/meteorcli/internal/api"
 	"meteorcloud/meteorcli/internal/deploy/runtime"
+	"meteorcloud/meteorcli/internal/osupdate"
 	"meteorcloud/meteorcli/internal/signing"
 )
 
@@ -24,6 +25,8 @@ type cycle struct {
 	verifier *signing.Verifier
 	creds    creds
 	refused  bool // the token was refused during this cycle
+	// reboot: an OS update asks for a reboot once the reports are sent.
+	reboot bool
 }
 
 // run returns the reports of this cycle, and the reports that came from an
@@ -57,7 +60,17 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 		if key == "" {
 			continue
 		}
-		if _, ok := c.r.runtimes[it.kind()]; !ok {
+		if it.kind() == osupdate.Kind && !c.r.osImage {
+			why := "This device has no A/B OS image, so it cannot install OS updates. Reflash it with an A/B image."
+			if c.r.osImageErr != nil {
+				why = "This device's A/B OS image file cannot be read: " + c.r.osImageErr.Error()
+			}
+			reports = append(reports, failed(key, why))
+			attempts[key] = true
+			keep[key] = true
+			continue
+		}
+		if _, ok := c.r.runtimes[it.kind()]; !ok && it.kind() != osupdate.Kind {
 			reports = append(reports, failed(key, "Unsupported deploy kind: "+pyRepr(it["kind"])))
 			attempts[key] = true
 			keep[key] = true
@@ -90,7 +103,44 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 	}
 	c.creds.prune(keep)
 
+	// The OS release goes first; while the OS is swapped, apps wait.
+	wantOS := false
 	for _, it := range accepted {
+		if it.kind() != osupdate.Kind {
+			continue
+		}
+		wantOS = true
+		rep, attempted := c.handleOS(ctx, it)
+		if c.refused {
+			return nil, nil
+		}
+		if rep != nil {
+			if _, revision, ok := it.identity(); ok {
+				rep["revision"] = revision
+			}
+			reports = append(reports, rep)
+			attempts[it.key()] = attempted
+		}
+	}
+	if !wantOS && c.r.osImage {
+		// The OS release was cancelled or removed mid-update: finish the swap
+		// (commit or roll back) so the device ends on a committed OS.
+		if res, ok := c.osManager().Resume(ctx); ok && res.Reboot {
+			c.reboot = true
+		}
+	}
+	// An unreadable image file does not end a swap that is in progress.
+	osBusy := (c.r.osImage || c.r.osImageErr != nil) && osupdate.Busy(c.r.d.State)
+	for _, it := range accepted {
+		if it.kind() == osupdate.Kind {
+			continue
+		}
+		if osBusy {
+			if rep := c.heldBack(it); rep != nil {
+				reports = append(reports, rep)
+			}
+			continue
+		}
 		rep, attempted := c.reconcile(ctx, it)
 		if c.refused {
 			return nil, nil // reports would be sent with a token the server refused

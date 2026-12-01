@@ -12,6 +12,11 @@ Artifacts are the thing you deploy: pick a `docker`, `docker_compose` or `system
 version and [Deploy](deployments.md) it. Its install **spec** is the default; a Deploy can
 change settings such as ports or env for that rollout (overrides), never the content.
 
+Two kinds hold an operating system: `os_image` is a disk image (`.img`) that
+Meteor Imager writes to a new card; `os_update` is an A/B update (a Mender
+`.mender` file, or a Kairos image in the registry) that a Deploy installs on devices
+already running an A/B image ([OS updates](os-updates.md)).
+
 Artifacts are organization-scoped. An artifact is for one or several
 [device types](device-types.md) (`device_type_ids`), for example one OS image for
 Raspberry Pi 3, 4 and 5. An empty list means it applies to any device type. The
@@ -27,7 +32,8 @@ second upload lists more types.
 Every artifact has:
 
 - **`kind`**: how a device applies it. `docker` (a container), `docker_compose`,
-  `systemd`, `os_image`. (`firmware`, `configuration` and `other` were removed: nothing
+  `systemd`, `os_update` (an A/B OS update, [OS updates](os-updates.md)), `os_image`.
+  (`firmware`, `configuration` and `other` were removed: nothing
   installed them; migration 0014 deletes such rows.) `docker`, `docker_compose` and
   `systemd` are the same strings the device agent and signed desired software use for
   workloads.
@@ -143,7 +149,8 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download-link` | Returns `url` and a short-lived `ticket` for browser downloads |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download` | Form field `ticket`, no auth header. The ticket is bound to user, organization, and artifact, and membership is re-checked. It travels in the body so it never appears in URLs or request logs |
 
-Kinds: `docker`, `docker_compose`, `systemd`, `os_image`.
+Kinds: `docker`, `docker_compose`, `systemd`, `os_update` (an A/B OS update, see
+[OS updates](os-updates.md)), `os_image` (a flashable disk image).
 The field was called `type` before; the API and console now use `kind` only.
 
 File downloads include `Content-Length`, `Content-Disposition`, and

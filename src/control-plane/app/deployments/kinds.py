@@ -10,6 +10,7 @@ import enum
 from typing import Any
 
 from app.artifacts.kinds import (  # noqa: F401  (re-exported for deployment code)
+    OS_WORKLOAD_KEY,
     SPEC_MODELS,
     ArtifactKind,
     DockerComposeSpec,
@@ -18,9 +19,11 @@ from app.artifacts.kinds import (  # noqa: F401  (re-exported for deployment cod
     HealthCheck,
     HostPortBinding,
     MeteorCloudBinding,
+    OsUpdateSpec,
     SystemdSpec,
     docker_host_ports,
     normalize_spec,
+    version_tuple,
 )
 from app.core.exceptions import ValidationAppError
 
@@ -29,6 +32,8 @@ class WorkloadKind(enum.StrEnum):
     SYSTEMD = "systemd"
     DOCKER = "docker"
     DOCKER_COMPOSE = "docker_compose"
+    # The whole root filesystem, A/B (docs/fleet/os-updates.md). One per device: workload "os".
+    OS_UPDATE = "os_update"
 
 
 # The same strings: an artifact of one of these kinds is deployable.
@@ -36,6 +41,7 @@ DEPLOYABLE_ARTIFACT_KINDS: dict[ArtifactKind, WorkloadKind] = {
     ArtifactKind.SYSTEMD: WorkloadKind.SYSTEMD,
     ArtifactKind.DOCKER: WorkloadKind.DOCKER,
     ArtifactKind.DOCKER_COMPOSE: WorkloadKind.DOCKER_COMPOSE,
+    ArtifactKind.OS_UPDATE: WorkloadKind.OS_UPDATE,
 }
 
 
@@ -45,14 +51,21 @@ def validate_workload_spec(kind: WorkloadKind, spec: dict[str, Any]) -> dict[str
     Raise ValidationAppError (invalid_deploy_spec) when the spec does not match the kind.
     """
     try:
-        return normalize_spec(SPEC_MODELS[ArtifactKind(kind.value)], spec)
+        validated = normalize_spec(SPEC_MODELS[ArtifactKind(kind.value)], spec)
     except Exception as exc:
         raise ValidationAppError("invalid_deploy_spec", f"Invalid {kind.value} settings: {exc}") from exc
+    if kind != WorkloadKind.OS_UPDATE and workload_key_from_spec(kind, validated) == OS_WORKLOAD_KEY:
+        raise ValidationAppError(
+            "invalid_deploy_spec", f"{OS_WORKLOAD_KEY!r} is reserved for OS updates; choose another name."
+        )
+    return validated
 
 
 def workload_key_from_spec(kind: WorkloadKind | str, spec: dict[str, Any]) -> str:
     """Stable per-device workload key derived from the install spec."""
     value = kind.value if isinstance(kind, WorkloadKind) else str(kind)
+    if value == WorkloadKind.OS_UPDATE.value:
+        return OS_WORKLOAD_KEY
     if value == WorkloadKind.SYSTEMD.value:
         return str(spec["unit_name"])
     if value == WorkloadKind.DOCKER.value:

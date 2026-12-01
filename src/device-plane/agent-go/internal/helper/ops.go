@@ -81,9 +81,11 @@ type Host struct {
 	LookNetplan func() bool
 	// Uplink reads the link traffic leaves on; nil means the real machine.
 	Uplink func() platform.Uplink
-	// UpdaterBin is the meteorcli update.start runs as the updater ("" for
-	// /usr/local/bin/meteorcli).
+	// UpdaterBin is the meteorcli update.start runs as the updater, and os.*
+	// runs as the OS engine ("" for /usr/local/bin/meteorcli).
 	UpdaterBin string
+	// OSRoot prefixes /usr/lib/meteorcli/os-image.json ("" on a device).
+	OSRoot string
 }
 
 // SystemHost runs real tools from safePath and writes to /etc/systemd/system.
@@ -243,6 +245,11 @@ func Ops(h Host) map[string]localrpc.Handler {
 		"ssh.authorized_keys": {Timeout: 30 * time.Second, Run: h.sshAuthorizedKeys, Audit: auditSSHKeys},
 		// The updater (internal/update) in its own transient unit.
 		"update.start": {Timeout: 30 * time.Second, Run: h.updateStart, Audit: auditUpdate},
+		// A/B OS updates (osupdate.go): the engine runs in its own transient unit.
+		"os.state":    {Timeout: osShortTimeout + time.Minute, Run: h.osState},
+		"os.install":  {Timeout: osInstallTimeout + time.Minute, Run: h.osInstall, Audit: auditOS},
+		"os.commit":   {Timeout: osShortTimeout + time.Minute, Run: h.osCommit, Audit: auditOS},
+		"os.rollback": {Timeout: osShortTimeout + time.Minute, Run: h.osRollback, Audit: auditOS},
 	}
 }
 

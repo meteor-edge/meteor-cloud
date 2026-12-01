@@ -185,9 +185,10 @@
       "enum": [
         "systemd",
         "docker",
-        "docker_compose"
+        "docker_compose",
+        "os_update"
       ],
-      "description": "Release kinds the server hands out today. A new kind is an additive change; an agent that does not know it reports the workload failed with an error that starts with 'Unsupported'."
+      "description": "Release kinds the server hands out today. A new kind is an additive change; an agent that does not know it reports the workload failed with an error that starts with 'Unsupported'. os_update (added in v1, additive) is an A/B OS update for workload 'os'; agents list it in deploy_kinds only on A/B images."
     },
     "action_kind": {
       "type": "string",
@@ -346,6 +347,17 @@
           "type": "boolean",
           "default": false,
           "description": "The user stopped the workload, or a service of it, from the console; health is then unknown. Added in v1 (additive)."
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "downloading",
+            "installing",
+            "rebooting",
+            "verifying",
+            "rolling_back"
+          ],
+          "description": "OS updates (workload 'os'): where the A/B update is. Absent when none runs and in progress-only reports. Added in v1 (additive)."
         }
       }
     },
@@ -436,6 +448,70 @@
             "$ref": "#/$defs/module_health"
           },
           "description": "Module name to health. Optional; older agents have no modules."
+        },
+        "os_updates": {
+          "type": "boolean",
+          "description": "The device runs an A/B OS image and can take full OS updates (os_update deploys). False on a stock image; absent from older agents. Added in v1 (additive)."
+        },
+        "os": {
+          "$ref": "#/$defs/os_capabilities"
+        }
+      }
+    },
+    "os_capabilities": {
+      "description": "The A/B OS engine of the image (docs/fleet/os-updates.md). Present only on A/B images; its presence means the device takes os_update deploys. Added in v1 (additive).",
+      "type": "object",
+      "required": [
+        "engine"
+      ],
+      "properties": {
+        "engine": {
+          "type": "string",
+          "description": "mender or kairos."
+        },
+        "engine_version": {
+          "type": "string"
+        },
+        "device_type": {
+          "type": "string",
+          "description": "Board name the image was built for, e.g. raspberrypi4_64."
+        },
+        "booted": {
+          "type": "string",
+          "description": "artifact_name of the running OS."
+        },
+        "version": {
+          "type": "string",
+          "description": "Human version of the running OS image."
+        },
+        "active_slot": {
+          "type": "string"
+        },
+        "pending": {
+          "type": "boolean",
+          "description": "An installed OS waits for its commit."
+        },
+        "explicit_commit": {
+          "type": "boolean",
+          "description": "The engine needs a commit after the reboot (Mender); Kairos does not."
+        },
+        "data_free_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Free space on the data partition, where OS images are downloaded."
+        },
+        "root_mode": {
+          "type": "string",
+          "enum": [
+            "ro-overlay",
+            "ro",
+            "rw"
+          ],
+          "description": "How the root filesystem is mounted."
+        },
+        "phase": {
+          "type": "string",
+          "description": "Phase of the OS update in progress (see software_report_item.phase), or idle/committed/failed."
         }
       }
     }

@@ -22,6 +22,8 @@ from app.deployments.kinds import (
 
 # What the software is: it comes from the artifact, and a Deploy cannot change it.
 CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images"})
+# An OS update's engine and the name it boots as describe the image itself.
+OS_CONTENT_FIELDS = CONTENT_FIELDS | {"engine", "artifact_name"}
 
 _NAME_CHARS = re.compile(r"[^a-z0-9_.-]+")
 
@@ -47,13 +49,13 @@ def default_workload_name(artifact_name: str) -> str:
 
 
 def workload_kind(artifact: Artifact) -> WorkloadKind:
-    """The workload kind of a deployable artifact; 422 for OS images, firmware and the like."""
+    """The workload kind of a deployable artifact; 422 for flashable OS images."""
     kind = DEPLOYABLE_ARTIFACT_KINDS.get(artifact.kind)
     if kind is None:
         raise ValidationAppError(
             "artifact_not_deployable",
             f"A {artifact.kind.value} artifact is not installed as a workload. Deploy a docker, "
-            "docker_compose or systemd artifact.",
+            "docker_compose, systemd or os_update artifact.",
         )
     return kind
 
@@ -65,7 +67,7 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
     result does not fit the kind (for example a systemd artifact without a unit name).
     """
     kind = workload_kind(artifact)
-    content = sorted(CONTENT_FIELDS & overrides.keys())
+    content = sorted((OS_CONTENT_FIELDS if kind == WorkloadKind.OS_UPDATE else CONTENT_FIELDS) & overrides.keys())
     if content:
         raise ValidationAppError(
             "override_not_allowed",
@@ -85,6 +87,8 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
                 spec["registry"] = "meteorcloud"
     elif kind == WorkloadKind.DOCKER_COMPOSE:
         spec.setdefault("project_name", default_workload_name(artifact.name))
+    elif kind == WorkloadKind.OS_UPDATE:
+        _os_update_source(artifact, spec)
     if secret_names:
         if kind != WorkloadKind.DOCKER:
             raise ValidationAppError("secrets_not_supported", "Secrets are supported for single containers only.")
@@ -95,6 +99,28 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
     elif kind == WorkloadKind.DOCKER:
         spec.pop("secret_env", None)
     return validate_workload_spec(kind, spec)
+
+
+def _os_update_source(artifact: Artifact, spec: dict[str, Any]) -> None:
+    """Check that the engine fits where the update is; a Kairos image goes into the spec."""
+    if not spec.get("artifact_name"):
+        raise ValidationAppError(
+            "invalid_deploy_spec",
+            "This OS update has no artifact_name. Create a version whose settings give the name it boots as.",
+        )
+    if spec.get("engine", "mender") == "kairos":
+        if artifact.source != ArtifactSource.REGISTRY_IMAGE or not artifact.image_ref:
+            raise ValidationAppError(
+                "invalid_deploy_spec",
+                "A Kairos OS update is an image in this platform's container registry.",
+            )
+        spec["image"] = artifact.image_ref
+        spec["registry"] = "meteorcloud"
+        if artifact.image_digest:
+            spec["image_digest"] = artifact.image_digest
+        return
+    if artifact.source != ArtifactSource.FILE:
+        raise ValidationAppError("invalid_deploy_spec", "A Mender OS update is an uploaded .mender file.")
 
 
 def install_of(artifact: Artifact, kind: WorkloadKind, spec: dict[str, Any]) -> Install:

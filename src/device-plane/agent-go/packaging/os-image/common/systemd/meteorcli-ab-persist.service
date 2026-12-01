@@ -1,0 +1,21 @@
+# A/B OS images: the meteorcli state, config and binary, Docker data and Wi-Fi
+# profiles live on the data partition, so they survive every OS update
+# (docs/fleet/os-updates.md, "Persistence"). This prepares /data/meteorcli once (the paths in
+# /usr/lib/meteorcli/persistent-paths) and seeds the binary from the copy baked
+# into the image; the bind mount units then put each directory in place.
+[Unit]
+Description=Prepare meteorcli's persistent directories on the data partition
+DefaultDependencies=no
+RequiresMountsFor=/data
+ConditionPathExists=/usr/lib/meteorcli/os-image.json
+Before=local-fs.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/meteorcli/meteorcli-ab-persist
+
+[Install]
+WantedBy=local-fs.target
