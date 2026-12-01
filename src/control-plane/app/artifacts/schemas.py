@@ -28,6 +28,11 @@ def _clean_version(value: str) -> str:
     return cleaned
 
 
+def valid_version(value: str) -> bool:
+    """Whether a value (such as an image tag) can be an artifact version as it is."""
+    return len(value) <= 64 and _VERSION_PATTERN.fullmatch(value) is not None
+
+
 def _clean_description(value: str | None) -> str | None:
     """Trim the description, returning None for missing or blank text."""
     if value is None:
@@ -84,6 +89,47 @@ class ArtifactCreate(BaseModel):
         return _clean_description(value)
 
 
+class ExternalImageCreate(BaseModel):
+    """An artifact for an image in another registry (Docker Hub, GHCR, ...), pulled by devices.
+
+    Name and version default to the image's repository and tag. The digest pins it: taken from
+    ``image@sha256:…``, given, or looked up in the registry when it allows anonymous pulls.
+    """
+
+    image: str = Field(min_length=1, max_length=512)
+    name: str | None = Field(default=None, max_length=120)
+    version: str | None = Field(default=None, max_length=64)
+    image_digest: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
+    spec: dict[str, Any] | None = None
+    device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
+    description: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("image")
+    @classmethod
+    def _strip_image(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+    @field_validator("version")
+    @classmethod
+    def _validate_version(cls, value: str | None) -> str | None:
+        return None if value is None or not value.strip() else _clean_version(value)
+
+    @field_validator("description")
+    @classmethod
+    def _strip_description(cls, value: str | None) -> str | None:
+        return _clean_description(value)
+
+    @field_validator("device_type_ids")
+    @classmethod
+    def _distinct_device_types(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        return list(dict.fromkeys(value))
+
+
 class ArtifactVersionCreate(BaseModel):
     """A new version of an artifact with the same content and changed settings.
 
@@ -136,6 +182,8 @@ class ArtifactResponse(BaseModel):
     # Image sources only: "registry/repository:tag" and its sha256 manifest digest.
     image_ref: str | None = None
     image_digest: str | None = None
+    # Registry images: the tag was pushed again with other content; this version stays deployable.
+    tag_moved_at: datetime | None = None
     platforms: list[dict[str, Any]] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(validation_alias="metadata_")
     created_by_user_id: uuid.UUID | None

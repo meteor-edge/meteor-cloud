@@ -86,8 +86,10 @@ export function CreateReleaseDialog({
   const artifactsQuery = useQuery({
     queryKey: ["artifacts", organizationId, artifactType, token],
     queryFn: () =>
+      // Releases are made from uploaded files; registry and external images have none.
       listArtifacts(token, organizationId, {
         kind: artifactType,
+        source: "file",
         page_size: 100,
       }),
     enabled: Boolean(token && organizationId),
@@ -97,7 +99,7 @@ export function CreateReleaseDialog({
   const artifactOptions = useMemo(() => {
     const options = artifacts.map((item) => ({
       id: item.id,
-      label: `${item.name} ${item.version} (${item.file_name})`,
+      label: `${item.name} ${item.version} (${item.file_name ?? item.image_digest?.slice(0, 19) ?? "no file"})`,
     }));
     // The list holds the first 100 artifacts; keep the preselected one visible when it is not among them.
     if (

@@ -56,6 +56,15 @@ delete, and the API compares both at start and every hour (`REGISTRY_RECONCILE_I
 turns it off), or now with `python -m app.cli registry-reconcile`. Deleting removes the tag; the data
 stays in storage, and the image can still be pulled by digest.
 
+**Every push is an artifact version.** A push of `acme/team/web:1.4` makes the
+[artifact](fleet/artifacts.md#versions) `team/web` version `1.4` (kind `docker`, source
+`registry_image`, pinned by digest), so it shows under **Artifacts** with the uploaded ones. The
+digest is the identity and the tag the version: pushing `1.4` again with other content makes a new
+version and marks the old one **tag moved**; the old one stays deployable and a rollback target.
+Tags that cannot be a version (longer than 64 characters or starting with `_`) get no artifact.
+Images pushed before this existed get their artifacts from the next comparison. Deleting an artifact
+version does not delete the tag, and the version does not come back until the tag is pushed again.
+
 ## Run an app
 
 **Images → Run**, or **device → Software → Run an app**: choose an image and tag (or a public image),
@@ -197,8 +206,9 @@ not count. Settings → Registry shows the usage.
 
 **Garbage collection:** deleting an image or a tag frees no storage by itself. On Compose, run
 `scripts/registry-gc.sh` from `deploy/compose` (`--dry-run` first); the registry is stopped meanwhile.
-Images that a release uses are kept by hidden `meteorcloud-pin-…` tags, so rollbacks keep working after
-a tag moved or was deleted; deleting the release lets the image go. On Kubernetes, run
+Images that a release or an artifact version uses are kept by hidden `meteorcloud-pin-…` tags, so
+rollbacks keep working after a tag moved or was deleted. To free an image, delete its tags **and** its
+artifact versions (and releases); the next comparison removes the pin. On Kubernetes, run
 `kubectl exec deploy/<release>-backend -c backend -- python -m app.cli registry-reconcile`, make sure
 nobody pushes, and run `registry garbage-collect --delete-untagged /etc/distribution/config.yml` in the
 registry pod, then restart it.

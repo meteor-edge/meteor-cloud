@@ -29,19 +29,21 @@ from app.artifacts.schemas import (
     ArtifactResponse,
     ArtifactUpdate,
     ArtifactVersionCreate,
+    ExternalImageCreate,
     PublicOsImage,
     PublicOsImageDeviceType,
 )
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError
+from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError, ValidationAppError
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import DeviceType
 from app.devices.repository import DeviceTypeRepository
 from app.devices.schemas import Page
 from app.identity.models import User
 from app.ports.storage import ObjectStorage, StoredObject, StoredObjectNotFoundError
+from app.releases.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
 from app.releases.models import Release
 from app.tenancy.models import OrganizationMembership
 from app.tenancy.repository import OrganizationRepository
@@ -123,6 +125,8 @@ class ArtifactService:
         self.device_types = DeviceTypeRepository(session)
         self.audit = AuditRecorder(session)
         self.authz = AuthzService(session)
+        # Contacts public registries only; replaced in tests.
+        self.resolve_digest = resolve_image_digest
 
     # ---------------------------------------------------------------- helpers
     def _require_membership(self, organization_id: uuid.UUID, user_id: uuid.UUID) -> OrganizationMembership:
@@ -403,6 +407,80 @@ class ArtifactService:
         self.session.refresh(artifact)
         return ArtifactResponse.model_validate(artifact)
 
+    def create_external_image(
+        self, *, actor: User, organization_id: uuid.UUID, payload: ExternalImageCreate
+    ) -> ArtifactResponse:
+        """A docker artifact for an image in another registry, pinned by digest when possible.
+
+        Refuse images of the organization's own registry (a push makes those), references that do
+        not parse, and a spec that does not fit (422). When the digest cannot be resolved the
+        artifact keeps its tag, unless RELEASE_REQUIRE_IMAGE_DIGESTS refuses it (422).
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        try:
+            reference = parse_reference(payload.image)
+        except DigestResolutionError as exc:
+            raise ValidationAppError("invalid_image_reference", str(exc)) from exc
+        own_host = self.settings.registry_public_host
+        if own_host and reference.registry == own_host:
+            raise ValidationAppError(
+                "use_registry_push",
+                "Images in this platform's registry become artifacts when they are pushed.",
+            )
+        image_ref = f"{reference.name}:{reference.tag}"
+        name = payload.name or reference.repository.removeprefix("library/")
+        version = payload.version or reference.tag
+        try:
+            version = ArtifactVersionCreate(version=version).version
+        except ValueError as exc:
+            raise ValidationAppError("invalid_version", f"Give a version: {reference.tag!r} cannot be one.") from exc
+        if len(name) > 120:
+            raise ValidationAppError("invalid_name", "Give a name of at most 120 characters.")
+        digest = reference.digest or payload.image_digest
+        if digest is None and self.settings.release_resolve_image_digests:
+            try:
+                digest = self.resolve_digest(image_ref)
+            except DigestResolutionError as exc:
+                if self.settings.release_require_image_digests:
+                    raise ValidationAppError(
+                        "image_digest_unresolved",
+                        f"Could not pin {image_ref} to a digest: {exc} Give image_digest.",
+                    ) from exc
+                logger.info("Image artifact %s stays pinned by tag: %s", image_ref, exc)
+        spec = validate_artifact_spec(ArtifactKind.DOCKER, payload.spec)
+        device_types = self._require_device_types(organization_id, payload.device_type_ids)
+        artifact = Artifact(
+            organization_id=organization_id,
+            device_types=device_types,
+            name=name,
+            version=version,
+            kind=ArtifactKind.DOCKER,
+            source=ArtifactSource.EXTERNAL_IMAGE,
+            spec=spec,
+            description=payload.description,
+            image_ref=image_ref,
+            image_digest=digest,
+            size_bytes=0,
+            platforms=[],
+            metadata_={},
+            created_by_user_id=actor.id,
+        )
+        self.artifacts.lock_names(organization_id=organization_id)
+        self._refuse_duplicate(organization_id, payload.device_type_ids, ArtifactKind.DOCKER, name, version)
+        self.artifacts.create(artifact)
+        self.audit.record(
+            actor=actor,
+            organization_id=organization_id,
+            action="artifact.create",
+            resource_type="artifact",
+            resource_id=artifact.id,
+            metadata={"name": name, "version": version, "image_ref": image_ref, "image_digest": digest},
+        )
+        self.session.commit()
+        self.session.refresh(artifact)
+        return self._to_responses([artifact])[0]
+
     def create_version(
         self,
         *,
@@ -444,7 +522,9 @@ class ArtifactService:
             image_ref=source.image_ref,
             image_digest=source.image_digest,
             platforms=list(source.platforms),
-            metadata_=dict(source.metadata_),
+            # A copy is the user's choice of content, not a registry tag's history: registry pushes of
+            # a tag with this version leave it alone (sync_registry_artifact).
+            metadata_={**source.metadata_, "copied_from": str(source.id)},
             created_by_user_id=actor.id,
             # Showing an OS image publicly stays a separate, deliberate step.
             published=False,

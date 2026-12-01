@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.adapters.distribution_registry import DistributionRegistry
 from app.core.config import get_settings
-from app.registry.catalog import CatalogService
+from app.registry.catalog import PIN_PREFIX, CatalogService
 from app.registry.keys import RegistryKeys
 from tests.test_registry import _login, _setup, _token, registry, registry_settings  # noqa: F401
 
@@ -117,7 +117,8 @@ def test_catalog_reads_the_registry(registry: TestClient, db_session: Session, d
 
     registry.app.dependency_overrides[get_settings] = lambda: settings
     assert registry.delete(base, headers=headers, params={"repository": "team/app", "tag": "1"}).status_code == 204
-    assert catalog.registry.list_tags("acme/team/app") == []
+    # Only the pin of the artifact version made by the push stays: devices may still pull it.
+    assert [tag for tag in catalog.registry.list_tags("acme/team/app") if not tag.startswith(PIN_PREFIX)] == []
     assert registry.get(base, headers=headers).json()["total"] == 0
     # Reconciling again does not bring it back, and an empty repository is not an error.
     catalog.reconcile()

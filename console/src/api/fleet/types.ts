@@ -359,6 +359,8 @@ export type Artifact = {
   /** Image artifacts: "registry/repository:tag" and its sha256 manifest digest. */
   image_ref?: string | null;
   image_digest?: string | null;
+  /** Registry images: the tag was pushed again with other content; this version stays deployable. */
+  tag_moved_at?: string | null;
   metadata: Record<string, unknown>;
   created_by_user_id: string | null;
   created_at: string;

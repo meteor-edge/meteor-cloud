@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.adapters import container_registry
+from app.artifacts.registry_images import registry_artifact_digests, sync_registry_artifact
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
@@ -136,9 +137,10 @@ class CatalogService:
         if manifest is None:
             self.session.execute(delete(ContainerImage).filter_by(**key))
             return
+        previous = self.session.scalar(select(ContainerImage.digest).filter_by(**key))
         if manifest.digest != pushed_digest:
             # A comparison, or a late event: keep what the push's own event stored.
-            if self.session.scalar(select(ContainerImage.digest).filter_by(**key)) == manifest.digest:
+            if previous == manifest.digest:
                 return
             if pushed_digest is not None:
                 pushed_by = None  # the tag has moved on: not the push that was announced
@@ -152,6 +154,8 @@ class CatalogService:
             ],
             "pushed_at": datetime.now(UTC),
             "pushed_by_token_id": pushed_by,
+            # Made in this transaction, just below.
+            "artifact_digest": manifest.digest,
         }
         statement = insert(ContainerImage).values(id=uuid.uuid4(), **key, **values)
         self.session.execute(
@@ -159,6 +163,89 @@ class CatalogService:
                 constraint="uq_container_images_repository_tag", set_={**values, "updated_at": func.now()}
             )
         )
+        self._sync_artifact(
+            organization_id,
+            repository,
+            path,
+            tag,
+            digest=manifest.digest,
+            size_bytes=manifest.size_bytes,
+            platforms=values["platforms"],
+            pushed_by=pushed_by,
+        )
+        if previous is not None and previous != manifest.digest:
+            # The tag moved: the old content stays while an artifact version uses it.
+            self._pin_if_used(organization_id, repository, previous)
+
+    def _sync_artifact(
+        self,
+        organization_id: uuid.UUID,
+        repository: str,
+        path: str,
+        tag: str,
+        *,
+        digest: str,
+        size_bytes: int,
+        platforms: list[dict[str, Any]],
+        pushed_by: uuid.UUID | None,
+    ) -> None:
+        token = self.session.get(RegistryToken, pushed_by) if pushed_by is not None else None
+        sync_registry_artifact(
+            self.session,
+            organization_id=organization_id,
+            repository=path,
+            tag=tag,
+            image_ref=f"{self.settings.registry_public_host}/{repository}:{tag}",
+            digest=digest,
+            size_bytes=size_bytes,
+            platforms=platforms,
+            created_by_user_id=token.user_id if token is not None else None,
+            pushed_by_token_id=pushed_by,
+        )
+
+    def _artifact_digests(self, organization_id: uuid.UUID, repository: str) -> set[str]:
+        return registry_artifact_digests(
+            self.session, organization_id, f"{self.settings.registry_public_host}/{repository}:"
+        )
+
+    def _pin_if_used(self, organization_id: uuid.UUID, repository: str, digest: str) -> None:
+        if digest in self._artifact_digests(organization_id, repository):
+            self.registry.tag(repository, digest, pin_tag(digest))
+
+    def _sync_missing_artifacts(self, organization_id: uuid.UUID, repository: str, path: str) -> None:
+        """Artifacts for images stored before pushes made them, or whose artifact step was missed."""
+        tags = self.session.scalars(
+            select(ContainerImage.tag).where(
+                ContainerImage.organization_id == organization_id,
+                ContainerImage.repository == path,
+                ContainerImage.artifact_digest.is_distinct_from(ContainerImage.digest),
+            )
+        ).all()
+        for tag in tags:
+            lock = func.hashtextextended(f"registry-tag:{repository}:{tag}", 0)
+            self.session.execute(select(func.pg_advisory_xact_lock(lock)))
+            image = self.session.scalar(
+                select(ContainerImage).filter_by(organization_id=organization_id, repository=path, tag=tag)
+            )
+            # Only while the registry still has this tag at this digest (read under the lock):
+            # a stale row is removed by the caller, a moved tag was handled by sync_tag.
+            if (
+                image is not None
+                and image.artifact_digest != image.digest
+                and self.registry.digest(repository, tag) == image.digest
+            ):
+                self._sync_artifact(
+                    organization_id,
+                    repository,
+                    path,
+                    tag,
+                    digest=image.digest,
+                    size_bytes=image.size_bytes,
+                    platforms=image.platforms,
+                    pushed_by=image.pushed_by_token_id,
+                )
+                image.artifact_digest = image.digest
+            self.session.commit()  # one tag's lock at a time
 
     def _sync_repository(self, organization_id: uuid.UUID, repository: str, path: str) -> None:
         # Read before the registry: a tag pushed meanwhile is not in it, so it is not removed.
@@ -177,6 +264,7 @@ class CatalogService:
             if stored is None or stored[0] != self.registry.digest(repository, tag):
                 self.sync_tag(organization_id, repository, path, tag)
                 self.session.commit()  # one tag's lock at a time
+        self._sync_missing_artifacts(organization_id, repository, path)
         for tag in known.keys() - set(tags):
             # Only the row that was read: the tag may have been pushed again since.
             digest, pushed_at = known[tag]
@@ -191,7 +279,7 @@ class CatalogService:
             )
 
     def _sync_pins(self, organization_id: uuid.UUID, repository: str) -> None:
-        """Keep exactly the images that releases use, besides the tagged ones."""
+        """Keep exactly the images that releases and artifact versions use, besides the tagged ones."""
         prefix = f"{self.settings.registry_public_host}/{repository}:"
         pins = {tag for tag in self.registry.list_tags(repository) if tag.startswith(PIN_PREFIX)}
         # After listing the tags: a release saved meanwhile has its pin already.
@@ -203,6 +291,8 @@ class CatalogService:
             )
         )
         wanted = {pin_tag(digest): digest for digest in digests if digest}
+        for digest in self._artifact_digests(organization_id, repository):
+            wanted[pin_tag(digest)] = digest
         for images in self.session.scalars(
             select(Release.spec["registry_images"]).where(
                 Release.organization_id == organization_id, Release.spec.has_key("registry_images")
@@ -332,9 +422,13 @@ class CatalogService:
             except RegistryUnavailableError as exc:
                 raise AppError("registry_unavailable", str(exc), status_code=503) from exc
             tags += [name for name in listed if name not in images and _TAG_RE.fullmatch(name)]
+        # Artifact versions of these images stay deployable: keep their content.
+        used = self._artifact_digests(organization_id, full_name)
         for name in tags:
             image = images.get(name)
             try:
+                if image is not None and image.digest in used:
+                    self.registry.tag(full_name, image.digest, pin_tag(image.digest))
                 self.registry.delete_tag(full_name, name)
             except RegistryUnavailableError as exc:
                 self.session.rollback()

@@ -36,9 +36,10 @@ Every artifact has:
     when it can be resolved.
 
   Image sources are always kind `docker` and have no file: their download routes return
-  `409 artifact_has_no_file`. Pushes to the registry will create them
-  ([#165](https://github.com/meteor-edge/meteor-cloud/issues/165), next step). The database
-  enforces these rules.
+  `409 artifact_has_no_file`. Every push to the organization's registry creates one
+  ([Container registry](../registry.md#images-page)): name is the repository, version the tag.
+  A tag pushed again with other content is a new version; the old one gets `tag_moved_at` and
+  stays deployable. The database enforces these rules.
 - **`spec`** (optional): install defaults for `systemd`, `docker` and `docker_compose`,
   checked against the same models releases use (`app/artifacts/kinds.py`): unit name,
   container name, image, ports, env, volumes, resources, compose project, health check.
@@ -128,6 +129,7 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 | `GET` | `/api/v1/organizations/{org}/artifacts/packages` | One item per kind and name: `latest` (newest upload), `version_count`, `device_count`. Filters: `kind`, `device_type_id`, `search` (name), `name` (exact, case-insensitive), `page`, `page_size` |
 | `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `kind` (default `os_image`), `spec` (JSON object; `systemd`, `docker`, `docker_compose` only), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}` | |
+| `POST` | `/api/v1/organizations/{org}/artifacts/images` | JSON `{"image": "nginx:1.27", "name": "...", "version": "...", "image_digest": "sha256:...", "spec": {...}, "device_type_ids": [...], "description": "..."}`: a `docker` artifact with source `external_image`. Name and version default to the repository and tag. The digest comes from `image@sha256:…`, from `image_digest`, or is looked up anonymously in a public registry (`RELEASE_RESOLVE_IMAGE_DIGESTS`); when that fails it stays pinned by tag unless `RELEASE_REQUIRE_IMAGE_DIGESTS` refuses it (`422 image_digest_unresolved`). Images of this platform's registry are refused (`422 use_registry_push`): a push makes those |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/versions` | JSON `{"version": "1.4.1", "spec": {...}, "device_type_ids": [...], "description": "..."}`: new version with the same content, nothing uploaded. Needs `artifact.create` |
 | `PATCH` | `/api/v1/organizations/{org}/artifacts/{id}` | JSON `{"published": true}`: show or hide an OS image in [Meteor Imager](#meteor-imager-public-os-images). `{"device_type_ids": [...]}`: change the device types |
 | `DELETE` | `/api/v1/organizations/{org}/artifacts/{id}` | Removes the row, then the stored object (files only, and only when no other version shares it). `409 artifact_in_use` while a release uses it |
@@ -211,9 +213,12 @@ database enforces it.
   before streaming them to storage. Very large images may later move to
   presigned direct-to-storage uploads.
 - Deleting an organization removes artifact rows, but not their stored objects.
-- Container images can also be pushed to the [container registry](../registry.md). It uses the
-  same storage choice but keeps its own objects. Pushes do not create artifacts yet; that is
-  the next step of [#165](https://github.com/meteor-edge/meteor-cloud/issues/165).
+- Container images pushed to the [container registry](../registry.md) are artifact versions too,
+  but their content stays in the registry (same storage choice, its own objects). An image
+  artifact has no install defaults until you make a **new version with changed settings**;
+  deploy-time settings come with the deploy from artifacts
+  ([#165](https://github.com/meteor-edge/meteor-cloud/issues/165)).
+- `external_image` artifacts are created through the API only (no console form yet).
 
 ## UI
 

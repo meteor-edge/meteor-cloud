@@ -22,6 +22,7 @@ from app.artifacts.schemas import (
     ArtifactResponse,
     ArtifactUpdate,
     ArtifactVersionCreate,
+    ExternalImageCreate,
 )
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -39,6 +40,7 @@ def list_artifacts(
     source: Annotated[ArtifactSource | None, Query()] = None,
     device_type_id: Annotated[uuid.UUID | None, Query()] = None,
     version: Annotated[str | None, Query(max_length=64)] = None,
+    type: Annotated[str | None, Query(description="Removed: use kind", include_in_schema=False)] = None,
     version_exact: Annotated[
         bool, Query(description="Match version exactly (case-insensitive) instead of as a substring")
     ] = False,
@@ -50,6 +52,11 @@ def list_artifacts(
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[ArtifactResponse]:
     """Return a filtered artifact page for an organization member."""
+    if type is not None:
+        # Ignoring it would return every kind.
+        raise RequestValidationError(
+            [{"loc": ("query", "type"), "msg": "type was renamed to kind", "type": "extra_forbidden"}]
+        )
     return service.list_artifacts(
         actor=current_user,
         organization_id=organization_id,
@@ -157,6 +164,17 @@ def upload_artifact(
         content_type=file.content_type,
         declared_size=file.size,
     )
+
+
+@router.post("/images", response_model=ArtifactResponse, status_code=201)
+def create_external_image_artifact(
+    organization_id: uuid.UUID,
+    payload: ExternalImageCreate,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> ArtifactResponse:
+    """Artifact for an image in another registry (e.g. ``nginx:1.27``), pinned by digest when possible."""
+    return service.create_external_image(actor=current_user, organization_id=organization_id, payload=payload)
 
 
 def _json_object_field(field: str, raw: str | None) -> dict | None:
