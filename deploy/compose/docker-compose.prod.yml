@@ -83,9 +83,11 @@ services:
     build:
       context: ${METEORCLOUD_SOURCE_DIR:-../..}/console
       dockerfile: Dockerfile
+      additional_contexts:
+        docs: ${METEORCLOUD_SOURCE_DIR:-../..}/docs
       args:
         VITE_API_BASE_URL: ""
-        VITE_DOCS_BASE_URL: ${VITE_DOCS_BASE_URL:-http://localhost:3000/docs}
+        VITE_DOCS_BASE_URL: ${VITE_DOCS_BASE_URL:-}
     restart: unless-stopped
     pull_policy: ${IMAGE_PULL_POLICY:-missing}
     environment: !reset {}

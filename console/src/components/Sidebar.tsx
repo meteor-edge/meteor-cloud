@@ -2,14 +2,11 @@ import {
   Activity,
   BellRing,
   BookOpen,
-  Boxes,
   Building2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircuitBoard,
-  Container,
-  HardDrive,
   House,
   Layers,
   LayoutDashboard,
@@ -18,15 +15,15 @@ import {
   LogIn,
   Mail,
   Package,
-  Rocket,
   Router,
-  Send,
+  Rocket,
   Settings,
   UserPlus,
   UserRound,
   Users,
   UsersRound,
   ScrollText,
+  Send,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -119,8 +116,7 @@ function NavSection({
   );
 }
 
-// Activity is computed by the caller because OS Images and All Artifacts share a path
-// and differ only by query string, which NavLink ignores.
+// Activity is computed by the caller (isPage), so a section stays lit on its detail pages.
 function SubLink({
   to,
   icon: Icon,
@@ -150,7 +146,7 @@ function SubLink({
 export function Sidebar() {
   const { isAuthenticated } = useAuth();
   const { selectedOrganization } = useOrganizationContext();
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true",
   );
@@ -162,7 +158,6 @@ export function Sidebar() {
   const orgId = selectedOrganization?.id;
   const orgPath = `/organizations/${orgId}`;
   const isPage = (page: string) => pathname.startsWith(`${orgPath}/${page}`);
-  const artifactType = new URLSearchParams(search).get("kind");
   const role = selectedOrganization?.current_user_role;
   const showMembers = canManageMembers(role);
   const showTeams = canReadTeams(role);
@@ -268,37 +263,19 @@ export function Sidebar() {
                 </NavSection>
 
                 <NavSection
-                  icon={Package}
-                  label="Artifacts"
-                  active={isPage("artifacts")}
-                  collapsed={collapsed}
-                  onExpand={() => setCollapsed(false)}
-                >
-                  <SubLink
-                    to={`${orgPath}/artifacts`}
-                    icon={Boxes}
-                    active={isPage("artifacts") && !artifactType}
-                  >
-                    All Artifacts
-                  </SubLink>
-                  <SubLink
-                    to={`${orgPath}/artifacts?kind=os_image`}
-                    icon={HardDrive}
-                    active={isPage("artifacts") && artifactType === "os_image"}
-                  >
-                    OS Images
-                  </SubLink>
-                </NavSection>
-
-                <NavSection
                   icon={Rocket}
                   label="Software"
-                  active={["images", "deployments"].some(isPage)}
+                  active={["artifacts", "images", "deployments"].some(isPage)}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
-                  <SubLink to={`${orgPath}/images`} icon={Container} active={isPage("images")}>
-                    Images
+                  {/* Docker images and OS images are kinds of Artifacts; the registry page is under it. */}
+                  <SubLink
+                    to={`${orgPath}/artifacts`}
+                    icon={Package}
+                    active={["artifacts", "images"].some(isPage)}
+                  >
+                    Artifacts
                   </SubLink>
                   <SubLink to={`${orgPath}/deployments`} icon={Send} active={isPage("deployments")}>
                     Deployments

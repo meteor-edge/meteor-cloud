@@ -98,8 +98,10 @@ describe("ArtifactUploadDialog", () => {
     fireEvent.change(screen.getByLabelText(/Install defaults/), {
       target: { value: '{"unit_name": "camera.service"}' },
     });
-    await user.selectOptions(screen.getByLabelText("Kind"), "docker");
+    await user.selectOptions(screen.getByLabelText("Kind"), "docker_compose");
     expect(screen.getByLabelText(/Install defaults/)).toHaveValue("");
+    // Docker images come from registry pushes, not uploads.
+    expect(screen.queryByRole("option", { name: "Docker image" })).not.toBeInTheDocument();
   });
 
   it("does not offer Meteor Imager to members who cannot publish", () => {

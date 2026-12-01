@@ -36,6 +36,7 @@ Guidance for images and tools MeteorCloud can start. **Not legal advice.**
 | MinIO | S3-compatible artifacts | [AGPLv3](https://github.com/minio/minio) | **No (as default)** | Dev/lab only. The dev image is `bitnamilegacy/minio` (frozen by Bitnami, no updates) and MinIO no longer publishes free images: keep it for local tests only. Production Ansible/Helm default to **filesystem** or real S3. Do not make MinIO the commercial default |
 | `cryptography` (Python, control plane) | Encrypts a Wi-Fi password while it waits for its device (AES-GCM) | [Apache-2.0 OR BSD-3-Clause](https://github.com/pyca/cryptography/blob/main/LICENSE) | **Yes** | Permissive. Direct dependency |
 | `PyJWT` (Python, control plane) | Signs console access tokens and artifact download tickets (HS256) | [MIT](https://github.com/jpadilla/pyjwt/blob/master/LICENSE) | **Yes** | Replaced `python-jose` (MIT, slow to fix CVEs) |
+| `marked` 18.4 (npm, console) | Renders the docs pages (`/docs`) from the repository's Markdown | [MIT](https://github.com/markedjs/marked/blob/master/LICENSE.md) | **Yes** | Permissive, no dependencies |
 | EMQX **5.9+** cluster | MQTT HA | BSL 1.1 | **Only with commercial license** | Multi-node / some commercial cases need an [EMQ deal](https://www.emqx.com/en/contact). Do not bump casually |
 
 **One-line policy**

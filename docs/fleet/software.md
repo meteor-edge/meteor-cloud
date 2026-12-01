@@ -1,6 +1,6 @@
 # Software on a device
 
-Open a device, then **Software**, then a workload. The page shows one workload that MeteorCloud
+Open a device, then **Installed**, then a workload. The page shows one workload that MeteorCloud
 deployed to that device. Containers and services you run yourself are not shown and cannot be touched.
 
 | Tab | What you see |

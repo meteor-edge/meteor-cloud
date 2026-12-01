@@ -68,7 +68,7 @@ def test_upload_list_download_and_delete_os_image(
         headers=headers,
     ).json()
     assert listed["total"] == 1
-    assert client.get(f"/api/v1/organizations/{org.id}/artifacts?kind=firmware", headers=headers).json()["total"] == 0
+    assert client.get(f"/api/v1/organizations/{org.id}/artifacts?kind=systemd", headers=headers).json()["total"] == 0
 
     type_detail = client.get(f"/api/v1/organizations/{org.id}/device-types/{device_type['id']}", headers=headers)
     assert type_detail.json()["artifact_count"] == 1
@@ -100,8 +100,8 @@ def test_duplicate_version_rejected_but_other_device_type_allowed(client: TestCl
     assert _upload(client, org.id, headers, device_type_id=rpi4["id"], version="1.2").status_code == 201
 
     # Organization-wide artifacts (no device type) are unique as well.
-    assert _upload(client, org.id, headers, kind="configuration").status_code == 201
-    assert _upload(client, org.id, headers, kind="configuration").status_code == 409
+    assert _upload(client, org.id, headers, kind="docker_compose").status_code == 201
+    assert _upload(client, org.id, headers, kind="docker_compose").status_code == 409
 
     # Name and version uniqueness ignore case (DB unique index uses lower()).
     assert _upload(client, org.id, headers, name="Case OS", version="2.0").status_code == 201

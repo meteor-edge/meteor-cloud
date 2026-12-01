@@ -44,7 +44,6 @@ def test_spec_is_optional() -> None:
         (ArtifactKind.DOCKER, {"container_name": "web", "volumes": ["/etc:/etc"]}),
         # Kinds without an install spec.
         (ArtifactKind.OS_IMAGE, {"unit_name": "x.service"}),
-        (ArtifactKind.CONFIGURATION, {"path": "/etc/app.conf"}),
         # Where an image is lives on the artifact (source), not in its spec.
         (ArtifactKind.DOCKER, {"container_name": "web", "registry": "meteorcloud", "image": "web:1"}),
         (ArtifactKind.DOCKER, {"container_name": "web", "image": "web:1", "image_digest": DIGEST}),
@@ -134,13 +133,17 @@ def test_upload_refuses_a_spec_that_does_not_fit_the_kind(
 def test_list_filters_by_kind_and_source(client: TestClient, db_session: Session) -> None:
     org, headers = _setup(client, db_session)
     assert _upload(client, org.id, headers).status_code == 201
-    assert _upload(client, org.id, headers, kind="other", name="notes").status_code == 201
+    assert _upload(client, org.id, headers, kind="docker_compose", name="stack").status_code == 201
     url = f"/api/v1/organizations/{org.id}/artifacts"
 
     assert client.get(url, headers=headers, params={"kind": "systemd"}).json()["total"] == 1
     assert client.get(url, headers=headers, params={"source": "file"}).json()["total"] == 2
     assert client.get(url, headers=headers, params={"source": "registry_image"}).json()["total"] == 0
     assert client.get(url, headers=headers, params={"kind": "nope"}).status_code == 422
+    # Kinds nothing installed were removed.
+    for removed in ("firmware", "configuration", "other"):
+        assert client.get(url, headers=headers, params={"kind": removed}).status_code == 422
+        assert _upload(client, org.id, headers, kind=removed, name="old").status_code == 422
 
 
 def _image_artifact(org_id: uuid.UUID, **overrides) -> Artifact:

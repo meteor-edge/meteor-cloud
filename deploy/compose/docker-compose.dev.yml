@@ -14,6 +14,8 @@ services:
   console:
     volumes:
       - ../../console:/app
+      # The docs page reads the repository's docs/ (src/docs/content.ts).
+      - ../../docs:/docs:ro
       # Anonymous volume keeps container node_modules; npm install picks up
       # packages added to package.json after the volume was first created.
       - /app/node_modules

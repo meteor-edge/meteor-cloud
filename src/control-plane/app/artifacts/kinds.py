@@ -20,13 +20,11 @@ from app.core.exceptions import ValidationAppError
 
 
 class ArtifactKind(enum.StrEnum):
+    # firmware, configuration and other were removed (migration 0014): nothing installed them.
     OS_IMAGE = "os_image"
-    FIRMWARE = "firmware"
     DOCKER = "docker"
     DOCKER_COMPOSE = "docker_compose"
     SYSTEMD = "systemd"
-    CONFIGURATION = "configuration"
-    OTHER = "other"
 
 
 class ArtifactSource(enum.StrEnum):

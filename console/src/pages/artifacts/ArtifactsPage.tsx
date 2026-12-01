@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   listArtifactPackages,
@@ -15,6 +15,7 @@ import { ArtifactPackageTable } from "@/components/artifacts/ArtifactPackageTabl
 import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
 import {
   ARTIFACT_KIND_SECTION_LABELS,
+  UPLOAD_KINDS,
   ARTIFACT_KINDS,
   artifactVersionsPath,
 } from "@/components/artifacts/artifactTypes";
@@ -98,18 +99,36 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            What you install on devices: OS images, containers, services, and more. Each artifact
-            keeps all its versions.
+            What you install on devices: Docker images, Compose stacks, systemd units and OS
+            images. Each artifact keeps all its versions; all but OS images can be deployed.
           </p>
         </div>
-        {canManage && (
-          <Button onClick={() => setUpload("new")}>
-            {type === "os_image" ? "Upload OS image" : "Upload artifact"}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {type === "docker" && (
+            <Button variant="outline" asChild>
+              <Link to={`/organizations/${organizationId}/images`}>Registry images</Link>
+            </Button>
+          )}
+          {canManage && type !== "docker" && (
+            <Button onClick={() => setUpload("new")}>
+              {type === "os_image" ? "Upload OS image" : "Upload artifact"}
+            </Button>
+          )}
+        </div>
       </div>
 
-      <Tabs tabs={TYPE_TABS} active={type ?? "all"} onChange={onTypeChange} label="Artifact kind" />
+      <Tabs
+        tabs={TYPE_TABS}
+        active={type ?? "all"}
+        onChange={onTypeChange}
+        label="Artifact kind"
+      />
+      {type === "docker" && (
+        <p className="text-sm text-muted-foreground">
+          Each push to the registry makes a version (<code>docker push</code>, see Registry
+          images). OS images are flashed with Meteor Imager or updated over the air, not deployed.
+        </p>
+      )}
 
       <div className="grid gap-3 rounded-lg border border-border bg-card p-4 shadow-glow md:grid-cols-2">
         <Input
@@ -176,7 +195,7 @@ export function ArtifactsPage() {
           token={token}
           organizationId={organizationId}
           deviceTypes={typesQuery.data ?? []}
-          defaultType={type ?? "os_image"}
+          defaultType={type && UPLOAD_KINDS.includes(type) ? type : "docker_compose"}
           canPublish={canPublish}
           basedOn={upload === "new" ? undefined : upload}
           onClose={() => setUpload(null)}

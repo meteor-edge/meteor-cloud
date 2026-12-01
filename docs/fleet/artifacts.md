@@ -1,8 +1,12 @@
 # Artifacts
 
-An **artifact** is an immutable, versioned unit that can be deployed to devices: an
-OS image, firmware, a container, a Docker Compose bundle, a systemd unit, a
-configuration file, or something else.
+An **artifact** is an immutable, versioned unit for devices: a Docker image, a Docker
+Compose bundle, a systemd unit, or an OS image. All but OS images can be deployed; OS
+images are flashed with Meteor Imager or updated over the air.
+
+In the console, **Software → Artifacts** lists them with one tab per kind (Docker images,
+Docker Compose, systemd Units, OS Images). Docker image versions come from registry pushes
+(**Registry images** on that tab); the others are uploaded files.
 
 Artifacts are the thing you deploy: pick a `docker`, `docker_compose` or `systemd` artifact
 version and [Deploy](deployments.md) it. Its install **spec** is the default; a Deploy can
@@ -22,8 +26,9 @@ second upload lists more types.
 
 Every artifact has:
 
-- **`kind`**: how a device applies it. `os_image`, `firmware`, `docker` (a container),
-  `docker_compose`, `systemd`, `configuration`, `other`. `docker`, `docker_compose` and
+- **`kind`**: how a device applies it. `docker` (a container), `docker_compose`,
+  `systemd`, `os_image`. (`firmware`, `configuration` and `other` were removed: nothing
+  installed them; migration 0014 deletes such rows.) `docker`, `docker_compose` and
   `systemd` are the same strings the device agent and signed desired software use for
   workloads.
 - **`source`**: where the content is, exactly one of
@@ -138,7 +143,7 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download-link` | Returns `url` and a short-lived `ticket` for browser downloads |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download` | Form field `ticket`, no auth header. The ticket is bound to user, organization, and artifact, and membership is re-checked. It travels in the body so it never appears in URLs or request logs |
 
-Kinds: `os_image`, `firmware`, `docker`, `docker_compose`, `systemd`, `configuration`, `other`.
+Kinds: `docker`, `docker_compose`, `systemd`, `os_image`.
 The field was called `type` before; the API and console now use `kind` only.
 
 File downloads include `Content-Length`, `Content-Disposition`, and

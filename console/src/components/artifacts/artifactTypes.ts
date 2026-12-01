@@ -1,34 +1,23 @@
 import type { Artifact, ArtifactKind } from "@/api/fleet";
 
-/** Display order: OS images first since they are the primary artifact today. */
-export const ARTIFACT_KINDS: ArtifactKind[] = [
-  "os_image",
-  "firmware",
-  "docker",
-  "docker_compose",
-  "systemd",
-  "configuration",
-  "other",
-];
+/** Display order: what you deploy first; OS images last (flashed or updated, not deployed). */
+export const ARTIFACT_KINDS: ArtifactKind[] = ["docker", "docker_compose", "systemd", "os_image"];
+
+/** Kinds made by uploading a file. Docker images come from registry pushes (or the API). */
+export const UPLOAD_KINDS: ArtifactKind[] = ["docker_compose", "systemd", "os_image"];
 
 export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Image",
-  firmware: "Firmware",
-  docker: "Docker image tarball",
+  docker: "Docker image",
   docker_compose: "Docker Compose",
   systemd: "systemd",
-  configuration: "Configuration",
-  other: "Other",
 };
 
 export const ARTIFACT_KIND_SECTION_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Images",
-  firmware: "Firmware",
-  docker: "Docker tarballs",
+  docker: "Docker images",
   docker_compose: "Docker Compose",
   systemd: "systemd Units",
-  configuration: "Configuration",
-  other: "Other",
 };
 
 /** The file's SHA-256, or an image's manifest digest; empty when neither is known. */

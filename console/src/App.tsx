@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
@@ -38,6 +39,9 @@ import { DeviceHealthPage } from "@/pages/rules/DeviceHealthPage";
 import { RuleEditorPage } from "@/pages/rules/RuleEditorPage";
 import { RulesPage } from "@/pages/rules/RulesPage";
 
+// The docs bundle all of docs/: loaded only when opened.
+const DocsPage = lazy(() => import("@/docs/DocsPage"));
+
 export function App() {
   return (
     <Routes>
@@ -45,6 +49,16 @@ export function App() {
         <Route path="login" element={<LoginPage />} />
         <Route path="register" element={<RegisterPage />} />
       </Route>
+
+      {/* Docs use the full page: no console sidebar or header, only a way back. */}
+      <Route
+        path="docs/*"
+        element={
+          <Suspense fallback={<p className="p-6 text-muted-foreground">Loading docs…</p>}>
+            <DocsPage />
+          </Suspense>
+        }
+      />
 
       <Route element={<AppLayout />}>
         <Route index element={<LandingPage />} />
