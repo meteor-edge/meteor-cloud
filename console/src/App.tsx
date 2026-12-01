@@ -29,7 +29,6 @@ import { OrganizationMembersPage } from "@/pages/organizations/OrganizationMembe
 import { OrganizationOverviewPage } from "@/pages/organizations/OrganizationOverviewPage";
 import { OrganizationSettingsPage } from "@/pages/organizations/OrganizationSettingsPage";
 import { ImagesPage } from "@/pages/images/ImagesPage";
-import { ArtifactsLayout } from "@/components/artifacts/ArtifactTabs";
 import { RegistrySettingsPage } from "@/pages/organizations/RegistrySettingsPage";
 import { TeamDetailPage } from "@/pages/organizations/TeamDetailPage";
 import { TeamsPage } from "@/pages/organizations/TeamsPage";
@@ -222,9 +221,7 @@ export function App() {
           path="organizations/:organizationId/artifacts"
           element={
             <ProtectedRoute>
-              <ArtifactsLayout>
-                <ArtifactsPage />
-              </ArtifactsLayout>
+              <ArtifactsPage />
             </ProtectedRoute>
           }
         />
@@ -232,9 +229,7 @@ export function App() {
           path="organizations/:organizationId/artifacts/:kind/:name"
           element={
             <ProtectedRoute>
-              <ArtifactsLayout>
-                <ArtifactVersionsPage />
-              </ArtifactsLayout>
+              <ArtifactVersionsPage />
             </ProtectedRoute>
           }
         />
@@ -282,9 +277,7 @@ export function App() {
           path="organizations/:organizationId/images"
           element={
             <ProtectedRoute>
-              <ArtifactsLayout>
-                <ImagesPage />
-              </ArtifactsLayout>
+              <ImagesPage />
             </ProtectedRoute>
           }
         />

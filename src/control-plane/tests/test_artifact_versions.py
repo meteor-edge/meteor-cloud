@@ -75,7 +75,7 @@ def test_packages_group_versions_under_the_latest(client: TestClient, db_session
     first = _upload(client, org.id, headers, version="1.0")
     second = _upload(client, org.id, headers, version="1.1")
     # Same name, other kind: a different artifact.
-    _upload(client, org.id, headers, version="1.0", kind="configuration")
+    _upload(client, org.id, headers, version="1.0", kind="docker_compose")
     # Names group without regard to case.
     _upload(client, org.id, headers, name="CAMERA", version="1.2")
     _install(db_session, org.id, first["id"], devices=2)
@@ -91,8 +91,8 @@ def test_packages_group_versions_under_the_latest(client: TestClient, db_session
     assert systemd["latest"]["version"] == "1.2"
     assert systemd["version_count"] == 3
     assert systemd["device_count"] == 3
-    assert by_kind["configuration"]["version_count"] == 1
-    assert by_kind["configuration"]["device_count"] == 0
+    assert by_kind["docker_compose"]["version_count"] == 1
+    assert by_kind["docker_compose"]["device_count"] == 0
 
     assert client.get(url, headers=headers, params={"kind": "systemd"}).json()["total"] == 1
     assert client.get(url, headers=headers, params={"search": "cam"}).json()["total"] == 2

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   listArtifactPackages,
@@ -15,6 +15,7 @@ import { ArtifactPackageTable } from "@/components/artifacts/ArtifactPackageTabl
 import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
 import {
   ARTIFACT_KIND_SECTION_LABELS,
+  UPLOAD_KINDS,
   ARTIFACT_KINDS,
   artifactVersionsPath,
 } from "@/components/artifacts/artifactTypes";
@@ -28,13 +29,9 @@ const PAGE_SIZE = 20;
 
 type TypeTab = ArtifactKind | "all";
 
-// OS images have their own Software tab, so the kind filter leaves them out.
 const TYPE_TABS: { id: TypeTab; label: string }[] = [
   { id: "all", label: "All artifacts" },
-  ...ARTIFACT_KINDS.filter((value) => value !== "os_image").map((value) => ({
-    id: value,
-    label: ARTIFACT_KIND_SECTION_LABELS[value],
-  })),
+  ...ARTIFACT_KINDS.map((value) => ({ id: value, label: ARTIFACT_KIND_SECTION_LABELS[value] })),
 ];
 
 function parseType(value: string | null): ArtifactKind | undefined {
@@ -100,29 +97,37 @@ export function ArtifactsPage() {
     <section className="mx-auto max-w-6xl space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">
-            {type === "os_image" ? "OS Images" : "Artifacts"}
-          </h1>
+          <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            {type === "os_image"
-              ? "Operating system images for flashing and over-the-air updates. Each image keeps all its versions."
-              : "What you install on devices: containers, services, Compose stacks and more. Each artifact keeps all its versions."}
+            What you install on devices: Docker images, Compose stacks, systemd units and OS
+            images. Each artifact keeps all its versions; all but OS images can be deployed.
           </p>
         </div>
-        {canManage && (
-          <Button onClick={() => setUpload("new")}>
-            {type === "os_image" ? "Upload OS image" : "Upload artifact"}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {type === "docker" && (
+            <Button variant="outline" asChild>
+              <Link to={`/organizations/${organizationId}/images`}>Registry images</Link>
+            </Button>
+          )}
+          {canManage && type !== "docker" && (
+            <Button onClick={() => setUpload("new")}>
+              {type === "os_image" ? "Upload OS image" : "Upload artifact"}
+            </Button>
+          )}
+        </div>
       </div>
 
-      {type !== "os_image" && (
-        <Tabs
-          tabs={TYPE_TABS}
-          active={type ?? "all"}
-          onChange={onTypeChange}
-          label="Artifact kind"
-        />
+      <Tabs
+        tabs={TYPE_TABS}
+        active={type ?? "all"}
+        onChange={onTypeChange}
+        label="Artifact kind"
+      />
+      {type === "docker" && (
+        <p className="text-sm text-muted-foreground">
+          Each push to the registry makes a version (<code>docker push</code>, see Registry
+          images). OS images are flashed with Meteor Imager or updated over the air, not deployed.
+        </p>
       )}
 
       <div className="grid gap-3 rounded-lg border border-border bg-card p-4 shadow-glow md:grid-cols-2">
@@ -190,7 +195,7 @@ export function ArtifactsPage() {
           token={token}
           organizationId={organizationId}
           deviceTypes={typesQuery.data ?? []}
-          defaultType={type ?? "docker"}
+          defaultType={type && UPLOAD_KINDS.includes(type) ? type : "docker_compose"}
           canPublish={canPublish}
           basedOn={upload === "new" ? undefined : upload}
           onClose={() => setUpload(null)}

@@ -270,15 +270,11 @@ describe("Artifacts", () => {
     });
 
     renderApp(["/organizations/org-1/artifacts?kind=os_image"]);
-    const tabs = await screen.findByRole("navigation", { name: "Artifacts" });
-    expect(within(tabs).getByRole("link", { name: "OS Images" })).toHaveAttribute(
-      "aria-current",
-      "page",
+    // OS images are one of the artifact kinds.
+    expect(await screen.findByRole("tab", { name: "OS Images" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
-    expect(within(tabs).getByRole("link", { name: "Artifacts" })).not.toHaveAttribute(
-      "aria-current",
-    );
-    expect(screen.getByRole("heading", { name: "OS Images" })).toBeInTheDocument();
     await waitFor(() => {
       expect(fleetApi.listArtifactPackages).toHaveBeenCalledWith(
         "token-123",
@@ -358,10 +354,11 @@ describe("Artifacts", () => {
     expect(within(row).getByText("3")).toBeInTheDocument();
     expect(within(row).getByText("7 devices")).toBeInTheDocument();
 
-    // OS images are their own Artifacts tab, not one of the artifact kinds.
-    expect(screen.queryByRole("tab", { name: "OS Images" })).not.toBeInTheDocument();
-    const tabs = screen.getByRole("navigation", { name: "Artifacts" });
-    await user.click(within(tabs).getByRole("link", { name: "OS Images" }));
+    expect(screen.getByRole("tab", { name: "Docker images" })).toBeInTheDocument();
+    for (const removed of ["Firmware", "Configuration", "Other"]) {
+      expect(screen.queryByRole("tab", { name: removed })).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("tab", { name: "OS Images" }));
     expect(await screen.findByRole("button", { name: /upload os image/i })).toBeInTheDocument();
     await waitFor(() => {
       expect(fleetApi.listArtifactPackages).toHaveBeenCalledWith(

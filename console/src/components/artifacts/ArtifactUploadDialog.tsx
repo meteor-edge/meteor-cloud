@@ -4,7 +4,7 @@ import { uploadArtifact, type Artifact, type ArtifactKind, type DeviceType } fro
 import { ApiError } from "@/api/http";
 import {
   ARTIFACT_KIND_LABELS,
-  ARTIFACT_KINDS,
+  UPLOAD_KINDS,
   artifactDeviceTypeIds,
   parseSpecText,
   SPEC_EXAMPLES,
@@ -237,7 +237,11 @@ export function ArtifactUploadDialog({
               }}
               disabled={uploading || Boolean(basedOn)}
             >
-              {ARTIFACT_KINDS.map((value) => (
+              {/* A new version of a Docker image artifact keeps its kind; new uploads are files. */}
+              {(basedOn?.kind && !UPLOAD_KINDS.includes(basedOn.kind)
+                ? [basedOn.kind, ...UPLOAD_KINDS]
+                : UPLOAD_KINDS
+              ).map((value) => (
                 <option key={value} value={value}>
                   {ARTIFACT_KIND_LABELS[value]}
                 </option>

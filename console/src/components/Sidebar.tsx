@@ -269,7 +269,7 @@ export function Sidebar() {
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
-                  {/* Images and OS images are tabs of Artifacts. */}
+                  {/* Docker images and OS images are kinds of Artifacts; the registry page is under it. */}
                   <SubLink
                     to={`${orgPath}/artifacts`}
                     icon={Package}

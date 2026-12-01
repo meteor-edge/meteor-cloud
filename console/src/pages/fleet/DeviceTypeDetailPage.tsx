@@ -199,7 +199,7 @@ export function DeviceTypeDetailPage() {
         <div className="space-y-8">
           {canManage && (
             <div className="flex justify-end">
-              <Button variant="secondary" onClick={() => setUploadType("firmware")}>
+              <Button variant="secondary" onClick={() => setUploadType("docker_compose")}>
                 Upload other artifact
               </Button>
             </div>

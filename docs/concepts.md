@@ -42,7 +42,7 @@ Connectivity for operators is mainly `last_seen_at` from heartbeats; MQTT online
 
 ## Artifacts
 
-Deployable files (OS image, firmware, compose bundle, …). **Metadata** lives in PostgreSQL; **bytes** live in filesystem or S3-compatible storage. See [Artifacts](fleet/artifacts.md).
+What you put on devices (Docker image, Compose bundle, systemd unit, OS image). **Metadata** lives in PostgreSQL; **bytes** live in filesystem or S3-compatible storage. See [Artifacts](fleet/artifacts.md).
 
 ## MQTT (optional)
 

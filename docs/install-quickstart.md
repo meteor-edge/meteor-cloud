@@ -52,7 +52,7 @@ Skip observability with `make up OBS=0` or `ARGS=--no-observability`.
          For:  live telemetry and commands.
 
     [x]  Artifact storage
-         What: where OS images, firmware, and compose bundles live.
+         What: where OS images, Compose bundles and other artifact files live.
          For:  operators upload in the console; devices download via the API.
 
     [x]  Demo organization
