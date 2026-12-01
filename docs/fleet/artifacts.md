@@ -131,6 +131,8 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 | `POST` | `/api/v1/organizations/{org}/artifacts/images` | JSON `{"image": "nginx:1.27", "name": "...", "version": "...", "image_digest": "sha256:...", "spec": {...}, "device_type_ids": [...], "description": "..."}`: a `docker` artifact with source `external_image`. Name and version default to the repository and tag. The digest comes from `image@sha256:…`, from `image_digest`, or is looked up anonymously in a public registry (`RELEASE_RESOLVE_IMAGE_DIGESTS`); when that fails it stays pinned by tag unless `RELEASE_REQUIRE_IMAGE_DIGESTS` refuses it (`422 image_digest_unresolved`). Images of this platform's registry are refused (`422 use_registry_push`): a push makes those |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/versions` | JSON `{"version": "1.4.1", "spec": {...}, "device_type_ids": [...], "description": "..."}`: new version with the same content, nothing uploaded. Needs `artifact.create` |
 | `PATCH` | `/api/v1/organizations/{org}/artifacts/{id}` | JSON `{"published": true}`: show or hide an OS image in [Meteor Imager](#meteor-imager-public-os-images). `{"device_type_ids": [...]}`: change the device types |
+| `GET` | `/api/v1/organizations/{org}/artifacts/{id}/devices` | Devices with **any** version of this artifact installed: device, version, workload, and the Deploy it came with, newest Deploy first. Group-scoped members see their groups only |
+| `POST` | `/api/v1/organizations/{org}/artifacts/{id}/prune` | JSON `{"keep": N, "dry_run": true}`: deletes versions older than the newest `N` of this artifact, except deployed versions and OS images shown in Meteor Imager (listed in `kept` with the reason). `dry_run` (the default) only lists what would happen. Needs `artifact.delete`; audited as `artifact.prune` |
 | `DELETE` | `/api/v1/organizations/{org}/artifacts/{id}` | Removes the row, then the stored object (files only, and only when no other version shares it). `409 artifact_in_use` once a Deploy installed it: deployed versions are kept for the deploy history and rollbacks |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}/download` | Bearer auth; streams the file |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download-link` | Returns `url` and a short-lived `ticket` for browser downloads |
@@ -256,6 +258,8 @@ and roll back to what they ran before if it is not. See [automatic rollback](rol
   and digest. `?version=` shows one version.
 - Uploading a `systemd`, `docker` or `docker_compose` artifact offers an optional
   **Install defaults (JSON)** field: the artifact's spec.
+- **Clean up old versions** on the versions page keeps the newest N (5 by default): the dialog lists
+  which versions go and which stay (deployed, or shown in Meteor Imager) before anything is deleted.
 - Each `systemd`, `docker` and `docker_compose` version has a **Deploy** button (opens the Deploy
   wizard with that version) and a **Deploys** column linking to the Deploys that installed it.
   A deployed version cannot be deleted.

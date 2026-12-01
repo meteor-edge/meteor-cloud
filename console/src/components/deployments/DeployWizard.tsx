@@ -5,13 +5,20 @@ import {
   createDeployment,
   listDeviceGroups,
   listEndpoints,
+  getDeployment,
   listArtifacts,
   listDevices,
+  listRunningDevices,
   previewDeployment,
+  type Deployment,
   type DeploymentCreatePayload,
   type RolloutPhase,
 } from "@/api/fleet";
-import { deployableOf, type Deployable } from "@/components/deployments/deployLinks";
+import {
+  deployableOf,
+  deployedArtifactLabel,
+  type Deployable,
+} from "@/components/deployments/deployLinks";
 import {
   buildSettings,
   settingsForm,
@@ -102,6 +109,8 @@ type DeployWizardProps = {
   /** Artifact version to preselect (the Deploy button of an artifact). */
   initialArtifactId?: string | null;
   initialDeviceId?: string | null;
+  /** Start from an earlier Deploy: its artifact version, settings, secrets and targets ("Deploy again"). */
+  fromDeploymentId?: string | null;
   onClose: () => void;
   onCreated: (deploymentId: string) => void;
 };
@@ -111,6 +120,7 @@ export function DeployWizard({
   organizationId,
   initialArtifactId = null,
   initialDeviceId = null,
+  fromDeploymentId = null,
   onClose,
   onCreated,
 }: DeployWizardProps) {
@@ -131,6 +141,10 @@ export function DeployWizard({
   const [endpointHostname, setEndpointHostname] = useState<string | null>(null);
   const [endpointPort, setEndpointPort] = useState("");
   const [settings, setSettings] = useState<SettingsForm>(settingsForm({}));
+  // Settings carried over from an earlier Deploy, applied on top of the version's defaults.
+  const [baseOverrides, setBaseOverrides] = useState<Record<string, unknown>>({});
+  const [secretsFrom, setSecretsFrom] = useState<{ id: string; names: string[] } | null>(null);
+  const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
   const [yamlText, setYamlText] = useState(
     [
       "artifact_id: ",
@@ -190,9 +204,63 @@ export function DeployWizard({
   // A new version starts from its own install defaults.
   const selectedId = selected?.id;
   useEffect(() => {
-    if (selected) setSettings(settingsForm(selected.spec));
+    if (selected) setSettings(settingsForm(selected.spec, baseOverrides));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId]);
+  }, [selectedId, baseOverrides]);
+
+  /** Carry over an earlier Deploy's settings and secrets (not its version). */
+  function copySettingsFrom(source: Deployment) {
+    setBaseOverrides(source.overrides ?? {});
+    setSecretsFrom(
+      source.secret_names?.length ? { id: source.id, names: source.secret_names } : null,
+    );
+    setCopiedFrom(source.name || deployedArtifactLabel(source));
+  }
+
+  const fromQuery = useQuery({
+    queryKey: ["deployment", organizationId, fromDeploymentId, token],
+    queryFn: () => getDeployment(token, organizationId, fromDeploymentId!),
+    enabled: Boolean(fromDeploymentId),
+  });
+  const [prefilled, setPrefilled] = useState(false);
+  useEffect(() => {
+    const source = fromQuery.data;
+    if (!source || prefilled) return;
+    setPrefilled(true);
+    if (!initialArtifactId) setArtifactId(source.artifact_id);
+    const target = source.target as { device_ids?: string[]; group_ids?: string[] };
+    setDeviceIds(target.device_ids ?? []);
+    setGroupIds(target.group_ids ?? []);
+    const previous = source.rollout.strategy;
+    if (STRATEGIES.some((item) => item.value === previous)) setStrategy(previous as Strategy);
+    copySettingsFrom(source);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromQuery.data, prefilled]);
+
+  const [runningNote, setRunningNote] = useState<string | null>(null);
+  async function selectRunningDevices() {
+    if (!selected) return;
+    setRunningNote(null);
+    try {
+      const rows = await listRunningDevices(token, organizationId, selected.id);
+      if (rows.length === 0) {
+        setRunningNote(`No device runs ${selected.name} yet.`);
+        return;
+      }
+      setDeviceIds([...new Set(rows.map((row) => row.device_id))]);
+      setGroupIds([]);
+      setEndpointHostname(null);
+      // Keep the settings the devices run now; only the version changes.
+      const newest = await getDeployment(token, organizationId, rows[0].deployment_id);
+      copySettingsFrom(newest);
+      const versions = [...new Set(rows.map((row) => row.version))].join(", ");
+      setRunningNote(
+        `Selected ${new Set(rows.map((row) => row.device_id)).size} device(s) running ${selected.name} ${versions}; settings copied from ${newest.name || deployedArtifactLabel(newest)}.`,
+      );
+    } catch (err) {
+      setRunningNote(err instanceof ApiError ? err.message : "Could not list the devices.");
+    }
+  }
   const settingsResult = useMemo(() => {
     if (!selected) return { overrides: {}, secrets: {}, error: null as string | null };
     try {
@@ -285,6 +353,9 @@ export function DeployWizard({
         ? { overrides: settingsResult.overrides }
         : {}),
       ...(Object.keys(settingsResult.secrets).length ? { secrets: settingsResult.secrets } : {}),
+      ...(secretsFrom && selected?.kind === "docker"
+        ? { secrets_from_deployment_id: secretsFrom.id }
+        : {}),
       name: name.trim() || null,
       target: {
         device_ids: deviceIds,
@@ -560,9 +631,16 @@ export function DeployWizard({
             {step === 2 && selected && (
               <div className="mt-6 space-y-4">
                 <p className="text-sm text-muted-foreground">
-                  Starts from the install defaults of {selected.name} {selected.version}. Changes
-                  apply to this Deploy only; the artifact stays as it is.
+                  Starts from the install defaults of {selected.name} {selected.version}
+                  {copiedFrom ? `, with the settings of ${copiedFrom}` : ""}. Changes apply to this
+                  Deploy only; the artifact stays as it is.
                 </p>
+                {secretsFrom && selected.kind === "docker" && (
+                  <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                    Secrets {secretsFrom.names.join(", ")} are reused from {copiedFrom}. A line
+                    below with the same name replaces one.
+                  </p>
+                )}
                 {supportsPorts(selected.kind) && (
                   <label className="block space-y-1 text-sm">
                     <span className="font-medium">Ports</span>
@@ -664,6 +742,23 @@ export function DeployWizard({
 
             {step === 3 && (
               <div className="mt-6 space-y-6">
+                {selected && (
+                  <div className="space-y-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void selectRunningDevices()}
+                    >
+                      Devices running {selected.name}
+                    </Button>
+                    <p className="text-xs text-muted-foreground">
+                      Picks every device with a version of {selected.name} installed and keeps their
+                      current settings: how you move them to a newer or a previous version.
+                    </p>
+                    {runningNote && <p className="text-xs">{runningNote}</p>}
+                  </div>
+                )}
                 <div>
                   <p className="text-sm font-medium">Device groups</p>
                   <div className="mt-2 max-h-40 space-y-2 overflow-y-auto rounded-md border border-border p-3">

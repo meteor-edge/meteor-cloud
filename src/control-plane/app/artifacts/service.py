@@ -27,12 +27,16 @@ from app.artifacts.schemas import (
     ArtifactCreate,
     ArtifactDownloadLinkResponse,
     ArtifactPackageResponse,
+    ArtifactPruneResponse,
     ArtifactResponse,
     ArtifactUpdate,
     ArtifactVersionCreate,
     ExternalImageCreate,
+    KeptVersion,
+    PrunedVersion,
     PublicOsImage,
     PublicOsImageDeviceType,
+    RunningDevice,
 )
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -40,7 +44,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError, ValidationAppError
 from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
-from app.devices.models import DeviceType
+from app.devices.models import Device, DeviceType
 from app.devices.repository import DeviceTypeRepository
 from app.devices.schemas import Page
 from app.identity.models import User
@@ -693,6 +697,125 @@ class ArtifactService:
         # Metadata is gone first so the artifact can never be listed without content.
         if key is not None:
             self._discard_object(key)
+
+    def _package_versions(self, artifact: Artifact) -> list[Artifact]:
+        """All versions of the artifact (same kind, name case-insensitive), newest first."""
+        return list(
+            self.session.scalars(
+                select(Artifact)
+                .where(
+                    Artifact.organization_id == artifact.organization_id,
+                    Artifact.kind == artifact.kind,
+                    func.lower(Artifact.name) == artifact.name.lower(),
+                )
+                .order_by(Artifact.created_at.desc(), Artifact.version.desc())
+            )
+        )
+
+    def running_devices(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID
+    ) -> list[RunningDevice]:
+        """Devices with any version of this artifact installed, newest Deploy first.
+
+        Group-scoped members only see devices in their groups.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.read")
+        artifact = self._require_artifact(organization_id, artifact_id)
+        rows = self.session.execute(
+            select(Device, DeviceSoftware, Deployment, Artifact)
+            .select_from(DeviceSoftware)
+            .join(Device, Device.id == DeviceSoftware.device_id)
+            .join(Deployment, Deployment.id == DeviceSoftware.installed_deployment_id)
+            .join(Artifact, Artifact.id == Deployment.artifact_id)
+            .where(
+                Artifact.organization_id == organization_id,
+                Artifact.kind == artifact.kind,
+                func.lower(Artifact.name) == artifact.name.lower(),
+            )
+            .order_by(Deployment.created_at.desc(), Device.name)
+        ).all()
+        return [
+            RunningDevice(
+                device_id=device.id,
+                device_name=device.name,
+                artifact_id=version.id,
+                version=version.version,
+                workload_key=software.workload_key,
+                deployment_id=deployment.id,
+                deployment_name=deployment.name,
+                deployed_at=deployment.created_at,
+            )
+            for device, software, deployment, version in rows
+            if self.authz.allows_device_group(membership, device.device_group_id)
+        ]
+
+    def prune_versions(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID, keep: int, dry_run: bool
+    ) -> ArtifactPruneResponse:
+        """Delete versions older than the newest ``keep``, except those that must stay.
+
+        Deployed versions stay (deploy history and rollbacks use them), and so do OS images
+        shown in Meteor Imager. ``dry_run`` only lists what would happen.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.delete")
+        artifact = self._require_artifact(organization_id, artifact_id)
+        older = self._package_versions(artifact)[keep:]
+        deployed = self._deployment_counts([item.id for item in older])
+        deleted: list[PrunedVersion] = []
+        kept: list[KeptVersion] = []
+        for item in older:
+            reason = "deployed" if deployed.get(item.id) else "published" if item.published else None
+            if reason is not None:
+                kept.append(KeptVersion(id=item.id, version=item.version, created_at=item.created_at, reason=reason))
+            else:
+                deleted.append(PrunedVersion(id=item.id, version=item.version, created_at=item.created_at))
+        if dry_run or not deleted:
+            return ArtifactPruneResponse(dry_run=dry_run, deleted=deleted, kept=kept)
+
+        self.artifacts.lock_names(organization_id=organization_id)
+        doomed = {item.id for item in deleted}
+        keys: list[str] = []
+        for item in older:
+            if item.id not in doomed:
+                continue
+            # The stored object goes only when no remaining version uses it.
+            if item.storage_key and all(other.id in doomed for other in self._sharing(item)):
+                keys.append(item.storage_key)
+            self.artifacts.delete(item)
+        self.audit.record(
+            actor=actor,
+            organization_id=organization_id,
+            action="artifact.prune",
+            resource_type="artifact",
+            resource_id=artifact.id,
+            metadata={
+                "name": artifact.name,
+                "kind": artifact.kind.value,
+                "keep": keep,
+                "deleted_versions": [item.version for item in deleted],
+            },
+        )
+        try:
+            self.session.commit()
+        except IntegrityError as exc:
+            # A Deploy of one of them started meanwhile.
+            self.session.rollback()
+            raise ConflictError("artifact_in_use", "A version was deployed meanwhile; nothing was deleted.") from exc
+        for key in sorted(set(keys)):
+            self._discard_object(key)
+        return ArtifactPruneResponse(dry_run=False, deleted=deleted, kept=kept)
+
+    def _sharing(self, artifact: Artifact) -> list[Artifact]:
+        """Other artifacts stored under the same object."""
+        if not artifact.storage_key:
+            return []
+        return list(
+            self.session.scalars(
+                select(Artifact).where(Artifact.storage_key == artifact.storage_key, Artifact.id != artifact.id)
+            )
+        )
 
     def _discard_object(self, key: str) -> None:
         """Attempt object deletion, suppressing storage errors that may leave an orphan."""

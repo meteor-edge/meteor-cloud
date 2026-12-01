@@ -299,6 +299,13 @@ or paused). Rollback opens a dialog from `rollback-preview`: how many devices go
 which version, and which are left as is, before anything changes. Each row shows a progress
 bar of succeeded, failed and installing devices.
 
+**Deploy again** on a Deploy's page opens the wizard with its version, settings, secrets
+(`secrets_from_deployment_id`), targets and strategy filled in; change any of them first, for
+example pick another version. On the **Targets** step, **Devices running {artifact}** selects
+every device with a version of that artifact installed (`GET …/artifacts/{id}/devices`) and
+copies the settings of the newest Deploy they run, so moving a fleet to a newer or a previous
+version keeps its ports, env and secrets.
+
 The **Settings** step starts from the artifact version's install defaults: ports and
 environment (one per line), secrets (single containers, stored encrypted), and other spec
 fields as JSON. Only what differs from the defaults is sent as `overrides`. The **Review**

@@ -242,3 +242,47 @@ export async function downloadArtifact(
   form.submit();
   form.remove();
 }
+
+/** A device with a version of an artifact installed, and the Deploy it came with. */
+export type RunningDevice = {
+  device_id: string;
+  device_name: string;
+  artifact_id: string;
+  version: string;
+  workload_key: string;
+  deployment_id: string;
+  deployment_name: string | null;
+  deployed_at: string;
+};
+
+/** Devices with any version of this artifact installed, newest Deploy first. */
+export function listRunningDevices(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<RunningDevice[]> {
+  return apiRequest<RunningDevice[]>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/devices`,
+    { token },
+  );
+}
+
+export type ArtifactPruneResult = {
+  dry_run: boolean;
+  deleted: { id: string; version: string; created_at: string }[];
+  kept: { id: string; version: string; created_at: string; reason: "deployed" | "published" }[];
+};
+
+/** Delete versions older than the newest `keep` (not deployed or published ones); dry run by default. */
+export function pruneArtifactVersions(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+  keep: number,
+  dryRun = true,
+): Promise<ArtifactPruneResult> {
+  return apiRequest<ArtifactPruneResult>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/prune`,
+    { method: "POST", token, body: { keep, dry_run: dryRun } },
+  );
+}

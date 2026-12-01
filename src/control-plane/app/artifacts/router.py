@@ -19,10 +19,13 @@ from app.artifacts.schemas import (
     ArtifactCreate,
     ArtifactDownloadLinkResponse,
     ArtifactPackageResponse,
+    ArtifactPruneRequest,
+    ArtifactPruneResponse,
     ArtifactResponse,
     ArtifactUpdate,
     ArtifactVersionCreate,
     ExternalImageCreate,
+    RunningDevice,
 )
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -216,6 +219,35 @@ def update_artifact(
     """Change an artifact's device types, or show or hide an OS image in Meteor Imager."""
     return service.update_artifact(
         actor=current_user, organization_id=organization_id, artifact_id=artifact_id, payload=payload
+    )
+
+
+@router.get("/{artifact_id}/devices", response_model=list[RunningDevice])
+def list_running_devices(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> list[RunningDevice]:
+    """Devices with any version of this artifact installed, newest Deploy first."""
+    return service.running_devices(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+
+
+@router.post("/{artifact_id}/prune", response_model=ArtifactPruneResponse)
+def prune_artifact_versions(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    payload: ArtifactPruneRequest,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> ArtifactPruneResponse:
+    """Delete old versions of this artifact, keeping the newest ``keep``, deployed and published ones."""
+    return service.prune_versions(
+        actor=current_user,
+        organization_id=organization_id,
+        artifact_id=artifact_id,
+        keep=payload.keep,
+        dry_run=payload.dry_run,
     )
 
 

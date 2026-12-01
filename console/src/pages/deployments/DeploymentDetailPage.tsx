@@ -13,6 +13,7 @@ import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { AvailabilityBadge, HealthBadge } from "@/components/fleet/StatusBadge";
 import { DeploymentActions } from "@/components/deployments/DeploymentActions";
+import { Button } from "@/components/ui/button";
 import { LIVE_POLL_MS, LIVE_STATUSES } from "@/components/deployments/liveStatus";
 import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
 import { canManageDeployments, canRollbackDeployments, canViewDeviceLogs } from "@/lib/permissions";
@@ -201,14 +202,26 @@ export function DeploymentDetailPage() {
             </p>
           </div>
           {deployment && token && (
-            <DeploymentActions
-              token={token}
-              organizationId={organizationId}
-              deployment={deployment}
-              canManage={canManage}
-              canRollback={canRollback}
-              onRolledBack={onRolledBack}
-            />
+            <div className="flex flex-wrap items-start gap-2">
+              {canManage && (
+                <Button variant="outline" asChild>
+                  <Link
+                    to={`/organizations/${organizationId}/deployments?deploy=1&from=${deployment.id}`}
+                    title="Same version, settings, secrets and targets; change any of them before deploying"
+                  >
+                    Deploy again
+                  </Link>
+                </Button>
+              )}
+              <DeploymentActions
+                token={token}
+                organizationId={organizationId}
+                deployment={deployment}
+                canManage={canManage}
+                canRollback={canRollback}
+                onRolledBack={onRolledBack}
+              />
+            </div>
           )}
         </div>
       </div>

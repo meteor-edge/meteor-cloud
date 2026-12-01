@@ -37,6 +37,8 @@ export function DeploymentsPage() {
   const deploying = searchParams.get("deploy") === "1";
   const artifactFilter = deploying ? "" : (initialArtifactId ?? "");
   const initialDeviceId = searchParams.get("device_id");
+  // `?from=` starts the wizard from an earlier Deploy ("Deploy again").
+  const fromDeploymentId = deploying ? searchParams.get("from") : null;
 
   const orgQuery = useQuery({
     queryKey: ["organization", organizationId, token],
@@ -86,6 +88,7 @@ export function DeploymentsPage() {
     next.delete("deploy");
     next.delete("artifact_id");
     next.delete("device_id");
+    next.delete("from");
     setSearchParams(next, { replace: true });
   }
 
@@ -241,6 +244,7 @@ export function DeploymentsPage() {
           organizationId={organizationId}
           initialArtifactId={initialArtifactId}
           initialDeviceId={initialDeviceId}
+          fromDeploymentId={fromDeploymentId}
           onClose={closeWizard}
           onCreated={(deploymentId) => {
             closeWizard();
