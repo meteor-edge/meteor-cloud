@@ -47,7 +47,7 @@ Then **Images → my-app → Run**, choose a device, turn on **Public URL**, and
 
 ## Images page
 
-Console → **Software → Images** lists the organization's images with tags, digest, platforms, size,
+Console → **Delivery → Artifacts → Images** lists the organization's images with tags, digest, platforms, size,
 who pushed them, and the pull command. Owners and admins can delete a tag or a whole image. The same
 is in the API under `/api/v1/organizations/{id}/registry/images`.
 

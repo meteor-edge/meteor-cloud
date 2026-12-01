@@ -29,7 +29,7 @@ import { OrganizationMembersPage } from "@/pages/organizations/OrganizationMembe
 import { OrganizationOverviewPage } from "@/pages/organizations/OrganizationOverviewPage";
 import { OrganizationSettingsPage } from "@/pages/organizations/OrganizationSettingsPage";
 import { ImagesPage } from "@/pages/images/ImagesPage";
-import { SoftwareLayout } from "@/components/software/SoftwareTabs";
+import { ArtifactsLayout } from "@/components/artifacts/ArtifactTabs";
 import { RegistrySettingsPage } from "@/pages/organizations/RegistrySettingsPage";
 import { TeamDetailPage } from "@/pages/organizations/TeamDetailPage";
 import { TeamsPage } from "@/pages/organizations/TeamsPage";
@@ -222,9 +222,9 @@ export function App() {
           path="organizations/:organizationId/artifacts"
           element={
             <ProtectedRoute>
-              <SoftwareLayout>
+              <ArtifactsLayout>
                 <ArtifactsPage />
-              </SoftwareLayout>
+              </ArtifactsLayout>
             </ProtectedRoute>
           }
         />
@@ -232,9 +232,9 @@ export function App() {
           path="organizations/:organizationId/artifacts/:kind/:name"
           element={
             <ProtectedRoute>
-              <SoftwareLayout>
+              <ArtifactsLayout>
                 <ArtifactVersionsPage />
-              </SoftwareLayout>
+              </ArtifactsLayout>
             </ProtectedRoute>
           }
         />
@@ -242,9 +242,7 @@ export function App() {
           path="organizations/:organizationId/deployments"
           element={
             <ProtectedRoute>
-              <SoftwareLayout>
-                <DeploymentsPage />
-              </SoftwareLayout>
+              <DeploymentsPage />
             </ProtectedRoute>
           }
         />
@@ -252,9 +250,7 @@ export function App() {
           path="organizations/:organizationId/deployments/:deploymentId"
           element={
             <ProtectedRoute>
-              <SoftwareLayout>
-                <DeploymentDetailPage />
-              </SoftwareLayout>
+              <DeploymentDetailPage />
             </ProtectedRoute>
           }
         />
@@ -286,9 +282,9 @@ export function App() {
           path="organizations/:organizationId/images"
           element={
             <ProtectedRoute>
-              <SoftwareLayout>
+              <ArtifactsLayout>
                 <ImagesPage />
-              </SoftwareLayout>
+              </ArtifactsLayout>
             </ProtectedRoute>
           }
         />

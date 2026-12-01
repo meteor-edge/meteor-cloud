@@ -270,7 +270,7 @@ describe("Artifacts", () => {
     });
 
     renderApp(["/organizations/org-1/artifacts?kind=os_image"]);
-    const tabs = await screen.findByRole("navigation", { name: "Software" });
+    const tabs = await screen.findByRole("navigation", { name: "Artifacts" });
     expect(within(tabs).getByRole("link", { name: "OS Images" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -358,9 +358,9 @@ describe("Artifacts", () => {
     expect(within(row).getByText("3")).toBeInTheDocument();
     expect(within(row).getByText("7 devices")).toBeInTheDocument();
 
-    // OS images are their own Software tab, not one of the artifact kinds.
+    // OS images are their own Artifacts tab, not one of the artifact kinds.
     expect(screen.queryByRole("tab", { name: "OS Images" })).not.toBeInTheDocument();
-    const tabs = screen.getByRole("navigation", { name: "Software" });
+    const tabs = screen.getByRole("navigation", { name: "Artifacts" });
     await user.click(within(tabs).getByRole("link", { name: "OS Images" }));
     expect(await screen.findByRole("button", { name: /upload os image/i })).toBeInTheDocument();
     await waitFor(() => {
@@ -528,7 +528,8 @@ describe("Navigation", () => {
       "All Devices",
       "Groups",
       "Types",
-      "Software",
+      "Artifacts",
+      "Deployments",
       "Members",
       "Teams",
       "Settings",
@@ -547,10 +548,18 @@ describe("Navigation", () => {
     await userEvent.setup().click(devicesSection);
     expect(devicesSection).toHaveAttribute("aria-expanded", "false");
     expect(within(nav).queryByRole("link", { name: "Groups" })).not.toBeInTheDocument();
-    // Artifacts, deployments, images and OS images are one menu item with tabs inside.
-    expect(within(nav).getByRole("link", { name: "Software" })).toHaveAttribute(
+    // Delivery holds Artifacts (with Images and OS Images as tabs) and Deployments.
+    expect(within(nav).getByRole("button", { name: "Delivery" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(within(nav).getByRole("link", { name: "Artifacts" })).toHaveAttribute(
       "href",
       "/organizations/org-1/artifacts",
+    );
+    expect(within(nav).getByRole("link", { name: "Deployments" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments",
     );
     expect(within(nav).queryByRole("link", { name: "OS Images" })).not.toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "People" })).toBeInTheDocument();

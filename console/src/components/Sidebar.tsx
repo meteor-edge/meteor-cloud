@@ -16,12 +16,14 @@ import {
   Mail,
   Package,
   Router,
+  Rocket,
   Settings,
   UserPlus,
   UserRound,
   Users,
   UsersRound,
   ScrollText,
+  Send,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -260,19 +262,25 @@ export function Sidebar() {
                   </SubLink>
                 </NavSection>
 
-                <NavLink
-                  to={`${orgPath}/artifacts`}
-                  className={() =>
-                    linkClass(
-                      { isActive: ["artifacts", "deployments", "images"].some(isPage) },
-                      collapsed,
-                    )
-                  }
-                  title="Software"
+                <NavSection
+                  icon={Rocket}
+                  label="Delivery"
+                  active={["artifacts", "images", "deployments"].some(isPage)}
+                  collapsed={collapsed}
+                  onExpand={() => setCollapsed(false)}
                 >
-                  <Package className="h-4 w-4" />
-                  <span className={collapsed ? "sr-only" : undefined}>Software</span>
-                </NavLink>
+                  {/* Images and OS images are tabs of Artifacts. */}
+                  <SubLink
+                    to={`${orgPath}/artifacts`}
+                    icon={Package}
+                    active={["artifacts", "images"].some(isPage)}
+                  >
+                    Artifacts
+                  </SubLink>
+                  <SubLink to={`${orgPath}/deployments`} icon={Send} active={isPage("deployments")}>
+                    Deployments
+                  </SubLink>
+                </NavSection>
                 <NavSection
                   icon={BellRing}
                   label="Monitoring"
