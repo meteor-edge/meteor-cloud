@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import {
@@ -7,10 +7,19 @@ import {
   listEndpoints,
   listArtifacts,
   listDevices,
+  previewDeployment,
   type DeploymentCreatePayload,
   type RolloutPhase,
 } from "@/api/fleet";
 import { deployableOf, type Deployable } from "@/components/deployments/deployLinks";
+import {
+  buildSettings,
+  settingsForm,
+  supportsEnv,
+  supportsPorts,
+  supportsSecrets,
+  type SettingsForm,
+} from "@/components/deployments/deploySettings";
 import { ApiError } from "@/api/http";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
 import { Button } from "@/components/ui/button";
@@ -121,6 +130,7 @@ export function DeployWizard({
   const [publish, setPublish] = useState(false);
   const [endpointHostname, setEndpointHostname] = useState<string | null>(null);
   const [endpointPort, setEndpointPort] = useState("");
+  const [settings, setSettings] = useState<SettingsForm>(settingsForm({}));
   const [yamlText, setYamlText] = useState(
     [
       "artifact_id: ",
@@ -164,10 +174,37 @@ export function DeployWizard({
   });
 
   const deployables = useMemo(() => artifactsQuery.data ?? [], [artifactsQuery.data]);
+  // One group per artifact, newest version first (the list comes newest first).
+  const deployableGroups = useMemo(() => {
+    const byName = new Map<string, Deployable[]>();
+    for (const item of deployables) {
+      const key = `${item.name} · ${KIND_LABELS[item.kind] ?? item.kind}`;
+      byName.set(key, [...(byName.get(key) ?? []), item]);
+    }
+    return [...byName.entries()];
+  }, [deployables]);
   const selected: Deployable | undefined = useMemo(
     () => deployables.find((item) => item.id === artifactId),
     [deployables, artifactId],
   );
+  // A new version starts from its own install defaults.
+  const selectedId = selected?.id;
+  useEffect(() => {
+    if (selected) setSettings(settingsForm(selected.spec));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+  const settingsResult = useMemo(() => {
+    if (!selected) return { overrides: {}, secrets: {}, error: null as string | null };
+    try {
+      return { ...buildSettings(selected.kind, selected.spec, settings), error: null };
+    } catch (err) {
+      return {
+        overrides: {},
+        secrets: {},
+        error: err instanceof Error ? err.message : "Invalid settings.",
+      };
+    }
+  }, [selected, settings]);
   const devices = devicesQuery.data?.items ?? [];
   const groups = groupsQuery.data ?? [];
 
@@ -244,6 +281,10 @@ export function DeployWizard({
     const port = endpointPort.trim() ? Number(endpointPort) : null;
     return {
       artifact_id: artifactId,
+      ...(Object.keys(settingsResult.overrides).length
+        ? { overrides: settingsResult.overrides }
+        : {}),
+      ...(Object.keys(settingsResult.secrets).length ? { secrets: settingsResult.secrets } : {}),
       name: name.trim() || null,
       target: {
         device_ids: deviceIds,
@@ -372,6 +413,17 @@ export function DeployWizard({
     }
   }
 
+  // What the server would do with this Deploy, refreshed as the choices change.
+  const previewPayload: DeploymentCreatePayload | null =
+    step === 4 && !settingsResult.error ? { ...buildPayload(), endpoint: null } : null;
+  const previewQuery = useQuery({
+    queryKey: ["deploy-preview", organizationId, JSON.stringify(previewPayload), token],
+    queryFn: () => previewDeployment(token, organizationId, previewPayload!),
+    enabled: previewPayload !== null,
+    retry: false,
+  });
+  const preview = previewQuery.data;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div
@@ -458,9 +510,11 @@ export function DeployWizard({
             <div className="mt-4 flex gap-2 text-sm text-muted-foreground">
               <span className={step === 1 ? "font-medium text-foreground" : ""}>1. Artifact</span>
               <span aria-hidden>→</span>
-              <span className={step === 2 ? "font-medium text-foreground" : ""}>2. Targets</span>
+              <span className={step === 2 ? "font-medium text-foreground" : ""}>2. Settings</span>
               <span aria-hidden>→</span>
-              <span className={step === 3 ? "font-medium text-foreground" : ""}>3. Review</span>
+              <span className={step === 3 ? "font-medium text-foreground" : ""}>3. Targets</span>
+              <span aria-hidden>→</span>
+              <span className={step === 4 ? "font-medium text-foreground" : ""}>4. Review</span>
             </div>
 
             {step === 1 && (
@@ -479,10 +533,15 @@ export function DeployWizard({
                   }}
                 >
                   <option value="">Select an artifact version…</option>
-                  {deployables.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} {item.version} ({KIND_LABELS[item.kind] ?? item.kind})
-                    </option>
+                  {deployableGroups.map(([groupName, versions]) => (
+                    <optgroup key={groupName} label={groupName}>
+                      {versions.map((item, index) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name} {item.version}
+                          {index === 0 ? " (latest)" : ""}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
                 <Input
@@ -498,7 +557,112 @@ export function DeployWizard({
               </div>
             )}
 
-            {step === 2 && (
+            {step === 2 && selected && (
+              <div className="mt-6 space-y-4">
+                <p className="text-sm text-muted-foreground">
+                  Starts from the install defaults of {selected.name} {selected.version}. Changes
+                  apply to this Deploy only; the artifact stays as it is.
+                </p>
+                {supportsPorts(selected.kind) && (
+                  <label className="block space-y-1 text-sm">
+                    <span className="font-medium">Ports</span>
+                    <textarea
+                      aria-label="Ports"
+                      className="min-h-[64px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
+                      placeholder="8080:80"
+                      value={settings.ports}
+                      onChange={(event) => setSettings({ ...settings, ports: event.target.value })}
+                      spellCheck={false}
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      One <code>host:container</code> per line.
+                    </span>
+                  </label>
+                )}
+                {supportsEnv(selected.kind) && (
+                  <label className="block space-y-1 text-sm">
+                    <span className="font-medium">Environment</span>
+                    <textarea
+                      aria-label="Environment"
+                      className="min-h-[80px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
+                      placeholder="LOG_LEVEL=info"
+                      value={settings.env}
+                      onChange={(event) => setSettings({ ...settings, env: event.target.value })}
+                      spellCheck={false}
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      One <code>NAME=value</code> per line. Everyone who can see deployments can
+                      read these.
+                    </span>
+                  </label>
+                )}
+                {supportsSecrets(selected.kind) && (
+                  <label className="block space-y-1 text-sm">
+                    <span className="font-medium">Secrets</span>
+                    <textarea
+                      aria-label="Secrets"
+                      className="min-h-[64px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
+                      placeholder="API_TOKEN=…"
+                      value={settings.secrets}
+                      onChange={(event) =>
+                        setSettings({ ...settings, secrets: event.target.value })
+                      }
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      Stored encrypted and fetched by the device when it starts the container; never
+                      shown again.
+                    </span>
+                  </label>
+                )}
+                <details
+                  className="rounded-md border border-border p-3"
+                  open={Boolean(settings.extra)}
+                >
+                  <summary className="cursor-pointer text-sm font-medium">
+                    Other settings (JSON)
+                  </summary>
+                  <textarea
+                    aria-label="Other settings (JSON)"
+                    className="mt-2 min-h-[100px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
+                    placeholder={'{ "health_check": { "timeout_seconds": 120 } }'}
+                    value={settings.extra}
+                    onChange={(event) => setSettings({ ...settings, extra: event.target.value })}
+                    spellCheck={false}
+                  />
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Any other field of the spec: volumes, resources, command, health_check, a
+                    different container or project name. The image or file comes from the artifact.
+                  </p>
+                </details>
+                <details className="rounded-md border border-border p-3">
+                  <summary className="cursor-pointer text-sm font-medium">
+                    Artifact defaults
+                  </summary>
+                  <pre className="mt-2 overflow-x-auto text-xs">
+                    {JSON.stringify(selected.spec, null, 2)}
+                  </pre>
+                </details>
+                {settingsResult.error && (
+                  <p className="text-sm text-destructive">{settingsResult.error}</p>
+                )}
+                <div className="flex justify-between gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setStep(1)}>
+                    Back
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={Boolean(settingsResult.error)}
+                    onClick={() => setStep(3)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {step === 3 && (
               <div className="mt-6 space-y-6">
                 <div>
                   <p className="text-sm font-medium">Device groups</p>
@@ -541,13 +705,13 @@ export function DeployWizard({
                   </div>
                 </div>
                 <div className="flex justify-between gap-2 pt-2">
-                  <Button type="button" variant="outline" onClick={() => setStep(1)}>
+                  <Button type="button" variant="outline" onClick={() => setStep(2)}>
                     Back
                   </Button>
                   <Button
                     type="button"
                     disabled={deviceIds.length === 0 && groupIds.length === 0}
-                    onClick={() => setStep(3)}
+                    onClick={() => setStep(4)}
                   >
                     Next
                   </Button>
@@ -555,7 +719,7 @@ export function DeployWizard({
               </div>
             )}
 
-            {step === 3 && (
+            {step === 4 && (
               <div className="mt-6 space-y-4">
                 <dl className="space-y-2 text-sm">
                   <div className="flex justify-between gap-4">
@@ -573,6 +737,64 @@ export function DeployWizard({
                     <dd>{deviceIds.length}</dd>
                   </div>
                 </dl>
+                <section
+                  aria-label="Preview"
+                  className="space-y-2 rounded-md border border-border p-3"
+                >
+                  <p className="text-sm font-medium">What happens</p>
+                  {previewQuery.isFetching && !preview && (
+                    <p className="text-sm text-muted-foreground">Checking the devices…</p>
+                  )}
+                  {previewQuery.isError && (
+                    <p className="text-sm text-destructive">
+                      {previewQuery.error instanceof ApiError
+                        ? previewQuery.error.message
+                        : "Could not check this Deploy."}
+                    </p>
+                  )}
+                  {preview && (
+                    <>
+                      <p className="text-sm">
+                        {preview.counts.install} of {preview.counts.total} device
+                        {preview.counts.total === 1 ? "" : "s"} install{" "}
+                        <strong>
+                          {preview.artifact.name} {preview.artifact.version}
+                        </strong>
+                        {preview.counts.skip > 0 ? `; ${preview.counts.skip} skipped` : ""}.
+                      </p>
+                      <table className="w-full text-left text-xs">
+                        <thead className="text-muted-foreground">
+                          <tr>
+                            <th className="py-1 pr-2 font-medium">Device</th>
+                            <th className="py-1 pr-2 font-medium">Now</th>
+                            <th className="py-1 font-medium">Result</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.devices.map((row) => (
+                            <tr key={row.device_id} className="border-t border-border">
+                              <td className="py-1 pr-2">{row.device_name}</td>
+                              <td className="py-1 pr-2 text-muted-foreground">
+                                {row.current ? `${row.current.name} ${row.current.version}` : "—"}
+                              </td>
+                              <td className="py-1">
+                                {row.action === "install" ? "Install" : `Skip: ${row.reason ?? ""}`}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <details>
+                        <summary className="cursor-pointer text-xs text-muted-foreground">
+                          Settings devices get
+                        </summary>
+                        <pre className="mt-1 overflow-x-auto text-xs">
+                          {JSON.stringify(preview.spec, null, 2)}
+                        </pre>
+                      </details>
+                    </>
+                  )}
+                </section>
                 <fieldset className="space-y-2">
                   <legend className="text-sm font-medium">Rollout</legend>
                   <div className="flex flex-wrap gap-2">
@@ -765,7 +987,7 @@ export function DeployWizard({
                     )}
                   </div>
                 )}
-                {skippedDevices.length > 0 && (
+                {!preview && skippedDevices.length > 0 && (
                   <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
                     {skippedDevices.length} selected device
                     {skippedDevices.length === 1 ? "" : "s"} cannot install{" "}
@@ -776,7 +998,7 @@ export function DeployWizard({
                 )}
                 {error && <p className="text-sm text-destructive">{error}</p>}
                 <div className="flex justify-between gap-2 pt-2">
-                  <Button type="button" variant="outline" onClick={() => setStep(2)}>
+                  <Button type="button" variant="outline" onClick={() => setStep(3)}>
                     Back
                   </Button>
                   <Button type="button" disabled={submitting} onClick={() => void onDeploy()}>

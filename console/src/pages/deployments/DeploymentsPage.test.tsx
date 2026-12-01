@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { listDeployments } from "@/api/fleet";
+import { cancelDeployment, listDeployments } from "@/api/fleet";
 import { DeploymentsPage } from "@/pages/deployments/DeploymentsPage";
 
 vi.mock("@/auth/AuthContext", () => ({
@@ -63,6 +64,7 @@ vi.mock("@/api/fleet", async () => {
       page_size: 20,
     })),
     getArtifact: vi.fn(async () => ({ id: "art-1", name: "camera-agent", version: "1.2.0" })),
+    cancelDeployment: vi.fn(async () => ({})),
   };
 });
 
@@ -108,5 +110,16 @@ describe("DeploymentsPage", () => {
     expect(
       await screen.findByText("camera-agent 1.2.0", { selector: "strong" }),
     ).toBeInTheDocument();
+  });
+
+  it("cancels a running Deploy from its row", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Cancel Plant A rollout" }));
+    expect(cancelDeployment).toHaveBeenCalledWith("test-token", "org-1", "dep-1");
+    // An immediate Deploy in progress offers no pause, and nothing to roll back yet.
+    expect(screen.queryByRole("button", { name: /^Pause/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Rollback/ })).not.toBeInTheDocument();
   });
 });

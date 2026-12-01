@@ -5,11 +5,13 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { getArtifact, listDeployments } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
+import { DeploymentActions } from "@/components/deployments/DeploymentActions";
+import { DeployProgress } from "@/components/deployments/DeployProgress";
 import { DeployWizard } from "@/components/deployments/DeployWizard";
 import { listRefetchInterval } from "@/components/deployments/liveStatus";
 import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
 import { Button } from "@/components/ui/button";
-import { canManageDeployments } from "@/lib/permissions";
+import { canManageDeployments, canRollbackDeployments } from "@/lib/permissions";
 
 const PAGE_SIZE = 20;
 
@@ -62,6 +64,7 @@ export function DeploymentsPage() {
   });
 
   const canManage = canManageDeployments(orgQuery.data?.current_user_role);
+  const canRollback = canRollbackDeployments(orgQuery.data?.current_user_role);
   const total = deploymentsQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const items = deploymentsQuery.data?.items ?? [];
@@ -126,7 +129,7 @@ export function DeploymentsPage() {
       )}
 
       <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full min-w-[720px] text-left text-sm">
+        <table className="w-full min-w-[880px] text-left text-sm">
           <thead className="border-b border-border bg-muted/40 text-muted-foreground">
             <tr>
               <th className="px-4 py-3 font-medium">Deploy</th>
@@ -134,6 +137,9 @@ export function DeploymentsPage() {
               <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium">Progress</th>
               <th className="px-4 py-3 font-medium">Created</th>
+              <th className="px-4 py-3 font-medium">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -165,20 +171,35 @@ export function DeploymentsPage() {
                   <td className="px-4 py-3">
                     {STATUS_LABELS[deployment.status] ?? deployment.status}
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground">
-                    {deployment.counts.succeeded}/{deployment.counts.total} succeeded
-                    {deployment.counts.pending > 0 ? ` · ${deployment.counts.pending} pending` : ""}
-                    {deployment.counts.failed > 0 ? ` · ${deployment.counts.failed} failed` : ""}
+                  <td className="px-4 py-3">
+                    <DeployProgress counts={deployment.counts} />
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
                     {new Date(deployment.created_at).toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3">
+                    {token && (
+                      <DeploymentActions
+                        token={token}
+                        organizationId={organizationId}
+                        deployment={deployment}
+                        canManage={canManage}
+                        canRollback={canRollback}
+                        compact
+                        onRolledBack={(result) =>
+                          void navigate(
+                            `/organizations/${organizationId}/deployments/${result.deployments[0].id}`,
+                          )
+                        }
+                      />
+                    )}
                   </td>
                 </tr>
               );
             })}
             {!deploymentsQuery.isLoading && items.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
+                <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
                   {artifactFilter ? "This version has not been deployed." : "No deployments yet."}
                   {canManage ? " Click Deploy to send an artifact version to devices." : ""}
                 </td>

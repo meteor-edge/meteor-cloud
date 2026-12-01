@@ -149,9 +149,48 @@ export type Deployment = {
   counts: DeploymentCounts;
   created_by_user_id: string | null;
   rollback_of_deployment_id: string | null;
+  /** A rollback was made from this Deploy; resume and retry are refused. */
+  rolled_back?: boolean;
+  /** Names of the secret values stored with this Deploy (never the values). */
+  secret_names?: string[];
   created_at: string;
   updated_at: string;
   devices?: DeploymentDevice[] | null;
+};
+
+export type DeployedVersion = {
+  deployment_id: string;
+  artifact_id: string;
+  name: string;
+  version: string;
+};
+
+export type DeploymentPreview = {
+  artifact: DeploymentArtifactBrief;
+  kind: WorkloadKind;
+  workload_key: string;
+  spec: Record<string, unknown>;
+  overrides: Record<string, unknown>;
+  devices: {
+    device_id: string;
+    device_name: string;
+    action: "install" | "skip";
+    reason: string | null;
+    current: DeployedVersion | null;
+  }[];
+  counts: { install: number; skip: number; total: number };
+};
+
+export type RollbackPreview = {
+  groups: {
+    previous_deployment_id: string;
+    artifact: DeploymentArtifactBrief | null;
+    device_ids: string[];
+    device_names: string[];
+  }[];
+  skipped: { device_id: string; device_name: string; reason: string }[];
+  blocked_code: string | null;
+  blocked_reason: string | null;
 };
 
 export type RollbackResponse = {
@@ -181,6 +220,8 @@ export type DeploymentCreatePayload = {
   overrides?: Record<string, unknown>;
   /** Environment values stored encrypted (single containers). */
   secrets?: Record<string, string>;
+  /** Reuse the secret values stored with that Deploy; `secrets` add or replace. */
+  secrets_from_deployment_id?: string | null;
   name?: string | null;
   target: {
     device_ids?: string[];
