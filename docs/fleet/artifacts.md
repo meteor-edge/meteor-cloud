@@ -72,6 +72,32 @@ There is no separate table: `GET …/artifacts/packages` groups the rows, and
 - **Running on** counts devices that have a version installed now (`device_count` on each
   version, and on the package for all versions together).
 
+## Stacks
+
+A **stack** is a `docker_compose` artifact made in the stack builder instead of uploaded: a list
+of services (image, ports, env, volumes, start order, health check, limits) from which the control
+plane writes the Compose file. Devices run it with `docker compose up` like any Compose artifact,
+so deploys, phased rollout, health rollback and "deploy previous version" work unchanged.
+
+- **Spec:** `spec.services` holds the services (model `StackService` in
+  `app/artifacts/kinds.py`). Unknown keys are refused, so `build:` and the like never reach a
+  device; host paths are not allowed (named volumes only).
+- **Networking:** every service joins the stack's own network and reaches the others by service
+  name (`mqtt-bridge:1883`). `expose` lists ports only other services use; `ports` publishes on
+  the device. Optional `networks` puts services on named networks of the stack.
+- **Images** are pinned to digests on save. Images of this platform's registry
+  (`<host>/<namespace>/web:1.4`) go into `registry_images` and the file keeps the tag (the agent
+  pulls the digest and tags it); other images are written as `name:tag@sha256:…` (looked up
+  anonymously, `image_not_pinned` warning when that fails).
+- **File:** `compose.yaml`, written by `app/artifacts/stacks.py` with every string quoted, so the
+  same services always give the same bytes and SHA-256. `$$` writes a literal `$`; `${VAR}` takes
+  its value from the stack's `env`.
+- **Versions:** saving under an existing name makes the next version (`1`, `2`, …, unless a
+  version is given). A stack's spec cannot be changed with `POST …/versions` or uploaded with a
+  file (`422 use_stack_builder`): the file must be rendered again.
+- **Warnings** come back with the save: `plain_text_secret` for env values whose name looks like a
+  secret (`*_PASSWORD`, `*_TOKEN`, `*_KEY`, …) and `image_not_pinned`.
+
 ## Storage
 
 The binary is stored in object storage behind the `ObjectStorage` port
@@ -134,6 +160,8 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 | `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `kind` (default `os_image`), `spec` (JSON object; `systemd`, `docker`, `docker_compose` only), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}` | |
 | `POST` | `/api/v1/organizations/{org}/artifacts/images` | JSON `{"image": "nginx:1.27", "name": "...", "version": "...", "image_digest": "sha256:...", "spec": {...}, "device_type_ids": [...], "description": "..."}`: a `docker` artifact with source `external_image`. Name and version default to the repository and tag. The digest comes from `image@sha256:…`, from `image_digest`, or is looked up anonymously in a public registry (`RELEASE_RESOLVE_IMAGE_DIGESTS`); when that fails it stays pinned by tag unless `RELEASE_REQUIRE_IMAGE_DIGESTS` refuses it (`422 image_digest_unresolved`). Images of this platform's registry are refused (`422 use_registry_push`): a push makes those |
+| `POST` | `/api/v1/organizations/{org}/artifacts/stacks` | JSON `{"name": "camera-stack", "version": "3", "services": [...], "env": {...}, "project_name": "...", "health_check": {...}, "device_type_ids": [...], "description": "..."}`: save a [stack](#stacks) version. Returns `artifact`, the rendered `compose` and `warnings`. Needs `artifact.create` (and `image.read` for registry images); audited as `artifact.stack_save` |
+| `POST` | `/api/v1/organizations/{org}/artifacts/stacks/preview` | Same body: validates and returns `spec`, `compose` and `warnings` without saving or contacting a registry |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/versions` | JSON `{"version": "1.4.1", "spec": {...}, "device_type_ids": [...], "description": "..."}`: new version with the same content, nothing uploaded. Needs `artifact.create` |
 | `PATCH` | `/api/v1/organizations/{org}/artifacts/{id}` | JSON `{"published": true}`: show or hide an OS image in [Meteor Imager](#meteor-imager-public-os-images). `{"device_type_ids": [...]}`: change the device types |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}/devices` | Devices with **any** version of this artifact installed: device, version, workload, and the Deploy it came with, newest Deploy first. Group-scoped members see their groups only |

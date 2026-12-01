@@ -81,6 +81,22 @@ _VOLUME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:(/[^:\s]+)(:ro)?")
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}")
 
 
+def check_named_volumes(value: list[str]) -> list[str]:
+    """``name:/path`` or ``name:/path:ro`` entries, one per target; ValueError otherwise."""
+    targets = set()
+    for entry in value:
+        match = _VOLUME_RE.fullmatch(entry)
+        if match is None or any(part in ("", ".", "..") for part in match[1].rstrip("/").split("/")[1:]):
+            raise ValueError(f"{entry!r} is not name:/path or name:/path:ro")
+        target = match[1].rstrip("/")
+        if not target or target == "/run" or target.startswith("/run/secrets"):
+            raise ValueError(f"a volume cannot be mounted at {match[1]}")
+        if target in targets:
+            raise ValueError(f"two volumes are mounted at {target}")
+        targets.add(target)
+    return value
+
+
 class DockerResources(BaseModel):
     # A misspelled limit must not be dropped silently.
     model_config = ConfigDict(extra="forbid")
@@ -113,18 +129,7 @@ class DockerSpec(BaseModel):
     @field_validator("volumes")
     @classmethod
     def _check_volumes(cls, value: list[str]) -> list[str]:
-        targets = set()
-        for entry in value:
-            match = _VOLUME_RE.fullmatch(entry)
-            if match is None or any(part in ("", ".", "..") for part in match[1].rstrip("/").split("/")[1:]):
-                raise ValueError(f"{entry!r} is not name:/path or name:/path:ro")
-            target = match[1].rstrip("/")
-            if not target or target == "/run" or target.startswith("/run/secrets"):
-                raise ValueError(f"a volume cannot be mounted at {match[1]}")
-            if target in targets:
-                raise ValueError(f"two volumes are mounted at {target}")
-            targets.add(target)
-        return value
+        return check_named_volumes(value)
 
     @field_validator("secret_env")
     @classmethod
@@ -154,6 +159,140 @@ class DockerSpec(BaseModel):
         return value.strip() or None
 
 
+_SERVICE_NAME = r"^[a-z0-9][a-z0-9_-]{0,62}$"
+_EXPOSE_RE = re.compile(r"[0-9]{1,5}(-[0-9]{1,5})?(/(tcp|udp))?")
+DependsOnCondition = Literal["service_started", "service_healthy", "service_completed_successfully"]
+
+
+class StackHealthcheck(BaseModel):
+    """A Compose ``healthcheck``: ``test`` is ``["CMD", ...]``, ``["CMD-SHELL", "..."]`` or ``["NONE"]``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    test: list[str] = Field(min_length=1, max_length=64)
+    interval_seconds: int | None = Field(default=None, ge=1, le=3600)
+    timeout_seconds: int | None = Field(default=None, ge=1, le=3600)
+    retries: int | None = Field(default=None, ge=1, le=100)
+    start_period_seconds: int | None = Field(default=None, ge=0, le=3600)
+
+    @field_validator("test")
+    @classmethod
+    def _check_test(cls, value: list[str]) -> list[str]:
+        if value[0] not in ("CMD", "CMD-SHELL", "NONE"):
+            raise ValueError('healthcheck test starts with "CMD", "CMD-SHELL" or "NONE"')
+        if value[0] != "NONE" and len(value) < 2:
+            raise ValueError("healthcheck test needs a command after " + value[0])
+        return value
+
+
+class StackService(BaseModel):
+    """One container of a stack, as the stack builder edits it (issue: stack builder).
+
+    The control plane renders the Compose file from these; devices never see this model,
+    only the file. Services reach each other by ``name`` on the stack's own network.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=_SERVICE_NAME)
+    # "registry.example.com/acme/web:1.4" (this platform's registry) or any other image ("nginx:1.27").
+    image: str = Field(min_length=1, max_length=512, pattern=r"^[^\s]+$")
+    # sha256 manifest digest; set when the stack is saved.
+    image_digest: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
+    command: list[str] | None = Field(default=None, max_length=64)
+    environment: dict[str, str] = Field(default_factory=dict, max_length=200)
+    # Published on the device ("8080:80"). Other services in the stack need no published port.
+    ports: list[str] = Field(default_factory=list, max_length=50)
+    # Ports only other services of the stack use ("1883"); written as Compose "expose".
+    expose: list[str] = Field(default_factory=list, max_length=50)
+    volumes: list[str] = Field(default_factory=list, max_length=20)
+    # Services this one starts after, and what it waits for.
+    depends_on: dict[str, DependsOnCondition] = Field(default_factory=dict, max_length=50)
+    restart: Literal["no", "always", "on-failure", "unless-stopped"] = "unless-stopped"
+    healthcheck: StackHealthcheck | None = None
+    resources: DockerResources | None = None
+    # Named networks of the stack; none means the stack's default network.
+    networks: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("environment")
+    @classmethod
+    def _check_environment(cls, value: dict[str, str]) -> dict[str, str]:
+        for name, text in value.items():
+            if not _ENV_NAME_RE.fullmatch(name):
+                raise ValueError(f"{name!r} is not an environment variable name")
+            if "\x00" in text:
+                raise ValueError(f"{name} contains a NUL character")
+        return value
+
+    @field_validator("ports")
+    @classmethod
+    def _check_ports(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            if _split_port_entry(entry) is None and not _EXPOSE_RE.fullmatch(entry.strip()):
+                raise ValueError(f"{entry!r} is not a port such as 8080:80 or 127.0.0.1:8080:80/udp")
+        return _reject_wide_host_ranges(value)
+
+    @field_validator("expose")
+    @classmethod
+    def _check_expose(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            if not _EXPOSE_RE.fullmatch(entry):
+                raise ValueError(f"{entry!r} is not a container port such as 1883 or 5353/udp")
+        return value
+
+    @field_validator("volumes")
+    @classmethod
+    def _check_volumes(cls, value: list[str]) -> list[str]:
+        return check_named_volumes(value)
+
+    @field_validator("networks")
+    @classmethod
+    def _check_networks(cls, value: list[str]) -> list[str]:
+        if any(re.fullmatch(_SERVICE_NAME, name) is None for name in value) or len(set(value)) != len(value):
+            raise ValueError("networks lists network names (a-z, 0-9, _ and -) once each")
+        return value
+
+
+def _check_services(services: list[StackService]) -> list[StackService]:
+    """Distinct names, ``depends_on`` naming other services without a cycle, no host port twice."""
+    names = [service.name for service in services]
+    duplicate = sorted({name for name in names if names.count(name) > 1})
+    if duplicate:
+        raise ValueError(f"two services are named {duplicate[0]}")
+    graph = {service.name: set(service.depends_on) for service in services}
+    for service in services:
+        for other in service.depends_on:
+            if other == service.name:
+                raise ValueError(f"{service.name} cannot depend on itself")
+            if other not in graph:
+                raise ValueError(f"{service.name} depends on {other}, which is not a service of this stack")
+    visiting: set[str] = set()
+    done: set[str] = set()
+
+    def visit(name: str, path: list[str]) -> None:
+        if name in done:
+            return
+        if name in visiting:
+            cycle = path[path.index(name) :] + [name]
+            raise ValueError(f"services depend on each other in a cycle: {' -> '.join(cycle)}")
+        visiting.add(name)
+        for other in sorted(graph[name]):
+            visit(other, [*path, name])
+        visiting.discard(name)
+        done.add(name)
+
+    for name in names:
+        visit(name, [])
+    seen: dict[tuple[str | None, int, str], str] = {}
+    for service in services:
+        for binding in docker_host_ports({"ports": service.ports}):
+            key = (binding.host_ip, binding.port, binding.protocol)
+            if key in seen:
+                raise ValueError(f"{seen[key]} and {service.name} both publish host port {binding.port}")
+            seen[key] = service.name
+    return services
+
+
 class DockerComposeSpec(BaseModel):
     project_name: str = Field(min_length=1, max_length=255)
     env: dict[str, str] = Field(default_factory=dict)
@@ -161,6 +300,8 @@ class DockerComposeSpec(BaseModel):
     health_check: HealthCheck | None = None
     # Images of the compose file that are in the organization's registry ("web:1.0"); stored pinned.
     registry_images: list[str] = Field(default_factory=list, max_length=20)
+    # A stack made in the stack builder: the Compose file is rendered from these (app/artifacts/stacks.py).
+    services: list[StackService] = Field(default_factory=list, max_length=30)
 
     @field_validator("project_name")
     @classmethod
@@ -169,6 +310,11 @@ class DockerComposeSpec(BaseModel):
         if not cleaned:
             raise ValueError("project_name must not be blank")
         return cleaned
+
+    @field_validator("services")
+    @classmethod
+    def _check_services(cls, value: list[StackService]) -> list[StackService]:
+        return _check_services(value)
 
 
 # Kinds a device installs as a workload, and the model of their install spec.
@@ -194,14 +340,28 @@ def normalize_spec(model: type[BaseModel], spec: dict[str, Any]) -> dict[str, An
         validated.pop("health_check", None)
     if validated.get("meteorcloud") is None:
         validated.pop("meteorcloud", None)
-    for optional in ("volumes", "resources", "secret_env", "registry_images"):
+    for optional in ("volumes", "resources", "secret_env", "registry_images", "services"):
         if not validated.get(optional):
             validated.pop(optional, None)
+    if "services" in validated:
+        validated["services"] = [_compact(service) for service in validated["services"]]
     if validated.get("registry") is None:
         validated.pop("registry", None)
     if "image_digest" in validated and validated["image_digest"] is None:
         validated.pop("image_digest")
     return validated
+
+
+def _compact(value: dict[str, Any]) -> dict[str, Any]:
+    """A stack service without unset or empty fields, so stored specs stay small and stable."""
+    out: dict[str, Any] = {}
+    for key, item in value.items():
+        if isinstance(item, dict):
+            item = _compact(item) if key != "environment" and key != "depends_on" else item
+        if item is None or item == [] or item == {}:
+            continue
+        out[key] = item
+    return out
 
 
 def validate_artifact_spec(kind: ArtifactKind, spec: dict[str, Any] | None) -> dict[str, Any] | None:

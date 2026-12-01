@@ -301,3 +301,67 @@ class ArtifactPruneResponse(BaseModel):
     deleted: list[PrunedVersion]
     # Older than the newest ``keep`` but not deleted, with the reason.
     kept: list[KeptVersion]
+
+
+class StackSave(BaseModel):
+    """A stack version from the stack builder: services become a Compose file on save.
+
+    Saving under an existing name makes its next version. ``version`` defaults to the latest
+    numeric version plus one ("1" for a new stack). Images are pinned to digests on save.
+    """
+
+    name: str = Field(min_length=1, max_length=120)
+    version: str | None = Field(default=None, max_length=64)
+    # Compose project on the device; defaults to the name made safe.
+    project_name: str | None = Field(default=None, max_length=255)
+    services: list[dict[str, Any]] = Field(min_length=1, max_length=30)
+    # ${VAR} values of the Compose file, set for the whole stack.
+    env: dict[str, str] = Field(default_factory=dict)
+    health_check: dict[str, Any] | None = None
+    meteorcloud: dict[str, Any] | None = None
+    device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
+    description: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Name must not be blank")
+        return cleaned
+
+    @field_validator("version")
+    @classmethod
+    def _validate_version(cls, value: str | None) -> str | None:
+        return None if value is None or not value.strip() else _clean_version(value)
+
+    @field_validator("description")
+    @classmethod
+    def _strip_description(cls, value: str | None) -> str | None:
+        return _clean_description(value)
+
+    @field_validator("device_type_ids")
+    @classmethod
+    def _distinct_device_types(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        return list(dict.fromkeys(value))
+
+
+class StackWarningResponse(BaseModel):
+    code: str
+    message: str
+    service: str | None = None
+    field: str | None = None
+
+
+class StackPreviewResponse(BaseModel):
+    """What a save would store, without saving or contacting a registry (images not pinned yet)."""
+
+    spec: dict[str, Any]
+    compose: str
+    warnings: list[StackWarningResponse] = Field(default_factory=list)
+
+
+class StackSaveResponse(BaseModel):
+    artifact: ArtifactResponse
+    compose: str
+    warnings: list[StackWarningResponse] = Field(default_factory=list)

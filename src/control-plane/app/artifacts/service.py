@@ -8,6 +8,7 @@ object is removed again.
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
 import re
 import uuid
@@ -37,6 +38,17 @@ from app.artifacts.schemas import (
     PublicOsImage,
     PublicOsImageDeviceType,
     RunningDevice,
+    StackPreviewResponse,
+    StackSave,
+    StackSaveResponse,
+    StackWarningResponse,
+)
+from app.artifacts.stacks import (
+    COMPOSE_CONTENT_TYPE,
+    COMPOSE_FILE_NAME,
+    StackWarning,
+    render_compose,
+    secret_warnings,
 )
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -131,6 +143,8 @@ class ArtifactService:
         self.authz = AuthzService(session)
         # Contacts public registries only; replaced in tests.
         self.resolve_digest = resolve_image_digest
+        # This platform's registry client for stacks; None builds the configured one (tests replace it).
+        self.container_registry: Any = None
 
     # ---------------------------------------------------------------- helpers
     def _require_membership(self, organization_id: uuid.UUID, user_id: uuid.UUID) -> OrganizationMembership:
@@ -328,6 +342,11 @@ class ArtifactService:
         if declared_size is not None and declared_size > max_bytes:
             raise ArtifactTooLargeError(max_bytes)
         spec = payload.validated_spec()
+        if spec and spec.get("services"):
+            raise ValidationAppError(
+                "use_stack_builder",
+                "services describe a stack: save it with the stack builder (POST …/artifacts/stacks).",
+            )
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
         # Checked before the (possibly long) upload, and again under a lock when the row is written.
         self._refuse_duplicate(organization_id, payload.device_type_ids, payload.kind, payload.name, payload.version)
@@ -505,6 +524,14 @@ class ArtifactService:
         # Held until commit: a delete of the source cannot remove the shared object meanwhile.
         self.artifacts.lock_names(organization_id=organization_id)
         source = self._require_artifact(organization_id, artifact_id)
+        if "spec" in payload.model_fields_set and (
+            (source.spec or {}).get("services") or (payload.spec or {}).get("services")
+        ):
+            # A stack's file is rendered from its services: a changed spec needs a new file.
+            raise ValidationAppError(
+                "use_stack_builder",
+                "Change a stack in the stack builder (POST …/artifacts/stacks), which renders a new Compose file.",
+            )
         spec = validate_artifact_spec(source.kind, payload.spec) if "spec" in payload.model_fields_set else source.spec
         type_ids = payload.device_type_ids if payload.device_type_ids is not None else source.device_type_ids
         device_types = self._require_device_types(organization_id, type_ids)
@@ -560,6 +587,204 @@ class ArtifactService:
             ) from exc
         self.session.refresh(artifact)
         return self._to_responses([artifact])[0]
+
+    # ----------------------------------------------------------------- stacks
+    def _stack_spec(self, payload: StackSave) -> dict[str, Any]:
+        """The validated, normalized spec of a stack (images not pinned yet)."""
+        from app.deployments.install import default_workload_name
+
+        spec: dict[str, Any] = {
+            "project_name": payload.project_name or default_workload_name(payload.name),
+            "env": payload.env,
+            "services": payload.services,
+        }
+        if payload.health_check is not None:
+            spec["health_check"] = payload.health_check
+        if payload.meteorcloud is not None:
+            spec["meteorcloud"] = payload.meteorcloud
+        validated = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, spec)
+        assert validated is not None
+        return validated
+
+    def _is_registry_image(self, image: str) -> bool:
+        host = self.settings.registry_public_host
+        return bool(host) and image.startswith(f"{host}/")
+
+    def _pin_stack_images(
+        self, membership: OrganizationMembership, organization_id: uuid.UUID, spec: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[StackWarning]]:
+        """Every service's image pinned to a digest; registry images also listed in ``registry_images``."""
+        from app.registry.images import RegistryImages
+
+        warnings: list[StackWarning] = []
+        registry_images: dict[str, str] = {}
+        services = []
+        own: RegistryImages | None = None
+        for service in spec["services"]:
+            service = dict(service)
+            image = service["image"]
+            if self._is_registry_image(image):
+                if own is None:
+                    self.authz.require(membership, "image.read")
+                    own = RegistryImages(self.session, self.settings, self.container_registry)
+                full, digest = own.pin_image(organization_id, image, service.get("image_digest"))
+                if registry_images.setdefault(full, digest) != digest:
+                    raise ValidationAppError(
+                        "invalid_artifact_spec", f"{full} is used with two different digests in this stack."
+                    )
+                service["image"], service["image_digest"] = full, digest
+            else:
+                try:
+                    reference = parse_reference(image)
+                except DigestResolutionError as exc:
+                    raise ValidationAppError("invalid_image_reference", f"{service['name']}: {exc}") from exc
+                tagged = f"{reference.name}:{reference.tag}"
+                digest = reference.digest or service.get("image_digest")
+                if digest is None and self.settings.release_resolve_image_digests:
+                    try:
+                        digest = self.resolve_digest(tagged)
+                    except DigestResolutionError as exc:
+                        if self.settings.release_require_image_digests:
+                            raise ValidationAppError(
+                                "image_digest_unresolved",
+                                f"{service['name']}: could not pin {tagged} to a digest: {exc}",
+                            ) from exc
+                        warnings.append(
+                            StackWarning(
+                                code="image_not_pinned",
+                                message=f"{service['name']}: {tagged} could not be pinned to a digest and "
+                                "devices will pull whatever the tag points to.",
+                                service=service["name"],
+                                field="image",
+                            )
+                        )
+                service["image"] = tagged
+                if digest:
+                    service["image_digest"] = digest
+                else:
+                    service.pop("image_digest", None)
+            services.append(service)
+        pinned = {**spec, "services": services}
+        pinned.pop("registry_images", None)
+        if registry_images:
+            pinned["registry_images"] = [f"{image}@{digest}" for image, digest in sorted(registry_images.items())]
+        return pinned, warnings
+
+    def _next_stack_version(self, organization_id: uuid.UUID, name: str) -> str:
+        """The latest whole-number version of the stack plus one, or "1" for a new stack."""
+        versions = self.session.scalars(
+            select(Artifact.version).where(
+                Artifact.organization_id == organization_id,
+                Artifact.kind == ArtifactKind.DOCKER_COMPOSE,
+                func.lower(Artifact.name) == name.lower(),
+            )
+        ).all()
+        numbers = [int(value) for value in versions if value.isdigit()]
+        if versions and not numbers:
+            raise ValidationAppError(
+                "version_required",
+                f"{name} has no whole-number versions to count up from. Give a version.",
+            )
+        return str(max(numbers, default=0) + 1)
+
+    @staticmethod
+    def _warning_responses(warnings: list[StackWarning]) -> list[StackWarningResponse]:
+        return [
+            StackWarningResponse(code=item.code, message=item.message, service=item.service, field=item.field)
+            for item in warnings
+        ]
+
+    def preview_stack(self, *, actor: User, organization_id: uuid.UUID, payload: StackSave) -> StackPreviewResponse:
+        """Validate a stack and render its Compose file without saving or contacting a registry."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.read")
+        spec = self._stack_spec(payload)
+        return StackPreviewResponse(
+            spec=spec, compose=render_compose(spec), warnings=self._warning_responses(secret_warnings(spec))
+        )
+
+    def save_stack(self, *, actor: User, organization_id: uuid.UUID, payload: StackSave) -> StackSaveResponse:
+        """Save a stack version: pin its images, render and store its Compose file, make the artifact.
+
+        Saving under an existing stack's name makes its next version. Raise ValidationAppError for
+        services that do not validate or images that cannot be pinned, ConflictError for a version
+        that exists, AppError (503) when storage or the registry is down.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        spec = self._stack_spec(payload)
+        device_types = self._require_device_types(organization_id, payload.device_type_ids)
+        spec, warnings = self._pin_stack_images(membership, organization_id, spec)
+        # Again with the pinned images: a deploy validates the same spec.
+        spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, spec) or spec
+        warnings = secret_warnings(spec) + warnings
+        compose = render_compose(spec)
+        data = compose.encode()
+
+        self.artifacts.lock_names(organization_id=organization_id)
+        version = payload.version or self._next_stack_version(organization_id, payload.name)
+        self._refuse_duplicate(
+            organization_id, payload.device_type_ids, ArtifactKind.DOCKER_COMPOSE, payload.name, version
+        )
+        artifact_id = uuid.uuid4()
+        key = build_storage_key(organization_id, artifact_id, COMPOSE_FILE_NAME)
+        try:
+            self.storage.put(key, io.BytesIO(data), content_type=COMPOSE_CONTENT_TYPE)
+        except Exception as exc:
+            self._discard_object(key)
+            logger.exception("Stack upload to object storage failed", extra={"storage_key": key})
+            raise AppError(
+                "storage_unavailable", "The stack could not be stored. Please try again later.", status_code=503
+            ) from exc
+        artifact = Artifact(
+            id=artifact_id,
+            organization_id=organization_id,
+            device_types=device_types,
+            name=payload.name,
+            version=version,
+            kind=ArtifactKind.DOCKER_COMPOSE,
+            source=ArtifactSource.FILE,
+            spec=spec,
+            description=payload.description,
+            file_name=COMPOSE_FILE_NAME,
+            content_type=COMPOSE_CONTENT_TYPE,
+            storage_key=key,
+            size_bytes=len(data),
+            checksum_sha256=hashlib.sha256(data).hexdigest(),
+            platforms=[],
+            metadata_={"stack": True},
+            created_by_user_id=actor.id,
+        )
+        try:
+            self.artifacts.create(artifact)
+            self.audit.record(
+                actor=actor,
+                organization_id=organization_id,
+                action="artifact.stack_save",
+                resource_type="artifact",
+                resource_id=artifact.id,
+                metadata={
+                    "name": artifact.name,
+                    "version": artifact.version,
+                    "services": [service["name"] for service in spec["services"]],
+                    "device_type_ids": [str(value) for value in payload.device_type_ids],
+                },
+            )
+            self.session.commit()
+        except IntegrityError as exc:
+            self.session.rollback()
+            self._discard_object(key)
+            raise ConflictError("artifact_exists", "This stack version already exists.") from exc
+        except Exception:
+            self.session.rollback()
+            self._discard_object(key)
+            raise
+        self.session.refresh(artifact)
+        return StackSaveResponse(
+            artifact=self._to_responses([artifact])[0],
+            compose=compose,
+            warnings=self._warning_responses(warnings),
+        )
 
     # ----------------------------------------------------------------- delete
     def update_artifact(

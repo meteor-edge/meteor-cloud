@@ -1,0 +1,185 @@
+"""Stacks: Compose files the control plane renders from the stack builder's services.
+
+A stack is a ``docker_compose`` artifact whose spec has ``services``. Devices get the
+rendered file exactly as they get an uploaded one, so the agent needs nothing new: images
+of this platform's registry are listed in ``registry_images`` (pulled by digest and tagged
+with the name the file uses), other images are written as ``name:tag@sha256:…``.
+
+The file is YAML written here, with every string double-quoted, so the same spec always
+renders the same bytes (and the same SHA-256) without a YAML library.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+# Environment variable names that usually hold a secret.
+_SECRET_NAME = re.compile(r"PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL")
+# A ${VAR} reference is filled in on the device, not a value written into the stack.
+_REFERENCE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-?][^}]*)?\}$")
+_PLAIN_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+# Plain YAML words that would not read back as the string they are.
+_YAML_WORDS = {"y", "n", "yes", "no", "on", "off", "true", "false", "null", "~"}
+
+COMPOSE_FILE_NAME = "compose.yaml"
+COMPOSE_CONTENT_TYPE = "application/yaml"
+
+
+@dataclass(frozen=True)
+class StackWarning:
+    """Something worth a second look that does not stop the save."""
+
+    code: str
+    message: str
+    service: str | None = None
+    field: str | None = None
+
+
+def secret_warnings(spec: dict[str, Any]) -> list[StackWarning]:
+    """Environment values that look like secrets written in plain text."""
+    found: list[StackWarning] = []
+
+    def check(env: dict[str, str], service: str | None) -> None:
+        for name, value in sorted(env.items()):
+            if value and _SECRET_NAME.search(name.upper()) and not _REFERENCE.fullmatch(value.strip()):
+                where = f"{service}: " if service else ""
+                found.append(
+                    StackWarning(
+                        code="plain_text_secret",
+                        message=f"{where}{name} looks like a secret stored in plain text in the stack.",
+                        service=service,
+                        field=f"environment.{name}" if service else f"env.{name}",
+                    )
+                )
+
+    check(spec.get("env") or {}, None)
+    for service in spec.get("services") or []:
+        check(service.get("environment") or {}, service["name"])
+    return found
+
+
+def _duration(seconds: int) -> str:
+    return f"{seconds}s"
+
+
+def _compose_image(service: dict[str, Any], registry_names: set[str]) -> str:
+    image = str(service["image"])
+    digest = service.get("image_digest")
+    if image in registry_names or not digest:
+        # Registry images are pulled by digest and tagged with this name by the agent.
+        return image
+    return f"{image.split('@', 1)[0]}@{digest}"
+
+
+def compose_document(spec: dict[str, Any]) -> dict[str, Any]:
+    """The Compose file of a stack spec as a dict, in a fixed order."""
+    registry_names = {str(entry).split("@", 1)[0] for entry in spec.get("registry_images") or []}
+    services: dict[str, Any] = {}
+    volumes: set[str] = set()
+    networks: set[str] = set()
+    for service in spec.get("services") or []:
+        out: dict[str, Any] = {"image": _compose_image(service, registry_names)}
+        if service.get("command"):
+            out["command"] = list(service["command"])
+        if service.get("environment"):
+            out["environment"] = {name: str(value) for name, value in sorted(service["environment"].items())}
+        if service.get("ports"):
+            out["ports"] = list(service["ports"])
+        if service.get("expose"):
+            out["expose"] = list(service["expose"])
+        if service.get("volumes"):
+            out["volumes"] = list(service["volumes"])
+            volumes.update(entry.split(":", 1)[0] for entry in service["volumes"])
+        if service.get("depends_on"):
+            out["depends_on"] = {
+                name: {"condition": condition} for name, condition in sorted(service["depends_on"].items())
+            }
+        out["restart"] = service.get("restart") or "unless-stopped"
+        check = service.get("healthcheck")
+        if check:
+            health: dict[str, Any] = {"test": list(check["test"])}
+            for field, key in (
+                ("interval_seconds", "interval"),
+                ("timeout_seconds", "timeout"),
+                ("start_period_seconds", "start_period"),
+            ):
+                if check.get(field) is not None:
+                    health[key] = _duration(int(check[field]))
+            if check.get("retries") is not None:
+                health["retries"] = int(check["retries"])
+            out["healthcheck"] = health
+        resources = service.get("resources") or {}
+        limits: dict[str, Any] = {}
+        if resources.get("cpu_millis"):
+            limits["cpus"] = f"{int(resources['cpu_millis']) / 1000:g}"
+        if resources.get("memory_mb"):
+            limits["memory"] = f"{int(resources['memory_mb'])}M"
+        if limits:
+            out["deploy"] = {"resources": {"limits": limits}}
+        if service.get("networks"):
+            out["networks"] = list(service["networks"])
+            networks.update(service["networks"])
+        services[service["name"]] = out
+    document: dict[str, Any] = {"services": services}
+    if volumes:
+        document["volumes"] = {name: {} for name in sorted(volumes)}
+    if networks:
+        document["networks"] = {name: {} for name in sorted(networks)}
+    return document
+
+
+def _key(text: str) -> str:
+    if _PLAIN_KEY.fullmatch(text) and text.lower() not in _YAML_WORDS:
+        return text
+    return json.dumps(text, ensure_ascii=False)
+
+
+def _scalar(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if value is None:
+        return "null"
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def _lines(value: Any, indent: int) -> list[str]:
+    pad = "  " * indent
+    lines: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, dict) and item:
+                lines.append(f"{pad}{_key(str(key))}:")
+                lines.extend(_lines(item, indent + 1))
+            elif isinstance(item, list) and item:
+                lines.append(f"{pad}{_key(str(key))}:")
+                lines.extend(_lines(item, indent + 1))
+            elif isinstance(item, dict):
+                lines.append(f"{pad}{_key(str(key))}: {{}}")
+            elif isinstance(item, list):
+                lines.append(f"{pad}{_key(str(key))}: []")
+            else:
+                lines.append(f"{pad}{_key(str(key))}: {_scalar(item)}")
+        return lines
+    for item in value:
+        if isinstance(item, (dict, list)) and item:
+            nested = _lines(item, indent + 1)
+            lines.append(f"{pad}- {nested[0].lstrip()}")
+            lines.extend(nested[1:])
+        else:
+            lines.append(f"{pad}- {_scalar(item)}")
+    return lines
+
+
+def to_yaml(document: dict[str, Any]) -> str:
+    """Block-style YAML with double-quoted strings: deterministic and read back unchanged."""
+    return "\n".join(_lines(document, 0)) + "\n"
+
+
+def render_compose(spec: dict[str, Any]) -> str:
+    """The Compose file devices run for a stack spec."""
+    return to_yaml(compose_document(spec))

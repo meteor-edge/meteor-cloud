@@ -26,6 +26,9 @@ from app.artifacts.schemas import (
     ArtifactVersionCreate,
     ExternalImageCreate,
     RunningDevice,
+    StackPreviewResponse,
+    StackSave,
+    StackSaveResponse,
 )
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -178,6 +181,32 @@ def create_external_image_artifact(
 ) -> ArtifactResponse:
     """Artifact for an image in another registry (e.g. ``nginx:1.27``), pinned by digest when possible."""
     return service.create_external_image(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.post("/stacks", response_model=StackSaveResponse, status_code=201)
+def save_stack(
+    organization_id: uuid.UUID,
+    payload: StackSave,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> StackSaveResponse:
+    """Save a stack version from the stack builder: images pinned, Compose file rendered and stored.
+
+    An existing stack name makes its next version. Warnings (secrets in plain text, images that
+    could not be pinned) come back with the saved artifact.
+    """
+    return service.save_stack(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.post("/stacks/preview", response_model=StackPreviewResponse)
+def preview_stack(
+    organization_id: uuid.UUID,
+    payload: StackSave,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> StackPreviewResponse:
+    """Validate a stack and show the Compose file it renders, without saving it."""
+    return service.preview_stack(actor=current_user, organization_id=organization_id, payload=payload)
 
 
 def _json_object_field(field: str, raw: str | None) -> dict | None:

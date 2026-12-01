@@ -104,6 +104,14 @@ class RegistryImages:
                 raise ValidationAppError("invalid_deploy_spec", f"{image} is listed with two digests.")
         return {**spec, "registry_images": [f"{image}@{digest}" for image, digest in sorted(pinned.items())]}
 
+    def pin_image(self, organization_id: uuid.UUID, name: str, given_digest: str | None = None) -> tuple[str, str]:
+        """Full name (``host/namespace/repo:tag``) and digest of one of the organization's images.
+
+        ValidationAppError when it is not the organization's or not in the registry, AppError (503)
+        when the registry cannot be reached. The image is kept from garbage collection.
+        """
+        return self._resolve(organization_id, name, given_digest, None)
+
     def _resolve(
         self, organization_id: uuid.UUID, name: str, given_digest: str | None, kept: dict[str, str] | None
     ) -> tuple[str, str]:

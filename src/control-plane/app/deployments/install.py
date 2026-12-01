@@ -21,7 +21,7 @@ from app.deployments.kinds import (
 )
 
 # What the software is: it comes from the artifact, and a Deploy cannot change it.
-CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images"})
+CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images", "services"})
 
 _NAME_CHARS = re.compile(r"[^a-z0-9_.-]+")
 
@@ -85,6 +85,8 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
                 spec["registry"] = "meteorcloud"
     elif kind == WorkloadKind.DOCKER_COMPOSE:
         spec.setdefault("project_name", default_workload_name(artifact.name))
+        # A stack's services are already in its rendered Compose file (the artifact's content).
+        spec.pop("services", None)
     if secret_names:
         if kind != WorkloadKind.DOCKER:
             raise ValidationAppError("secrets_not_supported", "Secrets are supported for single containers only.")
