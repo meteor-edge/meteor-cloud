@@ -125,9 +125,19 @@ def test_rollback_of_a_first_install_is_refused(client: TestClient, db_session: 
     device = _register_device(client, token, name="rb-first", mac="aa:bb:cc:dd:50:10")
     first = _deploy(client, org.id, headers, release, [device["device_id"]])
     _report(client, device, release, health="healthy")
+    shown = client.get(f"/api/v1/organizations/{org.id}/deployments/{first['id']}", headers=headers).json()
+    # The console hides Rollback: version 1 has nothing to go back to.
+    assert shown["has_previous"] is False
     rolled = client.post(f"/api/v1/organizations/{org.id}/deployments/{first['id']}/rollback", headers=headers)
     assert rolled.status_code == 422, rolled.text
     assert rolled.json()["error"]["code"] == "no_previous_deployment"
+
+    # Version 2 on the same device can go back to version 1.
+    v2 = _systemd_release(client, org.id, headers, "2.0.0")
+    second = _deploy(client, org.id, headers, v2, [device["device_id"]])
+    assert second["has_previous"] is True
+    listed = client.get(f"/api/v1/organizations/{org.id}/deployments", headers=headers).json()["items"]
+    assert {item["id"]: item["has_previous"] for item in listed} == {first["id"]: False, second["id"]: True}
 
 
 def test_another_kind_cannot_replace_a_workload(client: TestClient, db_session: Session) -> None:

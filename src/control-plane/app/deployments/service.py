@@ -231,6 +231,22 @@ class DeploymentService:
             is not None
         )
 
+    def _has_previous(self, deployment: Deployment) -> bool:
+        """Whether a device that received this Deploy has a previous Deploy to go back to."""
+        return (
+            self.session.scalar(
+                select(DeploymentDevice.id)
+                .where(
+                    DeploymentDevice.deployment_id == deployment.id,
+                    DeploymentDevice.activated_at.is_not(None),
+                    DeploymentDevice.status != DeploymentDeviceStatus.SKIPPED.value,
+                    DeploymentDevice.previous_deployment_id.is_not(None),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
     def _require_not_rolled_back(self, deployment: Deployment) -> None:
         """Resume/retry would write this Deploy again onto devices a rollback restored."""
         if self._rolled_back(deployment):
@@ -433,6 +449,7 @@ class DeploymentService:
             created_by_user_id=deployment.created_by_user_id,
             rollback_of_deployment_id=deployment.rollback_of_deployment_id,
             rolled_back=self._rolled_back(deployment),
+            has_previous=self._has_previous(deployment),
             secret_names=sorted(str(name) for name in (deployment.spec or {}).get("secret_env") or []),
             created_at=deployment.created_at,
             updated_at=deployment.updated_at,

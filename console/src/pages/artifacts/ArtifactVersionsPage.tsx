@@ -11,6 +11,7 @@ import {
 } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
+import { ArtifactCleanupDialog } from "@/components/artifacts/ArtifactCleanupDialog";
 import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDeviceTypesDialog";
 import { ArtifactNewVersionDialog } from "@/components/artifacts/ArtifactNewVersionDialog";
 import { ArtifactTable } from "@/components/artifacts/ArtifactTable";
@@ -25,6 +26,7 @@ import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { Button } from "@/components/ui/button";
 import {
   canManageArtifacts,
+  canManageDeployments,
   canManageEnrollmentKeys,
   canManageFleet,
   canPublishOsImages,
@@ -45,6 +47,8 @@ export function ArtifactVersionsPage() {
   const [editTypesOf, setEditTypesOf] = useState<Artifact | null>(null);
   const [setupImage, setSetupImage] = useState<Artifact | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cleanup, setCleanup] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const orgQuery = useQuery({
     queryKey: ["organization", organizationId, token],
@@ -86,6 +90,7 @@ export function ArtifactVersionsPage() {
   });
 
   const canManage = canManageArtifacts(orgQuery.data?.current_user_role);
+  const canDeploy = canManageDeployments(orgQuery.data?.current_user_role);
   const canPublish = canPublishOsImages(orgQuery.data?.current_user_role);
   const canSetUpDevices = canManageFleet(orgQuery.data?.current_user_role);
   const { onDownload, onDelete, onTogglePublished, refresh } = useArtifactActions(
@@ -158,6 +163,11 @@ export function ArtifactVersionsPage() {
         </div>
         {canManage && latest && (
           <div className="flex flex-wrap gap-2">
+            {totalVersions > 1 && (
+              <Button variant="outline" onClick={() => setCleanup(true)}>
+                Clean up old versions
+              </Button>
+            )}
             {isImage ? (
               <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
                 New version with changed settings
@@ -180,6 +190,8 @@ export function ArtifactVersionsPage() {
         </div>
       )}
 
+      {notice && <p className="rounded-md border border-border px-3 py-2 text-sm">{notice}</p>}
+
       {error && (
         <p className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">{error}</p>
       )}
@@ -187,6 +199,7 @@ export function ArtifactVersionsPage() {
       <ArtifactTable
         artifacts={versions}
         canManage={canManage}
+        canDeploy={canDeploy}
         latestId={latest?.id}
         showDevices
         onNewVersion={setNewVersionFrom}
@@ -287,6 +300,19 @@ export function ArtifactVersionsPage() {
           onSaved={async () => {
             setEditTypesOf(null);
             await refresh();
+          }}
+        />
+      )}
+      {cleanup && latest && token && (
+        <ArtifactCleanupDialog
+          token={token}
+          organizationId={organizationId}
+          artifact={latest}
+          onClose={() => setCleanup(false)}
+          onDone={(deleted) => {
+            setCleanup(false);
+            setNotice(`Deleted ${deleted} old version${deleted === 1 ? "" : "s"}.`);
+            void refresh();
           }}
         />
       )}

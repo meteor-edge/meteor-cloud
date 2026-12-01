@@ -258,3 +258,46 @@ class ArtifactDownloadLinkResponse(BaseModel):
     url: str
     ticket: str
     expires_at: datetime
+
+
+class RunningDevice(BaseModel):
+    """A device that has a version of the artifact installed, and the Deploy it came with."""
+
+    device_id: uuid.UUID
+    device_name: str
+    artifact_id: uuid.UUID
+    version: str
+    workload_key: str
+    deployment_id: uuid.UUID
+    deployment_name: str | None
+    # When that Deploy was created; the newest one holds the settings to keep.
+    deployed_at: datetime
+
+
+class ArtifactPruneRequest(BaseModel):
+    """Delete old versions of an artifact, keeping the newest ``keep``."""
+
+    keep: int = Field(ge=1, le=1000)
+    # The default only lists what would be deleted.
+    dry_run: bool = True
+    # The ids a preview listed: a real run deletes exactly these, or nothing (409) when the
+    # candidates changed since (a new upload, a Deploy, a publish).
+    expected_ids: list[uuid.UUID] | None = Field(default=None, max_length=1000)
+
+
+class PrunedVersion(BaseModel):
+    id: uuid.UUID
+    version: str
+    created_at: datetime
+
+
+class KeptVersion(PrunedVersion):
+    # deployed: a Deploy installed it (history and rollbacks need it); published: shown in Meteor Imager.
+    reason: str
+
+
+class ArtifactPruneResponse(BaseModel):
+    dry_run: bool
+    deleted: list[PrunedVersion]
+    # Older than the newest ``keep`` but not deleted, with the reason.
+    kept: list[KeptVersion]

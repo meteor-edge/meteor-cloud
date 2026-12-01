@@ -48,4 +48,11 @@ describe("availableActions", () => {
     expect(actions({ status: "failed", counts: failed, rolled_back: true })).toEqual([]);
     expect(actions({ status: "paused", rolled_back: true })).toEqual(["cancel"]);
   });
+
+  it("offers no rollback for a first install (version 1)", () => {
+    expect(actions({ has_previous: false })).toEqual([]);
+    const failed = { ...deployment({}).counts, failed: 1 };
+    expect(actions({ status: "failed", counts: failed, has_previous: false })).toEqual(["retry"]);
+    expect(actions({ has_previous: true })).toEqual(["rollback"]);
+  });
 });
