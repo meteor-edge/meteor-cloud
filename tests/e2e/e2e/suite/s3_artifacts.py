@@ -71,7 +71,7 @@ def minio_not_published(ctx):
 def artifact_upload(ctx):
     data = os.urandom(2 * 1024 * 1024 + 17)
     digest = hashlib.sha256(data).hexdigest()
-    artifact = upload_artifact(ctx, name=f"e2e-blob-{ctx.run_id}", version="1", kind="other",
+    artifact = upload_artifact(ctx, name=f"e2e-blob-{ctx.run_id}", version="1", kind="os_image",
                                filename="blob.bin", data=data)
     expect(artifact["checksum_sha256"] == digest, f"API checksum {artifact['checksum_sha256']} != {digest}")
     expect(artifact["size_bytes"] == len(data), f"API size {artifact['size_bytes']} != {len(data)}")
