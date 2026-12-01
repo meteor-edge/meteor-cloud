@@ -12,7 +12,7 @@ function artifact(overrides: Partial<Artifact>): Artifact {
     device_type_id: null,
     name: "camera-unit",
     version: "1.0",
-    type: "systemd",
+    kind: "systemd",
     description: null,
     file_name: "camera-agent.service",
     content_type: "text/plain",
@@ -52,7 +52,7 @@ describe("ArtifactTable release links", () => {
   });
 
   it("offers Create release for installable types only", () => {
-    renderTable([artifact({}), artifact({ id: "art-2", type: "os_image", name: "rpi-os" })]);
+    renderTable([artifact({}), artifact({ id: "art-2", kind: "os_image", name: "rpi-os" })]);
     const links = screen.getAllByRole("link", { name: "Create release" });
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute(
@@ -66,7 +66,7 @@ describe("ArtifactTable release links", () => {
 describe("ArtifactTable Meteor Imager column", () => {
   it("shows a switch for OS images only and reports toggles", () => {
     const onTogglePublished = vi.fn();
-    const image = artifact({ id: "art-2", type: "os_image", name: "rpi-os", published: true });
+    const image = artifact({ id: "art-2", kind: "os_image", name: "rpi-os", published: true });
     render(
       <MemoryRouter>
         <ArtifactTable
@@ -90,7 +90,7 @@ describe("ArtifactTable Meteor Imager column", () => {
     render(
       <MemoryRouter>
         <ArtifactTable
-          artifacts={[artifact({ type: "os_image", name: "rpi-os" })]}
+          artifacts={[artifact({ kind: "os_image", name: "rpi-os" })]}
           canManage
           onDownload={vi.fn()}
           onDelete={vi.fn()}
@@ -102,7 +102,7 @@ describe("ArtifactTable Meteor Imager column", () => {
   });
 
   it("hides the column when no handler is given", () => {
-    renderTable([artifact({ type: "os_image" })]);
+    renderTable([artifact({ kind: "os_image" })]);
     expect(screen.queryByText("Meteor Imager")).not.toBeInTheDocument();
   });
 });

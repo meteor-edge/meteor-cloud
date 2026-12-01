@@ -9,6 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.artifacts.kinds import ArtifactSource
+from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -31,6 +33,15 @@ from app.releases.secrets import ReleaseSecrets
 from app.tenancy.models import OrganizationMembership
 
 logger = logging.getLogger(__name__)
+
+
+def _require_file_artifact(artifact: Artifact) -> None:
+    """Releases install uploaded files; an image artifact is deployed by its digest instead."""
+    if artifact.source != ArtifactSource.FILE:
+        raise ValidationAppError(
+            "artifact_has_no_file",
+            "A release installs an uploaded artifact file; this artifact is an image.",
+        )
 
 
 class ReleaseService:
@@ -179,16 +190,17 @@ class ReleaseService:
             raise ValidationAppError("invalid_release_spec", "secret_env is set by running or redeploying an app.")
 
         artifact = None
-        artifact_type = None
+        artifact_kind = None
         if payload.artifact_id is not None:
             artifact = self.artifacts.get(organization_id=organization_id, artifact_id=payload.artifact_id)
             if artifact is None:
                 raise NotFoundError("artifact_not_found", "Artifact was not found.")
-            artifact_type = artifact.type
+            artifact_kind = artifact.kind
+            _require_file_artifact(artifact)
 
         validate_artifact_for_kind(
             kind=payload.kind,
-            artifact_type=artifact_type,
+            artifact_kind=artifact_kind,
             artifact_id=payload.artifact_id,
             spec=normalized_spec,
         )
@@ -251,15 +263,15 @@ class ReleaseService:
                 membership, release.kind, validate_release_spec(release.kind, payload.spec), previous=release.spec
             )
             artifact = None
-            artifact_type = None
+            artifact_kind = None
             if release.artifact_id is not None:
                 artifact = self.artifacts.get(organization_id=organization_id, artifact_id=release.artifact_id)
                 if artifact is None:
                     raise NotFoundError("artifact_not_found", "Artifact was not found.")
-                artifact_type = artifact.type
+                artifact_kind = artifact.kind
             validate_artifact_for_kind(
                 kind=release.kind,
-                artifact_type=artifact_type,
+                artifact_kind=artifact_kind,
                 artifact_id=release.artifact_id,
                 spec=normalized,
             )

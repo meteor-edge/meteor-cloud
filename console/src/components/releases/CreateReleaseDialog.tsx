@@ -13,7 +13,7 @@ import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ARTIFACT_TYPE_FOR_KIND } from "@/components/releases/releaseArtifacts";
+import { ARTIFACT_KIND_FOR_RELEASE } from "@/components/releases/releaseArtifacts";
 import { parseYamlObject } from "@/lib/yaml";
 
 const SELECT_CLASS =
@@ -82,12 +82,12 @@ export function CreateReleaseDialog({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const artifactType = ARTIFACT_TYPE_FOR_KIND[kind];
+  const artifactType = ARTIFACT_KIND_FOR_RELEASE[kind];
   const artifactsQuery = useQuery({
     queryKey: ["artifacts", organizationId, artifactType, token],
     queryFn: () =>
       listArtifacts(token, organizationId, {
-        type: artifactType,
+        kind: artifactType,
         page_size: 100,
       }),
     enabled: Boolean(token && organizationId),

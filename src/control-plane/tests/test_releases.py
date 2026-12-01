@@ -21,7 +21,7 @@ def _upload_systemd(client: TestClient, org_id, headers, *, name: str = "camera-
     return client.post(
         f"/api/v1/organizations/{org_id}/artifacts",
         headers=headers,
-        data={"name": name, "version": version, "type": "systemd"},
+        data={"name": name, "version": version, "kind": "systemd"},
         files={"file": ("camera-agent.service", UNIT, "text/plain")},
     )
 
@@ -81,7 +81,7 @@ def test_wrong_artifact_type_rejected(client: TestClient, db_session: Session) -
     os_image = client.post(
         f"/api/v1/organizations/{org.id}/artifacts",
         headers=headers,
-        data={"name": "os", "version": "1", "type": "os_image"},
+        data={"name": "os", "version": "1", "kind": "os_image"},
         files={"file": ("os.img", b"image-bytes", "application/octet-stream")},
     ).json()
 
@@ -261,7 +261,7 @@ def test_releases_and_artifacts_show_their_link(client: TestClient, db_session: 
         "id": artifact["id"],
         "name": "camera-agent",
         "version": "1.0",
-        "type": "systemd",
+        "kind": "systemd",
         "file_name": "camera-agent.service",
     }
 

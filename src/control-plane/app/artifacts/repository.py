@@ -8,7 +8,8 @@ from collections.abc import Collection
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.artifacts.models import Artifact, ArtifactType, artifact_device_types
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.models import Artifact, artifact_device_types
 
 
 class ArtifactRepository:
@@ -27,7 +28,7 @@ class ArtifactRepository:
         """Published OS images of every organization, newest first."""
         statement = (
             select(Artifact)
-            .where(Artifact.published.is_(True), Artifact.type == ArtifactType.OS_IMAGE)
+            .where(Artifact.published.is_(True), Artifact.kind == ArtifactKind.OS_IMAGE)
             .order_by(Artifact.created_at.desc(), Artifact.id.asc())
         )
         return list(self.session.scalars(statement).all())
@@ -37,7 +38,7 @@ class ArtifactRepository:
         statement = select(Artifact).where(
             Artifact.id == artifact_id,
             Artifact.published.is_(True),
-            Artifact.type == ArtifactType.OS_IMAGE,
+            Artifact.kind == ArtifactKind.OS_IMAGE,
         )
         return self.session.scalar(statement)
 
@@ -52,12 +53,12 @@ class ArtifactRepository:
         *,
         organization_id: uuid.UUID,
         device_type_ids: Collection[uuid.UUID],
-        type: ArtifactType,
+        kind: ArtifactKind,
         name: str,
         version: str,
         exclude_id: uuid.UUID | None = None,
     ) -> Artifact | None:
-        """Find an artifact with the same type, name and version for one of these device types.
+        """Find an artifact with the same kind, name and version for one of these device types.
 
         Name and version comparisons ignore case. No device types matches only
         other artifacts without device types, rather than all of them.
@@ -72,7 +73,7 @@ class ArtifactRepository:
         statement = select(Artifact).where(
             Artifact.organization_id == organization_id,
             overlap,
-            Artifact.type == type,
+            Artifact.kind == kind,
             func.lower(Artifact.name) == name.lower(),
             func.lower(Artifact.version) == version.lower(),
         )
@@ -84,7 +85,8 @@ class ArtifactRepository:
         self,
         *,
         organization_id: uuid.UUID,
-        type: ArtifactType | None = None,
+        kind: ArtifactKind | None = None,
+        source: ArtifactSource | None = None,
         device_type_id: uuid.UUID | None = None,
         version: str | None = None,
         search: str | None = None,
@@ -93,14 +95,16 @@ class ArtifactRepository:
     ) -> tuple[list[Artifact], int]:
         """Return a page of artifacts and the total number of matches.
 
-        Pages are one-based and ordered newest first, then by ID. Type and
+        Pages are one-based and ordered newest first, then by ID. Kind, source and
         device type filters are exact (an artifact matches each of its device types);
-        None omits either filter. Version and name/file-name search use case-insensitive SQL LIKE patterns, with
+        None omits a filter. Version and name/file-name search use case-insensitive SQL LIKE patterns, with
         surrounding wildcards; supplied percent and underscore remain wildcards.
         """
         statement = select(Artifact).where(Artifact.organization_id == organization_id)
-        if type is not None:
-            statement = statement.where(Artifact.type == type)
+        if kind is not None:
+            statement = statement.where(Artifact.kind == kind)
+        if source is not None:
+            statement = statement.where(Artifact.source == source)
         if device_type_id is not None:
             statement = statement.where(
                 select(artifact_device_types.c.artifact_id)
@@ -118,6 +122,7 @@ class ArtifactRepository:
                 or_(
                     func.lower(Artifact.name).like(pattern),
                     func.lower(Artifact.file_name).like(pattern),
+                    func.lower(Artifact.image_ref).like(pattern),
                 )
             )
 

@@ -19,7 +19,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.artifacts.models import Artifact, ArtifactType
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import (
     ArtifactCreate,
@@ -93,6 +94,16 @@ def safe_file_name(file_name: str | None) -> str:
     return cleaned[:200] or "artifact.bin"
 
 
+def _require_file(artifact: Artifact) -> str:
+    """The storage key of a file artifact; ConflictError for an image, which is pulled from its registry."""
+    if artifact.source != ArtifactSource.FILE or artifact.storage_key is None:
+        raise ConflictError(
+            "artifact_has_no_file",
+            "This artifact is a container image; devices pull it from its registry, there is no file to download.",
+        )
+    return artifact.storage_key
+
+
 def build_storage_key(organization_id: uuid.UUID, artifact_id: uuid.UUID, file_name: str) -> str:
     # IDs, not slugs, so renaming an organization or device type never orphans content.
     """Build an organization/artifact ID path using an already sanitized file name."""
@@ -128,7 +139,8 @@ class ArtifactService:
         *,
         actor: User,
         organization_id: uuid.UUID,
-        type: ArtifactType | None = None,
+        kind: ArtifactKind | None = None,
+        source: ArtifactSource | None = None,
         device_type_id: uuid.UUID | None = None,
         version: str | None = None,
         search: str | None = None,
@@ -145,7 +157,8 @@ class ArtifactService:
         self.authz.require(membership, "artifact.read")
         items, total = self.artifacts.list_paginated(
             organization_id=organization_id,
-            type=type,
+            kind=kind,
+            source=source,
             device_type_id=device_type_id,
             version=version,
             search=search,
@@ -206,7 +219,8 @@ class ArtifactService:
         SHA-256. declared_size is only an early size check; the configured
         inclusive byte limit is also enforced during reads. Sanitize file_name.
 
-        Raise NotFoundError for missing membership or a foreign/missing device
+        Raise ValidationAppError for a spec that does not fit the kind,
+        NotFoundError for missing membership or a foreign/missing device
         type, ForbiddenError for a non-manager, ArtifactTooLargeError above the
         limit, ConflictError for a duplicate or database integrity violation,
         and AppError for empty content (422) or storage/read failure (503).
@@ -223,9 +237,10 @@ class ArtifactService:
         max_bytes = self.settings.artifact_max_upload_bytes
         if declared_size is not None and declared_size > max_bytes:
             raise ArtifactTooLargeError(max_bytes)
+        spec = payload.validated_spec()
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
         # Checked before the (possibly long) upload, and again under a lock when the row is written.
-        self._refuse_duplicate(organization_id, payload.device_type_ids, payload.type, payload.name, payload.version)
+        self._refuse_duplicate(organization_id, payload.device_type_ids, payload.kind, payload.name, payload.version)
 
         artifact_id = uuid.uuid4()
         stored_name = safe_file_name(file_name)
@@ -257,13 +272,16 @@ class ArtifactService:
             device_types=device_types,
             name=payload.name,
             version=payload.version,
-            type=payload.type,
+            kind=payload.kind,
+            source=ArtifactSource.FILE,
+            spec=spec,
             description=payload.description,
             file_name=stored_name,
             content_type=content_type,
             storage_key=key,
             size_bytes=reader.size,
             checksum_sha256=reader.hexdigest(),
+            platforms=[],
             metadata_=payload.metadata,
             created_by_user_id=actor.id,
             published=payload.published,
@@ -271,7 +289,7 @@ class ArtifactService:
         try:
             self.artifacts.lock_names(organization_id=organization_id)
             self._refuse_duplicate(
-                organization_id, payload.device_type_ids, payload.type, payload.name, payload.version
+                organization_id, payload.device_type_ids, payload.kind, payload.name, payload.version
             )
             self.artifacts.create(artifact)
             self.audit.record(
@@ -283,7 +301,7 @@ class ArtifactService:
                 metadata={
                     "name": artifact.name,
                     "version": artifact.version,
-                    "type": artifact.type.value,
+                    "kind": artifact.kind.value,
                     "published": artifact.published,
                     "device_type_ids": [str(value) for value in artifact.device_type_ids],
                 },
@@ -294,7 +312,7 @@ class ArtifactService:
             self._discard_object(key)
             raise ConflictError(
                 "artifact_exists",
-                "An artifact with this name, type, and version already exists.",
+                "An artifact with this name, kind, and version already exists.",
             ) from exc
         except Exception:
             self.session.rollback()
@@ -313,7 +331,7 @@ class ArtifactService:
         if payload.published is not None:
             self.authz.require(membership, "artifact.publish")
         artifact = self._require_artifact(organization_id, artifact_id)
-        if payload.published and artifact.type != ArtifactType.OS_IMAGE:
+        if payload.published and artifact.kind != ArtifactKind.OS_IMAGE:
             raise AppError(
                 "artifact_not_publishable",
                 "Only OS images can be shown in Meteor Imager.",
@@ -326,7 +344,7 @@ class ArtifactService:
             self._refuse_duplicate(
                 organization_id,
                 payload.device_type_ids,
-                artifact.type,
+                artifact.kind,
                 artifact.name,
                 artifact.version,
                 exclude_id=artifact.id,
@@ -362,7 +380,7 @@ class ArtifactService:
         self,
         organization_id: uuid.UUID,
         device_type_ids: list[uuid.UUID],
-        type: ArtifactType,
+        kind: ArtifactKind,
         name: str,
         version: str,
         *,
@@ -371,16 +389,16 @@ class ArtifactService:
         if self.artifacts.find_duplicate(
             organization_id=organization_id,
             device_type_ids=device_type_ids,
-            type=type,
+            kind=kind,
             name=name,
             version=version,
             exclude_id=exclude_id,
         ):
             raise ConflictError(
                 "artifact_exists",
-                "An artifact with this name, type, and version already exists for one of these device types."
+                "An artifact with this name, kind, and version already exists for one of these device types."
                 if device_type_ids
-                else "An artifact with this name, type, and version already exists.",
+                else "An artifact with this name, kind, and version already exists.",
             )
 
     # ---------------------------------------------------- public (Meteor Imager)
@@ -394,10 +412,10 @@ class ArtifactService:
                 description=artifact.description,
                 device_type=", ".join(item.name for item in artifact.device_types) or None,
                 device_types=[PublicOsImageDeviceType.model_validate(item) for item in artifact.device_types],
-                file_name=artifact.file_name,
+                file_name=artifact.file_name or "",
                 content_type=artifact.content_type,
                 size_bytes=artifact.size_bytes,
-                checksum_sha256=artifact.checksum_sha256,
+                checksum_sha256=artifact.checksum_sha256 or "",
                 created_at=artifact.created_at,
                 download_url=f"/api/v1/os-images/{artifact.id}/download",
             )
@@ -440,7 +458,8 @@ class ArtifactService:
                 "This artifact cannot be deleted while releases still use it. Delete those releases first.",
             ) from exc
         # Metadata is gone first so the artifact can never be listed without content.
-        self._discard_object(key)
+        if key is not None:
+            self._discard_object(key)
 
     def _discard_object(self, key: str) -> None:
         """Attempt object deletion, suppressing storage errors that may leave an orphan."""
@@ -476,12 +495,13 @@ class ArtifactService:
         bucket devices cannot reach, or signing failed).
         """
         artifact = self._require_artifact(organization_id, artifact_id)
+        storage_key = _require_file(artifact)
         presign = getattr(self.storage, "presigned_get_url", None)
         if presign is None:
             return artifact, None
         try:
             url = presign(
-                artifact.storage_key,
+                storage_key,
                 expires_in=self.settings.artifact_download_url_ttl_seconds,
                 file_name=artifact.file_name,
             )
@@ -503,6 +523,7 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
         artifact = self._require_artifact(organization_id, artifact_id)
+        _require_file(artifact)
         expires_at = datetime.now(UTC) + timedelta(seconds=self.settings.artifact_download_link_ttl_seconds)
         # No "sub" claim: the ticket must never be accepted as a user access token.
         ticket = jwt.encode(
@@ -562,10 +583,12 @@ class ArtifactService:
     def _open(self, artifact: Artifact) -> StoredObject:
         """Open content, mapping missing objects to NotFoundError and other failures to AppError (503).
 
-        Errors raised later by the chunk iterator are not converted.
+        Raise ConflictError for an image artifact, which has no file. Errors raised later
+        by the chunk iterator are not converted.
         """
+        storage_key = _require_file(artifact)
         try:
-            return self.storage.get(artifact.storage_key)
+            return self.storage.get(storage_key)
         except StoredObjectNotFoundError as exc:
             raise NotFoundError(
                 "artifact_content_missing",

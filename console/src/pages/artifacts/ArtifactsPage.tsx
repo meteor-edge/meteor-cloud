@@ -7,14 +7,14 @@ import {
   listDeviceTypes,
   type Artifact,
   type ArtifactListParams,
-  type ArtifactType,
+  type ArtifactKind,
 } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDeviceTypesDialog";
 import { ArtifactTable } from "@/components/artifacts/ArtifactTable";
 import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
-import { ARTIFACT_TYPE_SECTION_LABELS, ARTIFACT_TYPES } from "@/components/artifacts/artifactTypes";
+import { ARTIFACT_KIND_SECTION_LABELS, ARTIFACT_KINDS } from "@/components/artifacts/artifactTypes";
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { Button } from "@/components/ui/button";
@@ -29,15 +29,15 @@ import {
 
 const PAGE_SIZE = 20;
 
-type TypeTab = ArtifactType | "all";
+type TypeTab = ArtifactKind | "all";
 
 const TYPE_TABS: { id: TypeTab; label: string }[] = [
   { id: "all", label: "All artifacts" },
-  ...ARTIFACT_TYPES.map((value) => ({ id: value, label: ARTIFACT_TYPE_SECTION_LABELS[value] })),
+  ...ARTIFACT_KINDS.map((value) => ({ id: value, label: ARTIFACT_KIND_SECTION_LABELS[value] })),
 ];
 
-function parseType(value: string | null): ArtifactType | undefined {
-  return ARTIFACT_TYPES.find((item) => item === value);
+function parseType(value: string | null): ArtifactKind | undefined {
+  return ARTIFACT_KINDS.find((item) => item === value);
 }
 const SELECT_CLASS = "h-10 rounded-md border border-input bg-field text-foreground px-3 text-sm";
 
@@ -45,7 +45,8 @@ export function ArtifactsPage() {
   const { organizationId = "" } = useParams();
   const { token } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const type = parseType(searchParams.get("type"));
+  // "type" is the name from before artifact kinds; old bookmarks keep their filter.
+  const type = parseType(searchParams.get("kind") ?? searchParams.get("type"));
   const [deviceTypeId, setDeviceTypeId] = useState("");
   // `?search=` and `?version=` let a release's artifact link land on that artifact version.
   const [version, setVersion] = useState(searchParams.get("version") ?? "");
@@ -68,7 +69,7 @@ export function ArtifactsPage() {
   });
 
   const params: ArtifactListParams = {
-    type,
+    kind: type,
     device_type_id: deviceTypeId || undefined,
     version: version || undefined,
     search: search || undefined,
@@ -104,7 +105,7 @@ export function ArtifactsPage() {
   }
 
   function onTypeChange(next: TypeTab) {
-    updateFilter(() => setSearchParams(next === "all" ? {} : { type: next }));
+    updateFilter(() => setSearchParams(next === "all" ? {} : { kind: next }));
   }
 
   return (
@@ -123,7 +124,7 @@ export function ArtifactsPage() {
         )}
       </div>
 
-      <Tabs tabs={TYPE_TABS} active={type ?? "all"} onChange={onTypeChange} label="Artifact type" />
+      <Tabs tabs={TYPE_TABS} active={type ?? "all"} onChange={onTypeChange} label="Artifact kind" />
 
       <div className="grid gap-3 rounded-lg border border-border bg-card p-4 shadow-glow md:grid-cols-3">
         <Input
@@ -161,7 +162,7 @@ export function ArtifactsPage() {
         artifacts={artifactsQuery.data?.items ?? []}
         canManage={canManage}
         onDownload={(artifact) =>
-          artifact.type === "os_image" && canSetUpDevices
+          artifact.kind === "os_image" && canSetUpDevices
             ? setSetupImage(artifact)
             : onDownload(artifact)
         }

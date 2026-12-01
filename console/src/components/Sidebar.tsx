@@ -163,7 +163,7 @@ export function Sidebar() {
   const orgId = selectedOrganization?.id;
   const orgPath = `/organizations/${orgId}`;
   const isPage = (page: string) => pathname.startsWith(`${orgPath}/${page}`);
-  const artifactType = new URLSearchParams(search).get("type");
+  const artifactType = new URLSearchParams(search).get("kind");
   const role = selectedOrganization?.current_user_role;
   const showMembers = canManageMembers(role);
   const showTeams = canReadTeams(role);
@@ -273,7 +273,7 @@ export function Sidebar() {
                     All Artifacts
                   </SubLink>
                   <SubLink
-                    to={`${orgPath}/artifacts?type=os_image`}
+                    to={`${orgPath}/artifacts?kind=os_image`}
                     icon={HardDrive}
                     active={isPage("artifacts") && artifactType === "os_image"}
                   >

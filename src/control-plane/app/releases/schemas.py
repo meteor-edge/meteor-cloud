@@ -66,8 +66,8 @@ class ReleaseArtifactBrief(BaseModel):
     id: uuid.UUID
     name: str
     version: str
-    type: str
-    file_name: str
+    kind: str
+    file_name: str | None
 
 
 class ReleaseResponse(BaseModel):

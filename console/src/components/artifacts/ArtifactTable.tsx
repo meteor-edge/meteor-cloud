@@ -2,10 +2,14 @@ import { Download, Plus, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import type { Artifact } from "@/api/fleet";
-import { ARTIFACT_TYPE_LABELS, artifactDeviceTypeIds } from "@/components/artifacts/artifactTypes";
+import {
+  ARTIFACT_KIND_LABELS,
+  artifactChecksum,
+  artifactDeviceTypeIds,
+} from "@/components/artifacts/artifactTypes";
 import {
   createReleaseFromArtifactPath,
-  releaseKindForArtifactType,
+  releaseKindForArtifactKind,
   releasesForArtifactPath,
 } from "@/components/releases/releaseArtifacts";
 import { Button } from "@/components/ui/button";
@@ -106,17 +110,25 @@ export function ArtifactTable({
           )}
           {artifacts.map((artifact) => {
             const releaseCount = artifact.release_count ?? 0;
-            const releaseKind = releaseKindForArtifactType(artifact.type);
+            const releaseKind = releaseKindForArtifactKind(artifact.kind);
             return (
               <tr key={artifact.id} className="border-b border-border align-top">
                 <td className="min-w-[11rem] max-w-[15rem] px-3 py-3">
                   <p className="break-words font-medium">{artifact.name}</p>
-                  {artifact.file_name !== artifact.name && (
+                  {artifact.file_name && artifact.file_name !== artifact.name && (
                     <p
                       className="truncate text-xs text-muted-foreground"
                       title={artifact.file_name}
                     >
                       {artifact.file_name}
+                    </p>
+                  )}
+                  {artifact.image_ref && (
+                    <p
+                      className="truncate font-mono text-xs text-muted-foreground"
+                      title={artifact.image_digest ?? artifact.image_ref}
+                    >
+                      {artifact.image_ref}
                     </p>
                   )}
                   {artifact.description && (
@@ -133,7 +145,7 @@ export function ArtifactTable({
                 </td>
                 {showType && (
                   <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">
-                    <p>{ARTIFACT_TYPE_LABELS[artifact.type]}</p>
+                    <p>{ARTIFACT_KIND_LABELS[artifact.kind]}</p>
                     {deviceTypeNames && (
                       <p className="max-w-[14rem] whitespace-normal text-xs">
                         {deviceTypeLabel(artifact)}
@@ -150,9 +162,13 @@ export function ArtifactTable({
                   {formatBytes(artifact.size_bytes)}
                 </td>
                 <td className="hidden px-3 py-3 2xl:table-cell">
-                  <code className="font-mono text-xs" title={artifact.checksum_sha256}>
-                    {artifact.checksum_sha256.slice(0, 12)}…
-                  </code>
+                  {artifactChecksum(artifact) ? (
+                    <code className="font-mono text-xs" title={artifactChecksum(artifact)}>
+                      {artifactChecksum(artifact).replace(/^sha256:/, "").slice(0, 12)}…
+                    </code>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
                 </td>
                 <td
                   className="px-3 py-3 whitespace-nowrap text-muted-foreground"
@@ -178,7 +194,7 @@ export function ArtifactTable({
                 )}
                 {onTogglePublished && (
                   <td className="px-3 py-3 whitespace-nowrap">
-                    {artifact.type === "os_image" ? (
+                    {artifact.kind === "os_image" ? (
                       <label className="flex items-center gap-2 text-sm">
                         <input
                           type="checkbox"

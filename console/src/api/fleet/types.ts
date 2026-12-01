@@ -32,8 +32,12 @@ export type DeviceGroup = {
   updated_at: string;
 };
 
-export type ArtifactType =
+/** How a device applies an artifact. docker, docker_compose and systemd take an install spec. */
+export type ArtifactKind =
   "os_image" | "firmware" | "docker" | "docker_compose" | "systemd" | "configuration" | "other";
+
+/** Where an artifact's content is: an uploaded file, or a container image pinned by digest. */
+export type ArtifactSource = "file" | "registry_image" | "external_image";
 
 export type ReleaseKind = "systemd" | "docker" | "docker_compose";
 
@@ -59,8 +63,8 @@ export type ReleaseArtifactBrief = {
   id: string;
   name: string;
   version: string;
-  type: ArtifactType;
-  file_name: string;
+  kind: ArtifactKind;
+  file_name: string | null;
 };
 
 export type ReleaseListParams = {
@@ -342,12 +346,19 @@ export type Artifact = {
   device_type_id: string | null;
   name: string;
   version: string;
-  type: ArtifactType;
+  kind: ArtifactKind;
+  source?: ArtifactSource;
+  /** Install defaults (docker, docker_compose, systemd); null when none were given. */
+  spec?: Record<string, unknown> | null;
   description: string | null;
-  file_name: string;
+  /** Null for image artifacts, which have no file. */
+  file_name: string | null;
   content_type: string | null;
   size_bytes: number;
-  checksum_sha256: string;
+  checksum_sha256: string | null;
+  /** Image artifacts: "registry/repository:tag" and its sha256 manifest digest. */
+  image_ref?: string | null;
+  image_digest?: string | null;
   metadata: Record<string, unknown>;
   created_by_user_id: string | null;
   created_at: string;
@@ -359,7 +370,8 @@ export type Artifact = {
 };
 
 export type ArtifactListParams = {
-  type?: ArtifactType;
+  kind?: ArtifactKind;
+  source?: ArtifactSource;
   device_type_id?: string;
   version?: string;
   search?: string;

@@ -1,12 +1,14 @@
 import { ApiError, apiRequest, type ApiErrorBody } from "@/api/http";
-import type { Artifact, ArtifactListParams, ArtifactType, Page } from "@/api/fleet/types";
+import type { Artifact, ArtifactListParams, ArtifactKind, Page } from "@/api/fleet/types";
 import { resolveApiBaseUrl } from "@/lib/apiBase";
 
 export type ArtifactUploadPayload = {
   file: File;
   name: string;
   version: string;
-  type: ArtifactType;
+  kind: ArtifactKind;
+  /** Install defaults, checked by the server against the kind (docker, docker_compose, systemd). */
+  spec?: Record<string, unknown> | null;
   /** Device types the artifact is for; none means not hardware-specific. */
   device_type_ids?: string[];
   description?: string | null;
@@ -114,7 +116,10 @@ export function uploadArtifact(
   const form = new FormData();
   form.set("name", payload.name);
   form.set("version", payload.version);
-  form.set("type", payload.type);
+  form.set("kind", payload.kind);
+  if (payload.spec) {
+    form.set("spec", JSON.stringify(payload.spec));
+  }
   for (const deviceTypeId of payload.device_type_ids ?? []) {
     form.append("device_type_ids", deviceTypeId);
   }

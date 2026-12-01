@@ -1,8 +1,13 @@
 # Artifacts
 
-An **artifact** is a versioned file that can later be deployed to devices: an
-OS image, firmware, a Docker Compose bundle, a systemd unit, a configuration
-file, or something else. OS images are the MVP use case.
+An **artifact** is an immutable, versioned unit that can be deployed to devices: an
+OS image, firmware, a container, a Docker Compose bundle, a systemd unit, a
+configuration file, or something else.
+
+Artifacts are becoming the one thing you deploy: the separate release step is being
+removed ([#165](https://github.com/meteor-edge/meteor-cloud/issues/165)). Today artifacts
+already carry their **kind**, **source** and install **spec**; deploys still go through
+[releases](releases.md) until that work lands.
 
 Artifacts are organization-scoped. An artifact is for one or several
 [device types](device-types.md) (`device_type_ids`), for example one OS image for
@@ -14,10 +19,39 @@ Name and version are unique among the artifacts of one kind that share a device
 type: uploading "Meteor OS 1.0" twice for Raspberry Pi 5 is refused, also when the
 second upload lists more types.
 
+## Kind, source and spec
+
+Every artifact has:
+
+- **`kind`**: how a device applies it. `os_image`, `firmware`, `docker` (a container),
+  `docker_compose`, `systemd`, `configuration`, `other`. `docker`, `docker_compose` and
+  `systemd` are the same strings the device agent and signed desired software use for
+  workloads.
+- **`source`**: where the content is, exactly one of
+  - `file`: bytes in object storage, with `file_name`, `size_bytes` and `checksum_sha256`.
+    Every uploaded artifact is a file.
+  - `registry_image`: an image in the organization's [registry](../registry.md), pinned by
+    manifest digest (`image_ref`, `image_digest`, `platforms`).
+  - `external_image`: an image in another registry (`image_ref`), pinned by `image_digest`
+    when it can be resolved.
+
+  Image sources are always kind `docker` and have no file: their download routes return
+  `409 artifact_has_no_file`. Pushes to the registry will create them
+  ([#165](https://github.com/meteor-edge/meteor-cloud/issues/165), next step). The database
+  enforces these rules.
+- **`spec`** (optional): install defaults for `systemd`, `docker` and `docker_compose`,
+  checked against the same models releases use (`app/artifacts/kinds.py`): unit name,
+  container name, image, ports, env, volumes, resources, compose project, health check.
+  Other kinds have no spec; sending one returns `422 invalid_artifact_spec`. `registry` and
+  `image_digest` are not part of an artifact spec: where an image is belongs to its source.
+
+Content and spec do not change after the artifact is created: a fix is a new version. That
+keeps "deploy version N" and "roll back to version N-1" exact.
+
 ## Storage
 
 The binary is stored in object storage behind the `ObjectStorage` port
-(`app/ports/storage.py`). PostgreSQL keeps only metadata: name, version, type,
+(`app/ports/storage.py`). PostgreSQL keeps only metadata: name, version, kind, source, spec,
 file name, content type, size, SHA-256 checksum, and the storage key.
 
 Storage keys use IDs, not names, so renames never orphan content:
@@ -58,7 +92,7 @@ prefer filesystem or cloud S3 in commercial production — see [Licensing](../li
 
 ## Uniqueness
 
-The combination of device type, type, name, and version is unique per
+The combination of device type, kind, name, and version is unique per
 organization (case-insensitive). Uploading it again returns
 `409 artifact_exists`; publish a new version instead.
 
@@ -71,18 +105,19 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `GET` | `/api/v1/organizations/{org}/artifacts` | Filters: `type`, `device_type_id`, `version` (substring), `search`, `page`, `page_size` |
-| `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `type` (default `os_image`), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
+| `GET` | `/api/v1/organizations/{org}/artifacts` | Filters: `kind`, `source`, `device_type_id`, `version` (substring), `search`, `page`, `page_size` |
+| `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `kind` (default `os_image`), `spec` (JSON object; `systemd`, `docker`, `docker_compose` only), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}` | |
 | `PATCH` | `/api/v1/organizations/{org}/artifacts/{id}` | JSON `{"published": true}`: show or hide an OS image in [Meteor Imager](#meteor-imager-public-os-images). `{"device_type_ids": [...]}`: change the device types |
-| `DELETE` | `/api/v1/organizations/{org}/artifacts/{id}` | Removes the row, then the stored object |
+| `DELETE` | `/api/v1/organizations/{org}/artifacts/{id}` | Removes the row, then the stored object (files only). `409 artifact_in_use` while a release uses it |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}/download` | Bearer auth; streams the file |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download-link` | Returns `url` and a short-lived `ticket` for browser downloads |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download` | Form field `ticket`, no auth header. The ticket is bound to user, organization, and artifact, and membership is re-checked. It travels in the body so it never appears in URLs or request logs |
 
-Types: `os_image`, `firmware`, `docker_compose`, `systemd`, `configuration`, `other`.
+Kinds: `os_image`, `firmware`, `docker`, `docker_compose`, `systemd`, `configuration`, `other`.
+The field was called `type` before; the API and console now use `kind` only.
 
-Downloads include `Content-Length`, `Content-Disposition`, and
+File downloads include `Content-Length`, `Content-Disposition`, and
 `X-Checksum-SHA256` headers.
 
 ## Device downloads
@@ -156,12 +191,15 @@ database enforces it.
   presigned direct-to-storage uploads.
 - Deleting an organization removes artifact rows, but not their stored objects.
 - Container images can also be pushed to the [container registry](../registry.md). It uses the
-  same storage choice but keeps its own objects; they are not artifacts.
+  same storage choice but keeps its own objects. Pushes do not create artifacts yet; that is
+  the next step of [#165](https://github.com/meteor-edge/meteor-cloud/issues/165).
 
 ## UI
 
-- **Artifacts** in the organization menu lists everything, with filters for type,
-  device type, and version.
+- **Artifacts** in the organization menu lists everything, with filters for kind,
+  device type, and version. Image artifacts show their image reference and digest.
+- Uploading a `systemd`, `docker` or `docker_compose` artifact offers an optional
+  **Install defaults (JSON)** field: the artifact's spec.
 - The **Meteor Imager** column (OS images) and the upload checkbox **Show in Meteor
   Imager** control which images the public list serves.
 - **Devices → Device Types → (type) → Artifacts** shows a device type's OS images

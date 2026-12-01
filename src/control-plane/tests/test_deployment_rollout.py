@@ -40,7 +40,7 @@ def _second_release(client: TestClient, org_id, headers: dict) -> dict:
     artifact = client.post(
         f"/api/v1/organizations/{org_id}/artifacts",
         headers=headers,
-        data={"name": "camera-agent", "version": "2.0", "type": "systemd"},
+        data={"name": "camera-agent", "version": "2.0", "kind": "systemd"},
         files={"file": ("camera-agent.service", UNIT, "text/plain")},
     ).json()
     return client.post(
@@ -135,7 +135,7 @@ def test_batched_rollout_then_retry_and_rollback(
     artifact2 = client.post(
         f"/api/v1/organizations/{org.id}/artifacts",
         headers=headers,
-        data={"name": "camera-agent", "version": "2.0", "type": "systemd"},
+        data={"name": "camera-agent", "version": "2.0", "kind": "systemd"},
         files={"file": ("camera-agent.service", UNIT, "text/plain")},
     ).json()
     release2 = client.post(

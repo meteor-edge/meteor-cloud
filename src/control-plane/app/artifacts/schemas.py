@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.artifacts.models import ArtifactType
+from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
 
 # Versions are free-form (semver, dates, build ids) but must be URL/file safe.
 _MAX_DEVICE_TYPES = 50
@@ -21,7 +21,9 @@ class ArtifactCreate(BaseModel):
 
     name: str = Field(min_length=1, max_length=120)
     version: str = Field(min_length=1, max_length=64)
-    type: ArtifactType = ArtifactType.OS_IMAGE
+    kind: ArtifactKind = ArtifactKind.OS_IMAGE
+    # Install defaults, checked against the kind (docker, docker_compose and systemd only).
+    spec: dict[str, Any] | None = None
     # Device types the artifact is for; none means not hardware-specific.
     device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
     description: str | None = Field(default=None, max_length=2000)
@@ -30,9 +32,13 @@ class ArtifactCreate(BaseModel):
 
     @model_validator(mode="after")
     def _only_os_images_are_published(self) -> ArtifactCreate:
-        if self.published and self.type != ArtifactType.OS_IMAGE:
+        if self.published and self.kind != ArtifactKind.OS_IMAGE:
             raise ValueError("Only OS images can be shown in Meteor Imager")
         return self
+
+    def validated_spec(self) -> dict[str, Any] | None:
+        """The normalized spec; raise ValidationAppError (invalid_artifact_spec) when it does not fit the kind."""
+        return validate_artifact_spec(self.kind, self.spec)
 
     @field_validator("device_type_ids")
     @classmethod
@@ -80,12 +86,20 @@ class ArtifactResponse(BaseModel):
     device_type_id: uuid.UUID | None = None
     name: str
     version: str
-    type: ArtifactType
+    kind: ArtifactKind
+    source: ArtifactSource = ArtifactSource.FILE
+    # Install defaults (docker, docker_compose, systemd); null when none were given.
+    spec: dict[str, Any] | None = None
     description: str | None
-    file_name: str
+    # source "file" only; null for images.
+    file_name: str | None
     content_type: str | None
     size_bytes: int
-    checksum_sha256: str
+    checksum_sha256: str | None
+    # Image sources only: "registry/repository:tag" and its sha256 manifest digest.
+    image_ref: str | None = None
+    image_digest: str | None = None
+    platforms: list[dict[str, Any]] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(validation_alias="metadata_")
     created_by_user_id: uuid.UUID | None
     created_at: datetime

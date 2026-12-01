@@ -90,7 +90,7 @@ const osImage = {
   device_type_id: "type-1",
   name: "Raspberry Pi OS",
   version: "1.0.0",
-  type: "os_image" as const,
+  kind: "os_image" as const,
   description: null,
   file_name: "rpi-os.img",
   content_type: "application/octet-stream",
@@ -228,7 +228,7 @@ describe("Device types", () => {
         expect.objectContaining({
           file,
           version: "2.0.0",
-          type: "os_image",
+          kind: "os_image",
           device_type_ids: ["type-1"],
         }),
         expect.anything(),
@@ -269,7 +269,7 @@ describe("Artifacts", () => {
       page_size: 20,
     });
 
-    renderApp(["/organizations/org-1/artifacts?type=os_image"]);
+    renderApp(["/organizations/org-1/artifacts?kind=os_image"]);
     expect(await screen.findByRole("tab", { name: "OS Images" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -278,7 +278,7 @@ describe("Artifacts", () => {
       expect(fleetApi.listArtifacts).toHaveBeenCalledWith(
         "token-123",
         "org-1",
-        expect.objectContaining({ type: "os_image" }),
+        expect.objectContaining({ kind: "os_image" }),
       );
     });
   });
@@ -301,7 +301,7 @@ describe("Artifacts", () => {
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
 
-    renderApp(["/organizations/org-1/artifacts?type=os_image"]);
+    renderApp(["/organizations/org-1/artifacts?kind=os_image"]);
     await user.click(await screen.findByRole("button", { name: /upload os image/i }));
     const dialog = await screen.findByRole("dialog");
     await user.upload(
@@ -349,7 +349,7 @@ describe("Artifacts", () => {
       expect(fleetApi.listArtifacts).toHaveBeenCalledWith(
         "token-123",
         "org-1",
-        expect.objectContaining({ type: "os_image", version: "1.0", page: 1 }),
+        expect.objectContaining({ kind: "os_image", version: "1.0", page: 1 }),
       );
     });
   });
@@ -387,7 +387,7 @@ describe("Navigation", () => {
     expect(within(nav).queryByRole("link", { name: "Groups" })).not.toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "OS Images" })).toHaveAttribute(
       "href",
-      "/organizations/org-1/artifacts?type=os_image",
+      "/organizations/org-1/artifacts?kind=os_image",
     );
     expect(within(nav).getByRole("button", { name: "People" })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "Teams" })).toHaveAttribute(

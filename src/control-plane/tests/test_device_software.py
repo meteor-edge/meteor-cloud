@@ -31,7 +31,7 @@ def _setup(client: TestClient, db_session: Session):
     artifact = client.post(
         f"/api/v1/organizations/{org.id}/artifacts",
         headers=headers,
-        data={"name": "camera-agent", "version": "1.0", "type": "systemd"},
+        data={"name": "camera-agent", "version": "1.0", "kind": "systemd"},
         files={"file": ("camera-agent.service", UNIT, "text/plain")},
     ).json()
     release = client.post(
