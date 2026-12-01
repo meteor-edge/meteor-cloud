@@ -18,6 +18,7 @@ from app.core.config import get_settings
 from app.devices.tokens import hash_token
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.deploy_helpers import make_artifact
 from tests.test_deployments import _register_device
 
 INTERNAL = {"X-Data-Plane-Internal-Token": get_settings().data_plane_internal_token}
@@ -121,12 +122,10 @@ def test_roles_and_org_isolation(client: TestClient, db_session: Session) -> Non
     base = f"/api/v1/organizations/{org.id}/applications"
     assert client.get(base, headers=viewer_headers).status_code == 200
     assert client.post(base, headers=viewer_headers, json={"slug": "nope", "name": "x"}).status_code == 403
-    assert (
-        client.post(f"{base}/{app['id']}/credentials", headers=viewer_headers, json={"name": "x"}).status_code == 403
-    )
+    assert client.post(f"{base}/{app['id']}/credentials", headers=viewer_headers, json={"name": "x"}).status_code == 403
 
     other_org, other_headers = _org(client, db_session, email="other@example.com")
-    assert client.get(f"{base}/{app["id"]}", headers=other_headers).status_code in {403, 404}
+    assert client.get(f"{base}/{app['id']}", headers=other_headers).status_code in {403, 404}
     cross = client.get(f"/api/v1/organizations/{other_org.id}/applications/{app['id']}", headers=other_headers)
     assert cross.status_code == 404
 
@@ -200,19 +199,21 @@ def test_policy_leaves_out_expired_disabled_and_requires_token(client: TestClien
 
 
 def _deploy_bound(client: TestClient, org, headers, device_id: str, *, application: str | None) -> None:
-    spec = {"container_name": "collector", "image": "example/collector:1"}
-    if application:
-        spec["meteorcloud"] = {"application": application}
-    release = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={"name": "collector", "version": f"1.0.{uuid.uuid4().hex[:6]}", "kind": "docker", "spec": spec},
+    """Deploy a collector image; the application binding is one of the Deploy's settings."""
+    artifact = make_artifact(
+        client,
+        org.id,
+        headers,
+        name="collector",
+        version=f"1.0.{uuid.uuid4().hex[:6]}",
+        kind="docker",
+        spec={"container_name": "collector", "image": "example/collector:1"},
     )
-    assert release.status_code == 201, release.text
+    overrides = {"meteorcloud": {"application": application}} if application else {}
     deployed = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release.json()["id"], "target": {"device_ids": [device_id]}},
+        json={"artifact_id": artifact["id"], "target": {"device_ids": [device_id]}, "overrides": overrides},
     )
     assert deployed.status_code == 201, deployed.text
 
@@ -247,9 +248,7 @@ def test_agent_mints_device_scoped_credential_for_bound_workload(client: TestCli
     assert body["token"].startswith("mca_")
 
     policy = _policy(client)
-    assert [(c["device_id"], c["application_id"]) for c in policy["credentials"]] == [
-        (reg["device_id"], app["id"])
-    ]
+    assert [(c["device_id"], c["application_id"]) for c in policy["credentials"]] == [(reg["device_id"], app["id"])]
 
     # Rotation: the new token is live, the old one only survives the grace period.
     second = client.post(mint, headers=device_headers, json={"workload_key": "collector"}).json()
@@ -278,22 +277,20 @@ def test_agent_mints_device_scoped_credential_for_bound_workload(client: TestCli
     assert client.post(mint, json={"workload_key": "collector"}).status_code == 401
 
 
-def test_unbound_release_spec_is_unchanged(client: TestClient, db_session: Session) -> None:
+def test_unbound_artifact_spec_is_unchanged(client: TestClient, db_session: Session) -> None:
     org, headers = _org(client, db_session)
-    release = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={"name": "web", "version": "1", "kind": "docker", "spec": {"container_name": "web", "image": "nginx"}},
+    images = f"/api/v1/organizations/{org.id}/artifacts/images"
+    artifact = client.post(
+        images, headers=headers, json={"image": "nginx:1", "name": "web", "spec": {"container_name": "web"}}
     ).json()
-    assert "meteorcloud" not in release["spec"]
+    assert "meteorcloud" not in artifact["spec"]
     bad = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
+        images,
         headers=headers,
         json={
+            "image": "nginx:2",
             "name": "web",
-            "version": "2",
-            "kind": "docker",
-            "spec": {"container_name": "web", "image": "nginx", "meteorcloud": {"application": "Not Valid"}},
+            "spec": {"container_name": "web", "meteorcloud": {"application": "Not Valid"}},
         },
     )
     assert bad.status_code in {400, 422}
@@ -349,8 +346,7 @@ def test_commands_are_authorized_here_and_forwarded(client: TestClient, db_sessi
 
     # A device from another organization cannot be targeted.
     assert (
-        client.post(base, headers=headers, json={"name": "restart", "device_id": str(uuid.uuid4())}).status_code
-        == 404
+        client.post(base, headers=headers, json={"name": "restart", "device_id": str(uuid.uuid4())}).status_code == 404
     )
     viewer = create_user(db_session, email="viewer@example.com")
     add_member(db_session, org, viewer, OrganizationRole.VIEWER)

@@ -15,7 +15,7 @@ import (
 	"meteorcloud/meteorcli/internal/update"
 )
 
-// OS releases (kind os_image, workload "os") go to internal/osupdate, not to
+// OS updates (kind os_update, workload "os") go to internal/osupdate, not to
 // a runtime: the update spans a reboot. docs/fleet/os-updates.md.
 
 // osSpaceReserve is kept free on the data partition after an OS image download.
@@ -102,7 +102,7 @@ func osReport(it item, res osupdate.Result) report {
 		r["phase"] = string(res.Phase)
 	}
 	if res.Status == osupdate.StatusInSync {
-		r["installed_release_id"], r["installed_version"] = it["release_id"], it["release_version"]
+		r["installed_deployment_id"], r["installed_version"] = it["deployment_id"], it.version()
 	}
 	return r
 }

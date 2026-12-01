@@ -36,13 +36,13 @@ def onboard_second(ctx):
     return {**registered, **online, **tunnel}
 
 
-@check("device2.deploy", STAGE, "Device 2 runs its own release behind a second hostname",
+@check("device2.deploy", STAGE, "Device 2 runs its own app version behind a second hostname",
        needs=("device2.onboard", "app.image_artifact"))
 def deploy_second(ctx):
     release = create_release(ctx, index=1, version="1")
     hostname = ctx.app_hostname("b")
     ctx.data["host_b"] = hostname
-    result = deploy(ctx, release_id=release["id"], index=1, hostname=hostname)
+    result = deploy(ctx, artifact_id=release["id"], index=1, hostname=hostname)
     info = ctx.data["devices"][1]
     body = upstream_body(ctx, 1)
     expect(payload_matches(body, run_id=ctx.run_id, device_id=info["id"], version="1"), f"device 2 app: {body}")

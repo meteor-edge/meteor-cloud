@@ -12,11 +12,13 @@ from sqlalchemy.orm import Session
 from app.deployments.models import Deployment, DeploymentDevice
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_user
+from tests.deploy_helpers import current_deployment, make_artifact
 from tests.metrics_helpers import sample
-from tests.test_deployments import UNIT, _register_device, _setup_release
+from tests.test_deployments import _register_device, _setup_release
 
 
-def _report_in_sync(client: TestClient, device_token: str, release_id: str, version: str) -> None:
+def _report_in_sync(client: TestClient, device_token: str, artifact_id: str, version: str) -> None:
+    """The device installed what it should run now (artifact_id is the version deployed)."""
     response = client.post(
         "/api/v1/agent/heartbeat",
         headers={"Authorization": f"Bearer {device_token}"},
@@ -24,7 +26,7 @@ def _report_in_sync(client: TestClient, device_token: str, release_id: str, vers
             "software_report": [
                 {
                     "workload_key": "camera-agent.service",
-                    "installed_release_id": release_id,
+                    "installed_deployment_id": current_deployment(client, device_token),
                     "installed_version": version,
                     "sync_status": "in_sync",
                     "progress_percent": 100,
@@ -37,40 +39,21 @@ def _report_in_sync(client: TestClient, device_token: str, release_id: str, vers
 
 
 def _second_release(client: TestClient, org_id, headers: dict) -> dict:
-    artifact = client.post(
-        f"/api/v1/organizations/{org_id}/artifacts",
-        headers=headers,
-        data={"name": "camera-agent", "version": "2.0", "type": "systemd"},
-        files={"file": ("camera-agent.service", UNIT, "text/plain")},
-    ).json()
-    return client.post(
-        f"/api/v1/organizations/{org_id}/releases",
-        headers=headers,
-        json={
-            "name": "camera-agent",
-            "version": "2.0.0",
-            "kind": "systemd",
-            "artifact_id": artifact["id"],
-            "spec": {"unit_name": "camera-agent.service"},
-        },
-    ).json()
+    return make_artifact(
+        client, org_id, headers, name="camera-agent", version="2.0.0", spec={"unit_name": "camera-agent.service"}
+    )
 
 
-def test_batched_rollout_then_retry_and_rollback(
-    client: TestClient, db_session: Session
-) -> None:
+def test_batched_rollout_then_retry_and_rollback(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
-    regs = [
-        _register_device(client, token, name=f"pi-{index}", mac=f"aa:bb:cc:10:00:0{index}")
-        for index in range(4)
-    ]
+    regs = [_register_device(client, token, name=f"pi-{index}", mac=f"aa:bb:cc:10:00:0{index}") for index in range(4)]
     device_ids = [reg["device_id"] for reg in regs]
 
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": device_ids},
             "rollout": {"strategy": "batched", "batch_size": 2},
         },
@@ -132,28 +115,12 @@ def test_batched_rollout_then_retry_and_rollback(
     ).json()
     assert first_done["status"] == "completed"
 
-    artifact2 = client.post(
-        f"/api/v1/organizations/{org.id}/artifacts",
-        headers=headers,
-        data={"name": "camera-agent", "version": "2.0", "type": "systemd"},
-        files={"file": ("camera-agent.service", UNIT, "text/plain")},
-    ).json()
-    release2 = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": "camera-agent",
-            "version": "2.0.0",
-            "kind": "systemd",
-            "artifact_id": artifact2["id"],
-            "spec": {"unit_name": "camera-agent.service"},
-        },
-    ).json()
+    release2 = _second_release(client, org.id, headers)
     second = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release2["id"],
+            "artifact_id": release2["id"],
             "target": {"device_ids": device_ids},
             "rollout": {"strategy": "immediate"},
         },
@@ -176,7 +143,7 @@ def test_batched_rollout_then_retry_and_rollback(
     assert len(rolled.json()["deployments"]) == 1
     assert rolled.json()["skipped"] == []
     body = rolled.json()["deployments"][0]
-    assert body["release_id"] == release["id"]
+    assert body["artifact_id"] == release["id"]
     assert body["rollback_of_deployment_id"] == finished["id"]
 
     developer = create_user(db_session, email="dev-roll@example.com")
@@ -188,21 +155,16 @@ def test_batched_rollout_then_retry_and_rollback(
     assert denied.status_code == 403
 
 
-def test_batched_delay_advances_on_later_heartbeat_without_open_rows(
-    client: TestClient, db_session: Session
-) -> None:
+def test_batched_delay_advances_on_later_heartbeat_without_open_rows(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
-    regs = [
-        _register_device(client, token, name=f"pi-d{index}", mac=f"aa:bb:cc:20:00:0{index}")
-        for index in range(3)
-    ]
+    regs = [_register_device(client, token, name=f"pi-d{index}", mac=f"aa:bb:cc:20:00:0{index}") for index in range(3)]
     device_ids = [reg["device_id"] for reg in regs]
 
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": device_ids},
             "rollout": {"strategy": "batched", "batch_size": 2, "delay_seconds": 3600},
         },
@@ -244,25 +206,18 @@ def test_batched_delay_advances_on_later_heartbeat_without_open_rows(
 def _rows(db_session: Session, deployment_id: str) -> list[DeploymentDevice]:
     db_session.expire_all()
     return list(
-        db_session.scalars(
-            select(DeploymentDevice).where(DeploymentDevice.deployment_id == UUID(deployment_id))
-        ).all()
+        db_session.scalars(select(DeploymentDevice).where(DeploymentDevice.deployment_id == UUID(deployment_id))).all()
     )
 
 
-def test_activated_at_set_for_first_wave_and_later_batches(
-    client: TestClient, db_session: Session
-) -> None:
+def test_activated_at_set_for_first_wave_and_later_batches(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
-    regs = [
-        _register_device(client, token, name=f"pi-a{index}", mac=f"aa:bb:cc:30:00:0{index}")
-        for index in range(3)
-    ]
+    regs = [_register_device(client, token, name=f"pi-a{index}", mac=f"aa:bb:cc:30:00:0{index}") for index in range(3)]
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [reg["device_id"] for reg in regs]},
             "rollout": {"strategy": "batched", "batch_size": 2},
         },
@@ -288,19 +243,14 @@ def test_activated_at_set_for_first_wave_and_later_batches(
     assert later.activated_at >= first.activated_at
 
 
-def test_rollback_of_batched_deploy_only_targets_activated_devices(
-    client: TestClient, db_session: Session
-) -> None:
+def test_rollback_of_batched_deploy_only_targets_activated_devices(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
-    regs = [
-        _register_device(client, token, name=f"pi-r{index}", mac=f"aa:bb:cc:40:00:0{index}")
-        for index in range(4)
-    ]
+    regs = [_register_device(client, token, name=f"pi-r{index}", mac=f"aa:bb:cc:40:00:0{index}") for index in range(4)]
     device_ids = [reg["device_id"] for reg in regs]
     first = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": device_ids}},
+        json={"artifact_id": release["id"], "target": {"device_ids": device_ids}},
     )
     assert first.status_code == 201, first.text
     for reg in regs:
@@ -311,59 +261,48 @@ def test_rollback_of_batched_deploy_only_targets_activated_devices(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release2["id"],
+            "artifact_id": release2["id"],
             "target": {"device_ids": device_ids},
             "rollout": {"strategy": "batched", "batch_size": 2},
         },
     ).json()
     activated = set(second["rollout"]["activated_device_ids"])
     assert len(activated) == 2
-    cancelled = client.post(
-        f"/api/v1/organizations/{org.id}/deployments/{second['id']}/cancel", headers=headers
-    )
+    cancelled = client.post(f"/api/v1/organizations/{org.id}/deployments/{second['id']}/cancel", headers=headers)
     assert cancelled.status_code == 200, cancelled.text
 
-    rolled = client.post(
-        f"/api/v1/organizations/{org.id}/deployments/{second['id']}/rollback", headers=headers
-    )
+    rolled = client.post(f"/api/v1/organizations/{org.id}/deployments/{second['id']}/rollback", headers=headers)
     assert rolled.status_code == 201, rolled.text
     body = rolled.json()["deployments"][0]
-    assert body["release_id"] == release["id"]
+    assert body["artifact_id"] == release["id"]
     assert set(body["target"]["device_ids"]) == activated
     assert {row["device_id"] for row in body["devices"]} == activated
 
 
 def test_counts_include_timed_out(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
-    regs = [
-        _register_device(client, token, name=f"pi-t{index}", mac=f"aa:bb:cc:50:00:0{index}")
-        for index in range(2)
-    ]
+    regs = [_register_device(client, token, name=f"pi-t{index}", mac=f"aa:bb:cc:50:00:0{index}") for index in range(2)]
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"] for reg in regs]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"] for reg in regs]}},
     ).json()
     rows = _rows(db_session, created["id"])
     rows[0].status = "timed_out"
     db_session.commit()
 
-    detail = client.get(
-        f"/api/v1/organizations/{org.id}/deployments/{created['id']}", headers=headers
-    ).json()
+    detail = client.get(f"/api/v1/organizations/{org.id}/deployments/{created['id']}", headers=headers).json()
     assert detail["counts"]["timed_out"] == 1
     assert detail["counts"]["pending"] == 1
     assert detail["counts"]["total"] == 2
 
 
-def _phased_deploy(
-    client: TestClient, org_id, headers: dict, release: dict, regs: list[dict], **rollout
-) -> dict:
+def _phased_deploy(client: TestClient, org_id, headers: dict, release: dict, regs: list[dict], **rollout) -> dict:
     response = client.post(
         f"/api/v1/organizations/{org_id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [reg["device_id"] for reg in regs]},
             "rollout": {"strategy": "phased", **rollout},
         },
@@ -387,7 +326,7 @@ def _report_health(client: TestClient, reg: dict, release: dict, *, health: str,
             "software_report": [
                 {
                     "workload_key": "camera-agent.service",
-                    "installed_release_id": release["id"],
+                    "installed_deployment_id": current_deployment(client, reg["device_token"]),
                     "installed_version": release["version"],
                     "sync_status": sync_status,
                     "progress_percent": 100,
@@ -473,9 +412,7 @@ def test_phased_delay_counts_from_phase_completion(client: TestClient, db_sessio
 def test_phased_pauses_when_failure_threshold_is_reached(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     regs = _devices(client, token, 3, "c3")
-    body = _phased_deploy(
-        client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, failure_threshold_percent=10
-    )
+    body = _phased_deploy(client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, failure_threshold_percent=10)
     canary = _reg_for(regs, body["rollout"]["activated_device_ids"][0])
     _report_health(client, canary, release, health="unhealthy", sync_status="failed")
 
@@ -490,9 +427,7 @@ def test_phased_pauses_when_failure_threshold_is_reached(client: TestClient, db_
 def test_device_rollback_counts_as_a_failure_and_pauses(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     regs = _devices(client, token, 3, "c9")
-    body = _phased_deploy(
-        client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, failure_threshold_percent=10
-    )
+    body = _phased_deploy(client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, failure_threshold_percent=10)
     canary = _reg_for(regs, body["rollout"]["activated_device_ids"][0])
     response = client.post(
         "/api/v1/agent/heartbeat",
@@ -557,9 +492,7 @@ def test_phased_pauses_mid_phase_with_max_concurrent(client: TestClient, db_sess
 def test_phased_in_sync_but_unhealthy_is_a_failure(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     regs = _devices(client, token, 3, "c5")
-    body = _phased_deploy(
-        client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, failure_threshold_percent=10
-    )
+    body = _phased_deploy(client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, failure_threshold_percent=10)
     canary = _reg_for(regs, body["rollout"]["activated_device_ids"][0])
     _report_health(client, canary, release, health="unhealthy")
     detail = _detail(client, org.id, headers, body["id"])
@@ -567,14 +500,10 @@ def test_phased_in_sync_but_unhealthy_is_a_failure(client: TestClient, db_sessio
     assert detail["status"] == "paused"
 
 
-def test_device_turning_unhealthy_during_soak_trips_the_budget(
-    client: TestClient, db_session: Session
-) -> None:
+def test_device_turning_unhealthy_during_soak_trips_the_budget(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     regs = _devices(client, token, 3, "c6")
-    body = _phased_deploy(
-        client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, failure_threshold_percent=10
-    )
+    body = _phased_deploy(client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, failure_threshold_percent=10)
     canary = _reg_for(regs, body["rollout"]["activated_device_ids"][0])
     _report_health(client, canary, release, health="healthy")
     soaking = _detail(client, org.id, headers, body["id"])
@@ -603,9 +532,7 @@ def _age_activation(db_session: Session, deployment_id: str, device_id: str, sec
     db_session.commit()
 
 
-def test_timed_out_is_terminal_and_excluded_from_failure_rate(
-    client: TestClient, db_session: Session
-) -> None:
+def test_timed_out_is_terminal_and_excluded_from_failure_rate(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     regs = _devices(client, token, 4, "c7")
     body = _phased_deploy(
@@ -632,7 +559,7 @@ def test_timed_out_is_terminal_and_excluded_from_failure_rate(
     timed_out = next(row for row in detail["devices"] if row["device_id"] == offline)
     assert timed_out["status"] == "timed_out"
 
-    # The offline device comes back and still picks up the release.
+    # The offline device comes back and still picks up the Deploy.
     _report_in_sync(client, _reg_for(regs, offline)["device_token"], release["id"], "1.2.0")
     late = _detail(client, org.id, headers, body["id"])
     assert late["counts"]["timed_out"] == 0
@@ -642,9 +569,7 @@ def test_timed_out_is_terminal_and_excluded_from_failure_rate(
 def test_late_report_does_not_reopen_a_finished_deploy(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     regs = _devices(client, token, 1, "c8")
-    body = _phased_deploy(
-        client, org.id, headers, release, regs, phases=[{"percent": 100}], pending_timeout_seconds=60
-    )
+    body = _phased_deploy(client, org.id, headers, release, regs, phases=[{"percent": 100}], pending_timeout_seconds=60)
     device_id = regs[0]["device_id"]
     _age_activation(db_session, body["id"], device_id, 120)
     timed_out_before = sample("meteorcloud_deployment_device_results_total", status="timed_out")
@@ -687,9 +612,7 @@ def test_ticks_in_sequence_do_not_double_activate(client: TestClient, db_session
 
     org, headers, token, release = _setup_release(client, db_session)
     regs = _devices(client, token, 4, "ca")
-    body = _phased_deploy(
-        client, org.id, headers, release, regs, phases=[{"count": 1}, {"count": 2}, {"percent": 100}]
-    )
+    body = _phased_deploy(client, org.id, headers, release, regs, phases=[{"count": 1}, {"count": 2}, {"percent": 100}])
     canary = body["rollout"]["activated_device_ids"][0]
     db_session.expire_all()
     row = db_session.scalar(
@@ -722,7 +645,7 @@ def test_phased_fields_rejected_for_batched(client: TestClient, db_session: Sess
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [regs[0]["device_id"]]},
             "rollout": {"strategy": "batched", "batch_size": 1, "failure_threshold_percent": 10},
         },
@@ -757,9 +680,7 @@ def test_tick_and_heartbeat_in_parallel_sessions(client: TestClient, db_session:
         with Session(engine) as session:
             service = DeploymentService(session)
             if action == "heartbeat":
-                service.sync_progress_from_software(
-                    organization_id=org.id, device_id=canary, workload_key=workload_key
-                )
+                service.sync_progress_from_software(organization_id=org.id, device_id=canary, workload_key=workload_key)
             else:
                 deployment = session.get(Deployment, UUID(body["id"]))
                 assert deployment is not None
@@ -785,9 +706,7 @@ def test_tick_and_heartbeat_in_parallel_sessions(client: TestClient, db_session:
 def test_cancel_keeps_desired_written_by_a_newer_deploy(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     regs = _devices(client, token, 2, "cd")
-    body = _phased_deploy(
-        client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, pending_timeout_seconds=60
-    )
+    body = _phased_deploy(client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, pending_timeout_seconds=60)
     canary = body["rollout"]["activated_device_ids"][0]
     _age_activation(db_session, body["id"], canary, 120)
     _tick(db_session, body["id"])
@@ -797,31 +716,29 @@ def test_cancel_keeps_desired_written_by_a_newer_deploy(client: TestClient, db_s
     newer = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release2["id"], "target": {"device_ids": [canary]}},
+        json={"artifact_id": release2["id"], "target": {"device_ids": [canary]}},
     )
     assert newer.status_code == 201, newer.text
 
     cancelled = client.post(f"/api/v1/organizations/{org.id}/deployments/{body['id']}/cancel", headers=headers)
     assert cancelled.status_code == 200, cancelled.text
     software = client.get(f"/api/v1/organizations/{org.id}/devices/{canary}/software", headers=headers).json()
-    assert software[0]["desired_release_id"] == release2["id"]
+    assert software[0]["desired"]["artifact_id"] == release2["id"]
 
 
-def test_cancel_keeps_desired_written_by_a_newer_deploy_of_the_same_release(
+def test_cancel_keeps_desired_written_by_a_newer_deploy_of_the_same_version(
     client: TestClient, db_session: Session
 ) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     regs = _devices(client, token, 2, "cs")
-    body = _phased_deploy(
-        client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, pending_timeout_seconds=60
-    )
+    body = _phased_deploy(client, org.id, headers, release, regs, phases=CANARY_THEN_ALL, pending_timeout_seconds=60)
     canary = body["rollout"]["activated_device_ids"][0]
 
-    # A second Deploy writes the same release to the canary while the first is still open.
+    # A second Deploy writes the same version to the canary while the first is still open.
     newer = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [canary]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [canary]}},
     )
     assert newer.status_code == 201, newer.text
     before = client.get(f"/api/v1/organizations/{org.id}/devices/{canary}/software", headers=headers).json()
@@ -829,5 +746,5 @@ def test_cancel_keeps_desired_written_by_a_newer_deploy_of_the_same_release(
     cancelled = client.post(f"/api/v1/organizations/{org.id}/deployments/{body['id']}/cancel", headers=headers)
     assert cancelled.status_code == 200, cancelled.text
     software = client.get(f"/api/v1/organizations/{org.id}/devices/{canary}/software", headers=headers).json()
-    assert software[0]["desired_release_id"] == release["id"]
+    assert software[0]["desired"]["artifact_id"] == release["id"]
     assert software[0]["desired_revision"] == before[0]["desired_revision"]

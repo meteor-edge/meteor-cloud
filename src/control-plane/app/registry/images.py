@@ -1,4 +1,4 @@
-"""Images of the organization's own registry in releases: names, digests, platforms, device pulls."""
+"""Images of the organization's own registry in deploys: names, digests, platforms, device pulls."""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ import jwt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.artifacts.kinds import OS_WORKLOAD_KEY
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, NotFoundError, ValidationAppError
+from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware, SoftwareSyncStatus
 from app.devices.models import Device
 from app.ports.registry import ContainerRegistry, RegistryUnavailableError
@@ -21,8 +23,6 @@ from app.registry.catalog import pin_tag, registry_client
 from app.registry.models import ContainerImage, RegistryNamespace
 from app.registry.schemas import PULL_PASSWORD_SECONDS, REFERENCE_RE, AgentPullTokenResponse
 from app.registry.service import namespace_for
-from app.releases.kinds import OS_WORKLOAD_KEY
-from app.releases.models import Release
 from app.tenancy.models import Organization
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,7 @@ def image_architecture(device_architecture: str | None) -> str | None:
 
 
 def registry_images(spec: dict[str, Any]) -> list[tuple[str, str]]:
-    """Full name and digest of the images of a release that are in our registry."""
+    """Full name and digest of the images of a workload that are in our registry."""
     if spec.get("registry_images"):  # Compose
         return [(image, digest) for image, _, digest in (str(e).partition("@") for e in spec["registry_images"])]
     if spec.get("registry") == REGISTRY_NAME and spec.get("image_digest"):
@@ -84,7 +84,7 @@ class RegistryImages:
         self.settings = settings or get_settings()
         self.registry = registry or registry_client(session, self.settings)
 
-    # --- releases -----------------------------------------------------------
+    # --- deploys ------------------------------------------------------------
 
     def pin(self, organization_id: uuid.UUID, spec: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any]:
         """Full image name plus the digest devices pull. ``image`` is ``web:1.0`` or the full name."""
@@ -97,13 +97,13 @@ class RegistryImages:
     def pin_all(
         self, organization_id: uuid.UUID, spec: dict[str, Any], previous: dict[str, Any] | None
     ) -> dict[str, Any]:
-        """The same for a Compose release's ``registry_images``: ``full/name:tag@sha256:…``."""
+        """The same for a Compose workload's ``registry_images``: ``full/name:tag@sha256:…``."""
         kept = dict(entry.split("@", 1) for entry in (previous or {}).get("registry_images") or [])
         pinned: dict[str, str] = {}
         for entry in spec["registry_images"]:
             image, digest = self._resolve(organization_id, entry, None, kept)
             if pinned.setdefault(image, digest) != digest:
-                raise ValidationAppError("invalid_release_spec", f"{image} is listed with two digests.")
+                raise ValidationAppError("invalid_deploy_spec", f"{image} is listed with two digests.")
         return {**spec, "registry_images": [f"{image}@{digest}" for image, digest in sorted(pinned.items())]}
 
     def _resolve(
@@ -117,7 +117,7 @@ class RegistryImages:
         match = REFERENCE_RE.fullmatch(name.removeprefix(prefix))
         if match is None or name.startswith(f"{self.settings.registry_public_host}/") != name.startswith(prefix):
             raise ValidationAppError(
-                "invalid_release_spec",
+                "invalid_deploy_spec",
                 f"{name!r} is not an image of this organization. Use a name such as web:1.0.",
             )
         repository, tag, digest = match["repository"], match["tag"] or "latest", match["digest"]
@@ -142,7 +142,7 @@ class RegistryImages:
             raise AppError("registry_unavailable", str(exc), status_code=503) from exc
 
     def platforms(self, organization_id: uuid.UUID, spec: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-        """What each of the release's images in our registry is built for; empty when nobody knows."""
+        """What each of the workload's images in our registry is built for; empty when nobody knows."""
         return {image: self._platforms(organization_id, image, digest) for image, digest in registry_images(spec)}
 
     def _platforms(self, organization_id: uuid.UUID, image: str, digest: str) -> list[dict[str, Any]]:
@@ -153,7 +153,7 @@ class RegistryImages:
         )
         if platforms is not None:
             return platforms
-        # Its tag moved or was deleted since the release: the catalog only lists current tags.
+        # Its tag moved or was deleted since the Deploy: the catalog only lists current tags.
         repository = image.removeprefix(f"{self.settings.registry_public_host}/")
         owner = self.session.get(RegistryNamespace, repository.partition("/")[0])
         if self.registry is None or owner is None or owner.organization_id != organization_id:
@@ -198,17 +198,17 @@ class RegistryImages:
         if row is None:
             return set()
         specs: list[dict[str, Any]] = []
-        if row.desired_release_id is not None and row.sync_status != SoftwareSyncStatus.CANCELLED.value:
+        if row.desired_deployment_id is not None and row.sync_status != SoftwareSyncStatus.CANCELLED.value:
             specs.append(row.desired_spec or {})
         if (
             workload_key == OS_WORKLOAD_KEY
-            and row.installed_release_id is not None
-            and row.installed_release_id != row.desired_release_id
+            and row.installed_deployment_id is not None
+            and row.installed_deployment_id != row.desired_deployment_id
         ):
             # Kairos keeps a rollback only after re-installing the OS that ran before
             # (docs/fleet/os-updates.md): its image stays pullable until the device
-            # reports the new release installed.
-            installed = self.session.get(Release, row.installed_release_id)
+            # reports the new update installed.
+            installed = self.session.get(Deployment, row.installed_deployment_id)
             if installed is not None and installed.organization_id == device.organization_id:
                 specs.append(installed.spec or {})
         host = f"{self.settings.registry_public_host}/"
@@ -245,6 +245,6 @@ class RegistryImages:
             return None
         if device is None or not device.is_enabled or device.credential_hash is None:
             return None
-        # Checked again: the release may be gone since the password was issued.
+        # Checked again: the Deploy may be replaced since the password was issued.
         repositories = self._desired_repositories(device, str(claims.get("workload_key")))
         return (device, repositories) if repositories else None

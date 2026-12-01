@@ -141,7 +141,7 @@ def main(base: str, state_file: str | None = None) -> None:
     org = json.loads(expect("create organization", *post_json(f"{api}/organizations", {"name": f"Smoke {email}"}, token), 201))
 
     content = secrets.token_bytes(256 * 1024)
-    body, content_type = multipart({"name": "smoke-image", "version": "1.0.0", "type": "os_image"}, "smoke.img", content)
+    body, content_type = multipart({"name": "smoke-image", "version": "1.0.0", "kind": "os_image"}, "smoke.img", content)
     artifacts = f"{api}/organizations/{org['id']}/artifacts"
     auth = {"Authorization": f"Bearer {token}"}
     artifact = json.loads(

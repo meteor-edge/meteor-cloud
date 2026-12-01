@@ -3,7 +3,7 @@
 Creates, through the same public API and meteorcli the suite uses:
   - "Demo Organization" and a demo owner account (password in .state/<env>/demo-login.env)
   - every device host registered as demo-device-N, online, with its WireGuard tunnel up
-  - the demo-app docker artifact, releases 1.0.0 and 2.0.0, deployed to demo-device-1 at the
+  - the demo-app docker artifact with versions for app 1.0.0 and 2.0.0, deployed to demo-device-1 at the
     suggested address https://demo-app.demo-device-1.<org>.<env>.<domain>
   - hello 1.0.0 on demo-device-2 at a custom address, https://hello.<org>.<env>.<domain>
 """
@@ -100,7 +100,7 @@ def seed(cfg: Config, state: State, secrets: dict[str, str], say: Callable[[str]
 
     say(f"[seed] organization '{ORG_NAME}'")
     org = api.call("POST", "/api/v1/organizations", expect=(201,),
-                   json_body={"name": ORG_NAME, "description": "Seeded demo data: devices, releases, a public app"})
+                   json_body={"name": ORG_NAME, "description": "Seeded demo data: devices, artifacts, a public app"})
     ctx.data["org_id"] = org["id"]
     ctx.data["org_slug"] = org["slug"]
 
@@ -128,9 +128,9 @@ def seed(cfg: Config, state: State, secrets: dict[str, str], say: Callable[[str]
         releases[version] = create_release(ctx, index=0, version=version, name=APP, container=APP)["id"]
     suggested = ctx.suggested_hostname(0, APP)
     say(f"[seed] deploying {APP} 1.0.0 to demo-device-1 at the suggested address {suggested}")
-    deploy(ctx, release_id=releases["1.0.0"], index=0, hostname=suggested, name=f"{APP} 1.0.0")
+    deploy(ctx, artifact_id=releases["1.0.0"], index=0, hostname=suggested, name=f"{APP} 1.0.0")
     say(f"[seed] updating {APP} to 2.0.0")
-    deploy(ctx, release_id=releases["2.0.0"], index=0, hostname=None, name=f"{APP} 2.0.0")
+    deploy(ctx, artifact_id=releases["2.0.0"], index=0, hostname=None, name=f"{APP} 2.0.0")
     apps = [{"name": APP, "version": "2.0.0", "device": "demo-device-1", "address": "suggested",
              "url": f"https://{suggested}/"}]
 
@@ -138,7 +138,7 @@ def seed(cfg: Config, state: State, secrets: dict[str, str], say: Callable[[str]
         custom = _available_custom_name(ctx, 1, (HELLO, f"{HELLO}-{cfg.env_name}"))
         release = create_release(ctx, index=1, version="1.0.0", name=HELLO, container=HELLO)["id"]
         say(f"[seed] deploying {HELLO} 1.0.0 to demo-device-2 at the custom address {custom}")
-        deploy(ctx, release_id=release, index=1, hostname=custom, name=f"{HELLO} 1.0.0")
+        deploy(ctx, artifact_id=release, index=1, hostname=custom, name=f"{HELLO} 1.0.0")
         apps.append({"name": HELLO, "version": "1.0.0", "device": "demo-device-2", "address": "custom",
                      "url": f"https://{custom}/"})
 

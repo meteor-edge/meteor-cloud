@@ -57,7 +57,7 @@ type Workload struct {
 	Key string
 	// Kind is the deploy kind.
 	Kind string
-	// Release is the release id (a container label).
+	// Release is the deployment id (a container label).
 	Release string
 	// Spec is the release's kind-specific settings.
 	Spec Spec

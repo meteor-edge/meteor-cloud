@@ -50,7 +50,7 @@ describe("ArtifactUploadDialog", () => {
     await beginUpload(user);
     await waitFor(() => expect(uploadArtifact).toHaveBeenCalled());
     expect(vi.mocked(uploadArtifact).mock.calls[0][2]).toMatchObject({
-      type: "os_image",
+      kind: "os_image",
       published: true,
     });
   });
@@ -69,6 +69,39 @@ describe("ArtifactUploadDialog", () => {
     expect(vi.mocked(uploadArtifact).mock.calls[0][2]).toMatchObject({
       device_type_ids: ["type-5", "type-4"],
     });
+  });
+
+  it("sends install defaults for kinds that take them, and refuses text that is not a JSON object", async () => {
+    vi.mocked(uploadArtifact).mockResolvedValue({ id: "a" } as Artifact);
+    const { user } = setup();
+    expect(screen.queryByLabelText(/Install defaults/)).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    const spec = screen.getByLabelText(/Install defaults/);
+
+    fireEvent.change(spec, { target: { value: "[1]" } });
+    await beginUpload(user);
+    expect(await screen.findByText("Install defaults must be a JSON object.")).toBeInTheDocument();
+    expect(uploadArtifact).not.toHaveBeenCalled();
+
+    fireEvent.change(spec, { target: { value: '{"unit_name": "camera.service"}' } });
+    await user.click(screen.getByRole("button", { name: "Upload" }));
+    await waitFor(() => expect(uploadArtifact).toHaveBeenCalled());
+    expect(vi.mocked(uploadArtifact).mock.calls[0][2]).toMatchObject({
+      kind: "systemd",
+      spec: { unit_name: "camera.service" },
+    });
+  });
+
+  it("starts the install defaults over when the kind changes", async () => {
+    const { user } = setup();
+    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    fireEvent.change(screen.getByLabelText(/Install defaults/), {
+      target: { value: '{"unit_name": "camera.service"}' },
+    });
+    await user.selectOptions(screen.getByLabelText("Kind"), "docker_compose");
+    expect(screen.getByLabelText(/Install defaults/)).toHaveValue("");
+    // Docker images come from registry pushes, not uploads.
+    expect(screen.queryByRole("option", { name: "Docker image" })).not.toBeInTheDocument();
   });
 
   it("does not offer Meteor Imager to members who cannot publish", () => {

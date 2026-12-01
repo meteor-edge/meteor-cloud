@@ -207,7 +207,7 @@ export function DeviceDetailPage() {
   ].join("\n");
   const tabs: TabItem<DeviceTab>[] = [
     { id: "overview", label: "Overview" },
-    { id: "software", label: "Software" },
+    { id: "software", label: "Installed" },
     { id: "network", label: "Network" },
     { id: "mqtt", label: "MQTT" },
     ...(canShell || canLogs ? [{ id: "access" as const, label: "Access" }] : []),
@@ -319,7 +319,7 @@ export function DeviceDetailPage() {
       {activeTab === "software" && (
         <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">Software</h2>
+            <h2 className="text-lg font-semibold">Installed software</h2>
             {canDeploy && (
               <Button size="sm" variant="secondary" onClick={() => setRunOpen(true)}>
                 Run an app
@@ -327,7 +327,7 @@ export function DeviceDetailPage() {
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            Desired vs installed releases on this device. Empty until a release is deployed.
+            Desired vs installed software on this device. Empty until something is deployed.
           </p>
           {token && (
             <DeviceSoftwarePanel

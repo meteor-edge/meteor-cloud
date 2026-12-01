@@ -1,59 +1,56 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
-  listArtifacts,
+  listArtifactPackages,
   listDeviceTypes,
   type Artifact,
-  type ArtifactListParams,
-  type ArtifactType,
+  type ArtifactKind,
+  type ArtifactPackageListParams,
 } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
-import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDeviceTypesDialog";
-import { ArtifactTable } from "@/components/artifacts/ArtifactTable";
+import { ArtifactPackageTable } from "@/components/artifacts/ArtifactPackageTable";
 import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
-import { ARTIFACT_TYPE_SECTION_LABELS, ARTIFACT_TYPES } from "@/components/artifacts/artifactTypes";
+import {
+  ARTIFACT_KIND_SECTION_LABELS,
+  UPLOAD_KINDS,
+  ARTIFACT_KINDS,
+  artifactVersionsPath,
+} from "@/components/artifacts/artifactTypes";
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
-import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/tabs";
-import {
-  canManageArtifacts,
-  canManageEnrollmentKeys,
-  canManageFleet,
-  canPublishOsImages,
-} from "@/lib/permissions";
+import { canManageArtifacts, canPublishOsImages } from "@/lib/permissions";
 
 const PAGE_SIZE = 20;
 
-type TypeTab = ArtifactType | "all";
+type TypeTab = ArtifactKind | "all";
 
 const TYPE_TABS: { id: TypeTab; label: string }[] = [
   { id: "all", label: "All artifacts" },
-  ...ARTIFACT_TYPES.map((value) => ({ id: value, label: ARTIFACT_TYPE_SECTION_LABELS[value] })),
+  ...ARTIFACT_KINDS.map((value) => ({ id: value, label: ARTIFACT_KIND_SECTION_LABELS[value] })),
 ];
 
-function parseType(value: string | null): ArtifactType | undefined {
-  return ARTIFACT_TYPES.find((item) => item === value);
+function parseType(value: string | null): ArtifactKind | undefined {
+  return ARTIFACT_KINDS.find((item) => item === value);
 }
 const SELECT_CLASS = "h-10 rounded-md border border-input bg-field text-foreground px-3 text-sm";
 
 export function ArtifactsPage() {
   const { organizationId = "" } = useParams();
   const { token } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const type = parseType(searchParams.get("type"));
+  // "type" is the name from before artifact kinds; old bookmarks keep their filter.
+  const type = parseType(searchParams.get("kind") ?? searchParams.get("type"));
   const [deviceTypeId, setDeviceTypeId] = useState("");
-  // `?search=` and `?version=` let a release's artifact link land on that artifact version.
-  const [version, setVersion] = useState(searchParams.get("version") ?? "");
   const [search, setSearch] = useState(searchParams.get("search") ?? "");
   const [page, setPage] = useState(1);
-  const [showUpload, setShowUpload] = useState(false);
-  const [editTypesOf, setEditTypesOf] = useState<Artifact | null>(null);
-  const [setupImage, setSetupImage] = useState<Artifact | null>(null);
+  // null: closed; "new": a new artifact; an artifact: the next version of it.
+  const [upload, setUpload] = useState<"new" | Artifact | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const orgQuery = useQuery({
@@ -67,35 +64,24 @@ export function ArtifactsPage() {
     enabled: Boolean(token && organizationId),
   });
 
-  const params: ArtifactListParams = {
-    type,
+  const params: ArtifactPackageListParams = {
+    kind: type,
     device_type_id: deviceTypeId || undefined,
-    version: version || undefined,
     search: search || undefined,
     page,
     page_size: PAGE_SIZE,
   };
-  const artifactsQuery = useQuery({
-    queryKey: ["artifacts", organizationId, params, token],
-    queryFn: () => listArtifacts(token!, organizationId, params),
+  const packagesQuery = useQuery({
+    queryKey: ["artifacts", organizationId, "packages", params, token],
+    queryFn: () => listArtifactPackages(token!, organizationId, params),
     enabled: Boolean(token && organizationId),
   });
 
   const canManage = canManageArtifacts(orgQuery.data?.current_user_role);
   const canPublish = canPublishOsImages(orgQuery.data?.current_user_role);
-  // Whoever may add devices gets the settings file offered with an OS image.
-  const canSetUpDevices = canManageFleet(orgQuery.data?.current_user_role);
-  const { onDownload, onDelete, onTogglePublished, refresh } = useArtifactActions(
-    token,
-    organizationId,
-    setError,
-  );
-  const deviceTypeNames = useMemo(
-    () => new Map((typesQuery.data ?? []).map((item) => [item.id, item.name])),
-    [typesQuery.data],
-  );
+  const { refresh } = useArtifactActions(token, organizationId, setError);
 
-  const total = artifactsQuery.data?.total ?? 0;
+  const total = packagesQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   function updateFilter(apply: () => void) {
@@ -104,7 +90,7 @@ export function ArtifactsPage() {
   }
 
   function onTypeChange(next: TypeTab) {
-    updateFilter(() => setSearchParams(next === "all" ? {} : { type: next }));
+    updateFilter(() => setSearchParams(next === "all" ? {} : { kind: next }));
   }
 
   return (
@@ -113,22 +99,41 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            Versioned files for your device types: OS images, firmware, and more.
+            What you install on devices: Docker images, Compose stacks, systemd units and OS
+            images. Each artifact keeps all its versions; all but OS images can be deployed.
           </p>
         </div>
-        {canManage && (
-          <Button onClick={() => setShowUpload(true)}>
-            {type === "os_image" ? "Upload OS image" : "Upload artifact"}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {type === "docker" && (
+            <Button variant="outline" asChild>
+              <Link to={`/organizations/${organizationId}/images`}>Registry images</Link>
+            </Button>
+          )}
+          {canManage && type !== "docker" && (
+            <Button onClick={() => setUpload("new")}>
+              {type === "os_image" ? "Upload OS image" : "Upload artifact"}
+            </Button>
+          )}
+        </div>
       </div>
 
-      <Tabs tabs={TYPE_TABS} active={type ?? "all"} onChange={onTypeChange} label="Artifact type" />
+      <Tabs
+        tabs={TYPE_TABS}
+        active={type ?? "all"}
+        onChange={onTypeChange}
+        label="Artifact kind"
+      />
+      {type === "docker" && (
+        <p className="text-sm text-muted-foreground">
+          Each push to the registry makes a version (<code>docker push</code>, see Registry
+          images). OS images are flashed with Meteor Imager or updated over the air, not deployed.
+        </p>
+      )}
 
-      <div className="grid gap-3 rounded-lg border border-border bg-card p-4 shadow-glow md:grid-cols-3">
+      <div className="grid gap-3 rounded-lg border border-border bg-card p-4 shadow-glow md:grid-cols-2">
         <Input
           aria-label="Search artifacts"
-          placeholder="Search name or file…"
+          placeholder="Search name…"
           value={search}
           onChange={(event) => updateFilter(() => setSearch(event.target.value))}
         />
@@ -145,34 +150,19 @@ export function ArtifactsPage() {
             </option>
           ))}
         </select>
-        <Input
-          aria-label="Filter by version"
-          placeholder="Version, e.g. 1.1"
-          value={version}
-          onChange={(event) => updateFilter(() => setVersion(event.target.value))}
-        />
       </div>
 
       {error && (
         <p className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">{error}</p>
       )}
 
-      <ArtifactTable
-        artifacts={artifactsQuery.data?.items ?? []}
-        canManage={canManage}
-        onDownload={(artifact) =>
-          artifact.type === "os_image" && canSetUpDevices
-            ? setSetupImage(artifact)
-            : onDownload(artifact)
-        }
-        onDelete={onDelete}
-        onTogglePublished={onTogglePublished}
-        canPublish={canPublish}
-        showType={!type}
-        deviceTypeNames={deviceTypeNames}
-        onEditDeviceTypes={setEditTypesOf}
+      <ArtifactPackageTable
         organizationId={organizationId}
-        emptyMessage={artifactsQuery.isLoading ? "Loading artifacts…" : "No artifacts found."}
+        packages={packagesQuery.data?.items ?? []}
+        canManage={canManage}
+        showKind={!type}
+        onUploadVersion={(pkg) => setUpload(pkg.latest)}
+        emptyMessage={packagesQuery.isLoading ? "Loading artifacts…" : "No artifacts found."}
       />
 
       <div className="flex items-center justify-between gap-3">
@@ -200,42 +190,21 @@ export function ArtifactsPage() {
         </div>
       </div>
 
-      {showUpload && token && (
+      {upload && token && (
         <ArtifactUploadDialog
           token={token}
           organizationId={organizationId}
           deviceTypes={typesQuery.data ?? []}
-          defaultType={type ?? "os_image"}
+          defaultType={type && UPLOAD_KINDS.includes(type) ? type : "docker_compose"}
           canPublish={canPublish}
-          onClose={() => setShowUpload(false)}
-          onUploaded={async () => {
-            setShowUpload(false);
+          basedOn={upload === "new" ? undefined : upload}
+          onClose={() => setUpload(null)}
+          onUploaded={async (artifact) => {
+            setUpload(null);
             await refresh();
-          }}
-        />
-      )}
-
-      {setupImage && token && (
-        <DeviceSetupDialog
-          token={token}
-          organizationId={organizationId}
-          canCreateKey={canManageEnrollmentKeys(orgQuery.data?.current_user_role)}
-          image={setupImage}
-          onDownloadImage={onDownload}
-          onClose={() => setSetupImage(null)}
-        />
-      )}
-
-      {editTypesOf && token && (
-        <ArtifactDeviceTypesDialog
-          token={token}
-          organizationId={organizationId}
-          artifact={editTypesOf}
-          deviceTypes={typesQuery.data ?? []}
-          onClose={() => setEditTypesOf(null)}
-          onSaved={async () => {
-            setEditTypesOf(null);
-            await refresh();
+            navigate(
+              artifactVersionsPath(organizationId, { kind: artifact.kind, name: artifact.name }),
+            );
           }}
         />
       )}

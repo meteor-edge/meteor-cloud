@@ -69,11 +69,11 @@ def test_published_can_be_set_at_upload_for_os_images_only(client: TestClient, d
     assert image.status_code == 201, image.text
     assert image.json()["published"] is True
 
-    firmware = _upload(client, org.id, headers, type="firmware", version="2.0", published="true")
-    assert firmware.status_code == 422
+    unit = _upload(client, org.id, headers, kind="systemd", version="2.0", published="true")
+    assert unit.status_code == 422
 
-    firmware = _upload(client, org.id, headers, type="firmware", version="2.0").json()
-    response = _publish(client, org.id, headers, firmware["id"])
+    unit = _upload(client, org.id, headers, kind="systemd", version="2.0").json()
+    response = _publish(client, org.id, headers, unit["id"])
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "artifact_not_publishable"
 

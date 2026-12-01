@@ -7,11 +7,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.deployments.models import Deployment, DeploymentSecret
 from app.registry.catalog import CatalogService, pin_tag
 from app.registry.models import ContainerImage, RegistryNamespace
 from app.registry.router import get_registry_service
 from app.registry.service import RegistryService
-from app.releases.models import Release, ReleaseSecret
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_user
 from tests.test_app_run import _run, ready  # noqa: F401
@@ -30,8 +30,8 @@ def _redeploy(client: TestClient, org, headers, device_id: str, **body):
     return client.post(url, headers=headers, json=body)
 
 
-def _secrets(client: TestClient, device_headers, release_id: str, key: str = "web"):
-    body = {"workload_key": key, "release_id": release_id}
+def _secrets(client: TestClient, device_headers, deployment_id: str, key: str = "web"):
+    body = {"workload_key": key, "deployment_id": deployment_id}
     return client.post("/api/v1/agent/software/secrets", headers=device_headers, json=body)
 
 
@@ -43,7 +43,7 @@ def test_secrets_reach_only_the_device(registry: TestClient, db_session: Session
         volumes=["data:/data"], resources={"memory_mb": 128},
     )  # fmt: skip
     assert run.status_code == 201, run.text
-    release_id = run.json()["release_id"]
+    deployment_id = run.json()["deployment"]["id"]
     assert "s3cret" not in run.text
     (item,) = registry.get("/api/v1/agent/software", headers=device_headers).json()
     assert item["spec"]["secret_env"] == ["KEY"]
@@ -53,15 +53,15 @@ def test_secrets_reach_only_the_device(registry: TestClient, db_session: Session
     apps = _apps(registry, org, headers, device_id)
     assert apps.json()[0]["spec"]["secret_env"] == ["KEY"]
     assert "s3cret" not in apps.text
-    row = db_session.scalar(select(ReleaseSecret))
+    row = db_session.scalar(select(DeploymentSecret))
     assert b"s3cret" not in row.sealed_value
 
-    answer = _secrets(registry, device_headers, release_id)
+    answer = _secrets(registry, device_headers, deployment_id)
     assert answer.json() == {"env": {"KEY": "s3cret"}}
     assert answer.headers["cache-control"] == "no-store"
-    assert _secrets(registry, stranger, release_id).status_code == 404
-    assert _secrets(registry, device_headers, release_id, "other").status_code == 404
-    assert _secrets(registry, headers, release_id).status_code == 401
+    assert _secrets(registry, stranger, deployment_id).status_code == 404
+    assert _secrets(registry, device_headers, deployment_id, "other").status_code == 404
+    assert _secrets(registry, headers, deployment_id).status_code == 401
 
 
 def test_redeploy_keeps_what_is_not_changed(registry: TestClient, db_session: Session, ready, fake) -> None:  # noqa: F811
@@ -73,9 +73,9 @@ def test_redeploy_keeps_what_is_not_changed(registry: TestClient, db_session: Se
     (item,) = registry.get("/api/v1/agent/software", headers=device_headers).json()
     assert (item["spec"]["ports"], item["spec"]["env"]) == (["9090:8080"], {"A": "1"})
     assert item["spec"]["image_digest"] == DIGEST_A
-    assert _secrets(registry, device_headers, second["release_id"]).json()["env"] == {"KEY": "one", "NEW": "two"}
+    assert _secrets(registry, device_headers, second["deployment"]["id"]).json()["env"] == {"KEY": "one", "NEW": "two"}
     # The first never came up, so it is no rollback target and its secrets stay away.
-    assert _secrets(registry, device_headers, first["release_id"]).status_code == 404
+    assert _secrets(registry, device_headers, first["deployment"]["id"]).status_code == 404
     clash = _redeploy(registry, org, headers, device_id, env={"KEY": "plain"})
     assert clash.status_code == 422, clash.text
     viewer = create_user(db_session, email="viewer@example.com")
@@ -119,15 +119,16 @@ def test_secret_values_are_one_line_and_not_echoed(registry: TestClient, ready) 
     assert "hunter2" not in response.text
 
 
-def test_releases_cannot_name_secrets_without_values(registry: TestClient, ready) -> None:  # noqa: F811
-    org, headers, _, _ = ready
-    spec = {"container_name": "x", "image": "nginx", "secret_env": ["KEY"]}
+def test_a_deploy_cannot_name_secrets_without_values(registry: TestClient, ready) -> None:  # noqa: F811
+    org, headers, device_id, _ = ready
+    artifact_id = _run(registry, org, headers, device_id).json()["artifact_id"]
     response = registry.post(
-        f"/api/v1/organizations/{org.id}/releases",
+        f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"name": "x", "version": "1", "kind": "docker", "spec": spec},
+        json={"artifact_id": artifact_id, "target": {"device_ids": [device_id]}, "overrides": {"secret_env": ["KEY"]}},
     )
     assert response.status_code == 422
+    assert response.json()["error"]["code"] == "override_not_allowed"
 
 
 def test_a_deleted_organization_leaves_no_images(registry: TestClient, db_session: Session, ready, fake) -> None:  # noqa: F811
@@ -139,7 +140,7 @@ def test_a_deleted_organization_leaves_no_images(registry: TestClient, db_sessio
     CatalogService(db_session, registry_settings(), fake).reconcile()
     assert not fake.images["acme/team/web"]
     assert fake.images["unknown/app"]
-    assert db_session.scalar(select(Release.id).where(Release.organization_id == org.id)) is None
+    assert db_session.scalar(select(Deployment.id).where(Deployment.organization_id == org.id)) is None
 
 
 def test_a_full_quota_stops_pushes_only(
@@ -187,34 +188,34 @@ def test_unknown_settings_are_refused(registry: TestClient, ready) -> None:  # n
     assert _redeploy(registry, org, headers, device_id, resources={"cpus": 1}).status_code == 422
 
 
-def _report(client: TestClient, device_headers, release_id: str, sync_status: str, **more) -> None:
+def _report(client: TestClient, device_headers, deployment_id: str, sync_status: str, **more) -> None:
     item = {
-        "workload_key": "web", "installed_release_id": release_id, "health": "healthy", "sync_status": sync_status,
-        **more,
+        "workload_key": "web", "installed_deployment_id": deployment_id, "health": "healthy",
+        "sync_status": sync_status, **more,
     }  # fmt: skip
     answer = client.post("/api/v1/agent/heartbeat", headers=device_headers, json={"software_report": [item]})
     assert answer.status_code == 200, answer.text
 
 
-def test_a_report_about_a_replaced_release_does_not_finish_the_new_one(registry: TestClient, ready) -> None:  # noqa: F811
+def test_a_report_about_a_replaced_deploy_does_not_finish_the_new_one(registry: TestClient, ready) -> None:  # noqa: F811
     org, headers, device_id, device_headers = ready
-    first = _run(registry, org, headers, device_id).json()["release_id"]
+    first = _run(registry, org, headers, device_id).json()["deployment"]["id"]
     second = _redeploy(registry, org, headers, device_id, env={"A": "2"}).json()
     url = f"/api/v1/organizations/{org.id}/deployments/{second['deployment']['id']}"
     _report(registry, device_headers, first, "in_sync")
     assert registry.get(url, headers=headers).json()["devices"][0]["status"] == "updating"
-    _report(registry, device_headers, second["release_id"], "in_sync")
+    _report(registry, device_headers, second["deployment"]["id"], "in_sync")
     assert registry.get(url, headers=headers).json()["devices"][0]["status"] == "succeeded"
 
 
 def test_a_late_rollback_report_does_not_fail_the_new_deploy(registry: TestClient, ready) -> None:  # noqa: F811
     org, headers, device_id, device_headers = ready
-    first = _run(registry, org, headers, device_id).json()["release_id"]
+    first = _run(registry, org, headers, device_id).json()["deployment"]["id"]
     fixed = _redeploy(registry, org, headers, device_id, env={"A": "2"}).json()
     url = f"/api/v1/organizations/{org.id}/deployments/{fixed['deployment']['id']}"
     _report(registry, device_headers, first, "rolled_back", revision=1, last_error="Rolled back to 0")
     (device,) = registry.get(url, headers=headers).json()["devices"]
     assert device["status"] not in {"failed", "succeeded"}
     assert device["last_error"] is None
-    _report(registry, device_headers, fixed["release_id"], "in_sync", revision=2)
+    _report(registry, device_headers, fixed["deployment"]["id"], "in_sync", revision=2)
     assert registry.get(url, headers=headers).json()["devices"][0]["status"] == "succeeded"

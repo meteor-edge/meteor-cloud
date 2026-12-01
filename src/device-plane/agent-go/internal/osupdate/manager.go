@@ -37,7 +37,7 @@ type Caller interface {
 	Call(ctx context.Context, op string, params, out any) error
 }
 
-// Target is the desired os_image item.
+// Target is the desired os_update item.
 type Target struct {
 	ReleaseID  string
 	Version    string

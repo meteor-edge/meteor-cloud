@@ -34,7 +34,7 @@ function enrollmentKey(fields: Partial<EnrollmentApiKey>): EnrollmentApiKey {
   };
 }
 
-const image = { id: "img-1", name: "Meteor OS", version: "1.0", type: "os_image" } as Artifact;
+const image = { id: "img-1", name: "Meteor OS", version: "1.0", kind: "os_image" } as Artifact;
 
 beforeEach(() => {
   vi.mocked(createDeviceConfig).mockReset().mockResolvedValue({

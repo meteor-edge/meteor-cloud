@@ -19,6 +19,7 @@ from app.history.models import PlatformEventOutbox
 from app.history.relay import relay_batch
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_user
+from tests.deploy_helpers import current_deployment
 from tests.test_deployments import _register_device, _setup_release
 
 
@@ -65,7 +66,7 @@ def _deploy_and_succeed(client: TestClient, db_session: Session):
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
     )
     assert created.status_code in (200, 201), created.text
     heartbeat = client.post(
@@ -75,7 +76,7 @@ def _deploy_and_succeed(client: TestClient, db_session: Session):
             "software_report": [
                 {
                     "workload_key": "camera-agent.service",
-                    "installed_release_id": release["id"],
+                    "installed_deployment_id": current_deployment(client, reg["device_token"]),
                     "installed_version": release["version"],
                     "health": "healthy",
                     "sync_status": "in_sync",
@@ -98,7 +99,7 @@ def test_deployment_status_changes_are_written_to_the_outbox(
     last = rows[-1]
     assert last.stream == "meteor.deployments" and last.type == "deployment.device.succeeded"
     assert last.organization_id == org.id and str(last.device_id) == reg["device_id"]
-    assert last.data["deployment_id"] == deployment["id"] and last.data["release_id"] == release["id"]
+    assert last.data["deployment_id"] == deployment["id"] and last.data["artifact_id"] == release["id"]
     assert last.data["previous_status"] == statuses[-2]
     assert rows[0].data["previous_status"] is None
 
@@ -197,7 +198,7 @@ def test_history_endpoints(client: TestClient, db_session: Session, history_on: 
                             "status": "succeeded",
                             "previous_status": "installing",
                             "deployment_id": deployment["id"],
-                            "release_id": release["id"],
+                            "artifact_id": release["id"],
                             "seconds": 42.5,
                         },
                     }
@@ -232,7 +233,7 @@ def test_history_endpoints(client: TestClient, db_session: Session, history_on: 
     assert history.status_code == 200, history.text
     item = history.json()["items"][0]
     assert item["status"] == "succeeded" and item["seconds"] == 42.5
-    assert item["release_name"] == "camera-agent" and item["release_version"] == "1.2.0"
+    assert item["artifact_name"] == "camera-agent" and item["artifact_version"] == "1.2.0"
 
     apps = client.get(f"{base}/devices/{device_id}/apps", headers=headers)
     assert apps.status_code == 200, apps.text
@@ -373,14 +374,10 @@ def test_lwt_offline_right_after_online_is_ignored() -> None:
     def ev(at: datetime, status: str) -> dict:
         return {"time": at.isoformat(), "data": {"status": status}}
 
-    assert debounce_status_changes([(online_at, "online"), (lwt_at, "offline")]) == [
-        (online_at, "online")
-    ]
+    assert debounce_status_changes([(online_at, "online"), (lwt_at, "offline")]) == [(online_at, "online")]
 
     dp = _PagedStatus([[ev(online_at, "online"), ev(lwt_at, "offline")]], previous=None)
-    body = device_availability(
-        dp, organization_id=uuid.uuid4(), device_id=uuid.uuid4(), range_="1h", now=now
-    )
+    body = device_availability(dp, organization_id=uuid.uuid4(), device_id=uuid.uuid4(), range_="1h", now=now)
     assert body.offline_count == 0
     assert body.segments[-1].status == "online"
     # Unknown time before the first status does not count toward uptime.
@@ -394,9 +391,7 @@ def test_debounce_uses_latest_online_for_race_window() -> None:
     first = datetime(2026, 11, 15, 11, 0, tzinfo=UTC)
     reconfirm = first + timedelta(minutes=20)
     lwt = reconfirm + timedelta(milliseconds=400)
-    assert debounce_status_changes(
-        [(first, "online"), (reconfirm, "online"), (lwt, "offline")]
-    ) == [(first, "online")]
+    assert debounce_status_changes([(first, "online"), (reconfirm, "online"), (lwt, "offline")]) == [(first, "online")]
 
 
 def test_live_online_splits_from_last_seen_not_whole_interval() -> None:

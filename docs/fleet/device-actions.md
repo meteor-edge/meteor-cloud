@@ -38,8 +38,7 @@ actions only move on heartbeats.
 Each heartbeat carries `capabilities.actions` and `capabilities.deploy_kinds`: what the
 agent's code can do. The console offers only those actions, and the API refuses an
 action the device's agent did not list (`409 action_unsupported`). A deployment skips
-a device whose agent does not list the release's kind ("The device's agent cannot
-install … releases."), as it already skipped a device without the runtime. An agent
+a device whose agent does not list the artifact's kind, as it already skipped a device without the runtime. An agent
 that sends no list (older releases) keeps every action and kind.
 
 ## Module health and remote repair

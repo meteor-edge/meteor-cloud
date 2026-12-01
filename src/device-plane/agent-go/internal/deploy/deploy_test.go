@@ -31,8 +31,8 @@ var tarball = []byte("docker save tarball (simulated)\n")
 
 func dockerItem(release, version string, revision int, spec map[string]any) map[string]any {
 	return map[string]any{
-		"workload_key": "demo-app", "kind": "docker", "release_id": release, "release_name": "demo",
-		"release_version": version, "artifact_id": nil, "revision": revision, "artifact_sha256": nil, "spec": spec,
+		"workload_key": "demo-app", "kind": "docker", "deployment_id": release, "artifact_name": "demo",
+		"artifact_version": version, "artifact_id": nil, "revision": revision, "artifact_sha256": nil, "spec": spec,
 	}
 }
 
@@ -108,7 +108,7 @@ func TestOutcomesAreSentAtOnceAndKeptUntilAccepted(t *testing.T) {
 	e.cp.On("POST", "/api/v1/agent/heartbeat", fakecp.Fail(503, "unavailable"))
 	e.desire(dockerItem(rel2, "2", 2, map[string]any{"image": "nginx:2"}))
 	e.cycle()
-	if r := e.pending()["demo-app"]; r["installed_release_id"] != rel2 {
+	if r := e.pending()["demo-app"]; r["installed_deployment_id"] != rel2 {
 		t.Fatalf("outcome lost when the send failed: %v", e.pending())
 	}
 }
@@ -123,7 +123,7 @@ func TestRefusals(t *testing.T) {
 			it := dockerItem(rel1, "1", 1, map[string]any{})
 			it["kind"] = "vm"
 			e.desire(it)
-		}, want: "Unsupported release kind: 'vm'"},
+		}, want: "Unsupported deploy kind: 'vm'"},
 		{name: "unsigned", setup: func(e *env) {
 			e.cp.On("GET", "/api/v1/agent/software", fakecp.OK([]any{dockerItem(rel1, "1", 1, map[string]any{"image": "nginx"})}))
 		}, want: "Desired software is not signed; refusing to install it."},
@@ -149,9 +149,9 @@ func TestRefusals(t *testing.T) {
 			it := dockerItem(rel1, "1", 1, map[string]any{})
 			it["kind"] = "systemd"
 			e.desire(it)
-		}, want: "systemd release is missing an artifact_id."},
+		}, want: "systemd deploy is missing an artifact_id."},
 		{name: "docker without image", setup: func(e *env) { e.desire(dockerItem(rel1, "1", 1, map[string]any{})) },
-			want: "docker release needs an image name or a tarball artifact."},
+			want: "docker deploy needs an image name or a tarball artifact."},
 		{name: "no compose on the device", setup: func(e *env) {
 			e.d.Host.Run = func(context.Context, string, ...string) bool { return false }
 			it := dockerItem(rel1, "1", 1, map[string]any{})
@@ -163,7 +163,7 @@ func TestRefusals(t *testing.T) {
 			it := dockerItem(rel1, "1", 1, map[string]any{"meteorcloud": map[string]any{"application": "app-1"}})
 			it["kind"], it["artifact_id"] = "systemd", art1
 			e.desire(it)
-		}, want: "A MeteorCloud application binding needs a docker or docker_compose release."},
+		}, want: "A MeteorCloud application binding needs a docker or docker_compose workload."},
 		{name: "container exits right away", setup: func(e *env) {
 			e.host.broken["nginx"] = true
 			e.desire(dockerItem(rel1, "1", 1, map[string]any{"image": "nginx"}))
@@ -222,7 +222,7 @@ func TestBrokenReleaseRollsBack(t *testing.T) {
 	e.host.broken["demo:2"] = true
 	e.desire(dockerItem(rel2, "2.0", 2, map[string]any{"image": "demo:2", "health_check": gate}))
 	got := e.cycle()["demo-app"]
-	if got.status() != statusRolledBack || got["installed_release_id"] != rel1 || got["installed_version"] != "1.0" ||
+	if got.status() != statusRolledBack || got["installed_deployment_id"] != rel1 || got["installed_version"] != "1.0" ||
 		got.health() != "healthy" || !strings.HasPrefix(got.lastError(), "Rolled back to 1.0: container demo-app is not running") {
 		t.Fatalf("report %v", got)
 	}
@@ -306,8 +306,8 @@ func TestComposeAppDeploys(t *testing.T) {
 	e := newEnv(t)
 	bundle := composeBundle(t)
 	it := map[string]any{
-		"workload_key": "shop", "kind": "docker_compose", "release_id": rel1, "release_name": "shop",
-		"release_version": "1.2.0", "artifact_id": art1, "revision": 1, "artifact_sha256": sha(bundle),
+		"workload_key": "shop", "kind": "docker_compose", "deployment_id": rel1, "release_name": "shop",
+		"artifact_version": "1.2.0", "artifact_id": art1, "revision": 1, "artifact_sha256": sha(bundle),
 		"spec": map[string]any{"project_name": "shop", "env": map[string]any{"TAG": "1.2.0", "REPLICAS": 2}},
 	}
 	e.desire(it)
@@ -339,8 +339,8 @@ func TestBoundComposeAppGetsCredentials(t *testing.T) {
 		"application_id": "a1", "organization_id": "o1", "device_id": agenttest.DeviceID, "environment": "production",
 	}))
 	e.desire(map[string]any{
-		"workload_key": "shop", "kind": "docker_compose", "release_id": rel1, "release_name": "shop",
-		"release_version": "1.0", "artifact_id": art1, "revision": 1, "artifact_sha256": sha(bundle),
+		"workload_key": "shop", "kind": "docker_compose", "deployment_id": rel1, "release_name": "shop",
+		"artifact_version": "1.0", "artifact_id": art1, "revision": 1, "artifact_sha256": sha(bundle),
 		"spec": map[string]any{"meteorcloud": map[string]any{"application": "app-1"}},
 	})
 	e.artifact(art1, bundle)
@@ -510,7 +510,7 @@ func TestSecretsVolumesAndLimits(t *testing.T) {
 		t.Errorf("volumes %v", run.Volumes)
 	}
 	calls := e.cp.Calls("POST", path)
-	if b := calls[len(calls)-1].Body; b["release_id"] != release || b["workload_key"] != "demo-app" {
+	if b := calls[len(calls)-1].Body; b["deployment_id"] != release || b["workload_key"] != "demo-app" {
 		t.Errorf("body %v", b)
 	}
 }

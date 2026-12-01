@@ -163,7 +163,7 @@ func TestApplyFailures(t *testing.T) {
 		out  map[string]helper.DockerOutput
 		want string
 	}{
-		{name: "no image", spec: runtime.Spec{}, want: "A docker release needs an image name or a loadable tarball."},
+		{name: "no image", spec: runtime.Spec{}, want: "A docker deploy needs an image name or a loadable tarball."},
 		{name: "run fails", spec: runtime.Spec{"image": "x"}, out: map[string]helper.DockerOutput{"docker.run": {OK: false, Output: "pull access denied"}},
 			want: "docker run app failed: pull access denied"},
 		{name: "load reports nothing", art: "/a/t.tar", spec: runtime.Spec{}, out: map[string]helper.DockerOutput{"docker.load": {OK: true, Output: "ok"}},

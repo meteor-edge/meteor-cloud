@@ -62,7 +62,7 @@ jobs:
           - { name: backend, context: src/control-plane }
           - { name: data-api, context: src/data-plane/go }
           - { name: mosquitto, context: src/data-plane/broker/mosquitto }
-          - { name: console, context: console }
+          - { name: console, context: console, build_contexts: docs=docs }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -89,6 +89,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
+          build-contexts: ${{ matrix.build_contexts }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}

@@ -1,4 +1,11 @@
-"""Release kind registry: which artifact types and specs each kind accepts."""
+"""Artifact kinds and their install specs.
+
+The kind says how a device applies an artifact (``docker``, ``systemd``, …). Kinds a
+device installs as a workload carry an install ``spec``, validated by the kind's model
+here: unit name, container name, ports, compose project, health check. The ``docker``,
+``docker_compose`` and ``systemd`` values are the same strings the device agent and the
+signed desired software use for workload kinds, so they must not be renamed.
+"""
 
 from __future__ import annotations
 
@@ -9,33 +16,34 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.artifacts.models import ArtifactType
 from app.core.exceptions import ValidationAppError
 
 
-class ReleaseKind(enum.StrEnum):
-    SYSTEMD = "systemd"
+class ArtifactKind(enum.StrEnum):
+    # firmware, configuration and other were removed (migration 0014): nothing installed them.
+    # A flashable disk image (.img/.img.xz) for the public OS image API and the imager.
+    OS_IMAGE = "os_image"
+    # An A/B update of the whole root filesystem for devices already running an A/B image
+    # (docs/fleet/os-updates.md): a Mender .mender file, or a Kairos image in the registry.
+    OS_UPDATE = "os_update"
     DOCKER = "docker"
     DOCKER_COMPOSE = "docker_compose"
-    # The whole root filesystem, A/B (docs/fleet/os-updates.md). One per device: workload "os".
-    OS_IMAGE = "os_image"
+    SYSTEMD = "systemd"
 
 
-# The workload key of OS releases; no app workload may use it.
-OS_WORKLOAD_KEY = "os"
+class ArtifactSource(enum.StrEnum):
+    """Where an artifact's content is: exactly one of these."""
 
-# Artifact type required for each kind. docker may omit an artifact when pulling by image.
-REQUIRED_ARTIFACT_TYPE: dict[ReleaseKind, ArtifactType | None] = {
-    ReleaseKind.SYSTEMD: ArtifactType.SYSTEMD,
-    ReleaseKind.DOCKER: ArtifactType.DOCKER,
-    ReleaseKind.DOCKER_COMPOSE: ArtifactType.DOCKER_COMPOSE,
-    # Mender: a .mender file. Kairos: none (an OCI image in the registry).
-    ReleaseKind.OS_IMAGE: None,
-}
+    # Bytes in object storage, with a SHA-256.
+    FILE = "file"
+    # An image in the organization's own registry, pinned by manifest digest.
+    REGISTRY_IMAGE = "registry_image"
+    # An image in another registry, pinned by digest when it can be resolved.
+    EXTERNAL_IMAGE = "external_image"
 
 
 class HealthCheck(BaseModel):
-    """Wait for the workload after an update; roll back to the previous release if it fails.
+    """Wait for the workload after an update; roll back to the previous version if it fails.
 
     The agent counts the workload as healthy when the runtime says so (unit active,
     container running and its HEALTHCHECK passing) and ``http_url``, if set, answers
@@ -92,7 +100,7 @@ class DockerSpec(BaseModel):
     image: str | None = Field(default=None, max_length=512)
     # "meteorcloud": image is in the organization's own registry (docs/registry.md).
     registry: Literal["meteorcloud"] | None = None
-    # sha256 manifest digest the device pulls instead of the tag; set when the release is saved.
+    # sha256 manifest digest the device pulls instead of the tag; set when it is saved.
     image_digest: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
     ports: list[str] = Field(default_factory=list)
     env: dict[str, str] = Field(default_factory=dict)
@@ -103,7 +111,7 @@ class DockerSpec(BaseModel):
     # "data:/var/lib/app" or "data:/etc/app:ro": named volumes of this app. Never a path on the device.
     volumes: list[str] = Field(default_factory=list, max_length=20)
     resources: DockerResources | None = None
-    # Names of environment variables whose values are stored encrypted (ReleaseSecret).
+    # Names of environment variables whose values are stored encrypted (release secrets for now).
     secret_env: list[str] = Field(default_factory=list, max_length=100)
 
     @field_validator("volumes")
@@ -167,18 +175,21 @@ class DockerComposeSpec(BaseModel):
         return cleaned
 
 
+# The workload key of OS updates; no app workload may use it.
+OS_WORKLOAD_KEY = "os"
+
 _ARTIFACT_NAME_RE = r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$"
 _SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 
-class OsImageSpec(BaseModel):
-    """An A/B OS release (docs/fleet/os-updates.md).
+class OsUpdateSpec(BaseModel):
+    """An A/B OS update (docs/fleet/os-updates.md).
 
     ``engine`` must be the one in the device's image (``capabilities.os.engine``).
     ``artifact_name`` is what the device reports as booted once the update runs: the
-    agent compares it to decide that the new OS came up. Mender releases carry a
-    ``.mender`` artifact (type ``os_update``); Kairos releases name an OCI image in the
-    organization's registry (``registry: meteorcloud``), pinned to its digest on save.
+    agent compares it to decide that the new OS came up. A Mender update is an uploaded
+    ``.mender`` file; a Kairos update is an image in the organization's registry, whose
+    reference and digest come from the artifact (``image``, ``image_digest``, ``registry``).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -191,6 +202,7 @@ class OsImageSpec(BaseModel):
     min_agent_version: str | None = Field(default=None, pattern=r"^\d+\.\d+\.\d+$")
     # How long the new OS has, after it booted, to pass its checks before it is rolled back.
     commit_timeout_seconds: int = Field(default=600, ge=60, le=3600)
+    # Kairos only, set from the artifact at deploy time.
     registry: Literal["meteorcloud"] | None = None
     image: str | None = Field(default=None, max_length=512)
     image_digest: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
@@ -216,128 +228,81 @@ def version_tuple(version: str | None) -> tuple[int, int, int] | None:
     return (int(match[1]), int(match[2]), int(match[3])) if match else None
 
 
-_SPEC_MODELS: dict[ReleaseKind, type[BaseModel]] = {
-    ReleaseKind.SYSTEMD: SystemdSpec,
-    ReleaseKind.DOCKER: DockerSpec,
-    ReleaseKind.DOCKER_COMPOSE: DockerComposeSpec,
-    ReleaseKind.OS_IMAGE: OsImageSpec,
+# Kinds a device installs as a workload, and the model of their install spec.
+SPEC_MODELS: dict[ArtifactKind, type[BaseModel]] = {
+    ArtifactKind.SYSTEMD: SystemdSpec,
+    ArtifactKind.DOCKER: DockerSpec,
+    ArtifactKind.DOCKER_COMPOSE: DockerComposeSpec,
+    ArtifactKind.OS_UPDATE: OsUpdateSpec,
 }
 
+# Describe where an image is; on an artifact that is its source (image_ref, image_digest), not the spec.
+_IMAGE_SOURCE_FIELDS = ("registry", "image_digest")
+# An OS update's image is its source too.
+_OS_SOURCE_FIELDS = ("registry", "image", "image_digest")
 
-def validate_release_spec(kind: ReleaseKind, spec: dict[str, Any]) -> dict[str, Any]:
-    """Validate and normalize kind-specific install config.
 
-    Raise ValidationAppError when the spec does not match the kind.
+def normalize_spec(model: type[BaseModel], spec: dict[str, Any]) -> dict[str, Any]:
+    """Validate ``spec`` with ``model`` and drop empty optional fields.
+
+    Specs are signed and compared, so a field that is not set is left out rather than
+    stored as null or empty: specs saved before a field existed keep the same shape.
+    Pydantic's ValidationError propagates.
     """
-    model = _SPEC_MODELS[kind]
-    try:
-        validated = model.model_validate(spec).model_dump()
-    except Exception as exc:
-        raise ValidationAppError(
-            "invalid_release_spec",
-            f"Invalid {kind.value} release spec: {exc}",
-        ) from exc
+    validated = model.model_validate(spec).model_dump()
     if validated.get("health_check") is None:
         validated.pop("health_check", None)
-    # Unbound workloads keep the spec shape they had before application bindings existed.
     if validated.get("meteorcloud") is None:
         validated.pop("meteorcloud", None)
     for optional in ("volumes", "resources", "secret_env", "registry_images", "compatible_device_types"):
         if not validated.get(optional):
             validated.pop(optional, None)
-    for nullable in ("registry", "image", "min_agent_version") if kind == ReleaseKind.OS_IMAGE else ("registry",):
-        if validated.get(nullable) is None:
-            validated.pop(nullable, None)
+    nullable = ("registry", "image", "min_agent_version") if model is OsUpdateSpec else ("registry",)
+    for name in nullable:
+        if validated.get(name) is None:
+            validated.pop(name, None)
     if "image_digest" in validated and validated["image_digest"] is None:
         validated.pop("image_digest")
-    if kind != ReleaseKind.OS_IMAGE and workload_key_from_spec(kind, validated) == OS_WORKLOAD_KEY:
-        raise ValidationAppError(
-            "invalid_release_spec", f"{OS_WORKLOAD_KEY!r} is reserved for OS releases; choose another name."
-        )
     return validated
 
 
-def validate_artifact_for_kind(
-    *,
-    kind: ReleaseKind,
-    artifact_type: ArtifactType | None,
-    artifact_id: Any,
-    spec: dict[str, Any],
-) -> None:
-    """Enforce artifact presence and type rules for a release kind.
+def validate_artifact_spec(kind: ArtifactKind, spec: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The normalized install spec of an artifact of this kind, or None without one.
 
-    Raise ValidationAppError when the combination is invalid.
+    Only kinds in ``SPEC_MODELS`` take a spec; a spec is optional when the artifact is
+    created (deploys will require it). Raise ValidationAppError (``invalid_artifact_spec``)
+    for a spec that does not match the kind, a spec on a kind without one, or image source
+    fields in the spec.
     """
-    required = REQUIRED_ARTIFACT_TYPE[kind]
-    if kind == ReleaseKind.OS_IMAGE:
-        _validate_os_artifact(artifact_type=artifact_type, artifact_id=artifact_id, spec=spec)
-        return
-    if kind == ReleaseKind.DOCKER:
-        has_image = bool(spec.get("image"))
-        has_artifact = artifact_id is not None
-        if spec.get("registry") and (has_artifact or not has_image):
+    if spec is None:
+        return None
+    model = SPEC_MODELS.get(kind)
+    if model is None:
+        if spec:
             raise ValidationAppError(
-                "invalid_release_spec",
-                "A release from the container registry needs an image name and no artifact.",
+                "invalid_artifact_spec",
+                f"A {kind.value} artifact has no install spec.",
             )
-        if not has_image and not has_artifact:
-            raise ValidationAppError(
-                "invalid_release_spec",
-                "A docker release needs either an image name or a docker artifact tarball.",
-            )
-        if has_artifact and artifact_type is not None and artifact_type != ArtifactType.DOCKER:
-            raise ValidationAppError(
-                "artifact_type_mismatch",
-                f"A docker release requires a docker artifact, not {artifact_type.value}.",
-            )
-        return
-
-    if artifact_id is None or artifact_type is None:
+        return None
+    source_fields = _OS_SOURCE_FIELDS if kind == ArtifactKind.OS_UPDATE else _IMAGE_SOURCE_FIELDS
+    present = [name for name in source_fields if spec.get(name) is not None]
+    if present:
         raise ValidationAppError(
-            "artifact_required",
-            f"A {kind.value} release requires an artifact.",
+            "invalid_artifact_spec",
+            f"{', '.join(present)} describe where an image is and are not part of an artifact spec.",
         )
-    if required is not None and artifact_type != required:
+    try:
+        return normalize_spec(model, spec)
+    except Exception as exc:
         raise ValidationAppError(
-            "artifact_type_mismatch",
-            f"A {kind.value} release requires a {required.value} artifact, not {artifact_type.value}.",
-        )
-
-
-def _validate_os_artifact(*, artifact_type: ArtifactType | None, artifact_id: Any, spec: dict[str, Any]) -> None:
-    if spec.get("engine", "mender") == "kairos":
-        if artifact_id is not None or spec.get("registry") != "meteorcloud" or not spec.get("image"):
-            raise ValidationAppError(
-                "invalid_release_spec",
-                "A Kairos OS release names an image in the container registry (registry: meteorcloud) "
-                "and has no artifact.",
-            )
-        return
-    if spec.get("registry") or spec.get("image") or spec.get("image_digest"):
-        raise ValidationAppError("invalid_release_spec", "A Mender OS release has no container image.")
-    if artifact_id is None or artifact_type is None:
-        raise ValidationAppError("artifact_required", "A Mender OS release requires a .mender artifact (os_update).")
-    if artifact_type != ArtifactType.OS_UPDATE:
-        raise ValidationAppError(
-            "artifact_type_mismatch",
-            f"A Mender OS release requires an os_update artifact (.mender), not {artifact_type.value}.",
-        )
-
-
-def workload_key_from_spec(kind: ReleaseKind, spec: dict[str, Any]) -> str:
-    """Stable per-device workload key derived from the install spec."""
-    if kind == ReleaseKind.OS_IMAGE:
-        return OS_WORKLOAD_KEY
-    if kind == ReleaseKind.SYSTEMD:
-        return str(spec["unit_name"])
-    if kind == ReleaseKind.DOCKER:
-        return str(spec["container_name"])
-    return str(spec["project_name"])
+            "invalid_artifact_spec",
+            f"Invalid {kind.value} artifact spec: {exc}",
+        ) from exc
 
 
 @dataclass(frozen=True)
 class HostPortBinding:
-    """A port a docker release binds on the device itself (the left side of ``host:container``)."""
+    """A port a docker workload binds on the device itself (the left side of ``host:container``)."""
 
     port: int
     host_ip: str | None
@@ -384,11 +349,11 @@ def _split_port_entry(raw: Any) -> tuple[str | None, str, str] | None:
 
 
 def docker_host_ports(spec: dict[str, Any]) -> list[HostPortBinding]:
-    """Host ports a docker release spec publishes, from Docker's ``ports`` short syntax.
+    """Host ports a docker spec publishes, from Docker's ``ports`` short syntax.
 
     ``"8080:80"``, ``"127.0.0.1:8080:80"``, ``"[::1]:8080:80"``, ``"8000-8001:8000-8001"`` and
     ``"8080:80/udp"`` bind host ports; ``"80"`` (container only) gets a random host port and
-    cannot conflict, so it is left out. Unparseable entries are skipped. New releases cannot
+    cannot conflict, so it is left out. Unparseable entries are skipped. New specs cannot
     declare a host range of ``_MAX_RANGE`` ports or more (see ``DockerSpec``).
     """
     bindings: list[HostPortBinding] = []

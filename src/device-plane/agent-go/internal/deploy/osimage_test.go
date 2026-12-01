@@ -117,8 +117,8 @@ func lastOS(e *env) report {
 
 func osItem(revision int) map[string]any {
 	return map[string]any{
-		"workload_key": "os", "kind": "os_image", "release_id": relOS1, "release_name": "meteor-os",
-		"release_version": "2.0", "artifact_id": artOS, "artifact_sha256": sha(osImage), "revision": revision,
+		"workload_key": "os", "kind": "os_update", "deployment_id": relOS1,
+		"artifact_version": "2.0", "artifact_id": artOS, "artifact_sha256": sha(osImage), "revision": revision,
 		"spec": map[string]any{"engine": "mender", "artifact_name": "meteor-os-2", "commit_timeout_seconds": float64(600)},
 	}
 }
@@ -153,7 +153,7 @@ func TestOSUpdateEndToEnd(t *testing.T) {
 	o.rebootInto(t, e.d.Paths.Root)
 	reports = e.cycle()
 	got := reports["os"]
-	if got.status() != statusInSync || got.health() != "healthy" || got["installed_release_id"] != relOS1 || got["revision"] == nil {
+	if got.status() != statusInSync || got.health() != "healthy" || got["installed_deployment_id"] != relOS1 || got["revision"] == nil {
 		t.Fatalf("os report after reboot %v", got)
 	}
 	if e.host.count("os.commit") != 1 || o.pending {

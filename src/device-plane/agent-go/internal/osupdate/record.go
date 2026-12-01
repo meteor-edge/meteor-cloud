@@ -1,5 +1,5 @@
 // Package osupdate is the agent side of A/B OS updates: the persisted state
-// machine that takes one os_image release from download to commit or
+// machine that takes one os_update deploy from download to commit or
 // rollback, across the reboot. The engine itself (internal/osengine) runs as
 // root through the helper's os.* operations; this package never runs it.
 //
@@ -31,7 +31,7 @@ import (
 const WorkloadKey = "os"
 
 // Kind is the release kind.
-const Kind = "os_image"
+const Kind = "os_update"
 
 // Files in the agent's state directory.
 const (
@@ -213,7 +213,7 @@ func Busy(st *state.Store) bool {
 	return err != nil || r.Phase.Busy()
 }
 
-// Spec is the os_image part of a release spec (common.json os_image spec).
+// Spec is the os_update part of a deploy spec (common.json os_update spec).
 type Spec struct {
 	Engine        string
 	ArtifactName  string

@@ -8,16 +8,20 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.deployments.kinds import WorkloadKind
 from app.deployments.snapshot_schemas import WorkloadSnapshot
 from app.deployments.software_models import SoftwareHealth, SoftwareSyncStatus
-from app.releases.kinds import ReleaseKind
 
 
-class ReleaseSummary(BaseModel):
-    id: uuid.UUID
+class DeploySummary(BaseModel):
+    """The Deploy a workload points at and the artifact version it installs."""
+
+    deployment_id: uuid.UUID
+    deployment_name: str | None = None
+    artifact_id: uuid.UUID
     name: str
     version: str
-    kind: ReleaseKind
+    kind: WorkloadKind
 
 
 class DeviceSoftwareResponse(BaseModel):
@@ -27,21 +31,21 @@ class DeviceSoftwareResponse(BaseModel):
     organization_id: uuid.UUID
     device_id: uuid.UUID
     workload_key: str
-    kind: ReleaseKind
-    desired_release_id: uuid.UUID | None
+    kind: WorkloadKind
+    desired_deployment_id: uuid.UUID | None
     desired_revision: int
     desired_spec: dict[str, Any]
-    desired_release: ReleaseSummary | None = None
-    installed_release_id: uuid.UUID | None
+    desired: DeploySummary | None = None
+    installed_deployment_id: uuid.UUID | None
     installed_version: str | None
-    installed_release: ReleaseSummary | None = None
+    installed: DeploySummary | None = None
     health: str
     sync_status: str
     progress_percent: int
     attempt_count: int
     last_error: str | None
     stopped_by_user: bool = False
-    # OS releases: the A/B update phase while one runs.
+    # OS updates: the A/B update phase while one runs.
     phase: str | None = None
     reported_at: datetime | None
     created_at: datetime
@@ -60,10 +64,13 @@ class DesiredSoftwareItem(BaseModel):
     """What the agent should install for one workload."""
 
     workload_key: str
-    kind: ReleaseKind
-    release_id: uuid.UUID
-    release_name: str
-    release_version: str
+    kind: WorkloadKind
+    # Identifies what to install, with ``revision``: a new Deploy is a new install.
+    deployment_id: uuid.UUID
+    artifact_name: str
+    artifact_version: str
+    # Set for uploaded files only: the agent downloads it and checks artifact_sha256.
+    # Images are pulled by the reference and digest in ``spec``.
     artifact_id: uuid.UUID | None
     revision: int
     spec: dict[str, Any]
@@ -78,7 +85,7 @@ class SoftwareReportItem(BaseModel):
     """Agent-reported status for one workload."""
 
     workload_key: str
-    installed_release_id: uuid.UUID | None = None
+    installed_deployment_id: uuid.UUID | None = None
     installed_version: str | None = Field(default=None, max_length=64)
     health: SoftwareHealth = SoftwareHealth.UNKNOWN
     sync_status: SoftwareSyncStatus | None = None
@@ -88,7 +95,7 @@ class SoftwareReportItem(BaseModel):
     stopped_by_user: bool = False
     # Added in v1 (additive): the desired revision this report is about.
     revision: int | None = Field(default=None, ge=0)
-    # Added in v1 (additive): OS releases, the A/B update phase (absent when none runs).
+    # Added in v1 (additive): OS updates, the A/B update phase (absent when none runs).
     phase: Literal["downloading", "installing", "rebooting", "verifying", "rolling_back"] | None = None
 
     @field_validator("installed_version")

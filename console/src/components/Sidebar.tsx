@@ -2,14 +2,11 @@ import {
   Activity,
   BellRing,
   BookOpen,
-  Boxes,
   Building2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircuitBoard,
-  Container,
-  HardDrive,
   House,
   Layers,
   LayoutDashboard,
@@ -18,16 +15,15 @@ import {
   LogIn,
   Mail,
   Package,
-  Rocket,
   Router,
-  Send,
+  Rocket,
   Settings,
-  Tag,
   UserPlus,
   UserRound,
   Users,
   UsersRound,
   ScrollText,
+  Send,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -120,8 +116,7 @@ function NavSection({
   );
 }
 
-// Activity is computed by the caller because OS Images and All Artifacts share a path
-// and differ only by query string, which NavLink ignores.
+// Activity is computed by the caller (isPage), so a section stays lit on its detail pages.
 function SubLink({
   to,
   icon: Icon,
@@ -151,7 +146,7 @@ function SubLink({
 export function Sidebar() {
   const { isAuthenticated } = useAuth();
   const { selectedOrganization } = useOrganizationContext();
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true",
   );
@@ -163,7 +158,6 @@ export function Sidebar() {
   const orgId = selectedOrganization?.id;
   const orgPath = `/organizations/${orgId}`;
   const isPage = (page: string) => pathname.startsWith(`${orgPath}/${page}`);
-  const artifactType = new URLSearchParams(search).get("type");
   const role = selectedOrganization?.current_user_role;
   const showMembers = canManageMembers(role);
   const showTeams = canReadTeams(role);
@@ -177,10 +171,17 @@ export function Sidebar() {
     >
       <div className={cn("border-b border-border py-5", collapsed ? "px-4" : "px-6")}>
         <BrandMark iconClassName="h-9 w-9" showName={!collapsed} />
-        <p className={cn("mt-3 text-xs font-semibold uppercase tracking-[0.18em] text-link", collapsed && "hidden")}>
+        <p
+          className={cn(
+            "mt-3 text-xs font-semibold uppercase tracking-[0.18em] text-link",
+            collapsed && "hidden",
+          )}
+        >
           Edge · Data · OTA
         </p>
-        <h1 className={cn("mt-1 text-sm font-medium text-nav", collapsed && "hidden")}>Control plane</h1>
+        <h1 className={cn("mt-1 text-sm font-medium text-nav", collapsed && "hidden")}>
+          Control plane
+        </h1>
       </div>
       <button
         type="button"
@@ -191,7 +192,10 @@ export function Sidebar() {
       >
         {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
       </button>
-      <nav aria-label="Main" className={cn("flex flex-1 flex-col gap-1", collapsed ? "p-3" : "p-4")}>
+      <nav
+        aria-label="Main"
+        className={cn("flex flex-1 flex-col gap-1", collapsed ? "p-3" : "p-4")}
+      >
         {!orgId && (
           <NavLink to="/" end className={(state) => linkClass(state, collapsed)} title="Home">
             <House className="h-4 w-4" />
@@ -259,46 +263,21 @@ export function Sidebar() {
                 </NavSection>
 
                 <NavSection
-                  icon={Package}
-                  label="Artifacts"
-                  active={isPage("artifacts")}
-                  collapsed={collapsed}
-                  onExpand={() => setCollapsed(false)}
-                >
-                  <SubLink
-                    to={`${orgPath}/artifacts`}
-                    icon={Boxes}
-                    active={isPage("artifacts") && !artifactType}
-                  >
-                    All Artifacts
-                  </SubLink>
-                  <SubLink
-                    to={`${orgPath}/artifacts?type=os_image`}
-                    icon={HardDrive}
-                    active={isPage("artifacts") && artifactType === "os_image"}
-                  >
-                    OS Images
-                  </SubLink>
-                </NavSection>
-
-                <NavSection
                   icon={Rocket}
                   label="Software"
-                  active={["images", "releases", "deployments"].some(isPage)}
+                  active={["artifacts", "images", "deployments"].some(isPage)}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
-                  <SubLink to={`${orgPath}/images`} icon={Container} active={isPage("images")}>
-                    Images
-                  </SubLink>
-                  <SubLink to={`${orgPath}/releases`} icon={Tag} active={isPage("releases")}>
-                    Releases
-                  </SubLink>
+                  {/* Docker images and OS images are kinds of Artifacts; the registry page is under it. */}
                   <SubLink
-                    to={`${orgPath}/deployments`}
-                    icon={Send}
-                    active={isPage("deployments")}
+                    to={`${orgPath}/artifacts`}
+                    icon={Package}
+                    active={["artifacts", "images"].some(isPage)}
                   >
+                    Artifacts
+                  </SubLink>
+                  <SubLink to={`${orgPath}/deployments`} icon={Send} active={isPage("deployments")}>
                     Deployments
                   </SubLink>
                 </NavSection>
@@ -335,7 +314,11 @@ export function Sidebar() {
                     onExpand={() => setCollapsed(false)}
                   >
                     {showMembers && (
-                      <SubLink to={`${orgPath}/members`} icon={UserRound} active={isPage("members")}>
+                      <SubLink
+                        to={`${orgPath}/members`}
+                        icon={UserRound}
+                        active={isPage("members")}
+                      >
                         Members
                       </SubLink>
                     )}
@@ -345,7 +328,11 @@ export function Sidebar() {
                       </SubLink>
                     )}
                     {showMembers && (
-                      <SubLink to={`${orgPath}/audit-log`} icon={ScrollText} active={isPage("audit-log")}>
+                      <SubLink
+                        to={`${orgPath}/audit-log`}
+                        icon={ScrollText}
+                        active={isPage("audit-log")}
+                      >
                         Audit log
                       </SubLink>
                     )}
@@ -354,7 +341,10 @@ export function Sidebar() {
                 <NavLink
                   to={`/organizations/${orgId}/settings`}
                   className={({ isActive }) =>
-                    linkClass({ isActive: isActive || isSettingsSection(pathname, orgId) }, collapsed)
+                    linkClass(
+                      { isActive: isActive || isSettingsSection(pathname, orgId) },
+                      collapsed,
+                    )
                   }
                   title="Settings"
                 >
@@ -372,7 +362,11 @@ export function Sidebar() {
               <LogIn className="h-4 w-4" />
               <span className={collapsed ? "sr-only" : undefined}>Sign in</span>
             </NavLink>
-            <NavLink to="/register" className={(state) => linkClass(state, collapsed)} title="Register">
+            <NavLink
+              to="/register"
+              className={(state) => linkClass(state, collapsed)}
+              title="Register"
+            >
               <UserPlus className="h-4 w-4" />
               <span className={collapsed ? "sr-only" : undefined}>Register</span>
             </NavLink>

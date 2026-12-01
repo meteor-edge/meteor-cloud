@@ -1,25 +1,21 @@
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import {
-  cancelDeployment,
   getDeployment,
-  pauseDeployment,
-  resumeDeployment,
-  retryFailedDeployment,
-  rollbackDeployment,
   type Deployment,
   type DeploymentDevice,
+  type RollbackResponse,
 } from "@/api/fleet";
 import { getMyAccess } from "@/api/access";
 import { getOrganization } from "@/api/organizations";
-import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
 import { AvailabilityBadge, HealthBadge } from "@/components/fleet/StatusBadge";
+import { DeploymentActions } from "@/components/deployments/DeploymentActions";
 import { Button } from "@/components/ui/button";
 import { LIVE_POLL_MS, LIVE_STATUSES } from "@/components/deployments/liveStatus";
-import { releasePath } from "@/components/releases/releaseArtifacts";
+import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
 import { canManageDeployments, canRollbackDeployments, canViewDeviceLogs } from "@/lib/permissions";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -108,15 +104,10 @@ export function DeploymentDetailPage() {
   const { organizationId = "", deploymentId = "" } = useParams();
   const { token } = useAuth();
   const location = useLocation();
-  // Set by onRollback when the rollback split into several Deploys or skipped devices.
+  // Set by onRolledBack when the rollback split into several Deploys or skipped devices.
   const rollbackNotice = (location.state as { rollbackNotice?: RollbackNotice } | null)
     ?.rollbackNotice;
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"cancel" | "pause" | "resume" | "retry" | "rollback" | null>(
-    null,
-  );
   // Polls with unchanged data do not re-render, so the countdown keeps its own clock.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -157,119 +148,28 @@ export function DeploymentDetailPage() {
     ? orgAccess.permissions.includes("device.logs")
     : canViewDeviceLogs(orgQuery.data?.current_user_role);
   const deployment = detailQuery.data;
-  const releaseLabel = deployment?.release
-    ? `${deployment.release.name} ${deployment.release.version}`
-    : deployment?.release_id;
-  const failedCount = deployment?.counts.failed ?? 0;
+  const artifactLabel = deployment ? deployedArtifactLabel(deployment) : undefined;
   const rows = deployment?.devices ?? [];
   const healthyCount = rows.filter((row) => row.health === "healthy").length;
   const urlCount = rows.filter((row) => row.endpoint_availability !== null).length;
   const urlReadyCount = rows.filter((row) => row.endpoint_availability === "ready").length;
-  const strategy = deployment?.rollout.strategy;
-  const canPause =
-    deployment?.status === "in_progress" && (strategy === "batched" || strategy === "phased");
   const pausedReason = deployment?.rollout.state?.paused_reason;
   const phaseLine = deployment ? phaseSummary(deployment, now) : null;
 
-  async function onPauseOrResume(action: "pause" | "resume") {
-    if (!token || !deployment) {
-      return;
-    }
-    setBusy(action);
-    setError(null);
-    try {
-      await (action === "pause" ? pauseDeployment : resumeDeployment)(
-        token,
-        organizationId,
-        deploymentId,
-      );
-      await queryClient.invalidateQueries({
-        queryKey: ["deployment", organizationId, deploymentId],
-      });
-      await queryClient.invalidateQueries({ queryKey: ["deployments", organizationId] });
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : `Could not ${action} the deployment.`);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function onCancel() {
-    if (!token || !deployment || !window.confirm("Cancel this deployment?")) {
-      return;
-    }
-    setBusy("cancel");
-    setError(null);
-    try {
-      await cancelDeployment(token, organizationId, deploymentId);
-      await queryClient.invalidateQueries({
-        queryKey: ["deployment", organizationId, deploymentId],
-      });
-      await queryClient.invalidateQueries({ queryKey: ["deployments", organizationId] });
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not cancel the deployment.");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function onRetry() {
-    if (!token || !deployment || !window.confirm("Retry failed devices?")) {
-      return;
-    }
-    setBusy("retry");
-    setError(null);
-    try {
-      await retryFailedDeployment(token, organizationId, deploymentId);
-      await queryClient.invalidateQueries({
-        queryKey: ["deployment", organizationId, deploymentId],
-      });
-      await queryClient.invalidateQueries({ queryKey: ["deployments", organizationId] });
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not retry failed devices.");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function onRollback() {
-    if (
-      !token ||
-      !deployment ||
-      !window.confirm(
-        deployment.release?.kind === "os_image"
-          ? "Roll back the OS? Each device installs the OS release it had before this Deploy (or the release of the OS it was flashed with) and reboots into it. Devices with no such release are left as is."
-          : "Roll back? Each device returns to the release it had before this Deploy. Devices for which this was the first install are left as is.",
-      )
-    ) {
-      return;
-    }
-    setBusy("rollback");
-    setError(null);
-    try {
-      const result = await rollbackDeployment(token, organizationId, deploymentId);
-      await queryClient.invalidateQueries({ queryKey: ["deployments", organizationId] });
-      const [first, ...others] = result.deployments;
-      const notice: RollbackNotice = {
-        others: others.map((item) => ({
-          id: item.id,
-          label: item.release ? `${item.release.name} ${item.release.version}` : item.release_id,
-        })),
-        skipped: result.skipped.map((item) => item.device_name),
-        skippedReason: result.skipped[0]?.reason,
-        failed: (result.failed ?? []).map(
-          (item) =>
-            `${item.device_ids.length} device${item.device_ids.length === 1 ? "" : "s"} (${item.message})`,
-        ),
-      };
-      navigate(`/organizations/${organizationId}/deployments/${first.id}`, {
-        state: { rollbackNotice: notice },
-      });
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not roll back the deployment.");
-    } finally {
-      setBusy(null);
-    }
+  function onRolledBack(result: RollbackResponse) {
+    const [first, ...others] = result.deployments;
+    const notice: RollbackNotice = {
+      others: others.map((item) => ({ id: item.id, label: deployedArtifactLabel(item) })),
+      skipped: result.skipped.map((item) => item.device_name),
+      skippedReason: result.skipped[0]?.reason,
+      failed: (result.failed ?? []).map(
+        (item) =>
+          `${item.device_ids.length} device${item.device_ids.length === 1 ? "" : "s"} (${item.message})`,
+      ),
+    };
+    navigate(`/organizations/${organizationId}/deployments/${first.id}`, {
+      state: { rollbackNotice: notice },
+    });
   }
 
   return (
@@ -284,18 +184,18 @@ export function DeploymentDetailPage() {
         <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">
-              {deployment?.name || releaseLabel || "Deployment"}
+              {deployment?.name || artifactLabel || "Deployment"}
             </h1>
             <p className="mt-2 text-muted-foreground">
-              {deployment?.release ? (
+              {deployment?.artifact ? (
                 <Link
-                  to={releasePath(organizationId, deployment.release)}
+                  to={deployedArtifactPath(organizationId, deployment.artifact)}
                   className="text-link hover:underline"
                 >
-                  {releaseLabel}
+                  {artifactLabel}
                 </Link>
               ) : (
-                releaseLabel
+                artifactLabel
               )}
               {deployment ? ` · ${STATUS_LABELS[deployment.status] ?? deployment.status}` : ""}
               {deployment?.status === "paused" && pausedReason
@@ -304,58 +204,28 @@ export function DeploymentDetailPage() {
               {deployment?.rollback_of_deployment_id ? " · rollback" : ""}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {canManage && failedCount > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy !== null}
-                onClick={() => void onRetry()}
-              >
-                {busy === "retry" ? "Retrying…" : "Retry failed"}
-              </Button>
-            )}
-            {canRollback && deployment && deployment.status !== "in_progress" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy !== null}
-                onClick={() => void onRollback()}
-              >
-                {busy === "rollback" ? "Rolling back…" : "Rollback"}
-              </Button>
-            )}
-            {canManage && canPause && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy !== null}
-                onClick={() => void onPauseOrResume("pause")}
-              >
-                {busy === "pause" ? "Pausing…" : "Pause"}
-              </Button>
-            )}
-            {canManage && deployment?.status === "paused" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy !== null}
-                onClick={() => void onPauseOrResume("resume")}
-              >
-                {busy === "resume" ? "Resuming…" : "Resume"}
-              </Button>
-            )}
-            {canManage && deployment && LIVE_STATUSES.has(deployment.status) && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy !== null}
-                onClick={() => void onCancel()}
-              >
-                {busy === "cancel" ? "Cancelling…" : "Cancel"}
-              </Button>
-            )}
-          </div>
+          {deployment && token && (
+            <div className="flex flex-wrap items-start gap-2">
+              {canManage && (
+                <Button variant="outline" asChild>
+                  <Link
+                    to={`/organizations/${organizationId}/deployments?deploy=1&from=${deployment.id}`}
+                    title="Same version, settings, secrets and targets; change any of them before deploying"
+                  >
+                    Deploy again
+                  </Link>
+                </Button>
+              )}
+              <DeploymentActions
+                token={token}
+                organizationId={organizationId}
+                deployment={deployment}
+                canManage={canManage}
+                canRollback={canRollback}
+                onRolledBack={onRolledBack}
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -364,10 +234,10 @@ export function DeploymentDetailPage() {
           rollbackNotice.skipped.length > 0 ||
           rollbackNotice.failed.length > 0) && (
           <div className="space-y-1 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
-            <p>Rollback started. Each device goes back to the release it had before.</p>
+            <p>Rollback started. Each device goes back to the version it had before.</p>
             {rollbackNotice.others.length > 0 && (
               <p>
-                Devices with a different previous release got their own rollback:{" "}
+                Devices with a different previous version got their own rollback:{" "}
                 {rollbackNotice.others.map((item, index) => (
                   <span key={item.id}>
                     {index > 0 ? ", " : ""}
@@ -396,7 +266,6 @@ export function DeploymentDetailPage() {
             )}
           </div>
         )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
       {detailQuery.isError && (
         <p className="text-sm text-destructive">Could not load this deployment.</p>
       )}

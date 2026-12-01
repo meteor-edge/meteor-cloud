@@ -90,7 +90,7 @@ const osImage = {
   device_type_id: "type-1",
   name: "Raspberry Pi OS",
   version: "1.0.0",
-  type: "os_image" as const,
+  kind: "os_image" as const,
   description: null,
   file_name: "rpi-os.img",
   content_type: "application/octet-stream",
@@ -228,7 +228,7 @@ describe("Device types", () => {
         expect.objectContaining({
           file,
           version: "2.0.0",
-          type: "os_image",
+          kind: "os_image",
           device_type_ids: ["type-1"],
         }),
         expect.anything(),
@@ -262,23 +262,24 @@ describe("Device group detail", () => {
 
 describe("Artifacts", () => {
   it("opens the OS Images view from the menu link", async () => {
-    vi.mocked(fleetApi.listArtifacts).mockResolvedValue({
+    vi.mocked(fleetApi.listArtifactPackages).mockResolvedValue({
       items: [],
       total: 0,
       page: 1,
       page_size: 20,
     });
 
-    renderApp(["/organizations/org-1/artifacts?type=os_image"]);
+    renderApp(["/organizations/org-1/artifacts?kind=os_image"]);
+    // OS images are one of the artifact kinds.
     expect(await screen.findByRole("tab", { name: "OS Images" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     await waitFor(() => {
-      expect(fleetApi.listArtifacts).toHaveBeenCalledWith(
+      expect(fleetApi.listArtifactPackages).toHaveBeenCalledWith(
         "token-123",
         "org-1",
-        expect.objectContaining({ type: "os_image" }),
+        expect.objectContaining({ kind: "os_image" }),
       );
     });
   });
@@ -301,7 +302,7 @@ describe("Artifacts", () => {
     });
     vi.spyOn(window, "confirm").mockReturnValue(true);
 
-    renderApp(["/organizations/org-1/artifacts?type=os_image"]);
+    renderApp(["/organizations/org-1/artifacts?kind=os_image"]);
     await user.click(await screen.findByRole("button", { name: /upload os image/i }));
     const dialog = await screen.findByRole("dialog");
     await user.upload(
@@ -326,34 +327,193 @@ describe("Artifacts", () => {
     vi.mocked(window.confirm).mockRestore();
   });
 
-  it("lists artifacts and filters by type and version", async () => {
+  it("lists each artifact once with its latest version and filters by kind", async () => {
     const user = userEvent.setup();
     vi.mocked(fleetApi.listDeviceTypes).mockResolvedValue([deviceType]);
-    vi.mocked(fleetApi.listArtifacts).mockResolvedValue({
-      items: [osImage],
+    vi.mocked(fleetApi.listArtifactPackages).mockResolvedValue({
+      items: [
+        {
+          name: "Raspberry Pi OS",
+          kind: "os_image",
+          latest: { ...osImage, version: "1.2.0" },
+          version_count: 3,
+          device_count: 7,
+        },
+      ],
       total: 1,
       page: 1,
       page_size: 20,
     });
 
     renderApp(["/organizations/org-1/artifacts"]);
-    expect(await screen.findByText("Raspberry Pi OS")).toBeInTheDocument();
-    const row = screen.getByText("Raspberry Pi OS").closest("tr") as HTMLElement;
+    const link = await screen.findByRole("link", { name: "Raspberry Pi OS" });
+    expect(link).toHaveAttribute("href", "/organizations/org-1/artifacts/os_image/Raspberry%20Pi%20OS");
+    const row = link.closest("tr") as HTMLElement;
     expect(within(row).getByText("OS Image")).toBeInTheDocument();
-    expect(within(row).getByText("Gateway")).toBeInTheDocument();
+    expect(within(row).getByText("1.2.0")).toBeInTheDocument();
+    expect(within(row).getByText("3")).toBeInTheDocument();
+    expect(within(row).getByText("7 devices")).toBeInTheDocument();
 
+    expect(screen.getByRole("tab", { name: "Docker images" })).toBeInTheDocument();
+    for (const removed of ["Firmware", "Configuration", "Other"]) {
+      expect(screen.queryByRole("tab", { name: removed })).not.toBeInTheDocument();
+    }
     await user.click(screen.getByRole("tab", { name: "OS Images" }));
-    expect(screen.getByRole("button", { name: /upload os image/i })).toBeInTheDocument();
-    await user.type(screen.getByLabelText(/filter by version/i), "1.0");
+    expect(await screen.findByRole("button", { name: /upload os image/i })).toBeInTheDocument();
     await waitFor(() => {
-      expect(fleetApi.listArtifacts).toHaveBeenCalledWith(
+      expect(fleetApi.listArtifactPackages).toHaveBeenCalledWith(
         "token-123",
         "org-1",
-        expect.objectContaining({ type: "os_image", version: "1.0", page: 1 }),
+        expect.objectContaining({ kind: "os_image", page: 1 }),
+      );
+    });
+  });
+
+  it("uploads the next version with the latest version's settings", async () => {
+    const user = userEvent.setup();
+    const unit = {
+      ...osImage,
+      id: "unit-2",
+      name: "camera",
+      kind: "systemd" as const,
+      version: "1.4.0",
+      spec: { unit_name: "camera.service", start: true },
+    };
+    vi.mocked(fleetApi.listArtifactPackages).mockResolvedValue({
+      items: [{ name: "camera", kind: "systemd", latest: unit, version_count: 2, device_count: 0 }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    });
+    vi.mocked(fleetApi.uploadArtifact).mockResolvedValue({ ...unit, id: "unit-3", version: "1.4.1" });
+    vi.mocked(fleetApi.listArtifacts).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 });
+
+    renderApp(["/organizations/org-1/artifacts"]);
+    await user.click(await screen.findByRole("button", { name: "Upload new version of camera" }));
+    const dialog = await screen.findByRole("dialog", { name: "Upload new version of camera" });
+    expect(within(dialog).getByLabelText(/^name$/i)).toHaveValue("camera");
+    expect(within(dialog).getByLabelText(/^kind$/i)).toBeDisabled();
+    expect(within(dialog).getByLabelText(/^version$/i)).toHaveValue("1.4.1");
+    expect(
+      JSON.parse((within(dialog).getByLabelText(/install defaults/i) as HTMLTextAreaElement).value),
+    ).toEqual(unit.spec);
+
+    await user.upload(
+      within(dialog).getByLabelText(/^file$/i),
+      new File(["unit"], "camera.service", { type: "text/plain" }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: /^upload$/i }));
+    await waitFor(() => {
+      expect(fleetApi.uploadArtifact).toHaveBeenCalledWith(
+        "token-123",
+        "org-1",
+        expect.objectContaining({
+          name: "camera",
+          version: "1.4.1",
+          kind: "systemd",
+          spec: unit.spec,
+        }),
+        expect.anything(),
       );
     });
   });
 });
+
+describe("Artifact versions", () => {
+  const base = { ...osImage, name: "camera", kind: "systemd" as const };
+  const latest = { ...base, id: "v2", version: "1.1.0", device_count: 0, spec: { unit_name: "a.service" } };
+  const older = { ...base, id: "v1", version: "1.0.0", device_count: 4, spec: { unit_name: "a.service" } };
+
+  it("lists versions with the latest marked and where each runs", async () => {
+    vi.mocked(fleetApi.listArtifacts).mockResolvedValue({
+      items: [latest, older],
+      total: 2,
+      page: 1,
+      page_size: 50,
+    });
+    // The header counts devices on every version, also those not on this page.
+    vi.mocked(fleetApi.listArtifactPackages).mockResolvedValue({
+      items: [{ name: "camera", kind: "systemd", latest, version_count: 60, device_count: 9 }],
+      total: 1,
+      page: 1,
+      page_size: 1,
+    });
+
+    renderApp(["/organizations/org-1/artifacts/systemd/camera"]);
+    expect(await screen.findByRole("heading", { name: "camera" })).toBeInTheDocument();
+    expect(fleetApi.listArtifacts).toHaveBeenCalledWith(
+      "token-123",
+      "org-1",
+      expect.objectContaining({ kind: "systemd", name: "camera" }),
+    );
+    await screen.findByText("1.0.0");
+    const latestRow = screen
+      .getAllByText("1.1.0")
+      .map((element) => element.closest("tr"))
+      .find(Boolean) as HTMLElement;
+    expect(within(latestRow).getByText("latest")).toBeInTheDocument();
+    const olderRow = screen.getByText("1.0.0").closest("tr") as HTMLElement;
+    expect(within(olderRow).queryByText("latest")).not.toBeInTheDocument();
+    expect(within(olderRow).getByText("4 devices")).toBeInTheDocument();
+    expect(await screen.findByText(/installed on 9 devices/i)).toBeInTheDocument();
+    expect(fleetApi.listArtifactPackages).toHaveBeenCalledWith(
+      "token-123",
+      "org-1",
+      expect.objectContaining({ kind: "systemd", name: "camera" }),
+    );
+  });
+
+  it("shows exactly the selected version and a load error instead of an empty list", async () => {
+    vi.mocked(fleetApi.listArtifacts).mockImplementation(async (_token, _org, params) => {
+      if (params?.version) throw new Error("offline");
+      return { items: [latest], total: 1, page: 1, page_size: 1 };
+    });
+    renderApp(["/organizations/org-1/artifacts/systemd/camera?version=1.0"]);
+    expect(await screen.findByText(/could not load the versions/i)).toBeInTheDocument();
+    expect(screen.queryByText("No versions found.")).not.toBeInTheDocument();
+    expect(fleetApi.listArtifacts).toHaveBeenCalledWith(
+      "token-123",
+      "org-1",
+      expect.objectContaining({ version: "1.0", version_exact: true }),
+    );
+  });
+
+  it("makes a new version with changed settings without uploading", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fleetApi.listArtifacts).mockResolvedValue({
+      items: [latest, older],
+      total: 2,
+      page: 1,
+      page_size: 50,
+    });
+    vi.mocked(fleetApi.createArtifactVersion).mockResolvedValue({ ...older, id: "v3", version: "1.1.1" });
+
+    renderApp(["/organizations/org-1/artifacts/systemd/camera"]);
+    await user.click(await screen.findByRole("button", { name: "New version of camera from 1.0.0" }));
+    const dialog = await screen.findByRole("dialog", { name: "New version of camera" });
+    // The next number after the newest version, not after the one being copied.
+    const versionField = within(dialog).getByLabelText(/^version$/i);
+    expect(versionField).toHaveValue("1.1.1");
+    const spec = within(dialog).getByLabelText(/install defaults/i);
+    await user.clear(spec);
+    await user.click(spec);
+    await user.paste('{"unit_name": "b.service"}');
+    await user.click(within(dialog).getByRole("button", { name: /create version/i }));
+
+    await waitFor(() => {
+      expect(fleetApi.createArtifactVersion).toHaveBeenCalledWith("token-123", "org-1", "v1", {
+        version: "1.1.1",
+        spec: { unit_name: "b.service" },
+        description: null,
+      });
+    });
+    expect(uploadNotCalled()).toBe(true);
+  });
+});
+
+function uploadNotCalled(): boolean {
+  return vi.mocked(fleetApi.uploadArtifact).mock.calls.length === 0;
+}
 
 describe("Navigation", () => {
   it("shows the organization menu with devices sub-pages", async () => {
@@ -365,8 +525,8 @@ describe("Navigation", () => {
       "All Devices",
       "Groups",
       "Types",
-      "All Artifacts",
-      "OS Images",
+      "Artifacts",
+      "Deployments",
       "Members",
       "Teams",
       "Settings",
@@ -385,10 +545,20 @@ describe("Navigation", () => {
     await userEvent.setup().click(devicesSection);
     expect(devicesSection).toHaveAttribute("aria-expanded", "false");
     expect(within(nav).queryByRole("link", { name: "Groups" })).not.toBeInTheDocument();
-    expect(within(nav).getByRole("link", { name: "OS Images" })).toHaveAttribute(
-      "href",
-      "/organizations/org-1/artifacts?type=os_image",
+    // Software holds Artifacts (one tab per kind) and Deployments.
+    expect(within(nav).getByRole("button", { name: "Software" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
     );
+    expect(within(nav).getByRole("link", { name: "Artifacts" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/artifacts",
+    );
+    expect(within(nav).getByRole("link", { name: "Deployments" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments",
+    );
+    expect(within(nav).queryByRole("link", { name: "OS Images" })).not.toBeInTheDocument();
     expect(within(nav).getByRole("button", { name: "People" })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "Teams" })).toHaveAttribute(
       "href",

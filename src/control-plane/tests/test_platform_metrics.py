@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.deployments.models import Deployment
 from app.deployments.service import DeploymentService
+from tests.deploy_helpers import current_deployment
 from tests.metrics_helpers import sample
 from tests.test_deployments import _register_device, _setup_release
 
@@ -25,7 +26,7 @@ def _report(client: TestClient, reg: dict, release: dict, *, sync_status: str) -
             "software_report": [
                 {
                     "workload_key": "camera-agent.service",
-                    "installed_release_id": release["id"],
+                    "installed_deployment_id": current_deployment(client, reg["device_token"]),
                     "installed_version": release["version"],
                     "health": "healthy",
                     "sync_status": sync_status,
@@ -95,7 +96,7 @@ def test_deploy_created_and_completed_are_counted(client: TestClient, db_session
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
     )
     assert created.status_code == 201, created.text
     _report(client, reg, release, sync_status="in_sync")
@@ -115,7 +116,7 @@ def test_failed_deploy_is_counted_once(client: TestClient, db_session: Session) 
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
     ).json()
     _report(client, reg, release, sync_status="failed")
 
@@ -136,7 +137,7 @@ def test_cancelled_deploy_is_counted(client: TestClient, db_session: Session) ->
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
     ).json()
 
     response = client.post(f"/api/v1/organizations/{org.id}/deployments/{created['id']}/cancel", headers=headers)

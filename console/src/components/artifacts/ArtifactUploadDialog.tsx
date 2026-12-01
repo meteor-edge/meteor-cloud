@@ -1,8 +1,16 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 
-import { uploadArtifact, type Artifact, type ArtifactType, type DeviceType } from "@/api/fleet";
+import { uploadArtifact, type Artifact, type ArtifactKind, type DeviceType } from "@/api/fleet";
 import { ApiError } from "@/api/http";
-import { ARTIFACT_TYPE_LABELS, ARTIFACT_TYPES } from "@/components/artifacts/artifactTypes";
+import {
+  ARTIFACT_KIND_LABELS,
+  UPLOAD_KINDS,
+  artifactDeviceTypeIds,
+  parseSpecText,
+  SPEC_EXAMPLES,
+  specText as toSpecText,
+  suggestNextVersion,
+} from "@/components/artifacts/artifactTypes";
 import { DeviceTypeChecklist } from "@/components/artifacts/DeviceTypeChecklist";
 import { UploadProgress, type UploadProgressState } from "@/components/artifacts/UploadProgress";
 import { Button } from "@/components/ui/button";
@@ -14,11 +22,16 @@ type ArtifactUploadDialogProps = {
   token: string;
   organizationId: string;
   deviceTypes: DeviceType[];
-  defaultType?: ArtifactType;
+  defaultType?: ArtifactKind;
   /** When set, the artifact is bound to this device type and the picker is hidden. */
   fixedDeviceType?: DeviceType;
   /** Owners and admins only: offers "Show in Meteor Imager" for OS images. */
   canPublish?: boolean;
+  /**
+   * Upload the next version of this artifact: name and kind are fixed, device types and
+   * install defaults are copied, and the version field suggests the next number.
+   */
+  basedOn?: Artifact;
   onClose: () => void;
   onUploaded: (artifact: Artifact) => void;
 };
@@ -42,17 +55,19 @@ export function ArtifactUploadDialog({
   defaultType = "os_image",
   fixedDeviceType,
   canPublish = false,
+  basedOn,
   onClose,
   onUploaded,
 }: ArtifactUploadDialogProps) {
   const [file, setFile] = useState<File | null>(null);
-  const [name, setName] = useState("");
-  const [version, setVersion] = useState("");
-  const [type, setType] = useState<ArtifactType>(defaultType);
+  const [name, setName] = useState(basedOn?.name ?? "");
+  const [version, setVersion] = useState(suggestNextVersion(basedOn?.version));
+  const [type, setType] = useState<ArtifactKind>(basedOn?.kind ?? defaultType);
   const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>(
-    fixedDeviceType ? [fixedDeviceType.id] : [],
+    fixedDeviceType ? [fixedDeviceType.id] : basedOn ? artifactDeviceTypeIds(basedOn) : [],
   );
   const [description, setDescription] = useState("");
+  const [specText, setSpecText] = useState(toSpecText(basedOn?.spec));
   const [published, setPublished] = useState(false);
   const [progress, setProgress] = useState<UploadProgressState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,14 +102,22 @@ export function ArtifactUploadDialog({
       elapsedMs >= MIN_SPEED_SAMPLE_MS ? ((loaded - oldest.loaded) * 1000) / elapsedMs : null;
     setProgress({ loaded, total, bytesPerSecond });
   }
-  const title = fixedDeviceType
-    ? `Upload ${ARTIFACT_TYPE_LABELS[type]} for ${fixedDeviceType.name}`
-    : "Upload artifact";
+  const title = basedOn
+    ? `Upload new version of ${basedOn.name}`
+    : fixedDeviceType
+      ? `Upload ${ARTIFACT_KIND_LABELS[type]} for ${fixedDeviceType.name}`
+      : "Upload artifact";
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (!file) {
       setError("Choose a file to upload.");
+      return;
+    }
+    const takesSpec = type in SPEC_EXAMPLES;
+    const parsed = takesSpec ? parseSpecText(specText) : { spec: null };
+    if ("error" in parsed) {
+      setError(parsed.error);
       return;
     }
     setError(null);
@@ -109,7 +132,8 @@ export function ArtifactUploadDialog({
           file,
           name,
           version,
-          type,
+          kind: type,
+          spec: parsed.spec,
           device_type_ids: deviceTypeIds,
           description: description || null,
           published: canPublish && type === "os_image" && published,
@@ -148,7 +172,9 @@ export function ArtifactUploadDialog({
         <div>
           <h2 className="text-lg font-semibold">{title}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            The file is stored in object storage. Size and SHA-256 checksum are computed on upload.
+            {basedOn
+              ? `Latest is ${basedOn.version}. Settings are copied from it; change what you need.`
+              : "The file is stored in object storage. Size and SHA-256 checksum are computed on upload."}
           </p>
         </div>
 
@@ -182,6 +208,7 @@ export function ArtifactUploadDialog({
               onChange={(event) => setName(event.target.value)}
               placeholder="e.g. MeteorCloud OS"
               disabled={uploading}
+              readOnly={Boolean(basedOn)}
               required
             />
           </div>
@@ -197,17 +224,26 @@ export function ArtifactUploadDialog({
             />
           </div>
           <div>
-            <Label htmlFor="artifact-type">Type</Label>
+            <Label htmlFor="artifact-type">Kind</Label>
             <select
               id="artifact-type"
               className={SELECT_CLASS}
               value={type}
-              onChange={(event) => setType(event.target.value as ArtifactType)}
-              disabled={uploading}
+              onChange={(event) => {
+                const next = event.target.value as ArtifactKind;
+                setType(next);
+                // Install defaults belong to one kind: start over instead of sending another kind's.
+                setSpecText(next === basedOn?.kind ? toSpecText(basedOn?.spec) : "");
+              }}
+              disabled={uploading || Boolean(basedOn)}
             >
-              {ARTIFACT_TYPES.map((value) => (
+              {/* A new version of a Docker image artifact keeps its kind; new uploads are files. */}
+              {(basedOn?.kind && !UPLOAD_KINDS.includes(basedOn.kind)
+                ? [basedOn.kind, ...UPLOAD_KINDS]
+                : UPLOAD_KINDS
+              ).map((value) => (
                 <option key={value} value={value}>
-                  {ARTIFACT_TYPE_LABELS[value]}
+                  {ARTIFACT_KIND_LABELS[value]}
                 </option>
               ))}
             </select>
@@ -233,6 +269,24 @@ export function ArtifactUploadDialog({
             disabled={uploading}
           />
         </div>
+
+        {SPEC_EXAMPLES[type] && (
+          <div>
+            <Label htmlFor="artifact-spec">Install defaults (JSON, optional)</Label>
+            <textarea
+              id="artifact-spec"
+              className="min-h-[96px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
+              value={specText}
+              onChange={(event) => setSpecText(event.target.value)}
+              placeholder={SPEC_EXAMPLES[type]}
+              spellCheck={false}
+              disabled={uploading}
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Saved with this version and never changed afterwards: a change is a new version.
+            </p>
+          </div>
+        )}
 
         {canPublish && type === "os_image" && (
           <label className="flex items-start gap-2 text-sm">

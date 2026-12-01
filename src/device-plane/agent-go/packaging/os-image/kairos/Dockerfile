@@ -4,8 +4,8 @@
 #   docker build --build-arg KAIROS_BASE=... --build-arg ARTIFACT_NAME=meteor-os-2.0 \
 #     -f packaging/os-image/kairos/Dockerfile -t <registry>/<namespace>/meteor-os:2.0 .
 #
-# Push the image to the organization's MeteorCloud registry and create an
-# os_image release with engine kairos. Kairos supports Raspberry Pi 3 and 4
+# Push the image to the organization's MeteorCloud registry and add an os_update
+# version of the pushed artifact with engine kairos. Kairos supports Raspberry Pi 3 and 4
 # (not 5) and x86_64. KAIROS_BASE is required: a Kairos "core" image (no k3s)
 # for the board, pinned to an exact tag and digest, e.g.
 # quay.io/kairos/debian:<release>-core-arm64-rpi4-<kairos version>@sha256:...
@@ -42,7 +42,7 @@ RUN chmod 0755 /usr/lib/meteorcli/meteorcli \
  && systemd-sysusers /usr/lib/sysusers.d/meteorcli.conf \
  && systemctl enable meteorcli-helper.socket meteorcli.service meteorcli-os-guard.service docker.service
 
-# The image describes itself: its presence makes the agent take OS releases.
+# The image describes itself: its presence makes the agent take OS updates.
 RUN printf '{"engine":"kairos","artifact_name":"%s","version":"%s","board":"%s"}\n' \
       "${ARTIFACT_NAME}" "${VERSION}" "${BOARD}" > /usr/lib/meteorcli/os-image.json
 

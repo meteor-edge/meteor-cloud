@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from app.releases.kinds import ReleaseKind
+from app.artifacts.kinds import ArtifactSource
+from app.deployments.kinds import WorkloadKind
 
 
 class DeployTarget(BaseModel):
@@ -72,9 +73,7 @@ class DeployRollout(BaseModel):
 
     def _validate_phases(self) -> None:
         if self.batch_size is not None or self.delay_seconds is not None:
-            raise ValueError(
-                "phased rollout uses phases; batch_size and delay_seconds are not allowed"
-            )
+            raise ValueError("phased rollout uses phases; batch_size and delay_seconds are not allowed")
         if not self.phases:
             raise ValueError("phased rollout requires phases")
         if self.phases[0].delay_seconds is not None:
@@ -117,14 +116,36 @@ class EndpointSpec(BaseModel):
         return protocol
 
 
+def _one_line(values: dict[str, SecretStr]) -> dict[str, SecretStr]:
+    """Devices pass the environment as lines."""
+    for name, value in values.items():
+        if any(char in value.get_secret_value() for char in "\n\r\0"):
+            raise ValueError(f"the value of {name} contains a line break")
+    return values
+
+
 class DeploymentCreate(BaseModel):
-    release_id: uuid.UUID
+    """Deploy an artifact version to devices.
+
+    ``overrides`` are settings on top of the artifact's install defaults (same fields as its
+    spec: ports, env, volumes, resources, command, health check, container or project name, ...).
+    What the software is (image, digest, file) comes from the artifact and cannot be overridden.
+    ``secrets`` are environment values stored encrypted; their names go into ``secret_env``.
+    """
+
+    artifact_id: uuid.UUID
     target: DeployTarget
     rollout: DeployRollout = Field(default_factory=DeployRollout)
     name: str | None = Field(default=None, max_length=255)
+    overrides: dict[str, Any] = Field(default_factory=dict)
+    secrets: dict[str, SecretStr] = Field(default_factory=dict, max_length=100)
+    # Reuse the secret values stored with that Deploy ("Deploy again"); ``secrets`` add or replace.
+    secrets_from_deployment_id: uuid.UUID | None = None
     endpoint: EndpointSpec | None = None
-    # Reinstall on devices that already run this release healthily, instead of skipping them.
+    # Reinstall on devices that already run this artifact with these settings, instead of skipping them.
     force: bool = False
+
+    _lines = field_validator("secrets")(_one_line)
 
     @field_validator("name")
     @classmethod
@@ -134,11 +155,17 @@ class DeploymentCreate(BaseModel):
         return value.strip() or None
 
 
-class ReleaseBrief(BaseModel):
+class ArtifactBrief(BaseModel):
+    """The artifact version a Deploy installs."""
+
+    model_config = ConfigDict(from_attributes=True)
+
     id: uuid.UUID
     name: str
     version: str
-    kind: ReleaseKind
+    kind: str
+    source: ArtifactSource = ArtifactSource.FILE
+    image_ref: str | None = None
 
 
 class DeploymentDeviceResponse(BaseModel):
@@ -159,7 +186,8 @@ class DeploymentDeviceResponse(BaseModel):
     device_last_seen_at: datetime | None = None
     # URL state, only when this Deploy created an endpoint for the device.
     endpoint_availability: str | None = None
-    previous_desired_release_id: uuid.UUID | None
+    # The Deploy this device ran before; a rollback goes back to it.
+    previous_deployment_id: uuid.UUID | None
     last_error: str | None
     created_at: datetime
     updated_at: datetime
@@ -186,17 +214,17 @@ class RollbackSkippedDevice(BaseModel):
 class RollbackFailedGroup(BaseModel):
     """A rollback group whose Deploy could not be created after earlier groups were."""
 
-    release_id: uuid.UUID
+    previous_deployment_id: uuid.UUID
     device_ids: list[uuid.UUID]
     code: str
     message: str
 
 
 class RollbackResponse(BaseModel):
-    """Rollback returns each device to its own previous release.
+    """Rollback returns each device to its own previous Deploy (artifact version and settings).
 
-    Devices that had different previous releases get one Deploy per release; devices with no
-    previous release (a first install) are left alone and listed in ``skipped``. Each group's
+    Devices that ran different previous Deploys get one new Deploy per previous one; devices with
+    no previous Deploy (a first install) are left alone and listed in ``skipped``. Each group's
     Deploy is committed on its own, so when a later group fails after an earlier one was
     created, the request still succeeds and lists that group in ``failed``.
     """
@@ -211,8 +239,13 @@ class DeploymentResponse(BaseModel):
 
     id: uuid.UUID
     organization_id: uuid.UUID
-    release_id: uuid.UUID
-    release: ReleaseBrief | None = None
+    artifact_id: uuid.UUID
+    artifact: ArtifactBrief | None = None
+    kind: WorkloadKind
+    workload_key: str
+    # The settings devices install with; secret values are never in it (only their names).
+    spec: dict[str, Any]
+    overrides: dict[str, Any] = Field(default_factory=dict)
     name: str | None
     target: dict[str, Any]
     rollout: dict[str, Any]
@@ -222,6 +255,71 @@ class DeploymentResponse(BaseModel):
     counts: DeploymentCounts = Field(default_factory=DeploymentCounts)
     created_by_user_id: uuid.UUID | None
     rollback_of_deployment_id: uuid.UUID | None
+    # A rollback Deploy was made from this one; resume and retry are refused then.
+    rolled_back: bool = False
+    # A device that received this Deploy ran something before it, so a rollback has a target.
+    # False for a first install: there is nothing to go back to.
+    has_previous: bool = False
+    # Names of the secret values stored with this Deploy (never the values).
+    secret_names: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
     devices: list[DeploymentDeviceResponse] | None = None
+
+
+class DeployedVersion(BaseModel):
+    """What a device runs now for the workload: the Deploy and its artifact version."""
+
+    deployment_id: uuid.UUID
+    artifact_id: uuid.UUID
+    name: str
+    version: str
+
+
+class PreviewDevice(BaseModel):
+    device_id: uuid.UUID
+    device_name: str
+    # install: the device gets this Deploy; skip: it is left as is (reason says why).
+    action: Literal["install", "skip"]
+    reason: str | None = None
+    current: DeployedVersion | None = None
+
+
+class PreviewCounts(BaseModel):
+    install: int = 0
+    skip: int = 0
+    total: int = 0
+
+
+class DeploymentPreview(BaseModel):
+    """What ``POST /deployments`` with the same body would do, without doing it.
+
+    Refusals (port conflicts, a workload of another kind, an artifact that cannot be deployed)
+    are returned as the same errors the create would return.
+    """
+
+    artifact: ArtifactBrief
+    kind: WorkloadKind
+    workload_key: str
+    # The settings devices would install with (artifact defaults + overrides, image pinned).
+    spec: dict[str, Any]
+    overrides: dict[str, Any] = Field(default_factory=dict)
+    devices: list[PreviewDevice]
+    counts: PreviewCounts
+
+
+class RollbackPreviewGroup(BaseModel):
+    previous_deployment_id: uuid.UUID
+    artifact: ArtifactBrief | None
+    device_ids: list[uuid.UUID]
+    device_names: list[str]
+
+
+class RollbackPreview(BaseModel):
+    """Where ``POST …/rollback`` would send each device, without doing it."""
+
+    groups: list[RollbackPreviewGroup]
+    skipped: list[RollbackSkippedDevice] = Field(default_factory=list)
+    # Why rollback is not possible now (in progress, nothing to go back to), or null.
+    blocked_code: str | None = None
+    blocked_reason: str | None = None

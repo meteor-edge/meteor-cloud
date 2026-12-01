@@ -47,7 +47,7 @@ func CurrentStatus(root string, st *state.Store) (Status, bool) {
 	return s, true
 }
 
-// DeployKinds adds os_image to kinds when this device can install OS releases.
+// DeployKinds adds os_update to kinds when this device can install OS releases.
 func DeployKinds(kinds []string, c *api.OSCapabilities) []string {
 	if c == nil {
 		return kinds

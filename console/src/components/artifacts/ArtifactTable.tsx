@@ -1,13 +1,17 @@
-import { Download, Plus, Trash2 } from "lucide-react";
+import { CopyPlus, Download, Rocket, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import type { Artifact } from "@/api/fleet";
-import { ARTIFACT_TYPE_LABELS, artifactDeviceTypeIds } from "@/components/artifacts/artifactTypes";
 import {
-  createReleaseFromArtifactPath,
-  releaseKindForArtifactType,
-  releasesForArtifactPath,
-} from "@/components/releases/releaseArtifacts";
+  ARTIFACT_KIND_LABELS,
+  artifactChecksum,
+  artifactDeviceTypeIds,
+} from "@/components/artifacts/artifactTypes";
+import {
+  deployArtifactPath,
+  deploymentsForArtifactPath,
+  workloadKindForArtifactKind,
+} from "@/components/deployments/deployLinks";
 import { Button } from "@/components/ui/button";
 import { formatBytes, formatDateTime, formatRelativeTime } from "@/lib/utils";
 
@@ -26,8 +30,16 @@ type ArtifactTableProps = {
   /** Set to let managers change which device types an artifact is for. */
   onEditDeviceTypes?: (artifact: Artifact) => void;
   emptyMessage?: string;
-  /** Set to show which releases use each artifact and a "Create release" action. */
+  /** Set to show each version's Deploys and a Deploy action. */
   organizationId?: string;
+  /** Set to show how many devices have each version installed. */
+  showDevices?: boolean;
+  /** Marks this artifact as the latest version. */
+  latestId?: string;
+  /** Set to offer "New version with changed settings" (same file, no upload) to managers. */
+  onNewVersion?: (artifact: Artifact) => void;
+  /** Who may start a Deploy (deployment.create); defaults to canManage. */
+  canDeploy?: boolean;
 };
 
 export function ArtifactTable({
@@ -42,8 +54,12 @@ export function ArtifactTable({
   onEditDeviceTypes,
   emptyMessage = "No artifacts yet.",
   organizationId,
+  showDevices = false,
+  latestId,
+  onNewVersion,
+  canDeploy,
 }: ArtifactTableProps) {
-  const showReleases = Boolean(organizationId);
+  const showDeploys = Boolean(organizationId);
   const showImager = Boolean(onTogglePublished);
   // With both, the device type goes under the type label to keep the table narrow.
   const deviceTypeColumn = Boolean(deviceTypeNames) && !showType;
@@ -51,14 +67,13 @@ export function ArtifactTable({
     6 +
     (showType ? 1 : 0) +
     (deviceTypeColumn ? 1 : 0) +
-    (showReleases ? 1 : 0) +
+    (showDeploys ? 1 : 0) +
+    (showDevices ? 1 : 0) +
     (showImager ? 1 : 0);
   const deviceTypeLabel = (artifact: Artifact) => {
     const ids = artifactDeviceTypeIds(artifact);
     const label =
-      ids.length === 0
-        ? "Any device"
-        : ids.map((id) => deviceTypeNames?.get(id) ?? "—").join(", ");
+      ids.length === 0 ? "Any device" : ids.map((id) => deviceTypeNames?.get(id) ?? "—").join(", ");
     if (!canManage || !onEditDeviceTypes) {
       return label;
     }
@@ -87,7 +102,8 @@ export function ArtifactTable({
             <th className="px-3 py-3 font-semibold">Size</th>
             <th className="hidden px-3 py-3 font-semibold 2xl:table-cell">SHA-256</th>
             <th className="px-3 py-3 font-semibold">Uploaded</th>
-            {showReleases && <th className="px-3 py-3 font-semibold">Used by</th>}
+            {showDevices && <th className="px-3 py-3 font-semibold">Running on</th>}
+            {showDeploys && <th className="px-3 py-3 font-semibold">Deploys</th>}
             {showImager && (
               <th className="px-3 py-3 font-semibold" title="Listed and downloadable without login">
                 Meteor Imager
@@ -105,18 +121,26 @@ export function ArtifactTable({
             </tr>
           )}
           {artifacts.map((artifact) => {
-            const releaseCount = artifact.release_count ?? 0;
-            const releaseKind = releaseKindForArtifactType(artifact.type);
+            const deployCount = artifact.deployment_count ?? 0;
+            const workloadKind = workloadKindForArtifactKind(artifact.kind);
             return (
               <tr key={artifact.id} className="border-b border-border align-top">
                 <td className="min-w-[11rem] max-w-[15rem] px-3 py-3">
                   <p className="break-words font-medium">{artifact.name}</p>
-                  {artifact.file_name !== artifact.name && (
+                  {artifact.file_name && artifact.file_name !== artifact.name && (
                     <p
                       className="truncate text-xs text-muted-foreground"
                       title={artifact.file_name}
                     >
                       {artifact.file_name}
+                    </p>
+                  )}
+                  {artifact.image_ref && (
+                    <p
+                      className="truncate font-mono text-xs text-muted-foreground"
+                      title={artifact.image_digest ?? artifact.image_ref}
+                    >
+                      {artifact.image_ref}
                     </p>
                   )}
                   {artifact.description && (
@@ -130,10 +154,23 @@ export function ArtifactTable({
                 </td>
                 <td className="whitespace-nowrap px-3 py-3 font-mono text-xs">
                   {artifact.version}
+                  {artifact.tag_moved_at && (
+                    <span
+                      className="ml-2 rounded-full bg-muted px-2 py-0.5 font-sans text-[11px] font-medium text-muted-foreground"
+                      title={`The tag was pushed again with other content on ${formatDateTime(artifact.tag_moved_at)}. This version is still deployable.`}
+                    >
+                      tag moved
+                    </span>
+                  )}
+                  {artifact.id === latestId && (
+                    <span className="ml-2 rounded-full bg-muted px-2 py-0.5 font-sans text-[11px] font-medium text-muted-foreground">
+                      latest
+                    </span>
+                  )}
                 </td>
                 {showType && (
                   <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">
-                    <p>{ARTIFACT_TYPE_LABELS[artifact.type]}</p>
+                    <p>{ARTIFACT_KIND_LABELS[artifact.kind]}</p>
                     {deviceTypeNames && (
                       <p className="max-w-[14rem] whitespace-normal text-xs">
                         {deviceTypeLabel(artifact)}
@@ -150,9 +187,16 @@ export function ArtifactTable({
                   {formatBytes(artifact.size_bytes)}
                 </td>
                 <td className="hidden px-3 py-3 2xl:table-cell">
-                  <code className="font-mono text-xs" title={artifact.checksum_sha256}>
-                    {artifact.checksum_sha256.slice(0, 12)}…
-                  </code>
+                  {artifactChecksum(artifact) ? (
+                    <code className="font-mono text-xs" title={artifactChecksum(artifact)}>
+                      {artifactChecksum(artifact)
+                        .replace(/^sha256:/, "")
+                        .slice(0, 12)}
+                      …
+                    </code>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
                 </td>
                 <td
                   className="px-3 py-3 whitespace-nowrap text-muted-foreground"
@@ -160,25 +204,30 @@ export function ArtifactTable({
                 >
                   {formatRelativeTime(artifact.created_at)}
                 </td>
+                {showDevices && (
+                  <td className="px-3 py-3 whitespace-nowrap text-muted-foreground">
+                    {devicesLabel(artifact.device_count ?? 0)}
+                  </td>
+                )}
                 {organizationId && (
                   <td className="px-3 py-3 whitespace-nowrap">
-                    {releaseCount > 0 ? (
+                    {deployCount > 0 ? (
                       <Link
-                        to={releasesForArtifactPath(organizationId, artifact.id)}
+                        to={deploymentsForArtifactPath(organizationId, artifact.id)}
                         className="text-link hover:underline"
                       >
-                        {releaseCount} release{releaseCount === 1 ? "" : "s"}
+                        {deployCount} deploy{deployCount === 1 ? "" : "s"}
                       </Link>
                     ) : (
                       <span className="text-muted-foreground">
-                        {releaseKind ? "No releases" : "—"}
+                        {workloadKind ? "Not deployed" : "—"}
                       </span>
                     )}
                   </td>
                 )}
                 {onTogglePublished && (
                   <td className="px-3 py-3 whitespace-nowrap">
-                    {artifact.type === "os_image" ? (
+                    {artifact.kind === "os_image" ? (
                       <label className="flex items-center gap-2 text-sm">
                         <input
                           type="checkbox"
@@ -199,37 +248,52 @@ export function ArtifactTable({
                 <td className="px-3 py-3">
                   {/* Icon buttons stay right-aligned so they line up across rows. */}
                   <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
-                    {canManage && organizationId && releaseKind && (
+                    {(canDeploy ?? canManage) && organizationId && workloadKind && (
                       <Button variant="outline" size="sm" className="h-8 w-8 p-0" asChild>
                         <Link
-                          to={createReleaseFromArtifactPath(organizationId, artifact.id)}
-                          aria-label="Create release"
-                          title="Create release"
+                          to={deployArtifactPath(organizationId, artifact.id)}
+                          aria-label={`Deploy ${artifact.name} ${artifact.version}`}
+                          title="Deploy"
                         >
-                          <Plus className="h-4 w-4" aria-hidden />
+                          <Rocket className="h-4 w-4" aria-hidden />
                         </Link>
                       </Button>
                     )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 w-8 p-0"
-                      aria-label={`Download ${artifact.name} ${artifact.version}`}
-                      title="Download"
-                      onClick={() => onDownload(artifact)}
-                    >
-                      <Download className="h-4 w-4" aria-hidden />
-                    </Button>
+                    {canManage && onNewVersion && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-8 p-0"
+                        aria-label={`New version of ${artifact.name} from ${artifact.version}`}
+                        title="New version with changed settings (same file)"
+                        onClick={() => onNewVersion(artifact)}
+                      >
+                        <CopyPlus className="h-4 w-4" aria-hidden />
+                      </Button>
+                    )}
+                    {/* Images have no file: they are pulled from the registry. */}
+                    {(artifact.source ?? "file") === "file" && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-8 p-0"
+                        aria-label={`Download ${artifact.name} ${artifact.version}`}
+                        title="Download"
+                        onClick={() => onDownload(artifact)}
+                      >
+                        <Download className="h-4 w-4" aria-hidden />
+                      </Button>
+                    )}
                     {canManage && (
                       <Button
                         variant="outline"
                         size="sm"
                         className="h-8 w-8 p-0 text-muted-foreground hover:border-flare hover:text-flare"
-                        disabled={releaseCount > 0}
+                        disabled={deployCount > 0}
                         aria-label={`Delete ${artifact.name} ${artifact.version}`}
                         title={
-                          releaseCount > 0
-                            ? "Releases still use this artifact. Delete those releases first."
+                          deployCount > 0
+                            ? "This version was deployed; it is kept for the deploy history and rollbacks."
                             : "Delete"
                         }
                         onClick={() => onDelete(artifact)}
@@ -246,4 +310,10 @@ export function ArtifactTable({
       </table>
     </div>
   );
+}
+
+/** "3 devices", "1 device", or "—" for none. */
+export function devicesLabel(count: number): string {
+  if (count === 0) return "—";
+  return `${count} device${count === 1 ? "" : "s"}`;
 }

@@ -4,7 +4,7 @@ import {
   deviceOsEngine,
   osPhaseLabel,
   osUpdateSupport,
-  skipsOsRelease,
+  skipsOsUpdate,
   versionTuple,
 } from "@/lib/osUpdate";
 
@@ -21,26 +21,26 @@ describe("osPhaseLabel", () => {
   });
 });
 
-describe("skipsOsRelease", () => {
+describe("skipsOsUpdate", () => {
   const ab = (engine: string) => ({ metadata: { capabilities: { os: { engine } } } });
 
   it("keeps devices running the release's engine", () => {
-    expect(skipsOsRelease(ab("mender"), { engine: "mender" })).toBe(false);
-    expect(skipsOsRelease(ab("mender"), {})).toBe(false);
-    expect(skipsOsRelease(ab("kairos"), { engine: "kairos" })).toBe(false);
+    expect(skipsOsUpdate(ab("mender"), { engine: "mender" })).toBe(false);
+    expect(skipsOsUpdate(ab("mender"), {})).toBe(false);
+    expect(skipsOsUpdate(ab("kairos"), { engine: "kairos" })).toBe(false);
   });
 
   it("skips stock devices, silent devices and other engines", () => {
     expect(
-      skipsOsRelease({ metadata: { capabilities: { docker: true } } }, { engine: "mender" }),
+      skipsOsUpdate({ metadata: { capabilities: { docker: true } } }, { engine: "mender" }),
     ).toBe(true);
-    expect(skipsOsRelease({ metadata: null }, { engine: "mender" })).toBe(true);
-    expect(skipsOsRelease(ab("kairos"), { engine: "mender" })).toBe(true);
+    expect(skipsOsUpdate({ metadata: null }, { engine: "mender" })).toBe(true);
+    expect(skipsOsUpdate(ab("kairos"), { engine: "mender" })).toBe(true);
     expect(deviceOsEngine(ab("mender"))).toBe("mender");
   });
 });
 
-describe("skipsOsRelease mirrors the server's other checks", () => {
+describe("skipsOsUpdate mirrors the server's other checks", () => {
   const pi4 = (extra: Record<string, unknown> = {}, agent: string | null = "0.6.0") => ({
     agent_version: agent,
     metadata: {
@@ -49,21 +49,21 @@ describe("skipsOsRelease mirrors the server's other checks", () => {
   });
 
   it("skips a board the release is not for", () => {
-    expect(skipsOsRelease(pi4(), { compatible_device_types: ["raspberrypi5_64"] })).toBe(true);
-    expect(skipsOsRelease(pi4(), { compatible_device_types: ["raspberrypi4_64"] })).toBe(false);
-    expect(skipsOsRelease(pi4(), { compatible_device_types: [] })).toBe(false);
+    expect(skipsOsUpdate(pi4(), { compatible_device_types: ["raspberrypi5_64"] })).toBe(true);
+    expect(skipsOsUpdate(pi4(), { compatible_device_types: ["raspberrypi4_64"] })).toBe(false);
+    expect(skipsOsUpdate(pi4(), { compatible_device_types: [] })).toBe(false);
   });
 
   it("skips an agent that is too old or does not say its version", () => {
-    expect(skipsOsRelease(pi4({}, "0.5.9"), { min_agent_version: "0.6.0" })).toBe(true);
-    expect(skipsOsRelease(pi4({}, null), { min_agent_version: "0.6.0" })).toBe(true);
-    expect(skipsOsRelease(pi4({}, "v0.6.1-dev"), { min_agent_version: "0.6.0" })).toBe(false);
-    expect(skipsOsRelease(pi4({}, "0.10.0"), { min_agent_version: "0.9.3" })).toBe(false);
+    expect(skipsOsUpdate(pi4({}, "0.5.9"), { min_agent_version: "0.6.0" })).toBe(true);
+    expect(skipsOsUpdate(pi4({}, null), { min_agent_version: "0.6.0" })).toBe(true);
+    expect(skipsOsUpdate(pi4({}, "v0.6.1-dev"), { min_agent_version: "0.6.0" })).toBe(false);
+    expect(skipsOsUpdate(pi4({}, "0.10.0"), { min_agent_version: "0.9.3" })).toBe(false);
   });
 
   it("skips a device in the middle of another OS update", () => {
-    expect(skipsOsRelease(pi4({ phase: "verifying" }), {})).toBe(true);
-    expect(skipsOsRelease(pi4({ phase: "downloading" }), {})).toBe(false);
+    expect(skipsOsUpdate(pi4({ phase: "verifying" }), {})).toBe(true);
+    expect(skipsOsUpdate(pi4({ phase: "downloading" }), {})).toBe(false);
   });
 
   it("reads versions like the server", () => {
@@ -95,7 +95,7 @@ describe("osUpdateSupport", () => {
     const device = { metadata: { capabilities: { os: { engine: "kairos", phase: "verifying" } } } };
     expect(osUpdateSupport(device)).toBe("Supported: A/B (Kairos), now checking the new OS");
   });
-  it("says a stock image cannot take OS releases", () => {
+  it("says a stock image cannot take OS updates", () => {
     expect(osUpdateSupport({ metadata: { capabilities: { os_updates: false } } })).toMatch(
       /^Not supported: stock OS image/,
     );

@@ -1,13 +1,21 @@
 # Artifacts
 
-An **artifact** is a versioned file that can later be deployed to devices: an
-OS image, firmware, a Docker Compose bundle, a systemd unit, a configuration
-file, or something else. OS images are the MVP use case.
+An **artifact** is an immutable, versioned unit for devices: a Docker image, a Docker
+Compose bundle, a systemd unit, or an OS image. All but OS images can be deployed; OS
+images are flashed with Meteor Imager or updated over the air.
 
-Two types hold an operating system: `os_image` is a disk image (`.img`) that
+In the console, **Software → Artifacts** lists them with one tab per kind (Docker images,
+Docker Compose, systemd Units, OS Images). Docker image versions come from registry pushes
+(**Registry images** on that tab); the others are uploaded files.
+
+Artifacts are the thing you deploy: pick a `docker`, `docker_compose` or `systemd` artifact
+version and [Deploy](deployments.md) it. Its install **spec** is the default; a Deploy can
+change settings such as ports or env for that rollout (overrides), never the content.
+
+Two kinds hold an operating system: `os_image` is a disk image (`.img`) that
 Meteor Imager writes to a new card; `os_update` is an A/B update (a Mender
-`.mender` file) that an `os_image` **release** installs on devices already
-running an A/B image ([OS updates](os-updates.md)).
+`.mender` file, or a Kairos image in the registry) that a Deploy installs on devices
+already running an A/B image ([OS updates](os-updates.md)).
 
 Artifacts are organization-scoped. An artifact is for one or several
 [device types](device-types.md) (`device_type_ids`), for example one OS image for
@@ -19,10 +27,61 @@ Name and version are unique among the artifacts of one kind that share a device
 type: uploading "Meteor OS 1.0" twice for Raspberry Pi 5 is refused, also when the
 second upload lists more types.
 
+## Kind, source and spec
+
+Every artifact has:
+
+- **`kind`**: how a device applies it. `docker` (a container), `docker_compose`,
+  `systemd`, `os_update` (an A/B OS update, [OS updates](os-updates.md)), `os_image`.
+  (`firmware`, `configuration` and `other` were removed: nothing
+  installed them; migration 0014 deletes such rows.) `docker`, `docker_compose` and
+  `systemd` are the same strings the device agent and signed desired software use for
+  workloads.
+- **`source`**: where the content is, exactly one of
+  - `file`: bytes in object storage, with `file_name`, `size_bytes` and `checksum_sha256`.
+    Every uploaded artifact is a file.
+  - `registry_image`: an image in the organization's [registry](../registry.md), pinned by
+    manifest digest (`image_ref`, `image_digest`, `platforms`).
+  - `external_image`: an image in another registry (`image_ref`), pinned by `image_digest`
+    when it can be resolved.
+
+  Image sources are always kind `docker` and have no file: their download routes return
+  `409 artifact_has_no_file`. Every push to the organization's registry creates one
+  ([Container registry](../registry.md#images-page)): name is the repository, version the tag.
+  A tag pushed again with other content is a new version; the old one gets `tag_moved_at` and
+  stays deployable. The database enforces these rules.
+- **`spec`** (optional): install defaults for `systemd`, `docker` and `docker_compose`,
+  checked against the same models a Deploy uses (`app/artifacts/kinds.py`): unit name,
+  container name, image, ports, env, volumes, resources, compose project, health check.
+  Other kinds have no spec; sending one returns `422 invalid_artifact_spec`. `registry` and
+  `image_digest` are not part of an artifact spec: where an image is belongs to its source.
+
+Content and spec do not change after the artifact is created: a fix is a new version. That
+keeps "deploy version N" and "roll back to version N-1" exact.
+
+## Versions
+
+Artifacts with the same kind and name (case-insensitive) are the versions of one artifact.
+There is no separate table: `GET …/artifacts/packages` groups the rows, and
+`GET …/artifacts?kind=…&name=…` lists one artifact's versions.
+
+- The **latest** version is the newest upload. Versions are free text (`1.4.0`, `2026.01.09`,
+  `v3`, `1.0.0-rc1`); the console suggests the next one by raising the last number
+  (`1.4.0` → `1.4.1`), but nothing enforces semver.
+- **Upload new version** copies the name, kind, device types and install defaults of the latest
+  version into the upload form, so usually only the file and version change.
+- **New version with changed settings** (`POST …/artifacts/{id}/versions`) makes a version with
+  the same file or image and a different spec, without uploading again. Spec and device types
+  are copied unless sent; `"spec": null` clears it. The new row shares the source version's
+  stored object, which is deleted with the last version that uses it. A new version of an OS
+  image is never shown in Meteor Imager until you publish it.
+- **Running on** counts devices that have a version installed now (`device_count` on each
+  version, and on the package for all versions together).
+
 ## Storage
 
 The binary is stored in object storage behind the `ObjectStorage` port
-(`app/ports/storage.py`). PostgreSQL keeps only metadata: name, version, type,
+(`app/ports/storage.py`). PostgreSQL keeps only metadata: name, version, kind, source, spec,
 file name, content type, size, SHA-256 checksum, and the storage key.
 
 Storage keys use IDs, not names, so renames never orphan content:
@@ -63,9 +122,9 @@ prefer filesystem or cloud S3 in commercial production — see [Licensing](../li
 
 ## Uniqueness
 
-The combination of device type, type, name, and version is unique per
-organization (case-insensitive). Uploading it again returns
-`409 artifact_exists`; publish a new version instead.
+The combination of device type, kind, name, and version is unique per
+organization (case-insensitive). Uploading it again, or making a new version with a version
+that exists, returns `409 artifact_exists`; use another version instead.
 
 ## API
 
@@ -76,19 +135,25 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `GET` | `/api/v1/organizations/{org}/artifacts` | Filters: `type`, `device_type_id`, `version` (substring), `search`, `page`, `page_size` |
-| `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `type` (default `os_image`), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
+| `GET` | `/api/v1/organizations/{org}/artifacts` | Filters: `kind`, `source`, `device_type_id`, `version` (substring; with `version_exact=true` an exact, case-insensitive match), `search`, `name` (exact, case-insensitive), `page`, `page_size`. Each item has `deployment_count` and `device_count` |
+| `GET` | `/api/v1/organizations/{org}/artifacts/packages` | One item per kind and name: `latest` (newest upload), `version_count`, `device_count`. Filters: `kind`, `device_type_id`, `search` (name), `name` (exact, case-insensitive), `page`, `page_size` |
+| `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `kind` (default `os_image`), `spec` (JSON object; `systemd`, `docker`, `docker_compose` only), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}` | |
+| `POST` | `/api/v1/organizations/{org}/artifacts/images` | JSON `{"image": "nginx:1.27", "name": "...", "version": "...", "image_digest": "sha256:...", "spec": {...}, "device_type_ids": [...], "description": "..."}`: a `docker` artifact with source `external_image`. Name and version default to the repository and tag. The digest comes from `image@sha256:…`, from `image_digest`, or is looked up anonymously in a public registry (`RELEASE_RESOLVE_IMAGE_DIGESTS`); when that fails it stays pinned by tag unless `RELEASE_REQUIRE_IMAGE_DIGESTS` refuses it (`422 image_digest_unresolved`). Images of this platform's registry are refused (`422 use_registry_push`): a push makes those |
+| `POST` | `/api/v1/organizations/{org}/artifacts/{id}/versions` | JSON `{"version": "1.4.1", "spec": {...}, "device_type_ids": [...], "description": "..."}`: new version with the same content, nothing uploaded. Needs `artifact.create` |
 | `PATCH` | `/api/v1/organizations/{org}/artifacts/{id}` | JSON `{"published": true}`: show or hide an OS image in [Meteor Imager](#meteor-imager-public-os-images). `{"device_type_ids": [...]}`: change the device types |
-| `DELETE` | `/api/v1/organizations/{org}/artifacts/{id}` | Removes the row, then the stored object |
+| `GET` | `/api/v1/organizations/{org}/artifacts/{id}/devices` | Devices with **any** version of this artifact installed: device, version, workload, and the Deploy it came with, newest Deploy first. Group-scoped members see their groups only |
+| `POST` | `/api/v1/organizations/{org}/artifacts/{id}/prune` | JSON `{"keep": N, "dry_run": true}`: deletes versions older than the newest `N` of this artifact, except deployed versions and OS images shown in Meteor Imager (listed in `kept` with the reason). `dry_run` (the default) only lists what would happen. Send the preview's ids as `expected_ids` with `dry_run: false` to delete exactly those: when they changed since (a new upload, a Deploy, a publish) nothing is deleted (`409 prune_preview_changed`). Needs `artifact.delete`; audited as `artifact.prune` |
+| `DELETE` | `/api/v1/organizations/{org}/artifacts/{id}` | Removes the row, then the stored object (files only, and only when no other version shares it). `409 artifact_in_use` once a Deploy installed it: deployed versions are kept for the deploy history and rollbacks |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}/download` | Bearer auth; streams the file |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download-link` | Returns `url` and a short-lived `ticket` for browser downloads |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/download` | Form field `ticket`, no auth header. The ticket is bound to user, organization, and artifact, and membership is re-checked. It travels in the body so it never appears in URLs or request logs |
 
-Types: `os_image` (a flashable disk image), `os_update` (a `.mender` A/B OS update, see
-[OS updates](os-updates.md)), `firmware`, `docker_compose`, `systemd`, `configuration`, `other`.
+Kinds: `docker`, `docker_compose`, `systemd`, `os_update` (an A/B OS update, see
+[OS updates](os-updates.md)), `os_image` (a flashable disk image).
+The field was called `type` before; the API and console now use `kind` only.
 
-Downloads include `Content-Length`, `Content-Disposition`, and
+File downloads include `Content-Length`, `Content-Disposition`, and
 `X-Checksum-SHA256` headers.
 
 ## Device downloads
@@ -155,19 +220,61 @@ database enforces it.
    the grow if write-time resize could not. Each enrolled device gets new host keys and sends a
    token request that shows up under pending enrollments for approval.
 
+## Installing on devices
+
+What the device does with each workload kind ([Deploy](../meteorcli-go.md#deploy)):
+
+| Kind | Content | Spec |
+|------|---------|------|
+| `systemd` | a unit file | `unit_name` (required), `start` (default true) |
+| `docker` | an image (registry or external) or a `docker save` tarball | `container_name` (default: the artifact's name), `ports`, `env`, `volumes`, `resources`, `command` |
+| `docker_compose` | a compose YAML or zip | `project_name` (default: the artifact's name), optional `env`, `registry_images` |
+
+Every kind also takes an optional `health_check`: devices wait for the update to be healthy
+and roll back to what they ran before if it is not. See [automatic rollback](rollback.md).
+
+- **systemd**: the agent's root helper installs the unit under `/etc/systemd/system`, then
+  `daemon-reload` / `enable` / `restart` when `start` is true.
+- **docker**: `docker load` a tarball, or pull the image by digest, then `docker run`.
+  External images are resolved to their digest when the artifact is created
+  (`RELEASE_RESOLVE_IMAGE_DIGESTS=false` turns the lookup off;
+  `RELEASE_REQUIRE_IMAGE_DIGESTS=true` refuses images that cannot be pinned). Devices run
+  `image@sha256:…`, so every device gets the same bytes even if the tag moves. Registry images
+  come from the organization's own [registry](../registry.md#deploy-to-devices).
+- **docker_compose**: materialize the YAML/zip and `docker compose up -d`. List the images that
+  are in the organization's registry in `registry_images` (`["web:1.0"]`) and use their full
+  names in the compose file (`registry.example.com/<org>/web:1.0`). They are pinned to their
+  digests when the Deploy is created; the device pulls those digests before `compose up`. Do
+  not set `pull_policy: always` on them: Compose itself is not signed in.
+
 ## Limitations
 
 - Uploads pass through the control plane, which spools them to temporary disk
   before streaming them to storage. Very large images may later move to
   presigned direct-to-storage uploads.
 - Deleting an organization removes artifact rows, but not their stored objects.
-- Container images can also be pushed to the [container registry](../registry.md). It uses the
-  same storage choice but keeps its own objects; they are not artifacts.
+- Container images pushed to the [container registry](../registry.md) are artifact versions too,
+  but their content stays in the registry (same storage choice, its own objects). An image
+  artifact has no install defaults until you make a **new version with changed settings**, or
+  give settings with the Deploy (`overrides`).
+- `external_image` artifacts are created through the API only (no console form yet).
 
 ## UI
 
-- **Artifacts** in the organization menu lists everything, with filters for type,
-  device type, and version.
+- **Artifacts** in the organization menu lists each artifact once: kind, latest version, number
+  of versions, how many devices run it, and a **New version** button. Filters: kind, device type,
+  name.
+- Clicking an artifact opens its **versions** page (`/artifacts/{kind}/{name}`): every version
+  newest first, the latest marked, **Running on** per version, **Upload new version**, and
+  **New version with changed settings** on each row. Image artifacts show their image reference
+  and digest. `?version=` shows one version.
+- Uploading a `systemd`, `docker` or `docker_compose` artifact offers an optional
+  **Install defaults (JSON)** field: the artifact's spec.
+- **Clean up old versions** on the versions page keeps the newest N (5 by default): the dialog lists
+  which versions go and which stay (deployed, or shown in Meteor Imager) before anything is deleted.
+- Each `systemd`, `docker` and `docker_compose` version has a **Deploy** button (opens the Deploy
+  wizard with that version) and a **Deploys** column linking to the Deploys that installed it.
+  A deployed version cannot be deleted.
 - The **Meteor Imager** column (OS images) and the upload checkbox **Show in Meteor
   Imager** control which images the public list serves.
 - **Devices → Device Types → (type) → Artifacts** shows a device type's OS images

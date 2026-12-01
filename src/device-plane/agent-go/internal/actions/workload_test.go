@@ -24,8 +24,8 @@ func workloadEnv(t *testing.T) (env, *fakeHelper, *fakecp.Server, workload.Stops
 	cp.On("POST", snapshotRoute, fakecp.OK(map[string]any{"accepted": true}))
 	d := agenttest.Deps(t, cp, nil, nil)
 	item := func(key, kind string) map[string]any {
-		return map[string]any{"release_id": "r1", "revision": 1,
-			"item": map[string]any{"workload_key": key, "kind": kind, "release_id": "r1", "revision": 1, "spec": map[string]any{}}}
+		return map[string]any{"deployment_id": "r1", "revision": 1,
+			"item": map[string]any{"workload_key": key, "kind": kind, "deployment_id": "r1", "revision": 1, "spec": map[string]any{}}}
 	}
 	err := d.State.Write("applied-software.json", 1, struct {
 		Workloads map[string]any `json:"workloads"`

@@ -10,7 +10,7 @@ reflashing. For how OS updates work, see [OS updates](os-updates.md).
 | Apps only | A stock Raspberry Pi OS with meteorcli ([first boot](../../src/device-plane/agent-go/packaging/firstboot/README.md)) |
 | Apps and OS updates | An **A/B image** (Mender by default), built with `build-mender-ab.sh` |
 
-Decide at the start. A stock device never receives OS releases ("does not run an A/B OS
+Decide at the start. A stock device never receives OS updates ("does not run an A/B OS
 image"), and the only way to make it A/B is to flash it again, which erases it.
 
 **Match the board, not the name.** The image's board (`raspberrypi4_64`,
@@ -83,9 +83,9 @@ METEOR_ROOTFS_MB=4096 scripts/os-image/build-mender-ab.sh --image golden.img \
   A/B image, so the device is skipped until meteorcli is updated (see below).
 - Keep the `.img` and the `.mender` of every version you ship: the `.img` flashes new
   devices, the `.mender` updates the ones in the field.
-- Create an OS release from the `.mender` of the **flashed** version too, before the first
-  OS deploy. Rollback of a device's first OS deploy returns it to that release; without it
-  there is nothing to roll back to ([rolling back](os-updates.md#rolling-back-a-deploy)).
+- Upload the `.mender` of the **flashed** version too, as an `os_update`, and deploy it once
+  (to a test device) before the first OS deploy of the fleet. Rollback of a device's first OS
+  deploy returns it to that Deploy; without it there is nothing to roll back to ([rolling back](os-updates.md#rolling-back-a-deploy)).
 
 ## Flash
 
@@ -118,8 +118,8 @@ METEOR_ROOTFS_MB=4096 scripts/os-image/build-mender-ab.sh --image golden.img \
 ## Updating an older agent on an A/B card
 
 A card flashed with an older meteorcli runs an A/B image but does not say so: deploys of OS
-releases skip it with "does not run an A/B OS image". Update meteorcli first (*Update agent*
-in the console), then deploy the OS release again. A
+updates skip it with "does not run an A/B OS image". Update meteorcli first (*Update agent*
+in the console), then deploy the OS update again. A
 device that failed a deploy for a fixable reason (for example space) needs a new deploy;
 it does not retry the same one.
 
@@ -130,7 +130,7 @@ it does not retry the same one.
 - The device record stays in the console. Allow the device to register again
   ([device registration](device-registration.md), *allow re-registration*), or delete the
   old record.
-- Apps come back from their releases once the device is enrolled and targeted again.
+- Apps come back from their Deploys once the device is enrolled and targeted again.
 
 ## Don't
 

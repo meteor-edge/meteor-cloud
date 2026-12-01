@@ -42,21 +42,17 @@ class DeploymentRepository:
         *,
         organization_id: uuid.UUID,
         status: str | None = None,
-        release_id: uuid.UUID | None = None,
+        artifact_id: uuid.UUID | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[Deployment], int]:
-        statement: Select[tuple[Deployment]] = select(Deployment).where(
-            Deployment.organization_id == organization_id
-        )
+        statement: Select[tuple[Deployment]] = select(Deployment).where(Deployment.organization_id == organization_id)
         if status is not None:
             statement = statement.where(Deployment.status == status)
-        if release_id is not None:
-            statement = statement.where(Deployment.release_id == release_id)
+        if artifact_id is not None:
+            statement = statement.where(Deployment.artifact_id == artifact_id)
 
-        total = int(
-            self.session.scalar(select(func.count()).select_from(statement.subquery())) or 0
-        )
+        total = int(self.session.scalar(select(func.count()).select_from(statement.subquery())) or 0)
         statement = (
             statement.order_by(Deployment.created_at.desc(), Deployment.id.desc())
             .offset((page - 1) * page_size)
@@ -86,9 +82,9 @@ class DeploymentRepository:
         *,
         organization_id: uuid.UUID,
         device_id: uuid.UUID,
-        release_id: uuid.UUID,
+        deployment_id: uuid.UUID,
     ) -> list[DeploymentDevice]:
-        """Open progress rows for this device on deployments of ``release_id``.
+        """Open progress rows for this device on ``deployment_id`` (the device's desired Deploy).
 
         timed_out is included so a late report still records the outcome.
         """
@@ -103,7 +99,7 @@ class DeploymentRepository:
                 .join(Deployment, Deployment.id == DeploymentDevice.deployment_id)
                 .where(
                     Deployment.organization_id == organization_id,
-                    Deployment.release_id == release_id,
+                    Deployment.id == deployment_id,
                     DeploymentDevice.device_id == device_id,
                     DeploymentDevice.status.in_(open_statuses),
                 )

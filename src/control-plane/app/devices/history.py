@@ -19,12 +19,12 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.artifacts.models import Artifact
 from app.core.exceptions import AppError
+from app.deployments.kinds import WorkloadKind
 from app.deployments.models import Deployment
 from app.devices.telemetry import RANGES, TelemetryRange
 from app.ports.data_plane import DataPlaneApi
-from app.releases.kinds import ReleaseKind, workload_key_from_spec
-from app.releases.models import Release
 
 STATUS_STREAM = "meteor.device.status"
 EVENTS_STREAM = "meteor.device.events"
@@ -298,9 +298,9 @@ class DeploymentHistoryItem(BaseModel):
     previous_status: str | None = None
     deployment_id: uuid.UUID | None = None
     deployment_name: str | None = None
-    release_id: uuid.UUID | None = None
-    release_name: str | None = None
-    release_version: str | None = None
+    artifact_id: uuid.UUID | None = None
+    artifact_name: str | None = None
+    artifact_version: str | None = None
     seconds: float | None = None
     error: str | None = None
 
@@ -340,11 +340,11 @@ def deployment_items(
     organization_id: uuid.UUID,
     raw: list[dict[str, Any]],
     workload_key: str | None = None,
-    kind: ReleaseKind | str | None = None,
+    kind: WorkloadKind | str | None = None,
 ) -> list[DeploymentHistoryItem]:
     """Deployment events with their names; with ``workload_key``, only deploys of that workload."""
     deployment_ids = {d for d in (_uuid((e.get("data") or {}).get("deployment_id")) for e in raw) if d}
-    release_ids = {r for r in (_uuid((e.get("data") or {}).get("release_id")) for e in raw) if r}
+    artifact_ids = {r for r in (_uuid((e.get("data") or {}).get("artifact_id")) for e in raw) if r}
     deployments = (
         {
             row.id: row
@@ -357,14 +357,14 @@ def deployment_items(
         if deployment_ids
         else {}
     )
-    releases = (
+    artifacts = (
         {
             row.id: row
             for row in session.scalars(
-                select(Release).where(Release.id.in_(release_ids), Release.organization_id == organization_id)
+                select(Artifact).where(Artifact.id.in_(artifact_ids), Artifact.organization_id == organization_id)
             )
         }
-        if release_ids
+        if artifact_ids
         else {}
     )
     items: list[DeploymentHistoryItem] = []
@@ -373,13 +373,13 @@ def deployment_items(
         at = _parse_time(event.get("time"))
         if at is None:
             continue
-        dep_id, rel_id = _uuid(data.get("deployment_id")), _uuid(data.get("release_id"))
+        dep_id, art_id = _uuid(data.get("deployment_id")), _uuid(data.get("artifact_id"))
         deployment = deployments.get(dep_id) if dep_id else None
-        release = releases.get(rel_id) if rel_id else None
+        artifact = artifacts.get(art_id) if art_id else None
         if workload_key is not None and (
-            release is None
-            or release.kind != kind
-            or workload_key_from_spec(release.kind, release.spec) != workload_key
+            deployment is None
+            or deployment.kind != (kind.value if isinstance(kind, WorkloadKind) else kind)
+            or deployment.workload_key != workload_key
         ):
             continue
         seconds = data.get("seconds")
@@ -390,9 +390,9 @@ def deployment_items(
                 previous_status=data.get("previous_status"),
                 deployment_id=dep_id,
                 deployment_name=deployment.name if deployment else None,
-                release_id=rel_id,
-                release_name=release.name if release else None,
-                release_version=release.version if release else None,
+                artifact_id=art_id,
+                artifact_name=artifact.name if artifact else None,
+                artifact_version=artifact.version if artifact else None,
                 seconds=float(seconds) if isinstance(seconds, (int, float)) else None,
                 error=data.get("error"),
             )

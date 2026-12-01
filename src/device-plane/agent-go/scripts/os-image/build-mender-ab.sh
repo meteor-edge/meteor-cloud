@@ -9,7 +9,7 @@
 #        --version 1.0 --board raspberrypi4_64 --os bookworm --mender-convert ~/src/mender-convert
 #   3. Upload deploy/meteor-os-1.0.img as an os_image artifact (Meteor Imager
 #      flashes it) and, for devices already on an A/B image, meteor-os-1.0.mender
-#      as an os_update artifact behind an os_image release.
+#      as an os_update artifact (engine mender, artifact_name meteor-os-1.0) to deploy.
 #
 # Needs a checkout of mender-convert 5.3.1 (Apache-2.0,
 # https://github.com/mendersoftware/mender-convert) and Docker. --board
@@ -136,4 +136,4 @@ mkdir -p "$out"
 cp "$(one '*.img')" "$out/$name.img"
 cp "$(one '*.mender')" "$out/$name.mender"
 sha256sum "$out/$name.img" "$out/$name.mender"
-echo "Upload $out/$name.img as os_image (flash) and $out/$name.mender as os_update (OS release, engine mender, artifact_name $name)."
+echo "Upload $out/$name.img as os_image (flash) and $out/$name.mender as os_update (engine mender, artifact_name $name) to deploy."

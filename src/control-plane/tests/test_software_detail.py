@@ -66,9 +66,10 @@ class _Device:
         created = client.post(
             f"/api/v1/organizations/{self.org.id}/deployments",
             headers=self.headers,
-            json={"release_id": self.release["id"], "target": {"device_ids": [self.reg["device_id"]]}},
+            json={"artifact_id": self.release["id"], "target": {"device_ids": [self.reg["device_id"]]}},
         )
         assert created.status_code in (200, 201), created.text
+        self.deployment = created.json()
         self.heartbeat(capabilities={"systemd": True, **({"actions": kinds} if kinds is not None else {})})
         self.report()
         self.id = client.get(self.base, headers=self.headers).json()[0]["id"]
@@ -81,7 +82,7 @@ class _Device:
     def report(self, health: str = "healthy", **extra) -> None:
         item = {
             "workload_key": KEY,
-            "installed_release_id": self.release["id"],
+            "installed_deployment_id": self.deployment["id"],
             "installed_version": self.release["version"],
             "health": health,
             "sync_status": "in_sync",
@@ -392,8 +393,8 @@ def test_history(client: TestClient, db_session: Session) -> None:
                 {"time": at(4), "type": "app.exited", "data": {"app": "customer"}},
             ],
             "meteor.deployments": [
-                {"time": at(5), "data": {"status": "succeeded", "release_id": d.release["id"]}},
-                {"time": at(5), "data": {"status": "succeeded", "release_id": str(uuid.uuid4())}},
+                {"time": at(5), "data": {"status": "succeeded", "deployment_id": d.deployment["id"]}},
+                {"time": at(5), "data": {"status": "succeeded", "deployment_id": str(uuid.uuid4())}},
             ],
         }
     )

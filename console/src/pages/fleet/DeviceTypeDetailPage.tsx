@@ -9,7 +9,7 @@ import {
   listDeviceGroups,
   updateDeviceType,
   type Artifact,
-  type ArtifactType,
+  type ArtifactKind,
   type DeviceType,
 } from "@/api/fleet";
 import { ApiError } from "@/api/http";
@@ -17,7 +17,7 @@ import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { ArtifactTable } from "@/components/artifacts/ArtifactTable";
 import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
-import { ARTIFACT_TYPE_SECTION_LABELS, ARTIFACT_TYPES } from "@/components/artifacts/artifactTypes";
+import { ARTIFACT_KIND_SECTION_LABELS, ARTIFACT_KINDS } from "@/components/artifacts/artifactTypes";
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import { DeviceListTable } from "@/components/fleet/DeviceListTable";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
@@ -55,7 +55,7 @@ export function DeviceTypeDetailPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [error, setError] = useState<string | null>(null);
-  const [uploadType, setUploadType] = useState<ArtifactType | null>(null);
+  const [uploadType, setUploadType] = useState<ArtifactKind | null>(null);
 
   const requestedTab = searchParams.get("tab") as Tab | null;
   const tab: Tab = requestedTab && TABS.includes(requestedTab) ? requestedTab : "overview";
@@ -98,9 +98,9 @@ export function DeviceTypeDetailPage() {
     [groupsQuery.data],
   );
   const artifactsByType = useMemo(() => {
-    const grouped = new Map<ArtifactType, Artifact[]>();
+    const grouped = new Map<ArtifactKind, Artifact[]>();
     for (const artifact of artifactsQuery.data?.items ?? []) {
-      grouped.set(artifact.type, [...(grouped.get(artifact.type) ?? []), artifact]);
+      grouped.set(artifact.kind, [...(grouped.get(artifact.kind) ?? []), artifact]);
     }
     return grouped;
   }, [artifactsQuery.data]);
@@ -120,7 +120,7 @@ export function DeviceTypeDetailPage() {
   }
 
   // OS images are always listed (the primary upload path); other types only once they exist.
-  const artifactSections = ARTIFACT_TYPES.filter(
+  const artifactSections = ARTIFACT_KINDS.filter(
     (type) => type === "os_image" || artifactsByType.has(type),
   );
 
@@ -199,7 +199,7 @@ export function DeviceTypeDetailPage() {
         <div className="space-y-8">
           {canManage && (
             <div className="flex justify-end">
-              <Button variant="secondary" onClick={() => setUploadType("firmware")}>
+              <Button variant="secondary" onClick={() => setUploadType("docker_compose")}>
                 Upload other artifact
               </Button>
             </div>
@@ -207,7 +207,7 @@ export function DeviceTypeDetailPage() {
           {artifactSections.map((type) => (
             <div key={type} className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-semibold">{ARTIFACT_TYPE_SECTION_LABELS[type]}</h2>
+                <h2 className="text-lg font-semibold">{ARTIFACT_KIND_SECTION_LABELS[type]}</h2>
                 {canManage && type === "os_image" && (
                   <Button onClick={() => setUploadType("os_image")}>Upload OS image</Button>
                 )}
@@ -216,7 +216,7 @@ export function DeviceTypeDetailPage() {
                 artifacts={artifactsByType.get(type) ?? []}
                 canManage={canManage}
                 onDownload={(artifact) =>
-                  artifact.type === "os_image" && canSetUpDevices
+                  artifact.kind === "os_image" && canSetUpDevices
                     ? setSetupImage(artifact)
                     : onDownload(artifact)
                 }
@@ -226,7 +226,7 @@ export function DeviceTypeDetailPage() {
                 emptyMessage={
                   artifactsQuery.isLoading
                     ? "Loading…"
-                    : `No ${ARTIFACT_TYPE_SECTION_LABELS[type]} for ${deviceType.name} yet.`
+                    : `No ${ARTIFACT_KIND_SECTION_LABELS[type]} for ${deviceType.name} yet.`
                 }
               />
             </div>

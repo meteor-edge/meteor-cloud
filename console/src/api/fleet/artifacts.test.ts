@@ -33,7 +33,7 @@ const payload = {
   file: new File(["image bytes"], "disk.img", { type: "application/octet-stream" }),
   name: "Meteor OS",
   version: "1.0",
-  type: "os_image" as const,
+  kind: "os_image" as const,
 };
 
 let xhr: UploadRequest;
@@ -63,7 +63,7 @@ describe("artifact requests", () => {
       search: "OS & firmware/+",
       version: "",
       device_type_id: undefined,
-      type: "os_image",
+      kind: "os_image",
       page: 2,
       page_size: 10,
     });
@@ -72,7 +72,7 @@ describe("artifact requests", () => {
     expect(url.pathname).toBe("/api/v1/organizations/org-1/artifacts");
     expect(Object.fromEntries(url.searchParams)).toEqual({
       search: "OS & firmware/+",
-      type: "os_image",
+      kind: "os_image",
       page: "2",
       page_size: "10",
     });
@@ -123,7 +123,7 @@ describe("uploadArtifact", () => {
     const form = xhr.send.mock.calls[0][0];
     expect(form.get("name")).toBe("Meteor OS");
     expect(form.get("version")).toBe("1.0");
-    expect(form.get("type")).toBe("os_image");
+    expect(form.get("kind")).toBe("os_image");
     expect(form.get("description")).toBe("Stable release");
     expect(form.getAll("device_type_ids")).toEqual(["type-1", "type-2"]);
     expect(form.get("file")).toBeInstanceOf(File);
@@ -137,6 +137,19 @@ describe("uploadArtifact", () => {
     expect(settled).not.toHaveBeenCalled();
     xhr.onload?.();
     await expect(promise).resolves.toEqual({ id: "artifact-1" });
+  });
+
+  it("sends the install spec as JSON", async () => {
+    const promise = uploadArtifact("token", "org-1", {
+      ...payload,
+      kind: "systemd",
+      spec: { unit_name: "camera.service" },
+    });
+    const form = xhr.send.mock.calls[0][0];
+    expect(form.get("kind")).toBe("systemd");
+    expect(JSON.parse(form.get("spec") as string)).toEqual({ unit_name: "camera.service" });
+    xhr.onload?.();
+    await promise;
   });
 
   it("omits optional empty fields and ignores indeterminate progress", async () => {
@@ -154,6 +167,7 @@ describe("uploadArtifact", () => {
     const form = xhr.send.mock.calls[0][0];
     expect(form.has("description")).toBe(false);
     expect(form.has("device_type_ids")).toBe(false);
+    expect(form.has("spec")).toBe(false);
     xhr.upload.onprogress?.(new ProgressEvent("progress", { loaded: 50 }));
     expect(progress).not.toHaveBeenCalled();
     xhr.onload?.();

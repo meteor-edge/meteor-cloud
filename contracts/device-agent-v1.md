@@ -77,19 +77,19 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
   refuses to queue an action kind the agent did not list (`409 action_unsupported`) and skips
   a deployment whose kind is not listed. Without the list every kind stays allowed.
 - `container_engine` (new in v1, additive, optional): the engine behind Docker's API (`docker`, `podman`, …).
-- `deploy_features` (new in v1, additive): optional release settings the agent applies: `registry`
+- `deploy_features` (new in v1, additive): optional deploy settings the agent applies: `registry`
   (`spec.registry`), `run_options` (`volumes`, `resources`, `secret_env`), `compose_registry`
-  (`registry_images`). The server does not deploy a
-  release that needs a feature an agent with `deploy_kinds` did not list.
+  (`registry_images`). The server does not deploy
+  settings that need a feature an agent with `deploy_kinds` did not list.
 - `modules` (new in v1, additive, optional): module name to health (`running`, `starting`,
   `waiting`, `failed`, `parked`, `stopped`). The Go agent sends it; older agents may omit it.
 - `os_updates` (new in v1, additive): `true` when the device runs an A/B OS image and can take
-  full OS updates (`os_image` releases), `false` on a stock image. Older agents omit it (unknown).
+  full OS updates (`os_update` deploys), `false` on a stock image. Older agents omit it (unknown).
 - `os` (new in v1, additive, optional): sent only by a device running an A/B OS image
   (`/usr/lib/meteorcli/os-image.json`): `engine` (`mender` or `kairos`), `engine_version`,
   `device_type`, `booted` (the running OS's `artifact_name`), `version`, `active_slot`, `pending`,
   `explicit_commit`, `data_free_bytes`, `root_mode` (`ro-overlay`, `ro`, `rw`) and `phase`. Such an
-  agent also lists `os_image` in `deploy_kinds`. The server sends `os_image` releases only to devices
+  agent also lists `os_update` in `deploy_kinds`. The server sends `os_update` items only to devices
   whose `os.engine` matches; a device without `os` is skipped, unlike other kinds.
 
 The server stores the object as sent (unknown keys kept). It cleans the three lists it reads:
@@ -135,7 +135,8 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
 
 ### Desired software and downloads
 
-1. `GET /software` lists items (`workload_key`, `kind`, `release_*`, `artifact_id`, `revision`, `spec`,
+1. `GET /software` lists items (`workload_key`, `kind`, `deployment_id`, `artifact_name`, `artifact_version`, `artifact_id`
+   (uploaded files only; `null` for images), `revision`, `spec`,
    `artifact_sha256`, `key_id`, `signature`).
 2. Signed items are verified before anything is downloaded: Ed25519 over
    `"meteorcloud-desired-v1\n"` + canonical JSON of the signed fields, with an organization key from
@@ -159,7 +160,7 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    and only when that is the image's own host.
 
 6. A `docker` item with `spec.secret_env` (a list of names; new in v1, additive) gets the values from
-   `POST /software/secrets` with `workload_key` and `release_id`, for the desired release or one that ran
+   `POST /software/secrets` with `workload_key` and `deployment_id`, for the desired Deploy or one that ran
    on the device before (a rollback). The agent refuses an answer whose names are not exactly that list,
    and keeps no copy. `spec.volumes` (`name:/path[:ro]`, named volumes prefixed with the container's
    name) and `spec.resources` (`memory_mb`, `cpu_millis`) are also additive.
@@ -168,7 +169,7 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    those images from MeteorCloud's registry: the agent pulls each by digest with the pull token, which
    then covers all of them, and tags it locally before `compose up`.
 
-8. An `os_image` item (new in v1, additive) is an A/B OS update, always with `workload_key` `os`
+8. An `os_update` item (new in v1, additive) is an A/B OS update, always with `workload_key` `os`
    ([docs/fleet/os-updates.md](../docs/fleet/os-updates.md)). `spec.engine` is `mender` or `kairos`;
    `spec.artifact_name` is what the device reports as booted once the update took; `spec.commit_timeout_seconds`
    is how long the new OS has to pass its checks. Mender items carry an artifact (a `.mender` file); the agent
@@ -179,12 +180,12 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    device reboots once (twice on a rollback) and then reports `in_sync` (committed) or `rolled_back` /
    `failed`. While the OS is swapped, other items wait and are reported `pending`.
 
-Deploy kinds today: `systemd`, `docker`, `docker_compose`, `os_image`.
+Deploy kinds today: `systemd`, `docker`, `docker_compose`, `os_update`.
 
 A workload the user stopped from the console is reported `in_sync` with `health` `unknown` and
 `stopped_by_user: true` (new in v1, additive). The agent neither health-checks nor re-applies it, and
 stops it again when something else started it, until `workload_start`, `workload_restart` or a new
-release or revision.
+Deploy or revision.
 
 ### Workload snapshots
 
@@ -262,5 +263,9 @@ always. Only these topics; anything else is denied by the broker policy.
    same length, range and count limits as the API's request models; a control-plane test fails when they differ.
 2. Additive change: protocol stays 1. Breaking change: protocol 2, and the server must keep
    serving protocol 1 until no agent uses it.
+   One exception so far: issue #165 replaced the release fields (`release_id`, `release_name`,
+   `release_version`, `installed_release_id`) with Deploy fields (`deployment_id`, `artifact_name`,
+   `artifact_version`, `installed_deployment_id`) within protocol 1, before any production agents
+   existed. Server and agent must be updated together across that change.
 3. Run `make backend-test` (validates the control plane) and `make agent-contract-test`
    (validates the agent); re-record with `AGENT_CONTRACT_MODE=record` when an exchange changed on purpose.

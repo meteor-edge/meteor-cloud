@@ -7,6 +7,8 @@ COPY package.json package-lock.json* ./
 RUN npm install
 
 COPY . ./
+# The repository's docs/ for the docs page (compose: additional_contexts docs).
+COPY --from=docs . /docs
 
 EXPOSE 5173
 
