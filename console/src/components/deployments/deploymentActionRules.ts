@@ -9,7 +9,14 @@ export function availableActions(deployment: Deployment): Set<Action> {
   const strategy = deployment.rollout.strategy;
   const rolledBack = Boolean(deployment.rolled_back);
   if (deployment.counts.failed > 0 && !rolledBack) actions.add("retry");
-  if (deployment.status !== "in_progress" && !rolledBack && deployment.counts.total > 0) {
+  // A first install has nothing to go back to (has_previous is false); older servers omit it.
+  const hasPrevious = deployment.has_previous ?? true;
+  if (
+    deployment.status !== "in_progress" &&
+    !rolledBack &&
+    hasPrevious &&
+    deployment.counts.total > 0
+  ) {
     actions.add("rollback");
   }
   if (deployment.status === "in_progress" && (strategy === "batched" || strategy === "phased")) {

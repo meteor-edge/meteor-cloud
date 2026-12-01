@@ -257,6 +257,9 @@ class DeploymentResponse(BaseModel):
     rollback_of_deployment_id: uuid.UUID | None
     # A rollback Deploy was made from this one; resume and retry are refused then.
     rolled_back: bool = False
+    # A device that received this Deploy ran something before it, so a rollback has a target.
+    # False for a first install: there is nothing to go back to.
+    has_previous: bool = False
     # Names of the secret values stored with this Deploy (never the values).
     secret_names: list[str] = Field(default_factory=list)
     created_at: datetime

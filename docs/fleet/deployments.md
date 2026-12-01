@@ -81,7 +81,8 @@ they are never returned (`secret_names` lists the names). `secrets_from_deployme
 the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them.
 
 Responses also carry `rolled_back` (a rollback was made from this Deploy, so resume and retry
-are refused).
+are refused) and `has_previous` (a device that received it ran an earlier Deploy, so a rollback
+has somewhere to go; false for a first install, where the console shows no **Rollback**).
 
 The artifact version must be a workload kind (`422 artifact_not_deployable` for OS images,
 firmware and the like). Registry images are pinned by digest, so every device gets the
@@ -293,7 +294,8 @@ Planned OS A/B path (Mender-friendly Pi images, kind-based routing, BYO Mender):
 (artifact version → settings → devices/groups → review).
 
 Each row of the list, and the detail page, has the actions its state allows:
-**Retry failed** (failed devices), **Rollback** (paused or finished, not rolled back yet),
+**Retry failed** (failed devices), **Rollback** (paused or finished, not rolled back yet, and
+not a first install),
 **Pause** (batched or phased, in progress), **Resume** (paused) and **Cancel** (in progress
 or paused). Rollback opens a dialog from `rollback-preview`: how many devices go back to
 which version, and which are left as is, before anything changes. Each row shows a progress

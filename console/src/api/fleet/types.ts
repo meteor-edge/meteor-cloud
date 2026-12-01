@@ -151,6 +151,8 @@ export type Deployment = {
   rollback_of_deployment_id: string | null;
   /** A rollback was made from this Deploy; resume and retry are refused. */
   rolled_back?: boolean;
+  /** A device that got this Deploy ran something before it; false for a first install (no rollback). */
+  has_previous?: boolean;
   /** Names of the secret values stored with this Deploy (never the values). */
   secret_names?: string[];
   created_at: string;
