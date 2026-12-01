@@ -1,8 +1,14 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
-import { listArtifacts, listDeviceTypes, type Artifact, type ArtifactKind } from "@/api/fleet";
+import {
+  listArtifactPackages,
+  listArtifacts,
+  listDeviceTypes,
+  type Artifact,
+  type ArtifactKind,
+} from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDeviceTypesDialog";
@@ -50,7 +56,15 @@ export function ArtifactVersionsPage() {
     queryFn: () => listDeviceTypes(token!, organizationId),
     enabled: Boolean(token && organizationId),
   });
-  const params = { kind, name, version: version || undefined, page, page_size: PAGE_SIZE };
+  // A selected version (a link from a Deploy) is an exact match: "1.0" must not also show "1.0.1".
+  const params = {
+    kind,
+    name,
+    version: version || undefined,
+    version_exact: version ? true : undefined,
+    page,
+    page_size: PAGE_SIZE,
+  };
   const versionsQuery = useQuery({
     queryKey: ["artifacts", organizationId, "versions", params, token],
     queryFn: () => listArtifacts(token!, organizationId, params),
@@ -60,6 +74,14 @@ export function ArtifactVersionsPage() {
   const latestQuery = useQuery({
     queryKey: ["artifacts", organizationId, "latest", kind, name, token],
     queryFn: () => listArtifacts(token!, organizationId, { kind, name, page: 1, page_size: 1 }),
+    enabled: Boolean(token && organizationId && kind && name),
+  });
+
+  // Devices running any version, not only the versions on this page.
+  const packageQuery = useQuery({
+    queryKey: ["artifacts", organizationId, "package", kind, name, token],
+    queryFn: () =>
+      listArtifactPackages(token!, organizationId, { kind, name, page: 1, page_size: 1 }),
     enabled: Boolean(token && organizationId && kind && name),
   });
 
@@ -79,9 +101,14 @@ export function ArtifactVersionsPage() {
   const versions = versionsQuery.data?.items ?? [];
   const latest = latestQuery.data?.items[0];
   const totalVersions = latestQuery.data?.total ?? 0;
-  const runningOn = versions.reduce((sum, item) => sum + (item.device_count ?? 0), 0);
+  const runningOn = packageQuery.data?.items[0]?.device_count ?? 0;
   const total = versionsQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // Deleting the last row of the last page leaves a page past the end: go back to the last one.
+  const lastPage = versionsQuery.isSuccess ? totalPages : null;
+  useEffect(() => {
+    if (lastPage !== null && page > lastPage) setPage(lastPage);
+  }, [lastPage, page]);
   const isImage = (latest?.source ?? "file") !== "file";
   const displayName = latest?.name ?? name;
 
@@ -174,7 +201,13 @@ export function ArtifactVersionsPage() {
         deviceTypeNames={deviceTypeNames}
         onEditDeviceTypes={setEditTypesOf}
         organizationId={organizationId}
-        emptyMessage={versionsQuery.isLoading ? "Loading versions…" : "No versions found."}
+        emptyMessage={
+          versionsQuery.isLoading
+            ? "Loading versions…"
+            : versionsQuery.isError
+              ? "Could not load the versions. Reload the page to try again."
+              : "No versions found."
+        }
       />
 
       {totalPages > 1 && (

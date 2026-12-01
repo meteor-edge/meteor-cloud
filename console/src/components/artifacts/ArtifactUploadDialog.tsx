@@ -229,7 +229,12 @@ export function ArtifactUploadDialog({
               id="artifact-type"
               className={SELECT_CLASS}
               value={type}
-              onChange={(event) => setType(event.target.value as ArtifactKind)}
+              onChange={(event) => {
+                const next = event.target.value as ArtifactKind;
+                setType(next);
+                // Install defaults belong to one kind: start over instead of sending another kind's.
+                setSpecText(next === basedOn?.kind ? toSpecText(basedOn?.spec) : "");
+              }}
               disabled={uploading || Boolean(basedOn)}
             >
               {ARTIFACT_KINDS.map((value) => (

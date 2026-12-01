@@ -92,6 +92,16 @@ describe("ArtifactUploadDialog", () => {
     });
   });
 
+  it("starts the install defaults over when the kind changes", async () => {
+    const { user } = setup();
+    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    fireEvent.change(screen.getByLabelText(/Install defaults/), {
+      target: { value: '{"unit_name": "camera.service"}' },
+    });
+    await user.selectOptions(screen.getByLabelText("Kind"), "docker");
+    expect(screen.getByLabelText(/Install defaults/)).toHaveValue("");
+  });
+
   it("does not offer Meteor Imager to members who cannot publish", () => {
     setup();
     expect(screen.queryByRole("checkbox", { name: /Show in Meteor Imager/ })).not.toBeInTheDocument();
