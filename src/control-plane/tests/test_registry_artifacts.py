@@ -11,6 +11,7 @@ from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.artifacts.models import Artifact
 from app.registry.catalog import CatalogService, pin_tag
 from app.registry.models import ContainerImage
+from tests.storage import InMemoryObjectStorage
 from tests.test_registry import HOST, _token, registry, registry_settings  # noqa: F401
 from tests.test_registry_catalog import FakeRegistry, _claim, _event, _notify, fake  # noqa: F401
 
@@ -127,6 +128,54 @@ def test_reconcile_creates_missing_artifacts_once(
     assert [a.version for a in _artifacts(db_session)] == ["1.1"]
 
 
+def test_reconcile_makes_no_artifact_for_a_tag_gone_from_the_registry(
+    registry: TestClient,  # noqa: F811
+    db_session: Session,
+    fake: FakeRegistry,  # noqa: F811
+) -> None:
+    _claim(registry, db_session)
+    fake.push("acme/web", "1.0")
+    fake.push("acme/web", "1.1", "b")
+    catalog = CatalogService(db_session, registry_settings(), fake)
+    catalog.reconcile()
+    # Rows from before pushes made artifacts, and tag 1.0 deleted with the event missed.
+    db_session.execute(update(ContainerImage).values(artifact_digest=None))
+    for artifact in _artifacts(db_session):
+        db_session.delete(artifact)
+    db_session.commit()
+    fake.delete_tag("acme/web", "1.0")
+
+    catalog.reconcile()
+    assert [a.version for a in _artifacts(db_session)] == ["1.1"]
+    db_session.expire_all()
+    assert [image.tag for image in db_session.scalars(select(ContainerImage))] == ["1.1"]
+
+
+def test_a_version_made_from_a_registry_version_is_not_moved_by_pushes(
+    registry: TestClient,  # noqa: F811
+    db_session: Session,
+    fake: FakeRegistry,  # noqa: F811
+) -> None:
+    org, headers, _ = _claim(registry, db_session)
+    fake.push("acme/web", "1.4")
+    _notify(registry, _event("push", "acme/web", "1.4"))
+    (pushed,) = _artifacts(db_session)
+    made = registry.post(
+        f"/api/v1/organizations/{org.id}/artifacts/{pushed.id}/versions",
+        headers=headers,
+        json={"version": "1.5", "spec": {"container_name": "web"}},
+    )
+    assert made.status_code == 201, made.text
+    # A later push of tag 1.5 is that tag's own version; the user's 1.5 stays as it is.
+    fake.push("acme/web", "1.5", "b")
+    _notify(registry, _event("push", "acme/web", "1.5"))
+    copy = next(a for a in _artifacts(db_session) if str(a.id) == made.json()["id"])
+    assert copy.tag_moved_at is None and copy.image_digest == A
+    assert copy.metadata_["copied_from"] == str(pushed.id)
+    pushed_15 = [a for a in _artifacts(db_session) if a.version == "1.5" and a.id != copy.id]
+    assert [a.image_digest for a in pushed_15] == [B]
+
+
 def test_registry_cleanup_keeps_what_artifacts_use(
     registry: TestClient,  # noqa: F811
     db_session: Session,
@@ -170,7 +219,7 @@ def test_artifacts_stay_in_their_organization(
 
 # ------------------------------------------------------------ external images
 @pytest.fixture
-def resolved(client: TestClient, db_session: Session, object_storage) -> list[str]:
+def resolved(client: TestClient, db_session: Session, object_storage: InMemoryObjectStorage) -> list[str]:
     """Images the fake resolver was asked about; it answers with digest B, or fails for 'private/'."""
     from app.artifacts.dependencies import get_artifact_service
     from app.artifacts.image_digest import DigestResolutionError

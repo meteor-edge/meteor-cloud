@@ -51,6 +51,8 @@ def sync_registry_artifact(
             func.lower(Artifact.version) == tag.lower(),
         )
     ).all()
+    # Versions a user made from a registry version (create_version) are not this tag's rows.
+    rows = [row for row in rows if "copied_from" not in (row.metadata_ or {})]
     now = datetime.now(UTC)
     current = None
     for row in rows:

@@ -154,6 +154,7 @@ class ArtifactService:
         source: ArtifactSource | None = None,
         device_type_id: uuid.UUID | None = None,
         version: str | None = None,
+        version_exact: bool = False,
         search: str | None = None,
         name: str | None = None,
         page: int = 1,
@@ -173,6 +174,7 @@ class ArtifactService:
             source=source,
             device_type_id=device_type_id,
             version=version,
+            version_exact=version_exact,
             search=search,
             name=name,
             page=page,
@@ -188,6 +190,7 @@ class ArtifactService:
         kind: ArtifactKind | None = None,
         device_type_id: uuid.UUID | None = None,
         search: str | None = None,
+        name: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> Page[ArtifactPackageResponse]:
@@ -199,6 +202,7 @@ class ArtifactService:
             kind=kind,
             device_type_id=device_type_id,
             search=search,
+            name=name,
             page=page,
             page_size=page_size,
         )
@@ -522,7 +526,9 @@ class ArtifactService:
             image_ref=source.image_ref,
             image_digest=source.image_digest,
             platforms=list(source.platforms),
-            metadata_=dict(source.metadata_),
+            # A copy is the user's choice of content, not a registry tag's history: registry pushes of
+            # a tag with this version leave it alone (sync_registry_artifact).
+            metadata_={**source.metadata_, "copied_from": str(source.id)},
             created_by_user_id=actor.id,
             # Showing an OS image publicly stays a separate, deliberate step.
             published=False,

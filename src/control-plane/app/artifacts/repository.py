@@ -89,6 +89,7 @@ class ArtifactRepository:
         source: ArtifactSource | None = None,
         device_type_id: uuid.UUID | None = None,
         version: str | None = None,
+        version_exact: bool = False,
         search: str | None = None,
         name: str | None = None,
         page: int = 1,
@@ -100,7 +101,8 @@ class ArtifactRepository:
         device type filters are exact (an artifact matches each of its device types);
         None omits a filter. Version and name/file-name search use case-insensitive SQL LIKE patterns, with
         surrounding wildcards; supplied percent and underscore remain wildcards. Name is an exact,
-        case-insensitive match: with kind it lists the versions of one artifact.
+        case-insensitive match: with kind it lists the versions of one artifact. ``version_exact``
+        matches the version exactly (case-insensitive) instead.
         """
         statement = select(Artifact).where(Artifact.organization_id == organization_id)
         if kind is not None:
@@ -118,7 +120,9 @@ class ArtifactRepository:
             )
         if name:
             statement = statement.where(func.lower(Artifact.name) == name.lower())
-        if version:
+        if version and version_exact:
+            statement = statement.where(func.lower(Artifact.version) == version.lower())
+        elif version:
             statement = statement.where(func.lower(Artifact.version).like(f"%{version.lower()}%"))
         if search:
             pattern = f"%{search.lower()}%"
@@ -145,6 +149,7 @@ class ArtifactRepository:
         kind: ArtifactKind | None = None,
         device_type_id: uuid.UUID | None = None,
         search: str | None = None,
+        name: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[tuple[Artifact, int]], int]:
@@ -152,7 +157,8 @@ class ArtifactRepository:
 
         The latest version is the newest upload. Packages are ordered by their latest upload,
         newest first. Filters apply to versions before grouping, so a device type filter counts
-        only the versions for that device type. Name search is a case-insensitive LIKE.
+        only the versions for that device type. Name search is a case-insensitive LIKE; ``name`` is an
+        exact, case-insensitive match (one artifact).
         """
         package = (Artifact.kind, func.lower(Artifact.name))
         ranked = select(
@@ -175,6 +181,8 @@ class ArtifactRepository:
             )
         if search:
             ranked = ranked.where(func.lower(Artifact.name).like(f"%{search.lower()}%"))
+        if name:
+            ranked = ranked.where(func.lower(Artifact.name) == name.lower())
         latest = ranked.subquery()
         total = int(self.session.scalar(select(func.count()).select_from(latest).where(latest.c.rank == 1)) or 0)
         statement = (
