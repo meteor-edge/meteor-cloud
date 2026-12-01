@@ -8,6 +8,7 @@ import type {
   Page,
 } from "@/api/fleet/types";
 import { resolveApiBaseUrl } from "@/lib/apiBase";
+import type { StackService } from "@/lib/stackCompose";
 
 export type ArtifactUploadPayload = {
   file: File;
@@ -290,5 +291,56 @@ export function pruneArtifactVersions(
       token,
       body: { keep, dry_run: dryRun, ...(expectedIds ? { expected_ids: expectedIds } : {}) },
     },
+  );
+}
+
+/** A stack version from the stack builder (POST …/artifacts/stacks). */
+export type StackSavePayload = {
+  name: string;
+  /** Omit for the next whole number. */
+  version?: string;
+  project_name?: string;
+  services: StackService[];
+  env?: Record<string, string>;
+  device_type_ids?: string[];
+  description?: string | null;
+};
+
+export type StackWarning = {
+  code: string;
+  message: string;
+  service?: string | null;
+  field?: string | null;
+};
+
+export type StackSaveResult = { artifact: Artifact; compose: string; warnings: StackWarning[] };
+export type StackPreviewResult = {
+  spec: Record<string, unknown>;
+  compose: string;
+  warnings: StackWarning[];
+};
+
+/** Save a stack version: images pinned to digests, Compose file rendered and stored. */
+export function saveStack(
+  token: string,
+  organizationId: string,
+  payload: StackSavePayload,
+): Promise<StackSaveResult> {
+  return apiRequest<StackSaveResult>(`/api/v1/organizations/${organizationId}/artifacts/stacks`, {
+    method: "POST",
+    token,
+    body: payload,
+  });
+}
+
+/** Validate a stack and render its Compose file without saving it. */
+export function previewStack(
+  token: string,
+  organizationId: string,
+  payload: StackSavePayload,
+): Promise<StackPreviewResult> {
+  return apiRequest<StackPreviewResult>(
+    `/api/v1/organizations/${organizationId}/artifacts/stacks/preview`,
+    { method: "POST", token, body: payload },
   );
 }

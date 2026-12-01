@@ -99,8 +99,8 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            What you install on devices: Docker images, Compose stacks, systemd units and OS
-            images. Each artifact keeps all its versions; all but OS images can be deployed.
+            What you install on devices: Docker images, Compose stacks, systemd units and OS images.
+            Each artifact keeps all its versions; all but OS images can be deployed.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -109,24 +109,27 @@ export function ArtifactsPage() {
               <Link to={`/organizations/${organizationId}/images`}>Registry images</Link>
             </Button>
           )}
+          {canManage && (!type || type === "docker_compose") && (
+            <Button asChild>
+              <Link to={`/organizations/${organizationId}/artifacts/stacks/new`}>New stack</Link>
+            </Button>
+          )}
           {canManage && type !== "docker" && (
-            <Button onClick={() => setUpload("new")}>
+            <Button
+              variant={!type || type === "docker_compose" ? "secondary" : undefined}
+              onClick={() => setUpload("new")}
+            >
               {type === "os_image" ? "Upload OS image" : "Upload artifact"}
             </Button>
           )}
         </div>
       </div>
 
-      <Tabs
-        tabs={TYPE_TABS}
-        active={type ?? "all"}
-        onChange={onTypeChange}
-        label="Artifact kind"
-      />
+      <Tabs tabs={TYPE_TABS} active={type ?? "all"} onChange={onTypeChange} label="Artifact kind" />
       {type === "docker" && (
         <p className="text-sm text-muted-foreground">
-          Each push to the registry makes a version (<code>docker push</code>, see Registry
-          images). OS images are flashed with Meteor Imager or updated over the air, not deployed.
+          Each push to the registry makes a version (<code>docker push</code>, see Registry images).
+          OS images are flashed with Meteor Imager or updated over the air, not deployed.
         </p>
       )}
 

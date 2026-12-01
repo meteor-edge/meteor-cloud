@@ -115,6 +115,8 @@ export function ArtifactVersionsPage() {
     if (lastPage !== null && page > lastPage) setPage(lastPage);
   }, [lastPage, page]);
   const isImage = (latest?.source ?? "file") !== "file";
+  // Stacks are edited in the stack builder, which writes a new Compose file.
+  const isStack = Array.isArray(latest?.spec?.services);
   const displayName = latest?.name ?? name;
 
   if (!kind) {
@@ -168,7 +170,15 @@ export function ArtifactVersionsPage() {
                 Clean up old versions
               </Button>
             )}
-            {isImage ? (
+            {isStack ? (
+              <Button asChild>
+                <Link
+                  to={`/organizations/${organizationId}/artifacts/stacks/new?from=${latest.id}`}
+                >
+                  Edit stack (new version)
+                </Link>
+              </Button>
+            ) : isImage ? (
               <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
                 New version with changed settings
               </Button>

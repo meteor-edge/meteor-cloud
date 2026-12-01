@@ -1,0 +1,217 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  composeDocument,
+  composeToStack,
+  parseDuration,
+  parseMemory,
+  splitCommand,
+  stackToCompose,
+  unknownServiceReferences,
+  type StackService,
+} from "@/lib/stackCompose";
+
+const CAMERA: StackService[] = [
+  {
+    name: "camera-app",
+    image: "registry.example.com/acme/camera-app:1.4",
+    environment: { MQTT_HOST: "mqtt-bridge", LOG_LEVEL: "info" },
+    ports: ["8080:80"],
+    volumes: ["frames:/var/lib/frames"],
+    binds: ["/opt/models:/models:ro"],
+    devices: ["/dev/video0"],
+    depends_on: { "mqtt-bridge": "service_healthy" },
+    resources: { memory_mb: 256, cpu_millis: 500 },
+    restart: "unless-stopped",
+  },
+  {
+    name: "mqtt-bridge",
+    image: "eclipse-mosquitto:2.0",
+    expose: ["1883"],
+    command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"],
+    healthcheck: {
+      test: ["CMD-SHELL", "mosquitto_sub -t '$$SYS/#' -C 1"],
+      interval_seconds: 10,
+      retries: 3,
+    },
+    restart: "always",
+    networks: ["backend"],
+  },
+];
+
+describe("stackToCompose", () => {
+  it("writes the Compose file the server writes", () => {
+    const document = composeDocument(CAMERA) as {
+      services: Record<string, Record<string, unknown>>;
+      volumes: Record<string, unknown>;
+      networks: Record<string, unknown>;
+    };
+    const camera = document.services["camera-app"];
+    expect(camera.environment).toEqual({ LOG_LEVEL: "info", MQTT_HOST: "mqtt-bridge" });
+    expect(camera.volumes).toEqual(["frames:/var/lib/frames", "/opt/models:/models:ro"]);
+    expect(camera.depends_on).toEqual({ "mqtt-bridge": { condition: "service_healthy" } });
+    expect(camera.deploy).toEqual({ resources: { limits: { cpus: "0.5", memory: "256M" } } });
+    expect(document.services["mqtt-bridge"].healthcheck).toEqual({
+      test: ["CMD-SHELL", "mosquitto_sub -t '$$SYS/#' -C 1"],
+      interval: "10s",
+      retries: 3,
+    });
+    expect(document.volumes).toEqual({ frames: {} });
+    expect(document.networks).toEqual({ backend: {} });
+  });
+
+  it("reads back what it wrote", () => {
+    const parsed = composeToStack(stackToCompose(CAMERA));
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.services).toEqual(CAMERA);
+  });
+
+  it("writes an empty stack as an empty services map", () => {
+    expect(stackToCompose([])).toBe("services: {}\n");
+  });
+});
+
+describe("composeToStack", () => {
+  it("reads the many ways Compose files say things", () => {
+    const { services, warnings } = composeToStack(`
+version: "3.9"
+services:
+  web:
+    image: nginx:1.27
+    command: nginx -g "daemon off;"
+    environment:
+      - API_URL=http://api:8000
+      - EMPTY
+    ports:
+      - 80
+      - target: 443
+        published: 8443
+        protocol: udp
+        host_ip: 127.0.0.1
+    volumes:
+      - type: volume
+        source: html
+        target: /usr/share/nginx/html
+        read_only: true
+      - /etc/ssl/certs:/certs:ro
+    depends_on: [api]
+    restart: on-failure:3
+    healthcheck:
+      test: curl -f http://localhost
+      interval: 1m30s
+      timeout: 500ms
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1g
+    networks:
+      frontend: {}
+  api:
+    image: api:2
+    environment:
+      PORT: 8000
+      DEBUG: true
+    healthcheck:
+      disable: true
+    network_mode: host
+    privileged: true
+volumes:
+  html:
+`);
+    expect(warnings).toEqual([]);
+    expect(services[0]).toEqual({
+      name: "web",
+      image: "nginx:1.27",
+      command: ["nginx", "-g", "daemon off;"],
+      environment: { API_URL: "http://api:8000", EMPTY: "" },
+      ports: ["80", "127.0.0.1:8443:443/udp"],
+      volumes: ["html:/usr/share/nginx/html:ro"],
+      binds: ["/etc/ssl/certs:/certs:ro"],
+      depends_on: { api: "service_started" },
+      restart: "on-failure",
+      healthcheck: {
+        test: ["CMD-SHELL", "curl -f http://localhost"],
+        interval_seconds: 90,
+        timeout_seconds: 1,
+        start_period_seconds: 5,
+      },
+      resources: { cpu_millis: 1500, memory_mb: 1024 },
+      networks: ["frontend"],
+    });
+    expect(services[1]).toEqual({
+      name: "api",
+      image: "api:2",
+      environment: { PORT: "8000", DEBUG: "true" },
+      healthcheck: { test: ["NONE"] },
+      network_mode: "host",
+      privileged: true,
+    });
+  });
+
+  it("lists what a stack cannot hold", () => {
+    const { services, warnings } = composeToStack(`
+services:
+  app:
+    build: .
+    container_name: app
+    env_file: .env
+    volumes:
+      - ./config:/config
+      - /data
+    network_mode: bridge
+    deploy:
+      replicas: 2
+secrets:
+  key:
+    file: key.txt
+volumes:
+  data:
+    external: true
+`);
+    expect(services).toEqual([{ name: "app", image: "" }]);
+    expect(warnings.join("\n")).toMatch(/build is not supported: devices only pull images/);
+    expect(warnings.join("\n")).toMatch(/container_name was left out/);
+    expect(warnings.join("\n")).toMatch(/env_file is not supported/);
+    expect(warnings.join("\n")).toMatch(/\.\/config is a path next to the Compose file/);
+    expect(warnings.join("\n")).toMatch(/anonymous volume \/data/);
+    expect(warnings.join("\n")).toMatch(/network_mode bridge is not supported/);
+    expect(warnings.join("\n")).toMatch(/deploy settings other than resource limits/);
+    expect(warnings.join("\n")).toMatch(/secrets is not supported/);
+    expect(warnings.join("\n")).toMatch(/Settings of volume data/);
+  });
+
+  it("refuses text that is not a Compose file", () => {
+    expect(() => composeToStack("just: text")).toThrow(/services/);
+    expect(() => composeToStack("services: [")).toThrow();
+  });
+});
+
+describe("helpers", () => {
+  it("parses durations, memory and commands", () => {
+    expect(parseDuration("10s")).toBe(10);
+    expect(parseDuration("2h")).toBe(7200);
+    expect(parseDuration("1m")).toBe(60);
+    expect(parseDuration("soon")).toBeUndefined();
+    expect(parseMemory("256M")).toBe(256);
+    expect(parseMemory("512mb")).toBe(512);
+    expect(parseMemory(268435456)).toBe(256);
+    expect(splitCommand(`sh -c 'echo "hi there"'`)).toEqual(["sh", "-c", 'echo "hi there"']);
+    expect(splitCommand(`run ""`)).toEqual(["run", ""]);
+  });
+
+  it("flags host variables that name no service", () => {
+    const services: StackService[] = [
+      {
+        name: "app",
+        image: "a",
+        environment: { MQTT_HOST: "mqtt", DB_HOST: "db.example.com", X_HOST: "api" },
+      },
+      { name: "api", image: "b" },
+    ];
+    expect(unknownServiceReferences(services)).toEqual([
+      "app: MQTT_HOST=mqtt names no service of this stack.",
+    ]);
+  });
+});

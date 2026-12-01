@@ -1,0 +1,407 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+
+import {
+  getArtifact,
+  listArtifacts,
+  listDeviceTypes,
+  previewStack,
+  saveStack,
+  type StackSavePayload,
+  type StackWarning,
+} from "@/api/fleet";
+import { ApiError } from "@/api/http";
+import { useAuth } from "@/auth/AuthContext";
+import { DeviceTypeChecklist } from "@/components/artifacts/DeviceTypeChecklist";
+import { artifactVersionsPath } from "@/components/artifacts/artifactTypes";
+import { StackServiceForm } from "@/components/stacks/StackServiceForm";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs } from "@/components/ui/tabs";
+import {
+  composeToStack,
+  stackToCompose,
+  unknownServiceReferences,
+  type StackService,
+} from "@/lib/stackCompose";
+
+type Tab = "form" | "yaml";
+
+const NEW_SERVICE: StackService = { name: "", image: "" };
+
+function nextServiceName(services: StackService[]): string {
+  const names = new Set(services.map((service) => service.name));
+  let index = services.length + 1;
+  while (names.has(`service-${index}`)) index += 1;
+  return `service-${index}`;
+}
+
+/** Services from a saved stack spec, without the digests the server pinned (it pins again on save). */
+function servicesFromSpec(spec: Record<string, unknown> | null | undefined): StackService[] {
+  const services = (spec?.services as StackService[] | undefined) ?? [];
+  return services.map((service) => {
+    const copy = { ...service };
+    delete copy.image_digest;
+    return copy;
+  });
+}
+
+export function StackBuilderPage() {
+  const { organizationId = "" } = useParams();
+  const [searchParams] = useSearchParams();
+  const fromId = searchParams.get("from");
+  const { token } = useAuth();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const [tab, setTab] = useState<Tab>("form");
+  const [name, setName] = useState("");
+  const [version, setVersion] = useState("");
+  const [description, setDescription] = useState("");
+  const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>([]);
+  const [services, setServicesState] = useState<StackService[]>([{ ...NEW_SERVICE, name: "app" }]);
+  const [yamlText, setYamlText] = useState(() => stackToCompose([{ ...NEW_SERVICE, name: "app" }]));
+  const [yamlError, setYamlError] = useState<string | null>(null);
+  const [yamlWarnings, setYamlWarnings] = useState<string[]>([]);
+  const [serverWarnings, setServerWarnings] = useState<StackWarning[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [checked, setChecked] = useState<string | null>(null);
+  const parseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const typesQuery = useQuery({
+    queryKey: ["device-types", organizationId, token],
+    queryFn: () => listDeviceTypes(token!, organizationId),
+    enabled: Boolean(token && organizationId),
+  });
+  const imagesQuery = useQuery({
+    queryKey: ["artifacts", organizationId, { source: "registry_image", page_size: 100 }, token],
+    queryFn: () =>
+      listArtifacts(token!, organizationId, { source: "registry_image", page_size: 100 }),
+    enabled: Boolean(token && organizationId),
+  });
+  const fromQuery = useQuery({
+    queryKey: ["artifact", organizationId, fromId, token],
+    queryFn: () => getArtifact(token!, organizationId, fromId!),
+    enabled: Boolean(token && organizationId && fromId),
+  });
+
+  /** Form edits: the YAML follows. */
+  function setServices(next: StackService[]) {
+    setServicesState(next);
+    setYamlText(stackToCompose(next));
+    setYamlError(null);
+    setYamlWarnings([]);
+    setChecked(null);
+  }
+
+  useEffect(() => {
+    const source = fromQuery.data;
+    if (!source) return;
+    setName(source.name);
+    setDeviceTypeIds(
+      source.device_type_ids ?? (source.device_type_id ? [source.device_type_id] : []),
+    );
+    const loaded = servicesFromSpec(source.spec);
+    if (loaded.length) setServices(loaded);
+  }, [fromQuery.data]);
+
+  useEffect(
+    () => () => {
+      if (parseTimer.current) clearTimeout(parseTimer.current);
+    },
+    [],
+  );
+
+  /** YAML edits and pastes: the form follows once the text parses. */
+  function onYamlChange(text: string) {
+    setYamlText(text);
+    setChecked(null);
+    if (parseTimer.current) clearTimeout(parseTimer.current);
+    parseTimer.current = setTimeout(() => applyYaml(text), 300);
+  }
+
+  function applyYaml(text: string): boolean {
+    try {
+      const parsed = composeToStack(text);
+      setServicesState(parsed.services);
+      setYamlWarnings(parsed.warnings);
+      setYamlError(null);
+      return true;
+    } catch (err) {
+      setYamlError(err instanceof Error ? err.message : "Not a Compose file.");
+      return false;
+    }
+  }
+
+  function selectTab(next: Tab) {
+    if (next === "form" && tab === "yaml") {
+      if (parseTimer.current) clearTimeout(parseTimer.current);
+      if (!applyYaml(yamlText)) return;
+    }
+    setTab(next);
+  }
+
+  const imageOptions = useMemo(
+    () =>
+      [
+        ...new Set((imagesQuery.data?.items ?? []).map((item) => item.image_ref).filter(Boolean)),
+      ] as string[],
+    [imagesQuery.data],
+  );
+  const hints = useMemo(() => unknownServiceReferences(services), [services]);
+
+  function payload(): StackSavePayload {
+    return {
+      name: name.trim(),
+      version: version.trim() || undefined,
+      services,
+      device_type_ids: deviceTypeIds,
+      description: description.trim() || null,
+    };
+  }
+
+  async function onCheck() {
+    if (!token) return;
+    setError(null);
+    try {
+      const result = await previewStack(token, organizationId, payload());
+      setServerWarnings(result.warnings);
+      setChecked(result.compose);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not check the stack.");
+    }
+  }
+
+  async function onSave() {
+    if (!token) return;
+    if (tab === "yaml") {
+      if (parseTimer.current) clearTimeout(parseTimer.current);
+      if (!applyYaml(yamlText)) return;
+    }
+    setError(null);
+    setSaving(true);
+    try {
+      const result = await saveStack(token, organizationId, payload());
+      setServerWarnings(result.warnings);
+      await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
+      navigate(
+        artifactVersionsPath(organizationId, {
+          kind: result.artifact.kind,
+          name: result.artifact.name,
+          version: result.artifact.version,
+        }),
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save the stack.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // The tab's own text while typing; a payload built from it otherwise.
+  const parsedForSave = tab === "yaml" ? !yamlError : true;
+  const canSave = Boolean(name.trim()) && services.length > 0 && parsedForSave && !saving;
+
+  return (
+    <section className="mx-auto max-w-6xl space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm text-muted-foreground">Artifacts</p>
+          <h1 className="text-3xl font-semibold tracking-tight">
+            {fromId ? `New version of ${fromQuery.data?.name ?? "stack"}` : "New stack"}
+          </h1>
+          <p className="mt-2 max-w-3xl text-muted-foreground">
+            Containers that run together on a device. Pick images, set ports and settings, or paste
+            a Compose file in the YAML tab. Services reach each other by name. Saving pins every
+            image and makes a version you deploy like any artifact.
+          </p>
+        </div>
+        <Button variant="secondary" asChild>
+          <Link to={`/organizations/${organizationId}/artifacts?kind=docker_compose`}>
+            Back to stacks
+          </Link>
+        </Button>
+      </div>
+
+      <div className="grid gap-3 rounded-lg border border-border bg-card p-4 shadow-glow md:grid-cols-3">
+        <div>
+          <Label htmlFor="stack-name">Name</Label>
+          <Input
+            id="stack-name"
+            value={name}
+            disabled={Boolean(fromId)}
+            placeholder="camera-stack"
+            onChange={(event) => setName(event.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="stack-version">Version</Label>
+          <Input
+            id="stack-version"
+            value={version}
+            placeholder="Next number"
+            onChange={(event) => setVersion(event.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="stack-description">Description</Label>
+          <Input
+            id="stack-description"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </div>
+        {(typesQuery.data ?? []).length > 0 && (
+          <div className="md:col-span-3">
+            <DeviceTypeChecklist
+              deviceTypes={typesQuery.data ?? []}
+              selected={deviceTypeIds}
+              onChange={setDeviceTypeIds}
+            />
+          </div>
+        )}
+      </div>
+
+      <Tabs
+        label="Stack editor"
+        active={tab}
+        onChange={selectTab}
+        tabs={[
+          { id: "form", label: "Form" },
+          { id: "yaml", label: "Compose YAML" },
+        ]}
+      />
+
+      {tab === "form" && (
+        <div className="space-y-4">
+          {services.map((service, index) => (
+            <StackServiceForm
+              key={index}
+              index={index}
+              service={service}
+              otherServices={services
+                .filter((other, at) => at !== index && other.name)
+                .map((other) => other.name)}
+              imageOptions={imageOptions}
+              onChange={(next) => {
+                const renamed = service.name && next.name !== service.name ? service.name : null;
+                setServices(
+                  services.map((item, at) => {
+                    if (at === index) return next;
+                    if (!renamed || !item.depends_on?.[renamed]) return item;
+                    // Keep "starts after" pointing at the renamed service.
+                    const dependsOn = { ...item.depends_on, [next.name]: item.depends_on[renamed] };
+                    delete dependsOn[renamed];
+                    return { ...item, depends_on: dependsOn };
+                  }),
+                );
+              }}
+              onRemove={() =>
+                setServices(
+                  services
+                    .filter((_, at) => at !== index)
+                    .map((item) => {
+                      if (!item.depends_on?.[service.name]) return item;
+                      const dependsOn = { ...item.depends_on };
+                      delete dependsOn[service.name];
+                      return { ...item, depends_on: dependsOn };
+                    }),
+                )
+              }
+            />
+          ))}
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() =>
+              setServices([...services, { ...NEW_SERVICE, name: nextServiceName(services) }])
+            }
+          >
+            Add service
+          </Button>
+        </div>
+      )}
+
+      {tab === "yaml" && (
+        <div className="space-y-2">
+          <Label htmlFor="stack-yaml">Compose file</Label>
+          <textarea
+            id="stack-yaml"
+            spellCheck={false}
+            className="h-[28rem] w-full rounded-md border border-input bg-field p-3 font-mono text-sm"
+            value={yamlText}
+            onChange={(event) => onYamlChange(event.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            Paste a Compose file or edit this one: the form follows. Images are pinned to digests
+            when you save.
+          </p>
+          {yamlError && (
+            <p
+              role="alert"
+              className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+            >
+              {yamlError}
+            </p>
+          )}
+        </div>
+      )}
+
+      {(yamlWarnings.length > 0 || hints.length > 0 || serverWarnings.length > 0) && (
+        <ul
+          aria-label="Stack warnings"
+          className="space-y-1 rounded-lg border border-border bg-card p-4 text-sm"
+        >
+          {[...yamlWarnings, ...hints, ...serverWarnings.map((warning) => warning.message)].map(
+            (message) => (
+              <li key={message}>⚠ {message}</li>
+            ),
+          )}
+        </ul>
+      )}
+
+      {error && (
+        <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
+          {error}
+        </p>
+      )}
+
+      {checked && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium">
+            The stack checks out. This is the file devices get (images pinned on save):
+          </p>
+          <pre className="max-h-96 overflow-auto rounded-md border border-border bg-field p-3 text-xs">
+            {checked}
+          </pre>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={onSave} disabled={!canSave}>
+          {saving ? "Saving…" : "Save stack"}
+        </Button>
+        <Button variant="secondary" onClick={onCheck} disabled={!name.trim() || !services.length}>
+          Check
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            const blob = new Blob([yamlText], { type: "application/yaml" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "compose.yaml";
+            link.click();
+            URL.revokeObjectURL(url);
+          }}
+        >
+          Download compose.yaml
+        </Button>
+      </div>
+    </section>
+  );
+}
