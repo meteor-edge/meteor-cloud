@@ -1,12 +1,13 @@
 # Artifacts
 
-An **artifact** is an immutable, versioned unit for devices: a Docker image, a Docker
-Compose bundle, a systemd unit, or an OS image. All but OS images can be deployed; OS
+An **artifact** is an immutable, versioned unit for devices: a Docker image, a Compose
+stack, a systemd unit, or an OS image. All but OS images can be deployed; OS
 images are flashed with Meteor Imager or updated over the air.
 
 In the console, **Software → Artifacts** lists them with one tab per kind (Docker images,
 Docker Compose, systemd Units, OS Images). Docker image versions come from registry pushes
-(**Registry images** on that tab); the others are uploaded files.
+(**Registry images** on that tab), Compose stacks from the [stack builder](#stacks) (**New
+stack**), and systemd units and OS images are uploaded files.
 
 Artifacts are the thing you deploy: pick a `docker`, `docker_compose` or `systemd` artifact
 version and [Deploy](deployments.md) it. Its install **spec** is the default; a Deploy can
@@ -74,7 +75,7 @@ There is no separate table: `GET …/artifacts/packages` groups the rows, and
 
 ## Stacks
 
-A **stack** is a `docker_compose` artifact made in the stack builder instead of uploaded: a list
+A **stack** is a `docker_compose` artifact made in the stack builder: a list
 of services (image, ports, env, volumes, start order, health check, limits) from which the control
 plane writes the Compose file. Devices run it with `docker compose up` like any Compose artifact,
 so deploys, phased rollout, health rollback and "deploy previous version" work unchanged.
@@ -99,6 +100,11 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
 - **Versions:** saving under an existing name makes the next version (`1`, `2`, …, unless a
   version is given). A stack's spec cannot be changed with `POST …/versions` or uploaded with a
   file (`422 use_stack_builder`): the file must be rendered again.
+- **No uploads:** Compose files cannot be uploaded any more (`POST …/artifacts` with kind
+  `docker_compose` returns `422 use_stack_builder`); paste a file into the builder's YAML tab
+  instead. Compose artifacts uploaded before keep deploying, and **Open in stack builder** on their
+  versions page reads a plain Compose file into the builder as the next version, keeping its
+  Compose project. Zip bundles cannot be opened; build the stack from their images.
 - **Warnings** come back with the save: `plain_text_secret` for env values whose name looks like a
   secret (`*_PASSWORD`, `*_TOKEN`, `*_KEY`, …) and `image_not_pinned`.
 
@@ -161,7 +167,7 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 |--------|------|-------|
 | `GET` | `/api/v1/organizations/{org}/artifacts` | Filters: `kind`, `source`, `device_type_id`, `version` (substring; with `version_exact=true` an exact, case-insensitive match), `search`, `name` (exact, case-insensitive), `page`, `page_size`. Each item has `deployment_count` and `device_count` |
 | `GET` | `/api/v1/organizations/{org}/artifacts/packages` | One item per kind and name: `latest` (newest upload), `version_count`, `device_count`. Filters: `kind`, `device_type_id`, `search` (name), `name` (exact, case-insensitive), `page`, `page_size` |
-| `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `kind` (default `os_image`), `spec` (JSON object; `systemd`, `docker`, `docker_compose` only), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
+| `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `kind` (default `os_image`), `spec` (JSON object; `systemd` only here). Kind `docker_compose` is refused (`422 use_stack_builder`): save a [stack](#stacks), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}` | |
 | `POST` | `/api/v1/organizations/{org}/artifacts/images` | JSON `{"image": "nginx:1.27", "name": "...", "version": "...", "image_digest": "sha256:...", "spec": {...}, "device_type_ids": [...], "description": "..."}`: a `docker` artifact with source `external_image`. Name and version default to the repository and tag. The digest comes from `image@sha256:…`, from `image_digest`, or is looked up anonymously in a public registry (`RELEASE_RESOLVE_IMAGE_DIGESTS`); when that fails it stays pinned by tag unless `RELEASE_REQUIRE_IMAGE_DIGESTS` refuses it (`422 image_digest_unresolved`). Images of this platform's registry are refused (`422 use_registry_push`): a push makes those |
 | `POST` | `/api/v1/organizations/{org}/artifacts/stacks` | JSON `{"name": "camera-stack", "version": "3", "services": [...], "env": {...}, "project_name": "...", "health_check": {...}, "device_type_ids": [...], "description": "..."}`: save a [stack](#stacks) version. Returns `artifact`, the rendered `compose` and `warnings`. Needs `artifact.create` (and `image.read` for registry images); audited as `artifact.stack_save` |
@@ -253,7 +259,7 @@ What the device does with each workload kind ([Deploy](../meteorcli-go.md#deploy
 |------|---------|------|
 | `systemd` | a unit file | `unit_name` (required), `start` (default true) |
 | `docker` | an image (registry or external) or a `docker save` tarball | `container_name` (default: the artifact's name), `ports`, `env`, `volumes`, `resources`, `command` |
-| `docker_compose` | a compose YAML or zip | `project_name` (default: the artifact's name), optional `env`, `registry_images` |
+| `docker_compose` | a compose file written from the stack's `services` (older artifacts: an uploaded YAML or zip) | `project_name` (default: the artifact's name), optional `env`, `registry_images` |
 
 Every kind also takes an optional `health_check`: devices wait for the update to be healthy
 and roll back to what they ran before if it is not. See [automatic rollback](rollback.md).
@@ -293,7 +299,7 @@ and roll back to what they ran before if it is not. See [automatic rollback](rol
   newest first, the latest marked, **Running on** per version, **Upload new version**, and
   **New version with changed settings** on each row. Image artifacts show their image reference
   and digest. `?version=` shows one version.
-- Uploading a `systemd`, `docker` or `docker_compose` artifact offers an optional
+- Uploading a `systemd` artifact offers an optional
   **Install defaults (JSON)** field: the artifact's spec.
 - **Clean up old versions** on the versions page keeps the newest N (5 by default): the dialog lists
   which versions go and which stay (deployed, or shown in Meteor Imager) before anything is deleted.

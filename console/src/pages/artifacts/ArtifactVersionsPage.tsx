@@ -178,6 +178,15 @@ export function ArtifactVersionsPage() {
                   Edit stack (new version)
                 </Link>
               </Button>
+            ) : latest.kind === "docker_compose" ? (
+              // Uploaded before stacks: it keeps deploying; a new version is made as a stack.
+              <Button asChild>
+                <Link
+                  to={`/organizations/${organizationId}/artifacts/stacks/new?import=${latest.id}`}
+                >
+                  Open in stack builder
+                </Link>
+              </Button>
             ) : isImage ? (
               <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
                 New version with changed settings

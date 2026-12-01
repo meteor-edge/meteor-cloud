@@ -100,8 +100,8 @@ def test_duplicate_version_rejected_but_other_device_type_allowed(client: TestCl
     assert _upload(client, org.id, headers, device_type_id=rpi4["id"], version="1.2").status_code == 201
 
     # Organization-wide artifacts (no device type) are unique as well.
-    assert _upload(client, org.id, headers, kind="docker_compose").status_code == 201
-    assert _upload(client, org.id, headers, kind="docker_compose").status_code == 409
+    assert _upload(client, org.id, headers, kind="systemd").status_code == 201
+    assert _upload(client, org.id, headers, kind="systemd").status_code == 409
 
     # Name and version uniqueness ignore case (DB unique index uses lower()).
     assert _upload(client, org.id, headers, name="Case OS", version="2.0").status_code == 201
@@ -313,3 +313,10 @@ def test_device_type_with_artifacts_cannot_be_deleted(client: TestClient, db_ses
     client.delete(f"/api/v1/organizations/{org.id}/artifacts/{artifact['id']}", headers=headers)
     allowed = client.delete(f"/api/v1/organizations/{org.id}/device-types/{device_type['id']}", headers=headers)
     assert allowed.status_code == 204
+
+
+def test_compose_files_are_no_longer_uploaded(client: TestClient, db_session: Session) -> None:
+    org, headers = _owner_setup(client, db_session)
+    response = _upload(client, org.id, headers, kind="docker_compose", content=b"services: {}\n")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "use_stack_builder"

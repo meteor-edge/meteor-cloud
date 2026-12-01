@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
+  downloadArtifactText,
   getArtifact,
   listArtifacts,
   listDeviceTypes,
@@ -51,7 +52,9 @@ function servicesFromSpec(spec: Record<string, unknown> | null | undefined): Sta
 export function StackBuilderPage() {
   const { organizationId = "" } = useParams();
   const [searchParams] = useSearchParams();
-  const fromId = searchParams.get("from");
+  // from: a stack's version to edit; import: a Compose file uploaded before stacks.
+  const importId = searchParams.get("import");
+  const fromId = searchParams.get("from") ?? importId;
   const { token } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -59,6 +62,8 @@ export function StackBuilderPage() {
   const [tab, setTab] = useState<Tab>("form");
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
+  // Kept from the source version: the devices' workload stays the same one.
+  const [projectName, setProjectName] = useState<string | undefined>(undefined);
   const [description, setDescription] = useState("");
   const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>([]);
   const [services, setServicesState] = useState<StackService[]>([{ ...NEW_SERVICE, name: "app" }]);
@@ -97,6 +102,12 @@ export function StackBuilderPage() {
     setChecked(null);
   }
 
+  const importQuery = useQuery({
+    queryKey: ["artifact-text", organizationId, importId, token],
+    queryFn: () => downloadArtifactText(token!, organizationId, importId!),
+    enabled: Boolean(token && organizationId && importId),
+  });
+
   useEffect(() => {
     const source = fromQuery.data;
     if (!source) return;
@@ -104,9 +115,25 @@ export function StackBuilderPage() {
     setDeviceTypeIds(
       source.device_type_ids ?? (source.device_type_id ? [source.device_type_id] : []),
     );
+    const project = source.spec?.project_name;
+    setProjectName(typeof project === "string" ? project : undefined);
+    if (importId) return;
     const loaded = servicesFromSpec(source.spec);
     if (loaded.length) setServices(loaded);
   }, [fromQuery.data]);
+
+  useEffect(() => {
+    if (importQuery.data === undefined) return;
+    try {
+      const parsed = composeToStack(importQuery.data);
+      setServices(parsed.services);
+      setYamlWarnings(parsed.warnings);
+    } catch {
+      setError(
+        "This Compose artifact is not a plain Compose file (a zip bundle?). It keeps deploying; build the stack from its images instead.",
+      );
+    }
+  }, [importQuery.data]);
 
   useEffect(
     () => () => {
@@ -157,6 +184,7 @@ export function StackBuilderPage() {
     return {
       name: name.trim(),
       version: version.trim() || undefined,
+      project_name: projectName,
       services,
       device_type_ids: deviceTypeIds,
       description: description.trim() || null,

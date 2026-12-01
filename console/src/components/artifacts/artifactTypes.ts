@@ -4,7 +4,8 @@ import type { Artifact, ArtifactKind } from "@/api/fleet";
 export const ARTIFACT_KINDS: ArtifactKind[] = ["docker", "docker_compose", "systemd", "os_image"];
 
 /** Kinds made by uploading a file. Docker images come from registry pushes (or the API). */
-export const UPLOAD_KINDS: ArtifactKind[] = ["docker_compose", "systemd", "os_image"];
+// Compose stacks are built in the stack builder, not uploaded.
+export const UPLOAD_KINDS: ArtifactKind[] = ["systemd", "os_image"];
 
 export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Image",

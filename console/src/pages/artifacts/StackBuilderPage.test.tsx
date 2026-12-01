@@ -4,7 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getArtifact, listArtifacts, listDeviceTypes, previewStack, saveStack } from "@/api/fleet";
+import {
+  downloadArtifactText,
+  getArtifact,
+  listArtifacts,
+  listDeviceTypes,
+  previewStack,
+  saveStack,
+} from "@/api/fleet";
 import { StackBuilderPage } from "@/pages/artifacts/StackBuilderPage";
 
 vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ token: "t" }) }));
@@ -13,6 +20,7 @@ vi.mock("@/api/fleet", async () => {
   return {
     ...actual,
     getArtifact: vi.fn(),
+    downloadArtifactText: vi.fn(),
     listArtifacts: vi.fn(),
     listDeviceTypes: vi.fn(),
     previewStack: vi.fn(),
@@ -177,5 +185,44 @@ describe("StackBuilderPage", () => {
       services: [{ name: "web", image: "nginx:1.27" }],
     });
     expect(vi.mocked(saveStack).mock.calls[0][2].services[0]).not.toHaveProperty("image_digest");
+  });
+
+  it("opens a Compose file uploaded before stacks as its next version", async () => {
+    vi.mocked(getArtifact).mockResolvedValue({
+      id: "old",
+      name: "shop",
+      kind: "docker_compose",
+      device_type_ids: [],
+      spec: { project_name: "shop-project" },
+    } as never);
+    vi.mocked(downloadArtifactText).mockResolvedValue(PASTED);
+    vi.mocked(saveStack).mockResolvedValue({
+      artifact: { kind: "docker_compose", name: "shop", version: "2" },
+      compose: "",
+      warnings: [],
+    } as never);
+    const user = userEvent.setup();
+    renderPage("/organizations/org-1/artifacts/stacks/new?import=old");
+    expect(await screen.findByText("New version of shop")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("Service name") as HTMLInputElement[]).map((i) => i.value),
+      ).toEqual(["camera-app", "mqtt-bridge"]),
+    );
+    expect(screen.getByLabelText("Stack warnings")).toHaveTextContent("build is not supported");
+    await user.click(screen.getByRole("button", { name: "Save stack" }));
+    await waitFor(() => expect(saveStack).toHaveBeenCalled());
+    // Same Compose project: devices update the running app instead of starting a second one.
+    expect(vi.mocked(saveStack).mock.calls[0][2]).toMatchObject({
+      name: "shop",
+      project_name: "shop-project",
+    });
+  });
+
+  it("explains a zip bundle that cannot be opened", async () => {
+    vi.mocked(getArtifact).mockResolvedValue({ id: "zip", name: "bundle", spec: {} } as never);
+    vi.mocked(downloadArtifactText).mockResolvedValue("PK\u0003\u0004binary");
+    renderPage("/organizations/org-1/artifacts/stacks/new?import=zip");
+    expect(await screen.findByRole("alert")).toHaveTextContent("not a plain Compose file");
   });
 });

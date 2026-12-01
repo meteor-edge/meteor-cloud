@@ -98,15 +98,19 @@ describe("ArtifactUploadDialog", () => {
     fireEvent.change(screen.getByLabelText(/Install defaults/), {
       target: { value: '{"unit_name": "camera.service"}' },
     });
-    await user.selectOptions(screen.getByLabelText("Kind"), "docker_compose");
+    await user.selectOptions(screen.getByLabelText("Kind"), "os_image");
+    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
     expect(screen.getByLabelText(/Install defaults/)).toHaveValue("");
-    // Docker images come from registry pushes, not uploads.
+    // Docker images come from registry pushes, stacks from the stack builder: neither is uploaded.
     expect(screen.queryByRole("option", { name: "Docker image" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Docker Compose" })).not.toBeInTheDocument();
   });
 
   it("does not offer Meteor Imager to members who cannot publish", () => {
     setup();
-    expect(screen.queryByRole("checkbox", { name: /Show in Meteor Imager/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: /Show in Meteor Imager/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("requires a file before calling the upload API", async () => {

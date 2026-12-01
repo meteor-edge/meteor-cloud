@@ -344,3 +344,23 @@ export function previewStack(
     { method: "POST", token, body: payload },
   );
 }
+
+/** The text of a file artifact (a Compose file the stack builder opens). */
+export async function downloadArtifactText(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<string> {
+  const response = await fetch(
+    `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/artifacts/${artifactId}/download`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      "download_failed",
+      `Download failed with status ${response.status}`,
+    );
+  }
+  return response.text();
+}

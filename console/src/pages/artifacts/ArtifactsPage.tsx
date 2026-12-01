@@ -114,7 +114,7 @@ export function ArtifactsPage() {
               <Link to={`/organizations/${organizationId}/artifacts/stacks/new`}>New stack</Link>
             </Button>
           )}
-          {canManage && type !== "docker" && (
+          {canManage && type !== "docker" && type !== "docker_compose" && (
             <Button
               variant={!type || type === "docker_compose" ? "secondary" : undefined}
               onClick={() => setUpload("new")}
@@ -198,7 +198,7 @@ export function ArtifactsPage() {
           token={token}
           organizationId={organizationId}
           deviceTypes={typesQuery.data ?? []}
-          defaultType={type && UPLOAD_KINDS.includes(type) ? type : "docker_compose"}
+          defaultType={type && UPLOAD_KINDS.includes(type) ? type : "systemd"}
           canPublish={canPublish}
           basedOn={upload === "new" ? undefined : upload}
           onClose={() => setUpload(null)}

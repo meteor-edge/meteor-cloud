@@ -349,12 +349,14 @@ class ArtifactService:
         max_bytes = self.settings.artifact_max_upload_bytes
         if declared_size is not None and declared_size > max_bytes:
             raise ArtifactTooLargeError(max_bytes)
-        spec = payload.validated_spec()
-        if spec and spec.get("services"):
+        if payload.kind == ArtifactKind.DOCKER_COMPOSE:
+            # Stacks replace Compose uploads: the control plane writes the file from services.
             raise ValidationAppError(
                 "use_stack_builder",
-                "services describe a stack: save it with the stack builder (POST …/artifacts/stacks).",
+                "Compose files are no longer uploaded. Build a stack, or paste the Compose file into the "
+                "stack builder (POST …/artifacts/stacks).",
             )
+        spec = payload.validated_spec()
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
         # Checked before the (possibly long) upload, and again under a lock when the row is written.
         self._refuse_duplicate(organization_id, payload.device_type_ids, payload.kind, payload.name, payload.version)

@@ -8,7 +8,6 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 UNIT = b"[Unit]\nDescription=Test\n[Service]\nExecStart=/bin/true\n"
-COMPOSE = b"services:\n  web:\n    image: nginx:alpine\n"
 
 
 def make_artifact(
@@ -43,13 +42,18 @@ def make_artifact(
         if digest:
             body["image_digest"] = digest
         response = client.post(f"/api/v1/organizations/{org_id}/artifacts/images", headers=headers, json=body)
+    elif kind == "docker_compose":
+        # Compose artifacts are stacks: the control plane writes the file from services.
+        body = {"name": name, "version": version, "services": [{"name": "web", "image": "nginx:alpine"}], **spec}
+        response = client.post(f"/api/v1/organizations/{org_id}/artifacts/stacks", headers=headers, json=body)
+        assert response.status_code == 201, response.text
+        return response.json()["artifact"]
     else:
-        content, file_name = (COMPOSE, "compose.yaml") if kind == "docker_compose" else (UNIT, f"{name}.bin")
         response = client.post(
             f"/api/v1/organizations/{org_id}/artifacts",
             headers=headers,
             data={"name": name, "version": version, "kind": kind, "spec": json.dumps(spec)},
-            files={"file": (file_name, content, "application/octet-stream")},
+            files={"file": (f"{name}.bin", UNIT, "application/octet-stream")},
         )
     assert response.status_code == 201, response.text
     return response.json()
