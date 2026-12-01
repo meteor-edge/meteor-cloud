@@ -20,13 +20,13 @@ from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, NotFoundError
+from app.deployments.models import Deployment
 from app.devices.schemas import Page
 from app.identity.models import User
 from app.ports.registry import ContainerRegistry, RegistryUnavailableError
 from app.registry.access import sign_access_token
 from app.registry.models import ContainerImage, RegistryNamespace, RegistryToken
 from app.registry.schemas import ImageRepositoryResponse, ImageTagResponse
-from app.releases.models import Release
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 RECONCILE_LOCK_KEY = 0x696D61676573
 _TAG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}")
 
-# Tags that keep the images of releases (RegistryImages); not listed.
+# Tags that keep the images of deploys and artifacts (RegistryImages); not listed.
 PIN_PREFIX = "meteorcloud-pin-"
 
 
@@ -279,23 +279,23 @@ class CatalogService:
             )
 
     def _sync_pins(self, organization_id: uuid.UUID, repository: str) -> None:
-        """Keep exactly the images that releases and artifact versions use, besides the tagged ones."""
+        """Keep exactly the images that Deploys and artifact versions use, besides the tagged ones."""
         prefix = f"{self.settings.registry_public_host}/{repository}:"
         pins = {tag for tag in self.registry.list_tags(repository) if tag.startswith(PIN_PREFIX)}
-        # After listing the tags: a release saved meanwhile has its pin already.
+        # After listing the tags: a Deploy saved meanwhile has its pin already.
         digests = self.session.scalars(
-            select(Release.spec["image_digest"].astext).where(
-                Release.organization_id == organization_id,
-                Release.spec["registry"].astext == "meteorcloud",
-                Release.spec["image"].astext.startswith(prefix, autoescape=True),
+            select(Deployment.spec["image_digest"].astext).where(
+                Deployment.organization_id == organization_id,
+                Deployment.spec["registry"].astext == "meteorcloud",
+                Deployment.spec["image"].astext.startswith(prefix, autoescape=True),
             )
         )
         wanted = {pin_tag(digest): digest for digest in digests if digest}
         for digest in self._artifact_digests(organization_id, repository):
             wanted[pin_tag(digest)] = digest
         for images in self.session.scalars(
-            select(Release.spec["registry_images"]).where(
-                Release.organization_id == organization_id, Release.spec.has_key("registry_images")
+            select(Deployment.spec["registry_images"]).where(
+                Deployment.organization_id == organization_id, Deployment.spec.has_key("registry_images")
             )
         ):
             for entry in images or []:
@@ -417,7 +417,7 @@ class CatalogService:
         tags = list(images)
         if tag is None:
             try:
-                # Also the tags whose notification was missed, but not what keeps the images of releases.
+                # Also the tags whose notification was missed, but not what keeps the images of deploys.
                 listed = [name for name in self.registry.list_tags(full_name) if not name.startswith(PIN_PREFIX)]
             except RegistryUnavailableError as exc:
                 raise AppError("registry_unavailable", str(exc), status_code=503) from exc

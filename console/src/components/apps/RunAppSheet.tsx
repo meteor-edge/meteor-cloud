@@ -137,7 +137,10 @@ function ImageField({
       {images.isSuccess && images.data.total === 0 && (
         <p className="text-xs text-muted-foreground sm:col-span-2">
           No images yet.{" "}
-          <Link className="text-link hover:underline" to={`/organizations/${organizationId}/images`}>
+          <Link
+            className="text-link hover:underline"
+            to={`/organizations/${organizationId}/images`}
+          >
             Push one first
           </Link>
           .
@@ -279,15 +282,19 @@ export function RunAppSheet({
     enabled: !fixedDevice,
   });
   const ownRegistry = Boolean(registry.data?.enabled);
-  const fromRegistry = app ? app.spec.registry === "meteorcloud" : Boolean(fixedImage) || (ownRegistry && source === "meteorcloud");
+  const fromRegistry = app
+    ? app.spec.registry === "meteorcloud"
+    : Boolean(fixedImage) || (ownRegistry && source === "meteorcloud");
   const name = app?.workload_key ?? editedName ?? defaultName(image);
-  // An app made from a release may use other forms (127.0.0.1:80, 53/udp); they are sent as they are.
+  // An app deployed from an artifact may use other forms (127.0.0.1:80, 53/udp); they are sent as they are.
   const known = new Set(app?.spec.ports ?? []);
   const badPort = ports.some(
-    (port) =>
-      !known.has(portText(port)) && !(isPort(port.host) && isPort(port.container)),
+    (port) => !known.has(portText(port)) && !(isPort(port.host) && isPort(port.container)),
   );
-  const volumeList = volumes.split("\n").map((line) => line.trim()).filter(Boolean);
+  const volumeList = volumes
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
   const badVolume = volumeList.some(
     (line) => !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:\/[^:\s]+(:ro)?$/.test(line),
   );
@@ -578,7 +585,7 @@ export function RunAppSheet({
               {env.length > 0 && (
                 <p className="text-xs text-muted-foreground">
                   Secret values are stored encrypted and never shown again. Other values can be read
-                  by everyone who can see releases.
+                  by everyone who can see deployments.
                 </p>
               )}
             </fieldset>
@@ -593,12 +600,10 @@ export function RunAppSheet({
                 onChange={(event) => setVolumes(event.target.value)}
               />
               <p
-                className={
-                  badVolume ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                }
+                className={badVolume ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
               >
-                One per line: name:/path in the container, :ro for read-only. Volumes keep their data
-                when the app is updated or removed.
+                One per line: name:/path in the container, :ro for read-only. Volumes keep their
+                data when the app is updated or removed.
               </p>
             </div>
 

@@ -2,7 +2,7 @@ import { apiRequest } from "@/api/http";
 import type { AppEvent, DeploymentHistoryItem } from "@/api/fleet/history";
 import type { TelemetryRange, TelemetrySeries } from "@/api/fleet/telemetry";
 import type { DeviceActionState } from "@/api/fleet/actions";
-import type { DeviceSoftware, ReleaseKind } from "@/api/fleet/types";
+import type { DeviceSoftware, WorkloadKind } from "@/api/fleet/types";
 
 export type SnapshotContainer = {
   id: string;
@@ -47,7 +47,7 @@ export type SnapshotContainer = {
 /** What a workload is made of, as the device last saw it. */
 export type WorkloadSnapshot = {
   workload_key: string;
-  kind: ReleaseKind;
+  kind: WorkloadKind;
   taken_at: string;
   managed: boolean;
   note: string;

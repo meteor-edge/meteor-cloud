@@ -1,19 +1,19 @@
-"""Agent artifact download: desired-release gate and operator download unchanged."""
+"""Agent artifact download: only the artifact a desired Deploy installs; operator download unchanged."""
 
 from __future__ import annotations
 
 import hashlib
-import uuid
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.deployments.software_service import DeviceSoftwareService
-from app.releases.repository import ReleaseRepository
 from tests.conftest import auth_header, create_org_with_owner, create_user
+from tests.deploy_helpers import (
+    UNIT,  # noqa: E402
+    deploy,
+    make_artifact,
+)
 from tests.storage import InMemoryObjectStorage
-
-UNIT = b"[Unit]\nDescription=Camera\n[Service]\nExecStart=/bin/true\n"
 
 
 def _setup(client: TestClient, db_session: Session):
@@ -25,24 +25,10 @@ def _setup(client: TestClient, db_session: Session):
         headers=headers,
         json={"name": "Bootstrap"},
     ).json()["token"]
-    artifact = client.post(
-        f"/api/v1/organizations/{org.id}/artifacts",
-        headers=headers,
-        data={"name": "camera-agent", "version": "1.0", "kind": "systemd"},
-        files={"file": ("camera-agent.service", UNIT, "text/plain")},
-    ).json()
-    release = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": "camera-agent",
-            "version": "1.2.0",
-            "kind": "systemd",
-            "artifact_id": artifact["id"],
-            "spec": {"unit_name": "camera-agent.service"},
-        },
-    ).json()
-    return org, headers, token, artifact, release
+    artifact = make_artifact(
+        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"unit_name": "camera-agent.service"}
+    )
+    return org, headers, token, artifact, artifact
 
 
 def _register(client: TestClient, token: str, *, name: str, mac: str) -> dict:
@@ -52,22 +38,11 @@ def _register(client: TestClient, token: str, *, name: str, mac: str) -> dict:
     ).json()
 
 
-def test_assigned_device_can_download_desired_artifact(
-    client: TestClient, db_session: Session
-) -> None:
+def test_assigned_device_can_download_desired_artifact(client: TestClient, db_session: Session) -> None:
     org, headers, token, artifact, release = _setup(client, db_session)
     reg = _register(client, token, name="edge-01", mac="aa:bb:cc:dd:ee:01")
 
-    service = DeviceSoftwareService(db_session)
-    release_row = ReleaseRepository(db_session).get(
-        organization_id=org.id, release_id=uuid.UUID(release["id"])
-    )
-    assert release_row is not None
-    service.set_desired_software(
-        organization_id=org.id,
-        device_id=uuid.UUID(reg["device_id"]),
-        release=release_row,
-    )
+    deploy(client, org.id, headers, release, [reg["device_id"]])
 
     device_headers = {"Authorization": f"Bearer {reg['device_token']}"}
     download = client.get(
@@ -88,23 +63,12 @@ def test_assigned_device_can_download_desired_artifact(
     assert operator.content == UNIT
 
 
-def test_other_device_cannot_download_same_org_artifact(
-    client: TestClient, db_session: Session
-) -> None:
-    org, _headers, token, artifact, release = _setup(client, db_session)
+def test_other_device_cannot_download_same_org_artifact(client: TestClient, db_session: Session) -> None:
+    org, headers, token, artifact, release = _setup(client, db_session)
     assigned = _register(client, token, name="edge-01", mac="aa:bb:cc:dd:ee:01")
     other = _register(client, token, name="edge-02", mac="aa:bb:cc:dd:ee:02")
 
-    service = DeviceSoftwareService(db_session)
-    release_row = ReleaseRepository(db_session).get(
-        organization_id=org.id, release_id=uuid.UUID(release["id"])
-    )
-    assert release_row is not None
-    service.set_desired_software(
-        organization_id=org.id,
-        device_id=uuid.UUID(assigned["device_id"]),
-        release=release_row,
-    )
+    deploy(client, org.id, headers, release, [assigned["device_id"]])
 
     denied = client.get(
         f"/api/v1/agent/artifacts/{artifact['id']}/download",
@@ -125,13 +89,9 @@ def test_download_without_desired_software_is_404(client: TestClient, db_session
 
 
 def _assigned_device(client: TestClient, db_session: Session) -> tuple[dict, dict]:
-    org, _, token, artifact, release = _setup(client, db_session)
+    org, headers, token, artifact, release = _setup(client, db_session)
     reg = _register(client, token, name="edge-01", mac="aa:bb:cc:dd:ee:01")
-    release_row = ReleaseRepository(db_session).get(organization_id=org.id, release_id=uuid.UUID(release["id"]))
-    assert release_row is not None
-    DeviceSoftwareService(db_session).set_desired_software(
-        organization_id=org.id, device_id=uuid.UUID(reg["device_id"]), release=release_row
-    )
+    deploy(client, org.id, headers, release, [reg["device_id"]])
     return artifact, {"Authorization": f"Bearer {reg['device_token']}"}
 
 

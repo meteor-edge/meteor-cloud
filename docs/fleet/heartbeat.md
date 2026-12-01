@@ -32,7 +32,7 @@ Optional body:
   "software_report": [
     {
       "workload_key": "camera-agent.service",
-      "installed_release_id": "…",
+      "installed_deployment_id": "…",
       "installed_version": "1.2.0",
       "health": "healthy"
     }
@@ -61,10 +61,11 @@ Response:
     {
       "workload_key": "camera-agent.service",
       "kind": "systemd",
-      "release_id": "…",
-      "release_name": "camera-agent",
-      "release_version": "1.2.0",
+      "deployment_id": "…",
+      "artifact_name": "camera-agent",
+      "artifact_version": "1.2.0",
       "artifact_id": "…",
+      "artifact_sha256": "…",
       "revision": 1,
       "spec": { "unit_name": "camera-agent.service", "start": true }
     }
@@ -87,7 +88,7 @@ to the latest release.
 `software_report` updates installed software for known
 workloads (unknown keys are ignored). The response includes current
 `desired_software`. Agents can also poll `GET /api/v1/agent/software`.
-When a desired item has an `artifact_id`, the agent downloads it from
+When a desired item has an `artifact_id` (file artifacts only; images have none), the agent downloads it from
 `GET /api/v1/agent/artifacts/{id}/download` (only if that artifact is on current
 desired software) and reports `updating` / `failed` as needed. See
 [Deployments](deployments.md). Disabled or credential-revoked devices are

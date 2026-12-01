@@ -22,7 +22,6 @@ import {
   Router,
   Send,
   Settings,
-  Tag,
   UserPlus,
   UserRound,
   Users,
@@ -177,10 +176,17 @@ export function Sidebar() {
     >
       <div className={cn("border-b border-border py-5", collapsed ? "px-4" : "px-6")}>
         <BrandMark iconClassName="h-9 w-9" showName={!collapsed} />
-        <p className={cn("mt-3 text-xs font-semibold uppercase tracking-[0.18em] text-link", collapsed && "hidden")}>
+        <p
+          className={cn(
+            "mt-3 text-xs font-semibold uppercase tracking-[0.18em] text-link",
+            collapsed && "hidden",
+          )}
+        >
           Edge · Data · OTA
         </p>
-        <h1 className={cn("mt-1 text-sm font-medium text-nav", collapsed && "hidden")}>Control plane</h1>
+        <h1 className={cn("mt-1 text-sm font-medium text-nav", collapsed && "hidden")}>
+          Control plane
+        </h1>
       </div>
       <button
         type="button"
@@ -191,7 +197,10 @@ export function Sidebar() {
       >
         {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
       </button>
-      <nav aria-label="Main" className={cn("flex flex-1 flex-col gap-1", collapsed ? "p-3" : "p-4")}>
+      <nav
+        aria-label="Main"
+        className={cn("flex flex-1 flex-col gap-1", collapsed ? "p-3" : "p-4")}
+      >
         {!orgId && (
           <NavLink to="/" end className={(state) => linkClass(state, collapsed)} title="Home">
             <House className="h-4 w-4" />
@@ -284,21 +293,14 @@ export function Sidebar() {
                 <NavSection
                   icon={Rocket}
                   label="Software"
-                  active={["images", "releases", "deployments"].some(isPage)}
+                  active={["images", "deployments"].some(isPage)}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
                   <SubLink to={`${orgPath}/images`} icon={Container} active={isPage("images")}>
                     Images
                   </SubLink>
-                  <SubLink to={`${orgPath}/releases`} icon={Tag} active={isPage("releases")}>
-                    Releases
-                  </SubLink>
-                  <SubLink
-                    to={`${orgPath}/deployments`}
-                    icon={Send}
-                    active={isPage("deployments")}
-                  >
+                  <SubLink to={`${orgPath}/deployments`} icon={Send} active={isPage("deployments")}>
                     Deployments
                   </SubLink>
                 </NavSection>
@@ -335,7 +337,11 @@ export function Sidebar() {
                     onExpand={() => setCollapsed(false)}
                   >
                     {showMembers && (
-                      <SubLink to={`${orgPath}/members`} icon={UserRound} active={isPage("members")}>
+                      <SubLink
+                        to={`${orgPath}/members`}
+                        icon={UserRound}
+                        active={isPage("members")}
+                      >
                         Members
                       </SubLink>
                     )}
@@ -345,7 +351,11 @@ export function Sidebar() {
                       </SubLink>
                     )}
                     {showMembers && (
-                      <SubLink to={`${orgPath}/audit-log`} icon={ScrollText} active={isPage("audit-log")}>
+                      <SubLink
+                        to={`${orgPath}/audit-log`}
+                        icon={ScrollText}
+                        active={isPage("audit-log")}
+                      >
                         Audit log
                       </SubLink>
                     )}
@@ -354,7 +364,10 @@ export function Sidebar() {
                 <NavLink
                   to={`/organizations/${orgId}/settings`}
                   className={({ isActive }) =>
-                    linkClass({ isActive: isActive || isSettingsSection(pathname, orgId) }, collapsed)
+                    linkClass(
+                      { isActive: isActive || isSettingsSection(pathname, orgId) },
+                      collapsed,
+                    )
                   }
                   title="Settings"
                 >
@@ -372,7 +385,11 @@ export function Sidebar() {
               <LogIn className="h-4 w-4" />
               <span className={collapsed ? "sr-only" : undefined}>Sign in</span>
             </NavLink>
-            <NavLink to="/register" className={(state) => linkClass(state, collapsed)} title="Register">
+            <NavLink
+              to="/register"
+              className={(state) => linkClass(state, collapsed)}
+              title="Register"
+            >
               <UserPlus className="h-4 w-4" />
               <span className={collapsed ? "sr-only" : undefined}>Register</span>
             </NavLink>

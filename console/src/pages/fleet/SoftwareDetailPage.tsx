@@ -123,7 +123,7 @@ export function SoftwareDetailPage() {
   const canManage =
     software.can_manage &&
     software.supported_actions.includes("workload_restart") &&
-    software.installed_release_id !== null &&
+    software.installed_deployment_id !== null &&
     snapshot?.managed !== false;
   // The whole workload is stopped: the device starts all of it, not one service.
   const allStopped = software.stopped_by_user && (snapshot?.stopped_services.length ?? 0) === 0;
@@ -221,11 +221,11 @@ export function SoftwareDetailPage() {
           </div>
         </div>
         <p className="text-sm text-muted-foreground">
-          {software.installed_release
-            ? `${software.installed_release.name} ${software.installed_release.version}`
+          {software.installed
+            ? `${software.installed.name} ${software.installed.version}`
             : (software.installed_version ?? "Not installed")}
-          {software.desired_release && software.desired_release_id !== software.installed_release_id
-            ? ` · wants ${software.desired_release.name} ${software.desired_release.version}`
+          {software.desired && software.desired_deployment_id !== software.installed_deployment_id
+            ? ` · wants ${software.desired.name} ${software.desired.version}`
             : ""}
           {software.snapshot_at ? ` · seen ${formatRelativeTime(software.snapshot_at)}` : ""}
         </p>

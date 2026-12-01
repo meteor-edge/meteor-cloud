@@ -1,11 +1,11 @@
 """Mender deployment provider stub.
 
-MeteorCloud still owns releases and Deploy history/UI. When
+MeteorCloud still owns artifacts and Deploy history/UI. When
 ``DEPLOYMENT_PROVIDER=mender``, a Deploy would create the equivalent deployment
 in Mender and store Mender's id as ``provider_ref``.
 
 This adapter is intentionally unimplemented: selecting ``mender`` keeps the API
-up (releases and list/detail work) but execute/cancel return 501 until a real
+up (artifacts and list/detail work) but execute/cancel return 501 until a real
 Mender client is added behind this port.
 """
 
@@ -39,7 +39,6 @@ class MenderDeploymentProvider:
         *,
         organization_id: uuid.UUID,
         deployment_id: uuid.UUID,
-        release_id: uuid.UUID,
         device_ids: list[uuid.UUID],
         rollout: dict[str, Any],
         created_by_user_id: uuid.UUID,
@@ -58,9 +57,7 @@ class MenderDeploymentProvider:
     def get_deployment(self, *, organization_id: uuid.UUID, deployment_id: uuid.UUID) -> DeploymentSnapshot:
         raise _NOT_IMPLEMENTED
 
-    def list_device_software(
-        self, *, organization_id: uuid.UUID, device_id: uuid.UUID
-    ) -> list[DeviceSoftwareView]:
+    def list_device_software(self, *, organization_id: uuid.UUID, device_id: uuid.UUID) -> list[DeviceSoftwareView]:
         raise _NOT_IMPLEMENTED
 
     def apply_software_report(

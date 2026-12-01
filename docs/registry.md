@@ -71,14 +71,16 @@ version does not delete the tag, and the version does not come back until the ta
 ports (default `8080 → 8080`), environment, and **Public URL**. The sheet follows it from "Waiting for
 the device" over "Pulling and starting" to "Healthy" or "Failed", then offers **Open URL**.
 
-It creates a release (named after the app, version from the tag) and an immediate Deploy to that one
-device, plus the public address. Needs `deployment.create`, and `endpoint.create` for the URL;
-operators can run apps without being able to manage releases. A device has one app per name
+It deploys the image's artifact version (a pushed image already is one; a public image gets an
+`external_image` artifact named after the repository, version from the tag, made once) with an
+immediate Deploy to that one device, plus the public address. The app's settings are the Deploy's
+overrides. Needs `deployment.create`, and `endpoint.create` for the URL; operators can run apps
+without being able to manage artifacts. A device has one app per name
 (`app_exists`).
 
 | Setting | Meaning |
 | --- | --- |
-| Secret environment values | Stored encrypted, fetched by the device when it starts the app, never returned by the API. On the device they are visible to root (`docker inspect`). One line per value. Other values can be read by everyone who can read releases |
+| Secret environment values | Stored encrypted, fetched by the device when it starts the app, never returned by the API. On the device they are visible to root (`docker inspect`). One line per value. Other values can be read by everyone who can read deployments |
 | Volumes | `name:/path` or `name:/path:ro`. Docker volumes named `<app>-<name>`, kept when the app is updated or removed. Paths on the device cannot be mounted |
 | Memory, CPU | Limits of the container |
 
@@ -86,7 +88,7 @@ An agent too old for the registry or for these settings is refused (`agent_updat
 
 **device → Software → Apps** lists running apps. **Edit** changes settings and deploys again;
 **Update** appears when the tag points to a newer image or a newer tag was pushed. Each makes a new
-release. A failed update rolls back to the release before; an app with secrets needs the server for
+Deploy. A failed update rolls back to the Deploy before; an app with secrets needs the server for
 that.
 
 ```bash
@@ -98,25 +100,27 @@ curl -X POST "$API/api/v1/organizations/$ORG/devices/$DEVICE/apps/run" \
 
 ## Deploy to devices
 
-A `docker` release uses the registry when its spec has `"registry": "meteorcloud"`. `image` is a name
-in the organization (`my-app:1.0`) or the full name:
+Every pushed tag is a `docker` artifact version pinned to its digest
+([Artifacts](fleet/artifacts.md#kind-source-and-spec)): deploy it like any artifact, with settings
+as overrides:
 
 ```json
-{"container_name": "my-app", "image": "my-app:1.0", "registry": "meteorcloud", "ports": ["8080:8080"]}
+{"artifact_id": "<uuid>", "target": {"device_ids": ["<uuid>"]}, "overrides": {"ports": ["8080:8080"]}}
 ```
 
-Saving the release fixes the digest (`image_digest`); it fails when the image is not there. Moving the
-tag later does not change the release. A Deploy skips devices whose CPU (with its ARM version, such as
+The device's desired software carries `"registry": "meteorcloud"` and the digest. Moving the tag
+later makes a new version and does not change this one. A Deploy skips devices whose CPU (with its ARM version, such as
 `arm/v7`) the image was not built for,
 and fails with `image_platform_mismatch` when that is all of them.
 
-Devices need no registry token. For a desired release the agent asks for a password that works for
-30 minutes, only for that repository, only to pull, and only while the release stays desired on that
-device. It exists on the device only while the image is pulled, in a private temporary Docker config.
+Devices need no registry token. For desired software the agent asks for a password that works for
+30 minutes, only for that repository, only to pull, and only while that Deploy stays desired on that
+device (or is one the device ran, for a rollback). It exists on the device only while the image is pulled, in a private temporary Docker config.
 An image that is already on the device is not pulled again. The device must reach the registry host, and
 needs an agent from this version on; an older agent fails with Docker's "denied" or "unauthorized".
 
-Compose releases can use registry images too: see [Releases](fleet/releases.md#apply-notes).
+Compose artifacts can use registry images too: see
+[Installing on devices](fleet/artifacts.md#installing-on-devices).
 
 ## Tokens
 
@@ -201,14 +205,14 @@ claim it while the old images are still stored.
 
 **Quota:** once an organization's tagged images reach `REGISTRY_ORG_QUOTA_BYTES`, pushes are refused
 until images are deleted; pulls go on. It is checked when a push starts, so the last push can go over.
-Layers shared by two images count for each, and untagged images (including those kept for releases) do
+Layers shared by two images count for each, and untagged images (including those kept for artifact versions) do
 not count. Settings → Registry shows the usage.
 
 **Garbage collection:** deleting an image or a tag frees no storage by itself. On Compose, run
 `scripts/registry-gc.sh` from `deploy/compose` (`--dry-run` first); the registry is stopped meanwhile.
-Images that a release or an artifact version uses are kept by hidden `meteorcloud-pin-…` tags, so
+Images that an artifact version or a Deploy uses are kept by hidden `meteorcloud-pin-…` tags, so
 rollbacks keep working after a tag moved or was deleted. To free an image, delete its tags **and** its
-artifact versions (and releases); the next comparison removes the pin. On Kubernetes, run
+artifact versions; the next comparison removes the pin. On Kubernetes, run
 `kubectl exec deploy/<release>-backend -c backend -- python -m app.cli registry-reconcile`, make sure
 nobody pushes, and run `registry garbage-collect --delete-untagged /etc/distribution/config.yml` in the
 registry pod, then restart it.

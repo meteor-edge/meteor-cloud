@@ -11,7 +11,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
-from app.releases.kinds import ReleaseKind
+from app.deployments.kinds import WorkloadKind
 
 # Longest snapshot body the API accepts.
 MAX_SNAPSHOT_BYTES = 80 * 1024
@@ -133,7 +133,7 @@ class SnapshotUnit(BaseModel):
 
 class WorkloadSnapshot(BaseModel):
     workload_key: str = Field(min_length=1, max_length=255)
-    kind: ReleaseKind
+    kind: WorkloadKind
     taken_at: datetime
     # False: restart, stop and start would be refused on the device (``note`` says why).
     managed: bool = False

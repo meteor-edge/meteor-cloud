@@ -33,8 +33,7 @@ How to use the product day to day.
 | MQTT connectivity | [MQTT](fleet/mqtt.md) |
 | Artifacts (images, firmware, …) | [Artifacts](fleet/artifacts.md) |
 | Container registry (push images) | [Registry](registry.md) |
-| Releases (software versions) | [Releases](fleet/releases.md) |
-| Deployments (send a release) | [Deployments](fleet/deployments.md) · [Rollout strategies](fleet/deployments.md#rollout-strategies) |
+| Deployments (send an artifact version) | [Deployments](fleet/deployments.md) · [Rollout strategies](fleet/deployments.md#rollout-strategies) |
 | Signed updates (device-side verification, key rotation) | [Signed updates](fleet/signed-updates.md) |
 | Device VPN + browser SSH | [Connectivity](fleet/connectivity.md) |
 | Device Wi-Fi from the console | [Wi-Fi](fleet/wifi.md) |

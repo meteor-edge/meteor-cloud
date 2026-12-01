@@ -2,12 +2,12 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
-import { getRelease, listDeployments } from "@/api/fleet";
+import { getArtifact, listDeployments } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { DeployWizard } from "@/components/deployments/DeployWizard";
 import { listRefetchInterval } from "@/components/deployments/liveStatus";
-import { releasePath } from "@/components/releases/releaseArtifacts";
+import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
 import { Button } from "@/components/ui/button";
 import { canManageDeployments } from "@/lib/permissions";
 
@@ -29,10 +29,11 @@ export function DeploymentsPage() {
   const [page, setPage] = useState(1);
   const [showWizard, setShowWizard] = useState(searchParams.get("deploy") === "1");
 
-  // `?release_id=` lists one release's Deploys (from the Releases page); the wizard also
-  // preselects it when opened with `deploy=1`.
-  const initialReleaseId = searchParams.get("release_id");
-  const releaseFilter = initialReleaseId ?? "";
+  // `?artifact_id=` lists one artifact version's Deploys (from the Artifacts page); the wizard
+  // also preselects it when opened with `deploy=1`.
+  const initialArtifactId = searchParams.get("artifact_id");
+  const deploying = searchParams.get("deploy") === "1";
+  const artifactFilter = deploying ? "" : (initialArtifactId ?? "");
   const initialDeviceId = searchParams.get("device_id");
 
   const orgQuery = useQuery({
@@ -41,19 +42,19 @@ export function DeploymentsPage() {
     enabled: Boolean(token && organizationId),
   });
 
-  const filterReleaseQuery = useQuery({
-    queryKey: ["release", organizationId, releaseFilter, token],
-    queryFn: () => getRelease(token!, organizationId, releaseFilter),
-    enabled: Boolean(token && organizationId && releaseFilter),
+  const filterArtifactQuery = useQuery({
+    queryKey: ["artifact", organizationId, artifactFilter, token],
+    queryFn: () => getArtifact(token!, organizationId, artifactFilter),
+    enabled: Boolean(token && organizationId && artifactFilter),
   });
 
   const deploymentsQuery = useQuery({
-    queryKey: ["deployments", organizationId, page, releaseFilter, token],
+    queryKey: ["deployments", organizationId, page, artifactFilter, token],
     queryFn: () =>
       listDeployments(token!, organizationId, {
         page,
         page_size: PAGE_SIZE,
-        release_id: releaseFilter || undefined,
+        artifact_id: artifactFilter || undefined,
       }),
     enabled: Boolean(token && organizationId),
     // Same cadence as the detail page while a Deploy on this page is open; idle otherwise.
@@ -69,10 +70,10 @@ export function DeploymentsPage() {
     setShowWizard(true);
   }
 
-  function clearReleaseFilter() {
+  function clearArtifactFilter() {
     setPage(1);
     const next = new URLSearchParams(searchParams);
-    next.delete("release_id");
+    next.delete("artifact_id");
     setSearchParams(next, { replace: true });
   }
 
@@ -80,7 +81,7 @@ export function DeploymentsPage() {
     setShowWizard(false);
     const next = new URLSearchParams(searchParams);
     next.delete("deploy");
-    next.delete("release_id");
+    next.delete("artifact_id");
     next.delete("device_id");
     setSearchParams(next, { replace: true });
   }
@@ -91,8 +92,8 @@ export function DeploymentsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Deployments</h1>
           <p className="mt-2 text-muted-foreground">
-            History of Deploy actions: which release went to which devices, and how far each
-            device got.
+            History of Deploy actions: which artifact version went to which devices, and how far
+            each device got.
           </p>
         </div>
         {canManage && (
@@ -102,19 +103,19 @@ export function DeploymentsPage() {
         )}
       </div>
 
-      {releaseFilter && (
+      {artifactFilter && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
           <span>
-            Deploys of release{" "}
+            Deploys of{" "}
             <strong>
-              {filterReleaseQuery.data
-                ? `${filterReleaseQuery.data.name} ${filterReleaseQuery.data.version}`
-                : filterReleaseQuery.isError
-                  ? "(could not load this release)"
+              {filterArtifactQuery.data
+                ? `${filterArtifactQuery.data.name} ${filterArtifactQuery.data.version}`
+                : filterArtifactQuery.isError
+                  ? "(could not load this artifact version)"
                   : "…"}
             </strong>
           </span>
-          <Button type="button" variant="outline" size="sm" onClick={clearReleaseFilter}>
+          <Button type="button" variant="outline" size="sm" onClick={clearArtifactFilter}>
             Show all Deploys
           </Button>
         </div>
@@ -129,7 +130,7 @@ export function DeploymentsPage() {
           <thead className="border-b border-border bg-muted/40 text-muted-foreground">
             <tr>
               <th className="px-4 py-3 font-medium">Deploy</th>
-              <th className="px-4 py-3 font-medium">Release</th>
+              <th className="px-4 py-3 font-medium">Artifact</th>
               <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium">Progress</th>
               <th className="px-4 py-3 font-medium">Created</th>
@@ -137,10 +138,8 @@ export function DeploymentsPage() {
           </thead>
           <tbody>
             {items.map((deployment) => {
-              const releaseLabel = deployment.release
-                ? `${deployment.release.name} ${deployment.release.version}`
-                : deployment.release_id;
-              const title = deployment.name || releaseLabel;
+              const artifactLabel = deployedArtifactLabel(deployment);
+              const title = deployment.name || artifactLabel;
               return (
                 <tr key={deployment.id} className="border-b border-border last:border-0">
                   <td className="px-4 py-3">
@@ -152,15 +151,15 @@ export function DeploymentsPage() {
                     </Link>
                   </td>
                   <td className="px-4 py-3">
-                    {deployment.release ? (
+                    {deployment.artifact ? (
                       <Link
-                        to={releasePath(organizationId, deployment.release)}
+                        to={deployedArtifactPath(organizationId, deployment.artifact)}
                         className="text-link hover:underline"
                       >
-                        {releaseLabel}
+                        {artifactLabel}
                       </Link>
                     ) : (
-                      <span className="text-muted-foreground">{releaseLabel}</span>
+                      <span className="text-muted-foreground">{artifactLabel}</span>
                     )}
                   </td>
                   <td className="px-4 py-3">
@@ -168,12 +167,8 @@ export function DeploymentsPage() {
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
                     {deployment.counts.succeeded}/{deployment.counts.total} succeeded
-                    {deployment.counts.pending > 0
-                      ? ` · ${deployment.counts.pending} pending`
-                      : ""}
-                    {deployment.counts.failed > 0
-                      ? ` · ${deployment.counts.failed} failed`
-                      : ""}
+                    {deployment.counts.pending > 0 ? ` · ${deployment.counts.pending} pending` : ""}
+                    {deployment.counts.failed > 0 ? ` · ${deployment.counts.failed} failed` : ""}
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
                     {new Date(deployment.created_at).toLocaleString()}
@@ -184,8 +179,8 @@ export function DeploymentsPage() {
             {!deploymentsQuery.isLoading && items.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
-                  {releaseFilter ? "This release has not been deployed." : "No deployments yet."}
-                  {canManage ? " Click Deploy to send a release to devices." : ""}
+                  {artifactFilter ? "This version has not been deployed." : "No deployments yet."}
+                  {canManage ? " Click Deploy to send an artifact version to devices." : ""}
                 </td>
               </tr>
             )}
@@ -223,7 +218,7 @@ export function DeploymentsPage() {
         <DeployWizard
           token={token}
           organizationId={organizationId}
-          initialReleaseId={initialReleaseId}
+          initialArtifactId={initialArtifactId}
           initialDeviceId={initialDeviceId}
           onClose={closeWizard}
           onCreated={(deploymentId) => {

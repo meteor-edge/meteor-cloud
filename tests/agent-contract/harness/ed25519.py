@@ -85,7 +85,7 @@ def b64url(raw: bytes) -> str:
 
 DESIRED_CONTEXT = b"meteorcloud-desired-v1\n"
 _SIGNED_FIELDS = (
-    "workload_key", "kind", "release_id", "release_version", "artifact_id", "artifact_sha256", "revision", "spec",
+    "workload_key", "kind", "deployment_id", "artifact_version", "artifact_id", "artifact_sha256", "revision", "spec",
 )
 
 

@@ -84,7 +84,7 @@ export function createArtifactVersion(
   );
 }
 
-/** One artifact's metadata, including how many releases use it. */
+/** One artifact's metadata, including how many Deploys installed it. */
 export function getArtifact(
   token: string,
   organizationId: string,

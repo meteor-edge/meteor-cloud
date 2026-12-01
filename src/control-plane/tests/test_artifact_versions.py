@@ -7,10 +7,10 @@ from sqlalchemy.orm import Session
 
 from app.artifacts.models import Artifact
 from app.audit.models import AuditEvent
+from app.deployments.kinds import WorkloadKind
+from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
-from app.releases.kinds import ReleaseKind
-from app.releases.models import Release
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
 from tests.storage import InMemoryObjectStorage
@@ -37,19 +37,22 @@ def _upload(client: TestClient, org_id, headers, **fields) -> dict:
 
 
 def _install(db_session: Session, org_id, artifact_id, *, devices: int, name: str = "camera") -> None:
-    """Mark the artifact as installed on new devices, through a release as deploys do today."""
-    release = Release(
+    """Mark the artifact as installed on new devices, through a Deploy."""
+    deployment = Deployment(
         organization_id=org_id,
-        name=name,
-        version=str(artifact_id)[:8],
-        kind=ReleaseKind.SYSTEMD,
         artifact_id=artifact_id,
+        kind=WorkloadKind.SYSTEMD.value,
+        workload_key=name,
         spec={"unit_name": "camera.service"},
+        target={},
+        rollout={},
+        status="completed",
+        provider="native",
     )
-    db_session.add(release)
+    db_session.add(deployment)
     db_session.flush()
     for index in range(devices):
-        device = Device(organization_id=org_id, name=f"{name}-{release.version}-{index}")
+        device = Device(organization_id=org_id, name=f"{name}-{str(artifact_id)[:8]}-{index}")
         db_session.add(device)
         db_session.flush()
         db_session.add(
@@ -58,9 +61,9 @@ def _install(db_session: Session, org_id, artifact_id, *, devices: int, name: st
                 device_id=device.id,
                 workload_key=name,
                 kind="systemd",
-                desired_release_id=release.id,
-                installed_release_id=release.id,
-                desired_spec=release.spec,
+                desired_deployment_id=deployment.id,
+                installed_deployment_id=deployment.id,
+                desired_spec=deployment.spec,
             )
         )
     db_session.commit()
@@ -132,7 +135,7 @@ def test_versions_list_and_device_counts(client: TestClient, db_session: Session
     assert [item["device_count"] for item in versions["items"]] == [0, 2]
 
     shown = client.get(f"/api/v1/organizations/{org.id}/artifacts/{first['id']}", headers=headers).json()
-    assert shown["device_count"] == 2 and shown["release_count"] == 1
+    assert shown["device_count"] == 2 and shown["deployment_count"] == 1
 
 
 def test_packages_need_membership(client: TestClient, db_session: Session) -> None:

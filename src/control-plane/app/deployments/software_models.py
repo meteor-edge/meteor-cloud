@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.models import Base, TimestampMixin, UUIDPrimaryKeyMixin
-from app.releases.kinds import ReleaseKind
+from app.deployments.kinds import WorkloadKind
 
 
 class SoftwareSyncStatus(enum.StrEnum):
@@ -33,7 +33,7 @@ class SoftwareHealth(enum.StrEnum):
 
 
 class DeviceSoftware(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    """One workload on a device: desired release vs what the agent reported."""
+    """One workload on a device: the desired Deploy vs what the agent reported."""
 
     __tablename__ = "device_software"
 
@@ -48,11 +48,12 @@ class DeviceSoftware(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         nullable=False,
     )
     workload_key: Mapped[str] = mapped_column(String(255), nullable=False)
-    kind: Mapped[ReleaseKind] = mapped_column(String(32), nullable=False)
+    kind: Mapped[WorkloadKind] = mapped_column(String(32), nullable=False)
 
-    desired_release_id: Mapped[uuid.UUID | None] = mapped_column(
+    # The Deploy whose artifact and settings the device should run.
+    desired_deployment_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("releases.id", ondelete="SET NULL"),
+        ForeignKey("deployments.id", ondelete="SET NULL"),
         nullable=True,
     )
     desired_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -63,9 +64,10 @@ class DeviceSoftware(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         server_default="{}",
     )
 
-    installed_release_id: Mapped[uuid.UUID | None] = mapped_column(
+    # The Deploy the agent reported installed.
+    installed_deployment_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("releases.id", ondelete="SET NULL"),
+        ForeignKey("deployments.id", ondelete="SET NULL"),
         nullable=True,
     )
     installed_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -95,5 +97,6 @@ class DeviceSoftware(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         UniqueConstraint("device_id", "workload_key", name="uq_device_software_device_workload"),
         Index("ix_device_software_organization_id", "organization_id"),
         Index("ix_device_software_device_id", "device_id"),
-        Index("ix_device_software_desired_release_id", "desired_release_id"),
+        Index("ix_device_software_desired_deployment_id", "desired_deployment_id"),
+        Index("ix_device_software_installed_deployment_id", "installed_deployment_id"),
     )

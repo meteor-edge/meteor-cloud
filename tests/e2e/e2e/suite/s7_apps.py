@@ -1,4 +1,4 @@
-"""Stage 7: artifact -> docker release -> deployment with an endpoint -> public HTTPS app."""
+"""Stage 7: artifact -> artifact version with settings -> deployment with an endpoint -> public HTTPS app."""
 
 from __future__ import annotations
 
@@ -27,21 +27,22 @@ def payload_matches(body: str, *, run_id: str, device_id: str, version: str) -> 
 
 
 def create_release(ctx, *, index: int, version: str, name: str | None = None, container: str = CONTAINER) -> dict:
+    """A version of the image artifact with this app's settings (same image, its own spec)."""
     info = ctx.data["devices"][index]
     spec = {
         "container_name": container,
         "ports": [f"{APP_PORT}:{APP_PORT}"],
         "env": {"RUN_ID": ctx.run_id, "DEVICE_ID": info["id"], "VERSION": version},
     }
-    return ctx.admin().call("POST", ctx.org_path("/releases"), json_body={
-        "name": name or f"e2e-app-{ctx.run_id}-d{index + 1}", "version": version, "kind": "docker",
-        "artifact_id": ctx.data["image_artifact"]["id"], "spec": spec,
-    }, expect=(201,))
+    label = name or f"d{index + 1}"
+    return ctx.admin().call("POST", ctx.org_path(f"/artifacts/{ctx.data['image_artifact']['id']}/versions"),
+                            json_body={"version": f"{label}-{version}", "spec": spec}, expect=(201,))
 
 
-def deploy(ctx, *, release_id: str, index: int, hostname: str | None, name: str | None = None) -> dict:
+def deploy(ctx, *, artifact_id: str, index: int, hostname: str | None, name: str | None = None) -> dict:
+    """Deploy an artifact version to one device and wait for it."""
     info = ctx.data["devices"][index]
-    body = {"release_id": release_id, "target": {"device_ids": [info["id"]]},
+    body = {"artifact_id": artifact_id, "target": {"device_ids": [info["id"]]},
             "name": name or f"e2e-{ctx.run_id}-d{index + 1}"}
     if hostname:
         body["endpoint"] = {"hostname": hostname, "port": APP_PORT, "protocol": "http"}
@@ -107,7 +108,7 @@ def image_artifact(ctx):
     return {"artifact_id": artifact["id"], "image": tag, "bytes": len(data), "sha256": digest}
 
 
-@check("app.deploy_v1", STAGE, "Docker release v1 deploys to device 1 with an endpoint",
+@check("app.deploy_v1", STAGE, "Docker app v1 deploys to device 1 with an endpoint",
        needs=("app.image_artifact", "wg.device_address"))
 def deploy_v1(ctx):
     release = create_release(ctx, index=0, version="1")
@@ -116,8 +117,8 @@ def deploy_v1(ctx):
     expect(labels[1] == ctx.data["devices"][0]["name"] and hostname.endswith(f".{ctx.cfg.apps_base_domain}"),
            f"suggested address {hostname} is not <app>.<device>.<org>.{ctx.cfg.apps_base_domain}")
     ctx.data["host_a"] = hostname
-    result = deploy(ctx, release_id=release["id"], index=0, hostname=hostname)
-    return {"release_id": release["id"], "hostname": hostname, **result}
+    result = deploy(ctx, artifact_id=release["id"], index=0, hostname=hostname)
+    return {"artifact_id": release["id"], "hostname": hostname, **result}
 
 
 @check("app.container_running", STAGE, "The container runs on the device and answers locally",

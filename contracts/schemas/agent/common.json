@@ -212,9 +212,9 @@
       "required": [
         "workload_key",
         "kind",
-        "release_id",
-        "release_name",
-        "release_version",
+        "deployment_id",
+        "artifact_name",
+        "artifact_version",
         "artifact_id",
         "revision",
         "spec"
@@ -226,16 +226,18 @@
         "kind": {
           "$ref": "#/$defs/deploy_kind"
         },
-        "release_id": {
-          "$ref": "#/$defs/uuid"
+        "deployment_id": {
+          "$ref": "#/$defs/uuid",
+          "description": "The Deploy this item comes from. With revision, it identifies what to install."
         },
-        "release_name": {
+        "artifact_name": {
           "type": "string"
         },
-        "release_version": {
+        "artifact_version": {
           "type": "string"
         },
         "artifact_id": {
+          "description": "An uploaded file to download and check against artifact_sha256; null for images, which are pulled by spec.image and spec.image_digest.",
           "anyOf": [
             {
               "$ref": "#/$defs/uuid"
@@ -284,7 +286,7 @@
         "workload_key": {
           "type": "string"
         },
-        "installed_release_id": {
+        "installed_deployment_id": {
           "anyOf": [
             {
               "$ref": "#/$defs/uuid"
@@ -426,7 +428,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Optional release settings this agent applies: registry (pull from MeteorCloud's registry), run_options (volumes, resources, secret_env). Added in v1 (additive)."
+          "description": "Optional deploy settings this agent applies: registry (pull from MeteorCloud's registry), run_options (volumes, resources, secret_env). Added in v1 (additive)."
         },
         "modules": {
           "type": "object",

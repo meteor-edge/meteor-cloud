@@ -15,6 +15,7 @@ from app.mqtt.runtime import set_mqtt_publisher
 from app.mqtt.service import NoopPublisher
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.deploy_helpers import current_deployment, make_artifact
 from tests.metrics_helpers import sample
 from tests.test_mqtt_commands import RecordingPublisher
 
@@ -22,6 +23,7 @@ UNIT = b"[Unit]\nDescription=Camera\n[Service]\nExecStart=/bin/true\n"
 
 
 def _setup_release(client: TestClient, db_session: Session):
+    """An org with a registration token and a systemd artifact version to deploy."""
     owner = create_user(db_session, email="owner@example.com")
     org, _ = create_org_with_owner(db_session, owner)
     headers = auth_header(client, "owner@example.com")
@@ -30,42 +32,24 @@ def _setup_release(client: TestClient, db_session: Session):
         headers=headers,
         json={"name": "Bootstrap"},
     ).json()["token"]
-    artifact = client.post(
-        f"/api/v1/organizations/{org.id}/artifacts",
-        headers=headers,
-        data={"name": "camera-agent", "version": "1.0", "kind": "systemd"},
-        files={"file": ("camera-agent.service", UNIT, "text/plain")},
-    ).json()
-    release = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": "camera-agent",
-            "version": "1.2.0",
-            "kind": "systemd",
-            "artifact_id": artifact["id"],
-            "spec": {"unit_name": "camera-agent.service"},
-        },
-    ).json()
+    release = make_artifact(
+        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"unit_name": "camera-agent.service"}
+    )
     return org, headers, token, release
 
 
 def _docker_web_release(
     client: TestClient, org_id, headers, *, name: str = "camera-agent", ports: tuple[str, ...] = ("80:80",)
 ) -> dict:
-    """An image-pull docker release; only container kinds can be published on the internet."""
-    created = client.post(
-        f"/api/v1/organizations/{org_id}/releases",
-        headers=headers,
-        json={
-            "name": name,
-            "version": "1.0.0",
-            "kind": "docker",
-            "spec": {"container_name": name, "image": "nginx:alpine", "ports": list(ports)},
-        },
+    """An image artifact; only container kinds can be published on the internet."""
+    return make_artifact(
+        client,
+        org_id,
+        headers,
+        name=name,
+        kind="docker",
+        spec={"container_name": name, "image": "nginx:alpine", "ports": list(ports)},
     )
-    assert created.status_code == 201, created.text
-    return created.json()
 
 
 def _register_device(client: TestClient, token: str, *, name: str, mac: str) -> dict:
@@ -85,9 +69,7 @@ def test_deploy_to_group_sets_desired_and_progress(client: TestClient, db_sessio
 
     device_ids = []
     for index in range(3):
-        reg = _register_device(
-            client, token, name=f"edge-{index}", mac=f"aa:bb:cc:dd:ee:0{index}"
-        )
+        reg = _register_device(client, token, name=f"edge-{index}", mac=f"aa:bb:cc:dd:ee:0{index}")
         device_ids.append(reg["device_id"])
         patched = client.patch(
             f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}",
@@ -100,7 +82,7 @@ def test_deploy_to_group_sets_desired_and_progress(client: TestClient, db_sessio
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "name": "Rollout plant-a",
             "target": {"group_ids": [group["id"]]},
         },
@@ -111,7 +93,7 @@ def test_deploy_to_group_sets_desired_and_progress(client: TestClient, db_sessio
     assert body["counts"]["total"] == 3
     assert body["counts"]["pending"] == 3
     assert len(body["devices"]) == 3
-    assert body["release"]["version"] == "1.2.0"
+    assert body["artifact"]["version"] == "1.2.0"
 
     for device_id in device_ids:
         software = client.get(
@@ -119,7 +101,7 @@ def test_deploy_to_group_sets_desired_and_progress(client: TestClient, db_sessio
             headers=headers,
         ).json()
         assert len(software) == 1
-        assert software[0]["desired_release"]["id"] == release["id"]
+        assert software[0]["desired"]["artifact_id"] == release["id"]
         assert software[0]["sync_status"] == "pending"
 
     listed = client.get(f"/api/v1/organizations/{org.id}/deployments", headers=headers)
@@ -135,7 +117,7 @@ def test_agent_report_marks_deployment_succeeded(client: TestClient, db_session:
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [device_id]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [device_id]}},
     ).json()
     deployment_id = created["id"]
 
@@ -146,7 +128,7 @@ def test_agent_report_marks_deployment_succeeded(client: TestClient, db_session:
             "software_report": [
                 {
                     "workload_key": "camera-agent.service",
-                    "installed_release_id": release["id"],
+                    "installed_deployment_id": current_deployment(client, reg["device_token"]),
                     "installed_version": release["version"],
                     "health": "healthy",
                     "sync_status": "in_sync",
@@ -170,23 +152,9 @@ def test_agent_report_marks_deployment_succeeded(client: TestClient, db_session:
 
 def test_cancel_restores_previous_desired(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
-    artifact2 = client.post(
-        f"/api/v1/organizations/{org.id}/artifacts",
-        headers=headers,
-        data={"name": "camera-agent", "version": "2.0", "kind": "systemd"},
-        files={"file": ("camera-agent.service", UNIT, "text/plain")},
-    ).json()
-    release2 = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": "camera-agent",
-            "version": "2.0.0",
-            "kind": "systemd",
-            "artifact_id": artifact2["id"],
-            "spec": {"unit_name": "camera-agent.service"},
-        },
-    ).json()
+    release2 = make_artifact(
+        client, org.id, headers, name="camera-agent", version="2.0.0", spec={"unit_name": "camera-agent.service"}
+    )
 
     reg = _register_device(client, token, name="edge-01", mac="aa:bb:cc:dd:ee:01")
     device_id = reg["device_id"]
@@ -194,7 +162,7 @@ def test_cancel_restores_previous_desired(client: TestClient, db_session: Sessio
     first = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [device_id]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [device_id]}},
     ).json()
     client.post(
         "/api/v1/agent/heartbeat",
@@ -203,7 +171,7 @@ def test_cancel_restores_previous_desired(client: TestClient, db_session: Sessio
             "software_report": [
                 {
                     "workload_key": "camera-agent.service",
-                    "installed_release_id": release["id"],
+                    "installed_deployment_id": current_deployment(client, reg["device_token"]),
                     "health": "healthy",
                     "sync_status": "in_sync",
                 }
@@ -211,16 +179,14 @@ def test_cancel_restores_previous_desired(client: TestClient, db_session: Sessio
         },
     )
     assert (
-        client.get(
-            f"/api/v1/organizations/{org.id}/deployments/{first['id']}", headers=headers
-        ).json()["status"]
+        client.get(f"/api/v1/organizations/{org.id}/deployments/{first['id']}", headers=headers).json()["status"]
         == "completed"
     )
 
     second = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release2["id"], "target": {"device_ids": [device_id]}},
+        json={"artifact_id": release2["id"], "target": {"device_ids": [device_id]}},
     ).json()
     cancelled = client.post(
         f"/api/v1/organizations/{org.id}/deployments/{second['id']}/cancel",
@@ -235,7 +201,7 @@ def test_cancel_restores_previous_desired(client: TestClient, db_session: Sessio
         f"/api/v1/organizations/{org.id}/devices/{device_id}/software",
         headers=headers,
     ).json()
-    assert software[0]["desired_release"]["id"] == release["id"]
+    assert software[0]["desired"]["artifact_id"] == release["id"]
 
 
 def test_viewer_cannot_deploy(client: TestClient, db_session: Session) -> None:
@@ -248,7 +214,7 @@ def test_viewer_cannot_deploy(client: TestClient, db_session: Session) -> None:
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=viewer_headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
     )
     assert created.status_code == 403
 
@@ -256,7 +222,7 @@ def test_viewer_cannot_deploy(client: TestClient, db_session: Session) -> None:
     owned = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
     ).json()
     listed = client.get(f"/api/v1/organizations/{org.id}/deployments", headers=viewer_headers)
     assert listed.status_code == 200
@@ -268,9 +234,7 @@ def test_viewer_cannot_deploy(client: TestClient, db_session: Session) -> None:
     assert cancel.status_code == 403
 
 
-def test_scoped_operator_cannot_target_out_of_scope_device(
-    client: TestClient, db_session: Session
-) -> None:
+def test_scoped_operator_cannot_target_out_of_scope_device(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     operator = create_user(db_session, email="ops@example.com")
     membership = add_member(db_session, org, operator, OrganizationRole.OPERATOR)
@@ -300,7 +264,7 @@ def test_scoped_operator_cannot_target_out_of_scope_device(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=ops_headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [munich_reg["device_id"]]},
         },
     )
@@ -310,7 +274,7 @@ def test_scoped_operator_cannot_target_out_of_scope_device(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=ops_headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [berlin_reg["device_id"]]},
         },
     )
@@ -330,7 +294,7 @@ def test_disabled_device_skipped_from_targets(client: TestClient, db_session: Se
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [enabled["device_id"], disabled["device_id"]]},
         },
     )
@@ -339,9 +303,7 @@ def test_disabled_device_skipped_from_targets(client: TestClient, db_session: Se
     assert created.json()["devices"][0]["device_id"] == enabled["device_id"]
 
 
-def test_deploy_publishes_sync_desired_when_mqtt_enabled(
-    client: TestClient, db_session: Session
-) -> None:
+def test_deploy_publishes_sync_desired_when_mqtt_enabled(client: TestClient, db_session: Session) -> None:
     publisher = RecordingPublisher()
     set_mqtt_publisher(publisher)
     try:
@@ -350,7 +312,7 @@ def test_deploy_publishes_sync_desired_when_mqtt_enabled(
         created = client.post(
             f"/api/v1/organizations/{org.id}/deployments",
             headers=headers,
-            json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+            json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
         )
         assert created.status_code == 201, created.text
         assert len(publisher.published) == 1
@@ -372,7 +334,7 @@ def test_deployments_disabled_returns_404(client: TestClient, db_session: Sessio
         response = client.post(
             f"/api/v1/organizations/{org.id}/deployments",
             headers=headers,
-            json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+            json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
         )
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "deployments_disabled"
@@ -385,27 +347,27 @@ def test_empty_target_rejected(client: TestClient, db_session: Session) -> None:
     response = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {}},
+        json={"artifact_id": release["id"], "target": {}},
     )
     assert response.status_code == 422
 
 
 def test_mender_provider_returns_501_on_deploy(client: TestClient, db_session: Session) -> None:
-    """Releases stay available; execute path is stubbed until a Mender adapter exists."""
+    """Artifacts stay available; execute path is stubbed until a Mender adapter exists."""
     org, headers, token, release = _setup_release(client, db_session)
     reg = _register_device(client, token, name="edge-01", mac="aa:bb:cc:dd:ee:01")
     mender = get_settings().model_copy(update={"deployment_provider": "mender"})
     client.app.dependency_overrides[get_settings] = lambda: mender
     try:
-        # Release catalog is independent of the execution provider.
-        listed = client.get(f"/api/v1/organizations/{org.id}/releases", headers=headers)
+        # The artifact catalog is independent of the execution provider.
+        listed = client.get(f"/api/v1/organizations/{org.id}/artifacts", headers=headers)
         assert listed.status_code == 200
         assert listed.json()["total"] >= 1
 
         response = client.post(
             f"/api/v1/organizations/{org.id}/deployments",
             headers=headers,
-            json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+            json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
         )
         assert response.status_code == 501
         assert response.json()["error"]["code"] == "mender_not_implemented"
@@ -419,7 +381,7 @@ def test_deploy_records_provider_native(client: TestClient, db_session: Session)
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
     )
     assert created.status_code == 201, created.text
     body = created.json()
@@ -430,7 +392,7 @@ def test_deploy_records_provider_native(client: TestClient, db_session: Session)
 def _report(client: TestClient, reg: dict, release: dict, *, health: str, last_error: str | None = None) -> None:
     item = {
         "workload_key": "camera-agent.service",
-        "installed_release_id": release["id"],
+        "installed_deployment_id": current_deployment(client, reg["device_token"]),
         "installed_version": release["version"],
         "health": health,
         "sync_status": "in_sync",
@@ -451,7 +413,7 @@ def test_deploy_detail_shows_runtime_health(client: TestClient, db_session: Sess
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
     ).json()
     detail_url = f"/api/v1/organizations/{org.id}/deployments/{created['id']}"
 
@@ -480,7 +442,7 @@ def test_deploy_detail_shows_endpoint_availability(client: TestClient, db_sessio
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [reg["device_id"]]},
             "endpoint": {"hostname": f"camera-health.{org.slug}.meteor-edge.com", "port": 80},
         },
@@ -501,7 +463,7 @@ def test_deploy_detail_loads_software_rows_in_one_query(client: TestClient, db_s
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": device_ids}},
+        json={"artifact_id": release["id"], "target": {"device_ids": device_ids}},
     ).json()
     statements: list[str] = []
 
@@ -525,7 +487,7 @@ def _phased(client: TestClient, org, headers: dict, release: dict, device_ids: l
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": device_ids},
             "rollout": {
                 "strategy": "phased",
@@ -609,7 +571,7 @@ def test_pause_and_resume_wrong_state_and_strategy(client: TestClient, db_sessio
     immediate = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
     ).json()
     not_pausable = _action(client, org, headers, immediate["id"], "pause")
     assert not_pausable.status_code == 409
@@ -650,28 +612,14 @@ def test_rollback_while_paused_only_targets_activated(client: TestClient, db_ses
     client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": device_ids}},
+        json={"artifact_id": release["id"], "target": {"device_ids": device_ids}},
     )
     for reg in regs:
         _report(client, reg, release, health="healthy")
 
-    artifact = client.post(
-        f"/api/v1/organizations/{org.id}/artifacts",
-        headers=headers,
-        data={"name": "camera-agent", "version": "3.0", "kind": "systemd"},
-        files={"file": ("camera-agent.service", UNIT, "text/plain")},
-    ).json()
-    release2 = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": "camera-agent",
-            "version": "3.0.0",
-            "kind": "systemd",
-            "artifact_id": artifact["id"],
-            "spec": {"unit_name": "camera-agent.service"},
-        },
-    ).json()
+    release2 = make_artifact(
+        client, org.id, headers, name="camera-agent", version="3.0.0", spec={"unit_name": "camera-agent.service"}
+    )
     body = _phased(client, org, headers, release2, device_ids, failure_threshold_percent=10)
     canary = next(reg for reg in regs if reg["device_id"] == body["rollout"]["activated_device_ids"][0])
     _report(client, canary, release2, health="unhealthy", last_error="crash")
@@ -681,9 +629,9 @@ def test_rollback_while_paused_only_targets_activated(client: TestClient, db_ses
 
     rolled = _action(client, org, headers, body["id"], "rollback")
     assert rolled.status_code == 201, rolled.text
-    assert rolled.json()["deployments"][0]["release_id"] == release["id"]
+    assert rolled.json()["deployments"][0]["artifact_id"] == release["id"]
     assert rolled.json()["deployments"][0]["target"]["device_ids"] == [canary["device_id"]]
-    # Resuming or retrying the original would write the rolled-back release again.
+    # Resuming or retrying the original would write the rolled-back version again.
     for action in ("resume", "retry-failed"):
         refused = _action(client, org, headers, body["id"], action)
         assert refused.status_code == 409, refused.text
@@ -711,9 +659,7 @@ def test_retry_failed_keeps_paused_deploy_paused(client: TestClient, db_session:
     assert retried.json()["counts"]["pending"] == 1
 
 
-def test_sweeper_times_out_silent_devices_and_advances_batched_delay(
-    client: TestClient, db_session: Session
-) -> None:
+def test_sweeper_times_out_silent_devices_and_advances_batched_delay(client: TestClient, db_session: Session) -> None:
     from datetime import UTC, datetime, timedelta
     from uuid import UUID
 
@@ -734,7 +680,7 @@ def test_sweeper_times_out_silent_devices_and_advances_batched_delay(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [regs[2]["device_id"], regs[3]["device_id"]]},
             "rollout": {"strategy": "batched", "batch_size": 1, "delay_seconds": 600},
         },
@@ -767,9 +713,7 @@ def test_sweeper_times_out_silent_devices_and_advances_batched_delay(
     assert advanced["counts"]["succeeded"] == 1
 
 
-def test_sweeper_runs_on_one_replica_and_releases_its_lock(
-    client: TestClient, db_session: Session, engine
-) -> None:
+def test_sweeper_runs_on_one_replica_and_releases_its_lock(client: TestClient, db_session: Session, engine) -> None:
     from sqlalchemy import text
     from sqlalchemy.orm import sessionmaker
 

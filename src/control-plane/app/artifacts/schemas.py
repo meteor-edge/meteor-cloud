@@ -190,7 +190,8 @@ class ArtifactResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     # Releases that install this artifact; it cannot be deleted while this is above zero.
-    release_count: int = 0
+    # How many Deploys installed this version; a deployed version cannot be deleted.
+    deployment_count: int = 0
     # Devices that have this version installed now.
     device_count: int = 0
     published: bool = False

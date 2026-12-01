@@ -1,4 +1,9 @@
-"""Run an app: a release made from an image plus a Deploy to one device, in one request."""
+"""Run an app: an image becomes an artifact version, deployed to one device, in one request.
+
+An image of the organization's registry uses the artifact its push made; a public image gets an
+``external_image`` artifact (reused when the same image is run again). The app's settings
+(ports, env, ...) are the Deploy's overrides, so the artifact stays the plain image.
+"""
 
 from __future__ import annotations
 
@@ -7,30 +12,36 @@ import uuid
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.models import Artifact
+from app.artifacts.registry_images import sync_registry_artifact
+from app.artifacts.schemas import valid_version
+from app.core.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
+from app.deployments.kinds import DockerResources, HealthCheck, WorkloadKind, docker_host_ports
+from app.deployments.models import Deployment
 from app.deployments.schemas import (
     DeploymentCreate,
     DeploymentResponse,
     DeployTarget,
     EndpointSpec,
 )
+from app.deployments.secrets import DeploymentSecrets
 from app.deployments.service import DeploymentService
 from app.deployments.software_models import DeviceSoftware, SoftwareSyncStatus
 from app.devices.models import Device
 from app.identity.models import User
+from app.registry.images import REGISTRY_NAME, RegistryImages
 from app.registry.models import ContainerImage
-from app.releases.kinds import DockerResources, HealthCheck, ReleaseKind, docker_host_ports
-from app.releases.models import Release
-from app.releases.schemas import ReleaseCreate
-from app.releases.secrets import ReleaseSecrets
-from app.releases.service import ReleaseService
 from app.tenancy.models import OrganizationMembership
 
 _NAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9_.-]{0,61}[a-z0-9])?")
-_VERSION_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+# Settings of a container that are the Deploy's own (everything but the image).
+_SETTINGS = ("container_name", "ports", "env", "command", "volumes", "resources", "health_check")
 
 
 def _one_line(values: dict[str, Any]) -> dict[str, Any]:
@@ -67,7 +78,7 @@ class AppRunRequest(BaseModel):
     health_check: HealthCheck | None = None
     volumes: list[str] = Field(default_factory=list, max_length=20)
     resources: DockerResources | None = None
-    # Stored encrypted; only the names are in the release.
+    # Stored encrypted with the Deploy; only the names are in its settings.
     secret_env: dict[str, SecretStr] = Field(default_factory=dict, max_length=100)
     endpoint: AppEndpoint | None = None
 
@@ -115,8 +126,10 @@ class AppRedeployRequest(BaseModel):
 
 class AppResponse(BaseModel):
     workload_key: str
-    release_id: uuid.UUID
-    release_version: str
+    deployment_id: uuid.UUID
+    artifact_id: uuid.UUID
+    artifact_name: str
+    artifact_version: str
     # Names, not values, for secret_env.
     spec: dict[str, Any]
     health: str
@@ -132,7 +145,7 @@ class AppResponse(BaseModel):
 
 class AppRunResponse(BaseModel):
     workload_key: str
-    release_id: uuid.UUID
+    artifact_id: uuid.UUID
     deployment: DeploymentResponse
 
 
@@ -140,25 +153,19 @@ def _default_name(image: str) -> str:
     last = image.partition("@")[0].rsplit("/", 1)[-1].partition(":")[0]
     name = re.sub(r"[^a-z0-9_.-]+", "-", last.lower()).strip("-_.")[:63].strip("-_.")
     if not name:
-        raise ValidationAppError("invalid_release_spec", f"Not an image reference: {image!r}.")
+        raise ValidationAppError("invalid_image_reference", f"Not an image reference: {image!r}.")
     return name
 
 
-def _tag(image: str) -> str:
-    """The release's version starts from the tag."""
-    tag = image.partition("@")[0].rsplit("/", 1)[-1].partition(":")[2] or "latest"
-    return _VERSION_CHARS.sub("-", tag)[:50].strip("._-") or "latest"
-
-
 def _active(row: DeviceSoftware) -> bool:
-    return row.desired_release_id is not None and row.sync_status != SoftwareSyncStatus.CANCELLED.value
+    return row.desired_deployment_id is not None and row.sync_status != SoftwareSyncStatus.CANCELLED.value
 
 
 class AppService:
-    def __init__(self, deployments: DeploymentService, releases: ReleaseService) -> None:
+    def __init__(self, deployments: DeploymentService) -> None:
         self.session = deployments.session
         self.deployments = deployments
-        self.releases = releases
+        self.settings = get_settings()
 
     def run(
         self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, payload: AppRunRequest
@@ -172,23 +179,22 @@ class AppService:
         if existing is not None and _active(existing):
             raise ConflictError("app_exists", f"This device already runs an app named {name}. Choose another name.")
 
-        spec = {
+        overrides = {
             "container_name": name,
-            "image": payload.image.strip(),
             "ports": payload.ports,
             "env": payload.env,
             "command": payload.command,
-            "registry": payload.registry,
             "volumes": payload.volumes,
             "resources": payload.resources.model_dump() if payload.resources else None,
-            "secret_env": sorted(payload.secret_env),
             "health_check": payload.health_check.model_dump() if payload.health_check else None,
         }
         return self._deploy(
             actor=actor,
             membership=membership,
             device=device,
-            spec=spec,
+            image=payload.image.strip(),
+            registry=payload.registry,
+            overrides={key: value for key, value in overrides.items() if value is not None},
             secrets={key: value.get_secret_value() for key, value in payload.secret_env.items()},
             endpoint=payload.endpoint,
             title="Run",
@@ -203,33 +209,36 @@ class AppService:
         workload_key: str,
         payload: AppRedeployRequest,
     ) -> AppRunResponse:
-        """A new release from the app's current one with some changes, deployed to this device."""
+        """Deploy the app again with some changes: another image, other settings or secrets."""
         membership, device = self._authorize(actor, organization_id, device_id, "deployment.create")
-        current = self._current_release(device, workload_key)
-        changes = payload.model_dump(exclude_unset=True, exclude={"secret_env"})
-        if changes.get("image") is None:
-            changes.pop("image", None)
-        spec = {**current.spec, **{key: value for key, value in changes.items()}}
-        # A public image is pinned again, and "web:latest" in our registry means what it is now.
-        spec.pop("image_digest", None)
-        for key in ("ports", "env", "volumes"):
-            spec[key] = spec.get(key) or ([] if key != "env" else {})
-        secrets = ReleaseSecrets(self.session, self.releases.settings).values(current.id)
+        current, artifact = self._current(device, workload_key)
+        changes = payload.model_dump(exclude_unset=True, exclude={"secret_env", "image"})
+        overrides = {key: current.spec.get(key) for key in _SETTINGS if current.spec.get(key) is not None}
+        overrides.update(changes)
+        overrides["container_name"] = workload_key
+        overrides = {key: value for key, value in overrides.items() if value is not None}
+        secrets = DeploymentSecrets(self.session, self.settings).values(current.id)
         for key, value in payload.secret_env.items():
             if value is None:
                 secrets.pop(key, None)
             else:
                 secrets[key] = value.get_secret_value()
-                spec["env"] = {k: v for k, v in spec["env"].items() if k != key}
-        clash = set(secrets) & set(spec["env"])
+                overrides["env"] = {k: v for k, v in (overrides.get("env") or {}).items() if k != key}
+        clash = set(secrets) & set(overrides.get("env") or {})
         if clash:
-            raise ValidationAppError("invalid_release_spec", f"{', '.join(sorted(clash))} is a secret variable.")
-        spec["secret_env"] = sorted(secrets)
+            raise ValidationAppError("invalid_deploy_spec", f"{', '.join(sorted(clash))} is a secret variable.")
+        if payload.image is not None:
+            image, registry = payload.image.strip(), current.spec.get("registry")
+        else:
+            # The same image again: "web:latest" in our registry means what it is now.
+            image, registry = self._image_of(artifact)
         return self._deploy(
             actor=actor,
             membership=membership,
             device=device,
-            spec=spec,
+            image=image,
+            registry=registry,
+            overrides=overrides,
             secrets=secrets,
             endpoint=None,
             title="Redeploy",
@@ -239,16 +248,19 @@ class AppService:
         _, device = self._authorize(actor, organization_id, device_id, "device.read")
         apps = []
         for row in self.deployments.software_rows.list_for_device(device_id=device.id):
-            if row.kind != ReleaseKind.DOCKER.value or not _active(row):
+            if row.kind != WorkloadKind.DOCKER.value or not _active(row):
                 continue
-            release = self.session.get(Release, row.desired_release_id)
-            if release is None:
+            deployment = self.session.get(Deployment, row.desired_deployment_id)
+            artifact = self.session.get(Artifact, deployment.artifact_id) if deployment is not None else None
+            if deployment is None or artifact is None:
                 continue
             app = AppResponse(
                 workload_key=row.workload_key,
-                release_id=release.id,
-                release_version=release.version,
-                spec=release.spec,
+                deployment_id=deployment.id,
+                artifact_id=artifact.id,
+                artifact_name=artifact.name,
+                artifact_version=artifact.version,
+                spec=deployment.spec,
                 health=row.health,
                 sync_status=row.sync_status,
             )
@@ -257,7 +269,7 @@ class AppService:
         return apps
 
     def _add_updates(self, organization_id: uuid.UUID, app: AppResponse) -> None:
-        if app.spec.get("registry") != "meteorcloud":
+        if app.spec.get("registry") != REGISTRY_NAME:
             return
         full, _, app.tag = str(app.spec.get("image")).rpartition(":")
         app.repository = full.split("/", 2)[-1]
@@ -284,14 +296,121 @@ class AppService:
         authz.require(membership, permission, device_group_id=device.device_group_id)
         return membership, device
 
-    def _current_release(self, device: Device, workload_key: str) -> Release:
+    def _current(self, device: Device, workload_key: str) -> tuple[Deployment, Artifact]:
         row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=workload_key)
-        release = self.session.get(Release, row.desired_release_id) if row is not None and _active(row) else None
-        if release is None or release.kind != ReleaseKind.DOCKER or not release.spec.get("image"):
+        deployment = (
+            self.session.get(Deployment, row.desired_deployment_id) if row is not None and _active(row) else None
+        )
+        artifact = self.session.get(Artifact, deployment.artifact_id) if deployment is not None else None
+        if deployment is None or artifact is None or deployment.kind != WorkloadKind.DOCKER.value:
             raise NotFoundError("app_not_found", "This device runs no such app.")
-        if release.artifact_id is not None:
-            raise ValidationAppError("app_not_editable", "An app installed from an artifact is changed with a release.")
-        return release
+        if artifact.source == ArtifactSource.FILE:
+            raise ValidationAppError("app_not_editable", "An app from an uploaded file is changed with a deploy.")
+        return deployment, artifact
+
+    @staticmethod
+    def _image_of(artifact: Artifact) -> tuple[str, str | None]:
+        if artifact.source == ArtifactSource.REGISTRY_IMAGE:
+            return str(artifact.image_ref), REGISTRY_NAME
+        return str(artifact.image_ref), None
+
+    # --- the image's artifact ---------------------------------------------
+
+    def _image_artifact(self, *, actor: User, organization_id: uuid.UUID, image: str, registry: str | None) -> Artifact:
+        """The artifact version for this image, made when there is none yet. Only flushes."""
+        self.deployments.artifacts.lock_names(organization_id=organization_id)
+        if registry == REGISTRY_NAME:
+            return self._registry_artifact(actor, organization_id, image)
+        return self._external_artifact(actor, organization_id, image)
+
+    def _registry_artifact(self, actor: User, organization_id: uuid.UUID, image: str) -> Artifact:
+        images = RegistryImages(self.session)
+        pinned = images.pin(organization_id, {"image": image}, None)
+        full, digest = str(pinned["image"]), str(pinned["image_digest"])
+        prefix, _, tag = full.rpartition(":")
+        repository = prefix.split("/", 2)[-1]
+        stored = self.session.scalar(
+            select(ContainerImage).where(
+                ContainerImage.organization_id == organization_id,
+                ContainerImage.repository == repository,
+                ContainerImage.tag == tag,
+            )
+        )
+        artifact = sync_registry_artifact(
+            self.session,
+            organization_id=organization_id,
+            repository=repository,
+            tag=tag,
+            image_ref=full,
+            digest=digest,
+            size_bytes=stored.size_bytes if stored is not None and stored.digest == digest else 0,
+            platforms=list(stored.platforms or []) if stored is not None and stored.digest == digest else [],
+            created_by_user_id=actor.id,
+        )
+        if artifact is None:
+            raise ValidationAppError("invalid_version", f"The tag {tag!r} cannot be an artifact version; push another.")
+        return artifact
+
+    def _external_artifact(self, actor: User, organization_id: uuid.UUID, image: str) -> Artifact:
+        try:
+            reference = parse_reference(image)
+        except DigestResolutionError as exc:
+            raise ValidationAppError("invalid_image_reference", str(exc)) from exc
+        image_ref = f"{reference.name}:{reference.tag}"
+        digest = reference.digest
+        if digest is None and self.settings.release_resolve_image_digests:
+            try:
+                digest = resolve_image_digest(image_ref)
+            except DigestResolutionError as exc:
+                if self.settings.release_require_image_digests:
+                    raise ValidationAppError(
+                        "image_digest_unresolved", f"Could not pin {image_ref} to a digest: {exc}"
+                    ) from exc
+        name = reference.repository.removeprefix("library/")[:120]
+        same_name = self.session.scalars(
+            select(Artifact).where(
+                Artifact.organization_id == organization_id,
+                Artifact.kind == ArtifactKind.DOCKER,
+                func.lower(Artifact.name) == name.lower(),
+            )
+        ).all()
+        for artifact in same_name:
+            if (
+                artifact.source == ArtifactSource.EXTERNAL_IMAGE
+                and artifact.image_ref == image_ref
+                and artifact.image_digest == digest
+            ):
+                return artifact
+        taken = {artifact.version.lower() for artifact in same_name}
+        base = reference.tag if valid_version(reference.tag) else "latest"
+        version, number = base, 1
+        while version.lower() in taken:
+            number += 1
+            version = f"{base[:60]}-{number}"
+        artifact = Artifact(
+            organization_id=organization_id,
+            name=name,
+            version=version,
+            kind=ArtifactKind.DOCKER,
+            source=ArtifactSource.EXTERNAL_IMAGE,
+            image_ref=image_ref,
+            image_digest=digest,
+            size_bytes=0,
+            platforms=[],
+            metadata_={},
+            created_by_user_id=actor.id,
+        )
+        self.session.add(artifact)
+        self.session.flush()
+        self.deployments.audit.record(
+            actor=actor,
+            organization_id=organization_id,
+            action="artifact.create",
+            resource_type="artifact",
+            resource_id=artifact.id,
+            metadata={"name": name, "version": version, "image_ref": image_ref, "image_digest": digest},
+        )
+        return artifact
 
     def _deploy(
         self,
@@ -299,35 +418,30 @@ class AppService:
         actor: User,
         membership: OrganizationMembership,
         device: Device,
-        spec: dict[str, Any],
+        image: str,
+        registry: str | None,
+        overrides: dict[str, Any],
         secrets: dict[str, str],
         endpoint: AppEndpoint | None,
         title: str,
     ) -> AppRunResponse:
-        organization_id, name = membership.organization_id, spec["container_name"]
-        # Nothing is committed until the Deploy is: a refused Deploy leaves no release behind.
+        organization_id, name = membership.organization_id, overrides["container_name"]
+        # Nothing is committed until the Deploy is: a refused Deploy leaves no artifact behind.
         try:
-            release = self.releases.add_release(
-                actor=actor,
-                membership=membership,
-                payload=ReleaseCreate(
-                    name=name,
-                    version=self._next_version(organization_id, name, _tag(spec["image"])),
-                    kind=ReleaseKind.DOCKER,
-                    description=f"{title} an app.",
-                    spec=spec,
-                ),
-                secrets=secrets,
+            artifact = self._image_artifact(
+                actor=actor, organization_id=organization_id, image=image, registry=registry
             )
             deployment = self.deployments.create_deployment(
                 actor=actor,
                 organization_id=organization_id,
                 payload=DeploymentCreate(
-                    release_id=release.id,
+                    artifact_id=artifact.id,
                     target=DeployTarget(device_ids=[device.id]),
                     name=f"{title} {name} on {device.name}"[:255],
-                    endpoint=self._endpoint(endpoint, release),
+                    overrides=overrides,
+                    endpoint=self._endpoint(endpoint, overrides),
                 ),
+                secret_values=secrets,
             )
         except IntegrityError as exc:
             self.session.rollback()
@@ -335,32 +449,16 @@ class AppService:
         except Exception:
             self.session.rollback()
             raise
-        return AppRunResponse(workload_key=name, release_id=release.id, deployment=deployment)
+        return AppRunResponse(workload_key=name, artifact_id=artifact.id, deployment=deployment)
 
     @staticmethod
-    def _endpoint(endpoint: AppEndpoint | None, release: Release) -> EndpointSpec | None:
+    def _endpoint(endpoint: AppEndpoint | None, overrides: dict[str, Any]) -> EndpointSpec | None:
         if endpoint is None:
             return None
         port = endpoint.port
         if port is None:
-            published = [b.port for b in docker_host_ports(release.spec) if b.protocol == "tcp"]
+            published = [b.port for b in docker_host_ports(overrides) if b.protocol == "tcp"]
             if not published:
                 raise ValidationAppError("endpoint_port_mismatch", "A public URL needs a published port.")
             port = published[0]
         return EndpointSpec(hostname=endpoint.hostname, port=port)
-
-    def _next_version(self, organization_id: uuid.UUID, name: str, tag: str) -> str:
-        taken = set(
-            self.session.scalars(
-                select(Release.version).where(
-                    Release.organization_id == organization_id,
-                    Release.kind == ReleaseKind.DOCKER,
-                    Release.name == name,
-                )
-            )
-        )
-        version, number = tag, 1
-        while version in taken:
-            number += 1
-            version = f"{tag}-{number}"
-        return version

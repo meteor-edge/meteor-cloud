@@ -8,25 +8,25 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.artifacts.kinds import ArtifactSource
+from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.authorization.service import AuthzService
 from app.core.exceptions import NotFoundError
+from app.deployments.models import Deployment
 from app.deployments.snapshot_schemas import WorkloadSnapshot
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.deployments.software_schemas import (
+    DeploySummary,
     DesiredSoftwareItem,
     DeviceSoftwareDetailResponse,
     DeviceSoftwareResponse,
-    ReleaseSummary,
     SoftwareReportItem,
 )
 from app.devices.models import Device
 from app.devices.repository import DeviceRepository
 from app.identity.models import User
-from app.releases.kinds import workload_key_from_spec
-from app.releases.models import Release
-from app.releases.repository import ReleaseRepository
 from app.signing.service import SigningService
 
 
@@ -36,8 +36,8 @@ def signed_desired_payload(device_id: uuid.UUID, item: DesiredSoftwareItem) -> d
         "device_id": str(device_id),
         "workload_key": item.workload_key,
         "kind": str(item.kind.value if hasattr(item.kind, "value") else item.kind),
-        "release_id": str(item.release_id),
-        "release_version": item.release_version,
+        "deployment_id": str(item.deployment_id),
+        "artifact_version": item.artifact_version,
         "artifact_id": str(item.artifact_id) if item.artifact_id else None,
         "artifact_sha256": item.artifact_sha256,
         "revision": item.revision,
@@ -50,44 +50,49 @@ class DeviceSoftwareService:
         self.session = session
         self.software = DeviceSoftwareRepository(session)
         self.devices = DeviceRepository(session)
-        self.releases = ReleaseRepository(session)
         self.authz = AuthzService(session)
         self.artifacts = ArtifactRepository(session)
 
-    def _release_summary(self, release: Release | None) -> ReleaseSummary | None:
-        if release is None:
+    def _deployed(
+        self, organization_id: uuid.UUID, deployment_id: uuid.UUID | None
+    ) -> tuple[Deployment, Artifact] | None:
+        """The Deploy and its artifact version, or None."""
+        if deployment_id is None:
             return None
-        return ReleaseSummary(
-            id=release.id,
-            name=release.name,
-            version=release.version,
-            kind=release.kind,
+        deployment = self.session.get(Deployment, deployment_id)
+        if deployment is None or deployment.organization_id != organization_id:
+            return None
+        artifact = self.session.get(Artifact, deployment.artifact_id)
+        return (deployment, artifact) if artifact is not None else None
+
+    def _summary(self, organization_id: uuid.UUID, deployment_id: uuid.UUID | None) -> DeploySummary | None:
+        found = self._deployed(organization_id, deployment_id)
+        if found is None:
+            return None
+        deployment, artifact = found
+        return DeploySummary(
+            deployment_id=deployment.id,
+            deployment_name=deployment.name,
+            artifact_id=artifact.id,
+            name=artifact.name,
+            version=artifact.version,
+            kind=deployment.kind,
         )
 
     def _to_response(self, row: DeviceSoftware) -> DeviceSoftwareResponse:
-        desired = (
-            self.releases.get(organization_id=row.organization_id, release_id=row.desired_release_id)
-            if row.desired_release_id
-            else None
-        )
-        installed = (
-            self.releases.get(organization_id=row.organization_id, release_id=row.installed_release_id)
-            if row.installed_release_id
-            else None
-        )
         return DeviceSoftwareResponse(
             id=row.id,
             organization_id=row.organization_id,
             device_id=row.device_id,
             workload_key=row.workload_key,
             kind=row.kind,
-            desired_release_id=row.desired_release_id,
+            desired_deployment_id=row.desired_deployment_id,
             desired_revision=row.desired_revision,
             desired_spec=row.desired_spec,
-            desired_release=self._release_summary(desired),
-            installed_release_id=row.installed_release_id,
+            desired=self._summary(row.organization_id, row.desired_deployment_id),
+            installed_deployment_id=row.installed_deployment_id,
             installed_version=row.installed_version,
-            installed_release=self._release_summary(installed),
+            installed=self._summary(row.organization_id, row.installed_deployment_id),
             health=row.health,
             sync_status=row.sync_status,
             progress_percent=row.progress_percent,
@@ -160,31 +165,31 @@ class DeviceSoftwareService:
         *,
         organization_id: uuid.UUID,
         device_id: uuid.UUID,
-        release: Release,
+        deployment: Deployment,
         commit: bool = True,
     ) -> DeviceSoftware:
-        """Point a device workload at a release. Used by tests and Phase 3 Deploy."""
-        if release.organization_id != organization_id:
-            raise NotFoundError("release_not_found", "Release was not found.")
+        """Point a device workload at a Deploy: its artifact version with its settings."""
+        if deployment.organization_id != organization_id:
+            raise NotFoundError("deployment_not_found", "Deployment was not found.")
         device = self.devices.get(organization_id=organization_id, device_id=device_id)
         if device is None:
             raise NotFoundError("device_not_found", "Device was not found.")
 
-        workload_key = workload_key_from_spec(release.kind, release.spec)
+        workload_key = deployment.workload_key
         row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key)
         if row is None:
             row = DeviceSoftware(
                 organization_id=organization_id,
                 device_id=device_id,
                 workload_key=workload_key,
-                kind=release.kind,
+                kind=deployment.kind,
             )
             self.software.create(row)
 
-        row.kind = release.kind
-        row.desired_release_id = release.id
+        row.kind = deployment.kind
+        row.desired_deployment_id = deployment.id
         row.desired_revision = int(row.desired_revision or 0) + 1
-        row.desired_spec = dict(release.spec)
+        row.desired_spec = dict(deployment.spec)
         row.sync_status = SoftwareSyncStatus.PENDING.value
         row.progress_percent = 0
         row.last_error = None
@@ -203,11 +208,11 @@ class DeviceSoftwareService:
         workload_key: str,
         commit: bool = True,
     ) -> DeviceSoftware | None:
-        """Clear desired release for a workload (used when cancelling a Deploy)."""
+        """Clear the desired Deploy of a workload (used when cancelling a Deploy)."""
         row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key)
         if row is None or row.organization_id != organization_id:
             return None
-        row.desired_release_id = None
+        row.desired_deployment_id = None
         row.desired_revision = int(row.desired_revision or 0) + 1
         row.desired_spec = {}
         row.sync_status = SoftwareSyncStatus.CANCELLED.value
@@ -227,18 +232,14 @@ class DeviceSoftwareService:
         device_id: uuid.UUID,
         artifact_id: uuid.UUID,
     ) -> bool:
-        """True when ``artifact_id`` belongs to an active desired release on the device."""
+        """True when ``artifact_id`` is what an active desired Deploy installs on the device."""
         for row in self.software.list_for_device(device_id=device_id):
             if row.organization_id != organization_id:
                 continue
-            if row.desired_release_id is None:
-                continue
             if row.sync_status == SoftwareSyncStatus.CANCELLED.value:
                 continue
-            release = self.releases.get(
-                organization_id=organization_id, release_id=row.desired_release_id
-            )
-            if release is not None and release.artifact_id == artifact_id:
+            found = self._deployed(organization_id, row.desired_deployment_id)
+            if found is not None and found[1].id == artifact_id:
                 return True
         return False
 
@@ -260,26 +261,21 @@ class DeviceSoftwareService:
         items: list[DesiredSoftwareItem] = []
         signing = SigningService(self.session)
         for row in self.software.list_for_device(device_id=device_id):
-            if row.desired_release_id is None:
-                continue
             if row.sync_status == SoftwareSyncStatus.CANCELLED.value:
                 continue
-            release = self.releases.get(
-                organization_id=row.organization_id, release_id=row.desired_release_id
-            )
-            if release is None:
+            found = self._deployed(row.organization_id, row.desired_deployment_id)
+            if found is None:
                 continue
-            artifact_sha256 = None
-            if release.artifact_id is not None:
-                artifact = self.artifacts.get(organization_id=row.organization_id, artifact_id=release.artifact_id)
-                artifact_sha256 = artifact.checksum_sha256.lower() if artifact is not None else None
+            deployment, artifact = found
+            is_file = artifact.source == ArtifactSource.FILE
+            artifact_sha256 = artifact.checksum_sha256.lower() if is_file and artifact.checksum_sha256 else None
             item = DesiredSoftwareItem(
                 workload_key=row.workload_key,
                 kind=row.kind,
-                release_id=release.id,
-                release_name=release.name,
-                release_version=release.version,
-                artifact_id=release.artifact_id,
+                deployment_id=deployment.id,
+                artifact_name=artifact.name,
+                artifact_version=artifact.version,
+                artifact_id=artifact.id if is_file else None,
                 revision=row.desired_revision,
                 spec=row.desired_spec,
                 artifact_sha256=artifact_sha256,
@@ -307,21 +303,19 @@ class DeviceSoftwareService:
             if row is None or row.organization_id != organization_id:
                 continue
 
-            if report.installed_release_id is not None:
-                release = self.releases.get(
-                    organization_id=organization_id, release_id=report.installed_release_id
-                )
-                if release is None:
+            if report.installed_deployment_id is not None:
+                found = self._deployed(organization_id, report.installed_deployment_id)
+                if found is None:
                     continue
-                row.installed_release_id = release.id
-                row.installed_version = report.installed_version or release.version
+                row.installed_deployment_id = found[0].id
+                row.installed_version = report.installed_version or found[1].version
             elif report.installed_version is not None:
                 row.installed_version = report.installed_version
 
             row.health = report.health.value
             row.stopped_by_user = report.stopped_by_user
             row.reported_at = now
-            # About a release that was replaced while the agent installed it or rolled it back.
+            # About a Deploy that was replaced while the agent installed it or rolled it back.
             replaced = report.revision is not None and report.revision < row.desired_revision
             if not replaced:
                 if report.progress_percent is not None:
@@ -333,17 +327,17 @@ class DeviceSoftwareService:
                 pass  # the deploy keeps the status it has
             elif (
                 report.sync_status == SoftwareSyncStatus.IN_SYNC
-                and report.installed_release_id is not None
-                and row.desired_release_id is not None
-                and report.installed_release_id != row.desired_release_id
+                and report.installed_deployment_id is not None
+                and row.desired_deployment_id is not None
+                and report.installed_deployment_id != row.desired_deployment_id
             ):
                 # The same, from an agent that does not report the revision.
                 row.sync_status = SoftwareSyncStatus.UPDATING.value
             elif report.sync_status is not None:
                 row.sync_status = report.sync_status.value
             elif (
-                row.desired_release_id is not None
-                and row.installed_release_id == row.desired_release_id
+                row.desired_deployment_id is not None
+                and row.installed_deployment_id == row.desired_deployment_id
                 and row.health == SoftwareHealth.HEALTHY.value
             ):
                 row.sync_status = SoftwareSyncStatus.IN_SYNC.value

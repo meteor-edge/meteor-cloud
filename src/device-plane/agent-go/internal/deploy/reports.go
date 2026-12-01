@@ -21,7 +21,7 @@ const maxError = 500
 
 // report is one software_report item. It is a map because which keys are
 // present matters: in_sync sends last_error null to clear an old error, a
-// failure sends no installed release.
+// failure sends no installed Deploy.
 type report map[string]any
 
 func (r report) status() string { s, _ := r["sync_status"].(string); return s }
@@ -60,7 +60,7 @@ func updating(key string, percent int) report {
 // inSync says the item is installed. health is healthy, unhealthy or unknown.
 func inSync(it item, health, problem string) report {
 	return report{
-		"workload_key": it.key(), "installed_release_id": it["release_id"], "installed_version": it["release_version"],
+		"workload_key": it.key(), "installed_deployment_id": it["deployment_id"], "installed_version": it["artifact_version"],
 		"sync_status": statusInSync, "progress_percent": 100, "health": health, "last_error": nullable(problem),
 	}
 }
@@ -79,15 +79,15 @@ func inSyncFrom(it item, h runtime.Health) report {
 	return inSync(it, runtime.Unhealthy, h.Problem)
 }
 
-// rolledBack says the previous release runs again because it failed.
+// rolledBack says the previous version runs again because it failed.
 func rolledBack(it, previous item, health, reason string) report {
 	version := previous.version()
 	if version == "" {
 		version, _, _ = previous.identity()
 	}
 	return report{
-		"workload_key": it.key(), "installed_release_id": previous["release_id"],
-		"installed_version": previous["release_version"], "sync_status": statusRolledBack, "progress_percent": 100,
+		"workload_key": it.key(), "installed_deployment_id": previous["deployment_id"],
+		"installed_version": previous["artifact_version"], "sync_status": statusRolledBack, "progress_percent": 100,
 		"health": health, "last_error": short(fmt.Sprintf("Rolled back to %s: %s", version, reason)),
 	}
 }

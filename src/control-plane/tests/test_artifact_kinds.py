@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
 from app.artifacts.models import Artifact
 from app.core.exceptions import ValidationAppError
-from app.releases.kinds import ReleaseKind, validate_release_spec
+from app.deployments.kinds import WorkloadKind, validate_workload_spec
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.storage import InMemoryObjectStorage
 
@@ -21,9 +21,9 @@ DIGEST = "sha256:" + "a" * 64
 
 
 # ------------------------------------------------------------------ validation
-def test_spec_is_validated_and_normalized_like_a_release_spec() -> None:
+def test_spec_is_validated_and_normalized_like_a_deploy_spec() -> None:
     spec = {"container_name": " web ", "image": "web:1.0", "ports": ["8080:80"]}
-    assert validate_artifact_spec(ArtifactKind.DOCKER, spec) == validate_release_spec(ReleaseKind.DOCKER, spec)
+    assert validate_artifact_spec(ArtifactKind.DOCKER, spec) == validate_workload_spec(WorkloadKind.DOCKER, spec)
     assert validate_artifact_spec(ArtifactKind.SYSTEMD, {"unit_name": "cam.service"}) == {
         "unit_name": "cam.service",
         "start": True,
@@ -182,25 +182,21 @@ def test_image_artifact_has_no_file_to_download(client: TestClient, db_session: 
     assert client.delete(base, headers=headers).status_code == 204
 
 
-def test_release_refuses_an_image_artifact(client: TestClient, db_session: Session) -> None:
+def test_only_workload_kinds_are_deployed(client: TestClient, db_session: Session) -> None:
     org, headers = _setup(client, db_session)
-    artifact = _image_artifact(org.id)
-    db_session.add(artifact)
-    db_session.commit()
-
-    response = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
+    os_image = client.post(
+        f"/api/v1/organizations/{org.id}/artifacts",
         headers=headers,
-        json={
-            "name": "web",
-            "version": "1.4",
-            "kind": "docker",
-            "artifact_id": str(artifact.id),
-            "spec": {"container_name": "web"},
-        },
+        data={"name": "os", "version": "1.0", "kind": "os_image"},
+        files={"file": ("os.img", b"x", "application/octet-stream")},
+    ).json()
+    response = client.post(
+        f"/api/v1/organizations/{org.id}/deployments",
+        headers=headers,
+        json={"artifact_id": os_image["id"], "target": {"device_ids": [str(org.id)]}},
     )
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "artifact_has_no_file"
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "artifact_not_deployable"
 
 
 @pytest.mark.parametrize(

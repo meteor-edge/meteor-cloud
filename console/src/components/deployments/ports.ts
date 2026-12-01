@@ -1,10 +1,13 @@
-import type { ApplicationEndpoint, Release } from "@/api/fleet/types";
+import type { ApplicationEndpoint, WorkloadKind } from "@/api/fleet/types";
 
-/** Same per-device workload key the control plane derives from a release spec. */
-export function workloadKey(release: Pick<Release, "kind" | "spec">): string {
-  const spec = release.spec ?? {};
-  if (release.kind === "systemd") return String(spec.unit_name ?? "");
-  if (release.kind === "docker") return String(spec.container_name ?? "");
+/** What is deployed: a workload kind and its settings. */
+type Workload = { kind: WorkloadKind; spec: Record<string, unknown> | null };
+
+/** Same per-device workload key the control plane derives from a workload spec. */
+export function workloadKey(workload: Workload): string {
+  const spec = workload.spec ?? {};
+  if (workload.kind === "systemd") return String(spec.unit_name ?? "");
+  if (workload.kind === "docker") return String(spec.container_name ?? "");
   return String(spec.project_name ?? "");
 }
 
@@ -22,7 +25,10 @@ export function dockerHostPorts(spec: Record<string, unknown> | null | undefined
       const close = mapping.indexOf("]");
       if (close === -1) continue;
       hostIp = mapping.slice(1, close);
-      parts = mapping.slice(close + 1).replace(/^:/, "").split(":");
+      parts = mapping
+        .slice(close + 1)
+        .replace(/^:/, "")
+        .split(":");
     } else {
       parts = mapping.split(":");
       if (parts.length === 3) hostIp = parts.shift() || null;
@@ -39,10 +45,10 @@ export function dockerHostPorts(spec: Record<string, unknown> | null | undefined
   return result;
 }
 
-/** Port to prefill for "Publish on the internet": the first reachable TCP host port of a docker release. */
-export function suggestedEndpointPort(release: Pick<Release, "kind" | "spec"> | undefined): string {
-  if (!release || release.kind !== "docker") return "";
-  const match = dockerHostPorts(release.spec).find((p) => p.protocol === "tcp" && !p.loopbackOnly);
+/** Port to prefill for "Publish on the internet": the first reachable TCP host port of a docker workload. */
+export function suggestedEndpointPort(workload: Workload | undefined): string {
+  if (!workload || workload.kind !== "docker") return "";
+  const match = dockerHostPorts(workload.spec).find((p) => p.protocol === "tcp" && !p.loopbackOnly);
   return match ? String(match.port) : "";
 }
 
@@ -53,26 +59,26 @@ export type PortCheck = { level: "error" | "info"; message: string } | null;
  * (plus docker port clashes between workloads); this just says it earlier.
  */
 export function checkEndpointPort(
-  release: Pick<Release, "kind" | "spec"> | undefined,
+  workload: Workload | undefined,
   port: number,
   endpoints: ApplicationEndpoint[],
 ): PortCheck {
-  if (!release || !Number.isInteger(port) || port < 1 || port > 65535) return null;
-  const key = workloadKey(release);
-  if (release.kind === "docker") {
-    const tcp = dockerHostPorts(release.spec).filter((p) => p.protocol === "tcp");
+  if (!workload || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  const key = workloadKey(workload);
+  if (workload.kind === "docker") {
+    const tcp = dockerHostPorts(workload.spec).filter((p) => p.protocol === "tcp");
     const match = tcp.find((p) => p.port === port);
     if (tcp.length === 0) {
       return {
         level: "error",
         message:
-          'This release publishes no fixed TCP host port, so nothing on the device listens on it. Add a ports entry such as "8080:80".',
+          'This container publishes no fixed TCP host port, so nothing on the device listens on it. Add a ports entry such as "8080:80".',
       };
     }
     if (!match) {
       return {
         level: "error",
-        message: `This release publishes host port ${tcp.map((p) => p.port).join(", ")}; use that, not the container port.`,
+        message: `This container publishes host port ${tcp.map((p) => p.port).join(", ")}; use that, not the container port.`,
       };
     }
     if (match?.loopbackOnly) {
@@ -96,17 +102,16 @@ export function checkEndpointPort(
 
 /** The app's current public address on this device, which a redeploy keeps. */
 export function existingEndpointFor(
-  release: Pick<Release, "kind" | "spec"> | undefined,
+  workload: Workload | undefined,
   endpoints: ApplicationEndpoint[],
 ): ApplicationEndpoint | undefined {
-  if (!release) return undefined;
-  const key = workloadKey(release);
+  if (!workload) return undefined;
+  const key = workloadKey(workload);
   if (!key) return undefined;
   // Same order as the API: enabled rows first, then by hostname.
   return endpoints
     .filter((e) => e.workload_key === key)
     .sort(
-      (a, b) =>
-        Number(b.enabled) - Number(a.enabled) || a.hostname.localeCompare(b.hostname),
+      (a, b) => Number(b.enabled) - Number(a.enabled) || a.hostname.localeCompare(b.hostname),
     )[0];
 }

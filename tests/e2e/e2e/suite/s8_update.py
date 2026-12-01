@@ -19,12 +19,12 @@ STAGE = "8 update"
 @check("app.update_v2", STAGE, "Release v2 replaces v1 on device 1", needs=("app.upstream_over_wireguard",))
 def update_v2(ctx):
     release = create_release(ctx, index=0, version="2")
-    result = deploy(ctx, release_id=release["id"], index=0, hostname=None)
+    result = deploy(ctx, artifact_id=release["id"], index=0, hostname=None)
     info = ctx.data["devices"][0]
     body = wait_for(lambda: (b := upstream_body(ctx, 0)) and
                     payload_matches(b, run_id=ctx.run_id, device_id=info["id"], version="2") and b,
                     timeout=120, what="the upstream to serve version 2")
-    return {"release_id": release["id"], "response": body.strip(), **result}
+    return {"artifact_id": release["id"], "response": body.strip(), **result}
 
 
 @check("app.update_public", STAGE, "The same public URL serves v2 and the endpoint stays ready",

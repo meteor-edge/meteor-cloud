@@ -58,7 +58,7 @@ describe("device history panels", () => {
     expect(historyApi.getDeviceAvailability).toHaveBeenCalledWith("t", "org", "dev", "24h");
   });
 
-  it("lists deployment changes with release and duration", async () => {
+  it("lists deployment changes with artifact and duration", async () => {
     vi.mocked(historyApi.getDeviceDeploymentHistory).mockResolvedValue({
       device_id: "dev",
       items: [
@@ -68,9 +68,9 @@ describe("device history panels", () => {
           previous_status: "installing",
           deployment_id: "d1",
           deployment_name: "Camera rollout",
-          release_id: "r1",
-          release_name: "camera-agent",
-          release_version: "1.2.0",
+          artifact_id: "a1",
+          artifact_name: "camera-agent",
+          artifact_version: "1.2.0",
           seconds: 200,
           error: "health check failed",
         },

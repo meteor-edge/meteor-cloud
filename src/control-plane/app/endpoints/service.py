@@ -435,7 +435,7 @@ class EndpointService:
             if software is None:
                 continue
             if (
-                # rolled_back: the previous release is running.
+                # rolled_back: the previous version is running.
                 software.sync_status in {SoftwareSyncStatus.IN_SYNC.value, SoftwareSyncStatus.ROLLED_BACK.value}
                 and software.health == SoftwareHealth.HEALTHY.value
             ):

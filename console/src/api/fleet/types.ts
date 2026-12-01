@@ -39,50 +39,17 @@ export type ArtifactKind =
 /** Where an artifact's content is: an uploaded file, or a container image pinned by digest. */
 export type ArtifactSource = "file" | "registry_image" | "external_image";
 
-export type ReleaseKind = "systemd" | "docker" | "docker_compose";
+/** Artifact kinds a device installs as a workload: what a Deploy can install. */
+export type WorkloadKind = "systemd" | "docker" | "docker_compose";
 
-export type Release = {
-  id: string;
-  organization_id: string;
-  name: string;
-  version: string;
-  kind: ReleaseKind;
-  artifact_id: string | null;
-  /** The artifact this release installs (null for image-only docker releases). */
-  artifact?: ReleaseArtifactBrief | null;
-  /** Deploys of this release; it cannot be deleted while above zero. */
-  deployment_count?: number;
-  description: string | null;
-  spec: Record<string, unknown>;
-  created_by_user_id: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
-export type ReleaseArtifactBrief = {
+/** The artifact version a Deploy installs. */
+export type DeploymentArtifactBrief = {
   id: string;
   name: string;
   version: string;
-  kind: ArtifactKind;
-  file_name: string | null;
-};
-
-export type ReleaseListParams = {
-  artifact_id?: string;
-  kind?: ReleaseKind;
-  version?: string;
-  search?: string;
-  page?: number;
-  page_size?: number;
-};
-
-export type ReleaseCreatePayload = {
-  name: string;
-  version: string;
-  kind: ReleaseKind;
-  artifact_id?: string | null;
-  description?: string | null;
-  spec: Record<string, unknown>;
+  kind: string;
+  source: ArtifactSource;
+  image_ref: string | null;
 };
 
 export type DeploymentStatus = "in_progress" | "paused" | "completed" | "cancelled" | "failed";
@@ -155,7 +122,8 @@ export type DeploymentDevice = {
   /** When desired software was written for this device; null while queued or skipped. */
   activated_at: string | null;
   device_last_seen_at: string | null;
-  previous_desired_release_id: string | null;
+  /** The Deploy this device ran before; a rollback goes back to it. */
+  previous_deployment_id: string | null;
   last_error: string | null;
   created_at: string;
   updated_at: string;
@@ -164,8 +132,14 @@ export type DeploymentDevice = {
 export type Deployment = {
   id: string;
   organization_id: string;
-  release_id: string;
-  release: ReleaseSummary | null;
+  artifact_id: string;
+  artifact: DeploymentArtifactBrief | null;
+  kind: WorkloadKind;
+  workload_key: string;
+  /** The settings devices install with: the artifact's defaults plus overrides. Secret values are never in it. */
+  spec: Record<string, unknown>;
+  /** What this Deploy changed against the artifact's defaults. */
+  overrides?: Record<string, unknown>;
   name: string | null;
   target: Record<string, unknown>;
   rollout: DeploymentRollout;
@@ -181,23 +155,32 @@ export type Deployment = {
 };
 
 export type RollbackResponse = {
-  /** One Deploy per previous release; the largest group comes first. */
+  /** One Deploy per previous Deploy the devices ran; the largest group comes first. */
   deployments: Deployment[];
   /** Devices left as is because this Deploy was their first install. */
   skipped: { device_id: string; device_name: string; reason: string }[];
   /** Groups whose Deploy could not be created after an earlier group was; those devices did not roll back. */
-  failed?: { release_id: string; device_ids: string[]; code: string; message: string }[];
+  failed?: {
+    previous_deployment_id: string;
+    device_ids: string[];
+    code: string;
+    message: string;
+  }[];
 };
 
 export type DeploymentListParams = {
   status?: string;
-  release_id?: string;
+  artifact_id?: string;
   page?: number;
   page_size?: number;
 };
 
 export type DeploymentCreatePayload = {
-  release_id: string;
+  artifact_id: string;
+  /** Settings on top of the artifact's install defaults (ports, env, ...). */
+  overrides?: Record<string, unknown>;
+  /** Environment values stored encrypted (single containers). */
+  secrets?: Record<string, string>;
   name?: string | null;
   target: {
     device_ids?: string[];
@@ -218,7 +201,7 @@ export type DeploymentCreatePayload = {
     port: number;
     protocol?: string;
   } | null;
-  /** Reinstall on devices that already run this release healthily, instead of skipping them. */
+  /** Reinstall on devices that already run this version with these settings, instead of skipping them. */
   force?: boolean;
 };
 
@@ -305,11 +288,14 @@ export type LogSessionRequest = {
   follow: boolean;
 };
 
-export type ReleaseSummary = {
-  id: string;
+/** The Deploy a workload points at and the artifact version it installs. */
+export type DeploySummary = {
+  deployment_id: string;
+  deployment_name: string | null;
+  artifact_id: string;
   name: string;
   version: string;
-  kind: ReleaseKind;
+  kind: WorkloadKind;
 };
 
 export type DeviceSoftware = {
@@ -317,14 +303,14 @@ export type DeviceSoftware = {
   organization_id: string;
   device_id: string;
   workload_key: string;
-  kind: ReleaseKind;
-  desired_release_id: string | null;
+  kind: WorkloadKind;
+  desired_deployment_id: string | null;
   desired_revision: number;
   desired_spec: Record<string, unknown>;
-  desired_release: ReleaseSummary | null;
-  installed_release_id: string | null;
+  desired: DeploySummary | null;
+  installed_deployment_id: string | null;
   installed_version: string | null;
-  installed_release: ReleaseSummary | null;
+  installed: DeploySummary | null;
   health: string;
   sync_status: string;
   progress_percent: number;
@@ -365,8 +351,8 @@ export type Artifact = {
   created_by_user_id: string | null;
   created_at: string;
   updated_at: string;
-  /** Releases that install this artifact; it cannot be deleted while above zero. */
-  release_count?: number;
+  /** Deploys that installed this version; a deployed version is kept for history and rollbacks. */
+  deployment_count?: number;
   /** Devices that have this version installed now. */
   device_count?: number;
   /** OS images only: listed and downloadable without login in Meteor Imager. */

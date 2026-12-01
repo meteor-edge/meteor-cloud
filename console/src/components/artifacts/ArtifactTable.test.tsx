@@ -22,7 +22,7 @@ function artifact(overrides: Partial<Artifact>): Artifact {
     created_by_user_id: null,
     created_at: "2026-10-16T12:00:00Z",
     updated_at: "2026-10-16T12:00:00Z",
-    release_count: 0,
+    deployment_count: 0,
     ...overrides,
   };
 }
@@ -41,23 +41,23 @@ function renderTable(artifacts: Artifact[]) {
   );
 }
 
-describe("ArtifactTable release links", () => {
-  it("links to the releases using an artifact and blocks deleting it", () => {
-    renderTable([artifact({ release_count: 2 })]);
-    expect(screen.getByRole("link", { name: "2 releases" })).toHaveAttribute(
+describe("ArtifactTable deploy links", () => {
+  it("links to a version's Deploys and keeps a deployed version", () => {
+    renderTable([artifact({ deployment_count: 2 })]);
+    expect(screen.getByRole("link", { name: "2 deploys" })).toHaveAttribute(
       "href",
-      "/organizations/org-1/releases?artifact_id=art-1",
+      "/organizations/org-1/deployments?artifact_id=art-1",
     );
     expect(screen.getByRole("button", { name: /^Delete/ })).toBeDisabled();
   });
 
-  it("offers Create release for installable types only", () => {
+  it("offers Deploy for workload kinds only", () => {
     renderTable([artifact({}), artifact({ id: "art-2", kind: "os_image", name: "rpi-os" })]);
-    const links = screen.getAllByRole("link", { name: "Create release" });
+    const links = screen.getAllByRole("link", { name: /^Deploy / });
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute(
       "href",
-      "/organizations/org-1/releases?create=1&artifact_id=art-1",
+      "/organizations/org-1/deployments?deploy=1&artifact_id=art-1",
     );
     expect(screen.getAllByRole("button", { name: /^Delete/ })[0]).toBeEnabled();
   });
@@ -126,8 +126,6 @@ describe("ArtifactTable registry images", () => {
     ]);
     expect(screen.getByText("tag moved")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Download/ })).not.toBeInTheDocument();
-    // A release needs an uploaded file: the API refuses an image.
-    expect(screen.queryByRole("link", { name: "Create release" })).not.toBeInTheDocument();
   });
 
   it("keeps the download for files", () => {

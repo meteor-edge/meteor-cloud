@@ -70,9 +70,7 @@ def sweep_deployments(session: Session) -> int:
 def sweep_once(engine: Engine, session_factory: Callable[[], Session]) -> int:
     """Sweep if no other replica is sweeping; 0 when the lock is taken."""
     with engine.connect() as lock_connection:
-        acquired = lock_connection.scalar(
-            text("SELECT pg_try_advisory_lock(:key)"), {"key": SWEEP_LOCK_KEY}
-        )
+        acquired = lock_connection.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": SWEEP_LOCK_KEY})
         # End the transaction; the session-level lock stays with the connection.
         lock_connection.commit()
         if not acquired:
@@ -82,9 +80,7 @@ def sweep_once(engine: Engine, session_factory: Callable[[], Session]) -> int:
                 return sweep_deployments(session)
         finally:
             try:
-                lock_connection.execute(
-                    text("SELECT pg_advisory_unlock(:key)"), {"key": SWEEP_LOCK_KEY}
-                )
+                lock_connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": SWEEP_LOCK_KEY})
                 lock_connection.commit()
             except Exception:
                 # Closing the database session drops the lock if unlock failed.

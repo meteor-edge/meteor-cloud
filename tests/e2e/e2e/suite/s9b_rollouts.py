@@ -37,15 +37,15 @@ def fleet_release(ctx, version: str, *, command: str | None = None) -> dict:
     }
     if command:
         spec["command"] = command
-    return ctx.admin().call("POST", ctx.org_path("/releases"), json_body={
-        "name": f"e2e-fleet-{ctx.run_id}", "version": version, "kind": "docker",
-        "artifact_id": ctx.data["image_artifact"]["id"], "spec": spec,
-    }, expect=(201,))
+    created = ctx.admin().call(
+        "POST", ctx.org_path(f"/artifacts/{ctx.data['image_artifact']['id']}/versions"),
+        json_body={"version": f"fleet-{version}", "spec": spec}, expect=(201,))
+    return {**created, "version": version}
 
 
 def create_deploy(ctx, release: dict, rollout: dict, device_ids: list[str] | None = None, **extra) -> dict:
     return ctx.admin().call("POST", ctx.org_path("/deployments"), json_body={
-        "release_id": release["id"], "name": f"e2e-{ctx.run_id}-{rollout['strategy']}-v{release['version']}",
+        "artifact_id": release["id"], "name": f"e2e-{ctx.run_id}-{rollout['strategy']}-v{release['version']}",
         "target": {"device_ids": device_ids or fleet_ids(ctx)}, "rollout": rollout, **extra,
     }, expect=(201,))
 
@@ -104,7 +104,7 @@ def started_at(ctx, index: int, container: str = CONTAINER) -> str:
 def software_row(ctx, index: int, release: dict) -> dict | None:
     device_id = ctx.data["devices"][index]["id"]
     software = ctx.admin().call("GET", ctx.org_path(f"/devices/{device_id}/software"))
-    return next((item for item in software if item["desired_release_id"] == release["id"]), None)
+    return next((item for item in software if (item.get("desired") or {}).get("artifact_id") == release["id"]), None)
 
 
 def wait_health(ctx, indexes, release: dict, health: str = "healthy", *, timeout: float = 240) -> None:
@@ -230,7 +230,7 @@ def failure_threshold_rollback(ctx):
     expect(len(result.get("deployments") or []) == 1 and not result.get("failed"),
            f"rollback result {result}")
     rollback = result["deployments"][0]
-    expect(rollback["release_id"] == ctx.data["fleet_release_v2"], f"rollback release {rollback['release_id']}")
+    expect(rollback["artifact_id"] == ctx.data["fleet_release_v2"], f"rollback version {rollback['artifact_id']}")
     expect(rollback["target"]["device_ids"] == [canary], f"rollback targets {rollback['target']}")
     wait_status(ctx, rollback["id"], "completed", timeout=420)
     canary_index = index_of(ctx, canary)
@@ -245,9 +245,9 @@ def failure_threshold_rollback(ctx):
     cancelled = action(ctx, created["id"], "cancel")
     expect(cancelled["status"] == "cancelled", f"cancel: {cancelled['status']}")
     software = ctx.admin().call("GET", ctx.org_path(f"/devices/{canary}/software"))
-    desired = {item["workload_key"]: item["desired_release_id"] for item in software}
+    desired = {item["workload_key"]: (item.get("desired") or {}).get("artifact_id") for item in software}
     expect(ctx.data["fleet_release_v2"] in desired.values(),
-           f"cancel overwrote the rollback's desired release: {desired}")
+           f"cancel overwrote the rollback's desired version: {desired}")
     time.sleep(45)  # a heartbeat later the canary still runs the rolled-back version
     expect(running_version(ctx, canary_index) == "2", "canary left version 2 after cancelling the original")
     return {"deployment_id": created["id"], "rollback_id": rollback["id"], "paused_counts": paused["counts"],
@@ -271,7 +271,7 @@ def batched(ctx):
 
 
 @check("rollout.skip_already_installed", STAGE,
-       "Redeploying skips healthy devices with no restart; force, a stopped container and an edited spec reinstall",
+       "Redeploying skips healthy devices with no restart; force, a stopped container and other settings reinstall",
        needs=("rollout.batched",))
 def skip_already_installed(ctx):
     release = ctx.data["fleet_release_v4"]
@@ -300,9 +300,9 @@ def skip_already_installed(ctx):
     wait_health(ctx, [stopped], release, "unhealthy")
     repaired = expect_reinstalled(ctx, stopped, release, "4", before[stopped])
 
-    spec = {**release["spec"], "env": {**release["spec"]["env"], "E2E_EDITED": ctx.run_id}}
-    ctx.admin().call("PATCH", ctx.org_path(f"/releases/{release['id']}"), json_body={"spec": spec})
-    applied = expect_reinstalled(ctx, edited, release, "4", before[edited])
+    # Other settings for the same version (a Deploy override) are a real install too.
+    env = {**release["spec"]["env"], "E2E_EDITED": ctx.run_id}
+    applied = expect_reinstalled(ctx, edited, release, "4", before[edited], overrides={"env": env})
     env = ctx.sh(ctx.device(edited), f"docker inspect -f '{{{{json .Config.Env}}}}' {CONTAINER}").stdout
     expect(f"E2E_EDITED={ctx.run_id}" in env, "the edited spec did not reach the container")
     return {"skipped_deployment_id": skipped["id"], "skipped_counts": skipped["counts"], "started_at": before,
@@ -318,12 +318,12 @@ def publish_installed(ctx):
     info = ctx.data["devices"][0]
     expect(info.get("wg_address"), "device 1 has no WireGuard address")
     container, port = "e2e-publish", 8083
-    release = ctx.admin().call("POST", ctx.org_path("/releases"), json_body={
-        "name": f"e2e-publish-{ctx.run_id}", "version": "1", "kind": "docker",
-        "artifact_id": ctx.data["image_artifact"]["id"],
-        "spec": {"container_name": container, "ports": [f"{port}:8080"],
-                 "env": {"RUN_ID": ctx.run_id, "DEVICE_ID": info["id"], "VERSION": "1"}},
-    }, expect=(201,))
+    release = ctx.admin().call(
+        "POST", ctx.org_path(f"/artifacts/{ctx.data['image_artifact']['id']}/versions"),
+        json_body={"version": "publish-1", "spec": {
+            "container_name": container, "ports": [f"{port}:8080"],
+            "env": {"RUN_ID": ctx.run_id, "DEVICE_ID": info["id"], "VERSION": "1"}}},
+        expect=(201,))
     installed = create_deploy(ctx, release, {"strategy": "immediate"}, [info["id"]])
     wait_status(ctx, installed["id"], "completed", timeout=420)
     wait_health(ctx, [0], release)

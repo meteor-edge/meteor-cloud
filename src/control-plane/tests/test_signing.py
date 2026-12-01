@@ -13,12 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit.models import AuditEvent
-from app.deployments.software_service import DeviceSoftwareService
-from app.releases.repository import ReleaseRepository
 from app.signing.service import DESIRED_CONTEXT, canonical_json, endorsement_payload
 from tests.conftest import auth_header, create_org_with_owner, create_user
-
-UNIT = b"[Unit]\nDescription=Camera\n[Service]\nExecStart=/bin/true\n"
+from tests.deploy_helpers import UNIT, deploy, make_artifact
 
 
 def _b64(value: str) -> bytes:
@@ -34,8 +31,8 @@ def _payload(device_id: str, item: dict) -> dict:
         "device_id": device_id,
         "workload_key": item["workload_key"],
         "kind": item["kind"],
-        "release_id": item["release_id"],
-        "release_version": item["release_version"],
+        "deployment_id": item["deployment_id"],
+        "artifact_version": item["artifact_version"],
         "artifact_id": item["artifact_id"],
         "artifact_sha256": item["artifact_sha256"],
         "revision": item["revision"],
@@ -53,27 +50,15 @@ def _setup(client: TestClient, db_session: Session):
     registration = client.post(
         "/api/v1/agent/register", json={"token": token, "mac_addresses": ["aa:bb:cc:dd:ee:01"]}
     ).json()
-    artifact = client.post(
-        f"/api/v1/organizations/{org.id}/artifacts",
-        headers=headers,
-        data={"name": "camera-agent", "version": "1.0", "kind": "systemd"},
-        files={"file": ("camera-agent.service", UNIT, "text/plain")},
-    ).json()
-    release = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": "camera-agent",
-            "version": "1.2.0",
-            "kind": "systemd",
-            "artifact_id": artifact["id"],
-            "spec": {"unit_name": "camera-agent.service", "note": "Grüße"},
-        },
-    ).json()
-    release_row = ReleaseRepository(db_session).get(organization_id=org.id, release_id=uuid.UUID(release["id"]))
-    DeviceSoftwareService(db_session).set_desired_software(
-        organization_id=org.id, device_id=uuid.UUID(registration["device_id"]), release=release_row
+    release = make_artifact(
+        client,
+        org.id,
+        headers,
+        name="camera-agent",
+        version="1.2.0",
+        spec={"unit_name": "camera-agent.service", "note": "Grüße"},
     )
+    deploy(client, org.id, headers, release, [registration["device_id"]])
     device_headers = {"Authorization": f"Bearer {registration['device_token']}"}
     return org, headers, registration, device_headers
 

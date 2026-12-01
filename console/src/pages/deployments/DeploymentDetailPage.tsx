@@ -19,12 +19,8 @@ import { useAuth } from "@/auth/AuthContext";
 import { AvailabilityBadge, HealthBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { LIVE_POLL_MS, LIVE_STATUSES } from "@/components/deployments/liveStatus";
-import { releasePath } from "@/components/releases/releaseArtifacts";
-import {
-  canManageDeployments,
-  canRollbackDeployments,
-  canViewDeviceLogs,
-} from "@/lib/permissions";
+import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
+import { canManageDeployments, canRollbackDeployments, canViewDeviceLogs } from "@/lib/permissions";
 
 const STATUS_LABELS: Record<string, string> = {
   in_progress: "In progress",
@@ -159,9 +155,7 @@ export function DeploymentDetailPage() {
     ? orgAccess.permissions.includes("device.logs")
     : canViewDeviceLogs(orgQuery.data?.current_user_role);
   const deployment = detailQuery.data;
-  const releaseLabel = deployment?.release
-    ? `${deployment.release.name} ${deployment.release.version}`
-    : deployment?.release_id;
+  const artifactLabel = deployment ? deployedArtifactLabel(deployment) : undefined;
   const failedCount = deployment?.counts.failed ?? 0;
   const rows = deployment?.devices ?? [];
   const healthyCount = rows.filter((row) => row.health === "healthy").length;
@@ -239,7 +233,7 @@ export function DeploymentDetailPage() {
       !token ||
       !deployment ||
       !window.confirm(
-        "Roll back? Each device returns to the release it had before this Deploy. Devices for which this was the first install are left as is.",
+        "Roll back? Each device returns to the version and settings it had before this Deploy. Devices for which this was the first install are left as is.",
       )
     ) {
       return;
@@ -253,7 +247,7 @@ export function DeploymentDetailPage() {
       const notice: RollbackNotice = {
         others: others.map((item) => ({
           id: item.id,
-          label: item.release ? `${item.release.name} ${item.release.version}` : item.release_id,
+          label: deployedArtifactLabel(item),
         })),
         skipped: result.skipped.map((item) => item.device_name),
         failed: (result.failed ?? []).map(
@@ -283,18 +277,18 @@ export function DeploymentDetailPage() {
         <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">
-              {deployment?.name || releaseLabel || "Deployment"}
+              {deployment?.name || artifactLabel || "Deployment"}
             </h1>
             <p className="mt-2 text-muted-foreground">
-              {deployment?.release ? (
+              {deployment?.artifact ? (
                 <Link
-                  to={releasePath(organizationId, deployment.release)}
+                  to={deployedArtifactPath(organizationId, deployment.artifact)}
                   className="text-link hover:underline"
                 >
-                  {releaseLabel}
+                  {artifactLabel}
                 </Link>
               ) : (
-                releaseLabel
+                artifactLabel
               )}
               {deployment ? ` · ${STATUS_LABELS[deployment.status] ?? deployment.status}` : ""}
               {deployment?.status === "paused" && pausedReason
@@ -362,37 +356,39 @@ export function DeploymentDetailPage() {
         (rollbackNotice.others.length > 0 ||
           rollbackNotice.skipped.length > 0 ||
           rollbackNotice.failed.length > 0) && (
-        <div className="space-y-1 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
-          <p>Rollback started. Each device goes back to the release it had before.</p>
-          {rollbackNotice.others.length > 0 && (
-            <p>
-              Devices with a different previous release got their own rollback:{" "}
-              {rollbackNotice.others.map((item, index) => (
-                <span key={item.id}>
-                  {index > 0 ? ", " : ""}
-                  <Link
-                    to={`/organizations/${organizationId}/deployments/${item.id}`}
-                    className="text-link hover:underline"
-                  >
-                    {item.label}
-                  </Link>
-                </span>
-              ))}
-              .
-            </p>
-          )}
-          {rollbackNotice.skipped.length > 0 && (
-            <p className="text-muted-foreground">
-              Left as is (this Deploy was their first install): {rollbackNotice.skipped.join(", ")}.
-            </p>
-          )}
-          {rollbackNotice.failed.length > 0 && (
-            <p className="text-destructive">
-              Could not start the rollback for {rollbackNotice.failed.join("; ")}. Those devices were not rolled back.
-            </p>
-          )}
-        </div>
-      )}
+          <div className="space-y-1 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+            <p>Rollback started. Each device goes back to the version it had before.</p>
+            {rollbackNotice.others.length > 0 && (
+              <p>
+                Devices with a different previous version got their own rollback:{" "}
+                {rollbackNotice.others.map((item, index) => (
+                  <span key={item.id}>
+                    {index > 0 ? ", " : ""}
+                    <Link
+                      to={`/organizations/${organizationId}/deployments/${item.id}`}
+                      className="text-link hover:underline"
+                    >
+                      {item.label}
+                    </Link>
+                  </span>
+                ))}
+                .
+              </p>
+            )}
+            {rollbackNotice.skipped.length > 0 && (
+              <p className="text-muted-foreground">
+                Left as is (this Deploy was their first install):{" "}
+                {rollbackNotice.skipped.join(", ")}.
+              </p>
+            )}
+            {rollbackNotice.failed.length > 0 && (
+              <p className="text-destructive">
+                Could not start the rollback for {rollbackNotice.failed.join("; ")}. Those devices
+                were not rolled back.
+              </p>
+            )}
+          </div>
+        )}
       {error && <p className="text-sm text-destructive">{error}</p>}
       {detailQuery.isError && (
         <p className="text-sm text-destructive">Could not load this deployment.</p>

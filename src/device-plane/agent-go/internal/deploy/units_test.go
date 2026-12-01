@@ -92,7 +92,7 @@ func TestAppliedRevisionIsAHighWaterMark(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(a.save(record{key: "w", release: "r5", revision: 5, item: item{"release_id": "r5"}}))
+	must(a.save(record{key: "w", release: "r5", revision: 5, item: item{"deployment_id": "r5"}}))
 	must(a.save(record{key: "w", release: "r4", revision: 4}))
 	all, _ := a.load()
 	if all["w"].Revision != 5 || all["w"].ReleaseID != "r5" {
@@ -170,8 +170,8 @@ func TestGateDoesNotCountASlowCheckAsStableTime(t *testing.T) {
 
 func TestAppliedStateKeepsUnknownWorkloadFields(t *testing.T) {
 	a, dir := newApplied(t)
-	file := `{"version": 1, "workloads": {"w": {"release_id": "r1", "revision": 1, "future": {"x": 1}},
-		"other": {"release_id": "r9", "revision": 2, "note": "kept"}}}`
+	file := `{"version": 1, "workloads": {"w": {"deployment_id": "r1", "revision": 1, "future": {"x": 1}},
+		"other": {"deployment_id": "r9", "revision": 2, "note": "kept"}}}`
 	if err := os.WriteFile(filepath.Join(dir, appliedFile), []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestAppliedStateKeepsUnknownWorkloadFields(t *testing.T) {
 		return b.String()
 	}
 	if compact(got.Workloads["w"]["future"]) != `{"x":1}` || compact(got.Workloads["other"]["note"]) != `"kept"` ||
-		compact(got.Workloads["w"]["release_id"]) != `"r2"` {
+		compact(got.Workloads["w"]["deployment_id"]) != `"r2"` {
 		t.Fatalf("file after save: %s", data)
 	}
 }

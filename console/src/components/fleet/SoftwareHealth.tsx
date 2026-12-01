@@ -93,7 +93,7 @@ export function SoftwareHealth({
         ...data.deployments.map((d) => ({
           t: d.t,
           what: `Deploy ${d.status.replace(/_/g, " ")}`,
-          detail: [`${d.release_name ?? ""} ${d.release_version ?? ""}`.trim(), d.error]
+          detail: [`${d.artifact_name ?? ""} ${d.artifact_version ?? ""}`.trim(), d.error]
             .filter(Boolean)
             .join(" · "),
           bad: ["failed", "timed_out", "rolled_back"].includes(d.status),

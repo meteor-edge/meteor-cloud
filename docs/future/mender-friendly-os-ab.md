@@ -25,7 +25,7 @@ Mender-friendly means a **special image SKU**, not a toggle on a single-root SD 
 
 `DEPLOYMENT_PROVIDER` is currently install-wide. Setting it to `mender` would
 send **all** Deploys to Mender. Apps and OS must use **different** engines:
-route by **release kind** (for example `rootfs` / `os` → Mender; `systemd` /
+route by **artifact kind** (for example `rootfs` / `os` → Mender; `systemd` /
 `docker` / `docker_compose` → native).
 
 ## Recommended model
@@ -66,11 +66,11 @@ until reflashing.
 
 | Piece | Approach |
 | --- | --- |
-| Release kinds | Add `rootfs` (or `os`) for Mender Artifacts; keep app kinds on native |
+| Artifact kinds | Add `rootfs` (or `os`) for Mender Artifacts; keep app kinds on native |
 | Provider routing | Per kind (or per Deploy): OS → Mender adapter; apps → native |
 | Adapter | Implement create / cancel / status sync; store Mender id as `provider_ref` |
 | Device link | Persist `mender_device_id` (or equivalent) on the MeteorCloud device |
-| Artifacts | `.mender` Artifact in object storage and/or uploaded to Mender; Releases catalog stays in MeteorCloud |
+| Artifacts | `.mender` Artifact in object storage and/or uploaded to Mender; artifact catalog stays in MeteorCloud |
 | Rollout | Map phased cohorts to Mender deployments/groups where possible |
 | Config / secrets | `MENDER_SERVER_URL` and tokens via env/Secret — adapters only, not domain services |
 

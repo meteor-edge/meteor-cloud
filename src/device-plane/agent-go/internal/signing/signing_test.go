@@ -95,7 +95,7 @@ func (o org) sign(t *testing.T, device string, item map[string]any) map[string]a
 }
 
 func item(t *testing.T) map[string]any {
-	return decode(t, `{"workload_key":"app","kind":"docker","release_id":"r1","release_version":"1.0",
+	return decode(t, `{"workload_key":"app","kind":"docker","deployment_id":"r1","artifact_version":"1.0",
 		"artifact_id":null,"revision":3,"spec":{"image":"nginx","env":{"A":"1"}}}`).(map[string]any)
 }
 

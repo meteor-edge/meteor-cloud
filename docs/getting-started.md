@@ -18,7 +18,7 @@ Do not run `make up` on a developer laptop. That path is Ansible + production Co
 ```bash
 cp deploy/compose/.env.example deploy/compose/.env   # make dev does this if missing
 make dev                 # add OBS=1 for Prometheus, Grafana and Loki
-make seed      # owner@example.com / dev-password-123; demo fleet + good/fail releases
+make seed      # owner@example.com / dev-password-123; demo fleet + good/fail artifacts
 ```
 
 | Surface | URL |
@@ -34,16 +34,16 @@ Stop with `make stop`. More options: [Development](development.md).
 The demo fleet contains three devices: one online, one offline, and one never seen. It also
 includes Storefronts and Lab groups plus Raspberry Pi 5 and Intel NUC 13 device types.
 
-`make seed` also creates **good** and **fail** releases you can Deploy from the console
+`make seed` also creates **good** and **fail** artifact versions you can Deploy from the console
 (same workload per kind, so a fail Deploy replaces a good one):
 
-| Release | Versions | Notes |
+| Artifact | Versions | Notes |
 | --- | --- | --- |
 | `seed-systemd` | `1.0.0-ok`, `1.0.0-fail` | systemd unit (`seed-systemd.service`) |
 | `seed-docker` | `1.0.0-ok`, `1.0.0-fail` | container `seed-nginx` (`nginx:alpine` vs exiting `busybox`) |
 | `seed-compose` | `1.0.0-ok`, `1.0.0-fail` | project `seed-compose` (nginx + HTML zip vs exiting busybox) |
 
-If Deploy fails with `artifact_content_missing`, the release row exists but MinIO has no
+If Deploy fails with `artifact_content_missing`, the artifact row exists but MinIO has no
 file (host seed used AWS or Docker DNS). Re-run `make seed` with Compose MinIO up.
 
 ## 2. Sign in and create an organization
