@@ -1,5 +1,12 @@
 import { ApiError, apiRequest, type ApiErrorBody } from "@/api/http";
-import type { Artifact, ArtifactListParams, ArtifactKind, Page } from "@/api/fleet/types";
+import type {
+  Artifact,
+  ArtifactKind,
+  ArtifactListParams,
+  ArtifactPackage,
+  ArtifactPackageListParams,
+  Page,
+} from "@/api/fleet/types";
 import { resolveApiBaseUrl } from "@/lib/apiBase";
 
 export type ArtifactUploadPayload = {
@@ -17,7 +24,7 @@ export type ArtifactUploadPayload = {
 };
 
 /** Encode filters, omitting null, undefined, and empty strings; include '?' only when needed. */
-function buildQuery(params: ArtifactListParams): string {
+function buildQuery(params: ArtifactListParams | ArtifactPackageListParams): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== "") {
@@ -40,6 +47,40 @@ export function listArtifacts(
   return apiRequest<Page<Artifact>>(
     `/api/v1/organizations/${organizationId}/artifacts${buildQuery(params)}`,
     { token },
+  );
+}
+
+/** Artifacts grouped by kind and name, newest upload first, with version and device counts. */
+export function listArtifactPackages(
+  token: string,
+  organizationId: string,
+  params: ArtifactPackageListParams = {},
+): Promise<Page<ArtifactPackage>> {
+  return apiRequest<Page<ArtifactPackage>>(
+    `/api/v1/organizations/${organizationId}/artifacts/packages${buildQuery(params)}`,
+    { token },
+  );
+}
+
+export type ArtifactVersionPayload = {
+  version: string;
+  /** Omit to copy the source version's install defaults; null clears them. */
+  spec?: Record<string, unknown> | null;
+  /** Omit to copy the source version's device types. */
+  device_type_ids?: string[];
+  description?: string | null;
+};
+
+/** New version with the same file or image and changed settings; nothing is uploaded. */
+export function createArtifactVersion(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+  payload: ArtifactVersionPayload,
+): Promise<Artifact> {
+  return apiRequest<Artifact>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/versions`,
+    { method: "POST", token, body: payload },
   );
 }
 

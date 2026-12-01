@@ -1,3 +1,4 @@
+import { artifactVersionsPath } from "@/components/artifacts/artifactTypes";
 import type { ArtifactKind, ReleaseKind } from "@/api/fleet";
 
 /** The artifact kind each release kind installs. */
@@ -36,7 +37,5 @@ export function artifactPath(
   organizationId: string,
   artifact: { kind: ArtifactKind; name: string; version?: string },
 ): string {
-  const query = new URLSearchParams({ kind: artifact.kind, search: artifact.name });
-  if (artifact.version) query.set("version", artifact.version);
-  return `/organizations/${organizationId}/artifacts?${query.toString()}`;
+  return artifactVersionsPath(organizationId, artifact);
 }

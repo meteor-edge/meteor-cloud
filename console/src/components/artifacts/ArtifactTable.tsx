@@ -1,4 +1,4 @@
-import { Download, Plus, Trash2 } from "lucide-react";
+import { CopyPlus, Download, Plus, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import type { Artifact } from "@/api/fleet";
@@ -32,6 +32,12 @@ type ArtifactTableProps = {
   emptyMessage?: string;
   /** Set to show which releases use each artifact and a "Create release" action. */
   organizationId?: string;
+  /** Set to show how many devices have each version installed. */
+  showDevices?: boolean;
+  /** Marks this artifact as the latest version. */
+  latestId?: string;
+  /** Set to offer "New version with changed settings" (same file, no upload) to managers. */
+  onNewVersion?: (artifact: Artifact) => void;
 };
 
 export function ArtifactTable({
@@ -46,6 +52,9 @@ export function ArtifactTable({
   onEditDeviceTypes,
   emptyMessage = "No artifacts yet.",
   organizationId,
+  showDevices = false,
+  latestId,
+  onNewVersion,
 }: ArtifactTableProps) {
   const showReleases = Boolean(organizationId);
   const showImager = Boolean(onTogglePublished);
@@ -56,13 +65,12 @@ export function ArtifactTable({
     (showType ? 1 : 0) +
     (deviceTypeColumn ? 1 : 0) +
     (showReleases ? 1 : 0) +
+    (showDevices ? 1 : 0) +
     (showImager ? 1 : 0);
   const deviceTypeLabel = (artifact: Artifact) => {
     const ids = artifactDeviceTypeIds(artifact);
     const label =
-      ids.length === 0
-        ? "Any device"
-        : ids.map((id) => deviceTypeNames?.get(id) ?? "—").join(", ");
+      ids.length === 0 ? "Any device" : ids.map((id) => deviceTypeNames?.get(id) ?? "—").join(", ");
     if (!canManage || !onEditDeviceTypes) {
       return label;
     }
@@ -91,6 +99,7 @@ export function ArtifactTable({
             <th className="px-3 py-3 font-semibold">Size</th>
             <th className="hidden px-3 py-3 font-semibold 2xl:table-cell">SHA-256</th>
             <th className="px-3 py-3 font-semibold">Uploaded</th>
+            {showDevices && <th className="px-3 py-3 font-semibold">Running on</th>}
             {showReleases && <th className="px-3 py-3 font-semibold">Used by</th>}
             {showImager && (
               <th className="px-3 py-3 font-semibold" title="Listed and downloadable without login">
@@ -142,6 +151,11 @@ export function ArtifactTable({
                 </td>
                 <td className="whitespace-nowrap px-3 py-3 font-mono text-xs">
                   {artifact.version}
+                  {artifact.id === latestId && (
+                    <span className="ml-2 rounded-full bg-muted px-2 py-0.5 font-sans text-[11px] font-medium text-muted-foreground">
+                      latest
+                    </span>
+                  )}
                 </td>
                 {showType && (
                   <td className="whitespace-nowrap px-3 py-3 text-muted-foreground">
@@ -164,7 +178,10 @@ export function ArtifactTable({
                 <td className="hidden px-3 py-3 2xl:table-cell">
                   {artifactChecksum(artifact) ? (
                     <code className="font-mono text-xs" title={artifactChecksum(artifact)}>
-                      {artifactChecksum(artifact).replace(/^sha256:/, "").slice(0, 12)}…
+                      {artifactChecksum(artifact)
+                        .replace(/^sha256:/, "")
+                        .slice(0, 12)}
+                      …
                     </code>
                   ) : (
                     <span className="text-muted-foreground">—</span>
@@ -176,6 +193,11 @@ export function ArtifactTable({
                 >
                   {formatRelativeTime(artifact.created_at)}
                 </td>
+                {showDevices && (
+                  <td className="px-3 py-3 whitespace-nowrap text-muted-foreground">
+                    {devicesLabel(artifact.device_count ?? 0)}
+                  </td>
+                )}
                 {organizationId && (
                   <td className="px-3 py-3 whitespace-nowrap">
                     {releaseCount > 0 ? (
@@ -226,6 +248,18 @@ export function ArtifactTable({
                         </Link>
                       </Button>
                     )}
+                    {canManage && onNewVersion && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-8 p-0"
+                        aria-label={`New version of ${artifact.name} from ${artifact.version}`}
+                        title="New version with changed settings (same file)"
+                        onClick={() => onNewVersion(artifact)}
+                      >
+                        <CopyPlus className="h-4 w-4" aria-hidden />
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"
@@ -262,4 +296,10 @@ export function ArtifactTable({
       </table>
     </div>
   );
+}
+
+/** "3 devices", "1 device", or "—" for none. */
+export function devicesLabel(count: number): string {
+  if (count === 0) return "—";
+  return `${count} device${count === 1 ? "" : "s"}`;
 }
