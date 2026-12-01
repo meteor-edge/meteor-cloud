@@ -34,7 +34,7 @@ operators are in [meteorcli](meteorcli.md). This page covers the internals.
 | `/var/lib/meteorcli/identity/` | meteor 0700, files 0600 | `device.json` (device id, organization, name, heartbeat interval), `device-token`, `mqtt.json`, `mqtt-ca.crt`, `api-key` (until enrolled), `pending-claim.json` (request id and claim secret while waiting), `wireguard/` keys. Written by the agent only, except `config` (root) storing an API key and removing a server's files. |
 | `/var/lib/meteorcli/state/` | meteor 0700 | Versioned module state (`signing-keys.json`, `applied-software.json`, `wireguard.json` (the last tunnel settings, no private key), `agent-update.json` (an `update_agent` action waiting for the updater), `agent-update-outcome.json` (what the last update did; written by the updater as root, handed to meteor), ...) and `outbox/` |
 | `/usr/local/bin/meteorcli.previous` | root 0755 | The binary the last update replaced (a hard link); the updater puts it back when the new one does not come up |
-| `/var/lib/meteorcli/artifacts/` | meteor 0750 | Downloaded release artifacts (`<artifact id>` and `<artifact id>.sha256`) |
+| `/var/lib/meteorcli/artifacts/` | meteor 0750 | Downloaded artifacts (`<artifact id>` and `<artifact id>.sha256`) |
 | `/var/lib/meteorcli/compose/` | meteor 0700 | One directory per Compose project (0755): the compose file or unpacked bundle, `.env.meteorcloud` (0600) and `compose.meteorcloud.json` (0600) |
 | `/var/lib/meteorcli/app-credentials/` | meteor 0700 | Application tokens of bound workloads, one directory per workload: `token` (0644, mounted read-only into the container) and `meta.json` (0600) |
 | `/etc/meteorcli/docker/` | root, optional | Docker registry credentials for deploys (`sudo docker --config /etc/meteorcli/docker login …`); the helper runs docker with `DOCKER_CONFIG` pointing here |
@@ -416,14 +416,14 @@ heartbeat (the heartbeat publishes `WorkWaiting{software}`; so does an MQTT `syn
 own goroutine, so a slow image pull never delays a heartbeat. One cycle is the Python agent's
 `reconcile_software`, step for step:
 
-1. `GET /software`. An unknown kind is reported `failed: Unsupported release kind: '<kind>'`.
+1. `GET /software`. An unknown kind is reported `failed: Unsupported deploy kind: '<kind>'`.
 2. Each item is checked with `internal/signing`: Ed25519 over `meteorcloud-desired-v1\n` plus the
    canonical JSON of the signed fields (byte for byte Python's `json.dumps(sort_keys=True,
    separators=(",", ":"), ensure_ascii=False)`), with the organization keys from `GET /signing-keys`
    pinned on first use in `state/signing-keys.json` (tied to the device token); a new key is pinned
    only when a pinned key endorsed it. A `404` from `/signing-keys` (an older server) accepts
    unsigned items until keys exist. A revision older than the applied one is refused.
-3. A workload already at the desired release and revision only reports its health (`in_sync` plus
+3. A workload already at the desired Deploy and revision only reports its health (`in_sync` plus
    `healthy`, `unhealthy` or `unknown`); one that is gone (`docker rm`) or whose token file was lost
    is installed again.
 4. Otherwise the artifact is downloaded (`GET /artifacts/{id}/download` with
@@ -436,16 +436,16 @@ own goroutine, so a slow image pull never delays a heartbeat. One cycle is the P
 5. The runtime applies it through the helper (`systemd.install_unit`, `docker.load` and
    `docker.run`, `compose.up`) and checks it right after; a container or unit that is not up fails
    the install. An image from an artifact runs with `--pull never`, so a tag missing from the
-   tarball fails instead of being pulled. A compose release replaces the compose file of the one
+   tarball fails instead of being pulled. A compose Deploy replaces the compose file of the one
    before it (other files in the project directory stay); `spec.env` goes in `.env.meteorcloud`
    with every value quoted, so Compose takes it literally (no `${VAR}` interpolation). A compose
    service without any container, or a container docker says does not exist, is installed again;
    a Docker daemon that does not answer is reported `unhealthy`, nothing is replaced.
 6. With a `health_check` in the spec, the workload must be healthy (runtime, plus `http_url`
    answering 2xx/3xx without following redirects) within `timeout_seconds` (60) and stay so for
-   `stable_seconds` (10). If not, and `rollback` is not `false`, the previous release recorded in
-   `state/applied-software.json` is applied again and reported `rolled_back`; the failed release is
-   not tried again until the desired release changes.
+   `stable_seconds` (10). If not, and `rollback` is not `false`, the previous Deploy recorded in
+   `state/applied-software.json` is applied again and reported `rolled_back`; the failed Deploy is
+   not tried again until the desired Deploy changes.
 
 Bound workloads (`spec.meteorcloud.application`) get a token from `POST
 /applications/credentials`, kept in `app-credentials/` and mounted read-only at
@@ -455,16 +455,16 @@ Bound workloads (`spec.meteorcloud.application`) get a token from `POST
 token when a workload is installed. A rotation re-checks the stored binding under the store's lock,
 never creates a missing token file (deploy then recreates the container, whose mount needs the new
 inode), and keeps unknown `meta.json` keys; a damaged `meta.json` is moved to
-`meta.json.corrupt-<time>`. A release the device rolled back to keeps its token fresh too. The server issues credentials for the desired release's
+`meta.json.corrupt-<time>`. A Deploy the device rolled back to keeps its token fresh too. The server issues credentials for the desired Deploy's
 binding, so a credential for another application or environment is refused: a rollback to a
-release bound to a different application fails instead of running with the wrong token. Stored
+workload bound to a different application fails instead of running with the wrong token. Stored
 credentials are deleted only when verified desired software no longer binds the workload.
 
 Each report is kept in the outbox (kind `software_report`, one per workload, latest wins). The
 outcome of an install attempt is also sent at once in a heartbeat with only `software_report` and
 removed from the outbox when the server accepted it; health-only reports go with the next regular
 heartbeat. Install outcomes are also announced on `devices/{id}/events` as `deploy.in_sync`,
-`deploy.failed` or `deploy.rolled_back` (with `workload_key`, `release_version`, `health`,
+`deploy.failed` or `deploy.rolled_back` (with `workload_key`, `artifact_version`, `health`,
 `error`), once per change. A runtime is a package under `internal/deploy/runtime/` plus one line in
 `internal/deploy/runtimes.go`.
 
@@ -486,7 +486,7 @@ and the `workload_*` actions (`internal/actions/workload.go`) restart, stop and 
   and the sizes of the volumes it was asked for.
 - **Stopped** workloads are kept in `workload-stops.json`. Reconcile reports them `in_sync`, health
   `unknown`, `stopped_by_user`, does not apply or health-check them, and stops them again if something
-  else started them. Start, restart, or a new release or revision that was applied clears it.
+  else started them. Start, restart, or a new Deploy or revision that was applied clears it.
 - **One at a time.** Deploys and actions share one lock; an action that cannot get it fails with "a
   deploy is running".
 - Containers and units deployed by an older agent have no label or record: they can be seen, but not
@@ -560,7 +560,7 @@ Without `wg` and `wg-quick` the module waits and looks again every 10 minutes.
   and the new `restart_module` and `run_diagnostics` (Python reported those two `failed:
   Unsupported...`). `deploy_kinds` lists `systemd`, `docker`, `docker_compose`.
 - Deploys run through the root helper: the agent never has the Docker socket and is not in the
-  `docker` group. `docker run` gets the release's environment from a private `--env-file`, so an
+  `docker` group. `docker run` gets the workload's environment from a private `--env-file`, so an
   env value may not contain a line break (Python passed `-e KEY=VALUE`, visible in `ps`). Unit,
   container and project names follow the helper's rules (units `^[a-z0-9][a-z0-9._-]{0,62}$`
   ending `.service`; Python's helper also took capitals, `@` and `:`). Private registries need

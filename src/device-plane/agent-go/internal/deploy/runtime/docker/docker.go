@@ -54,7 +54,7 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 		}
 	}
 	if image == "" {
-		return runtime.Result{}, runtime.Failf("A docker release needs an image name or a loadable tarball.")
+		return runtime.Result{}, runtime.Failf("A docker deploy needs an image name or a loadable tarball.")
 	}
 	if w.PullAuth != nil && w.Artifact == "" {
 		if err := runtime.Pull(ctx, r.Helper, image, w.PullAuth); err != nil {
@@ -127,18 +127,18 @@ func secretEnv(ctx context.Context, w runtime.Workload) (map[string]string, erro
 		return nil, nil
 	}
 	if w.SecretEnv == nil {
-		return nil, runtime.Failf("This release has secrets, and they are not available.")
+		return nil, runtime.Failf("This deploy has secrets, and they are not available.")
 	}
 	values, err := w.SecretEnv(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if len(values) != len(names) {
-		return nil, runtime.Failf("The server's secrets do not match this release.")
+		return nil, runtime.Failf("The server's secrets do not match this deploy.")
 	}
 	for _, n := range names {
 		if _, ok := values[n]; !ok {
-			return nil, runtime.Failf("The server's secrets do not match this release.")
+			return nil, runtime.Failf("The server's secrets do not match this deploy.")
 		}
 	}
 	return values, nil

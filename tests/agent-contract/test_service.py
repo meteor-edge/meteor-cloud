@@ -149,13 +149,13 @@ def test_wireguard(contract, agent, device) -> None:
 
 
 def test_docker_deploy(contract, agent, device) -> None:
-    """A signed docker release: pin the key, download through a storage redirect, load, run, report."""
+    """A signed docker deploy: pin the key, download through a storage redirect, load, run, report."""
     register_and_basics(contract)
     artifact_id = str(uuid.uuid4())
     digest = hashlib.sha256(ARTIFACT).hexdigest()
     item = {
-        "workload_key": APP, "kind": "docker", "release_id": str(uuid.uuid4()), "release_name": "demo",
-        "release_version": "1.0.0", "artifact_id": artifact_id, "revision": 1, "artifact_sha256": digest,
+        "workload_key": APP, "kind": "docker", "deployment_id": str(uuid.uuid4()), "artifact_name": "demo",
+        "artifact_version": "1.0.0", "artifact_id": artifact_id, "revision": 1, "artifact_sha256": digest,
         "spec": {"container_name": APP, "ports": ["8080:80"], "restart": "unless-stopped"},
     }
     seed_public = b64url(public_key(bytes(range(32))))

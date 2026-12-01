@@ -12,7 +12,6 @@ import { ArtifactVersionsPage } from "@/pages/artifacts/ArtifactVersionsPage";
 import { DeploymentDetailPage } from "@/pages/deployments/DeploymentDetailPage";
 import { DeploymentsPage } from "@/pages/deployments/DeploymentsPage";
 import { EndpointsPage } from "@/pages/endpoints/EndpointsPage";
-import { ReleasesPage } from "@/pages/releases/ReleasesPage";
 import { SoftwareDetailPage } from "@/pages/fleet/SoftwareDetailPage";
 import { DeviceDetailPage } from "@/pages/fleet/DeviceDetailPage";
 import { DeviceGroupDetailPage } from "@/pages/fleet/DeviceGroupDetailPage";
@@ -235,14 +234,6 @@ export function App() {
           }
         />
         <Route
-          path="organizations/:organizationId/releases"
-          element={
-            <ProtectedRoute>
-              <ReleasesPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
           path="organizations/:organizationId/deployments"
           element={
             <ProtectedRoute>
@@ -304,12 +295,7 @@ export function App() {
         />
         <Route
           path="organizations/:organizationId/registration-tokens"
-          element={
-            <Navigate
-              to="../devices"
-              replace
-            />
-          }
+          element={<Navigate to="../devices" replace />}
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

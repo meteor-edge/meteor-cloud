@@ -9,13 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.devices.models import Device
 from tests.conftest import auth_header, create_org_with_owner, create_user
+from tests.deploy_helpers import make_artifact
 
 UNIT = b"[Unit]\nDescription=Camera\n[Service]\nExecStart=/bin/true\n"
 
 
-def test_systemd_deploy_skips_device_without_systemd_capability(
-    client: TestClient, db_session: Session
-) -> None:
+def test_systemd_deploy_skips_device_without_systemd_capability(client: TestClient, db_session: Session) -> None:
     owner = create_user(db_session, email="owner@example.com")
     org, _ = create_org_with_owner(db_session, owner)
     headers = auth_header(client, "owner@example.com")
@@ -39,29 +38,15 @@ def test_systemd_deploy_skips_device_without_systemd_capability(
     device_no.metadata_ = {"capabilities": {"systemd": False, "docker": False}}
     db_session.commit()
 
-    artifact = client.post(
-        f"/api/v1/organizations/{org.id}/artifacts",
-        headers=headers,
-        data={"name": "camera-agent", "version": "1.0", "kind": "systemd"},
-        files={"file": ("camera-agent.service", UNIT, "text/plain")},
-    ).json()
-    release = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": "camera-agent",
-            "version": "1.2.0",
-            "kind": "systemd",
-            "artifact_id": artifact["id"],
-            "spec": {"unit_name": "camera-agent.service"},
-        },
-    ).json()
+    release = make_artifact(
+        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"unit_name": "camera-agent.service"}
+    )
 
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
         json={
-            "release_id": release["id"],
+            "artifact_id": release["id"],
             "target": {"device_ids": [ok["device_id"], no["device_id"]]},
         },
     )
@@ -104,29 +89,15 @@ def test_deploy_skips_device_whose_agent_cannot_install_the_kind(client: TestCli
     )
     assert beat.status_code == 200, beat.text
 
-    artifact = client.post(
-        f"/api/v1/organizations/{org.id}/artifacts",
-        headers=headers,
-        data={"name": "camera-agent", "version": "1.0", "kind": "systemd"},
-        files={"file": ("camera-agent.service", UNIT, "text/plain")},
-    ).json()
-    release = client.post(
-        f"/api/v1/organizations/{org.id}/releases",
-        headers=headers,
-        json={
-            "name": "camera-agent",
-            "version": "1.2.0",
-            "kind": "systemd",
-            "artifact_id": artifact["id"],
-            "spec": {"unit_name": "camera-agent.service"},
-        },
-    ).json()
+    release = make_artifact(
+        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"unit_name": "camera-agent.service"}
+    )
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
         headers=headers,
-        json={"release_id": release["id"], "target": {"device_ids": [device["device_id"]]}},
+        json={"artifact_id": release["id"], "target": {"device_ids": [device["device_id"]]}},
     )
     assert created.status_code == 201, created.text
     [row] = created.json()["devices"]
     assert row["status"] == "skipped"
-    assert row["last_error"] == "The device's agent cannot install systemd releases."
+    assert row["last_error"] == "The device's agent cannot install systemd workloads."

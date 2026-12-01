@@ -317,7 +317,7 @@ image; one device usually means that device.
 
 A Deploy has been paused for 30 minutes. A phased Deploy pauses itself when its failure rate
 crosses the threshold; an operator can also pause one. Open it in the console: the pause
-reason and per-device results are shown there. Fix the release and resume, or cancel it or
+reason and per-device results are shown there. Deploy a fixed version, resume, cancel it or
 roll back. Paused Deploys hold their devices, so new Deploys to those devices wait.
 
 ### DeploySweeperFailing

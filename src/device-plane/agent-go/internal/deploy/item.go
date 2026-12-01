@@ -20,7 +20,7 @@ func (it item) str(k string) string {
 
 func (it item) key() string            { return it.str("workload_key") }
 func (it item) kind() string           { return it.str("kind") }
-func (it item) version() string        { return it.str("release_version") }
+func (it item) version() string        { return it.str("artifact_version") }
 func (it item) artifactID() string     { return it.str("artifact_id") }
 func (it item) artifactSHA256() string { return it.str("artifact_sha256") }
 
@@ -29,9 +29,10 @@ func (it item) spec() runtime.Spec {
 	return runtime.Spec(m)
 }
 
-// identity is the release and revision; ok is false without a release id.
+// identity is the Deploy and revision; ok is false without a deployment id.
+// A new Deploy, or a new revision of one, is a new install.
 func (it item) identity() (release string, revision int, ok bool) {
-	switch v := it["release_id"].(type) {
+	switch v := it["deployment_id"].(type) {
 	case string:
 		release = v
 	case nil:

@@ -326,7 +326,7 @@ export function DeviceDetailPage() {
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            Desired vs installed releases on this device. Empty until a release is deployed.
+            Desired vs installed software on this device. Empty until something is deployed.
           </p>
           {token && (
             <DeviceSoftwarePanel

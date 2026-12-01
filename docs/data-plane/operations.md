@@ -119,8 +119,8 @@ Logs are JSON lines on stdout. Tokens, credentials and message payloads are neve
 | SDK: `AuthenticationError invalid_credentials` | Token expired, revoked, application disabled, or wrong endpoint. A token created seconds ago needs one policy poll; the SDK retries that by itself |
 | SDK: `PublishError forbidden_stream` | The application's `publish` permission does not cover the stream. `client.whoami().permissions` shows what the token may do |
 | SDK: `ConfigurationError` about the token file | The container is not bound to an application, or runs outside MeteorCloud without `METEORCLOUD_TOKEN_FILE` |
-| Workload failed with "no data plane address" | Set `DATA_PLANE_PUBLIC_URL` on the control plane, or `METEORCLOUD_ENDPOINT` in the release env |
-| Workload failed with "Could not obtain application credentials" | The application named in the release does not exist or is disabled |
+| Workload failed with "no data plane address" | Set `DATA_PLANE_PUBLIC_URL` on the control plane, or `METEORCLOUD_ENDPOINT` in the workload env |
+| Workload failed with "Could not obtain application credentials" | The application named in the spec does not exist or is disabled |
 | `503 overloaded` | Ingestion queue full. Check storage latency; the SDK retries |
 | Subscriber misses events | It was disconnected (`slow_consumer` or network). Live delivery is not replayed: read the gap with `query` |
 | Command stays `DISPATCHED`, then `TIMEOUT` | The target application is not connected, has no handler running, or lacks `receive_commands` |

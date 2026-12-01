@@ -49,7 +49,7 @@ def generate_app_token() -> tuple[str, str, str]:
 
 
 def application_slug_from_spec(spec: dict[str, Any] | None) -> tuple[str, str] | None:
-    """``(application slug, environment)`` a release spec binds its workload to, if any."""
+    """``(application slug, environment)`` a workload spec binds its workload to, if any."""
     binding = (spec or {}).get("meteorcloud")
     if not isinstance(binding, dict) or not binding.get("application"):
         return None
@@ -328,7 +328,7 @@ class ApplicationService:
     # ---- device agent -------------------------------------------------
 
     def mint_for_workload(self, *, device: Device, workload_key: str) -> AgentAppCredentialResponse:
-        """Device-scoped token for a workload whose desired release names an application.
+        """Device-scoped token for a workload whose desired Deploy names an application.
 
         A device can only obtain tokens for applications an operator deployed to it.
         """
@@ -420,7 +420,7 @@ class ApplicationService:
     ) -> list[ApplicationCredential]:
         """Drop tokens the agent obtained for a workload that is no longer bound to that application.
 
-        A token issued for a release stops working when the release is removed from the
+        A token issued for a workload stops working when the workload is removed from the
         device or bound to another application or environment. Credentials an operator
         created by hand have no workload and are kept.
         """

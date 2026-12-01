@@ -1,6 +1,6 @@
 # Automatic rollback on each device
 
-A release can ask every device to check the update and go back to the release it ran
+A Deploy can ask every device to check the update and go back to what it ran
 before if the update is not healthy. The device does it on its own, within a minute, without
 waiting for an operator. This complements the operator's **Rollback** on a Deploy
 ([deployments](deployments.md#pause-resume-cancel-rollback)), which moves a whole group of
@@ -8,8 +8,8 @@ devices back.
 
 ## Turn it on
 
-Add `health_check` to the release spec (any kind), or tick **Roll back automatically if the
-update is not healthy** when you create the release in the console.
+Add `health_check` to the artifact's install defaults (any workload kind), or send it in the
+Deploy's `overrides`.
 
 ```json
 {
@@ -45,18 +45,18 @@ Healthy means the runtime says so **and** `http_url` (if set) answers:
 
 ## What the device does
 
-1. It applies the new release as usual.
+1. It applies the new version as usual.
 2. It watches the workload for up to `timeout_seconds` + `stable_seconds`, every 2 seconds. A
    workload that turns unhealthy starts the stable window over.
-3. If the release fails to apply, or is not healthy in time, the device applies the release it
+3. If the update fails to apply, or is not healthy in time, the device applies the Deploy it
    ran before, from what it still has locally (the cached artifact, the pulled image).
-4. It reports `sync_status: rolled_back`, with the previous release as installed and the
+4. It reports `sync_status: rolled_back`, with the previous Deploy as installed and the
    reason in `last_error`, for example `Rolled back to 1.4.0: Health check failed: container
    web HEALTHCHECK failed`.
-5. It does not try the failed release again. A new Deploy (a new desired revision, for example
-   a fixed release) is tried again.
+5. It does not try the failed Deploy again. A new Deploy (a new desired revision, for example
+   a fixed version) is tried again.
 
-If there is no previous release (the first install), or going back fails too, the device
+If there is nothing to go back to (the first install), or going back fails too, the device
 reports `failed` with both reasons, as before.
 
 ## In the Deploy
@@ -68,8 +68,8 @@ A device that rolled back counts as **failed** for its Deploy, so a phased rollo
 
 ## Limits
 
-- The previous release must still be on the device. Artifacts are kept in the agent's cache;
+- The previous version must still be on the device. Artifacts are kept in the agent's cache;
   a docker image that was removed by hand cannot be restored.
-- Releases without `health_check` keep today's behaviour: the agent checks once right after
+- Deploys without `health_check` keep today's behaviour: the agent checks once right after
   applying and reports `failed` if the workload is not running.
 - Workloads bound to a MeteorCloud application keep their credential during a rollback.

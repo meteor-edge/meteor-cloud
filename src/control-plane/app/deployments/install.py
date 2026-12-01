@@ -1,0 +1,107 @@
+"""What a Deploy installs: an artifact version with its install defaults and the Deploy's overrides.
+
+``effective_spec`` is computed once when the Deploy is created and stored on it. It is what each
+device's desired software carries and is signed with, and what a rollback goes back to.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from app.artifacts.kinds import ArtifactSource
+from app.artifacts.models import Artifact
+from app.core.exceptions import ValidationAppError
+from app.deployments.kinds import (
+    DEPLOYABLE_ARTIFACT_KINDS,
+    WorkloadKind,
+    validate_workload_spec,
+    workload_key_from_spec,
+)
+
+# What the software is: it comes from the artifact, and a Deploy cannot change it.
+CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images"})
+
+_NAME_CHARS = re.compile(r"[^a-z0-9_.-]+")
+
+
+@dataclass(frozen=True)
+class Install:
+    """A workload as a device installs it."""
+
+    kind: WorkloadKind
+    spec: dict[str, Any]
+    workload_key: str
+    # "web 1.4", for messages.
+    label: str
+    # The artifact's name, for suggested public addresses.
+    app_name: str
+
+
+def default_workload_name(artifact_name: str) -> str:
+    """A container or project name from the artifact's name: ``team/web`` → ``web``."""
+    last = artifact_name.rsplit("/", 1)[-1].lower()
+    name = _NAME_CHARS.sub("-", last).strip("-_.")[:63].strip("-_.")
+    return name or "app"
+
+
+def workload_kind(artifact: Artifact) -> WorkloadKind:
+    """The workload kind of a deployable artifact; 422 for OS images, firmware and the like."""
+    kind = DEPLOYABLE_ARTIFACT_KINDS.get(artifact.kind)
+    if kind is None:
+        raise ValidationAppError(
+            "artifact_not_deployable",
+            f"A {artifact.kind.value} artifact is not installed as a workload. Deploy a docker, "
+            "docker_compose or systemd artifact.",
+        )
+    return kind
+
+
+def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: list[str]) -> dict[str, Any]:
+    """The artifact's install defaults with the overrides on top, its image pinned, validated.
+
+    Raise ValidationAppError when an override would change what the software is, or when the
+    result does not fit the kind (for example a systemd artifact without a unit name).
+    """
+    kind = workload_kind(artifact)
+    content = sorted(CONTENT_FIELDS & overrides.keys())
+    if content:
+        raise ValidationAppError(
+            "override_not_allowed",
+            f"{', '.join(content)} come from the artifact. Deploy another artifact version to change them.",
+        )
+    if "secret_env" in overrides:
+        raise ValidationAppError("override_not_allowed", "Give secret values in secrets, not secret_env.")
+    spec: dict[str, Any] = {**(artifact.spec or {}), **overrides}
+    if kind == WorkloadKind.DOCKER:
+        spec.setdefault("container_name", default_workload_name(artifact.name))
+        if artifact.source != ArtifactSource.FILE:
+            spec["image"] = artifact.image_ref
+            spec.pop("image_digest", None)
+            if artifact.image_digest:
+                spec["image_digest"] = artifact.image_digest
+            if artifact.source == ArtifactSource.REGISTRY_IMAGE:
+                spec["registry"] = "meteorcloud"
+    elif kind == WorkloadKind.DOCKER_COMPOSE:
+        spec.setdefault("project_name", default_workload_name(artifact.name))
+    if secret_names:
+        if kind != WorkloadKind.DOCKER:
+            raise ValidationAppError("secrets_not_supported", "Secrets are supported for single containers only.")
+        clash = sorted(set(secret_names) & set((spec.get("env") or {}).keys()))
+        if clash:
+            raise ValidationAppError("invalid_deploy_spec", f"{', '.join(clash)} is set in env and in secrets.")
+        spec["secret_env"] = sorted(secret_names)
+    elif kind == WorkloadKind.DOCKER:
+        spec.pop("secret_env", None)
+    return validate_workload_spec(kind, spec)
+
+
+def install_of(artifact: Artifact, kind: WorkloadKind, spec: dict[str, Any]) -> Install:
+    return Install(
+        kind=kind,
+        spec=spec,
+        workload_key=workload_key_from_spec(kind, spec),
+        label=f"{artifact.name} {artifact.version}",
+        app_name=default_workload_name(artifact.name),
+    )

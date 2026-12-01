@@ -179,8 +179,8 @@ export function DeploymentHistoryPanel({
                     {formatDateTime(item.t)}
                   </td>
                   <td className="py-1.5 pr-3">
-                    {item.release_name
-                      ? `${item.release_name} ${item.release_version ?? ""}`.trim()
+                    {item.artifact_name
+                      ? `${item.artifact_name} ${item.artifact_version ?? ""}`.trim()
                       : (item.deployment_name ?? "—")}
                   </td>
                   <td className="py-1.5 pr-3">

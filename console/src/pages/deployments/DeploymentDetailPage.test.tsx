@@ -27,7 +27,12 @@ vi.mock("@/api/access", () => ({
 
 vi.mock("@/api/fleet", async () => {
   const actual = await vi.importActual<typeof import("@/api/fleet")>("@/api/fleet");
-  return { ...actual, getDeployment: vi.fn(), resumeDeployment: vi.fn(), rollbackDeployment: vi.fn() };
+  return {
+    ...actual,
+    getDeployment: vi.fn(),
+    resumeDeployment: vi.fn(),
+    rollbackDeployment: vi.fn(),
+  };
 });
 
 import { getDeployment, resumeDeployment, rollbackDeployment } from "@/api/fleet";
@@ -47,7 +52,7 @@ function device(overrides: Partial<DeploymentDevice>): DeploymentDevice {
     endpoint_availability: null,
     activated_at: "2026-10-26T09:00:00Z",
     device_last_seen_at: "2026-10-26T10:00:00Z",
-    previous_desired_release_id: null,
+    previous_deployment_id: null,
     last_error: null,
     created_at: "2026-10-26T09:00:00Z",
     updated_at: "2026-10-26T10:00:00Z",
@@ -64,8 +69,18 @@ function deployment(
   return {
     id: "dep-1",
     organization_id: "org-1",
-    release_id: "rel-1",
-    release: { id: "rel-1", name: "camera-agent", version: "1.2.0", kind: "systemd" },
+    artifact_id: "art-1",
+    artifact: {
+      id: "art-1",
+      name: "camera-agent",
+      version: "1.2.0",
+      kind: "systemd",
+      source: "file",
+      image_ref: null,
+    },
+    kind: "systemd",
+    workload_key: "camera-agent.service",
+    spec: { unit_name: "camera-agent.service" },
     name: "Plant A rollout",
     target: {},
     rollout,
@@ -162,13 +177,23 @@ describe("DeploymentDetailPage", () => {
       deployment(
         [
           device({ id: "dd-1", status: "failed", health: "unhealthy" }),
-          device({ id: "dd-2", device_id: "dev-2", device_name: "edge-02", status: "queued", activated_at: null }),
+          device({
+            id: "dd-2",
+            device_id: "dev-2",
+            device_name: "edge-02",
+            status: "queued",
+            activated_at: null,
+          }),
         ],
         "paused",
         {
           strategy: "phased",
           phases: [{ count: 1 }, { percent: 100, delay_seconds: 3600 }],
-          state: { current_phase: 0, paused_reason: "failure_threshold", paused_at: "2026-10-26T10:00:00Z" },
+          state: {
+            current_phase: 0,
+            paused_reason: "failure_threshold",
+            paused_at: "2026-10-26T10:00:00Z",
+          },
         },
       ),
     );
@@ -189,7 +214,13 @@ describe("DeploymentDetailPage", () => {
       deployment(
         [
           device({ id: "dd-1" }),
-          device({ id: "dd-2", device_id: "dev-2", device_name: "edge-02", status: "queued", activated_at: null }),
+          device({
+            id: "dd-2",
+            device_id: "dev-2",
+            device_name: "edge-02",
+            status: "queued",
+            activated_at: null,
+          }),
         ],
         "in_progress",
         {
@@ -214,7 +245,13 @@ describe("DeploymentDetailPage", () => {
         deployment(
           [
             device({ id: "dd-1" }),
-            device({ id: "dd-2", device_id: "dev-2", device_name: "edge-02", status: "queued", activated_at: null }),
+            device({
+              id: "dd-2",
+              device_id: "dev-2",
+              device_name: "edge-02",
+              status: "queued",
+              activated_at: null,
+            }),
           ],
           "in_progress",
           {
@@ -265,7 +302,13 @@ describe("DeploymentDetailPage", () => {
             activated_at: "2026-10-26T09:00:00Z",
             device_last_seen_at: "2026-10-26T09:30:00Z",
           }),
-          device({ id: "dd-4", device_id: "dev-4", device_name: "edge-04", status: "timed_out", health: null }),
+          device({
+            id: "dd-4",
+            device_id: "dev-4",
+            device_name: "edge-04",
+            status: "timed_out",
+            health: null,
+          }),
         ],
         "in_progress",
       ),
@@ -284,14 +327,16 @@ describe("DeploymentDetailPage", () => {
   });
 
   it("links each device row to that device's logs", async () => {
-    vi.mocked(getDeployment).mockResolvedValue(deployment([device({ status: "failed" })], "failed"));
+    vi.mocked(getDeployment).mockResolvedValue(
+      deployment([device({ status: "failed" })], "failed"),
+    );
     renderPage();
 
     const link = await screen.findByRole("link", { name: "Logs for edge-01" });
     expect(link).toHaveAttribute("href", "/organizations/org-1/devices/dev-1?tab=logs");
   });
 
-  it("rolls back per previous release and says which devices were left alone", async () => {
+  it("rolls back per previous Deploy and says which devices were left alone", async () => {
     vi.mocked(getOrganization).mockResolvedValue({
       id: "org-1",
       name: "Acme",
@@ -307,7 +352,14 @@ describe("DeploymentDetailPage", () => {
         {
           ...deployment([device({})]),
           id: "dep-3",
-          release: { id: "rel-0", name: "camera-agent", version: "1.0.0", kind: "systemd" },
+          artifact: {
+            id: "art-0",
+            name: "camera-agent",
+            version: "1.0.0",
+            kind: "systemd",
+            source: "file",
+            image_ref: null,
+          },
         },
       ],
       skipped: [{ device_id: "dev-9", device_name: "edge-new", reason: "first install" }],

@@ -173,8 +173,8 @@ def test_artifacts_stay_in_their_organization(
 def resolved(client: TestClient, db_session: Session, object_storage) -> list[str]:
     """Images the fake resolver was asked about; it answers with digest B, or fails for 'private/'."""
     from app.artifacts.dependencies import get_artifact_service
+    from app.artifacts.image_digest import DigestResolutionError
     from app.artifacts.service import ArtifactService
-    from app.releases.image_digest import DigestResolutionError
 
     asked: list[str] = []
 
@@ -253,3 +253,21 @@ def test_external_image_refusals(
     response = _external(client, org.id, headers, **body)
     assert response.status_code == 422, response.text
     assert response.json()["error"]["code"] == code
+
+
+def test_external_image_can_require_a_digest(client: TestClient, db_session: Session, resolved: list[str]) -> None:
+    from app.artifacts.dependencies import get_artifact_service
+    from tests.test_registry import _setup
+
+    org, headers = _setup(client, db_session)
+    build = client.app.dependency_overrides[get_artifact_service]
+
+    def strict():
+        service = build()
+        service.settings = registry_settings(release_resolve_image_digests=True, release_require_image_digests=True)
+        return service
+
+    client.app.dependency_overrides[get_artifact_service] = strict
+    refused = _external(client, org.id, headers, image="ghcr.io/private/app:3")
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "image_digest_unresolved"

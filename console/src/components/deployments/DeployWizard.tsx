@@ -5,12 +5,12 @@ import {
   createDeployment,
   listDeviceGroups,
   listEndpoints,
+  listArtifacts,
   listDevices,
-  listReleases,
   type DeploymentCreatePayload,
-  type Release,
   type RolloutPhase,
 } from "@/api/fleet";
+import { deployableOf, type Deployable } from "@/components/deployments/deployLinks";
 import { ApiError } from "@/api/http";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
 import { Button } from "@/components/ui/button";
@@ -41,7 +41,7 @@ const STRATEGIES: { value: Strategy; label: string; hint: string }[] = [
   {
     value: "immediate",
     label: "Immediate",
-    hint: "All selected devices get the release at once. Fastest, but a bad release hits every device together.",
+    hint: "All selected devices get the new version at once. Fastest, but a bad version hits every device together.",
   },
   {
     value: "batched",
@@ -90,7 +90,8 @@ const NUMBER_OR_NULL = (value: unknown): number | null => {
 type DeployWizardProps = {
   token: string;
   organizationId: string;
-  initialReleaseId?: string | null;
+  /** Artifact version to preselect (the Deploy button of an artifact). */
+  initialArtifactId?: string | null;
   initialDeviceId?: string | null;
   onClose: () => void;
   onCreated: (deploymentId: string) => void;
@@ -99,14 +100,14 @@ type DeployWizardProps = {
 export function DeployWizard({
   token,
   organizationId,
-  initialReleaseId = null,
+  initialArtifactId = null,
   initialDeviceId = null,
   onClose,
   onCreated,
 }: DeployWizardProps) {
   const [mode, setMode] = useState<"wizard" | "yaml">("wizard");
   const [step, setStep] = useState(1);
-  const [releaseId, setReleaseId] = useState(initialReleaseId ?? "");
+  const [artifactId, setArtifactId] = useState(initialArtifactId ?? "");
   const [deviceIds, setDeviceIds] = useState<string[]>(initialDeviceId ? [initialDeviceId] : []);
   const [groupIds, setGroupIds] = useState<string[]>([]);
   const [name, setName] = useState("");
@@ -122,7 +123,9 @@ export function DeployWizard({
   const [endpointPort, setEndpointPort] = useState("");
   const [yamlText, setYamlText] = useState(
     [
-      "release_id: ",
+      "artifact_id: ",
+      "# Settings on top of the artifact's defaults, e.g. env: {LOG_LEVEL: debug}",
+      "overrides: {}",
       "name: null",
       "target:",
       "  device_ids: []",
@@ -136,9 +139,20 @@ export function DeployWizard({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const releasesQuery = useQuery({
-    queryKey: ["releases", organizationId, "deploy-wizard", token],
-    queryFn: () => listReleases(token, organizationId, { page_size: 100 }),
+  const artifactsQuery = useQuery({
+    queryKey: ["artifacts", organizationId, "deploy-wizard", token],
+    // Only kinds a device installs as a workload can be deployed.
+    queryFn: async () => {
+      const pages = await Promise.all(
+        (["docker", "docker_compose", "systemd"] as const).map((kind) =>
+          listArtifacts(token, organizationId, { kind, page_size: 100 }),
+        ),
+      );
+      return pages
+        .flatMap((page) => page.items)
+        .map(deployableOf)
+        .filter((item): item is Deployable => item !== null);
+    },
   });
   const devicesQuery = useQuery({
     queryKey: ["devices", organizationId, "deploy-wizard", token],
@@ -149,25 +163,25 @@ export function DeployWizard({
     queryFn: () => listDeviceGroups(token, organizationId),
   });
 
-  const releases = releasesQuery.data?.items ?? [];
-  const selectedRelease: Release | undefined = useMemo(
-    () => releases.find((item) => item.id === releaseId),
-    [releases, releaseId],
+  const deployables = useMemo(() => artifactsQuery.data ?? [], [artifactsQuery.data]);
+  const selected: Deployable | undefined = useMemo(
+    () => deployables.find((item) => item.id === artifactId),
+    [deployables, artifactId],
   );
   const devices = devicesQuery.data?.items ?? [];
   const groups = groupsQuery.data ?? [];
 
   const skippedDevices = useMemo(() => {
-    if (!selectedRelease || deviceIds.length === 0) {
+    if (!selected || deviceIds.length === 0) {
       return [];
     }
-    const capKey = KIND_CAPABILITY[selectedRelease.kind];
+    const capKey = KIND_CAPABILITY[selected.kind];
     return devices.filter((device) => {
       if (!deviceIds.includes(device.id)) {
         return false;
       }
       // The agent's code cannot install this kind (the API skips it too).
-      if (!supportsDeployKind(agentCapabilities(device), selectedRelease.kind)) {
+      if (!supportsDeployKind(agentCapabilities(device), selected.kind)) {
         return true;
       }
       if (!capKey) {
@@ -183,11 +197,11 @@ export function DeployWizard({
       }
       return record[capKey] === false;
     });
-  }, [selectedRelease, deviceIds, devices]);
+  }, [selected, deviceIds, devices]);
 
   const singleDevice = deviceIds.length === 1 && groupIds.length === 0;
-  // A systemd release declares no port to route to; only containers can be published.
-  const publishableKind = selectedRelease?.kind !== "systemd";
+  // A systemd unit declares no port to route to; only containers can be published.
+  const publishableKind = selected?.kind !== "systemd";
   const canPublish = singleDevice && publishableKind;
   const endpointsQuery = useQuery({
     queryKey: ["endpoints", organizationId, deviceIds[0], token],
@@ -196,10 +210,10 @@ export function DeployWizard({
   });
   const deviceEndpoints = endpointsQuery.data ?? [];
   // Redeploying an app that is already public keeps its address (the API reuses it too).
-  const currentEndpoint = existingEndpointFor(selectedRelease, deviceEndpoints);
+  const currentEndpoint = existingEndpointFor(selected, deviceEndpoints);
   const effectiveHostname = currentEndpoint?.hostname ?? endpointHostname;
   const portCheck = endpointPort.trim()
-    ? checkEndpointPort(selectedRelease, Number(endpointPort), deviceEndpoints)
+    ? checkEndpointPort(selected, Number(endpointPort), deviceEndpoints)
     : null;
 
   function toggleId(list: string[], id: string, setList: (next: string[]) => void) {
@@ -229,7 +243,7 @@ export function DeployWizard({
     const rollout = buildRollout();
     const port = endpointPort.trim() ? Number(endpointPort) : null;
     return {
-      release_id: releaseId,
+      artifact_id: artifactId,
       name: name.trim() || null,
       target: {
         device_ids: deviceIds,
@@ -258,8 +272,8 @@ export function DeployWizard({
   }
 
   async function onDeploy() {
-    if (!releaseId) {
-      setError("Select a release.");
+    if (!artifactId) {
+      setError("Select an artifact version.");
       return;
     }
     if (deviceIds.length === 0 && groupIds.length === 0) {
@@ -290,14 +304,14 @@ export function DeployWizard({
         skippedDevices[0]?.id === deviceIds[0]
       ) {
         const device = skippedDevices[0];
-        if (selectedRelease && !supportsDeployKind(agentCapabilities(device), selectedRelease.kind)) {
+        if (selected && !supportsDeployKind(agentCapabilities(device), selected.kind)) {
           // The runtime may be there; the agent itself cannot install this kind.
           setError(
-            `The agent on ${device.name} cannot install this kind of release. Update meteorcli on the device (Manage device), then deploy again.`,
+            `The agent on ${device.name} cannot install this kind of software. Update meteorcli on the device (Manage device), then deploy again.`,
           );
           return;
         }
-        const need = selectedRelease ? KIND_CAPABILITY[selectedRelease.kind] : "runtime";
+        const need = selected ? KIND_CAPABILITY[selected.kind] : "runtime";
         setError(
           `${device.name} reported no ${need} support. Install that runtime on the device, wait for a heartbeat, then deploy again.`,
         );
@@ -317,7 +331,11 @@ export function DeployWizard({
         .trim()
         .toLowerCase();
       const payload: DeploymentCreatePayload = {
-        release_id: String(raw.release_id ?? ""),
+        artifact_id: String(raw.artifact_id ?? ""),
+        overrides:
+          raw.overrides && typeof raw.overrides === "object" && !Array.isArray(raw.overrides)
+            ? (raw.overrides as Record<string, unknown>)
+            : {},
         name: raw.name == null ? null : String(raw.name),
         target: {
           device_ids: Array.isArray(target.device_ids) ? target.device_ids.map(String) : [],
@@ -344,8 +362,8 @@ export function DeployWizard({
         endpoint: (raw.endpoint as DeploymentCreatePayload["endpoint"]) ?? null,
         force: raw.force === true,
       };
-      if (!payload.release_id) {
-        setError("YAML must include release_id.");
+      if (!payload.artifact_id) {
+        setError("YAML must include artifact_id.");
         return;
       }
       await submitPayload(payload);
@@ -365,10 +383,11 @@ export function DeployWizard({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 id="deploy-wizard-title" className="text-xl font-semibold">
-              Deploy release
+              Deploy
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Choose a release and targets. Devices pick up desired software on the next heartbeat.
+              Choose an artifact version and targets. Devices pick up desired software on the next
+              heartbeat.
             </p>
           </div>
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
@@ -437,7 +456,7 @@ export function DeployWizard({
         ) : (
           <>
             <div className="mt-4 flex gap-2 text-sm text-muted-foreground">
-              <span className={step === 1 ? "font-medium text-foreground" : ""}>1. Release</span>
+              <span className={step === 1 ? "font-medium text-foreground" : ""}>1. Artifact</span>
               <span aria-hidden>→</span>
               <span className={step === 2 ? "font-medium text-foreground" : ""}>2. Targets</span>
               <span aria-hidden>→</span>
@@ -446,23 +465,23 @@ export function DeployWizard({
 
             {step === 1 && (
               <div className="mt-6 space-y-3">
-                <label className="block text-sm font-medium" htmlFor="deploy-release">
-                  Release
+                <label className="block text-sm font-medium" htmlFor="deploy-artifact">
+                  Artifact version
                 </label>
                 <select
-                  id="deploy-release"
+                  id="deploy-artifact"
                   className="h-10 w-full rounded-md border border-input bg-field px-3 text-sm"
-                  value={releaseId}
+                  value={artifactId}
                   onChange={(event) => {
-                    setReleaseId(event.target.value);
-                    // The address was picked for the old release; step 3 picks a new one.
+                    setArtifactId(event.target.value);
+                    // The address was picked for the old version; step 3 picks a new one.
                     setEndpointHostname(null);
                   }}
                 >
-                  <option value="">Select a release…</option>
-                  {releases.map((release) => (
-                    <option key={release.id} value={release.id}>
-                      {release.name} {release.version} ({KIND_LABELS[release.kind] ?? release.kind})
+                  <option value="">Select an artifact version…</option>
+                  {deployables.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} {item.version} ({KIND_LABELS[item.kind] ?? item.kind})
                     </option>
                   ))}
                 </select>
@@ -472,7 +491,7 @@ export function DeployWizard({
                   onChange={(event) => setName(event.target.value)}
                 />
                 <div className="flex justify-end gap-2 pt-2">
-                  <Button type="button" disabled={!releaseId} onClick={() => setStep(2)}>
+                  <Button type="button" disabled={!artifactId} onClick={() => setStep(2)}>
                     Next
                   </Button>
                 </div>
@@ -540,11 +559,9 @@ export function DeployWizard({
               <div className="mt-6 space-y-4">
                 <dl className="space-y-2 text-sm">
                   <div className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">Release</dt>
+                    <dt className="text-muted-foreground">Artifact</dt>
                     <dd className="font-medium">
-                      {selectedRelease
-                        ? `${selectedRelease.name} ${selectedRelease.version}`
-                        : releaseId}
+                      {selected ? `${selected.name} ${selected.version}` : artifactId}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-4">
@@ -675,14 +692,14 @@ export function DeployWizard({
                     Reinstall where already installed
                   </label>
                   <p className="text-xs text-muted-foreground">
-                    Devices already running this release healthily are skipped by default, so they
-                    don't restart. Turn this on to reinstall on them too.
+                    Devices already running this version with these settings healthily are skipped
+                    by default, so they don't restart. Turn this on to reinstall on them too.
                   </p>
                 </div>
                 {singleDevice && !publishableKind && (
                   <p className="text-xs text-muted-foreground">
                     Publishing on the internet is available for Single container and Compose
-                    releases.
+                    artifacts.
                   </p>
                 )}
                 {canPublish && (
@@ -694,7 +711,7 @@ export function DeployWizard({
                         onChange={(event) => {
                           setPublish(event.target.checked);
                           if (event.target.checked && !endpointPort.trim()) {
-                            setEndpointPort(suggestedEndpointPort(selectedRelease));
+                            setEndpointPort(suggestedEndpointPort(selected));
                           }
                         }}
                       />
@@ -730,14 +747,14 @@ export function DeployWizard({
                         {currentEndpoint ? (
                           <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                             Already published at <strong>{currentEndpoint.hostname}</strong>. This
-                            Deploy keeps that address and points it at the new release.
+                            Deploy keeps that address and points it at the new version.
                           </p>
                         ) : (
                           <AppAddressPicker
                             token={token}
                             organizationId={organizationId}
                             deviceId={deviceIds[0]}
-                            appName={selectedRelease?.name ?? "app"}
+                            appName={selected?.name ?? "app"}
                             onChange={setEndpointHostname}
                           />
                         )}
@@ -752,7 +769,7 @@ export function DeployWizard({
                   <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
                     {skippedDevices.length} selected device
                     {skippedDevices.length === 1 ? "" : "s"} cannot install{" "}
-                    {selectedRelease?.kind ?? "this"} releases (no runtime, or an agent without that
+                    {selected?.kind ?? "this"} workloads (no runtime, or an agent without that
                     deploy kind) and will be skipped: {skippedDevices.map((d) => d.name).join(", ")}
                     .
                   </p>

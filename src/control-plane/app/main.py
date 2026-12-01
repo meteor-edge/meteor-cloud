@@ -51,7 +51,6 @@ from app.registry.router import agent_router as registry_agent_router
 from app.registry.router import internal_router as registry_internal_router
 from app.registry.router import router as registry_router
 from app.registry.router import token_router as registry_token_router
-from app.releases.router import router as releases_router
 from app.rules.internal_router import router as rules_internal_router
 from app.rules.router import router as rules_router
 from app.shell.router import router as shell_router
@@ -127,7 +126,6 @@ def create_app() -> FastAPI:
     application.include_router(registry_token_router)
     application.include_router(registry_router)
     application.include_router(registry_agent_router)
-    application.include_router(releases_router)
     application.include_router(deployments_router)
     application.include_router(apps_router)
     application.include_router(agent_secrets_router)

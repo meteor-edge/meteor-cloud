@@ -44,10 +44,10 @@ func TestLookSendsOnChangeAndPeriodically(t *testing.T) {
 	cp := fakecp.New(t)
 	cp.On("POST", route, fakecp.OK(map[string]any{"accepted": true}))
 	d := agenttest.Deps(t, cp, nil, nil)
-	item := map[string]any{"workload_key": "a.service", "kind": "systemd", "release_id": "r", "revision": 1, "spec": map[string]any{}}
+	item := map[string]any{"workload_key": "a.service", "kind": "systemd", "deployment_id": "r", "revision": 1, "spec": map[string]any{}}
 	if err := d.State.Write("applied-software.json", 1, struct {
 		W map[string]any `json:"workloads"`
-	}{map[string]any{"a.service": map[string]any{"release_id": "r", "revision": 1, "item": item}}}); err != nil {
+	}{map[string]any{"a.service": map[string]any{"deployment_id": "r", "revision": 1, "item": item}}}); err != nil {
 		t.Fatal(err)
 	}
 	mem := int64(1)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import uuid
 
@@ -13,8 +14,11 @@ STAGE = "3 api and artifacts"
 
 
 def upload_artifact(ctx, *, name: str, version: str, kind: str, filename: str, data: bytes,
-                    content_type: str = "application/octet-stream") -> dict:
-    body, content = multipart({"name": name, "version": version, "type": kind},
+                    content_type: str = "application/octet-stream", spec: dict | None = None) -> dict:
+    fields = {"name": name, "version": version, "kind": kind}
+    if spec is not None:
+        fields["spec"] = json.dumps(spec)
+    body, content = multipart(fields,
                               {"file": (filename, data, content_type)})
     api = ctx.admin()
     api.timeout = 300

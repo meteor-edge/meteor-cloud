@@ -136,7 +136,7 @@ func (v *Verifier) check(ctx context.Context, item map[string]any) (string, erro
 func DesiredPayload(deviceID string, item map[string]any) map[string]any {
 	out := map[string]any{"device_id": deviceID}
 	for _, k := range []string{
-		"workload_key", "kind", "release_id", "release_version", "artifact_id", "artifact_sha256", "revision", "spec",
+		"workload_key", "kind", "deployment_id", "artifact_version", "artifact_id", "artifact_sha256", "revision", "spec",
 	} {
 		out[k] = item[k]
 	}

@@ -33,9 +33,9 @@ export type DeploymentHistoryItem = {
   previous_status: string | null;
   deployment_id: string | null;
   deployment_name: string | null;
-  release_id: string | null;
-  release_name: string | null;
-  release_version: string | null;
+  artifact_id: string | null;
+  artifact_name: string | null;
+  artifact_version: string | null;
   seconds: number | null;
   error: string | null;
 };

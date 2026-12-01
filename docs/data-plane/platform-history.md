@@ -30,7 +30,7 @@ device-ingest stores events with `type: "log"` in `meteor.device.logs` instead o
 
 Every status change of a device in a Deploy (pending, downloading, installing, succeeded, failed, timed_out, cancelled, rolled back, ...) is written to the `platform_event_outbox` table by a SQLAlchemy `before_flush` hook, in the same transaction as the change, wherever in the code it happens. A relay in each API replica (one at a time, Postgres advisory lock) sends the rows to the data API every `HISTORY_RELAY_INTERVAL_SECONDS` (5 s) and deletes them once stored. The row id is the event id, so a batch sent twice is stored once. While the data API is down the outbox grows; rows older than 7 days are dropped. Nothing is recorded when `DATA_PLANE_API_URL` or `DATA_PLANE_INTERNAL_TOKEN` is unset.
 
-Each event carries `deployment_id`, `release_id`, `status`, `previous_status`, `activated_at`, `seconds` (from activation to a terminal status) and `error` for failures. That is enough for failure rate per release, slow devices and rollout timelines.
+Each event carries `deployment_id`, `artifact_id`, `status`, `previous_status`, `activated_at`, `seconds` (from activation to a terminal status) and `error` for failures. That is enough for failure rate per artifact version, slow devices and rollout timelines.
 
 ## Offline notifications (later)
 

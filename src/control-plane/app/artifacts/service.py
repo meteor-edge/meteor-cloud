@@ -19,6 +19,7 @@ from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
 from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
@@ -37,14 +38,13 @@ from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError, UnauthorizedError, ValidationAppError
+from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import DeviceType
 from app.devices.repository import DeviceTypeRepository
 from app.devices.schemas import Page
 from app.identity.models import User
 from app.ports.storage import ObjectStorage, StoredObject, StoredObjectNotFoundError
-from app.releases.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
-from app.releases.models import Release
 from app.tenancy.models import OrganizationMembership
 from app.tenancy.repository import OrganizationRepository
 
@@ -228,14 +228,14 @@ class ArtifactService:
         return self._to_responses([artifact])[0]
 
     def _to_responses(self, artifacts: list[Artifact]) -> list[ArtifactResponse]:
-        """Responses with release and installed-device counts, two grouped queries in all."""
+        """Responses with deploy and installed-device counts, two grouped queries in all."""
         ids = [artifact.id for artifact in artifacts]
-        releases = self._release_counts(ids)
+        deploys = self._deployment_counts(ids)
         devices = self._device_counts(ids)
         responses = []
         for artifact in artifacts:
             response = ArtifactResponse.model_validate(artifact)
-            response.release_count = releases.get(artifact.id, 0)
+            response.deployment_count = deploys.get(artifact.id, 0)
             response.device_count = devices.get(artifact.id, 0)
             responses.append(response)
         return responses
@@ -245,10 +245,10 @@ class ArtifactService:
         if not artifact_ids:
             return {}
         rows = self.session.execute(
-            select(Release.artifact_id, func.count(func.distinct(DeviceSoftware.device_id)))
-            .join(Release, Release.id == DeviceSoftware.installed_release_id)
-            .where(Release.artifact_id.in_(artifact_ids))
-            .group_by(Release.artifact_id)
+            select(Deployment.artifact_id, func.count(func.distinct(DeviceSoftware.device_id)))
+            .join(Deployment, Deployment.id == DeviceSoftware.installed_deployment_id)
+            .where(Deployment.artifact_id.in_(artifact_ids))
+            .group_by(Deployment.artifact_id)
         ).all()
         return {artifact_id: int(count) for artifact_id, count in rows}
 
@@ -262,8 +262,8 @@ class ArtifactService:
         rows = self.session.execute(
             select(Artifact.kind, lower_name, func.count(func.distinct(DeviceSoftware.device_id)))
             .select_from(DeviceSoftware)
-            .join(Release, Release.id == DeviceSoftware.installed_release_id)
-            .join(Artifact, Artifact.id == Release.artifact_id)
+            .join(Deployment, Deployment.id == DeviceSoftware.installed_deployment_id)
+            .join(Artifact, Artifact.id == Deployment.artifact_id)
             .where(
                 Artifact.organization_id == organization_id,
                 tuple_(Artifact.kind, lower_name).in_([(kind, name.lower()) for kind, name in packages]),
@@ -272,14 +272,14 @@ class ArtifactService:
         ).all()
         return {(kind, name): int(count) for kind, name, count in rows}
 
-    def _release_counts(self, artifact_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
-        """How many releases reference each artifact, in one grouped query."""
+    def _deployment_counts(self, artifact_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """How many Deploys installed each artifact, in one grouped query."""
         if not artifact_ids:
             return {}
         rows = self.session.execute(
-            select(Release.artifact_id, func.count())
-            .where(Release.artifact_id.in_(artifact_ids))
-            .group_by(Release.artifact_id)
+            select(Deployment.artifact_id, func.count())
+            .where(Deployment.artifact_id.in_(artifact_ids))
+            .group_by(Deployment.artifact_id)
         ).all()
         return {artifact_id: int(count) for artifact_id, count in rows}
 
@@ -688,7 +688,7 @@ class ArtifactService:
             self.session.rollback()
             raise ConflictError(
                 "artifact_in_use",
-                "This artifact cannot be deleted while releases still use it. Delete those releases first.",
+                "This artifact version was deployed; it is kept so the deploy history and rollbacks can use it.",
             ) from exc
         # Metadata is gone first so the artifact can never be listed without content.
         if key is not None:

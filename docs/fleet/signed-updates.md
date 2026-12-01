@@ -3,7 +3,7 @@
 Devices install only desired software that their organization signed. A stolen
 database dump (without the encryption key), a tampered artifact bucket or a proxy
 that rewrites responses can no longer make devices run something nobody deployed.
-A Docker release that names its image by tag signs the tag, not the image content.
+An external Docker image that could not be pinned by digest is signed by tag, not by content.
 A registry that changes the image behind that tag can still change what devices run.
 Pin the image by `@sha256:` digest to close this gap (see [Docker images](#docker-images)).
 
@@ -13,8 +13,8 @@ Pin the image by `@sha256:` digest to close this gap (see [Docker images](#docke
   for its desired software. The private key is stored encrypted with
   `SECRETS_ENCRYPTION_KEY` (or a key derived from `APP_SECRET_KEY` when that is unset).
 - Every item of `GET /api/v1/agent/software` carries `key_id`, `signature` and
-  `artifact_sha256`. The signature covers the device id, workload, release id and
-  version, revision, spec and the artifact's SHA-256, so an item cannot be moved to
+  `artifact_sha256`. The signature covers the device id, workload, kind, Deploy id,
+  artifact version, artifact id, revision, spec and the artifact's SHA-256, so an item cannot be moved to
   another device or pointed at a different file. The agent also refuses a revision
   older than the one it already applied for that workload.
 - The agent (meteorcli 0.4.0 and later) **pins the organization's public keys** the
@@ -63,14 +63,14 @@ pins the new key.
 ## Docker images
 
 A signed docker item names its image by tag, which a registry could change. So docker
-releases are **pinned to a digest** when they are saved: the server resolves the tag on
+image artifacts are **pinned to a digest** when they are created (registry pushes always are): the server resolves the tag on
 the registry (public HTTPS registries only, anonymous pull) and stores
 `spec.image_digest`, which is part of the signed spec. The device runs
 `image@sha256:…` and Docker checks the content against the digest.
 
-- Private registry: give `image_digest` (or `image@sha256:…`) in the release; the
+- Private registry: give `image_digest` (or `image@sha256:…`) when you create the artifact; the
   server cannot log in to resolve it and otherwise keeps the tag.
-- `RELEASE_REQUIRE_IMAGE_DIGESTS=true` refuses docker releases that cannot be pinned.
+- `RELEASE_REQUIRE_IMAGE_DIGESTS=true` refuses external images that cannot be pinned.
 - `RELEASE_RESOLVE_IMAGE_DIGESTS=false` turns the registry lookup off (air-gapped installs).
 - Images inside a docker_compose file are not pinned yet: write `image@sha256:…` in the
   compose file; the file itself is covered by the signed artifact hash.

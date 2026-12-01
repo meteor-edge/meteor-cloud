@@ -36,12 +36,12 @@ def _as_utc(value: datetime | None) -> datetime | None:
 
 
 def _deployment_event(
-    row: Any, before: str | None, now: datetime, *, organization_id: uuid.UUID, release_id: uuid.UUID
+    row: Any, before: str | None, now: datetime, *, organization_id: uuid.UUID, artifact_id: uuid.UUID
 ) -> PlatformEventOutbox:
     activated = _as_utc(row.activated_at)
     data: dict[str, Any] = {
         "deployment_id": str(row.deployment_id),
-        "release_id": str(release_id),
+        "artifact_id": str(artifact_id),
         "status": row.status,
         "previous_status": before,
     }
@@ -133,7 +133,7 @@ def _before_flush(session: Session, _context: object, _instances: object) -> Non
                 continue
             session.add(
                 _deployment_event(
-                    row, before, now, organization_id=deployment.organization_id, release_id=deployment.release_id
+                    row, before, now, organization_id=deployment.organization_id, artifact_id=deployment.artifact_id
                 )
             )
 

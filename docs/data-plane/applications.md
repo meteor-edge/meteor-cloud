@@ -69,11 +69,11 @@ Roles: viewers read applications; operators also send commands; developers, admi
 - A credential belongs to one application and is either **device-scoped** (`device_id` set: every message it publishes is attributed to that device) or **cloud-scoped**.
 - `environment` is a label carried on every message (`production`, `staging`, ...).
 - Every credential expires. Console-created ones default to 90 days (1 to 365). Tokens the agent obtains for deployed workloads live `APP_CREDENTIAL_TTL_HOURS` (default 168) and are replaced automatically.
-- Revoking a credential, disabling or deleting its application, or disabling its device cuts access within one policy poll (about 5 seconds), including open live connections. A workload token also stops working when its release is removed from the device or bound to another application. Direct MQTT sessions are the exception, see [operations](operations.md#security).
+- Revoking a credential, disabling or deleting its application, or disabling its device cuts access within one policy poll (about 5 seconds), including open live connections. A workload token also stops working when its workload is removed from the device or bound to another application. Direct MQTT sessions are the exception, see [operations](operations.md#security).
 
 ## Applications deployed to devices
 
-Bind a Docker or Docker Compose release to an application by adding `meteorcloud` to its spec:
+Bind a Docker or Docker Compose workload to an application by adding `meteorcloud` to its spec (the artifact's install defaults or the Deploy's overrides):
 
 ```json
 {"name": "meter", "version": "1.0.0", "kind": "docker",
@@ -81,16 +81,16 @@ Bind a Docker or Docker Compose release to an application by adding `meteorcloud
           "meteorcloud": {"application": "meter", "environment": "production"}}}
 ```
 
-When the release is deployed, the agent on each device:
+When it is deployed, the agent on each device:
 
-1. asks the control plane for a token for that workload. The control plane issues one only if the device's desired release really is bound to the application, so a device cannot obtain tokens for anything else. The token is scoped to that device;
+1. asks the control plane for a token for that workload. The control plane issues one only if the device's desired software really is bound to the application, so a device cannot obtain tokens for anything else. The token is scoped to that device;
 2. stores it under `/etc/edge-agent/app-credentials/<workload>-<hash>/token`, in a directory only root can enter;
 3. starts the container with the file mounted read-only at `/run/secrets/meteorcloud-token` and with `METEORCLOUD_ENDPOINT`, `METEORCLOUD_TOKEN_FILE`, `METEORCLOUD_APP_ID`, `METEORCLOUD_DEVICE_ID`, `METEORCLOUD_ENVIRONMENT` and `METEORCLOUD_ORGANIZATION_ID` set. For Compose, an override file adds this to every service and the project's own compose file is not modified;
 4. replaces the token in place before it expires. The container is not restarted and the SDK picks up the new token. The previous token stays valid for 10 minutes so nothing is interrupted.
 
-The token is never placed in the container environment, the image, the compose file, the release spec or a log.
+The token is never placed in the container environment, the image, the compose file, the spec or a log.
 
-`METEORCLOUD_ENDPOINT` comes from `DATA_PLANE_PUBLIC_URL` on the control plane. A release may set its own in `env`. If neither exists the workload is reported as failed with that reason. Systemd releases cannot be bound.
+`METEORCLOUD_ENDPOINT` comes from `DATA_PLANE_PUBLIC_URL` on the control plane. A spec may set its own in `env`. If neither exists the workload is reported as failed with that reason. Systemd units cannot be bound.
 
 This needs an agent release that includes the feature (after `agent-v0.2.0`).
 

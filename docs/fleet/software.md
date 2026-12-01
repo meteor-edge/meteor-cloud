@@ -92,6 +92,6 @@ Under `/api/v1/organizations/{org}/devices/{device}/software/{software}`:
 
 ## Run an app
 
-**Run an app** on the Software tab makes a release and an immediate Deploy for one container image, with
+**Run an app** on the Software tab deploys one container image (as an artifact version) to the device right away, with
 ports, environment, secrets, volumes, limits and a public URL. **Apps** below it edits and updates them.
 See [Run an app](../registry.md#run-an-app) and, for the URL, [Endpoints](endpoints.md).
