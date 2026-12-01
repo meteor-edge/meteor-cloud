@@ -10,6 +10,7 @@ their install ``spec`` (see ``app.artifacts.kinds``).
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -17,6 +18,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    DateTime,
     Enum,
     ForeignKey,
     Index,
@@ -24,6 +26,7 @@ from sqlalchemy import (
     Table,
     Text,
     func,
+    text,
 )
 from sqlalchemy import false as sa_false
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -91,6 +94,9 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # source "registry_image" / "external_image": "registry/repository:tag" and its manifest digest.
     image_ref: Mapped[str | None] = mapped_column(String(512), nullable=True)
     image_digest: Mapped[str | None] = mapped_column(String(71), nullable=True)
+    # source "registry_image": when the tag was pushed again with other content. The row stays a
+    # deployable version and rollback target (pinned by digest); the tag's new content is a new row.
+    tag_moved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # OCI platforms of an image ({"os": "linux", "architecture": "arm64", ...}); empty for files.
     platforms: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB,
@@ -138,6 +144,16 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             "kind",
             func.lower(name),
             func.lower(version),
+        ),
+        # One artifact per pushed tag and digest in the organization's registry.
+        Index(
+            "uq_artifacts_registry_image",
+            "organization_id",
+            func.lower(name),
+            func.lower(version),
+            "image_digest",
+            unique=True,
+            postgresql_where=text("source = 'registry_image'"),
         ),
         # Versions made with a changed spec share their source version's object.
         Index("ix_artifacts_storage_key", "storage_key"),

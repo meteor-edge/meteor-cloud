@@ -98,11 +98,39 @@ describe("ArtifactTable Meteor Imager column", () => {
         />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("checkbox", { name: "Show rpi-os 1.0 in Meteor Imager" })).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Show rpi-os 1.0 in Meteor Imager" }),
+    ).toBeDisabled();
   });
 
   it("hides the column when no handler is given", () => {
     renderTable([artifact({ kind: "os_image" })]);
     expect(screen.queryByText("Meteor Imager")).not.toBeInTheDocument();
+  });
+});
+
+describe("ArtifactTable registry images", () => {
+  it("marks a moved tag and offers no download for an image", () => {
+    renderTable([
+      artifact({
+        kind: "docker",
+        name: "web",
+        version: "1.4",
+        source: "registry_image",
+        file_name: null,
+        checksum_sha256: null,
+        image_ref: "registry.example.com/acme/web:1.4",
+        image_digest: "sha256:" + "a".repeat(64),
+        tag_moved_at: "2026-12-01T10:00:00Z",
+      }),
+    ]);
+    expect(screen.getByText("tag moved")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Download/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the download for files", () => {
+    renderTable([artifact({})]);
+    expect(screen.queryByText("tag moved")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Download/ })).toBeInTheDocument();
   });
 });

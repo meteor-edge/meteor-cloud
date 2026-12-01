@@ -111,3 +111,7 @@ class ContainerImage(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     pushed_by_token_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("registry_tokens.id", ondelete="SET NULL"), nullable=True
     )
+    # The digest an artifact version was made for (or skipped: a tag that is no valid version).
+    # Differs from digest until then, so the comparison makes the missing ones, and deleting the
+    # artifact does not bring it back.
+    artifact_digest: Mapped[str | None] = mapped_column(String(71), nullable=True)

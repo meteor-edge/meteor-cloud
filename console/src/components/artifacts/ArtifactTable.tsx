@@ -151,6 +151,14 @@ export function ArtifactTable({
                 </td>
                 <td className="whitespace-nowrap px-3 py-3 font-mono text-xs">
                   {artifact.version}
+                  {artifact.tag_moved_at && (
+                    <span
+                      className="ml-2 rounded-full bg-muted px-2 py-0.5 font-sans text-[11px] font-medium text-muted-foreground"
+                      title={`The tag was pushed again with other content on ${formatDateTime(artifact.tag_moved_at)}. This version is still deployable.`}
+                    >
+                      tag moved
+                    </span>
+                  )}
                   {artifact.id === latestId && (
                     <span className="ml-2 rounded-full bg-muted px-2 py-0.5 font-sans text-[11px] font-medium text-muted-foreground">
                       latest
@@ -260,16 +268,19 @@ export function ArtifactTable({
                         <CopyPlus className="h-4 w-4" aria-hidden />
                       </Button>
                     )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 w-8 p-0"
-                      aria-label={`Download ${artifact.name} ${artifact.version}`}
-                      title="Download"
-                      onClick={() => onDownload(artifact)}
-                    >
-                      <Download className="h-4 w-4" aria-hidden />
-                    </Button>
+                    {/* Images have no file: they are pulled from the registry. */}
+                    {(artifact.source ?? "file") === "file" && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-8 p-0"
+                        aria-label={`Download ${artifact.name} ${artifact.version}`}
+                        title="Download"
+                        onClick={() => onDownload(artifact)}
+                      >
+                        <Download className="h-4 w-4" aria-hidden />
+                      </Button>
+                    )}
                     {canManage && (
                       <Button
                         variant="outline"

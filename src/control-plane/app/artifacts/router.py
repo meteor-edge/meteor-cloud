@@ -22,6 +22,7 @@ from app.artifacts.schemas import (
     ArtifactResponse,
     ArtifactUpdate,
     ArtifactVersionCreate,
+    ExternalImageCreate,
 )
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -151,6 +152,17 @@ def upload_artifact(
         content_type=file.content_type,
         declared_size=file.size,
     )
+
+
+@router.post("/images", response_model=ArtifactResponse, status_code=201)
+def create_external_image_artifact(
+    organization_id: uuid.UUID,
+    payload: ExternalImageCreate,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> ArtifactResponse:
+    """Artifact for an image in another registry (e.g. ``nginx:1.27``), pinned by digest when possible."""
+    return service.create_external_image(actor=current_user, organization_id=organization_id, payload=payload)
 
 
 def _json_object_field(field: str, raw: str | None) -> dict | None:
