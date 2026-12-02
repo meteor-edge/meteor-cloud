@@ -39,6 +39,7 @@ const NGINX = {
   kind: "docker",
   name: "nginx",
   version_count: 3,
+  all_version_count: 3,
   device_count: 0,
   latest: {
     id: "a-3",
@@ -113,6 +114,63 @@ describe("deleting an artifact from its row", () => {
       expect(deleteArtifactAllVersions).toHaveBeenCalledWith("t", "org-1", "a-3"),
     );
     confirm.mockRestore();
+  });
+
+  it("counts every version a delete removes, also under a device type filter", async () => {
+    vi.mocked(listArtifactPackages).mockResolvedValue({
+      items: [{ ...NGINX, version_count: 1, all_version_count: 3 }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    } as never);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Delete nginx" }));
+    expect(confirm.mock.calls[0][0]).toContain("Delete nginx and all 3 versions?");
+    confirm.mockRestore();
+  });
+
+  it("makes a stack's next version in the stack builder, not by an upload", async () => {
+    const file = { source: "file", created_at: "2026-12-01T10:00:00Z" };
+    vi.mocked(listArtifactPackages).mockResolvedValue({
+      items: [
+        {
+          kind: "docker_compose",
+          name: "shop",
+          version_count: 2,
+          all_version_count: 2,
+          device_count: 0,
+          latest: { ...file, id: "s-2", name: "shop", version: "2", spec: { services: [] } },
+        },
+        {
+          kind: "docker_compose",
+          name: "legacy",
+          version_count: 1,
+          all_version_count: 1,
+          device_count: 0,
+          latest: {
+            ...file,
+            id: "l-1",
+            name: "legacy",
+            version: "1",
+            spec: { project_name: "legacy" },
+          },
+        },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20,
+    } as never);
+    renderPage();
+    expect(
+      await screen.findByRole("link", { name: "New version of shop in the stack builder" }),
+    ).toHaveAttribute("href", "/organizations/org-1/artifacts/stacks/new?from=s-2");
+    // A Compose file uploaded before stacks is imported into a new stack.
+    expect(
+      screen.getByRole("link", { name: "New version of legacy in the stack builder" }),
+    ).toHaveAttribute("href", "/organizations/org-1/artifacts/stacks/new?import=l-1");
+    expect(screen.queryByRole("button", { name: /Upload new version/ })).not.toBeInTheDocument();
   });
 
   it("does nothing when not confirmed, and shows why the server refused", async () => {

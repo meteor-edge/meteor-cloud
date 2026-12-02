@@ -85,7 +85,9 @@ export function ArtifactsPage() {
   const { refresh } = useArtifactActions(token, organizationId, setError);
 
   async function onDeletePackage(pkg: ArtifactPackage) {
-    const versions = pkg.version_count === 1 ? "its version" : `all ${pkg.version_count} versions`;
+    // Every version goes, also those a device type filter hides.
+    const count = pkg.all_version_count || pkg.version_count;
+    const versions = count === 1 ? "its version" : `all ${count} versions`;
     const registry =
       pkg.latest.source === "registry_image"
         ? " The images stay in the registry; a new push makes the artifact again."

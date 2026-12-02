@@ -14,7 +14,7 @@ func read(t *testing.T, dir string, env map[string]string) Project {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := Read(data, dir, func(k string) string { return env[k] })
+	p, err := Read(data, dir, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestImageTagsComeFromTheEnvironment(t *testing.T) {
 
 func TestBindsIntoTheProjectAreRefused(t *testing.T) {
 	data, _ := os.ReadFile("testdata/camera.json")
-	_, err := Read(data, "/work/camera", func(string) string { return "" })
+	_, err := Read(data, "/work/camera", func(string) (string, bool) { return "", false })
 	if err == nil || !strings.Contains(err.Error(), "ships no files") {
 		t.Fatalf("err = %v", err)
 	}
@@ -127,7 +127,7 @@ func TestSmallComposeFiles(t *testing.T) {
 		"not compose json": {json: `services: {}`, err: "reading docker compose config"},
 	}
 	for name, c := range cases {
-		p, err := Read([]byte(c.json), "", func(string) string { return "" })
+		p, err := Read([]byte(c.json), "", func(string) (string, bool) { return "", false })
 		if c.err != "" {
 			if err == nil || !strings.Contains(err.Error(), c.err) {
 				t.Errorf("%s: err = %v", name, err)
@@ -145,7 +145,7 @@ func TestSmallComposeFiles(t *testing.T) {
 }
 
 func TestAnonymousVolumesAndTopLevelSecretsAreReported(t *testing.T) {
-	p, err := Read([]byte(`{"secrets":{"s":{}},"services":{"a":{"image":"a","volumes":[{"type":"volume","target":"/data"},{"type":"tmpfs","target":"/tmp"}]}}}`), "", func(string) string { return "" })
+	p, err := Read([]byte(`{"secrets":{"s":{}},"services":{"a":{"image":"a","volumes":[{"type":"volume","target":"/data"},{"type":"tmpfs","target":"/tmp"}]}}}`), "", func(string) (string, bool) { return "", false })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestAnonymousVolumesAndTopLevelSecretsAreReported(t *testing.T) {
 }
 
 func TestNetworkAliasesAreReported(t *testing.T) {
-	p, err := Read([]byte(`{"services":{"api":{"image":"a","networks":{"back":{"aliases":["api2"]},"front":{}}},"web":{"image":"w","networks":{"front":null}}}}`), "", func(string) string { return "" })
+	p, err := Read([]byte(`{"services":{"api":{"image":"a","networks":{"back":{"aliases":["api2"]},"front":{}}},"web":{"image":"w","networks":{"front":null}}}}`), "", func(string) (string, bool) { return "", false })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,5 +170,20 @@ func TestNetworkAliasesAreReported(t *testing.T) {
 	}
 	if got := asJSON(t, p.Services[0]["networks"]); got != `["back","front"]` {
 		t.Errorf("networks %s", got)
+	}
+}
+
+func TestExpandTellsUnsetFromEmpty(t *testing.T) {
+	env := map[string]string{"EMPTY": "", "SET": "x"}
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	for in, want := range map[string]string{
+		"${SET}": "x", "${EMPTY}": "", "${UNSET}": "${UNSET}",
+		"${SET-d}": "x", "${EMPTY-d}": "", "${UNSET-d}": "d",
+		"${SET:-d}": "x", "${EMPTY:-d}": "d", "${UNSET:-d}": "d",
+		"${EMPTY?e}": "", "${UNSET?e}": "${UNSET?e}", "${EMPTY:?e}": "${EMPTY:?e}", "${SET:?e}": "x",
+	} {
+		if got := expand(in, lookup); got != want {
+			t.Errorf("%s = %q, want %q", in, got, want)
+		}
 	}
 }

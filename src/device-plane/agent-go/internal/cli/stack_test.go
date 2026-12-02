@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -341,17 +343,17 @@ func TestStackPushReadsComposeWithoutTheDevelopersVariables(t *testing.T) {
 }
 
 func TestImageNamesComeFromTheShellThenDotenv(t *testing.T) {
-	config := `{"name":"shop","services":{"web":{"image":"web:${TAG:-1.0}"},"db":{"image":"db:${DB_TAG}"}}}`
+	config := `{"name":"shop","services":{"web":{"image":"web:${TAG:-1.0}"},"edge":{"image":"edge:release${TAG-1.0}"},"db":{"image":"db:${DB_TAG}"}}}`
 	env, stdout, stderr, _, _ := stackEnv(t, config)
-	// The shell wins over .env, also when it sets a variable empty (then
-	// ${TAG:-1.0} is 1.0, as Compose builds it).
+	// The shell wins over .env, also when it sets a variable empty: then
+	// ${TAG:-1.0} is 1.0 but ${TAG-1.0} is empty, as Compose builds them.
 	shell := map[string]string{"DB_TAG": "16", "TAG": ""}
 	lookupEnv = func(name string) (string, bool) { v, ok := shell[name]; return v, ok }
 	_ = os.WriteFile(".env", []byte("TAG=2.0\nDB_TAG=15\n"), 0o600)
 	if code := runStack(context.Background(), env, []string{"push", "--dry-run"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	for _, want := range []string{`"image": "web:1.0"`, `"image": "db:16"`} {
+	for _, want := range []string{`"image": "web:1.0"`, `"image": "edge:release"`, `"image": "db:16"`} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("no %s in %s", want, stdout)
 		}
@@ -361,7 +363,7 @@ func TestImageNamesComeFromTheShellThenDotenv(t *testing.T) {
 	if code := runStack(context.Background(), env, []string{"push", "--dry-run"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	for _, want := range []string{`"image": "web:2.0"`} {
+	for _, want := range []string{`"image": "web:2.0"`, `"image": "edge:release2.0"`} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("no %s in %s", want, stdout)
 		}
@@ -379,11 +381,52 @@ func TestPushTargetsCollideOnDockersDefaultTag(t *testing.T) {
 }
 
 func TestKeepReferencesTurnsGivenValuesBack(t *testing.T) {
-	services := []map[string]any{{"name": "a", "environment": map[string]string{"HOME": "/home/dev", "MODE": "prod", "PATH": "/bin"}}}
-	names := keepReferences(services, []string{"HOME=/home/dev", "PATH=/usr/bin"})
-	env := services[0]["environment"].(map[string]string)
-	if env["HOME"] != "${HOME}" || env["MODE"] != "prod" || env["PATH"] != "/bin" || strings.Join(names, ",") != "HOME" {
-		t.Errorf("%v %v", env, names)
+	services := []map[string]any{
+		{"name": "bare", "environment": map[string]string{"HOME": "/home/dev", "MODE": "prod", "PATH": "/bin"}},
+		{"name": "literal", "environment": map[string]string{"HOME": "/home/dev"}},
+	}
+	var probedWith []string
+	// As a Compose that fills in bare entries: "bare" follows the given HOME, "literal" does not.
+	probe := func(environ []string) (map[string]map[string]string, error) {
+		probedWith = environ
+		home := ""
+		for _, kv := range environ {
+			if v, ok := strings.CutPrefix(kv, "HOME="); ok {
+				home = v
+			}
+		}
+		return map[string]map[string]string{"bare": {"HOME": home}, "literal": {"HOME": "/home/dev"}}, nil
+	}
+	names := keepReferences(services, []string{"HOME=/home/dev", "PATH=/usr/bin"}, probe)
+	bare, literal := services[0]["environment"].(map[string]string), services[1]["environment"].(map[string]string)
+	if bare["HOME"] != "${HOME}" || bare["MODE"] != "prod" || bare["PATH"] != "/bin" || strings.Join(names, ",") != "HOME" {
+		t.Errorf("%v %v", bare, names)
+	}
+	if literal["HOME"] != "/home/dev" {
+		t.Errorf("an explicit HOME: /home/dev became %q", literal["HOME"])
+	}
+	if !slices.Equal(probedWith, []string{"HOME=/home/dev/", "PATH=/usr/bin:/nonexistent/meteorcli-probe"}) {
+		t.Errorf("probed with %v", probedWith)
+	}
+
+	// No probe answer: never ship a value that may be the developer's.
+	services = []map[string]any{{"name": "literal", "environment": map[string]string{"HOME": "/home/dev"}}}
+	keepReferences(services, []string{"HOME=/home/dev"}, func([]string) (map[string]map[string]string, error) {
+		return nil, errors.New("compose failed")
+	})
+	if got := services[0]["environment"].(map[string]string)["HOME"]; got != "${HOME}" {
+		t.Errorf("without a probe: %q", got)
+	}
+	// Nothing to tell apart: no second compose run.
+	keepReferences([]map[string]any{{"name": "a", "environment": map[string]string{"MODE": "x"}}}, []string{"HOME=/h"},
+		func([]string) (map[string]map[string]string, error) { t.Fatal("probed"); return nil, nil })
+}
+
+func TestServiceEnvironments(t *testing.T) {
+	got, err := serviceEnvironments([]byte(`{"services":{"a":{"environment":{"A":"1","B":null}},"b":{"environment":["C=2","D"]},"c":{}}}`))
+	want := map[string]map[string]string{"a": {"A": "1"}, "b": {"C": "2"}, "c": {}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v %v", got, err)
 	}
 }
 
@@ -399,7 +442,9 @@ func TestRealComposeKeepsBareEntriesAsReferences(t *testing.T) {
 	env, stdout, stderr, _, _ := stackEnv(t, "")
 	dockerOutput = realDockerOutput
 	t.Setenv("DOCKER_PASSWORD", "sentinel-docker-password")
-	compose := "name: shop\nservices:\n  web:\n    image: nginx:1.27\n    environment:\n      - HOME\n      - DOCKER_PASSWORD\n      - PATH\n      - LITERAL=x\n"
+	// "api" writes the developer's HOME out: that literal stays.
+	compose := "name: shop\nservices:\n  web:\n    image: nginx:1.27\n    environment:\n      - HOME\n      - DOCKER_PASSWORD\n      - PATH\n      - LITERAL=x\n" +
+		"  api:\n    image: nginx:1.27\n    environment:\n      HOME: " + os.Getenv("HOME") + "\n"
 	if err := os.WriteFile("compose.yaml", []byte(compose), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -407,10 +452,13 @@ func TestRealComposeKeepsBareEntriesAsReferences(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	out := stdout.String()
-	for _, leak := range []string{"sentinel", os.Getenv("HOME"), os.Getenv("PATH")} {
+	for _, leak := range []string{"sentinel", os.Getenv("PATH")} {
 		if strings.Contains(out, leak) {
 			t.Errorf("%q in the stack:\n%s", leak, out)
 		}
+	}
+	if n := strings.Count(out, `"HOME": "`+os.Getenv("HOME")+`"`); n != 1 {
+		t.Errorf("the written-out HOME is there %d times, want once (api):\n%s", n, out)
 	}
 	for _, want := range []string{`"HOME": "${HOME}"`, `"DOCKER_PASSWORD": "${DOCKER_PASSWORD}"`, `"PATH": "${PATH}"`, `"LITERAL": "x"`} {
 		if !strings.Contains(out, want) {

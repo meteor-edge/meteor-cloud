@@ -108,6 +108,23 @@ def test_packages_group_versions_under_the_latest(client: TestClient, db_session
     assert [(item["latest"]["name"], item["device_count"]) for item in exact["items"]] == [("CAMERA", 3)]
 
 
+def test_a_device_type_filter_counts_its_versions_and_says_how_many_a_delete_removes(
+    client: TestClient, db_session: Session
+) -> None:
+    org, headers = _setup(client, db_session)
+    pi = client.post(f"/api/v1/organizations/{org.id}/device-types", headers=headers, json={"name": "Pi 5"}).json()
+    _upload(client, org.id, headers, version="1.0", device_type_id=pi["id"])
+    _upload(client, org.id, headers, version="1.1")
+    _upload(client, org.id, headers, version="1.2")
+    url = f"/api/v1/organizations/{org.id}/artifacts/packages"
+
+    (item,) = client.get(url, headers=headers, params={"device_type_id": pi["id"]}).json()["items"]
+    # The table counts the Pi's version; deleting the artifact removes all three.
+    assert (item["version_count"], item["all_version_count"]) == (1, 3)
+    (item,) = client.get(url, headers=headers).json()["items"]
+    assert (item["version_count"], item["all_version_count"]) == (3, 3)
+
+
 def test_version_filter_is_a_substring_unless_exact(client: TestClient, db_session: Session) -> None:
     org, headers = _setup(client, db_session)
     for version in ("1.0", "1.0.1", "2.1.0"):

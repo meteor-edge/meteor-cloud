@@ -50,10 +50,11 @@ var (
 
 // Read converts the JSON of `docker compose config --no-interpolate`. dir is
 // the project's directory: its files are not shipped, so binds into it are
-// refused. getenv fills ${VAR}s in image names only (tags often come from the
+// refused. lookup fills ${VAR}s in image names only (tags often come from the
 // environment); everything else keeps its references, so no local secret ends
-// up in the stack.
-func Read(data []byte, dir string, getenv func(string) string) (Project, error) {
+// up in the stack. Like os.LookupEnv it says whether a variable is set: set
+// but empty is not the same as unset for ${VAR-default}.
+func Read(data []byte, dir string, lookup Lookup) (Project, error) {
 	var doc struct {
 		Name     string                     `json:"name"`
 		Services map[string]map[string]any  `json:"services"`
@@ -77,7 +78,7 @@ func Read(data []byte, dir string, getenv func(string) string) (Project, error) 
 	sort.Strings(names)
 	refs := map[string]bool{}
 	for _, name := range names {
-		svc, err := p.service(name, doc.Services[name], dir, getenv, refs)
+		svc, err := p.service(name, doc.Services[name], dir, lookup, refs)
 		if err != nil {
 			return Project{}, fmt.Errorf("service %s: %w", name, err)
 		}
@@ -94,7 +95,7 @@ func (p *Project) warn(format string, args ...any) {
 	p.Warnings = append(p.Warnings, fmt.Sprintf(format, args...))
 }
 
-func (p *Project) service(name string, raw map[string]any, dir string, getenv func(string) string, refs map[string]bool) (map[string]any, error) {
+func (p *Project) service(name string, raw map[string]any, dir string, lookup Lookup, refs map[string]bool) (map[string]any, error) {
 	if !serviceName.MatchString(name) {
 		return nil, fmt.Errorf("the name must be lower-case letters, digits, - and _")
 	}
@@ -114,7 +115,7 @@ func (p *Project) service(name string, raw map[string]any, dir string, getenv fu
 	}
 
 	image, _ := raw["image"].(string)
-	image = expand(image, getenv)
+	image = expand(image, lookup)
 	if strings.Contains(image, "${") {
 		return nil, fmt.Errorf("image %q names a variable that is not set", image)
 	}
@@ -218,18 +219,25 @@ func (p *Project) service(name string, raw map[string]any, dir string, getenv fu
 	return out, nil
 }
 
-// expand fills ${VAR}, ${VAR:-default} and ${VAR-default} from getenv.
-func expand(s string, getenv func(string) string) string {
+// Lookup returns a variable's value and whether it is set, as os.LookupEnv.
+type Lookup func(name string) (string, bool)
+
+// expand fills ${VAR}, ${VAR-default}, ${VAR:-default}, ${VAR?err} and
+// ${VAR:?err} from lookup, as Compose does: with a colon an empty value counts
+// as unset, without one only an unset variable does. An unset ${VAR} and a
+// failed ${VAR?err} stay as written, for the caller to refuse.
+func expand(s string, lookup Lookup) string {
 	return refRe.ReplaceAllStringFunc(s, func(m string) string {
 		parts := refRe.FindStringSubmatch(m)
-		v := getenv(parts[1])
-		if v != "" {
+		v, set := lookup(parts[1])
+		missing := !set || (strings.HasPrefix(parts[2], ":") && v == "")
+		switch {
+		case !missing:
 			return v
-		}
-		if parts[2] == ":-" || parts[2] == "-" { // an empty value counts as unset
+		case strings.HasSuffix(parts[2], "-"):
 			return parts[3]
 		}
-		return m // left for the caller to refuse
+		return m
 	})
 }
 

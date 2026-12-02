@@ -203,7 +203,10 @@ class ArtifactPackageResponse(BaseModel):
     name: str
     kind: ArtifactKind
     latest: ArtifactResponse
+    # Versions that match the list's filters (a device type filter counts only its versions).
     version_count: int
+    # Every version, whatever the filters: what deleting the artifact removes.
+    all_version_count: int = 0
     # Devices that have any version of it installed now.
     device_count: int = 0
 
