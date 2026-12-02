@@ -93,6 +93,23 @@ def test_a_moved_tag_is_offered(
     assert [(o["image"], o["tag_moved"]) for o in offers] == [(f"{HOST}/acme/camera-app:1.4", True)]
 
 
+def test_without_a_row_for_the_pinned_image_older_tags_are_not_offered(
+    client: TestClient,
+    db_session: Session,
+    stacks: list[str],  # noqa: F811
+    fake_registry: FakeRegistry,  # noqa: F811
+) -> None:
+    org, headers = _setup(client, db_session)
+    fake_registry.push("acme/camera-app", "1.4")
+    artifact = _save(client, org.id, headers).json()["artifact"]
+    url = f"/api/v1/organizations/{org.id}/artifacts/{artifact['id']}/stack-updates"
+    # The pinned digest has no listed row; 1.3 was pushed before this stack version was saved.
+    _image(db_session, org, "camera-app", "1.3", C, datetime.now(UTC) - timedelta(days=3))
+    assert client.get(url, headers=headers).json() == []
+    _image(db_session, org, "camera-app", "1.5", D, datetime.now(UTC) + timedelta(hours=1))
+    assert [o["image"] for o in client.get(url, headers=headers).json()] == [f"{HOST}/acme/camera-app:1.5"]
+
+
 def test_no_offers_for_other_artifacts_and_outsiders(
     client: TestClient,
     db_session: Session,
@@ -102,7 +119,7 @@ def test_no_offers_for_other_artifacts_and_outsiders(
     org, headers = _setup(client, db_session)
     fake_registry.push("acme/camera-app", "1.4")
     artifact = _save(client, org.id, headers).json()["artifact"]
-    _image(db_session, org, "camera-app", "1.5", D, T0)
+    _image(db_session, org, "camera-app", "1.5", D, datetime.now(UTC) + timedelta(hours=1))
     url = f"/api/v1/organizations/{org.id}/artifacts/{artifact['id']}/stack-updates"
     add_member(db_session, org, create_user(db_session, email="v@example.com"), OrganizationRole.VIEWER)
     assert len(client.get(url, headers=auth_header(client, "v@example.com")).json()) == 1

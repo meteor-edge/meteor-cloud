@@ -934,15 +934,19 @@ class ArtifactService:
             if not host or not image.startswith(prefix):
                 continue
             repository, _, tag = image.removeprefix(prefix).rpartition(":")
-            rows = self.session.scalars(
+            every = self.session.scalars(
                 select(ContainerImage).where(
                     ContainerImage.organization_id == organization_id,
                     ContainerImage.repository == repository,
-                    ContainerImage.tag.notlike(f"{PIN_PREFIX}%"),
                 )
             ).all()
-            pinned_at = min((row.pushed_at for row in rows if row.digest == digest), default=None)
-            newer = [row for row in rows if row.digest != digest and (pinned_at is None or row.pushed_at > pinned_at)]
+            # When the pinned image was pushed; a hidden pin tag counts too. Without any row for it,
+            # the stack version's own save time is the baseline, so an older tag is never offered.
+            pinned_at = min((row.pushed_at for row in every if row.digest == digest), default=artifact.created_at)
+            rows = [row for row in every if not row.tag.startswith(PIN_PREFIX)]
+            # The pinned tag now pointing elsewhere is always an offer (the tag moved); other tags only
+            # when pushed after the pinned image.
+            newer = [row for row in rows if row.digest != digest and (row.tag == tag or row.pushed_at > pinned_at)]
             if not newer:
                 continue
             best = max(newer, key=lambda row: (row.pushed_at, row.tag))
