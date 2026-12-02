@@ -137,7 +137,7 @@ export function StackBuilderPage() {
       setYamlWarnings(parsed.warnings);
     } catch {
       setError(
-        "This Compose artifact is not a plain Compose file (a zip bundle?). It keeps deploying; build the stack from its images instead.",
+        "This stack is not a plain Compose file (a zip bundle?). It keeps deploying; build the stack from its images instead.",
       );
     }
   }, [importQuery.data]);

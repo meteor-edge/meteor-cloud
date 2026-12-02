@@ -1,16 +1,18 @@
 # Artifacts
 
-An **artifact** is an immutable, versioned unit for devices: a Docker image, a Compose
-stack, a systemd unit, or an OS image. All but OS images can be deployed; OS
-images are flashed with Meteor Imager or updated over the air.
+An **artifact** is an immutable, versioned unit for devices: a Docker image, a stack
+(several containers that devices run with Docker Compose), a systemd unit, or an OS image.
+All but OS images can be deployed; OS images are flashed with Meteor Imager or updated over
+the air.
 
 In the console, **Software → Artifacts** lists them with one tab per kind (Docker images,
-Docker Compose, systemd Units, OS Images). Docker image versions come from registry pushes
-(**Registry images** on that tab), Compose stacks from the [stack builder](#stacks) (**New
-stack**), and systemd units and OS images are uploaded files.
+Stacks, systemd Units, OS Images). Docker image versions come from registry pushes
+(**Registry images** on that tab), stacks from the [stack builder](#stacks) (**New
+stack** on that tab), and systemd units and OS images are uploaded files (**Upload systemd
+unit**, **Upload OS image** on theirs). Each tab shows only the button that adds its kind.
 
-Artifacts are the thing you deploy: pick a `docker`, `docker_compose` or `systemd` artifact
-version and [Deploy](deployments.md) it. Its install **spec** is the default; a Deploy can
+Artifacts are the thing you deploy: pick a Docker image (`docker`), stack (`docker_compose`)
+or systemd (`systemd`) artifact version and [Deploy](deployments.md) it. Its install **spec** is the default; a Deploy can
 change settings such as ports or env for that rollout (overrides), never the content.
 
 Artifacts are organization-scoped. An artifact is for one or several

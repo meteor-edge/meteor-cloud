@@ -156,7 +156,7 @@ device (or is one the device ran, for a rollback). It exists on the device only 
 An image that is already on the device is not pulled again. The device must reach the registry host, and
 needs an agent from this version on; an older agent fails with Docker's "denied" or "unauthorized".
 
-Compose artifacts can use registry images too: see
+Stacks can use registry images too: see
 [Installing on devices](fleet/artifacts.md#installing-on-devices).
 
 ## Tokens

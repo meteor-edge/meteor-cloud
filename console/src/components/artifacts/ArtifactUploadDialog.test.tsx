@@ -103,7 +103,7 @@ describe("ArtifactUploadDialog", () => {
     expect(screen.getByLabelText(/Install defaults/)).toHaveValue("");
     // Docker images come from registry pushes, stacks from the stack builder: neither is uploaded.
     expect(screen.queryByRole("option", { name: "Docker image" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Docker Compose" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Stack" })).not.toBeInTheDocument();
   });
 
   it("does not offer Meteor Imager to members who cannot publish", () => {

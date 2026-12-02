@@ -99,27 +99,25 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            What you install on devices: Docker images, Compose stacks, systemd units and OS images.
+            What you install on devices: Docker images, stacks, systemd units and OS images.
             Each artifact keeps all its versions; all but OS images can be deployed.
           </p>
         </div>
+        {/* Each kind tab offers the one way to add that kind; the All tab offers none. */}
         <div className="flex flex-wrap gap-2">
           {type === "docker" && (
-            <Button variant="outline" asChild>
+            <Button asChild>
               <Link to={`/organizations/${organizationId}/images`}>Registry images</Link>
             </Button>
           )}
-          {canManage && (!type || type === "docker_compose") && (
+          {canManage && type === "docker_compose" && (
             <Button asChild>
               <Link to={`/organizations/${organizationId}/artifacts/stacks/new`}>New stack</Link>
             </Button>
           )}
-          {canManage && type !== "docker" && type !== "docker_compose" && (
-            <Button
-              variant={!type ? "secondary" : undefined}
-              onClick={() => setUpload("new")}
-            >
-              {type === "os_image" ? "Upload OS image" : "Upload artifact"}
+          {canManage && (type === "systemd" || type === "os_image") && (
+            <Button onClick={() => setUpload("new")}>
+              {type === "os_image" ? "Upload OS image" : "Upload systemd unit"}
             </Button>
           )}
         </div>

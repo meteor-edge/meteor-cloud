@@ -313,7 +313,7 @@ describe("DeployWizard", () => {
       screen.queryByRole("checkbox", { name: "Publish on the internet" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText(/available for single container and compose artifacts/i),
+      screen.getByText(/available for single container and stack artifacts/i),
     ).toBeInTheDocument();
   });
 

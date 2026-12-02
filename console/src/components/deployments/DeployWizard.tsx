@@ -44,7 +44,7 @@ import { parseYamlObject, toYaml } from "@/lib/yaml";
 const KIND_LABELS: Record<string, string> = {
   systemd: "systemd service",
   docker: "Single container",
-  docker_compose: "Compose application",
+  docker_compose: "Stack",
 };
 
 const KIND_CAPABILITY: Record<string, string> = {
@@ -1117,7 +1117,7 @@ export function DeployWizard({
                 </div>
                 {singleDevice && !publishableKind && (
                   <p className="text-xs text-muted-foreground">
-                    Publishing on the internet is available for Single container and Compose
+                    Publishing on the internet is available for Single container and Stack
                     artifacts.
                   </p>
                 )}
