@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import jwt
@@ -104,16 +105,29 @@ class RegistryImages:
                 raise ValidationAppError("invalid_deploy_spec", f"{image} is listed with two digests.")
         return {**spec, "registry_images": [f"{image}@{digest}" for image, digest in sorted(pinned.items())]}
 
-    def pin_image(self, organization_id: uuid.UUID, name: str, given_digest: str | None = None) -> tuple[str, str]:
+    def pin_image(
+        self,
+        organization_id: uuid.UUID,
+        name: str,
+        given_digest: str | None = None,
+        check_repository: Callable[[str], None] | None = None,
+    ) -> tuple[str, str]:
         """Full name (``host/namespace/repo:tag``) and digest of one of the organization's images.
 
         ValidationAppError when it is not the organization's or not in the registry, AppError (503)
         when the registry cannot be reached. The image is kept from garbage collection.
+        ``check_repository`` runs on the repository name before anything is read or written in the
+        registry, so a caller can refuse repositories it may not use.
         """
-        return self._resolve(organization_id, name, given_digest, None)
+        return self._resolve(organization_id, name, given_digest, None, check_repository)
 
     def _resolve(
-        self, organization_id: uuid.UUID, name: str, given_digest: str | None, kept: dict[str, str] | None
+        self,
+        organization_id: uuid.UUID,
+        name: str,
+        given_digest: str | None,
+        kept: dict[str, str] | None,
+        check_repository: Callable[[str], None] | None = None,
     ) -> tuple[str, str]:
         if self.registry is None:
             raise ValidationAppError("registry_disabled", "The container registry is not enabled on this platform.")
@@ -127,6 +141,8 @@ class RegistryImages:
                 f"{name!r} is not an image of this organization. Use a name such as web:1.0.",
             )
         repository, tag, digest = match["repository"], match["tag"] or "latest", match["digest"]
+        if check_repository is not None:
+            check_repository(repository)
         image = f"{prefix}{repository}:{tag}"
         if kept and image in kept and not digest and given_digest in (None, kept[image]):
             return image, kept[image]

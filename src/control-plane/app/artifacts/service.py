@@ -676,13 +676,12 @@ class ArtifactService:
                 if own is None:
                     require_image_read()
                     own = RegistryImages(self.session, self.settings, self.container_registry)
-                full, digest = own.pin_image(organization_id, image, service.get("image_digest"))
-                repository = full.split("/", 2)[2].rsplit(":", 1)[0]
-                if reaches is not None and not reaches(repository):
-                    raise ForbiddenError(
-                        "image_not_allowed",
-                        f"{service['name']}: this registry token cannot use {repository} (outside its repositories).",
-                    )
+                full, digest = own.pin_image(
+                    organization_id,
+                    image,
+                    service.get("image_digest"),
+                    check_repository=_reach_check(reaches, service["name"]),
+                )
                 if registry_images.setdefault(full, digest) != digest:
                     raise ValidationAppError(
                         "invalid_artifact_spec", f"{full} is used with two different digests in this stack."
@@ -1381,3 +1380,18 @@ class ArtifactService:
                 "The artifact could not be read. Please try again later.",
                 status_code=503,
             ) from exc
+
+
+def _reach_check(reaches: Callable[[str], bool] | None, service_name: str) -> Callable[[str], None] | None:
+    """A repository check that refuses repositories outside a registry token's prefix, before any registry write."""
+    if reaches is None:
+        return None
+
+    def check(repository: str) -> None:
+        if not reaches(repository):
+            raise ForbiddenError(
+                "image_not_allowed",
+                f"{service_name}: this registry token cannot use {repository} (outside its repositories).",
+            )
+
+    return check

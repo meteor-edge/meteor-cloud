@@ -140,5 +140,7 @@ def test_a_prefixed_token_uses_only_its_repositories(
     secret = _token(pushing, org, headers, kind="robot", repository_prefix="team")
     outside = pushing.post(URL, auth=("meteorcli", secret), json=CAMERA)
     assert outside.status_code == 403 and outside.json()["error"]["code"] == "image_not_allowed"
+    # Refused before any registry write: no hidden pin tag lands in the repository it may not use.
+    assert list(fake_registry.images["acme/camera-app"]) == ["1.4"]
     inside = {"name": "web", "services": [{"name": "web", "image": f"{HOST}/acme/team/web:1.0"}]}
     assert pushing.post(URL, auth=("meteorcli", secret), json=inside).status_code == 201
