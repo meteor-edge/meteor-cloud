@@ -249,3 +249,17 @@ def test_deploy_skips_devices_whose_type_does_not_allow_it(
     assert "does not allow /dev/video0" in reasons["nuc-1"]
     assert "no device type" in reasons["bare-1"]
     assert reasons["pi-1"] is None or "does not allow" not in reasons["pi-1"]
+
+
+def test_a_stored_value_that_is_not_host_access_can_be_replaced(client: TestClient, db_session: Session) -> None:
+    org, owner_headers = _setup(client, db_session)
+    add_member(db_session, org, create_user(db_session, email="dev@example.com"), OrganizationRole.DEVELOPER)
+    dev = auth_header(client, "dev@example.com")
+    # Saved before capabilities.stack was checked.
+    legacy = _device_type(db_session, org, "Old Pi", stack={"legacy": True})
+    url = f"/api/v1/organizations/{org.id}/device-types/{legacy.id}"
+
+    assert client.patch(url, headers=dev, json={"capabilities": {"gpio": True}}).status_code == 403
+    cleared = client.patch(url, headers=owner_headers, json={"capabilities": {"gpio": True}})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["capabilities"] == {"gpio": True}

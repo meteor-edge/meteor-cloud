@@ -277,7 +277,7 @@ class StackService(BaseModel):
     @classmethod
     def _check_ports(cls, value: list[str]) -> list[str]:
         for entry in value:
-            if _split_port_entry(entry) is None and not _EXPOSE_RE.fullmatch(entry.strip()):
+            if not _published_port_ok(entry) and not _EXPOSE_RE.fullmatch(entry.strip()):
                 raise ValueError(f"{entry!r} is not a port such as 8080:80 or 127.0.0.1:8080:80/udp")
         return _reject_wide_host_ranges(value)
 
@@ -332,17 +332,22 @@ def _check_services(services: list[StackService]) -> list[StackService]:
 
     for name in names:
         visit(name, [])
-    # (port, protocol) -> [(address or None for all addresses, service)]
-    seen: dict[tuple[int, str], list[tuple[str | None, str]]] = {}
+    # (port, protocol) -> {address, or None for all addresses: service}. All addresses overlap
+    # any one address; two distinct addresses do not. Each binding is one lookup, not a scan.
+    seen: dict[tuple[int, str], dict[str | None, str]] = {}
+    published = sum(_host_port_count(entry) for service in services for entry in service.ports)
+    if published > _MAX_STACK_HOST_PORTS:
+        raise ValueError(f"the stack publishes {published} host ports; at most {_MAX_STACK_HOST_PORTS}")
     for service in services:
         for binding in docker_host_ports({"ports": service.ports}):
             address = None if binding.host_ip in (None, "0.0.0.0", "::") else binding.host_ip
-            taken = seen.setdefault((binding.port, binding.protocol), [])
-            for other_address, other in taken:
-                # All addresses overlap any one address; two distinct addresses do not.
-                if address is None or other_address is None or address == other_address:
-                    raise ValueError(f"{other} and {service.name} both publish host port {binding.port}")
-            taken.append((address, service.name))
+            taken = seen.setdefault((binding.port, binding.protocol), {})
+            other = (
+                taken.get(address) or taken.get(None) or (next(iter(taken.values()), None) if address is None else None)
+            )
+            if other is not None:
+                raise ValueError(f"{other} and {service.name} both publish host port {binding.port}")
+            taken[address] = service.name
     return services
 
 
@@ -513,6 +518,32 @@ def _split_port_entry(raw: Any) -> tuple[str | None, str, str] | None:
     if len(parts) != 2 or not parts[0]:
         return None
     return host_ip, parts[0], protocol
+
+
+_PORTS_RE = re.compile(r"[0-9]{1,5}(-[0-9]{1,5})?")
+# Host ports one stack may publish in all (ranges counted port by port), so checking costs little.
+_MAX_STACK_HOST_PORTS = 10_000
+
+
+def _host_port_count(raw: str) -> int:
+    """How many host ports an entry publishes; 0 for a container-only port."""
+    entry = _split_port_entry(raw)
+    if entry is None:
+        return 0
+    start, _, end = entry[1].partition("-")
+    try:
+        return max(1, int(end) - int(start) + 1) if end else 1
+    except ValueError:
+        return 0
+
+
+def _published_port_ok(raw: str) -> bool:
+    """A whole ``[ip:]host:container[/protocol]`` entry: both sides ports or ranges ("8080:80")."""
+    entry = _split_port_entry(raw)
+    if entry is None or entry[2] not in ("tcp", "udp"):
+        return False
+    container = str(raw).strip().partition("/")[0].rsplit(":", 1)[1]
+    return bool(_PORTS_RE.fullmatch(entry[1]) and _PORTS_RE.fullmatch(container))
 
 
 def docker_host_ports(spec: dict[str, Any]) -> list[HostPortBinding]:

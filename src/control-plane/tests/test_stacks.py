@@ -8,9 +8,8 @@ import shutil
 import subprocess
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -30,6 +29,9 @@ from tests.conftest import add_member, auth_header, create_org_with_owner, creat
 from tests.storage import InMemoryObjectStorage
 from tests.test_registry import HOST, registry_settings
 from tests.test_registry_catalog import FakeRegistry
+
+if TYPE_CHECKING:
+    import httpx2 as httpx
 
 A, B = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 
@@ -242,6 +244,16 @@ def test_named_networks_are_declared() -> None:
             ],
             "both publish host port 80",
         ),
+        (
+            [
+                {"name": f"s{i}", "image": "x", "ports": [f"10.0.{i}.{j}:1000-1999:1000-1999" for j in range(11)]}
+                for i in range(1)
+            ],
+            "at most 10000",
+        ),
+        ([{"name": "a", "image": "x", "ports": ["8080:http"]}], "is not a port"),
+        ([{"name": "a", "image": "x", "ports": ["web:80"]}], "is not a port"),
+        ([{"name": "a", "image": "x", "ports": ["8080:80/icmp"]}], "is not a port"),
         ([{"name": "a", "image": "x", "build": "."}], "Extra inputs"),
         ([{"name": "a", "image": "x", "volumes": ["/etc:/etc"]}], "not name:/path"),
         ([{"name": "a", "image": "x", "expose": ["http"]}], "container port"),

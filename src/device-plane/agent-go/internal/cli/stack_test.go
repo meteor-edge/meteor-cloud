@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,9 @@ import (
 )
 
 const stackHost = "registry.example.com"
+
+// realDockerOutput is the docker CLI itself, for tests that need real Compose.
+var realDockerOutput = dockerOutput
 
 // configEnv is the environment the faked `docker compose config` ran with.
 var configEnv []string
@@ -65,8 +69,11 @@ func stackEnv(t *testing.T, config string) (*Env, *bytes.Buffer, *bytes.Buffer, 
 	}
 	var calls [][]string
 	configEnv = nil
-	oldDocker, oldOutput, oldAPI, oldNow := docker, dockerOutput, stackAPI, now
-	t.Cleanup(func() { docker, dockerOutput, stackAPI, now = oldDocker, oldOutput, oldAPI, oldNow })
+	oldDocker, oldOutput, oldAPI, oldNow, oldLookup := docker, dockerOutput, stackAPI, now, lookupEnv
+	t.Cleanup(func() {
+		docker, dockerOutput, stackAPI, now, lookupEnv = oldDocker, oldOutput, oldAPI, oldNow, oldLookup
+	})
+	lookupEnv = func(string) (string, bool) { return "", false }
 	docker = func(_ context.Context, _ *Env, args ...string) error {
 		if args[0] == "--config" {
 			args = append([]string{"--config", "TMP"}, args[2:]...)
@@ -316,7 +323,10 @@ func TestStackPushReadsComposeWithoutTheDevelopersVariables(t *testing.T) {
 	if strings.Contains(joined, "DB_PASSWORD") || strings.Contains(joined, "sentinel") || strings.Contains(joined, "TAG=") {
 		t.Errorf("compose config ran with %s", joined)
 	}
-	for _, want := range []string{"DOCKER_HOST=unix:///run/docker.sock", "COMPOSE_PROJECT_NAME=shop"} {
+	if strings.Contains(joined, "DOCKER_HOST") {
+		t.Errorf("compose config got DOCKER_HOST: %s", joined)
+	}
+	for _, want := range []string{"COMPOSE_PROJECT_NAME=shop"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("no %s in %s", want, joined)
 		}
@@ -326,19 +336,78 @@ func TestStackPushReadsComposeWithoutTheDevelopersVariables(t *testing.T) {
 func TestImageNamesComeFromTheShellThenDotenv(t *testing.T) {
 	config := `{"name":"shop","services":{"web":{"image":"web:${TAG:-1.0}"},"db":{"image":"db:${DB_TAG}"}}}`
 	env, stdout, stderr, _, _ := stackEnv(t, config)
-	env.Getenv = func(name string) string {
-		if name == "DB_TAG" {
-			return "16"
-		}
-		return ""
-	}
+	// The shell wins over .env, also when it sets a variable empty (then
+	// ${TAG:-1.0} is 1.0, as Compose builds it).
+	shell := map[string]string{"DB_TAG": "16", "TAG": ""}
+	lookupEnv = func(name string) (string, bool) { v, ok := shell[name]; return v, ok }
 	_ = os.WriteFile(".env", []byte("TAG=2.0\nDB_TAG=15\n"), 0o600)
 	if code := runStack(context.Background(), env, []string{"push", "--dry-run"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	for _, want := range []string{`"image": "web:2.0"`, `"image": "db:16"`} {
+	for _, want := range []string{`"image": "web:1.0"`, `"image": "db:16"`} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("no %s in %s", want, stdout)
+		}
+	}
+	delete(shell, "TAG")
+	stdout.Reset()
+	if code := runStack(context.Background(), env, []string{"push", "--dry-run"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	for _, want := range []string{`"image": "web:2.0"`} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("no %s in %s", want, stdout)
+		}
+	}
+}
+
+func TestPushTargetsCollideOnDockersDefaultTag(t *testing.T) {
+	config := `{"name":"shop","services":{
+ "a":{"build":{"context":"/src/a"},"image":"` + stackHost + `/acme/web"},
+ "b":{"build":{"context":"/src/b"},"image":"web:latest"}}}`
+	env, _, stderr, _, _ := stackEnv(t, config)
+	if code := runStack(context.Background(), env, []string{"push"}); code != 1 || !strings.Contains(stderr.String(), "would both be pushed as "+stackHost+"/acme/web:latest") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
+
+func TestKeepReferencesTurnsGivenValuesBack(t *testing.T) {
+	services := []map[string]any{{"name": "a", "environment": map[string]string{"HOME": "/home/dev", "MODE": "prod", "PATH": "/bin"}}}
+	names := keepReferences(services, []string{"HOME=/home/dev", "PATH=/usr/bin"})
+	env := services[0]["environment"].(map[string]string)
+	if env["HOME"] != "${HOME}" || env["MODE"] != "prod" || env["PATH"] != "/bin" || strings.Join(names, ",") != "HOME" {
+		t.Errorf("%v %v", env, names)
+	}
+}
+
+// With real Compose: a bare entry naming a variable Compose is given (HOME,
+// PATH) never ships the developer's value, on any Compose version.
+func TestRealComposeKeepsBareEntriesAsReferences(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("no docker")
+	}
+	if exec.Command("docker", "compose", "version").Run() != nil {
+		t.Skip("no docker compose")
+	}
+	env, stdout, stderr, _, _ := stackEnv(t, "")
+	dockerOutput = realDockerOutput
+	t.Setenv("DOCKER_PASSWORD", "sentinel-docker-password")
+	compose := "name: shop\nservices:\n  web:\n    image: nginx:1.27\n    environment:\n      - HOME\n      - DOCKER_PASSWORD\n      - PATH\n      - LITERAL=x\n"
+	if err := os.WriteFile("compose.yaml", []byte(compose), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := runStack(context.Background(), env, []string{"push", "--dry-run"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	out := stdout.String()
+	for _, leak := range []string{"sentinel", os.Getenv("HOME"), os.Getenv("PATH")} {
+		if strings.Contains(out, leak) {
+			t.Errorf("%q in the stack:\n%s", leak, out)
+		}
+	}
+	for _, want := range []string{`"HOME": "${HOME}"`, `"DOCKER_PASSWORD": "${DOCKER_PASSWORD}"`, `"PATH": "${PATH}"`, `"LITERAL": "x"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in\n%s", want, out)
 		}
 	}
 }

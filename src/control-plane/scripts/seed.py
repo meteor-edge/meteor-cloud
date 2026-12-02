@@ -45,7 +45,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters import object_storage as build_object_storage
-from app.artifacts.kinds import ArtifactKind
+from app.artifacts.kinds import ArtifactKind, validate_artifact_spec
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import ArtifactCreate, ExternalImageCreate, StackSave
@@ -264,9 +264,13 @@ def _seed_stack(
     )
     if existing is not None:
         if not (existing.spec or {}).get("services"):
-            # Seeded as an uploaded Compose file before stacks: its own file stays as it is.
-            logger.info("Keeping %s %s: an uploaded Compose file, not a stack", item.name, item.version)
-            return True
+            # Seeded as an uploaded Compose file before stacks: its own file stays as it is. When
+            # that file is gone nothing can deploy the row, so the seed makes it the stack instead.
+            if not _seeded_file_missing(storage, existing):
+                logger.info("Keeping %s %s: an uploaded Compose file, not a stack", item.name, item.version)
+                return True
+            existing.spec = validate_artifact_spec(item.artifact_kind, {**item.spec, "services": item.services or []})
+            session.flush()
         rendered = render_compose(existing.spec or {}).encode()
         return _sync_seed_artifact_bytes(
             session, storage, existing, content=rendered, content_type=COMPOSE_CONTENT_TYPE
@@ -292,6 +296,16 @@ def _seed_stack(
         session.flush()
     logger.info("Created stack %s %s", item.name, item.version)
     return True
+
+
+def _seeded_file_missing(storage: ObjectStorage, artifact: Artifact) -> bool:
+    """A seed-made artifact whose stored object is gone (False when unsure or not the seed's)."""
+    if not (artifact.metadata_ or {}).get("seeded") or not artifact.storage_key:
+        return False
+    try:
+        return not storage.exists(artifact.storage_key)
+    except Exception:
+        return False
 
 
 def _sync_seed_artifact_bytes(

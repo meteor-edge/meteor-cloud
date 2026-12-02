@@ -105,3 +105,39 @@ func TestStackSecretsThatDoNotMatchFail(t *testing.T) {
 		t.Error("env file written")
 	}
 }
+
+func TestFailedSecretsLeaveTheRunningProjectsFiles(t *testing.T) {
+	r, _, art, _ := secretSetup(t)
+	ok := runtime.Workload{Key: "shop", Artifact: art, Spec: runtime.Spec{}}
+	if _, err := r.Apply(context.Background(), ok); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(r.Dir, "shop")
+	before := snapshot(t, dir)
+	next := filepath.Join(t.TempDir(), "b")
+	_ = os.WriteFile(next, []byte("services: {web: {image: web:2}}\n"), 0o600)
+	failing := runtime.Workload{
+		Key: "shop", Artifact: next, Spec: runtime.Spec{"secret_env": []any{"TOKEN"}},
+		SecretEnv: func(context.Context) (map[string]string, error) { return nil, errors.New("offline") },
+	}
+	if _, err := r.Apply(context.Background(), failing); err == nil {
+		t.Fatal("applied without its secrets")
+	}
+	if after := snapshot(t, dir); after != before {
+		t.Errorf("project files changed:\n%s\nwas\n%s", after, before)
+	}
+}
+
+// snapshot is every file of dir with its contents.
+func snapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			body, _ := os.ReadFile(path)
+			b.WriteString(path + "=" + string(body) + "\n")
+		}
+		return nil
+	})
+	return b.String()
+}

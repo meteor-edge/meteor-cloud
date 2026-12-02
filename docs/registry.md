@@ -58,10 +58,11 @@ cd my-project && meteorcli stack push    # reads compose.yaml
 ```
 
 1. Reads the file with `docker compose config --format json --no-interpolate`, run without your
-   variables (no `.env`, only `DOCKER_*`, `COMPOSE_*` and the like), so `${VAR}`s and bare
-   `- NAME` entries stay references and no value from your shell or `.env` ends up in the stack.
-   Image names are the exception: `image: web:${TAG:-1.0}` uses `$TAG` from your shell, then `.env`,
-   as `docker compose build` does.
+   variables (no `.env`; only `PATH`, `HOME`, `DOCKER_CONFIG`, `COMPOSE_PROJECT_NAME` and
+   `COMPOSE_PROFILES`), so `${VAR}`s and bare `- NAME` entries stay references and no value from
+   your shell or `.env` ends up in the stack (a bare `- HOME` stays `${HOME}`). Image names are the
+   exception: `image: web:${TAG:-1.0}` uses `$TAG` from your shell (even when set empty), then
+   `.env`, as `docker compose build` does.
 2. Builds the services with `build:` (`docker compose build`) and pushes each image to the
    organization's namespace: its own tag, or `--tag` (default: the time, such as `20261201-2215`).
 3. Saves the next version (`--version` for another). The server pins every image to its digest and

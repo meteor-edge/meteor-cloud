@@ -61,6 +61,12 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	if err := mkdirShared(r.Dir, dir); err != nil {
 		return runtime.Result{}, err
 	}
+	// Stack secrets are fetched before anything in the project directory
+	// changes: a failed fetch leaves the running project's files as they are.
+	secrets, err := w.Secrets(ctx)
+	if err != nil {
+		return runtime.Result{}, err
+	}
 	file, err := materialize(w.Artifact, dir)
 	if err != nil {
 		return runtime.Result{}, err
@@ -69,10 +75,6 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	// Stack secrets join the env file, which only root can read. Names in both
 	// are refused by the server, so a secret never silently replaces a value.
 	env := w.Spec.Env("env")
-	secrets, err := w.Secrets(ctx)
-	if err != nil {
-		return runtime.Result{}, err
-	}
 	if len(secrets) > 0 {
 		env = maps.Clone(env)
 		if env == nil {

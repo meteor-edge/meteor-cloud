@@ -56,6 +56,9 @@ type stackClient interface {
 // now is replaced by tests.
 var now = time.Now
 
+// lookupEnv reads the developer's shell (replaced by tests).
+var lookupEnv = os.LookupEnv
+
 type multi []string
 
 func (m *multi) String() string     { return strings.Join(*m, ",") }
@@ -178,13 +181,15 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 		// cleaned environment): "- DB_PASSWORD" must stay a reference, never
 		// become the local value. Image names are filled in below, from the
 		// shell and then .env, as Compose does when it builds.
-		out, err := dockerOutput(ctx, env, configEnviron(os.Environ(), dotenv),
+		environ := configEnviron(os.Environ(), dotenv)
+		out, err := dockerOutput(ctx, env, environ,
 			"compose", "--env-file", os.DevNull, "-f", file, "config", "--format", "json", "--no-interpolate")
 		if err != nil {
 			return registry.StackSave{}, err
 		}
+		// As Compose: a variable set in the shell wins, even when empty; then .env.
 		getenv := func(name string) string {
-			if v := env.Getenv(name); v != "" {
+			if v, ok := lookupEnv(name); ok {
 				return v
 			}
 			return dotenv[name]
@@ -193,6 +198,7 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 		if err != nil {
 			return registry.StackSave{}, fmt.Errorf("%s: %w", file, err)
 		}
+		p.References = append(p.References, keepReferences(p.Services, environ)...)
 		for _, w := range p.Warnings {
 			fmt.Fprintf(env.Stderr, "warning: %s\n", w)
 		}
@@ -308,11 +314,16 @@ func buildAndPush(ctx context.Context, env *Env, d registry.Docker, file string,
 		if err != nil {
 			return fmt.Errorf("service %s: %w", b.Service, err)
 		}
-		// Two builds pushed to one tag: the second would replace the first.
-		if other, taken := pushedBy[target]; taken {
-			return fmt.Errorf("services %s and %s would both be pushed as %s; give them distinct image names", other, b.Service, target)
+		// Two builds pushed to one tag: the second would replace the first. No
+		// tag is Docker's :latest.
+		key := target
+		if _, t := splitTag(target); t == "" {
+			key += ":latest"
 		}
-		pushedBy[target] = b.Service
+		if other, taken := pushedBy[key]; taken {
+			return fmt.Errorf("services %s and %s would both be pushed as %s; give them distinct image names", other, b.Service, key)
+		}
+		pushedBy[key] = b.Service
 		targets[b.Service] = target
 		names = append(names, b.Service)
 	}
@@ -534,29 +545,50 @@ func runStackGet(ctx context.Context, env *Env, args []string) int {
 	return 0
 }
 
-// configEnviron is what `docker compose config` runs with: what docker and
-// Compose need to find the engine and the project, none of the developer's
-// other variables. COMPOSE_* from .env are kept, as Compose would read them.
+// configKeep is the environment `docker compose config` gets: where docker
+// finds its CLI plugins and the project's name and profiles. Reading a file
+// needs no engine, so nothing else (no DOCKER_PASSWORD, no tokens) is passed.
+var configKeep = []string{"PATH", "HOME", "DOCKER_CONFIG", "COMPOSE_PROJECT_NAME", "COMPOSE_PROFILES"}
+
+// configEnviron is configKeep from the shell, else from .env (as Compose reads it).
 func configEnviron(environ []string, dotenv map[string]string) []string {
-	keep := map[string]bool{"PATH": true, "HOME": true, "USER": true, "TMPDIR": true, "LANG": true}
-	var out []string
+	shell := map[string]string{}
 	for _, kv := range environ {
-		name, _, _ := strings.Cut(kv, "=")
-		if keep[name] || strings.HasPrefix(name, "DOCKER_") || strings.HasPrefix(name, "COMPOSE_") || strings.HasPrefix(name, "XDG_") {
-			out = append(out, kv)
-		}
+		name, value, _ := strings.Cut(kv, "=")
+		shell[name] = value
 	}
-	names := make([]string, 0, len(dotenv))
-	for name := range dotenv {
-		if strings.HasPrefix(name, "COMPOSE_") {
-			names = append(names, name)
+	var out []string
+	for _, name := range configKeep {
+		if v, ok := shell[name]; ok {
+			out = append(out, name+"="+v)
+		} else if v, ok := dotenv[name]; ok && strings.HasPrefix(name, "COMPOSE_") {
+			out = append(out, name+"="+v)
 		}
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		out = append(out, name+"="+dotenv[name])
 	}
 	return out
+}
+
+// keepReferences turns back into ${NAME} a service variable whose value is the
+// one Compose was given for NAME: a bare "- HOME" that Compose filled in with
+// the developer's value, which must not be shipped.
+// It returns the names it turned back.
+func keepReferences(services []map[string]any, environ []string) []string {
+	given := map[string]string{}
+	for _, kv := range environ {
+		name, value, _ := strings.Cut(kv, "=")
+		given[name] = value
+	}
+	var names []string
+	for _, svc := range services {
+		vars, _ := svc["environment"].(map[string]string)
+		for name, value := range vars {
+			if v, ok := given[name]; ok && v == value {
+				vars[name] = "${" + name + "}"
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 // readDotenv reads a Compose .env file: NAME=value lines, with optional
