@@ -33,10 +33,19 @@ vi.mock("@/api/fleet", async () => {
     resumeDeployment: vi.fn(),
     rollbackDeployment: vi.fn(),
     previewRollback: vi.fn(),
+    previewUninstall: vi.fn(),
+    uninstallDeployment: vi.fn(),
   };
 });
 
-import { getDeployment, previewRollback, resumeDeployment, rollbackDeployment } from "@/api/fleet";
+import {
+  getDeployment,
+  previewRollback,
+  previewUninstall,
+  resumeDeployment,
+  rollbackDeployment,
+  uninstallDeployment,
+} from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import type { DeploymentRollout, DeploymentStatus } from "@/api/fleet/types";
 
@@ -402,5 +411,98 @@ describe("DeploymentDetailPage", () => {
       "/organizations/org-1/deployments/dep-3",
     );
     expect(screen.getByText(/left as is.*edge-new/i)).toBeInTheDocument();
+  });
+
+  describe("Uninstall", () => {
+    const docker = (devices: DeploymentDevice[]): Deployment => ({
+      ...deployment(devices),
+      kind: "docker",
+      workload_key: "shop",
+    });
+
+    it("is offered to admins, asks about the data, and orders it", async () => {
+      vi.mocked(getOrganization).mockResolvedValue({
+        id: "org-1",
+        name: "Acme",
+        current_user_role: "admin",
+      } as never);
+      vi.mocked(getDeployment).mockResolvedValue(docker([device({})]));
+      vi.mocked(previewUninstall).mockResolvedValue({
+        devices: [{ device_id: "dev-1", device_name: "edge-01" }],
+        skipped: [
+          {
+            device_id: "dev-2",
+            device_name: "edge-02",
+            reason: "It runs another deployment of this software now.",
+          },
+        ],
+        blocked_code: null,
+        blocked_reason: null,
+      });
+      vi.mocked(uninstallDeployment).mockResolvedValue({ devices: [], skipped: [] });
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByRole("button", { name: "Uninstall" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(
+        await within(dialog).findByText(/Left as is: edge-02. It runs another deployment/),
+      ).toBeInTheDocument();
+      const deleteData = within(dialog).getByRole("checkbox");
+      expect(deleteData).not.toBeChecked();
+      await user.click(deleteData);
+      await user.click(within(dialog).getByRole("button", { name: "Uninstall from 1 device" }));
+      expect(uninstallDeployment).toHaveBeenCalledWith("test-token", "org-1", "dep-1", true);
+    });
+
+    it("is not offered to operators or developers", async () => {
+      for (const role of ["operator", "developer"]) {
+        vi.mocked(getOrganization).mockResolvedValue({
+          id: "org-1",
+          name: "Acme",
+          current_user_role: role,
+        } as never);
+        vi.mocked(getDeployment).mockResolvedValue(docker([device({})]));
+        const { unmount } = renderPage();
+        await screen.findByText("edge-01");
+        expect(screen.queryByRole("button", { name: "Uninstall" })).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it("shows each device's uninstall and why it failed", async () => {
+      vi.mocked(getDeployment).mockResolvedValue({
+        ...docker([
+          device({ id: "dd-1", uninstall_state: "done" }),
+          device({
+            id: "dd-2",
+            device_id: "dev-2",
+            device_name: "edge-02",
+            uninstall_state: "failed",
+            uninstall_error: "docker rm failed",
+          }),
+          device({
+            id: "dd-3",
+            device_id: "dev-3",
+            device_name: "edge-03",
+            uninstall_state: "pending",
+          }),
+        ]),
+        uninstalled_at: "2026-12-02T10:00:00Z",
+      });
+      renderPage();
+      const failed = (await screen.findByText("edge-02")).closest("tr")!;
+      expect(within(failed).getByText("Uninstall failed")).toBeInTheDocument();
+      expect(within(failed).getByText("docker rm failed")).toBeInTheDocument();
+      expect(
+        within(screen.getByText("edge-01").closest("tr")!).getByText("Uninstalled"),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByText("edge-03").closest("tr")!).getByText(
+          "Uninstall waiting for device",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/· uninstalled/)).toBeInTheDocument();
+    });
   });
 });

@@ -141,6 +141,7 @@ Stored as `resource` + `action` columns; id is derived.
 | `deployment.create` | Create deployments | Start deployments. |
 | `deployment.cancel` | Cancel deployments | Cancel in-progress deployments. |
 | `deployment.rollback` | Rollback deployments | Roll back a deployment. |
+| `deployment.uninstall` | Uninstall deployments | Remove a deployment's software from its devices: containers, images, units and files, and its data if asked. |
 | `enrollment_key.read` | View enrollment API keys | List enrollment keys. |
 | `enrollment_key.manage` | Manage enrollment API keys | Create and revoke enrollment keys. |
 | `rule.read` | View rules | List rules, their versions and matching devices. See [Rules and alerts](../rules.md). |
@@ -211,7 +212,8 @@ System roles: `organization_id IS NULL`, `is_system = true`, immutable via API.
 | deployment.read | ✓ | ✓ | ✓ | ✓ | ✓ |
 | deployment.create | ✓ | ✓ | ✓ | ✓ | |
 | deployment.cancel | ✓ | ✓ | ✓ | ✓ | |
-| deployment.rollback | ✓ | ✓ | | | |
+| deployment.rollback | ✓ | ✓ | | ✓ | |
+| deployment.uninstall | ✓ | ✓ | | | |
 | enrollment_key.read | ✓ | ✓ | | | |
 | enrollment_key.manage | ✓ | ✓ | | | |
 | rule.read | ✓ | ✓ | ✓ | ✓ | ✓ |

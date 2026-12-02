@@ -13,6 +13,7 @@ const SYNC_LABELS: Record<string, string> = {
   failed: "Failed",
   cancelled: "Cancelled",
   rolled_back: "Rolled back",
+  uninstalling: "Uninstalling",
 };
 
 function deployLabel(item: DeviceSoftware["desired"]): string {

@@ -33,8 +33,7 @@ export type DeviceGroup = {
 };
 
 /** How a device applies an artifact. docker, docker_compose and systemd take an install spec. */
-export type ArtifactKind =
-  "os_image" | "docker" | "docker_compose" | "systemd";
+export type ArtifactKind = "os_image" | "docker" | "docker_compose" | "systemd";
 
 /** Where an artifact's content is: an uploaded file, or a container image pinned by digest. */
 export type ArtifactSource = "file" | "registry_image" | "external_image";
@@ -125,6 +124,9 @@ export type DeploymentDevice = {
   /** The Deploy this device ran before; a rollback goes back to it. */
   previous_deployment_id: string | null;
   last_error: string | null;
+  /** After an Uninstall: its device action's state, and why it failed. */
+  uninstall_state?: "pending" | "sent" | "done" | "failed" | null;
+  uninstall_error?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -155,10 +157,23 @@ export type Deployment = {
   has_previous?: boolean;
   /** Names of the secret values stored with this Deploy (never the values). */
   secret_names?: string[];
+  /** When an Uninstall removed this Deploy from its devices; rollback and retry are refused after. */
+  uninstalled_at?: string | null;
   created_at: string;
   updated_at: string;
   devices?: DeploymentDevice[] | null;
 };
+
+export type UninstallDevice = { device_id: string; device_name: string; reason?: string | null };
+
+export type UninstallPreview = {
+  devices: UninstallDevice[];
+  skipped: UninstallDevice[];
+  blocked_code: string | null;
+  blocked_reason: string | null;
+};
+
+export type UninstallResponse = { devices: UninstallDevice[]; skipped: UninstallDevice[] };
 
 export type DeployedVersion = {
   deployment_id: string;

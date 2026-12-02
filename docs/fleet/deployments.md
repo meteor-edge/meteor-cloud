@@ -20,8 +20,8 @@ Devices that reported they lack the runtime for the kind (e.g.
 [already run this version with these settings](#already-installed-devices). Rollout may be
 `immediate`, `batched` (`batch_size`, optional `delay_seconds`) or `phased`
 (canary and percentage phases with a soak time and a failure budget, see
-[Rollout strategies](#rollout-strategies)). Use **Retry failed** and
-**Rollback** on the Deploy detail page when needed. A
+[Rollout strategies](#rollout-strategies)). Use **Retry failed**,
+**Rollback** and [**Uninstall**](#uninstall) on the Deploy detail page when needed. A
 future **mender** provider would create the equivalent deployment in Mender and
 store Mender’s id as `provider_ref`, while operators still use the same Artifacts
 and Deployments UI/API.
@@ -48,6 +48,8 @@ Device-group scoped operators can only target devices in their groups.
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/retry-failed` | Re-queue failed devices (`deployment.create`) |
 | `GET` | `/api/v1/organizations/{org}/deployments/{id}/rollback-preview` | Where a rollback would send each device (groups by previous Deploy, skipped devices) and `blocked_code` / `blocked_reason` when it cannot run now |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/rollback` | Returns `{ deployments, skipped, failed }`: one new Deploy per previous Deploy the devices ran (`deployment.rollback`) |
+| `GET` | `/api/v1/organizations/{org}/deployments/{id}/uninstall-preview` | Which devices an uninstall would act on (`devices`), which are left alone and why (`skipped`), and `blocked_code` / `blocked_reason` |
+| `POST` | `/api/v1/organizations/{org}/deployments/{id}/uninstall` | Body `{ "delete_data": false }`. `202 { devices, skipped }`: the devices that got an uninstall order (`deployment.uninstall`, owners and admins) |
 
 ### Create body
 
@@ -248,8 +250,8 @@ timed out (or failed) ends as **failed**.
   and secrets. Devices that ran different previous Deploys get one rollback
   Deploy each (largest group first); devices for which this Deploy was the
   first install are left as is and listed in `skipped`. If no device has a
-  previous Deploy the call returns `422 no_previous_deployment` (there is no
-  uninstall).
+  previous Deploy the call returns `422 no_previous_deployment` (use
+  [Uninstall](#uninstall) to remove it instead).
 - Each group's Deploy is created on its own. If the first one fails, the call
   returns that error and nothing changed. If a later one fails, the call still
   returns `201` with the Deploys that were created, and lists the group that
@@ -258,6 +260,35 @@ timed out (or failed) ends as **failed**.
 - A Deploy cannot replace a workload of another kind under the same name (a
   container `web` and a Compose project `web`): `409 workload_kind_mismatch`.
   Use a different unit, container or project name (an override).
+
+### Uninstall
+
+**Uninstall** (`deployment.uninstall`: owners and admins; developers can deploy and roll back but
+not uninstall) removes a Deploy's software from its devices for good.
+
+- It acts on the devices where this Deploy is still current: the one they run or are getting, or
+  one whose earlier uninstall failed. Devices that moved on to another Deploy of the same workload,
+  never installed it, or run a meteorcli that cannot uninstall are left alone and listed in
+  `skipped` with the reason. With none left the call returns `409 nothing_to_uninstall`.
+- An in-progress or paused Deploy must be cancelled (or finish) first:
+  `409 deployment_still_in_progress`. Only Deploys MeteorCloud's agent installs (provider `native`)
+  can be uninstalled.
+- Each device's desired software is cleared and a `workload_uninstall` action is queued in the same
+  transaction, so the device never sees the workload as desired again. The device stops it and
+  removes what MeteorCloud deployed: the container (label `meteorcloud.workload`) or the Compose
+  project (`compose down --remove-orphans`) and its directory with the env files, or the systemd
+  unit; then each image those containers ran that no other container uses, its application token,
+  and its cached download. Bind-mounted host paths are never touched.
+- **Also delete its data** (`delete_data: true`, off by default) removes the workload's volumes
+  too (`docker rm -v`, `compose down --volumes`, then named volumes no other container mounts).
+  This cannot be undone.
+- Offline devices uninstall when they come back: the order waits up to 90 days (other device
+  actions expire after an hour).
+- The detail page shows each device's uninstall (`uninstall_state`: `pending`, `sent`, `done`,
+  `failed`, with `uninstall_error`). On `done` the device's software row is deleted; on `failed` it
+  shows the error and **Uninstall** can be run again.
+- After an Uninstall (`uninstalled_at` on the Deploy), **Rollback**, **Resume** and
+  **Retry failed** return `409 deployment_uninstalled`. Deploy again (a new Deploy) to reinstall.
 
 ### Compared with Balena and Mender
 
@@ -298,7 +329,9 @@ Each row of the list, and the detail page, has the actions its state allows:
 not a first install),
 **Pause** (batched or phased, in progress), **Resume** (paused) and **Cancel** (in progress
 or paused). Rollback opens a dialog from `rollback-preview`: how many devices go back to
-which version, and which are left as is, before anything changes. Each row shows a progress
+which version, and which are left as is, before anything changes. The detail page also offers
+**Uninstall** to owners and admins on finished Deploys: its dialog (from `uninstall-preview`)
+lists the devices it acts on and those left as is, with an **Also delete its data** checkbox. Each row shows a progress
 bar of succeeded, failed and installing devices.
 
 **Deploy again** on a Deploy's page opens the wizard with its version (also one older than the

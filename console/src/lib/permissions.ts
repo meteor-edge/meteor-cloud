@@ -101,8 +101,13 @@ export function canViewDeviceLogs(role: string | undefined): boolean {
   return role === "owner" || role === "admin" || role === "operator" || role === "developer";
 }
 
-/** Rollback a finished Deploy (owner/admin only). */
+/** Rollback a finished Deploy (deployment.rollback): owners, admins and developers. */
 export function canRollbackDeployments(role: string | undefined): boolean {
+  return role === "owner" || role === "admin" || role === "developer";
+}
+
+/** Uninstall a Deploy from its devices (deployment.uninstall): owners and admins only. */
+export function canUninstallDeployments(role: string | undefined): boolean {
   return role === "owner" || role === "admin";
 }
 

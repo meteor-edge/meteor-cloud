@@ -16,7 +16,12 @@ import { DeploymentActions } from "@/components/deployments/DeploymentActions";
 import { Button } from "@/components/ui/button";
 import { LIVE_POLL_MS, LIVE_STATUSES } from "@/components/deployments/liveStatus";
 import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
-import { canManageDeployments, canRollbackDeployments, canViewDeviceLogs } from "@/lib/permissions";
+import {
+  canManageDeployments,
+  canRollbackDeployments,
+  canUninstallDeployments,
+  canViewDeviceLogs,
+} from "@/lib/permissions";
 
 const STATUS_LABELS: Record<string, string> = {
   in_progress: "In progress",
@@ -39,7 +44,21 @@ const PAUSE_REASONS: Record<string, string> = {
 
 /** Open Deploys keep polling at about the heartbeat rate. */
 
+const UNINSTALL_LABELS: Record<string, string> = {
+  pending: "Uninstall waiting for device",
+  sent: "Uninstalling",
+  done: "Uninstalled",
+  failed: "Uninstall failed",
+};
+
+function uninstalling(rows: DeploymentDevice[] | null | undefined): boolean {
+  return (rows ?? []).some(
+    (row) => row.uninstall_state === "pending" || row.uninstall_state === "sent",
+  );
+}
+
 function deviceStatusLabel(row: DeploymentDevice): string {
+  if (row.uninstall_state) return UNINSTALL_LABELS[row.uninstall_state] ?? row.uninstall_state;
   if (
     row.status === "pending" &&
     row.activated_at &&
@@ -132,12 +151,15 @@ export function DeploymentDetailPage() {
     enabled: Boolean(token && organizationId && deploymentId),
     // Health and URLs keep changing after install finishes, so keep polling at about the heartbeat rate.
     refetchInterval: (query) =>
-      LIVE_STATUSES.has(query.state.data?.status ?? "") ? LIVE_POLL_MS : 30000,
+      LIVE_STATUSES.has(query.state.data?.status ?? "") || uninstalling(query.state.data?.devices)
+        ? LIVE_POLL_MS
+        : 30000,
     refetchOnWindowFocus: true,
   });
 
   const canManage = canManageDeployments(orgQuery.data?.current_user_role);
   const canRollback = canRollbackDeployments(orgQuery.data?.current_user_role);
+  const canUninstall = canUninstallDeployments(orgQuery.data?.current_user_role);
   // Effective permissions cover custom roles; the role check is the fallback (same as device page).
   const orgAccess = accessQuery.data?.organizations.find(
     (entry) => entry.organization_id === organizationId,
@@ -195,6 +217,7 @@ export function DeploymentDetailPage() {
                 artifactLabel
               )}
               {deployment ? ` · ${STATUS_LABELS[deployment.status] ?? deployment.status}` : ""}
+              {deployment?.uninstalled_at ? " · uninstalled" : ""}
               {deployment?.status === "paused" && pausedReason
                 ? ` (${PAUSE_REASONS[pausedReason] ?? pausedReason})`
                 : ""}
@@ -219,6 +242,7 @@ export function DeploymentDetailPage() {
                 deployment={deployment}
                 canManage={canManage}
                 canRollback={canRollback}
+                canUninstall={canUninstall}
                 onRolledBack={onRolledBack}
               />
             </div>
@@ -331,7 +355,11 @@ export function DeploymentDetailPage() {
                     "—"
                   )}
                 </td>
-                <td className="px-4 py-3 text-muted-foreground">{row.last_error || "—"}</td>
+                <td className="px-4 py-3 text-muted-foreground">
+                  {(row.uninstall_state === "failed" && row.uninstall_error) ||
+                    row.last_error ||
+                    "—"}
+                </td>
                 <td className="px-4 py-3 text-muted-foreground">
                   {new Date(row.updated_at).toLocaleString()}
                 </td>

@@ -79,6 +79,10 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 			refuse(key, why)
 			continue
 		}
+		if c.uninstalled(it) {
+			// From a list fetched before an uninstall: nothing to install or report.
+			continue
+		}
 		accepted = append(accepted, it)
 	}
 
@@ -109,6 +113,13 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 	return reports, attempts
 }
 
+// uninstalled reports whether workload_uninstall removed this item's workload
+// after the list was fetched (read from disk: the action may run meanwhile).
+func (c *cycle) uninstalled(it item) bool {
+	_, revision, ok := it.identity()
+	return ok && (uninstalled{c.r.d.State}).covers(it.key(), revision)
+}
+
 // stale refuses an older revision than the one applied (a replayed signed item).
 func (c *cycle) stale(it item) string {
 	_, revision, ok := it.identity()
@@ -125,6 +136,9 @@ func (c *cycle) reconcile(ctx context.Context, it item) (rep report, attempted b
 	d := c.r.d
 	key := it.key()
 	rec, had := c.applied[key]
+	if c.uninstalled(it) {
+		return nil, false
+	}
 
 	if rep := c.stoppedByUser(ctx, it, rec, had, false); rep != nil {
 		return rep, false
@@ -161,6 +175,10 @@ func (c *cycle) reconcile(ctx context.Context, it item) (rep report, attempted b
 		return nil, false // stopping
 	}
 	defer release()
+	// An uninstall that ran meanwhile wins: the workload must not come back.
+	if c.uninstalled(it) {
+		return nil, false
+	}
 	// A stop that came in meanwhile wins over an apply of the same release.
 	if rep := c.stoppedByUser(ctx, it, rec, had, true); rep != nil {
 		return rep, false
@@ -360,6 +378,10 @@ func (c *cycle) stillRolledBack(ctx context.Context, it item, rec workload, had 
 	if !c.creds.present(rec.Item) {
 		release, err := c.r.d.Workloads.Acquire(ctx)
 		if err != nil {
+			return nil
+		}
+		if c.uninstalled(it) {
+			release()
 			return nil
 		}
 		if stopped := c.stoppedByUser(ctx, it, rec, had, true); stopped != nil {
