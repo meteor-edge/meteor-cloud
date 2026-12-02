@@ -176,6 +176,9 @@ func TestDotenvQuoteIsLiteralForCompose(t *testing.T) {
 		`it's $HOME \ "q" #c`:  `"it's \$HOME \\ \"q\" #c"`,
 		"it's\nlines":          `"it's\nlines"`,
 		"":                     `''`,
+		// A backslash before the closing single quote would escape it.
+		`abc\`: `"abc\\"`,
+		`a\b`:  `'a\b'`,
 	} {
 		if got := dotenvQuote(v); got != want {
 			t.Errorf("dotenvQuote(%q) = %s, want %s", v, got, want)

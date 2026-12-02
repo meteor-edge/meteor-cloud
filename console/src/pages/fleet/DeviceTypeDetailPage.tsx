@@ -29,6 +29,7 @@ import { Tabs } from "@/components/ui/tabs";
 import {
   canManageArtifacts,
   canManageDeviceTypes,
+  canSetStackHostAccess,
   canManageEnrollmentKeys,
   canManageFleet,
   canPublishOsImages,
@@ -84,6 +85,7 @@ export function DeviceTypeDetailPage() {
   });
 
   const canManageType = canManageDeviceTypes(orgQuery.data?.current_user_role);
+  const canSetHostAccess = canSetStackHostAccess(orgQuery.data?.current_user_role);
   const canManage = canManageArtifacts(orgQuery.data?.current_user_role);
   const canPublish = canPublishOsImages(orgQuery.data?.current_user_role);
   const canSetUpDevices = canManageFleet(orgQuery.data?.current_user_role);
@@ -162,6 +164,7 @@ export function DeviceTypeDetailPage() {
           key={deviceType.updated_at}
           deviceType={deviceType}
           canManage={canManageType}
+          canSetHostAccess={canSetHostAccess}
           onError={setError}
           onSaved={() =>
             Promise.all([
@@ -279,6 +282,7 @@ export function DeviceTypeDetailPage() {
 function DeviceTypeOverview({
   deviceType,
   canManage,
+  canSetHostAccess,
   token,
   organizationId,
   onSaved,
@@ -287,6 +291,7 @@ function DeviceTypeOverview({
 }: {
   deviceType: DeviceType;
   canManage: boolean;
+  canSetHostAccess: boolean;
   token: string;
   organizationId: string;
   onSaved: () => Promise<unknown>;
@@ -346,7 +351,7 @@ function DeviceTypeOverview({
 
       <StackHostAccessCard
         deviceType={deviceType}
-        canManage={canManage}
+        canManage={canSetHostAccess}
         token={token}
         organizationId={organizationId}
         onSaved={onSaved}

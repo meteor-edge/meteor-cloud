@@ -6,7 +6,11 @@ import hashlib
 import json
 import shutil
 import subprocess
+import uuid
+from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -21,21 +25,22 @@ from app.artifacts.stacks import compose_document as _document
 from app.audit.models import AuditEvent
 from app.core.exceptions import ValidationAppError
 from app.deployments.install import effective_spec
-from app.tenancy.models import OrganizationRole
+from app.tenancy.models import Organization, OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.storage import InMemoryObjectStorage
 from tests.test_registry import HOST, registry_settings
 from tests.test_registry_catalog import FakeRegistry
 
 A, B = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 
 
-def _load(text: str):
+def _load(text: str) -> Any:
     """Read YAML back with PyYAML when it is installed (it is not a dependency)."""
     yaml = pytest.importorskip("yaml")
     return yaml.safe_load(text)
 
 
-def _stack_spec(**overrides):
+def _stack_spec(**overrides: Any) -> dict[str, Any]:
     spec = validate_artifact_spec(
         ArtifactKind.DOCKER_COMPOSE, {"project_name": "camera", "services": CAMERA["services"], **overrides}
     )
@@ -49,7 +54,9 @@ def fake_registry() -> FakeRegistry:
 
 
 @pytest.fixture
-def stacks(client: TestClient, db_session: Session, fake_registry: FakeRegistry, object_storage) -> list[str]:
+def stacks(
+    client: TestClient, db_session: Session, fake_registry: FakeRegistry, object_storage: InMemoryObjectStorage
+) -> list[str]:
     """Artifact service with this platform's registry faked and public digests resolved to B."""
     asked: list[str] = []
 
@@ -71,7 +78,7 @@ def stacks(client: TestClient, db_session: Session, fake_registry: FakeRegistry,
     return asked
 
 
-def _setup(client: TestClient, db_session: Session):
+def _setup(client: TestClient, db_session: Session) -> tuple[Organization, dict[str, str]]:
     owner = create_user(db_session, email="owner@example.com")
     org, _ = create_org_with_owner(db_session, owner, slug="acme")
     return org, auth_header(client, "owner@example.com")
@@ -100,7 +107,9 @@ CAMERA = {
 }
 
 
-def _save(client: TestClient, org_id, headers, body=None, **fields):
+def _save(
+    client: TestClient, org_id: uuid.UUID, headers: dict[str, str], body: dict[str, Any] | None = None, **fields: Any
+) -> httpx.Response:
     return client.post(
         f"/api/v1/organizations/{org_id}/artifacts/stacks", headers=headers, json={**(body or CAMERA), **fields}
     )
@@ -154,7 +163,7 @@ def test_render_reads_back_as_the_same_document() -> None:
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker CLI not installed")
-def test_docker_compose_accepts_the_rendered_file(tmp_path) -> None:
+def test_docker_compose_accepts_the_rendered_file(tmp_path: Path) -> None:
     probe = subprocess.run(["docker", "compose", "version"], capture_output=True, check=False)
     if probe.returncode != 0:
         pytest.skip("docker compose plugin not installed")
@@ -226,6 +235,13 @@ def test_named_networks_are_declared() -> None:
             [{"name": "a", "image": "x", "ports": ["80:80"]}, {"name": "b", "image": "y", "ports": ["80:8080"]}],
             "both publish host port 80",
         ),
+        (
+            [
+                {"name": "a", "image": "x", "ports": ["0.0.0.0:80:80"]},
+                {"name": "b", "image": "y", "ports": ["127.0.0.1:80:8080"]},
+            ],
+            "both publish host port 80",
+        ),
         ([{"name": "a", "image": "x", "build": "."}], "Extra inputs"),
         ([{"name": "a", "image": "x", "volumes": ["/etc:/etc"]}], "not name:/path"),
         ([{"name": "a", "image": "x", "expose": ["http"]}], "container port"),
@@ -233,10 +249,29 @@ def test_named_networks_are_declared() -> None:
         ([{"name": "a", "image": "x", "healthcheck": {"test": ["curl"]}}], "CMD"),
     ],
 )
-def test_invalid_services_are_refused(services, message) -> None:
+def test_invalid_services_are_refused(services: list[dict[str, Any]], message: str) -> None:
     with pytest.raises(ValidationAppError) as raised:
         validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, {"project_name": "p", "services": services})
     assert message in raised.value.message
+
+
+def test_ports_on_distinct_addresses_or_protocols_do_not_clash() -> None:
+    services = [
+        {"name": "a", "image": "x", "ports": ["127.0.0.1:80:80", "53:53"]},
+        {"name": "b", "image": "y", "ports": ["127.0.0.2:80:80", "53:53/udp"]},
+    ]
+    assert validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, {"project_name": "p", "services": services})
+
+
+def test_an_empty_command_is_kept_and_rendered() -> None:
+    # command: [] turns the image's default command off; no command keeps it.
+    spec = validate_artifact_spec(
+        ArtifactKind.DOCKER_COMPOSE,
+        {"project_name": "p", "services": [{"name": "a", "image": "x", "command": []}, {"name": "b", "image": "y"}]},
+    )
+    assert spec["services"][0]["command"] == [] and "command" not in spec["services"][1]
+    rendered = compose_document(spec)["services"]
+    assert rendered["a"]["command"] == [] and "command" not in rendered["b"]
 
 
 def test_plain_text_secrets_are_flagged_but_references_are_not() -> None:
@@ -252,7 +287,11 @@ def test_plain_text_secrets_are_flagged_but_references_are_not() -> None:
 
 # ---------------------------------------------------------------------- API
 def test_save_pins_images_renders_and_stores_the_file(
-    client: TestClient, db_session: Session, stacks: list[str], fake_registry: FakeRegistry, object_storage
+    client: TestClient,
+    db_session: Session,
+    stacks: list[str],
+    fake_registry: FakeRegistry,
+    object_storage: InMemoryObjectStorage,
 ) -> None:
     org, headers = _setup(client, db_session)
     fake_registry.push("acme/camera-app", "1.4")

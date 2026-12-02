@@ -676,13 +676,11 @@ class ArtifactService:
                 if own is None:
                     require_image_read()
                     own = RegistryImages(self.session, self.settings, self.container_registry)
-                full, digest = own.pin_image(organization_id, image, service.get("image_digest"))
-                repository = full.split("/", 2)[2].rsplit(":", 1)[0]
-                if reaches is not None and not reaches(repository):
-                    raise ForbiddenError(
-                        "image_not_allowed",
-                        f"{service['name']}: this registry token cannot use {repository} (outside its repositories).",
-                    )
+                try:
+                    # The token's repositories are checked before the pin tag is written.
+                    full, digest = own.pin_image(organization_id, image, service.get("image_digest"), reaches)
+                except ForbiddenError as exc:
+                    raise ForbiddenError(exc.code, f"{service['name']}: {exc.message}") from exc
                 if registry_images.setdefault(full, digest) != digest:
                     raise ValidationAppError(
                         "invalid_artifact_spec", f"{full} is used with two different digests in this stack."
@@ -943,7 +941,12 @@ class ArtifactService:
                 )
             ).all()
             pinned_at = min((row.pushed_at for row in rows if row.digest == digest), default=None)
-            newer = [row for row in rows if row.digest != digest and (pinned_at is None or row.pushed_at > pinned_at)]
+            if pinned_at is None:
+                # Only the hidden pin tag holds the pinned image: no push time to compare with, so
+                # only the service's own tag moving to other content is offered.
+                newer = [row for row in rows if row.digest != digest and row.tag == tag]
+            else:
+                newer = [row for row in rows if row.digest != digest and row.pushed_at > pinned_at]
             if not newer:
                 continue
             best = max(newer, key=lambda row: (row.pushed_at, row.tag))

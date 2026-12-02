@@ -17,6 +17,8 @@ from app.artifacts.kinds import (
 from app.artifacts.stacks import compose_document
 from app.core.exceptions import ValidationAppError
 from app.devices.models import Device, DeviceType
+from app.tenancy.models import OrganizationRole
+from tests.conftest import add_member, auth_header, create_user
 from tests.test_stacks import _setup, fake_registry, stacks  # noqa: F401
 
 CAMERA = {
@@ -93,6 +95,8 @@ def test_host_access_fields_render_into_compose() -> None:
         ({"binds": ["relative:/x"]}, "/path/on/device"),
         ({"binds": ["/opt/a:/run/secrets/x"]}, "nothing can be mounted"),
         ({"binds": ["/opt/../etc:/x"]}, "/path/on/device"),
+        ({"binds": ["/opt/models/${MODEL}:/models"]}, "write the paths out"),
+        ({"binds": ["/opt/models:${TARGET}"]}, "write the paths out"),
         ({"network_mode": "host", "ports": ["80:80"]}, "takes no ports"),
         ({"network_mode": "bridge"}, "host"),
     ],
@@ -141,6 +145,30 @@ def test_device_type_stack_settings_are_validated(client: TestClient, db_session
         f"{base}/{created.json()['id']}", headers=headers, json={"capabilities": {"stack": {"usb": True}}}
     )
     assert unknown.status_code == 422
+
+
+def test_only_owners_and_admins_change_stack_host_access(client: TestClient, db_session: Session) -> None:
+    org, owner_headers = _setup(client, db_session)
+    add_member(db_session, org, create_user(db_session, email="dev@example.com"), OrganizationRole.DEVELOPER)
+    dev = auth_header(client, "dev@example.com")
+    base = f"/api/v1/organizations/{org.id}/device-types"
+
+    refused = client.post(base, headers=dev, json={"name": "Pi", "capabilities": {"stack": {"privileged": True}}})
+    assert refused.status_code == 403
+    # Nothing allowed is the same as no stack settings.
+    plain = client.post(base, headers=dev, json={"name": "Pi", "capabilities": {"gpio": True, "stack": {}}})
+    assert plain.status_code == 201, plain.text
+    url = f"{base}/{plain.json()['id']}"
+
+    widen = {"capabilities": {"gpio": True, "stack": {"devices": ["/dev/video0"]}}}
+    assert client.patch(url, headers=dev, json=widen).status_code == 403
+    assert client.patch(url, headers=owner_headers, json=widen).status_code == 200
+    # A developer still edits the rest, as long as the stack settings stay as they are.
+    kept = client.patch(
+        url, headers=dev, json={"name": "Pi 5", "capabilities": {**widen["capabilities"], "gpio": False}}
+    )
+    assert kept.status_code == 200, kept.text
+    assert client.patch(url, headers=dev, json={"capabilities": {"gpio": False}}).status_code == 403
 
 
 # ------------------------------------------------------------------- saving

@@ -141,6 +141,38 @@ describe("StackBuilderPage", () => {
     });
   });
 
+  it("saves and checks the YAML as typed, before the form catches up", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(previewStack).mockResolvedValue({ spec: {}, compose: "", warnings: [] });
+    vi.mocked(saveStack).mockResolvedValue({
+      artifact: { kind: "docker_compose", name: "s", version: "1" },
+      compose: "",
+      warnings: [],
+    } as never);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderPage();
+    await user.type(screen.getByLabelText("Name"), "s");
+    await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
+    fireEvent.change(screen.getByLabelText("Compose file"), {
+      target: { value: "services:\n  web:\n    image: nginx:1.27\n" },
+    });
+    // No time passes: the 300 ms parse has not run yet.
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await waitFor(() => expect(previewStack).toHaveBeenCalled());
+    expect(vi.mocked(previewStack).mock.calls[0][2].services).toEqual([
+      { name: "web", image: "nginx:1.27" },
+    ]);
+    fireEvent.change(screen.getByLabelText("Compose file"), {
+      target: { value: "services:\n  db:\n    image: postgres:16\n" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save stack" }));
+    await waitFor(() => expect(saveStack).toHaveBeenCalled());
+    expect(vi.mocked(saveStack).mock.calls[0][2].services).toEqual([
+      { name: "db", image: "postgres:16" },
+    ]);
+    vi.useRealTimers();
+  });
+
   it("moves a plain-text password to a stack secret", async () => {
     vi.mocked(saveStack).mockResolvedValue({
       artifact: { kind: "docker_compose", name: "db-stack", version: "1" },

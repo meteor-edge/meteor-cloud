@@ -263,6 +263,10 @@ def _seed_stack(
         version=item.version,
     )
     if existing is not None:
+        if not (existing.spec or {}).get("services"):
+            # Seeded as an uploaded Compose file before stacks: its own file stays as it is.
+            logger.info("Keeping %s %s: an uploaded Compose file, not a stack", item.name, item.version)
+            return True
         rendered = render_compose(existing.spec or {}).encode()
         return _sync_seed_artifact_bytes(
             session, storage, existing, content=rendered, content_type=COMPOSE_CONTENT_TYPE

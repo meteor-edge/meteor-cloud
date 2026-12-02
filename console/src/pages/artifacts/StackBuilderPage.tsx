@@ -157,24 +157,29 @@ export function StackBuilderPage() {
     parseTimer.current = setTimeout(() => applyYaml(text), 300);
   }
 
-  function applyYaml(text: string): boolean {
+  /** The services the text holds (also put in the form), or null when it does not parse. */
+  function applyYaml(text: string): StackService[] | null {
     try {
       const parsed = composeToStack(text);
       setServicesState(parsed.services);
       setYamlWarnings(parsed.warnings);
       setYamlError(null);
-      return true;
+      return parsed.services;
     } catch (err) {
       setYamlError(err instanceof Error ? err.message : "Not a Compose file.");
-      return false;
+      return null;
     }
   }
 
+  /** The services to send: on the YAML tab, the text as it is now (not a pending parse). */
+  function currentServices(): StackService[] | null {
+    if (tab !== "yaml") return services;
+    if (parseTimer.current) clearTimeout(parseTimer.current);
+    return applyYaml(yamlText);
+  }
+
   function selectTab(next: Tab) {
-    if (next === "form" && tab === "yaml") {
-      if (parseTimer.current) clearTimeout(parseTimer.current);
-      if (!applyYaml(yamlText)) return;
-    }
+    if (next === "form" && tab === "yaml" && !currentServices()) return;
     setTab(next);
   }
 
@@ -193,12 +198,12 @@ export function StackBuilderPage() {
     setChecked(null);
   }
 
-  function payload(): StackSavePayload {
+  function payload(current: StackService[]): StackSavePayload {
     return {
       name: name.trim(),
       version: version.trim() || undefined,
       project_name: projectName,
-      services,
+      services: current,
       secret_env: secretEnv,
       device_type_ids: deviceTypeIds,
       description: description.trim() || null,
@@ -207,9 +212,11 @@ export function StackBuilderPage() {
 
   async function onCheck() {
     if (!token) return;
+    const current = currentServices();
+    if (!current) return;
     setError(null);
     try {
-      const result = await previewStack(token, organizationId, payload());
+      const result = await previewStack(token, organizationId, payload(current));
       setServerWarnings(result.warnings);
       setChecked(result.compose);
     } catch (err) {
@@ -219,14 +226,12 @@ export function StackBuilderPage() {
 
   async function onSave() {
     if (!token) return;
-    if (tab === "yaml") {
-      if (parseTimer.current) clearTimeout(parseTimer.current);
-      if (!applyYaml(yamlText)) return;
-    }
+    const current = currentServices();
+    if (!current) return;
     setError(null);
     setSaving(true);
     try {
-      const result = await saveStack(token, organizationId, payload());
+      const result = await saveStack(token, organizationId, payload(current));
       setServerWarnings(result.warnings);
       await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
       navigate(

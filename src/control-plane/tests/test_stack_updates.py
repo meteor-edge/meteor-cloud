@@ -90,6 +90,11 @@ def test_a_moved_tag_is_offered(
     offers = client.get(
         f"/api/v1/organizations/{org.id}/artifacts/{artifact['id']}/stack-updates", headers=headers
     ).json()
+    # An older tag still listed is not offered: the pinned image has no push time to compare with.
+    _image(db_session, org, "camera-app", "1.2", C, T0 - timedelta(days=30))
+    offers = client.get(
+        f"/api/v1/organizations/{org.id}/artifacts/{artifact['id']}/stack-updates", headers=headers
+    ).json()
     assert [(o["image"], o["tag_moved"]) for o in offers] == [(f"{HOST}/acme/camera-app:1.4", True)]
 
 
@@ -102,6 +107,7 @@ def test_no_offers_for_other_artifacts_and_outsiders(
     org, headers = _setup(client, db_session)
     fake_registry.push("acme/camera-app", "1.4")
     artifact = _save(client, org.id, headers).json()["artifact"]
+    _image(db_session, org, "camera-app", "1.4", A, T0 - timedelta(hours=1))
     _image(db_session, org, "camera-app", "1.5", D, T0)
     url = f"/api/v1/organizations/{org.id}/artifacts/{artifact['id']}/stack-updates"
     add_member(db_session, org, create_user(db_session, email="v@example.com"), OrganizationRole.VIEWER)

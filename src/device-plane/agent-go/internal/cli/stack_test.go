@@ -16,6 +16,9 @@ import (
 
 const stackHost = "registry.example.com"
 
+// configEnv is the environment the faked `docker compose config` ran with.
+var configEnv []string
+
 type fakeStacks struct {
 	latest *registry.Stack
 	pushed []registry.StackSave
@@ -61,6 +64,7 @@ func stackEnv(t *testing.T, config string) (*Env, *bytes.Buffer, *bytes.Buffer, 
 		_ = os.WriteFile("compose.yaml", []byte("services: {}\n"), 0o600)
 	}
 	var calls [][]string
+	configEnv = nil
 	oldDocker, oldOutput, oldAPI, oldNow := docker, dockerOutput, stackAPI, now
 	t.Cleanup(func() { docker, dockerOutput, stackAPI, now = oldDocker, oldOutput, oldAPI, oldNow })
 	docker = func(_ context.Context, _ *Env, args ...string) error {
@@ -70,8 +74,11 @@ func stackEnv(t *testing.T, config string) (*Env, *bytes.Buffer, *bytes.Buffer, 
 		calls = append(calls, args)
 		return nil
 	}
-	dockerOutput = func(_ context.Context, _ *Env, args ...string) ([]byte, error) {
+	dockerOutput = func(_ context.Context, _ *Env, environ []string, args ...string) ([]byte, error) {
 		calls = append(calls, args)
+		if args[0] == "compose" {
+			configEnv = environ
+		}
 		switch {
 		case args[0] == "compose":
 			return []byte(config), nil
@@ -103,7 +110,7 @@ func TestStackPushBuildsPushesAndSaves(t *testing.T) {
 	}
 	target := stackHost + "/acme/shop-web:20261201-2215"
 	want := strings.Join([]string{
-		"compose -f compose.yaml config --format json --no-interpolate",
+		"compose --env-file /dev/null -f compose.yaml config --format json --no-interpolate",
 		"compose -f compose.yaml build web",
 		"tag shop-web " + target,
 		"--config TMP push " + target,
@@ -168,6 +175,10 @@ func TestStackPushSetAloneBumpsTheSavedStack(t *testing.T) {
 	if s.Version != "1.1" || s.Services[0]["image"] != stackHost+"/acme/web:1.1" || s.Services[0]["image_digest"] != nil {
 		t.Errorf("%+v", s)
 	}
+	// db was not changed: it keeps its digest even if postgres:16 has moved since.
+	if s.Services[1]["image_digest"] != "sha256:"+strings.Repeat("c", 64) {
+		t.Errorf("db %v", s.Services[1])
+	}
 	if code := runStack(context.Background(), env, []string{"push", "--name", "nope", "--set", "web=:2"}); code != 1 ||
 		!strings.Contains(stderr.String(), "no stack named nope") {
 		t.Errorf("exit %d: %s", code, stderr)
@@ -190,7 +201,7 @@ func TestStackPushDryRunTouchesNothing(t *testing.T) {
 	if code := runStack(context.Background(), env, []string{"push", "--dry-run", "--tag", "v2", "--name", "web-shop"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if got := joinCalls(*calls); got != "compose -f compose.yaml config --format json --no-interpolate" {
+	if got := joinCalls(*calls); got != "compose --env-file /dev/null -f compose.yaml config --format json --no-interpolate" {
 		t.Errorf("docker calls %s", got)
 	}
 	out := stdout.String()
@@ -251,4 +262,83 @@ func TestPushTarget(t *testing.T) {
 
 func stackfileBuild(image string, explicit bool) stackfile.Build {
 	return stackfile.Build{Service: "web", Image: image, Explicit: explicit}
+}
+
+func TestStackPushRefusesBadSetsBeforePushing(t *testing.T) {
+	env, _, stderr, fake, calls := stackEnv(t, shopConfig)
+	for _, c := range []struct{ set, want string }{
+		{"weeb=:2", "no service weeb"},
+		{"db", "use SERVICE=IMAGE"},
+		{"web=:1.1", "web is built and pushed by this command"},
+	} {
+		*calls = nil
+		stderr.Reset()
+		if code := runStack(context.Background(), env, []string{"push", "--set", c.set}); code != 1 || !strings.Contains(stderr.String(), c.want) {
+			t.Errorf("--set %s: exit %d: %s", c.set, code, stderr)
+		}
+		for _, call := range *calls {
+			if call[0] != "compose" || call[len(call)-1] != "--no-interpolate" {
+				t.Errorf("--set %s: docker %v ran", c.set, call)
+			}
+		}
+	}
+	if len(fake.pushed) != 0 {
+		t.Error("saved")
+	}
+	// With --no-build, web is not pushed here: pointing it at another image is fine.
+	if code := runStack(context.Background(), env, []string{"push", "--no-build", "--set", "web=:1.1"}); code != 0 {
+		t.Errorf("exit %d: %s", code, stderr)
+	}
+}
+
+func TestStackPushRefusesTwoBuildsWithOneTarget(t *testing.T) {
+	config := `{"name":"shop","services":{
+ "a":{"build":{"context":"/src/a"},"image":"frontend/web:1"},
+ "b":{"build":{"context":"/src/b"},"image":"backend/web:1"}}}`
+	env, _, stderr, _, calls := stackEnv(t, config)
+	if code := runStack(context.Background(), env, []string{"push"}); code != 1 || !strings.Contains(stderr.String(), "would both be pushed as "+stackHost+"/acme/web:1") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if len(*calls) != 1 {
+		t.Errorf("docker ran after the config: %s", joinCalls(*calls))
+	}
+}
+
+func TestStackPushReadsComposeWithoutTheDevelopersVariables(t *testing.T) {
+	t.Setenv("DB_PASSWORD", "sentinel-not-a-secret")
+	t.Setenv("DOCKER_HOST", "unix:///run/docker.sock")
+	env, _, stderr, _, _ := stackEnv(t, shopConfig)
+	_ = os.WriteFile(".env", []byte("# local\nexport TAG='2.0'\nCOMPOSE_PROJECT_NAME=\"shop\" # name\nDB_PASSWORD=dotenv\n"), 0o600)
+	if code := runStack(context.Background(), env, []string{"push", "--dry-run"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	joined := strings.Join(configEnv, "\n")
+	if strings.Contains(joined, "DB_PASSWORD") || strings.Contains(joined, "sentinel") || strings.Contains(joined, "TAG=") {
+		t.Errorf("compose config ran with %s", joined)
+	}
+	for _, want := range []string{"DOCKER_HOST=unix:///run/docker.sock", "COMPOSE_PROJECT_NAME=shop"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %s in %s", want, joined)
+		}
+	}
+}
+
+func TestImageNamesComeFromTheShellThenDotenv(t *testing.T) {
+	config := `{"name":"shop","services":{"web":{"image":"web:${TAG:-1.0}"},"db":{"image":"db:${DB_TAG}"}}}`
+	env, stdout, stderr, _, _ := stackEnv(t, config)
+	env.Getenv = func(name string) string {
+		if name == "DB_TAG" {
+			return "16"
+		}
+		return ""
+	}
+	_ = os.WriteFile(".env", []byte("TAG=2.0\nDB_TAG=15\n"), 0o600)
+	if code := runStack(context.Background(), env, []string{"push", "--dry-run"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	for _, want := range []string{`"image": "web:2.0"`, `"image": "db:16"`} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("no %s in %s", want, stdout)
+		}
+	}
 }

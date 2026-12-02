@@ -29,6 +29,11 @@ Nothing is allowed until it is set (on the device type's **Overview** tab, **Sta
   `/opt/models/yolo`, not `/opt/models2`).
 - `host_network`: services may use `network_mode: host`. `privileged`: privileged containers.
 
+Only owners and admins set it (permission `device_type.host_access`): a developer can edit a
+device type, but a create or change that would alter `capabilities.stack` gets `403`. Host
+paths must be written out; `${...}` in a stack's binds is refused, because Compose would fill it
+in on the device after this check.
+
 Saving a stack that uses any of these needs device types, and every chosen type must allow it
 (`422 host_access_not_allowed`). A Deploy skips devices whose type does not allow it (no type
 counts as nothing allowed), and is refused when that leaves no device. Other keys of

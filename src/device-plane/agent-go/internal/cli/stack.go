@@ -21,14 +21,16 @@ import (
 // composeFiles are the names `docker compose` looks for, in its order.
 var composeFiles = []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"}
 
-// dockerOutput runs the docker CLI and returns what it prints (replaced by tests).
-var dockerOutput = func(ctx context.Context, env *Env, args ...string) ([]byte, error) {
+// dockerOutput runs the docker CLI and returns what it prints (replaced by
+// tests). environ is the environment it runs with; nil means this process's.
+var dockerOutput = func(ctx context.Context, env *Env, environ []string, args ...string) ([]byte, error) {
 	path, err := exec.LookPath("docker")
 	if err != nil {
 		return nil, errors.New("docker is not installed")
 	}
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = environ
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -168,11 +170,26 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 		if err != nil {
 			return registry.StackSave{}, err
 		}
-		out, err := dockerOutput(ctx, env, "compose", "-f", file, "config", "--format", "json", "--no-interpolate")
+		dotenv, err := readDotenv(filepath.Join(dir, ".env"))
 		if err != nil {
 			return registry.StackSave{}, err
 		}
-		p, err := stackfile.Read(out, dir, env.Getenv)
+		// Compose reads the file without the developer's variables (no .env, a
+		// cleaned environment): "- DB_PASSWORD" must stay a reference, never
+		// become the local value. Image names are filled in below, from the
+		// shell and then .env, as Compose does when it builds.
+		out, err := dockerOutput(ctx, env, configEnviron(os.Environ(), dotenv),
+			"compose", "--env-file", os.DevNull, "-f", file, "config", "--format", "json", "--no-interpolate")
+		if err != nil {
+			return registry.StackSave{}, err
+		}
+		getenv := func(name string) string {
+			if v := env.Getenv(name); v != "" {
+				return v
+			}
+			return dotenv[name]
+		}
+		p, err := stackfile.Read(out, dir, getenv)
 		if err != nil {
 			return registry.StackSave{}, fmt.Errorf("%s: %w", file, err)
 		}
@@ -189,7 +206,18 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 		if err := getLatest(); err != nil {
 			return registry.StackSave{}, err
 		}
+		// Before anything is built or pushed: a wrong --set must not leave a push behind.
+		if err := checkSets(services, o.sets); err != nil {
+			return registry.StackSave{}, err
+		}
 		if len(p.Builds) > 0 && !o.noBuild {
+			for _, b := range p.Builds {
+				for _, set := range o.sets {
+					if name, _, _ := strings.Cut(set, "="); name == b.Service {
+						return registry.StackSave{}, fmt.Errorf("--set %q: %s is built and pushed by this command; use --tag for its tag, or --no-build to point it at another image", set, name)
+					}
+				}
+			}
 			if err := buildAndPush(ctx, env, d, file, p.Builds, services, o); err != nil {
 				return registry.StackSave{}, err
 			}
@@ -273,12 +301,18 @@ func buildAndPush(ctx context.Context, env *Env, d registry.Docker, file string,
 		tag = now().UTC().Format("20060102-1504")
 	}
 	targets := map[string]string{}
+	pushedBy := map[string]string{}
 	var names []string
 	for _, b := range builds {
 		target, err := pushTarget(d.Account, b, tag)
 		if err != nil {
 			return fmt.Errorf("service %s: %w", b.Service, err)
 		}
+		// Two builds pushed to one tag: the second would replace the first.
+		if other, taken := pushedBy[target]; taken {
+			return fmt.Errorf("services %s and %s would both be pushed as %s; give them distinct image names", other, b.Service, target)
+		}
+		pushedBy[target] = b.Service
 		targets[b.Service] = target
 		names = append(names, b.Service)
 	}
@@ -333,7 +367,7 @@ func splitTag(image string) (repo, tag string) {
 // repoDigest returns the digest the registry gave target, "" when unknown
 // (the server then pins the tag).
 func repoDigest(ctx context.Context, env *Env, target string) string {
-	out, err := dockerOutput(ctx, env, "image", "inspect", "--format", "{{json .RepoDigests}}", target)
+	out, err := dockerOutput(ctx, env, nil, "image", "inspect", "--format", "{{json .RepoDigests}}", target)
 	if err != nil {
 		return ""
 	}
@@ -350,16 +384,28 @@ func repoDigest(ctx context.Context, env *Env, target string) string {
 	return ""
 }
 
-func applySets(services []map[string]any, sets []string) error {
+// checkSets refuses a --set that is not SERVICE=IMAGE or SERVICE=:TAG, or
+// names no service of the stack.
+func checkSets(services []map[string]any, sets []string) error {
 	for _, set := range sets {
 		name, image, ok := strings.Cut(set, "=")
 		if !ok || name == "" || image == "" {
 			return fmt.Errorf("--set %q: use SERVICE=IMAGE or SERVICE=:TAG", set)
 		}
-		svc := serviceNamed(services, name)
-		if svc == nil {
+		if serviceNamed(services, name) == nil {
 			return fmt.Errorf("--set %q: the stack has no service %s", set, name)
 		}
+	}
+	return nil
+}
+
+func applySets(services []map[string]any, sets []string) error {
+	if err := checkSets(services, sets); err != nil {
+		return err
+	}
+	for _, set := range sets {
+		name, image, _ := strings.Cut(set, "=")
+		svc := serviceNamed(services, name)
 		if strings.HasPrefix(image, ":") {
 			current, _ := svc["image"].(string)
 			repo, _ := splitTag(current)
@@ -380,8 +426,8 @@ func serviceNamed(services []map[string]any, name string) map[string]any {
 	return nil
 }
 
-// servicesOf returns a saved stack's services, without the digests the server
-// pinned (it pins them again).
+// servicesOf returns a saved stack's services with the digests the server
+// pinned, so services no --set changes keep their image even if its tag moved.
 func servicesOf(spec map[string]any) []map[string]any {
 	list, _ := spec["services"].([]any)
 	out := make([]map[string]any, 0, len(list))
@@ -391,7 +437,6 @@ func servicesOf(spec map[string]any) []map[string]any {
 			for k, v := range m {
 				copied[k] = v
 			}
-			delete(copied, "image_digest")
 			out = append(out, copied)
 		}
 	}
@@ -487,4 +532,65 @@ func runStackGet(ctx context.Context, env *Env, args []string) int {
 	}, "", "  ")
 	fmt.Fprintln(env.Stdout, string(out))
 	return 0
+}
+
+// configEnviron is what `docker compose config` runs with: what docker and
+// Compose need to find the engine and the project, none of the developer's
+// other variables. COMPOSE_* from .env are kept, as Compose would read them.
+func configEnviron(environ []string, dotenv map[string]string) []string {
+	keep := map[string]bool{"PATH": true, "HOME": true, "USER": true, "TMPDIR": true, "LANG": true}
+	var out []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if keep[name] || strings.HasPrefix(name, "DOCKER_") || strings.HasPrefix(name, "COMPOSE_") || strings.HasPrefix(name, "XDG_") {
+			out = append(out, kv)
+		}
+	}
+	names := make([]string, 0, len(dotenv))
+	for name := range dotenv {
+		if strings.HasPrefix(name, "COMPOSE_") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		out = append(out, name+"="+dotenv[name])
+	}
+	return out
+}
+
+// readDotenv reads a Compose .env file: NAME=value lines, with optional
+// "export ", quotes and # comments. A missing file is empty.
+func readDotenv(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
+		if !ok {
+			continue
+		}
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		switch {
+		case len(value) >= 2 && value[0] == '\'' && strings.Contains(value[1:], "'"):
+			value = value[1 : 1+strings.Index(value[1:], "'")]
+		case len(value) >= 2 && value[0] == '"' && strings.Contains(value[1:], `"`):
+			value = strings.ReplaceAll(value[1:1+strings.Index(value[1:], `"`)], `\n`, "\n")
+		default:
+			if i := strings.Index(value, " #"); i >= 0 {
+				value = strings.TrimSpace(value[:i])
+			}
+		}
+		out[name] = value
+	}
+	return out, nil
 }

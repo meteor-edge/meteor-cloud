@@ -57,9 +57,11 @@ meteorcli login registry.example.com     # a "Push and save stacks" token
 cd my-project && meteorcli stack push    # reads compose.yaml
 ```
 
-1. Reads the file with `docker compose config --format json --no-interpolate`, so `${VAR}`s stay
-   references and no value from your shell ends up in the stack (image names are the exception:
-   `image: web:${TAG:-1.0}` uses `$TAG`).
+1. Reads the file with `docker compose config --format json --no-interpolate`, run without your
+   variables (no `.env`, only `DOCKER_*`, `COMPOSE_*` and the like), so `${VAR}`s and bare
+   `- NAME` entries stay references and no value from your shell or `.env` ends up in the stack.
+   Image names are the exception: `image: web:${TAG:-1.0}` uses `$TAG` from your shell, then `.env`,
+   as `docker compose build` does.
 2. Builds the services with `build:` (`docker compose build`) and pushes each image to the
    organization's namespace: its own tag, or `--tag` (default: the time, such as `20261201-2215`).
 3. Saves the next version (`--version` for another). The server pins every image to its digest and
@@ -72,7 +74,10 @@ cd my-project && meteorcli stack push    # reads compose.yaml
 - `--secret NAME` (repeatable) makes `${NAME}` a [stack secret](fleet/artifacts.md#stacks), whose value
   each deploy gives. A `${NAME}` that is neither a secret nor stack env is reported.
 - CI bump without the file: `meteorcli stack push --name shop --set web=:1.5` saves the next version
-  of `shop` with a new tag of `web`'s image (`--set web=IMAGE` for any image).
+  of `shop` with a new tag of `web`'s image (`--set web=IMAGE` for any image). The other services
+  keep the digests they were saved with. A `--set` is checked before anything is built or pushed,
+  and is refused for a service this run builds (use `--tag`, or `--no-build`).
+- Two built services that would be pushed to the same tag are refused before anything is built.
 - `--no-build` uses images pushed already; `--dry-run` prints the stack and touches nothing;
   `--device-type ID` (repeatable) picks device types.
 - `meteorcli stack ls` lists stacks (newest version each); `meteorcli stack get NAME` prints one.

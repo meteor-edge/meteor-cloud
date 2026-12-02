@@ -15,6 +15,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.artifacts.kinds import StackHostAccess
 from app.artifacts.repository import ArtifactRepository
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -88,6 +89,15 @@ from app.mqtt.service import MqttPublisher, MqttService
 from app.tenancy.models import OrganizationMembership
 from app.tenancy.repository import OrganizationRepository
 from app.tenancy.schemas import slugify
+
+
+def _stack_access(capabilities: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A device type's stack host access (``capabilities.stack``), None when it allows nothing."""
+    access = (capabilities or {}).get("stack")
+    if not access:
+        return None
+    normalized = StackHostAccess.model_validate(access).model_dump()
+    return None if normalized == StackHostAccess().model_dump() else normalized
 
 
 def _jsonable(value: Any) -> Any:
@@ -249,6 +259,8 @@ class FleetService:
         """
         membership = self._require_membership(organization_id, actor.id)
         self._require(membership, "device_type.create")
+        if _stack_access(payload.capabilities) is not None:
+            self._require(membership, "device_type.host_access")
         if self.device_types.get_by_name(organization_id=organization_id, name=payload.name):
             raise ConflictError(
                 "device_type_exists",
@@ -329,6 +341,8 @@ class FleetService:
             if field in payload.model_fields_set:
                 setattr(device_type, field, getattr(payload, field))
         if payload.capabilities is not None:
+            if _stack_access(payload.capabilities) != _stack_access(device_type.capabilities):
+                self._require(membership, "device_type.host_access")
             device_type.capabilities = payload.capabilities
         if payload.metadata is not None:
             device_type.metadata_ = payload.metadata

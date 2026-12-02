@@ -161,10 +161,11 @@ func envLines(env map[string]string) []byte {
 }
 
 // dotenvQuote quotes v for Compose's dotenv parser: single quotes are taken
-// literally (also across lines); a value with a single quote goes in double
-// quotes, where \\, \", \$ and \n are the escapes.
+// literally (also across lines); a value with a single quote, or ending in a
+// backslash (which would escape the closing quote), goes in double quotes,
+// where \\, \", \$ and \n are the escapes.
 func dotenvQuote(v string) string {
-	if !strings.Contains(v, "'") {
+	if !strings.Contains(v, "'") && !strings.HasSuffix(v, `\`) {
 		return "'" + v + "'"
 	}
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "\n", `\n`, "\r", `\r`)

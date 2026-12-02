@@ -238,6 +238,9 @@ class StackService(BaseModel):
     def _check_binds(cls, value: list[str]) -> list[str]:
         targets = set()
         for entry in value:
+            if "$" in entry:
+                # Compose would fill it in on the device, after the host access check.
+                raise ValueError(f"{entry!r}: write the paths out; ${{...}} is not allowed in host paths")
             match = _BIND_RE.fullmatch(entry)
             if match is None or any(".." in path.split("/") for path in (match[1], match[2])):
                 raise ValueError(f"{entry!r} is not /path/on/device:/path/in/container or ...:ro")
@@ -329,13 +332,17 @@ def _check_services(services: list[StackService]) -> list[StackService]:
 
     for name in names:
         visit(name, [])
-    seen: dict[tuple[str | None, int, str], str] = {}
+    # (port, protocol) -> [(address or None for all addresses, service)]
+    seen: dict[tuple[int, str], list[tuple[str | None, str]]] = {}
     for service in services:
         for binding in docker_host_ports({"ports": service.ports}):
-            key = (binding.host_ip, binding.port, binding.protocol)
-            if key in seen:
-                raise ValueError(f"{seen[key]} and {service.name} both publish host port {binding.port}")
-            seen[key] = service.name
+            address = None if binding.host_ip in (None, "0.0.0.0", "::") else binding.host_ip
+            taken = seen.setdefault((binding.port, binding.protocol), [])
+            for other_address, other in taken:
+                # All addresses overlap any one address; two distinct addresses do not.
+                if address is None or other_address is None or address == other_address:
+                    raise ValueError(f"{other} and {service.name} both publish host port {binding.port}")
+            taken.append((address, service.name))
     return services
 
 
@@ -420,7 +427,8 @@ def _compact(value: dict[str, Any]) -> dict[str, Any]:
     for key, item in value.items():
         if isinstance(item, dict):
             item = _compact(item) if key != "environment" and key != "depends_on" else item
-        if item is None or item is False or item == [] or item == {}:
+        # command: [] is kept: it turns the image's default command off.
+        if item is None or item is False or (item == [] and key != "command") or item == {}:
             continue
         out[key] = item
     return out

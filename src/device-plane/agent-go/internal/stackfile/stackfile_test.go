@@ -159,3 +159,16 @@ func TestAnonymousVolumesAndTopLevelSecretsAreReported(t *testing.T) {
 		t.Error("anonymous volume kept")
 	}
 }
+
+func TestNetworkAliasesAreReported(t *testing.T) {
+	p, err := Read([]byte(`{"services":{"api":{"image":"a","networks":{"back":{"aliases":["api2"]},"front":{}}},"web":{"image":"w","networks":{"front":null}}}}`), "", func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.Warnings, "\n"); got != "api: networks.back.aliases left out (a stack attaches services to networks by name only)" {
+		t.Errorf("warnings %q", got)
+	}
+	if got := asJSON(t, p.Services[0]["networks"]); got != `["back","front"]` {
+		t.Errorf("networks %s", got)
+	}
+}

@@ -195,6 +195,9 @@ func (p *Project) service(name string, raw map[string]any, dir string, getenv fu
 	} else if res != nil {
 		out["resources"] = res
 	}
+	if settings := networkSettings(raw["networks"]); len(settings) > 0 {
+		p.warn("%s: %s left out (a stack attaches services to networks by name only)", name, strings.Join(settings, ", "))
+	}
 	if nets := networks(raw["networks"]); len(nets) > 0 {
 		out["networks"] = nets
 	}
@@ -495,6 +498,21 @@ func resources(raw map[string]any) (map[string]any, error) {
 		return nil, nil
 	}
 	return out, nil
+}
+
+// networkSettings lists what a service sets on its networks beyond joining
+// them ("networks.backend.aliases"); Compose writes null when there is nothing.
+func networkSettings(v any) []string {
+	m, _ := v.(map[string]any)
+	var out []string
+	for name, settings := range m {
+		attach, _ := settings.(map[string]any)
+		for key := range attach {
+			out = append(out, "networks."+name+"."+key)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func networks(v any) []string {
