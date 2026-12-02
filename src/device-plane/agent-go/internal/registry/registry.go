@@ -161,6 +161,18 @@ func (d Docker) Push(ctx context.Context, local, target string) error {
 	return d.signedIn(ctx, "push", target)
 }
 
+// Buildx runs `docker buildx ARGS` signed in to the registry only (as Push),
+// with the user's own builders: they live in the docker config directory,
+// which a signed-in run replaces, so BUILDX_CONFIG points back at them.
+func (d Docker) Buildx(ctx context.Context, args ...string) error {
+	if os.Getenv("BUILDX_CONFIG") == "" {
+		if err := os.Setenv("BUILDX_CONFIG", filepath.Join(d.ConfigDir, "buildx")); err != nil {
+			return err
+		}
+	}
+	return d.signedIn(ctx, append([]string{"buildx"}, args...)...)
+}
+
 // Pull pulls target.
 func (d Docker) Pull(ctx context.Context, target string) error {
 	return d.signedIn(ctx, "pull", target)

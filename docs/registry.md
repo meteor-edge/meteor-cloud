@@ -63,8 +63,9 @@ cd my-project && meteorcli stack push    # reads compose.yaml
    your shell or `.env` ends up in the stack (a bare `- HOME` stays `${HOME}`). Image names are the
    exception: `image: web:${TAG:-1.0}` uses `$TAG` from your shell (even when set empty), then
    `.env`, as `docker compose build` does.
-2. Builds the services with `build:` (`docker compose build`) and pushes each image to the
-   organization's namespace: its own tag, or `--tag` (default: the time, such as `20261201-2215`).
+2. Builds the services with `build:` for the devices' platforms and pushes each as one
+   multi-platform image to the organization's namespace: its own tag, or `--tag` (default: the time,
+   such as `20261201-2215`). See [Building for Raspberry Pi](#building-for-raspberry-pi).
 3. Saves the next version (`--version` for another). The server pins every image to its digest and
    renders the `compose.yaml` devices get. A stack that exists keeps its Compose project, env,
    secrets and device types; the stack name is the Compose project name unless `--name` is given.
@@ -81,6 +82,8 @@ cd my-project && meteorcli stack push    # reads compose.yaml
 - Two built services that would be pushed to the same tag are refused before anything is built.
 - `--no-build` uses images pushed already; `--dry-run` prints the stack and touches nothing;
   `--device-type ID` (repeatable) picks device types.
+- `meteorcli stack build` builds the `build:` services the same way without pushing or saving
+  anything, to check they build (see below).
 - `meteorcli stack ls` lists stacks (newest version each); `meteorcli stack get NAME` prints one.
 - API (HTTP Basic, password = the token): `GET /api/v1/registry/stacks`, `GET …/stacks/{name}`,
   `POST …/stacks` with the stack builder's body. Other tokens get `403 stack_push_not_allowed`; a
@@ -88,6 +91,31 @@ cd my-project && meteorcli stack push    # reads compose.yaml
 - `meteorcli` builds for Linux (amd64, arm64, 32-bit ARM); on macOS or Windows run it in WSL, a Linux VM
   or the CI runner.
 
+
+### Building for Raspberry Pi
+
+A laptop is usually `linux/amd64` and a Raspberry Pi 4 or 5 on a 64-bit OS is `linux/arm64`, so an
+image built the plain way does not start on the Pi (`exec format error`). `stack build` and
+`stack push` build with [`docker buildx bake`](https://docs.docker.com/build/bake/) for several
+platforms at once: by default **`linux/arm64,linux/amd64`** (64-bit Pi and other arm64 boards, and
+PCs). meteorcli knows nothing about your fleet, so give others with `--platform`, for example
+`--platform linux/arm/v7` for a 32-bit Pi OS.
+
+```bash
+meteorcli stack build                          # check it builds for Pi and PC; nothing is pushed
+meteorcli stack build --platform linux/arm64   # one platform: loaded into local Docker to try
+meteorcli stack push                           # builds both, pushes one multi-platform image per service
+```
+
+- Devices pull the platform they run on from the multi-platform image; the stack pins its digest.
+- Several platforms need a buildx builder with the `docker-container` driver: meteorcli makes one
+  named `meteorcli` the first time (`--builder NAME` uses another).
+- Building for another CPU than the machine's runs under QEMU emulation, which is slower. Docker
+  Desktop has it; on Linux install it once with
+  `docker run --privileged --rm tonistiigi/binfmt --install arm64` (meteorcli says so when a build
+  fails for that reason).
+- With several platforms, `stack build` keeps the result only in the build cache: Docker can hold
+  one platform of an image locally.
 ## Images page
 
 Console → **Software → Artifacts → Docker images → Registry images** lists the organization's images with tags, digest, platforms, size,
@@ -214,7 +242,11 @@ You need a host name for the registry, normally `registry.<domain>` ([DNS](dns.m
 
 On a laptop use `REGISTRY_PUBLIC_HOST=localhost:5000` and
 `REGISTRY_TOKEN_REALM=http://localhost:8000/api/v1/registry/token`; Docker accepts plain HTTP on
-`localhost` only. Traefik gets a certificate for the registry host when `PLATFORM_DOMAIN` is set.
+`localhost` only. A registry on a private address (`192.168.0.119:5000`) needs that address in
+Docker's `insecure-registries`. `meteorcli login` uses plain HTTP for localhost and for a private
+address, and `meteorcli login localhost:5000` follows a private sign-in URL and saves the host the
+server reports. The token is not sent to any other HTTP address. Traefik gets a certificate for the
+registry host when `PLATFORM_DOMAIN` is set.
 
 **Helm**:
 

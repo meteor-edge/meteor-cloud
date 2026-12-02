@@ -5,10 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	goruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -64,13 +68,15 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-// runStack is `meteorcli stack push|ls|get`.
+// runStack is `meteorcli stack build|push|ls|get`.
 func runStack(ctx context.Context, env *Env, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(env.Stderr, "Usage: meteorcli stack push|ls|get ...   (meteorcli stack push -h for its options)")
+		fmt.Fprintln(env.Stderr, "Usage: meteorcli stack build|push|ls|get ...   (meteorcli stack push -h for its options)")
 		return 2
 	}
 	switch args[0] {
+	case "build":
+		return runStackBuild(ctx, env, args[1:])
 	case "push":
 		return runStackPush(ctx, env, args[1:])
 	case "ls", "list":
@@ -78,12 +84,88 @@ func runStack(ctx context.Context, env *Env, args []string) int {
 	case "get":
 		return runStackGet(ctx, env, args[1:])
 	}
-	fmt.Fprintf(env.Stderr, "Unknown stack command %q: use push, ls or get.\n", args[0])
+	fmt.Fprintf(env.Stderr, "Unknown stack command %q: use build, push, ls or get.\n", args[0])
 	return 2
+}
+
+// runStackBuild is `meteorcli stack build`: build the Compose file's build:
+// services for the devices' platforms, without pushing or saving anything,
+// to check that they build. One platform is loaded into local Docker.
+func runStackBuild(ctx context.Context, env *Env, args []string) int {
+	var file, platform, builder string
+	fl := newFlags(env, "stack build", "[-f compose.yaml] [--platform linux/arm64,linux/amd64] [SERVICE ...]")
+	fl.StringVar(&file, "f", "", "Compose file (default: compose.yaml, docker-compose.yml, ... in this directory).")
+	fl.StringVar(&platform, "platform", "", "Platforms to build for, comma-separated (default: "+defaultPlatforms+": 64-bit Raspberry Pi and PCs). With one platform the images are loaded into local Docker.")
+	fl.StringVar(&builder, "builder", "", "buildx builder to use (default: "+builderName+", made the first time).")
+	// Service names may follow the flags, so parseFlags (no arguments) is not used.
+	if err := fl.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	platforms, err := platformList(platform)
+	if err != nil {
+		fmt.Fprintln(env.Stderr, err)
+		return 2
+	}
+	found, err := findComposeFile(file)
+	if err != nil {
+		fmt.Fprintln(env.Stderr, err)
+		return 1
+	}
+	if found == "" {
+		fmt.Fprintln(env.Stderr, "no Compose file here: give one with -f")
+		return 1
+	}
+	p, err := readProject(ctx, env, found)
+	if err != nil {
+		fmt.Fprintln(env.Stderr, err)
+		return 1
+	}
+	var names []string
+	for _, b := range p.Builds {
+		if fl.NArg() == 0 || slices.Contains(fl.Args(), b.Service) {
+			names = append(names, b.Service)
+		}
+	}
+	for _, want := range fl.Args() {
+		if !slices.ContainsFunc(p.Builds, func(b stackfile.Build) bool { return b.Service == want }) {
+			fmt.Fprintf(env.Stderr, "%s is not a service with build: in %s\n", want, found)
+			return 1
+		}
+	}
+	if len(names) == 0 {
+		fmt.Fprintln(env.Stdout, "Nothing to build: no service has build:. Its images are pulled as they are.")
+		return 0
+	}
+	if builder, err = ensureBuilder(ctx, env, builder); err != nil {
+		fmt.Fprintln(env.Stderr, err)
+		return 1
+	}
+	bake := []string{"buildx", "bake", "-f", found, "--builder", builder}
+	for _, name := range names {
+		bake = append(bake, "--set", name+".platform="+strings.Join(platforms, ","))
+	}
+	if len(platforms) == 1 {
+		bake = append(bake, "--load")
+	}
+	fmt.Fprintf(env.Stdout, "Building %s for %s\n", strings.Join(names, ", "), strings.Join(platforms, ", "))
+	if err := docker(ctx, env, append(bake, names...)...); err != nil {
+		fmt.Fprintln(env.Stderr, buildFailed(err, platforms))
+		return 1
+	}
+	if len(platforms) == 1 {
+		fmt.Fprintf(env.Stdout, "Built for %s and loaded into Docker. meteorcli stack push builds and pushes them.\n", platforms[0])
+	} else {
+		fmt.Fprintf(env.Stdout, "Built for %s. Docker keeps one platform locally only: use --platform to load one, or meteorcli stack push to push them all.\n", strings.Join(platforms, ", "))
+	}
+	return 0
 }
 
 type pushOptions struct {
 	file, name, version, host, tag, description string
+	platform, builder                           string
 	sets, secrets, deviceTypes                  multi
 	noBuild, dryRun                             bool
 }
@@ -100,6 +182,8 @@ func runStackPush(ctx context.Context, env *Env, args []string) int {
 	fl.Var(&o.sets, "set", "SERVICE=IMAGE, or SERVICE=:TAG for a new tag of its image (repeatable).")
 	fl.Var(&o.secrets, "secret", "NAME of a ${NAME} whose value each deploy gives, encrypted (repeatable).")
 	fl.Var(&o.deviceTypes, "device-type", "ID of a device type the stack is for (repeatable; default: the last version's).")
+	fl.StringVar(&o.platform, "platform", "", "Platforms to build for, comma-separated (default: "+defaultPlatforms+": 64-bit Raspberry Pi and PCs).")
+	fl.StringVar(&o.builder, "builder", "", "buildx builder to use (default: "+builderName+", made the first time).")
 	fl.BoolVar(&o.noBuild, "no-build", false, "Do not build or push services with build: (their images must be pushed already).")
 	fl.BoolVar(&o.dryRun, "dry-run", false, "Print the stack that would be saved; build, push and save nothing.")
 	if code, done := parseFlags(fl, args); done {
@@ -107,6 +191,10 @@ func runStackPush(ctx context.Context, env *Env, args []string) int {
 	}
 	if fl.NArg() != 0 {
 		fl.Usage()
+		return 2
+	}
+	if _, err := platformList(o.platform); err != nil {
+		fmt.Fprintln(env.Stderr, err)
 		return 2
 	}
 	d, err := signedInDocker(env, o.host)
@@ -169,36 +257,10 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 
 	project := ""
 	if file != "" {
-		dir, err := filepath.Abs(filepath.Dir(file))
+		p, err := readProject(ctx, env, file)
 		if err != nil {
 			return registry.StackSave{}, err
 		}
-		dotenv, err := readDotenv(filepath.Join(dir, ".env"))
-		if err != nil {
-			return registry.StackSave{}, err
-		}
-		// Compose reads the file without the developer's variables (no .env, a
-		// cleaned environment): "- DB_PASSWORD" must stay a reference, never
-		// become the local value. Image names are filled in below, from the
-		// shell and then .env, as Compose does when it builds.
-		environ := configEnviron(os.Environ(), dotenv)
-		out, err := dockerOutput(ctx, env, environ,
-			"compose", "--env-file", os.DevNull, "-f", file, "config", "--format", "json", "--no-interpolate")
-		if err != nil {
-			return registry.StackSave{}, err
-		}
-		// As Compose: a variable set in the shell wins, even when empty; then .env.
-		getenv := func(name string) string {
-			if v, ok := lookupEnv(name); ok {
-				return v
-			}
-			return dotenv[name]
-		}
-		p, err := stackfile.Read(out, dir, getenv)
-		if err != nil {
-			return registry.StackSave{}, fmt.Errorf("%s: %w", file, err)
-		}
-		p.References = append(p.References, keepReferences(p.Services, environ)...)
 		for _, w := range p.Warnings {
 			fmt.Fprintf(env.Stderr, "warning: %s\n", w)
 		}
@@ -284,6 +346,41 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 	return save, nil
 }
 
+// readProject reads a Compose file for stack build and push.
+func readProject(ctx context.Context, env *Env, file string) (stackfile.Project, error) {
+	dir, err := filepath.Abs(filepath.Dir(file))
+	if err != nil {
+		return stackfile.Project{}, err
+	}
+	dotenv, err := readDotenv(filepath.Join(dir, ".env"))
+	if err != nil {
+		return stackfile.Project{}, err
+	}
+	// Compose reads the file without the developer's variables (no .env, a
+	// cleaned environment): "- DB_PASSWORD" must stay a reference, never
+	// become the local value. Image names are filled in below, from the
+	// shell and then .env, as Compose does when it builds.
+	environ := configEnviron(os.Environ(), dotenv)
+	out, err := dockerOutput(ctx, env, environ,
+		"compose", "--env-file", os.DevNull, "-f", file, "config", "--format", "json", "--no-interpolate")
+	if err != nil {
+		return stackfile.Project{}, err
+	}
+	// As Compose: a variable set in the shell wins, even when empty; then .env.
+	getenv := func(name string) string {
+		if v, ok := lookupEnv(name); ok {
+			return v
+		}
+		return dotenv[name]
+	}
+	p, err := stackfile.Read(out, dir, getenv)
+	if err != nil {
+		return stackfile.Project{}, fmt.Errorf("%s: %w", file, err)
+	}
+	p.References = append(p.References, keepReferences(p.Services, environ)...)
+	return p, nil
+}
+
 func findComposeFile(given string) (string, error) {
 	if given != "" {
 		if _, err := os.Stat(given); err != nil {
@@ -327,27 +424,132 @@ func buildAndPush(ctx context.Context, env *Env, d registry.Docker, file string,
 		targets[b.Service] = target
 		names = append(names, b.Service)
 	}
-	if !o.dryRun {
-		if err := docker(ctx, env, append([]string{"compose", "-f", file, "build"}, names...)...); err != nil {
-			return err
-		}
-	}
 	for _, b := range builds {
-		target := targets[b.Service]
-		svc := serviceNamed(services, b.Service)
-		svc["image"] = target
-		if o.dryRun {
-			continue
-		}
-		if err := d.Push(ctx, b.Image, target); err != nil {
-			return fmt.Errorf("service %s: %w", b.Service, err)
-		}
-		fmt.Fprintf(env.Stdout, "Pushed %s\n", target)
-		if digest := repoDigest(ctx, env, target); digest != "" {
-			svc["image_digest"] = digest
+		serviceNamed(services, b.Service)["image"] = targets[b.Service]
+	}
+	if o.dryRun {
+		return nil
+	}
+	platforms, err := platformList(o.platform)
+	if err != nil {
+		return err
+	}
+	builder, err := ensureBuilder(ctx, env, o.builder)
+	if err != nil {
+		return err
+	}
+	meta, err := os.CreateTemp("", "meteorcli-bake-*.json")
+	if err != nil {
+		return err
+	}
+	_ = meta.Close()
+	defer os.Remove(meta.Name())
+	// One bake builds every service for every platform and pushes each as one
+	// multi-platform image; devices pull the platform they run on.
+	args := []string{"bake", "-f", file, "--builder", builder, "--push", "--metadata-file", meta.Name()}
+	for _, name := range names {
+		args = append(args, "--set", name+".tags="+targets[name], "--set", name+".platform="+strings.Join(platforms, ","))
+	}
+	fmt.Fprintf(env.Stdout, "Building %s for %s\n", strings.Join(names, ", "), strings.Join(platforms, ", "))
+	if err := d.Buildx(ctx, append(args, names...)...); err != nil {
+		return buildFailed(err, platforms)
+	}
+	digests, err := bakeDigests(meta.Name())
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		fmt.Fprintf(env.Stdout, "Pushed %s\n", targets[name])
+		if digest := digests[name]; digest != "" {
+			serviceNamed(services, name)["image_digest"] = digest
 		}
 	}
 	return nil
+}
+
+// defaultPlatforms are 64-bit Raspberry Pi (and other arm64 boards) and PCs.
+const defaultPlatforms = "linux/arm64,linux/amd64"
+
+// builderName is the buildx builder meteorcli makes when none is given: the
+// docker driver of a plain Docker install cannot build several platforms.
+const builderName = "meteorcli"
+
+var platformRe = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9_]+(/v[0-9]+)?$`)
+
+// platformList splits "linux/arm64,linux/amd64"; empty means defaultPlatforms.
+func platformList(text string) ([]string, error) {
+	if strings.TrimSpace(text) == "" {
+		text = defaultPlatforms
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range strings.Split(text, ",") {
+		p = strings.TrimSpace(p)
+		if !platformRe.MatchString(p) {
+			return nil, fmt.Errorf("--platform %q: use os/arch such as linux/arm64 or linux/arm/v7", p)
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// ensureBuilder returns the builder to use: the one given, else meteorcli's
+// own docker-container builder, made the first time.
+func ensureBuilder(ctx context.Context, env *Env, given string) (string, error) {
+	if given != "" {
+		return given, nil
+	}
+	if _, err := dockerOutput(ctx, env, nil, "buildx", "inspect", builderName); err == nil {
+		return builderName, nil
+	}
+	fmt.Fprintf(env.Stdout, "Making the buildx builder %s (multi-platform builds)\n", builderName)
+	if err := docker(ctx, env, "buildx", "create", "--name", builderName, "--driver", "docker-container"); err != nil {
+		return "", fmt.Errorf("could not make the buildx builder %s: %w", builderName, err)
+	}
+	return builderName, nil
+}
+
+// buildFailed adds how to build for other CPUs when that is the likely cause.
+func buildFailed(err error, platforms []string) error {
+	var foreign []string
+	for _, p := range platforms {
+		if arch := strings.Split(p, "/")[1]; arch != goruntime.GOARCH {
+			foreign = append(foreign, arch)
+		}
+	}
+	if len(foreign) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w\nBuilding for %s on this %s machine needs QEMU emulation. On Linux, install it once with:\n  docker run --privileged --rm tonistiigi/binfmt --install %s\n(Docker Desktop has it.) Or build for this machine only: --platform linux/%s",
+		err, strings.Join(foreign, ", "), goruntime.GOARCH, strings.Join(foreign, ","), goruntime.GOARCH)
+}
+
+// bakeDigests reads the image digest of each target from a bake metadata file.
+func bakeDigests(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var meta map[string]json.RawMessage
+	if len(bytes.TrimSpace(data)) == 0 {
+		return map[string]string{}, nil
+	}
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return nil, fmt.Errorf("reading the build's metadata: %w", err)
+	}
+	out := map[string]string{}
+	for target, raw := range meta {
+		var t struct {
+			Digest string `json:"containerimage.digest"`
+		}
+		if json.Unmarshal(raw, &t) == nil && strings.HasPrefix(t.Digest, "sha256:") {
+			out[target] = t.Digest
+		}
+	}
+	return out, nil
 }
 
 // pushTarget is where a built image goes: its own name when it is in the
@@ -373,26 +575,6 @@ func splitTag(image string) (repo, tag string) {
 		return image, ""
 	}
 	return image[:i], image[i+1:]
-}
-
-// repoDigest returns the digest the registry gave target, "" when unknown
-// (the server then pins the tag).
-func repoDigest(ctx context.Context, env *Env, target string) string {
-	out, err := dockerOutput(ctx, env, nil, "image", "inspect", "--format", "{{json .RepoDigests}}", target)
-	if err != nil {
-		return ""
-	}
-	var digests []string
-	if json.Unmarshal(bytes.TrimSpace(out), &digests) != nil {
-		return ""
-	}
-	repo, _ := splitTag(target)
-	for _, entry := range digests {
-		if r, digest, ok := strings.Cut(entry, "@"); ok && r == repo {
-			return digest
-		}
-	}
-	return ""
 }
 
 // checkSets refuses a --set that is not SERVICE=IMAGE or SERVICE=:TAG, or

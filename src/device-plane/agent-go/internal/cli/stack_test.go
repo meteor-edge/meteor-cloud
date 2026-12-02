@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +79,14 @@ func stackEnv(t *testing.T, config string) (*Env, *bytes.Buffer, *bytes.Buffer, 
 		if args[0] == "--config" {
 			args = append([]string{"--config", "TMP"}, args[2:]...)
 		}
+		// A pushing bake reports each target's digest in its metadata file.
+		for i, a := range args {
+			if a == "--metadata-file" {
+				_ = os.WriteFile(args[i+1], []byte(`{"web":{"containerimage.digest":"sha256:`+strings.Repeat("b", 64)+`"}}`), 0o600)
+				args = append(append([]string{}, args[:i+1]...), append([]string{"META"}, args[i+2:]...)...)
+				break
+			}
+		}
 		calls = append(calls, args)
 		return nil
 	}
@@ -89,8 +98,8 @@ func stackEnv(t *testing.T, config string) (*Env, *bytes.Buffer, *bytes.Buffer, 
 		switch {
 		case args[0] == "compose":
 			return []byte(config), nil
-		case args[0] == "image":
-			return []byte(`["other/x@sha256:0000","` + stackHost + `/acme/shop-web@sha256:` + strings.Repeat("b", 64) + `"]` + "\n"), nil
+		case args[0] == "buildx" && args[1] == "inspect":
+			return []byte("Name: meteorcli\n"), nil
 		}
 		return nil, errors.New("unexpected")
 	}
@@ -118,10 +127,8 @@ func TestStackPushBuildsPushesAndSaves(t *testing.T) {
 	target := stackHost + "/acme/shop-web:20261201-2215"
 	want := strings.Join([]string{
 		"compose --env-file /dev/null -f compose.yaml config --format json --no-interpolate",
-		"compose -f compose.yaml build web",
-		"tag shop-web " + target,
-		"--config TMP push " + target,
-		"image inspect --format {{json .RepoDigests}} " + target,
+		"buildx inspect meteorcli",
+		"--config TMP buildx bake -f compose.yaml --builder meteorcli --push --metadata-file META --set web.tags=" + target + " --set web.platform=linux/arm64,linux/amd64 web",
 	}, "\n")
 	if got := joinCalls(*calls); got != want {
 		t.Fatalf("docker calls\n%s\nwant\n%s", got, want)
@@ -408,6 +415,108 @@ func TestRealComposeKeepsBareEntriesAsReferences(t *testing.T) {
 	for _, want := range []string{`"HOME": "${HOME}"`, `"DOCKER_PASSWORD": "${DOCKER_PASSWORD}"`, `"PATH": "${PATH}"`, `"LITERAL": "x"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %s in\n%s", want, out)
+		}
+	}
+}
+
+func TestStackPushBuildsForTheGivenPlatformsWithTheGivenBuilder(t *testing.T) {
+	env, stdout, stderr, _, calls := stackEnv(t, shopConfig)
+	if code := runStack(context.Background(), env, []string{"push", "--platform", "linux/arm/v7, linux/arm64", "--builder", "ci"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	got := joinCalls(*calls)
+	if strings.Contains(got, "buildx inspect") || !strings.Contains(got, "--builder ci") || !strings.Contains(got, "--set web.platform=linux/arm/v7,linux/arm64") {
+		t.Errorf("docker calls\n%s", got)
+	}
+	if !strings.Contains(stdout.String(), "Building web for linux/arm/v7, linux/arm64") {
+		t.Errorf("stdout %s", stdout)
+	}
+	if code := runStack(context.Background(), env, []string{"push", "--platform", "arm64"}); code != 2 || !strings.Contains(stderr.String(), "use os/arch") {
+		t.Errorf("exit %d: %s", code, stderr)
+	}
+}
+
+func TestStackPushMakesItsBuilderOnce(t *testing.T) {
+	env, _, stderr, _, calls := stackEnv(t, shopConfig)
+	inner := dockerOutput
+	dockerOutput = func(ctx context.Context, e *Env, environ []string, args ...string) ([]byte, error) {
+		if args[0] == "buildx" {
+			*calls = append(*calls, args)
+			return nil, errors.New("no builder")
+		}
+		return inner(ctx, e, environ, args...)
+	}
+	if code := runStack(context.Background(), env, []string{"push"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got := joinCalls(*calls); !strings.Contains(got, "buildx create --name meteorcli --driver docker-container") {
+		t.Errorf("docker calls\n%s", got)
+	}
+}
+
+func TestStackBuild(t *testing.T) {
+	env, stdout, stderr, fake, calls := stackEnv(t, shopConfig)
+	stackAPI = func(context.Context, registry.Account) (stackClient, error) {
+		t.Fatal("stack build reached the server")
+		return nil, nil
+	}
+	if code := runStack(context.Background(), env, []string{"build"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	want := "buildx bake -f compose.yaml --builder meteorcli --set web.platform=linux/arm64,linux/amd64 web"
+	if got := joinCalls(*calls); !strings.HasSuffix(got, want) || strings.Contains(got, "--push") || strings.Contains(got, "--config") {
+		t.Errorf("docker calls\n%s\nwant last\n%s", got, want)
+	}
+	if !strings.Contains(stdout.String(), "Docker keeps one platform locally only") {
+		t.Errorf("stdout %s", stdout)
+	}
+	// One platform is loaded into local Docker.
+	*calls = nil
+	stdout.Reset()
+	if code := runStack(context.Background(), env, []string{"build", "--platform", "linux/arm64", "web"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got := joinCalls(*calls); !strings.HasSuffix(got, "--set web.platform=linux/arm64 --load web") {
+		t.Errorf("docker calls\n%s", got)
+	}
+	if code := runStack(context.Background(), env, []string{"build", "db"}); code != 1 || !strings.Contains(stderr.String(), "db is not a service with build:") {
+		t.Errorf("exit %d: %s", code, stderr)
+	}
+	if len(fake.pushed) != 0 {
+		t.Error("saved")
+	}
+}
+
+func TestStackBuildWithNothingToBuild(t *testing.T) {
+	env, stdout, stderr, _, calls := stackEnv(t, `{"name":"s","services":{"db":{"image":"postgres:16"}}}`)
+	if code := runStack(context.Background(), env, []string{"build"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if len(*calls) != 1 || !strings.Contains(stdout.String(), "Nothing to build") {
+		t.Errorf("calls %s stdout %s", joinCalls(*calls), stdout)
+	}
+}
+
+func TestBuildFailureExplainsEmulation(t *testing.T) {
+	err := buildFailed(errors.New("exec format error"), []string{"linux/arm64", "linux/amd64", "linux/riscv64"})
+	if goruntime.GOARCH == "amd64" && (!strings.Contains(err.Error(), "tonistiigi/binfmt --install arm64,riscv64") || !strings.Contains(err.Error(), "exec format error")) {
+		t.Errorf("%v", err)
+	}
+	if got := buildFailed(errors.New("x"), []string{"linux/" + goruntime.GOARCH}); got.Error() != "x" {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestPlatformList(t *testing.T) {
+	if got, _ := platformList(""); strings.Join(got, ",") != defaultPlatforms {
+		t.Errorf("default %v", got)
+	}
+	if got, err := platformList("linux/arm64, linux/arm64,linux/arm/v7"); err != nil || strings.Join(got, ",") != "linux/arm64,linux/arm/v7" {
+		t.Errorf("%v %v", got, err)
+	}
+	for _, bad := range []string{"arm64", "linux/", "linux/arm64;rm"} {
+		if _, err := platformList(bad); err == nil {
+			t.Errorf("%q accepted", bad)
 		}
 	}
 }
