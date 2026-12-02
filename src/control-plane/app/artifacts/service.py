@@ -1109,6 +1109,55 @@ class ArtifactService:
         if key is not None:
             self._discard_object(key)
 
+    def delete_all_versions(self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID) -> None:
+        """Delete every version of the artifact (same kind and name), or none.
+
+        Raise ConflictError (``artifact_in_use``) when a version was deployed: deploy history and
+        rollbacks use it. Stored objects go once no other artifact uses them.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.delete")
+        # Before anything is read, as in prune: no version can be added meanwhile.
+        self.artifacts.lock_names(organization_id=organization_id)
+        artifact = self._require_artifact(organization_id, artifact_id)
+        versions = self._package_versions(artifact)
+        counts = self._deployment_counts([item.id for item in versions])
+        deployed = [item.version for item in versions if counts.get(item.id)]
+        if deployed:
+            raise ConflictError(
+                "artifact_in_use",
+                f"{artifact.name} has deployed versions ({', '.join(deployed)}); they are kept so the deploy "
+                "history and rollbacks can use them. Delete the other versions one by one, or prune them.",
+            )
+        doomed = {item.id for item in versions}
+        keys = {
+            item.storage_key
+            for item in versions
+            if item.storage_key and all(other.id in doomed for other in self._sharing(item))
+        }
+        for item in versions:
+            self.artifacts.delete(item)
+        self.audit.record(
+            actor=actor,
+            organization_id=organization_id,
+            action="artifact.delete",
+            resource_type="artifact",
+            resource_id=artifact.id,
+            metadata={
+                "name": artifact.name,
+                "kind": artifact.kind.value,
+                "deleted_versions": [item.version for item in versions],
+            },
+        )
+        try:
+            self.session.commit()
+        except IntegrityError as exc:
+            # A Deploy of one of them started meanwhile.
+            self.session.rollback()
+            raise ConflictError("artifact_in_use", "A version was deployed meanwhile; nothing was deleted.") from exc
+        for key in sorted(keys):
+            self._discard_object(key)
+
     def _package_versions(self, artifact: Artifact) -> list[Artifact]:
         """All versions of the artifact (same kind, name case-insensitive), newest first."""
         return list(

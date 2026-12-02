@@ -1,4 +1,4 @@
-import { Upload } from "lucide-react";
+import { Trash2, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import type { ArtifactPackage } from "@/api/fleet";
@@ -14,6 +14,8 @@ type ArtifactPackageTableProps = {
   /** Omit the kind column on a page already scoped to one kind. */
   showKind?: boolean;
   onUploadVersion: (pkg: ArtifactPackage) => void;
+  /** Delete the artifact with all its versions. */
+  onDelete?: (pkg: ArtifactPackage) => void;
   emptyMessage?: string;
 };
 
@@ -24,6 +26,7 @@ export function ArtifactPackageTable({
   canManage,
   showKind = true,
   onUploadVersion,
+  onDelete,
   emptyMessage = "No artifacts yet.",
 }: ArtifactPackageTableProps) {
   const columnCount = 5 + (showKind ? 1 : 0) + (canManage ? 1 : 0);
@@ -90,7 +93,7 @@ export function ArtifactPackageTable({
                 </td>
                 {canManage && (
                   <td className="px-3 py-3">
-                    <div className="flex justify-end">
+                    <div className="flex justify-end gap-2">
                       {/* Image artifacts get new versions from registry pushes, not uploads. */}
                       {(pkg.latest.source ?? "file") === "file" && (
                         <Button
@@ -101,6 +104,18 @@ export function ArtifactPackageTable({
                         >
                           <Upload className="mr-1.5 h-4 w-4" aria-hidden />
                           New version
+                        </Button>
+                      )}
+                      {onDelete && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 w-8 p-0 text-muted-foreground hover:border-flare hover:text-flare"
+                          aria-label={`Delete ${pkg.name}`}
+                          title="Delete this artifact and all its versions"
+                          onClick={() => onDelete(pkg)}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden />
                         </Button>
                       )}
                     </div>

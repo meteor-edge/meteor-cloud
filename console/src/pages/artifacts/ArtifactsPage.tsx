@@ -3,10 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
+  deleteArtifactAllVersions,
   listArtifactPackages,
   listDeviceTypes,
   type Artifact,
   type ArtifactKind,
+  type ArtifactPackage,
   type ArtifactPackageListParams,
 } from "@/api/fleet";
 import { ApiError } from "@/api/http";
@@ -81,6 +83,24 @@ export function ArtifactsPage() {
   const canManage = canManageArtifacts(orgQuery.data?.current_user_role);
   const canPublish = canPublishOsImages(orgQuery.data?.current_user_role);
   const { refresh } = useArtifactActions(token, organizationId, setError);
+
+  async function onDeletePackage(pkg: ArtifactPackage) {
+    const versions = pkg.version_count === 1 ? "its version" : `all ${pkg.version_count} versions`;
+    const registry =
+      pkg.latest.source === "registry_image"
+        ? " The images stay in the registry; a new push makes the artifact again."
+        : "";
+    if (!window.confirm(`Delete ${pkg.name} and ${versions}? This cannot be undone.${registry}`)) {
+      return;
+    }
+    setError(null);
+    try {
+      await deleteArtifactAllVersions(token!, organizationId, pkg.latest.id);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not delete the artifact.");
+    }
+  }
 
   const total = packagesQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -164,6 +184,7 @@ export function ArtifactsPage() {
         canManage={canManage}
         showKind={!type}
         onUploadVersion={(pkg) => setUpload(pkg.latest)}
+        onDelete={canManage ? onDeletePackage : undefined}
         emptyMessage={
           packagesQuery.isLoading
             ? "Loading artifacts…"

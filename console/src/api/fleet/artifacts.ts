@@ -136,6 +136,18 @@ export function deleteArtifact(
   });
 }
 
+/** Every version of the artifact (kind and name) of this version, or none when one was deployed. */
+export function deleteArtifactAllVersions(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<void> {
+  return apiRequest<void>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}?all_versions=true`,
+    { method: "DELETE", token },
+  );
+}
+
 /**
  * Uploads with XMLHttpRequest because fetch cannot report upload progress,
  * which matters for multi-gigabyte OS images.

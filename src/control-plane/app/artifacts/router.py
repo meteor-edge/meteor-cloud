@@ -311,9 +311,15 @@ def delete_artifact(
     artifact_id: uuid.UUID,
     current_user: CurrentUser,
     service: ArtifactSvc,
+    all_versions: Annotated[
+        bool, Query(description="Delete every version of this artifact; nothing when one was deployed")
+    ] = False,
 ) -> None:
-    """Delete an artifact for an owner or admin, returning no response body."""
-    service.delete_artifact(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+    """Delete an artifact version, or with ``all_versions`` the whole artifact, returning no body."""
+    if all_versions:
+        service.delete_all_versions(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+    else:
+        service.delete_artifact(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
 
 
 @router.get("/{artifact_id}/download")
