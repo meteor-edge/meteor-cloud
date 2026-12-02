@@ -32,6 +32,9 @@ type Build struct {
 	Service  string
 	Image    string // the image Compose tags the build with
 	Explicit bool   // the Compose file names the image
+	// The image name uses variables; Compose resolves them (with .env) when it
+	// builds, so the CLI asks Compose for the final name before pushing.
+	Interpolated bool
 }
 
 // The fields of a Compose service the stack builder holds, or reads and ignores.
@@ -114,12 +117,13 @@ func (p *Project) service(name string, raw map[string]any, dir string, getenv fu
 	}
 
 	image, _ := raw["image"].(string)
+	interpolated := strings.Contains(image, "$")
 	image = expand(image, getenv)
 	if strings.Contains(image, "${") {
 		return nil, fmt.Errorf("image %q names a variable that is not set", image)
 	}
 	if raw["build"] != nil {
-		b := Build{Service: name, Image: image, Explicit: image != ""}
+		b := Build{Service: name, Image: image, Explicit: image != "", Interpolated: interpolated}
 		if image == "" {
 			b.Image = p.Name + "-" + name // what Compose names it
 		}
@@ -195,7 +199,7 @@ func (p *Project) service(name string, raw map[string]any, dir string, getenv fu
 	} else if res != nil {
 		out["resources"] = res
 	}
-	if nets := networks(raw["networks"]); len(nets) > 0 {
+	if nets := networks(raw["networks"], func(format string, args ...any) { p.warn(name+": "+format, args...) }); len(nets) > 0 {
 		out["networks"] = nets
 	}
 	if devs, err := devices(raw["devices"]); err != nil {
@@ -497,11 +501,26 @@ func resources(raw map[string]any) (map[string]any, error) {
 	return out, nil
 }
 
-func networks(v any) []string {
+// networks returns the named networks a service joins. Settings of an
+// attachment (aliases, a fixed address, ...) cannot be held by a stack, so
+// they are reported through warn.
+func networks(v any, warn func(format string, args ...any)) []string {
 	var out []string
 	switch t := v.(type) {
 	case map[string]any:
-		for name := range t {
+		for name, settings := range t {
+			if m, ok := settings.(map[string]any); ok {
+				var keys []string
+				for key, value := range m {
+					if value != nil && !isEmpty(value) {
+						keys = append(keys, key)
+					}
+				}
+				if len(keys) > 0 {
+					sort.Strings(keys)
+					warn("network %s: %s left out (a stack joins networks by name only)", name, strings.Join(keys, ", "))
+				}
+			}
 			if name != "default" {
 				out = append(out, name)
 			}
@@ -542,4 +561,20 @@ func devices(v any) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func isEmpty(v any) bool {
+	switch t := v.(type) {
+	case string:
+		return t == ""
+	case []any:
+		return len(t) == 0
+	case map[string]any:
+		return len(t) == 0
+	case float64:
+		return t == 0
+	case bool:
+		return !t
+	}
+	return false
 }

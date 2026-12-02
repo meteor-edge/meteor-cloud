@@ -71,7 +71,7 @@ func TestReadsARealComposeConfig(t *testing.T) {
 	if asJSON(t, broker) != asJSON(t, wantBroker) {
 		t.Errorf("mqtt-bridge\n got %s\nwant %s", asJSON(t, broker), asJSON(t, wantBroker))
 	}
-	if !reflect.DeepEqual(p.Builds, []Build{{Service: "camera-app", Image: "camera-app:1.4", Explicit: true}}) {
+	if !reflect.DeepEqual(p.Builds, []Build{{Service: "camera-app", Image: "camera-app:1.4", Explicit: true, Interpolated: true}}) {
 		t.Errorf("builds %+v", p.Builds)
 	}
 	if !reflect.DeepEqual(p.References, []string{"DB_PASSWORD", "FROM_SHELL"}) {
@@ -157,5 +157,26 @@ func TestAnonymousVolumesAndTopLevelSecretsAreReported(t *testing.T) {
 	}
 	if _, ok := p.Services[0]["volumes"]; ok {
 		t.Error("anonymous volume kept")
+	}
+}
+
+func TestNetworkAttachmentSettingsAreReported(t *testing.T) {
+	p, err := Read([]byte(`{"services":{"web":{"image":"a","networks":{"backend":{"aliases":["api"]},"front":null,"edge":{}}}}}`), "", func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(p.Warnings, "\n")
+	if !strings.Contains(joined, "web: network backend: aliases left out") || strings.Contains(joined, "front") || strings.Contains(joined, "edge") {
+		t.Errorf("warnings:\n%s", joined)
+	}
+	if got := asJSON(t, p.Services[0]["networks"]); got != `["backend","edge","front"]` {
+		t.Errorf("networks %s", got)
+	}
+}
+
+func TestBuildImagesWithVariablesAreMarked(t *testing.T) {
+	p := read(t, "/elsewhere", nil)
+	if !p.Builds[0].Interpolated {
+		t.Errorf("%+v", p.Builds[0])
 	}
 }

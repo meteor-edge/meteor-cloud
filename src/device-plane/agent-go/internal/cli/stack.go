@@ -189,8 +189,16 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 		if err := getLatest(); err != nil {
 			return registry.StackSave{}, err
 		}
+		// Bad --set values fail here, before anything is built or pushed.
+		if err := checkSets(services, o.sets); err != nil {
+			return registry.StackSave{}, err
+		}
 		if len(p.Builds) > 0 && !o.noBuild {
-			if err := buildAndPush(ctx, env, d, file, p.Builds, services, o); err != nil {
+			builds, err := resolveBuildImages(ctx, env, file, p.Builds)
+			if err != nil {
+				return registry.StackSave{}, err
+			}
+			if err := buildAndPush(ctx, env, d, file, builds, services, o); err != nil {
 				return registry.StackSave{}, err
 			}
 		}
@@ -273,12 +281,17 @@ func buildAndPush(ctx context.Context, env *Env, d registry.Docker, file string,
 		tag = now().UTC().Format("20060102-1504")
 	}
 	targets := map[string]string{}
+	owners := map[string]string{}
 	var names []string
 	for _, b := range builds {
 		target, err := pushTarget(d.Account, b, tag)
 		if err != nil {
 			return fmt.Errorf("service %s: %w", b.Service, err)
 		}
+		if other, taken := owners[target]; taken {
+			return fmt.Errorf("services %s and %s would both push %s; give one of them another image name", other, b.Service, target)
+		}
+		owners[target] = b.Service
 		targets[b.Service] = target
 		names = append(names, b.Service)
 	}
@@ -350,16 +363,64 @@ func repoDigest(ctx context.Context, env *Env, target string) string {
 	return ""
 }
 
-func applySets(services []map[string]any, sets []string) error {
+// resolveBuildImages gives each build the image name Compose builds it as.
+// The file is read without interpolation, so a name such as web:${TAG:-1.0}
+// is resolved by Compose itself, with the same .env and shell it builds with.
+func resolveBuildImages(ctx context.Context, env *Env, file string, builds []stackfile.Build) ([]stackfile.Build, error) {
+	needed := false
+	for _, b := range builds {
+		needed = needed || b.Interpolated
+	}
+	if !needed {
+		return builds, nil
+	}
+	out, err := dockerOutput(ctx, env, "compose", "-f", file, "config", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	var resolved struct {
+		Services map[string]struct {
+			Image string `json:"image"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(out, &resolved); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	result := make([]stackfile.Build, len(builds))
+	for i, b := range builds {
+		if b.Interpolated {
+			image := resolved.Services[b.Service].Image
+			if image == "" || strings.Contains(image, "$") {
+				return nil, fmt.Errorf("service %s: Compose did not resolve the image name %s", b.Service, b.Image)
+			}
+			b.Image = image
+		}
+		result[i] = b
+	}
+	return result, nil
+}
+
+// checkSets reports a bad --set (syntax, or a service the stack lacks).
+func checkSets(services []map[string]any, sets []string) error {
 	for _, set := range sets {
 		name, image, ok := strings.Cut(set, "=")
 		if !ok || name == "" || image == "" {
 			return fmt.Errorf("--set %q: use SERVICE=IMAGE or SERVICE=:TAG", set)
 		}
-		svc := serviceNamed(services, name)
-		if svc == nil {
+		if serviceNamed(services, name) == nil {
 			return fmt.Errorf("--set %q: the stack has no service %s", set, name)
 		}
+	}
+	return nil
+}
+
+func applySets(services []map[string]any, sets []string) error {
+	if err := checkSets(services, sets); err != nil {
+		return err
+	}
+	for _, set := range sets {
+		name, image, _ := strings.Cut(set, "=")
+		svc := serviceNamed(services, name)
 		if strings.HasPrefix(image, ":") {
 			current, _ := svc["image"].(string)
 			repo, _ := splitTag(current)
@@ -380,8 +441,9 @@ func serviceNamed(services []map[string]any, name string) map[string]any {
 	return nil
 }
 
-// servicesOf returns a saved stack's services, without the digests the server
-// pinned (it pins them again).
+// servicesOf returns a saved stack's services with the digests the server
+// pinned, so services that --set does not change keep their exact image even
+// when their tag has moved since.
 func servicesOf(spec map[string]any) []map[string]any {
 	list, _ := spec["services"].([]any)
 	out := make([]map[string]any, 0, len(list))
@@ -391,7 +453,6 @@ func servicesOf(spec map[string]any) []map[string]any {
 			for k, v := range m {
 				copied[k] = v
 			}
-			delete(copied, "image_digest")
 			out = append(out, copied)
 		}
 	}

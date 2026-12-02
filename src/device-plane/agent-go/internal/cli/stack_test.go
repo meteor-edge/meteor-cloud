@@ -168,6 +168,10 @@ func TestStackPushSetAloneBumpsTheSavedStack(t *testing.T) {
 	if s.Version != "1.1" || s.Services[0]["image"] != stackHost+"/acme/web:1.1" || s.Services[0]["image_digest"] != nil {
 		t.Errorf("%+v", s)
 	}
+	// The untouched service keeps its pinned digest, so a moved postgres:16 tag does not change it.
+	if s.Services[1]["image"] != "postgres:16" || s.Services[1]["image_digest"] != "sha256:"+strings.Repeat("c", 64) {
+		t.Errorf("db %v", s.Services[1])
+	}
 	if code := runStack(context.Background(), env, []string{"push", "--name", "nope", "--set", "web=:2"}); code != 1 ||
 		!strings.Contains(stderr.String(), "no stack named nope") {
 		t.Errorf("exit %d: %s", code, stderr)
@@ -251,4 +255,55 @@ func TestPushTarget(t *testing.T) {
 
 func stackfileBuild(image string, explicit bool) stackfile.Build {
 	return stackfile.Build{Service: "web", Image: image, Explicit: explicit}
+}
+
+func TestStackPushChecksSetsBeforeBuilding(t *testing.T) {
+	env, _, stderr, fake, calls := stackEnv(t, shopConfig)
+	if code := runStack(context.Background(), env, []string{"push", "--set", "weeb=:2"}); code != 1 ||
+		!strings.Contains(stderr.String(), "no service weeb") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got := joinCalls(*calls); got != "compose -f compose.yaml config --format json --no-interpolate" {
+		t.Errorf("docker ran more than the config read:\n%s", got)
+	}
+	if len(fake.pushed) != 0 {
+		t.Error("saved")
+	}
+}
+
+func TestStackPushRefusesTwoBuildsWithOnePushTarget(t *testing.T) {
+	config := `{"name":"shop","services":{
+ "a":{"build":{"context":"/src/a"},"image":"frontend/web:1"},
+ "b":{"build":{"context":"/src/b"},"image":"backend/web:1"}}}`
+	env, _, stderr, _, calls := stackEnv(t, config)
+	if code := runStack(context.Background(), env, []string{"push"}); code != 1 ||
+		!strings.Contains(stderr.String(), "would both push "+stackHost+"/acme/web:1") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if strings.Contains(joinCalls(*calls), "build") {
+		t.Errorf("built anyway:\n%s", joinCalls(*calls))
+	}
+}
+
+func TestStackPushUsesComposesResolvedImageName(t *testing.T) {
+	raw := `{"name":"shop","services":{"web":{"build":{"context":"/src/web"},"image":"shop-web:${TAG:-1.0}"}}}`
+	resolved := `{"name":"shop","services":{"web":{"build":{"context":"/src/web"},"image":"shop-web:2.0"}}}`
+	env, _, stderr, fake, calls := stackEnv(t, raw)
+	dockerOutput = func(_ context.Context, _ *Env, args ...string) ([]byte, error) {
+		*calls = append(*calls, args)
+		switch {
+		case args[0] == "compose" && args[len(args)-1] == "--no-interpolate":
+			return []byte(raw), nil
+		case args[0] == "compose":
+			return []byte(resolved), nil
+		}
+		return []byte("[]"), nil
+	}
+	if code := runStack(context.Background(), env, []string{"push"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	target := stackHost + "/acme/shop-web:2.0"
+	if !strings.Contains(joinCalls(*calls), "tag shop-web:2.0 "+target) || fake.pushed[0].Services[0]["image"] != target {
+		t.Errorf("calls:\n%s\nsaved %v", joinCalls(*calls), fake.pushed[0].Services)
+	}
 }
