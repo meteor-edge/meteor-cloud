@@ -30,6 +30,7 @@ import {
   canManageArtifacts,
   canManageDeviceTypes,
   canManageEnrollmentKeys,
+  canGrantStackHostAccess,
   canManageFleet,
   canPublishOsImages,
 } from "@/lib/permissions";
@@ -162,6 +163,7 @@ export function DeviceTypeDetailPage() {
           key={deviceType.updated_at}
           deviceType={deviceType}
           canManage={canManageType}
+          canGrantHostAccess={canGrantStackHostAccess(orgQuery.data?.current_user_role)}
           onError={setError}
           onSaved={() =>
             Promise.all([
@@ -279,6 +281,7 @@ export function DeviceTypeDetailPage() {
 function DeviceTypeOverview({
   deviceType,
   canManage,
+  canGrantHostAccess,
   token,
   organizationId,
   onSaved,
@@ -287,6 +290,7 @@ function DeviceTypeOverview({
 }: {
   deviceType: DeviceType;
   canManage: boolean;
+  canGrantHostAccess: boolean;
   token: string;
   organizationId: string;
   onSaved: () => Promise<unknown>;
@@ -346,7 +350,7 @@ function DeviceTypeOverview({
 
       <StackHostAccessCard
         deviceType={deviceType}
-        canManage={canManage}
+        canManage={canManage && canGrantHostAccess}
         token={token}
         organizationId={organizationId}
         onSaved={onSaved}

@@ -129,6 +129,7 @@ Stored as `resource` + `action` columns; id is derived.
 | `device_type.create` | Create device types | Create hardware models. |
 | `device_type.update` | Update device types | Edit device types. |
 | `device_type.delete` | Delete device types | Delete device types. |
+| `device_type.host_access` | Grant stack host access | Change which devices, host paths, host networking and privileged mode stacks may use on a device type. |
 | `artifact.read` | View artifacts | List and download artifacts. |
 | `artifact.create` | Upload artifacts | Upload new artifact versions. |
 | `artifact.update` | Update artifacts | Edit artifact metadata. |
@@ -200,6 +201,7 @@ System roles: `organization_id IS NULL`, `is_system = true`, immutable via API.
 | device_type.create | ✓ | ✓ | | ✓ | |
 | device_type.update | ✓ | ✓ | | ✓ | |
 | device_type.delete | ✓ | ✓ | | ✓ | |
+| device_type.host_access | ✓ | ✓ | | | |
 | artifact.read | ✓ | ✓ | ✓ | ✓ | ✓ |
 | artifact.create | ✓ | ✓ | | ✓ | |
 | artifact.update | ✓ | ✓ | | ✓ | |

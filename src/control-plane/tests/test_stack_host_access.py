@@ -17,6 +17,8 @@ from app.artifacts.kinds import (
 from app.artifacts.stacks import compose_document
 from app.core.exceptions import ValidationAppError
 from app.devices.models import Device, DeviceType
+from app.tenancy.models import OrganizationRole
+from tests.conftest import add_member, auth_header, create_user
 from tests.test_stacks import _setup, fake_registry, stacks  # noqa: F401
 
 CAMERA = {
@@ -141,6 +143,30 @@ def test_device_type_stack_settings_are_validated(client: TestClient, db_session
         f"{base}/{created.json()['id']}", headers=headers, json={"capabilities": {"stack": {"usb": True}}}
     )
     assert unknown.status_code == 422
+
+
+def test_only_owners_and_admins_change_stack_host_access(client: TestClient, db_session: Session) -> None:
+    org, owner_headers = _setup(client, db_session)
+    developer = create_user(db_session, email="dev@example.com")
+    add_member(db_session, org, developer, OrganizationRole.DEVELOPER)
+    dev_headers = auth_header(client, "dev@example.com")
+    base = f"/api/v1/organizations/{org.id}/device-types"
+    stack = {"devices": ["/dev/video0"]}
+
+    refused = client.post(base, headers=dev_headers, json={"name": "Pi 5", "capabilities": {"stack": stack}})
+    assert refused.status_code == 403
+    plain = client.post(base, headers=dev_headers, json={"name": "Pi 4", "capabilities": {"gpio": True}})
+    assert plain.status_code == 201, plain.text
+
+    created = client.post(base, headers=owner_headers, json={"name": "Pi 5", "capabilities": {"stack": stack}})
+    assert created.status_code == 201, created.text
+    url = f"{base}/{created.json()['id']}"
+    widen = {"capabilities": {"stack": {**stack, "privileged": True}}}
+    assert client.patch(url, headers=dev_headers, json=widen).status_code == 403
+    # Other capabilities stay editable for developers while the stack settings do not change.
+    same = client.patch(url, headers=dev_headers, json={"capabilities": {"gpio": True, "stack": stack}})
+    assert same.status_code == 200, same.text
+    assert client.patch(url, headers=owner_headers, json=widen).status_code == 200
 
 
 # ------------------------------------------------------------------- saving

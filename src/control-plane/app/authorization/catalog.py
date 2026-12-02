@@ -69,6 +69,12 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
     PermissionDef("device_type", "create", "Create device types", "Create hardware models."),
     PermissionDef("device_type", "update", "Update device types", "Edit device types."),
     PermissionDef("device_type", "delete", "Delete device types", "Delete device types."),
+    PermissionDef(
+        "device_type",
+        "host_access",
+        "Grant stack host access",
+        "Change which devices, host paths, host networking and privileged mode stacks may use on a device type.",
+    ),
     PermissionDef("artifact", "read", "View artifacts", "List and download artifacts."),
     PermissionDef("artifact", "create", "Upload artifacts", "Upload new artifact versions."),
     PermissionDef("artifact", "update", "Update artifacts", "Edit artifact metadata."),

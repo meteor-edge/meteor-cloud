@@ -262,6 +262,8 @@ class FleetService:
             organization_id=organization_id,
             conflict_code="device_type_slug_exists",
         )
+        if (payload.capabilities or {}).get("stack"):
+            self._require(membership, "device_type.host_access")
         device_type = DeviceType(
             organization_id=organization_id,
             name=payload.name,
@@ -329,6 +331,9 @@ class FleetService:
             if field in payload.model_fields_set:
                 setattr(device_type, field, getattr(payload, field))
         if payload.capabilities is not None:
+            if (payload.capabilities.get("stack") or None) != ((device_type.capabilities or {}).get("stack") or None):
+                # Stack host access reaches the device's hardware and host; only owners and admins grant it.
+                self._require(membership, "device_type.host_access")
             device_type.capabilities = payload.capabilities
         if payload.metadata is not None:
             device_type.metadata_ = payload.metadata
