@@ -88,6 +88,12 @@ func (u Uninstaller) Uninstall(ctx context.Context, key string, revision int, de
 		return reply, err
 	}
 	rec, had := all[key]
+	if had && revision > 0 && rec.Revision > revision {
+		// A newer deploy of the workload was applied before this (older) order
+		// reached the device: it is not the software the uninstall was for.
+		reply.Kept = append(reply.Kept, fmt.Sprintf("revision %d of %s, deployed after the uninstall", rec.Revision, key))
+		return reply, nil
+	}
 	if had && rec.Item != nil && nameKeys[rec.Item.kind()] != "" {
 		in := installedFrom(rec.Item)
 		req := helper.WorkloadUninstallRequest{DeleteData: deleteData,

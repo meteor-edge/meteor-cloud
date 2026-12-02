@@ -267,7 +267,9 @@ timed out (or failed) ends as **failed**.
 not uninstall) removes a Deploy's software from its devices for good.
 
 - It acts on the devices where this Deploy is still current: the one they run or are getting, or
-  one whose earlier uninstall failed. Devices that moved on to another Deploy of the same workload,
+  one whose own uninstall is waiting or failed (an uninstall order belongs to its Deploy until a new
+  Deploy writes the device's software, so another Deploy's Uninstall cannot replace it or its data
+  choice). Devices that moved on to another Deploy of the same workload,
   never installed it, or run a meteorcli that cannot uninstall are left alone and listed in
   `skipped` with the reason. With none left the call returns `409 nothing_to_uninstall`.
 - An in-progress or paused Deploy must be cancelled (or finish) first:
@@ -279,6 +281,8 @@ not uninstall) removes a Deploy's software from its devices for good.
   project (`compose down --remove-orphans`) and its directory with the env files, or the systemd
   unit; then each image those containers ran that no other container uses, its application token,
   and its cached download. Bind-mounted host paths are never touched.
+- An order that reaches a device after a newer Deploy of the workload was applied there leaves that
+  Deploy in place and reports `done`.
 - **Also delete its data** (`delete_data: true`, off by default) removes the workload's volumes
   too (`docker rm -v`, `compose down --volumes`, then named volumes no other container mounts).
   This cannot be undone.

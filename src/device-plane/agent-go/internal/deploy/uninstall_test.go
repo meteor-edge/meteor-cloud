@@ -96,3 +96,40 @@ func TestAFailedUninstallStillBlocksTheOldList(t *testing.T) {
 		t.Error("the old revision may come back")
 	}
 }
+
+func TestAnOlderUninstallLeavesANewerDeployInPlace(t *testing.T) {
+	e := newEnv(t)
+	// The uninstall was ordered at revision 3; a newer deploy (revision 5) reached the device first.
+	e.desire(dockerItem(rel2, "2.0", 5, map[string]any{"image": "demo:2"}))
+	e.cycle()
+	reply, err := e.uninstaller().Uninstall(context.Background(), "demo-app", 3, true)
+	if err != nil || len(reply.Kept) != 1 {
+		t.Fatalf("reply %+v, err %v", reply, err)
+	}
+	if e.host.count("workload.uninstall") != 0 {
+		t.Error("removed the newer deploy")
+	}
+	if all, _ := InstalledWorkloads(e.d.State); len(all) != 1 {
+		t.Error("forgot the newer deploy")
+	}
+}
+
+func TestARollbackDoesNotRestoreWhatAnUninstallEnded(t *testing.T) {
+	gate := map[string]any{"timeout_seconds": 4, "stable_seconds": 0, "http_url": "http://127.0.0.1:8080/health"}
+	e := newEnv(t)
+	e.desire(dockerItem(rel1, "1.0", 1, map[string]any{"image": "demo:1", "health_check": gate}))
+	e.cycle()
+	// An uninstall ended revision 1 after this cycle read the applied record.
+	if err := (uninstalled{e.d.State}).record("demo-app", 1); err != nil {
+		t.Fatal(err)
+	}
+	e.m.probe = func(context.Context, string) string { return "http://127.0.0.1:8080/health answered HTTP 503" }
+	e.desire(dockerItem(rel2, "2.0", 2, map[string]any{"image": "demo:2", "health_check": gate}))
+	got := e.cycle()["demo-app"]
+	if got.status() != statusFailed {
+		t.Fatalf("report %v", got)
+	}
+	if e.host.containers["demo-app"] == "demo:1" {
+		t.Error("restored the uninstalled release")
+	}
+}

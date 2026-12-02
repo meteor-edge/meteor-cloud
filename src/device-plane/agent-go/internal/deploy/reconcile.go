@@ -380,7 +380,8 @@ func (c *cycle) stillRolledBack(ctx context.Context, it item, rec workload, had 
 		if err != nil {
 			return nil
 		}
-		if c.uninstalled(it) {
+		// rec was read before the lock: an uninstall that ran meanwhile ended it too.
+		if c.uninstalled(it) || c.uninstalled(rec.Item) {
 			release()
 			return nil
 		}
@@ -438,6 +439,11 @@ func (c *cycle) rollBack(ctx context.Context, it item, failure report, rec workl
 	}
 	prevRelease, prevRevision, prevOK := previous.identity()
 	if !prevOK || (prevRelease == release && prevRevision == revision) {
+		return failure, nil
+	}
+	if c.uninstalled(previous) {
+		// An uninstall ended it while this release was being applied (rec was
+		// read before the workloads lock): it must not run again.
 		return failure, nil
 	}
 	d.Log.Warn("update failed; rolling back", "workload", it.key(), "reason", reason, "to", previous.version())

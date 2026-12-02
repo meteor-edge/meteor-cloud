@@ -191,3 +191,16 @@ func TestWorkloadUninstallRejectsBadNames(t *testing.T) {
 		t.Fatalf("ran %v", ran(calls))
 	}
 }
+
+func TestWorkloadUninstallUnitThatCannotBeReadIsNotDone(t *testing.T) {
+	h, calls, _ := manageHost(t)
+	// Lstat fails with ENOTDIR, not ENOENT: the unit may still be there and running.
+	_ = os.MkdirAll(filepath.Dir(h.UnitDir), 0o755)
+	touch(t, h.UnitDir)
+	if _, err := call(t, h, "workload.uninstall", uninstall("systemd", "demo.service", "demo.service", false)); err == nil {
+		t.Fatal("reported an unreadable unit as uninstalled")
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("ran %v", ran(calls))
+	}
+}

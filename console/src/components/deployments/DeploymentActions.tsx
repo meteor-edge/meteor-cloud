@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -223,13 +223,49 @@ function UninstallDialog({
   const preview = previewQuery.data;
   const count = preview?.devices.length ?? 0;
   const containers = deployment.kind !== "systemd";
+  const dialog = useRef<HTMLDivElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // The safe choice takes focus; the opener gets it back on close.
+    const opener = document.activeElement as HTMLElement | null;
+    keep.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape" && !busy) {
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== "Tab" || !dialog.current) return;
+    // Keep Tab inside the dialog.
+    const focusable = Array.from(
+      dialog.current.querySelectorAll<HTMLElement>(
+        "button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
+      ),
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onKeyDown={onKeyDown}
+    >
       <div
+        ref={dialog}
         role="dialog"
         aria-modal="true"
         aria-labelledby="uninstall-title"
-        className="w-full max-w-lg space-y-4 rounded-lg border border-border bg-card p-6 text-left shadow-lg"
+        className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-lg border border-border bg-card p-6 text-left shadow-lg"
       >
         <h2 id="uninstall-title" className="text-lg font-semibold">
           Uninstall {label || "this deployment"}?
@@ -282,7 +318,7 @@ function UninstallDialog({
         )}
         {error && <p className="text-sm text-destructive">{error}</p>}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
+          <Button ref={keep} type="button" variant="outline" onClick={onClose} disabled={busy}>
             Keep it
           </Button>
           <Button

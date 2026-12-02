@@ -175,3 +175,55 @@ def test_an_in_progress_deployment_must_be_cancelled_first(client: TestClient, d
     running = _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
     refused = _uninstall(d, deployment_id=running["id"])
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "deployment_still_in_progress"
+
+
+def test_another_deployments_uninstall_keeps_its_order(client: TestClient, db_session: Session) -> None:
+    d = _device(client, db_session)
+    first = d.deployment
+    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    second = _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
+    d.deployment = second
+    d.report()
+    assert _uninstall(d, deployment_id=second["id"]).status_code == 202
+
+    # The older Deploy no longer owns the device's row, so it cannot replace that order or its data choice.
+    preview = client.get(f"{_url(d, first['id'])}/uninstall-preview", headers=d.headers).json()
+    assert preview["devices"] == []
+    refused = _uninstall(d, deployment_id=first["id"], delete_data=True)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "nothing_to_uninstall"
+    (action,) = d.collect()
+    assert action["delete_data"] is False
+
+
+def test_a_failed_uninstall_of_a_deploy_that_never_installed_can_run_again(
+    client: TestClient, db_session: Session
+) -> None:
+    d = _device(client, db_session)
+    first = d.deployment
+    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    second = _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
+    # The device keeps the first Deploy: the second one failed to install.
+    d.heartbeat(
+        software_report=[
+            {
+                "workload_key": KEY,
+                "installed_deployment_id": first["id"],
+                "installed_version": d.release["version"],
+                "health": "healthy",
+                "sync_status": "failed",
+                "progress_percent": 0,
+                "last_error": "download failed",
+            }
+        ]
+    )
+    ordered = _uninstall(d, deployment_id=second["id"])
+    assert ordered.status_code == 202, ordered.text
+    (action,) = d.collect()
+    d.done(action["id"], state="failed")
+    assert _software(d).sync_status == "failed"
+
+    again = _uninstall(d, deployment_id=second["id"])
+    assert again.status_code == 202, again.text
+    (retry,) = d.collect()
+    d.done(retry["id"])
+    assert _software(d) is None

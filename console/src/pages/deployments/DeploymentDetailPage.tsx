@@ -57,6 +57,15 @@ function uninstalling(rows: DeploymentDevice[] | null | undefined): boolean {
   );
 }
 
+/** The heading follows the devices: "uninstalled" only once every one of them reported done. */
+function uninstallLabel(deployment: Deployment): string {
+  if (!deployment.uninstalled_at) return "";
+  const states = (deployment.devices ?? []).map((row) => row.uninstall_state).filter(Boolean);
+  if (states.includes("failed")) return " · uninstall failed";
+  if (uninstalling(deployment.devices)) return " · uninstalling";
+  return " · uninstalled";
+}
+
 function deviceStatusLabel(row: DeploymentDevice): string {
   if (row.uninstall_state) return UNINSTALL_LABELS[row.uninstall_state] ?? row.uninstall_state;
   if (
@@ -217,7 +226,7 @@ export function DeploymentDetailPage() {
                 artifactLabel
               )}
               {deployment ? ` · ${STATUS_LABELS[deployment.status] ?? deployment.status}` : ""}
-              {deployment?.uninstalled_at ? " · uninstalled" : ""}
+              {deployment ? uninstallLabel(deployment) : ""}
               {deployment?.status === "paused" && pausedReason
                 ? ` (${PAUSE_REASONS[pausedReason] ?? pausedReason})`
                 : ""}

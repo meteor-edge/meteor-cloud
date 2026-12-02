@@ -56,15 +56,54 @@ def _agent_can_uninstall(device: Device) -> bool:
     return KIND_WORKLOAD_UNINSTALL in (advertised_actions(device) or [])
 
 
-def _current(deployment: Deployment, software: DeviceSoftware | None) -> bool:
-    """This Deploy is what the device runs or is getting (or a failed Uninstall left behind)."""
+def _current(deployment: Deployment, software: DeviceSoftware | None, owner: uuid.UUID | None) -> bool:
+    """This Deploy is what the device runs or is getting, or its own Uninstall is waiting or failed.
+
+    ``owner`` is the Deploy whose uninstall order ended the row's desired revision, if one did: that
+    order owns the row until a Deploy writes it again, so another Deploy's Uninstall cannot replace
+    it (and its data choice), and a failed one can run again even if the Deploy never installed.
+    """
     if software is None:
         return False
     if software.desired_deployment_id is not None:
         return software.desired_deployment_id == deployment.id
-    return software.installed_deployment_id == deployment.id or (
-        software.sync_status == SoftwareSyncStatus.UNINSTALLING.value
-    )
+    if owner is not None:
+        return owner == deployment.id
+    return software.installed_deployment_id == deployment.id
+
+
+def _uninstall_owners(session: Session, software: list[DeviceSoftware]) -> dict[uuid.UUID, uuid.UUID]:
+    """Per device, the Deploy whose uninstall order is at the row's desired revision."""
+    ended = {row.device_id: row.desired_revision for row in software if row.desired_deployment_id is None}
+    if not ended:
+        return {}
+    workload_keys = {row.workload_key for row in software}
+    actions = session.scalars(
+        select(DeviceAction)
+        .where(
+            DeviceAction.device_id.in_(list(ended)),
+            DeviceAction.workload_key.in_(workload_keys),
+            DeviceAction.kind == KIND_WORKLOAD_UNINSTALL,
+            DeviceAction.deployment_id.is_not(None),
+        )
+        .order_by(DeviceAction.created_at)
+    ).all()
+    owners: dict[uuid.UUID, uuid.UUID] = {}
+    for action in actions:
+        if action.revision == ended.get(action.device_id) and action.deployment_id is not None:
+            owners[action.device_id] = action.deployment_id
+    return owners
+
+
+def _skip_reason(
+    deployment: Deployment, device: Device, software: DeviceSoftware | None, owner: uuid.UUID | None
+) -> str | None:
+    if not _current(deployment, software, owner):
+        other = owner or (software and (software.desired_deployment_id or software.installed_deployment_id))
+        return _MOVED_ON if other and other != deployment.id else _NOT_INSTALLED
+    if not _agent_can_uninstall(device):
+        return _OLD_AGENT
+    return None
 
 
 def _blocked(deployment: Deployment) -> tuple[str, str] | None:
@@ -84,6 +123,7 @@ def _plan(
     software = service.software_rows.by_device_for_workload(
         device_ids=[row.device_id for row in rows], workload_key=deployment.workload_key
     )
+    owners = _uninstall_owners(service.session, list(software.values()))
     targets: list[tuple[DeploymentDevice, DeviceSoftware]] = []
     skipped: list[UninstallDevice] = []
     for row in rows:
@@ -91,12 +131,7 @@ def _plan(
         if device is None:
             continue
         current = software.get(row.device_id)
-        reason: str | None = None
-        if not _current(deployment, current):
-            other = current and (current.desired_deployment_id or current.installed_deployment_id)
-            reason = _MOVED_ON if other and other != deployment.id else _NOT_INSTALLED
-        elif not _agent_can_uninstall(device):
-            reason = _OLD_AGENT
+        reason = _skip_reason(deployment, device, current, owners.get(row.device_id))
         if reason is not None:
             skipped.append(UninstallDevice(device_id=device.id, device_name=device.name, reason=reason))
             continue
@@ -142,18 +177,23 @@ def uninstall_deployment(
         raise ConflictError(*blocked)
     targets, skipped, devices = _plan(service, deployment)
     if not targets:
-        raise ConflictError(
-            "nothing_to_uninstall",
-            "No device runs this deployment now, so there is nothing to uninstall."
-            + (f" {skipped[0].device_name}: {skipped[0].reason}" if len(skipped) == 1 else ""),
-        )
+        raise _nothing_to_uninstall(skipped)
 
     now = datetime.now(UTC)
     ordered: list[UninstallDevice] = []
-    for _, software in sorted(targets, key=lambda item: str(item[0].device_id)):
-        device = devices[software.device_id]
+    for _, planned in sorted(targets, key=lambda item: str(item[0].device_id)):
+        device = devices[planned.device_id]
         # One order at a time per device, as for the other actions.
         service.session.scalar(select(Device.id).where(Device.id == device.id).with_for_update())
+        # Deploys write the row under the same lock: decide again on what is committed now.
+        software = service.software_rows.get_by_workload(
+            device_id=device.id, workload_key=deployment.workload_key, for_update=True
+        )
+        owner = _uninstall_owners(service.session, [software]).get(device.id) if software else None
+        reason = _skip_reason(deployment, device, software, owner)
+        if reason is not None or software is None:
+            skipped.append(UninstallDevice(device_id=device.id, device_name=device.name, reason=reason))
+            continue
         software.desired_deployment_id = None
         software.desired_revision = int(software.desired_revision or 0) + 1
         software.desired_spec = {}
@@ -188,6 +228,8 @@ def uninstall_deployment(
             )
         )
         ordered.append(UninstallDevice(device_id=device.id, device_name=device.name))
+    if not ordered:
+        raise _nothing_to_uninstall(skipped)
     deployment.uninstalled_at = now
     service.session.flush()
     for item in ordered:
@@ -214,6 +256,14 @@ def uninstall_deployment(
     return UninstallResponse(devices=ordered, skipped=skipped)
 
 
+def _nothing_to_uninstall(skipped: list[UninstallDevice]) -> ConflictError:
+    return ConflictError(
+        "nothing_to_uninstall",
+        "No device runs this deployment now, so there is nothing to uninstall."
+        + (f" {skipped[0].device_name}: {skipped[0].reason}" if len(skipped) == 1 else ""),
+    )
+
+
 def _sync_endpoints(session: Session, organization_id: uuid.UUID, device_id: uuid.UUID, workload_key: str) -> None:
     from app.endpoints.service import EndpointService
 
@@ -230,10 +280,12 @@ def uninstall_reported(session: Session, device: Device, row: DeviceAction) -> N
     """The device removed the workload (done) or could not (failed)."""
     if not row.workload_key:
         return
+    # Locked: a Deploy that writes the row meanwhile waits, so it is not deleted under it.
     software = session.scalar(
-        select(DeviceSoftware).where(
-            DeviceSoftware.device_id == device.id, DeviceSoftware.workload_key == row.workload_key
-        )
+        select(DeviceSoftware)
+        .where(DeviceSoftware.device_id == device.id, DeviceSoftware.workload_key == row.workload_key)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     # A Deploy written after this uninstall owns the row now.
     if software is None or software.desired_deployment_id is not None:

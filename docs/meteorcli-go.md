@@ -492,7 +492,9 @@ and the `workload_*` actions (`internal/actions/workload.go`) restart, stop and 
   containers ran that no other container uses, and with `delete_data` their volumes that no other
   container mounts (`-v` / `--volumes`, then `docker volume rm`); for Compose also the project's
   directory. What it keeps (in use, or a failed `rm`) is logged. The agent then drops its applied
-  record, stop record, application token and cached artifact. A workload it does not have is `done`.
+  record, stop record, application token and cached artifact. A workload it does not have is `done`, and
+  so is one applied at a newer revision than the order's (a later Deploy: it is kept). A rollback never
+  restores a revision an uninstall ended.
 - **Stopped** workloads are kept in `workload-stops.json`. Reconcile reports them `in_sync`, health
   `unknown`, `stopped_by_user`, does not apply or health-check them, and stops them again if something
   else started them. Start, restart, or a new Deploy or revision that was applied clears it.

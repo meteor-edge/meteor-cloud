@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,10 +67,20 @@ func (h Host) workloadUninstall(ctx context.Context, _ localrpc.Peer, raw json.R
 // uninstallUnit removes a unit install_unit wrote. A unit file the helper did
 // not write is refused; a unit that is gone already is done.
 func (h Host) uninstallUnit(ctx context.Context, name string) error {
+	// Only "no such file" means absent: an unreadable unit may still be running.
 	st, err := os.Lstat(filepath.Join(h.UnitDir, name))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	present := err == nil && st.Mode().IsRegular()
-	_, recErr := os.Lstat(filepath.Join(h.StateDir, unitsDir, name))
-	recorded := h.StateDir != "" && recErr == nil
+	recorded := false
+	if h.StateDir != "" {
+		_, recErr := os.Lstat(filepath.Join(h.StateDir, unitsDir, name))
+		if recErr != nil && !errors.Is(recErr, fs.ErrNotExist) {
+			return recErr
+		}
+		recorded = recErr == nil
+	}
 	switch {
 	case present && !recorded:
 		return notManaged("unit " + name)

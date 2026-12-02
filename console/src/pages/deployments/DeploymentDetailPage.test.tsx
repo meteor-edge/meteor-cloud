@@ -443,8 +443,17 @@ describe("DeploymentDetailPage", () => {
       const user = userEvent.setup();
       renderPage();
 
-      await user.click(await screen.findByRole("button", { name: "Uninstall" }));
-      const dialog = await screen.findByRole("dialog");
+      const opener = await screen.findByRole("button", { name: "Uninstall" });
+      await user.click(opener);
+      let dialog = await screen.findByRole("dialog");
+      // The safe choice takes focus; Escape closes and gives focus back.
+      expect(within(dialog).getByRole("button", { name: "Keep it" })).toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(opener).toHaveFocus();
+
+      await user.click(opener);
+      dialog = await screen.findByRole("dialog");
       expect(
         await within(dialog).findByText(/Left as is: edge-02. It runs another deployment/),
       ).toBeInTheDocument();
@@ -502,7 +511,27 @@ describe("DeploymentDetailPage", () => {
           "Uninstall waiting for device",
         ),
       ).toBeInTheDocument();
-      expect(screen.getByText(/· uninstalled/)).toBeInTheDocument();
+      // Not "uninstalled" while a device failed or has yet to do it.
+      expect(screen.getByText(/· uninstall failed/)).toBeInTheDocument();
+      expect(screen.queryByText(/· uninstalled/)).not.toBeInTheDocument();
+    });
+
+    it("says uninstalled only once every device has done it", async () => {
+      const at = "2026-12-02T10:00:00Z";
+      vi.mocked(getDeployment).mockResolvedValue({
+        ...docker([device({ id: "dd-1", uninstall_state: "sent" })]),
+        uninstalled_at: at,
+      });
+      const { unmount } = renderPage();
+      expect(await screen.findByText(/· uninstalling/)).toBeInTheDocument();
+      unmount();
+
+      vi.mocked(getDeployment).mockResolvedValue({
+        ...docker([device({ id: "dd-1", uninstall_state: "done" })]),
+        uninstalled_at: at,
+      });
+      renderPage();
+      expect(await screen.findByText(/· uninstalled/)).toBeInTheDocument();
     });
   });
 });
