@@ -263,6 +263,9 @@ def _seed_stack(
         version=item.version,
     )
     if existing is not None:
+        if not (existing.spec or {}).get("services"):
+            # Seeded before the stack builder (an uploaded Compose zip): keep its bytes as they are.
+            return True
         rendered = render_compose(existing.spec or {}).encode()
         return _sync_seed_artifact_bytes(
             session, storage, existing, content=rendered, content_type=COMPOSE_CONTENT_TYPE
