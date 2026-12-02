@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import uuid
+
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.artifacts.models import Artifact
+from app.artifacts.repository import ArtifactRepository
 from app.audit.models import AuditEvent
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_user
@@ -137,7 +142,9 @@ def test_delete_all_versions_removes_the_artifact_and_its_files(
         client, org.id, headers, name="camera-agent", version="2.0-b", spec={**spec, "start": False}, based_on=v2["id"]
     )
     other = make_artifact(client, org.id, headers, name="other-agent", version="1.0", spec=spec)
-    objects = len(object_storage.objects)
+    before = set(object_storage.objects)
+    other_key = db_session.get(Artifact, uuid.UUID(other["id"])).storage_key
+    camera_keys = {a.storage_key for a in db_session.scalars(select(Artifact).where(Artifact.name == "camera-agent"))}
 
     operator = create_user(db_session, email="op@example.com")
     add_member(db_session, org, operator, OrganizationRole.OPERATOR)
@@ -147,7 +154,9 @@ def test_delete_all_versions_removes_the_artifact_and_its_files(
     assert response.status_code == 204, response.text
     assert _versions(db_session) == []
     # 1.2.0 and 2.0 had their own files (2.0-b shared 2.0's); other-agent keeps its own.
-    assert len(object_storage.objects) == objects - 2
+    assert len(camera_keys) == 2 and other_key not in camera_keys
+    assert set(object_storage.objects) == before - camera_keys
+    assert other_key in object_storage.objects
     assert other["id"] in {str(a.id) for a in db_session.scalars(select(Artifact))}
     event = db_session.scalar(select(AuditEvent).where(AuditEvent.action == "artifact.delete"))
     assert event is not None and sorted(event.metadata_["deleted_versions"]) == ["1.2.0", "2.0", "2.0-b"]
@@ -165,3 +174,22 @@ def test_delete_all_versions_deletes_nothing_when_one_was_deployed(client: TestC
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "artifact_in_use" and "1.2.0" in response.json()["error"]["message"]
     assert _versions(db_session) == ["1.2.0", "2.0"]
+
+
+def test_delete_all_versions_maps_a_deploy_that_started_meanwhile_to_in_use(
+    client: TestClient, db_session: Session, object_storage: InMemoryObjectStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    org, headers, _, v1 = _setup_release(client, db_session)
+    before = set(object_storage.objects)
+
+    def deployed_meanwhile(self, artifact) -> None:
+        # The flush of the delete meets a deployment row committed after the check.
+        raise IntegrityError("DELETE FROM artifacts", {}, Exception("foreign key"))
+
+    monkeypatch.setattr(ArtifactRepository, "delete", deployed_meanwhile)
+    response = _delete_all(client, org.id, headers, v1["id"])
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "artifact_in_use"
+    assert set(object_storage.objects) == before
+    db_session.expire_all()
+    assert _versions(db_session) != []

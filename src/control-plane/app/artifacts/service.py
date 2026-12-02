@@ -240,8 +240,8 @@ class ArtifactService:
             page=page,
             page_size=page_size,
         )
-        latest = self._to_responses([artifact for artifact, _ in rows])
-        devices = self._package_device_counts(organization_id, [(a.kind, a.name) for a, _ in rows])
+        latest = self._to_responses([artifact for artifact, _, _ in rows])
+        devices = self._package_device_counts(organization_id, [(a.kind, a.name) for a, _, _ in rows])
         return Page[ArtifactPackageResponse](
             items=[
                 ArtifactPackageResponse(
@@ -249,9 +249,10 @@ class ArtifactService:
                     kind=artifact.kind,
                     latest=response,
                     version_count=count,
+                    all_version_count=every,
                     device_count=devices.get((artifact.kind, artifact.name.lower()), 0),
                 )
-                for (artifact, count), response in zip(rows, latest, strict=True)
+                for (artifact, count, every), response in zip(rows, latest, strict=True)
             ],
             total=total,
             page=page,
@@ -1135,21 +1136,19 @@ class ArtifactService:
             for item in versions
             if item.storage_key and all(other.id in doomed for other in self._sharing(item))
         }
-        for item in versions:
-            self.artifacts.delete(item)
-        self.audit.record(
-            actor=actor,
-            organization_id=organization_id,
-            action="artifact.delete",
-            resource_type="artifact",
-            resource_id=artifact.id,
-            metadata={
-                "name": artifact.name,
-                "kind": artifact.kind.value,
-                "deleted_versions": [item.version for item in versions],
-            },
-        )
+        names = [item.version for item in versions]
         try:
+            # Each delete flushes: a Deploy that started meanwhile fails here or at the commit.
+            for item in versions:
+                self.artifacts.delete(item)
+            self.audit.record(
+                actor=actor,
+                organization_id=organization_id,
+                action="artifact.delete",
+                resource_type="artifact",
+                resource_id=artifact.id,
+                metadata={"name": artifact.name, "kind": artifact.kind.value, "deleted_versions": names},
+            )
             self.session.commit()
         except IntegrityError as exc:
             # A Deploy of one of them started meanwhile.

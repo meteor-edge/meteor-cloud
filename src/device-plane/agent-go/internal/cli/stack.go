@@ -361,23 +361,34 @@ func readProject(ctx context.Context, env *Env, file string) (stackfile.Project,
 	// become the local value. Image names are filled in below, from the
 	// shell and then .env, as Compose does when it builds.
 	environ := configEnviron(os.Environ(), dotenv)
-	out, err := dockerOutput(ctx, env, environ,
-		"compose", "--env-file", os.DevNull, "-f", file, "config", "--format", "json", "--no-interpolate")
+	config := func(environ []string) ([]byte, error) {
+		return dockerOutput(ctx, env, environ,
+			"compose", "--env-file", os.DevNull, "-f", file, "config", "--format", "json", "--no-interpolate")
+	}
+	out, err := config(environ)
 	if err != nil {
 		return stackfile.Project{}, err
 	}
 	// As Compose: a variable set in the shell wins, even when empty; then .env.
-	getenv := func(name string) string {
+	lookup := func(name string) (string, bool) {
 		if v, ok := lookupEnv(name); ok {
-			return v
+			return v, true
 		}
-		return dotenv[name]
+		v, ok := dotenv[name]
+		return v, ok
 	}
-	p, err := stackfile.Read(out, dir, getenv)
+	p, err := stackfile.Read(out, dir, lookup)
 	if err != nil {
 		return stackfile.Project{}, fmt.Errorf("%s: %w", file, err)
 	}
-	p.References = append(p.References, keepReferences(p.Services, environ)...)
+	probe := func(environ []string) (map[string]map[string]string, error) {
+		out, err := config(environ)
+		if err != nil {
+			return nil, err
+		}
+		return serviceEnvironments(out)
+	}
+	p.References = append(p.References, keepReferences(p.Services, environ, probe)...)
 	return p, nil
 }
 
@@ -750,27 +761,120 @@ func configEnviron(environ []string, dotenv map[string]string) []string {
 	return out
 }
 
-// keepReferences turns back into ${NAME} a service variable whose value is the
-// one Compose was given for NAME: a bare "- HOME" that Compose filled in with
-// the developer's value, which must not be shipped.
-// It returns the names it turned back.
-func keepReferences(services []map[string]any, environ []string) []string {
+// keepReferences turns back into ${NAME} a service variable that Compose
+// filled in from what it was given for NAME: a bare "- HOME" (some Compose
+// versions resolve it), whose developer's value must not be shipped. An
+// explicit "HOME: /root" stays as written, even when it is the same value.
+//
+// Compose's output cannot tell the two apart, so probe reads the file again
+// with each given value changed harmlessly (environ in, service name to its
+// variables out): an entry that follows the change came from the variable.
+// When probing fails, every candidate is a reference: never ship a local
+// value. It returns the names it turned back.
+func keepReferences(services []map[string]any, environ []string, probe func([]string) (map[string]map[string]string, error)) []string {
 	given := map[string]string{}
 	for _, kv := range environ {
 		name, value, _ := strings.Cut(kv, "=")
 		given[name] = value
 	}
-	var names []string
+	type candidate struct{ service, name string }
+	var candidates []candidate
 	for _, svc := range services {
+		service, _ := svc["name"].(string)
 		vars, _ := svc["environment"].(map[string]string)
 		for name, value := range vars {
 			if v, ok := given[name]; ok && v == value {
-				vars[name] = "${" + name + "}"
-				names = append(names, name)
+				candidates = append(candidates, candidate{service, name})
 			}
 		}
 	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	probed, err := probe(probeEnviron(environ))
+	if err != nil {
+		probed = nil
+	}
+	var names []string
+	for _, svc := range services {
+		service, _ := svc["name"].(string)
+		vars, _ := svc["environment"].(map[string]string)
+		for _, c := range candidates {
+			if c.service != service {
+				continue
+			}
+			if got, ok := probed[service][c.name]; ok && got == vars[c.name] {
+				continue // the same with another given value: written out in the file
+			}
+			vars[c.name] = "${" + c.name + "}"
+			names = append(names, c.name)
+		}
+	}
+	sort.Strings(names)
 	return names
+}
+
+// probeEnviron changes each value without changing what it means to Compose:
+// the same directory (a trailing "/"), one more PATH entry, a profile twice.
+func probeEnviron(environ []string) []string {
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		name, value, _ := strings.Cut(kv, "=")
+		switch name {
+		case "HOME", "DOCKER_CONFIG":
+			if strings.HasSuffix(value, "/") {
+				value += "."
+			} else {
+				value += "/"
+			}
+		case "PATH":
+			value += string(os.PathListSeparator) + "/nonexistent/meteorcli-probe"
+		case "COMPOSE_PROJECT_NAME":
+			value += "-probe"
+		case "COMPOSE_PROFILES":
+			if value != "" {
+				value += "," + strings.Split(value, ",")[0]
+			}
+		}
+		out = append(out, name+"="+value)
+	}
+	return out
+}
+
+// serviceEnvironments reads each service's variables from `compose config`
+// JSON (a map, or a list of NAME=value). A bare name has no value.
+func serviceEnvironments(data []byte) (map[string]map[string]string, error) {
+	var doc struct {
+		Services map[string]struct {
+			Environment json.RawMessage `json:"environment"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]string{}
+	for name, svc := range doc.Services {
+		vars := map[string]string{}
+		var asMap map[string]*string
+		var asList []string
+		switch {
+		case len(svc.Environment) == 0:
+		case json.Unmarshal(svc.Environment, &asMap) == nil:
+			for k, v := range asMap {
+				if v != nil {
+					vars[k] = *v
+				}
+			}
+		case json.Unmarshal(svc.Environment, &asList) == nil:
+			for _, kv := range asList {
+				if k, v, ok := strings.Cut(kv, "="); ok {
+					vars[k] = v
+				}
+			}
+		}
+		out[name] = vars
+	}
+	return out, nil
 }
 
 // readDotenv reads a Compose .env file: NAME=value lines, with optional

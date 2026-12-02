@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Collection
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.artifacts.models import Artifact, artifact_device_types
@@ -152,12 +152,13 @@ class ArtifactRepository:
         name: str | None = None,
         page: int = 1,
         page_size: int = 20,
-    ) -> tuple[list[tuple[Artifact, int]], int]:
-        """A page of artifacts grouped by kind and name, each as (latest version, version count).
+    ) -> tuple[list[tuple[Artifact, int, int]], int]:
+        """A page of artifacts grouped by kind and name: (latest version, version count, all versions).
 
         The latest version is the newest upload. Packages are ordered by their latest upload,
         newest first. Filters apply to versions before grouping, so a device type filter counts
-        only the versions for that device type. Name search is a case-insensitive LIKE; ``name`` is an
+        only the versions for that device type; the last number counts every version of the
+        artifact (what deleting it removes). Name search is a case-insensitive LIKE; ``name`` is an
         exact, case-insensitive match (one artifact).
         """
         package = (Artifact.kind, func.lower(Artifact.name))
@@ -185,15 +186,27 @@ class ArtifactRepository:
             ranked = ranked.where(func.lower(Artifact.name) == name.lower())
         latest = ranked.subquery()
         total = int(self.session.scalar(select(func.count()).select_from(latest).where(latest.c.rank == 1)) or 0)
+        other = aliased(Artifact)
+        all_versions = (
+            select(func.count(other.id))
+            .where(
+                other.organization_id == Artifact.organization_id,
+                other.kind == Artifact.kind,
+                func.lower(other.name) == func.lower(Artifact.name),
+            )
+            .correlate(Artifact)
+            .scalar_subquery()
+        )
         statement = (
-            select(Artifact, latest.c.version_count)
+            select(Artifact, latest.c.version_count, all_versions)
             .join(latest, latest.c.id == Artifact.id)
             .where(latest.c.rank == 1)
             .order_by(Artifact.created_at.desc(), Artifact.id.asc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-        return [(artifact, int(count)) for artifact, count in self.session.execute(statement).all()], total
+        rows = self.session.execute(statement).all()
+        return [(artifact, int(count), int(every)) for artifact, count, every in rows], total
 
     def others_share_content(self, artifact: Artifact) -> bool:
         """Whether another artifact (a version made with a changed spec) uses this one's stored object."""

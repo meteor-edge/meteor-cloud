@@ -94,17 +94,31 @@ export function ArtifactPackageTable({
                 {canManage && (
                   <td className="px-3 py-3">
                     <div className="flex justify-end gap-2">
-                      {/* Image artifacts get new versions from registry pushes, not uploads. */}
-                      {(pkg.latest.source ?? "file") === "file" && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          aria-label={`Upload new version of ${pkg.name}`}
-                          onClick={() => onUploadVersion(pkg)}
-                        >
-                          <Upload className="mr-1.5 h-4 w-4" aria-hidden />
-                          New version
+                      {/* A stack's next version is made in the stack builder: the server refuses uploads. */}
+                      {pkg.kind === "docker_compose" ? (
+                        <Button variant="outline" size="sm" asChild>
+                          <Link
+                            aria-label={`New version of ${pkg.name} in the stack builder`}
+                            to={`/organizations/${organizationId}/artifacts/stacks/new?${
+                              Array.isArray(pkg.latest.spec?.services) ? "from" : "import"
+                            }=${pkg.latest.id}`}
+                          >
+                            New version
+                          </Link>
                         </Button>
+                      ) : (
+                        /* Image artifacts get new versions from registry pushes, not uploads. */
+                        (pkg.latest.source ?? "file") === "file" && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Upload new version of ${pkg.name}`}
+                            onClick={() => onUploadVersion(pkg)}
+                          >
+                            <Upload className="mr-1.5 h-4 w-4" aria-hidden />
+                            New version
+                          </Button>
+                        )
                       )}
                       {onDelete && (
                         <Button

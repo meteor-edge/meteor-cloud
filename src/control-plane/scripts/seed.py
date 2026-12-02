@@ -50,7 +50,7 @@ from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import ArtifactCreate, ExternalImageCreate, StackSave
 from app.artifacts.service import ArtifactService
-from app.artifacts.stacks import COMPOSE_CONTENT_TYPE, render_compose
+from app.artifacts.stacks import COMPOSE_CONTENT_TYPE, COMPOSE_FILE_NAME, render_compose
 from app.authorization.seed import seed_authorization_catalog
 from app.core.config import get_settings
 from app.core.database import SessionLocal
@@ -270,6 +270,11 @@ def _seed_stack(
                 logger.info("Keeping %s %s: an uploaded Compose file, not a stack", item.name, item.version)
                 return True
             existing.spec = validate_artifact_spec(item.artifact_kind, {**item.spec, "services": item.services or []})
+            session.flush()
+        if (existing.metadata_ or {}).get("seeded"):
+            # A legacy row turned into the stack (also on a retry) is downloaded as YAML, not as its old zip.
+            existing.file_name = COMPOSE_FILE_NAME
+            existing.content_type = COMPOSE_CONTENT_TYPE
             session.flush()
         rendered = render_compose(existing.spec or {}).encode()
         return _sync_seed_artifact_bytes(
