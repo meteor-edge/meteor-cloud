@@ -271,6 +271,17 @@ func TestStackPushChecksSetsBeforeBuilding(t *testing.T) {
 	}
 }
 
+func TestStackPushRefusesSetOnAServiceItBuilds(t *testing.T) {
+	env, _, stderr, fake, calls := stackEnv(t, shopConfig)
+	if code := runStack(context.Background(), env, []string{"push", "--set", "web=:1.1"}); code != 1 ||
+		!strings.Contains(stderr.String(), "web is built and pushed by this run") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if strings.Contains(joinCalls(*calls), "build") || len(fake.pushed) != 0 {
+		t.Errorf("built or saved:\n%s", joinCalls(*calls))
+	}
+}
+
 func TestStackPushRefusesTwoBuildsWithOnePushTarget(t *testing.T) {
 	config := `{"name":"shop","services":{
  "a":{"build":{"context":"/src/a"},"image":"frontend/web:1"},

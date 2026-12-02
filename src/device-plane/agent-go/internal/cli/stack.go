@@ -193,6 +193,15 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 		if err := checkSets(services, o.sets); err != nil {
 			return registry.StackSave{}, err
 		}
+		if !o.noBuild {
+			for _, b := range p.Builds {
+				for _, set := range o.sets {
+					if name, _, _ := strings.Cut(set, "="); name == b.Service {
+						return registry.StackSave{}, fmt.Errorf("--set %q: %s is built and pushed by this run; use --tag for its tag, or --no-build to point it at an image pushed already", set, name)
+					}
+				}
+			}
+		}
 		if len(p.Builds) > 0 && !o.noBuild {
 			builds, err := resolveBuildImages(ctx, env, file, p.Builds)
 			if err != nil {

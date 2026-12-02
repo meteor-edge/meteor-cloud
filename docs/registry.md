@@ -65,7 +65,7 @@ cd my-project && meteorcli stack push    # reads compose.yaml
 2. Builds the services with `build:` (`docker compose build`) and pushes each image to the
    organization's namespace: its own tag, or `--tag` (default: the time, such as `20261201-2215`).
    Two built services that would push to the same name and tag are refused before anything is built,
-   and so is a `--set` naming a service the stack lacks.
+   and so is a `--set` naming a service the stack lacks or one this run builds (use `--tag` for that).
 3. Saves the next version (`--version` for another). The server pins every image to its digest and
    renders the `compose.yaml` devices get. A stack that exists keeps its Compose project, env,
    secrets and device types; the stack name is the Compose project name unless `--name` is given.
