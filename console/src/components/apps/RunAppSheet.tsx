@@ -275,6 +275,16 @@ export function RunAppSheet({
   const [hostDevices, setHostDevices] = useState((app?.spec.devices ?? []).join("\n"));
   const [binds, setBinds] = useState((app?.spec.binds ?? []).join("\n"));
   const [privileged, setPrivileged] = useState(app?.spec.privileged === true);
+  // Advanced (device access, limits) starts open only for an app that already uses it.
+  const [advancedOpen, setAdvancedOpen] = useState(
+    Boolean(
+      app?.spec.devices?.length ||
+      app?.spec.binds?.length ||
+      app?.spec.privileged ||
+      app?.spec.resources?.memory_mb ||
+      app?.spec.resources?.cpu_millis,
+    ),
+  );
   const [publish, setPublish] = useState(false);
   const [hostname, setHostname] = useState<string | null>(null);
   const [run, setRun] = useState<AppRun | null>(null);
@@ -334,6 +344,8 @@ export function RunAppSheet({
   const badLimit =
     (memory !== "" && !/^\d+$/.test(memory)) || (cpus !== "" && !(Number(cpus) >= 0.05));
   const badEnv = env.some((row) => row.key && !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(row.key));
+  // What keeps Run disabled must stay in view.
+  const advancedProblem = Boolean(deviceError || bindError || notAllowed || badLimit);
   const ready =
     Boolean(deviceId && image.trim() && name) &&
     registry.isSuccess &&
@@ -652,85 +664,99 @@ export function RunAppSheet({
               </p>
             </div>
 
-            <fieldset className="space-y-3">
-              <legend className="text-sm font-medium">Device access</legend>
-              <p className="text-xs text-muted-foreground">
-                For hardware such as a camera. The device&apos;s type must allow each of these in
-                its Host access settings.
-              </p>
-              <div>
-                <Label htmlFor="run-devices">Devices</Label>
-                <textarea
-                  id="run-devices"
-                  className="min-h-16 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm"
-                  placeholder={"/dev/video0\n/dev/video1"}
-                  value={hostDevices}
-                  onChange={(event) => setHostDevices(event.target.value)}
-                />
-                <p
-                  className={
-                    deviceError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                  }
-                >
-                  {deviceError ??
-                    "One per line: /dev/name, or /dev/name:/dev/name-in-container[:rwm]."}
-                </p>
-              </div>
-              <div>
-                <Label htmlFor="run-binds">Host paths</Label>
-                <textarea
-                  id="run-binds"
-                  className="min-h-16 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm"
-                  placeholder="/run/udev:/run/udev:ro"
-                  value={binds}
-                  onChange={(event) => setBinds(event.target.value)}
-                />
-                <p
-                  className={
-                    bindError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                  }
-                >
-                  {bindError ??
-                    "One per line: /path/on/device:/path/in/container, :ro for read-only."}
-                </p>
-              </div>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={privileged}
-                  onChange={(event) => setPrivileged(event.target.checked)}
-                />
-                Privileged (full access to the device)
-              </label>
-              {notAllowed && (
-                <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm text-midnight">
-                  {notAllowed}
-                </p>
-              )}
-            </fieldset>
+            <details
+              className="rounded-md border border-border p-3"
+              open={advancedOpen || advancedProblem}
+              onToggle={(event) => {
+                const { open } = event.currentTarget;
+                // React would not set open again (its value did not change): reopen here.
+                if (!open && advancedProblem) event.currentTarget.open = true;
+                setAdvancedOpen(open);
+              }}
+            >
+              <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
+              <div className="mt-3 space-y-5">
+                <fieldset className="space-y-3">
+                  <legend className="text-sm font-medium">Device access</legend>
+                  <p className="text-xs text-muted-foreground">
+                    For hardware such as a camera. The device&apos;s type must allow each of these
+                    in its Host access settings.
+                  </p>
+                  <div>
+                    <Label htmlFor="run-devices">Devices</Label>
+                    <textarea
+                      id="run-devices"
+                      className="min-h-16 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm"
+                      placeholder={"/dev/video0\n/dev/video1"}
+                      value={hostDevices}
+                      onChange={(event) => setHostDevices(event.target.value)}
+                    />
+                    <p
+                      className={
+                        deviceError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+                      }
+                    >
+                      {deviceError ??
+                        "One per line: /dev/name, or /dev/name:/dev/name-in-container[:rwm]."}
+                    </p>
+                  </div>
+                  <div>
+                    <Label htmlFor="run-binds">Host paths</Label>
+                    <textarea
+                      id="run-binds"
+                      className="min-h-16 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm"
+                      placeholder="/run/udev:/run/udev:ro"
+                      value={binds}
+                      onChange={(event) => setBinds(event.target.value)}
+                    />
+                    <p
+                      className={
+                        bindError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
+                      }
+                    >
+                      {bindError ??
+                        "One per line: /path/on/device:/path/in/container, :ro for read-only."}
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={privileged}
+                      onChange={(event) => setPrivileged(event.target.checked)}
+                    />
+                    Privileged (full access to the device)
+                  </label>
+                  {notAllowed && (
+                    <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm text-midnight">
+                      {notAllowed}
+                    </p>
+                  )}
+                </fieldset>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <Label htmlFor="run-memory">Memory limit (MB)</Label>
-                <Input
-                  id="run-memory"
-                  inputMode="numeric"
-                  placeholder="No limit"
-                  value={memory}
-                  onChange={(event) => setMemory(event.target.value.trim())}
-                />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor="run-memory">Memory limit (MB)</Label>
+                    <Input
+                      id="run-memory"
+                      inputMode="numeric"
+                      placeholder="No limit"
+                      value={memory}
+                      onChange={(event) => setMemory(event.target.value.trim())}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="run-cpus">CPU limit</Label>
+                    <Input
+                      id="run-cpus"
+                      inputMode="decimal"
+                      placeholder="No limit"
+                      value={cpus}
+                      onChange={(event) => setCpus(event.target.value.trim())}
+                    />
+                  </div>
+                </div>
               </div>
-              <div>
-                <Label htmlFor="run-cpus">CPU limit</Label>
-                <Input
-                  id="run-cpus"
-                  inputMode="decimal"
-                  placeholder="No limit"
-                  value={cpus}
-                  onChange={(event) => setCpus(event.target.value.trim())}
-                />
-              </div>
-            </div>
+            </details>
 
             {canPublish && !app && (
               <div className="space-y-2">

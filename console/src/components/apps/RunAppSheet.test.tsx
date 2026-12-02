@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -309,6 +309,44 @@ describe("RunAppSheet", () => {
         screen.getByText(/Put host devices such as \/dev\/video0 in Devices/),
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+    });
+
+    it("keeps device access and limits under a collapsed Advanced section", async () => {
+      vi.mocked(getRegistry).mockResolvedValue({ enabled: false, host: null, namespace: null });
+      renderSheet({ canPublish: false });
+      const advanced = (await screen.findByText("Advanced")).closest("details")!;
+      expect(advanced).not.toHaveAttribute("open");
+      for (const label of ["Devices", "Host paths", "Memory limit (MB)", "CPU limit"]) {
+        expect(advanced).toContainElement(screen.getByLabelText(label));
+      }
+      expect(advanced).toContainElement(
+        screen.getByLabelText("Privileged (full access to the device)"),
+      );
+      // Volumes stay outside it.
+      expect(advanced).not.toContainElement(screen.getByLabelText("Volumes"));
+    });
+
+    it("opens Advanced for an app that uses it, and when it blocks Run", async () => {
+      piCamera({ devices: ["/dev/ttyUSB*"] });
+      renderSheet({
+        canPublish: false,
+        app: {
+          workload_key: "meter-reader",
+          spec: { image: "meter-reader:arm64", devices: ["/dev/video0"] },
+        } as never,
+      });
+      const advanced = (await screen.findByText("Advanced")).closest("details")!;
+      expect(advanced).toHaveAttribute("open");
+      // Closing it does not hide why Run is disabled.
+      expect(await within(advanced).findByRole("alert")).toHaveTextContent(
+        "/dev/video0 is not allowed",
+      );
+      fireEvent.click(screen.getByText("Advanced"));
+      await waitFor(() => expect(advanced).toHaveAttribute("open"));
+      // Once nothing blocks Run, it closes like any section.
+      fireEvent.change(screen.getByLabelText("Devices"), { target: { value: "" } });
+      fireEvent.click(screen.getByText("Advanced"));
+      await waitFor(() => expect(advanced).not.toHaveAttribute("open"));
     });
 
     it("does not look up the device type for an app that uses none of it", async () => {
