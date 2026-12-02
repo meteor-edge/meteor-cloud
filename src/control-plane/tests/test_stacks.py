@@ -226,6 +226,20 @@ def test_named_networks_are_declared() -> None:
             [{"name": "a", "image": "x", "ports": ["80:80"]}, {"name": "b", "image": "y", "ports": ["80:8080"]}],
             "both publish host port 80",
         ),
+        (
+            [
+                {"name": "a", "image": "x", "ports": ["0.0.0.0:8080:80"]},
+                {"name": "b", "image": "y", "ports": ["127.0.0.1:8080:80"]},
+            ],
+            "both publish host port 8080",
+        ),
+        (
+            [
+                {"name": "a", "image": "x", "ports": ["127.0.0.1:8080:80"]},
+                {"name": "b", "image": "y", "ports": ["8080:80"]},
+            ],
+            "both publish host port 8080",
+        ),
         ([{"name": "a", "image": "x", "build": "."}], "Extra inputs"),
         ([{"name": "a", "image": "x", "volumes": ["/etc:/etc"]}], "not name:/path"),
         ([{"name": "a", "image": "x", "expose": ["http"]}], "container port"),
@@ -237,6 +251,22 @@ def test_invalid_services_are_refused(services, message) -> None:
     with pytest.raises(ValidationAppError) as raised:
         validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, {"project_name": "p", "services": services})
     assert message in raised.value.message
+
+
+def test_distinct_addresses_may_share_a_port_and_an_empty_command_is_kept() -> None:
+    spec = validate_artifact_spec(
+        ArtifactKind.DOCKER_COMPOSE,
+        {
+            "project_name": "p",
+            "services": [
+                {"name": "a", "image": "x", "ports": ["127.0.0.1:8080:80"], "command": []},
+                {"name": "b", "image": "y", "ports": ["192.168.1.5:8080:80"]},
+            ],
+        },
+    )
+    assert spec["services"][0]["command"] == []
+    assert compose_document(spec)["services"]["a"]["command"] == []
+    assert "command" not in compose_document(spec)["services"]["b"]
 
 
 def test_plain_text_secrets_are_flagged_but_references_are_not() -> None:

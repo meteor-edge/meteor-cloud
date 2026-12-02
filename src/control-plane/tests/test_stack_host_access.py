@@ -95,6 +95,8 @@ def test_host_access_fields_render_into_compose() -> None:
         ({"binds": ["relative:/x"]}, "/path/on/device"),
         ({"binds": ["/opt/a:/run/secrets/x"]}, "nothing can be mounted"),
         ({"binds": ["/opt/../etc:/x"]}, "/path/on/device"),
+        ({"binds": ["/opt/models/${DIR}:/models"]}, "/path/on/device"),
+        ({"binds": ["/opt/models:/$TARGET"]}, "/path/on/device"),
         ({"network_mode": "host", "ports": ["80:80"]}, "takes no ports"),
         ({"network_mode": "bridge"}, "host"),
     ],

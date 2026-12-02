@@ -162,7 +162,8 @@ class DockerSpec(BaseModel):
 _SERVICE_NAME = r"^[a-z0-9][a-z0-9_-]{0,62}$"
 _EXPOSE_RE = re.compile(r"[0-9]{1,5}(-[0-9]{1,5})?(/(tcp|udp))?")
 _DEVICE_RE = re.compile(r"(/dev/[A-Za-z0-9._/-]+)(:/dev/[A-Za-z0-9._/-]+)?(:[rwm]{1,3})?")
-_BIND_RE = re.compile(r"(/[^:\s]*):(/[^:\s]+)(:ro|:rw)?")
+# No "$": Compose would interpolate it, so the mounted path could differ from the one checked against the device type.
+_BIND_RE = re.compile(r"(/[^:\s$]*):(/[^:\s$]+)(:ro|:rw)?")
 DependsOnCondition = Literal["service_started", "service_healthy", "service_completed_successfully"]
 
 
@@ -329,13 +330,17 @@ def _check_services(services: list[StackService]) -> list[StackService]:
 
     for name in names:
         visit(name, [])
-    seen: dict[tuple[str | None, int, str], str] = {}
+    # Per host port and protocol: the addresses already bound (None = every address) and by which service.
+    seen: dict[tuple[int, str], dict[str | None, str]] = {}
     for service in services:
         for binding in docker_host_ports({"ports": service.ports}):
-            key = (binding.host_ip, binding.port, binding.protocol)
-            if key in seen:
-                raise ValueError(f"{seen[key]} and {service.name} both publish host port {binding.port}")
-            seen[key] = service.name
+            bound = seen.setdefault((binding.port, binding.protocol), {})
+            clash = bound.get(binding.host_ip) or (
+                next(iter(bound.values()), None) if binding.host_ip is None else bound.get(None)
+            )
+            if clash is not None:
+                raise ValueError(f"{clash} and {service.name} both publish host port {binding.port}")
+            bound[binding.host_ip] = service.name
     return services
 
 
@@ -420,6 +425,10 @@ def _compact(value: dict[str, Any]) -> dict[str, Any]:
     for key, item in value.items():
         if isinstance(item, dict):
             item = _compact(item) if key != "environment" and key != "depends_on" else item
+        if key == "command" and item == []:
+            # An explicit empty command turns off the image's default command; keep it.
+            out[key] = item
+            continue
         if item is None or item is False or item == [] or item == {}:
             continue
         out[key] = item

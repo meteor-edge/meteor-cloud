@@ -97,7 +97,7 @@ def compose_document(spec: dict[str, Any]) -> dict[str, Any]:
     networks: set[str] = set()
     for service in spec.get("services") or []:
         out: dict[str, Any] = {"image": _compose_image(service, registry_names)}
-        if service.get("command"):
+        if service.get("command") is not None:
             out["command"] = list(service["command"])
         if service.get("environment"):
             out["environment"] = {name: str(value) for name, value in sorted(service["environment"].items())}
