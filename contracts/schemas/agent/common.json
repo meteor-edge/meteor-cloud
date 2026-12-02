@@ -428,7 +428,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Optional deploy settings this agent applies: registry (pull from MeteorCloud's registry), run_options (volumes, resources, secret_env). Added in v1 (additive)."
+          "description": "Optional deploy settings this agent applies: registry (pull from MeteorCloud's registry), run_options (volumes, resources, secret_env), compose_registry, compose_secrets, host_access (devices, binds, privileged on a docker item). Added in v1 (additive)."
         },
         "modules": {
           "type": "object",

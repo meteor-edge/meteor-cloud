@@ -152,10 +152,32 @@ without being able to manage artifacts. A device has one app per name
 | Setting | Meaning |
 | --- | --- |
 | Secret environment values | Stored encrypted, fetched by the device when it starts the app, never returned by the API. On the device they are visible to root (`docker inspect`). One line per value. Other values can be read by everyone who can read deployments |
-| Volumes | `name:/path` or `name:/path:ro`. Docker volumes named `<app>-<name>`, kept when the app is updated or removed. Paths on the device cannot be mounted |
+| Volumes | `name:/path` or `name:/path:ro`. Docker volumes named `<app>-<name>`, kept when the app is updated or removed. Paths on the device cannot be mounted here, and nothing under `/dev` (a volume there is an empty directory, not the device) |
+| Devices | `/dev/video0`, or `/dev/ttyUSB0:/dev/ttyACM0:rw` (path in the container, permissions). Each is a `--device` |
+| Host paths | `/path/on/device:/path/in/container`, or with `:ro`. Never the whole file system, and nothing at `/run` or under `/run/secrets` (`/run/udev` is fine) |
+| Privileged | `--privileged`: full access to the device |
 | Memory, CPU | Limits of the container |
 
-An agent too old for the registry or for these settings is refused (`agent_update_needed`).
+Devices, host paths and privileged mode follow the same rules as a [stack's](fleet/artifacts.md#stacks):
+the device's type must allow each of them in its **Host access** settings
+([`capabilities.stack`](fleet/device-types.md#host-access)). A device without a type allows none of it.
+Otherwise the run is refused (`422 host_access_not_allowed`) and the message names what is missing; the
+sheet says it before **Run**. This applies to every Deploy of a `docker` artifact with these settings.
+
+An agent too old for the registry or for these settings is refused (`agent_update_needed`; devices,
+host paths and privileged mode need the agent feature `host_access`).
+
+A Raspberry Pi camera app, on a device type that allows `/dev/video*`, the host path `/run/udev` and
+privileged containers:
+
+```bash
+curl -X POST "$API/api/v1/organizations/$ORG/devices/$DEVICE/apps/run" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"image": "meter-reader:arm64", "registry": null, "ports": ["8090:8080"],
+       "env": {"CAMERA_SOURCE": "/dev/video0", "CAMERA_BACKEND": "picamera2"},
+       "volumes": ["data:/var/lib/app"], "devices": ["/dev/video0", "/dev/video1"],
+       "binds": ["/run/udev:/run/udev:ro"], "privileged": true}'
+```
 
 **device → Software → Apps** lists running apps. **Edit** changes settings and deploys again;
 **Update** appears when the tag points to a newer image or a newer tag was pushed. Each makes a new

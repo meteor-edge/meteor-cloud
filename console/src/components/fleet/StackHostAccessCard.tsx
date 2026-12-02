@@ -5,7 +5,7 @@ import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 
-/** What stacks may use of a device of this type (capabilities.stack on the device type). */
+/** What stacks and Run an app containers may use of a device of this type (capabilities.stack). */
 export type StackHostAccess = {
   devices: string[];
   host_paths: string[];
@@ -69,7 +69,7 @@ export function StackHostAccessCard({
       });
       await onSaved();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save the stack settings.");
+      setError(err instanceof ApiError ? err.message : "Could not save the host access settings.");
     } finally {
       setSaving(false);
     }
@@ -85,13 +85,13 @@ export function StackHostAccessCard({
     <form
       className="space-y-4 rounded-lg border border-border bg-card p-6 shadow-glow"
       onSubmit={onSubmit}
-      aria-label="Stack host access"
+      aria-label="Host access"
     >
       <div>
-        <h2 className="text-lg font-semibold">Stack host access</h2>
+        <h2 className="text-lg font-semibold">Host access</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          What stacks may use of the device itself. Nothing is allowed until you allow it here, and
-          a stack that needs more is refused for this device type.
+          What stacks and apps (Run an app) may use of the device itself. Nothing is allowed until
+          you allow it here, and a stack or app that needs more is refused for this device type.
         </p>
       </div>
       {error && (
@@ -99,7 +99,9 @@ export function StackHostAccessCard({
       )}
       {!canManage ? (
         nothing ? (
-          <p className="text-sm text-muted-foreground">Stacks may not use devices or host paths.</p>
+          <p className="text-sm text-muted-foreground">
+            Stacks and apps may not use devices or host paths.
+          </p>
         ) : (
           <ul className="space-y-1 text-sm">
             {current.devices.length > 0 && <li>Devices: {current.devices.join(", ")}</li>}
@@ -134,7 +136,7 @@ export function StackHostAccessCard({
                 onChange={(event) => setHostPaths(event.target.value)}
               />
               <p className="mt-1 text-xs text-muted-foreground">
-                Directories stacks may mount, with everything under them.
+                Directories stacks and apps may mount, with everything under them.
               </p>
             </div>
           </div>
@@ -155,7 +157,7 @@ export function StackHostAccessCard({
             Allow privileged containers (full access to the device)
           </label>
           <Button type="submit" disabled={saving}>
-            Save stack settings
+            Save host access
           </Button>
         </>
       )}

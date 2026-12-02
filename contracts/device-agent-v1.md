@@ -66,7 +66,7 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
   "systemd": true, "docker": true, "docker_compose": false, "wireguard": true, "ssh": true,
   "actions": ["reboot", "shutdown", "set_password", "add_user", "update_agent"],
   "deploy_kinds": ["systemd", "docker", "docker_compose"],
-  "deploy_features": ["registry", "run_options", "compose_registry", "compose_secrets"],
+  "deploy_features": ["registry", "run_options", "compose_registry", "compose_secrets", "host_access"],
   "modules": {"heartbeat": {"state": "running", "restarts": 0}, "deploy": {"state": "parked", "restarts": 5, "last_error": "..."}}
 }
 ```
@@ -79,7 +79,8 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
 - `container_engine` (new in v1, additive, optional): the engine behind Docker's API (`docker`, `podman`, …).
 - `deploy_features` (new in v1, additive): optional deploy settings the agent applies: `registry`
   (`spec.registry`), `run_options` (`volumes`, `resources`, `secret_env`), `compose_registry`
-  (`registry_images`), `compose_secrets` (`secret_env` on a `docker_compose` item). The server does not deploy
+  (`registry_images`), `compose_secrets` (`secret_env` on a `docker_compose` item), `host_access`
+  (`devices`, `binds`, `privileged` on a `docker` item). The server does not deploy
   settings that need a feature an agent with `deploy_kinds` did not list.
 - `modules` (new in v1, additive, optional): module name to health (`running`, `starting`,
   `waiting`, `failed`, `parked`, `stopped`). The Go agent sends it; older agents may omit it.
@@ -155,7 +156,11 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    `POST /software/secrets` with `workload_key` and `deployment_id`, for the desired Deploy or one that ran
    on the device before (a rollback). The agent refuses an answer whose names are not exactly that list,
    and keeps no copy. `spec.volumes` (`name:/path[:ro]`, named volumes prefixed with the container's
-   name) and `spec.resources` (`memory_mb`, `cpu_millis`) are also additive.
+   name) and `spec.resources` (`memory_mb`, `cpu_millis`) are also additive. So are the host access
+   settings (feature `host_access`): `spec.devices` (`/dev/name` or `/dev/name:/dev/name[:rwm]`, each a
+   `--device`), `spec.binds` (`/path/on/device:/path/in/container[:ro|:rw]`, each a `-v`, never the whole
+   file system or a mount at `/run` or `/run/secrets`) and `spec.privileged` (`--privileged`). The server
+   sends them only when the device's type allows each of them (`capabilities.stack`).
 
 7. A `docker_compose` item with `spec.registry_images` (`host/namespace/web:1.0@sha256:…`; additive) needs
    those images from MeteorCloud's registry: the agent pulls each by digest with the pull token, which

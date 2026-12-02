@@ -42,7 +42,7 @@ describe("StackHostAccessCard", () => {
     expect(screen.getByLabelText("Devices")).toHaveValue("/dev/video0");
     await user.type(screen.getByLabelText("Host paths"), "/opt/models,  /data ");
     await user.click(screen.getByLabelText(/privileged containers/));
-    await user.click(screen.getByRole("button", { name: "Save stack settings" }));
+    await user.click(screen.getByRole("button", { name: "Save host access" }));
     expect(updateDeviceType).toHaveBeenCalledWith("t", "org-1", "dt-1", {
       capabilities: {
         gpio: true,

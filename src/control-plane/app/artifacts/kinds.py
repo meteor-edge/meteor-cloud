@@ -78,6 +78,8 @@ class MeteorCloudBinding(BaseModel):
 
 
 _VOLUME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:(/[^:\s]+)(:ro)?")
+_DEVICE_RE = re.compile(r"(/dev/[A-Za-z0-9._/-]+)(:/dev/[A-Za-z0-9._/-]+)?(:[rwm]{1,3})?")
+_BIND_RE = re.compile(r"(/[^:\s]*):(/[^:\s]+)(:ro|:rw)?")
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}")
 
 
@@ -91,8 +93,44 @@ def check_named_volumes(value: list[str]) -> list[str]:
         target = match[1].rstrip("/")
         if not target or target == "/run" or target.startswith("/run/secrets"):
             raise ValueError(f"a volume cannot be mounted at {match[1]}")
+        if target == "/dev" or target.startswith("/dev/"):
+            # A volume there is an empty directory, not the device: host devices go in devices.
+            raise ValueError(f"a volume cannot be mounted at {match[1]}; give host devices in devices")
         if target in targets:
             raise ValueError(f"two volumes are mounted at {target}")
+        targets.add(target)
+    return value
+
+
+def check_devices(value: list[str]) -> list[str]:
+    """Host devices: ``/dev/name`` or ``/dev/name:/dev/name[:rwm]``; ValueError otherwise."""
+    for entry in value:
+        match = _DEVICE_RE.fullmatch(entry)
+        if match is None or ".." in entry.split("/"):
+            raise ValueError(f"{entry!r} is not /dev/name or /dev/name:/dev/name[:rwm]")
+    return value
+
+
+def check_binds(value: list[str]) -> list[str]:
+    """Host paths: ``/path/on/device:/path/in/container`` or with ``:ro``; ValueError otherwise.
+
+    Never the device's whole file system, and nothing at ``/run`` or under ``/run/secrets``.
+    """
+    targets = set()
+    for entry in value:
+        if "$" in entry:
+            # Compose would fill it in on the device, after the host access check.
+            raise ValueError(f"{entry!r}: write the paths out; ${{...}} is not allowed in host paths")
+        match = _BIND_RE.fullmatch(entry)
+        if match is None or any(".." in path.split("/") for path in (match[1], match[2])):
+            raise ValueError(f"{entry!r} is not /path/on/device:/path/in/container or ...:ro")
+        host, target = match[1].rstrip("/") or "/", match[2].rstrip("/")
+        if host == "/":
+            raise ValueError("the device's whole file system cannot be mounted")
+        if not target or target == "/run" or target.startswith("/run/secrets"):
+            raise ValueError(f"nothing can be mounted at {match[2]}")
+        if target in targets:
+            raise ValueError(f"two paths are mounted at {target}")
         targets.add(target)
     return value
 
@@ -125,11 +163,36 @@ class DockerSpec(BaseModel):
     resources: DockerResources | None = None
     # Names of environment variables whose values are stored encrypted (release secrets for now).
     secret_env: list[str] = Field(default_factory=list, max_length=100)
+    # Host access, as a stack service has it: only on device types that allow it (StackHostAccess).
+    # "/dev/video0", or "/dev/ttyUSB0:/dev/ttyACM0:rw".
+    devices: list[str] = Field(default_factory=list, max_length=20)
+    # "/run/udev:/run/udev:ro": a path on the device mounted into the container. Not a volume.
+    binds: list[str] = Field(default_factory=list, max_length=20)
+    privileged: bool = False
 
     @field_validator("volumes")
     @classmethod
     def _check_volumes(cls, value: list[str]) -> list[str]:
         return check_named_volumes(value)
+
+    @field_validator("devices")
+    @classmethod
+    def _check_devices(cls, value: list[str]) -> list[str]:
+        return check_devices(value)
+
+    @field_validator("binds")
+    @classmethod
+    def _check_binds(cls, value: list[str]) -> list[str]:
+        return check_binds(value)
+
+    @model_validator(mode="after")
+    def _one_mount_per_path(self) -> DockerSpec:
+        volume_targets = {entry.split(":")[1].rstrip("/") for entry in self.volumes}
+        for entry in self.binds:
+            target = entry.split(":")[1].rstrip("/")
+            if target in volume_targets:
+                raise ValueError(f"a volume and a host path are both mounted at {target}")
+        return self
 
     @field_validator("secret_env")
     @classmethod
@@ -161,8 +224,6 @@ class DockerSpec(BaseModel):
 
 _SERVICE_NAME = r"^[a-z0-9][a-z0-9_-]{0,62}$"
 _EXPOSE_RE = re.compile(r"[0-9]{1,5}(-[0-9]{1,5})?(/(tcp|udp))?")
-_DEVICE_RE = re.compile(r"(/dev/[A-Za-z0-9._/-]+)(:/dev/[A-Za-z0-9._/-]+)?(:[rwm]{1,3})?")
-_BIND_RE = re.compile(r"(/[^:\s]*):(/[^:\s]+)(:ro|:rw)?")
 DependsOnCondition = Literal["service_started", "service_healthy", "service_completed_successfully"]
 
 
@@ -227,32 +288,12 @@ class StackService(BaseModel):
     @field_validator("devices")
     @classmethod
     def _check_devices(cls, value: list[str]) -> list[str]:
-        for entry in value:
-            match = _DEVICE_RE.fullmatch(entry)
-            if match is None or ".." in entry.split("/"):
-                raise ValueError(f"{entry!r} is not /dev/name or /dev/name:/dev/name[:rwm]")
-        return value
+        return check_devices(value)
 
     @field_validator("binds")
     @classmethod
     def _check_binds(cls, value: list[str]) -> list[str]:
-        targets = set()
-        for entry in value:
-            if "$" in entry:
-                # Compose would fill it in on the device, after the host access check.
-                raise ValueError(f"{entry!r}: write the paths out; ${{...}} is not allowed in host paths")
-            match = _BIND_RE.fullmatch(entry)
-            if match is None or any(".." in path.split("/") for path in (match[1], match[2])):
-                raise ValueError(f"{entry!r} is not /path/on/device:/path/in/container or ...:ro")
-            host, target = match[1].rstrip("/") or "/", match[2].rstrip("/")
-            if host == "/":
-                raise ValueError("the device's whole file system cannot be mounted")
-            if not target or target == "/run" or target.startswith("/run/secrets"):
-                raise ValueError(f"nothing can be mounted at {match[2]}")
-            if target in targets:
-                raise ValueError(f"two paths are mounted at {target}")
-            targets.add(target)
-        return value
+        return check_binds(value)
 
     @model_validator(mode="after")
     def _host_network_has_no_ports(self) -> StackService:
@@ -414,9 +455,11 @@ def normalize_spec(model: type[BaseModel], spec: dict[str, Any]) -> dict[str, An
         validated.pop("health_check", None)
     if validated.get("meteorcloud") is None:
         validated.pop("meteorcloud", None)
-    for optional in ("volumes", "resources", "secret_env", "registry_images", "services"):
+    for optional in ("volumes", "resources", "secret_env", "registry_images", "services", "devices", "binds"):
         if not validated.get(optional):
             validated.pop(optional, None)
+    if validated.get("privileged") is False:
+        validated.pop("privileged")
     if "services" in validated:
         validated["services"] = [_compact(service) for service in validated["services"]]
     if validated.get("registry") is None:
@@ -642,6 +685,27 @@ def stack_host_needs(spec: dict[str, Any] | None) -> list[tuple[str, str]]:
         if service.get("privileged"):
             needs.append(("privileged", service["name"]))
     return list(dict.fromkeys(needs))
+
+
+def docker_host_needs(spec: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """What a single container uses of the device, as :func:`stack_host_needs` says it for a stack."""
+    spec = spec or {}
+    name = str(spec.get("container_name") or "the container")
+    needs: list[tuple[str, str]] = []
+    needs.extend(("device", entry.split(":", 1)[0]) for entry in spec.get("devices") or [])
+    needs.extend(("host_path", entry.split(":", 1)[0].rstrip("/")) for entry in spec.get("binds") or [])
+    if spec.get("privileged"):
+        needs.append(("privileged", name))
+    return list(dict.fromkeys(needs))
+
+
+def host_needs(kind: str, spec: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """What a workload of ``kind`` uses of the device (nothing for systemd)."""
+    if kind == ArtifactKind.DOCKER_COMPOSE.value:
+        return stack_host_needs(spec)
+    if kind == ArtifactKind.DOCKER.value:
+        return docker_host_needs(spec)
+    return []
 
 
 def _under(path: str, directory: str) -> bool:

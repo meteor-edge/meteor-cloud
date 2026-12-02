@@ -87,7 +87,7 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
   device.
 - **Host access:** `devices` (`/dev/video0`), `binds` (`/opt/models:/models:ro`),
   `network_mode: host` and `privileged` are only allowed on device types whose
-  [stack host access](device-types.md#stack-host-access) allows them, checked on save and on
+  [host access](device-types.md#host-access) allows them, checked on save and on
   deploy.
 - **Networking:** every service joins the stack's own network and reaches the others by service
   name (`mqtt-bridge:1883`). `expose` lists ports only other services use; `ports` publishes on

@@ -15,10 +15,12 @@ Each type has:
 
 Responses also include `device_count` and `artifact_count`.
 
-### Stack host access
+### Host access
 
-`capabilities.stack` says what [stacks](artifacts.md#stacks) may use of a device of this type.
-Nothing is allowed until it is set (on the device type's **Overview** tab, **Stack host access**):
+`capabilities.stack` says what [stacks](artifacts.md#stacks) and single containers
+([Run an app](../registry.md#run-an-app), or any `docker` Deploy with `devices`, `binds` or
+`privileged`) may use of a device of this type. Nothing is allowed until it is set (on the device
+type's **Overview** tab, **Host access**):
 
 ```json
 {"stack": {"devices": ["/dev/video0", "/dev/ttyUSB*"], "host_paths": ["/opt/models"], "host_network": false, "privileged": false}}
@@ -27,7 +29,7 @@ Nothing is allowed until it is set (on the device type's **Overview** tab, **Sta
 - `devices`: exact paths, or a family ending in `*`.
 - `host_paths`: directories a stack may mount, with everything under them (`/opt/models` allows
   `/opt/models/yolo`, not `/opt/models2`).
-- `host_network`: services may use `network_mode: host`. `privileged`: privileged containers.
+- `host_network`: services may use `network_mode: host` (stacks only). `privileged`: privileged containers.
 
 Only owners and admins set it (permission `device_type.host_access`): a developer can edit a
 device type, but a create or change that would alter `capabilities.stack` gets `403`. Host

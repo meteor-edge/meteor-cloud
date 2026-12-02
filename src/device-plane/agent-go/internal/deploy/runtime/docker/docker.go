@@ -77,6 +77,9 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	for _, v := range w.Spec.Strings("volumes") {
 		req.Volumes = append(req.Volumes, name+"-"+v) // each app has its own volumes
 	}
+	// Host access: the server sends it only when the device's type allows it.
+	req.Devices, req.Binds = w.Spec.Strings("devices"), w.Spec.Strings("binds")
+	req.Privileged, _ = w.Spec["privileged"].(bool) // only a real true, never "false" as text
 	if limits, ok := w.Spec["resources"].(map[string]any); ok {
 		if req.MemoryMB, err = limit(limits, "memory_mb"); err != nil {
 			return runtime.Result{}, err

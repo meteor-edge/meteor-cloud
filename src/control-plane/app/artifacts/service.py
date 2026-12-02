@@ -645,7 +645,7 @@ class ArtifactService:
             problem = host_access_problem(needs, stack_host_access(device_type.capabilities), device_type.name)
             if problem:
                 raise ValidationAppError(
-                    "host_access_not_allowed", f"{problem} Allow it in the device type's stack settings."
+                    "host_access_not_allowed", f"{problem} Allow it in the device type's host access settings."
                 )
 
     def _is_registry_image(self, image: str) -> bool:

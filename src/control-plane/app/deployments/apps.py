@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
-from app.artifacts.kinds import ArtifactKind, ArtifactSource
+from app.artifacts.kinds import ArtifactKind, ArtifactSource, check_binds, check_devices
 from app.artifacts.models import Artifact
 from app.artifacts.registry_images import sync_registry_artifact
 from app.artifacts.schemas import valid_version
@@ -41,7 +41,18 @@ from app.tenancy.models import OrganizationMembership
 
 _NAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9_.-]{0,61}[a-z0-9])?")
 # Settings of a container that are the Deploy's own (everything but the image).
-_SETTINGS = ("container_name", "ports", "env", "command", "volumes", "resources", "health_check")
+_SETTINGS = (
+    "container_name",
+    "ports",
+    "env",
+    "command",
+    "volumes",
+    "resources",
+    "health_check",
+    "devices",
+    "binds",
+    "privileged",
+)
 
 
 def _one_line(values: dict[str, Any]) -> dict[str, Any]:
@@ -51,6 +62,14 @@ def _one_line(values: dict[str, Any]) -> dict[str, Any]:
         if text is not None and any(char in text for char in "\n\r\0"):
             raise ValueError(f"the value of {name} contains a line break")
     return values
+
+
+def _devices(value: list[str] | None) -> list[str] | None:
+    return None if value is None else check_devices(value)
+
+
+def _binds(value: list[str] | None) -> list[str] | None:
+    return None if value is None else check_binds(value)
 
 
 class AppEndpoint(BaseModel):
@@ -78,11 +97,19 @@ class AppRunRequest(BaseModel):
     health_check: HealthCheck | None = None
     volumes: list[str] = Field(default_factory=list, max_length=20)
     resources: DockerResources | None = None
+    # Host access (as a stack service has it); the device's type must allow each of them.
+    # "/dev/video0" or "/dev/ttyUSB0:/dev/ttyACM0:rw".
+    devices: list[str] = Field(default_factory=list, max_length=20)
+    # "/run/udev:/run/udev:ro": paths on the device. Volumes stay named volumes.
+    binds: list[str] = Field(default_factory=list, max_length=20)
+    privileged: bool = False
     # Stored encrypted with the Deploy; only the names are in its settings.
     secret_env: dict[str, SecretStr] = Field(default_factory=dict, max_length=100)
     endpoint: AppEndpoint | None = None
 
     _lines = field_validator("env", "secret_env")(_one_line)
+    _check_devices = field_validator("devices")(_devices)
+    _check_binds = field_validator("binds")(_binds)
 
     @model_validator(mode="after")
     def _no_name_twice(self) -> AppRunRequest:
@@ -113,10 +140,15 @@ class AppRedeployRequest(BaseModel):
     command: str | None = Field(default=None, max_length=1024)
     volumes: list[str] | None = Field(default=None, max_length=20)
     resources: DockerResources | None = None
+    devices: list[str] | None = Field(default=None, max_length=20)
+    binds: list[str] | None = Field(default=None, max_length=20)
+    privileged: bool | None = None
     # Values to set; null removes one. Others keep their value.
     secret_env: dict[str, SecretStr | None] = Field(default_factory=dict, max_length=100)
 
     _lines = field_validator("secret_env")(_one_line)
+    _check_devices = field_validator("devices")(_devices)
+    _check_binds = field_validator("binds")(_binds)
 
     @field_validator("env")
     @classmethod
@@ -187,6 +219,9 @@ class AppService:
             "volumes": payload.volumes,
             "resources": payload.resources.model_dump() if payload.resources else None,
             "health_check": payload.health_check.model_dump() if payload.health_check else None,
+            "devices": payload.devices or None,
+            "binds": payload.binds or None,
+            "privileged": payload.privileged or None,
         }
         return self._deploy(
             actor=actor,
