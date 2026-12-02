@@ -9,6 +9,7 @@ import {
   type ArtifactKind,
   type ArtifactPackageListParams,
 } from "@/api/fleet";
+import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { ArtifactPackageTable } from "@/components/artifacts/ArtifactPackageTable";
@@ -99,8 +100,8 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            What you install on devices: Docker images, stacks, systemd units and OS images.
-            Each artifact keeps all its versions; all but OS images can be deployed.
+            What you install on devices: Docker images, stacks, systemd units and OS images. Each
+            artifact keeps all its versions; all but OS images can be deployed.
           </p>
         </div>
         {/* Each kind tab offers the one way to add that kind; the All tab offers none. */}
@@ -163,7 +164,17 @@ export function ArtifactsPage() {
         canManage={canManage}
         showKind={!type}
         onUploadVersion={(pkg) => setUpload(pkg.latest)}
-        emptyMessage={packagesQuery.isLoading ? "Loading artifacts…" : "No artifacts found."}
+        emptyMessage={
+          packagesQuery.isLoading
+            ? "Loading artifacts…"
+            : packagesQuery.isError
+              ? `Could not load artifacts: ${
+                  packagesQuery.error instanceof ApiError
+                    ? packagesQuery.error.message
+                    : "try again later."
+                }`
+              : "No artifacts found."
+        }
       />
 
       <div className="flex items-center justify-between gap-3">
