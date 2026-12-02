@@ -296,7 +296,9 @@ class RegistrationService:
         self._apply_inventory(device, payload, identity)
         if device.credential_hash:
             device.previous_credential_hash = device.credential_hash
-            device.previous_credential_until = now + timedelta(seconds=self.settings.device_registration_retry_seconds)
+            device.previous_credential_until = now + timedelta(
+                seconds=self.settings.device_registration_retry_seconds
+            )
         device.credential_hash = generated.token_hash
         device.credential_prefix = generated.display_prefix
         device.last_seen_at = now
