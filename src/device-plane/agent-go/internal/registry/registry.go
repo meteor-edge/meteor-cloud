@@ -53,13 +53,38 @@ func (a Account) Image(path string) (string, error) {
 	return prefix + name, nil
 }
 
-// insecure reports whether host is this machine, where plain HTTP is fine.
+// insecure reports whether host may be used over plain HTTP: loopback, or a
+// private address such as a laptop registry that other machines on the LAN pull
+// from. A public name is never plain HTTP, so the token is not sent in the clear
+// to another network.
 func insecure(host string) bool {
-	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		name = h
+	name := hostName(host)
+	if name == "localhost" {
+		return true
 	}
-	return name == "localhost" || name == "127.0.0.1"
+	ip := net.ParseIP(name)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
+}
+
+// PlainHTTP reports whether meteorcli talks to the registry at host over plain
+// HTTP: loopback or a private address.
+func PlainHTTP(host string) bool { return insecure(host) }
+
+// loopback reports whether host is this machine's loopback name.
+func loopback(host string) bool {
+	name := hostName(host)
+	if name == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(name)
+	return ip != nil && ip.IsLoopback()
+}
+
+func hostName(host string) string {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		return name
+	}
+	return host
 }
 
 // newClient is an HTTP client that never follows a redirect: it must not carry
@@ -95,8 +120,11 @@ func discover(ctx context.Context, client *http.Client, host string) (*url.URL, 
 		return nil, fmt.Errorf("%s is not a MeteorCloud registry (HTTP %d)", host, res.StatusCode)
 	}
 	realm, err := url.Parse(m[1])
+	// Plain HTTP only when both the registry we reached and the sign-in address
+	// are loopback or private. A localhost registry may name a private LAN
+	// address; a public registry may not redirect the token onto HTTP.
 	if err != nil || !strings.HasSuffix(realm.Path, "/registry/token") ||
-		(realm.Scheme != "https" && !(realm.Scheme == "http" && insecure(realm.Host))) {
+		(realm.Scheme != "https" && !(realm.Scheme == "http" && insecure(host) && insecure(realm.Host))) {
 		return nil, fmt.Errorf("%s names an unusable sign-in address", host)
 	}
 	realm.RawQuery = ""
@@ -133,7 +161,7 @@ func SignIn(ctx context.Context, host, token string) (Account, error) {
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&a); err != nil {
 		return Account{}, fmt.Errorf("sign-in: %w", err)
 	}
-	if a.Host != host || !pathRe.MatchString(a.Namespace) {
+	if !pathRe.MatchString(a.Namespace) || (a.Host != host && !(loopback(host) && insecure(a.Host))) {
 		return Account{}, fmt.Errorf("the token belongs to registry %q, not %q", a.Host, host)
 	}
 	a.Token = token

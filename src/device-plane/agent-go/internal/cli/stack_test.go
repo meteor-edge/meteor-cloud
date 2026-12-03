@@ -71,7 +71,7 @@ func stackEnv(t *testing.T, config string) (*Env, *bytes.Buffer, *bytes.Buffer, 
 		_ = os.WriteFile("compose.yaml", []byte("services: {}\n"), 0o600)
 	}
 	var calls [][]string
-	configEnv = nil
+	configEnv, bakeInputs = nil, nil
 	oldDocker, oldOutput, oldAPI, oldNow, oldLookup := docker, dockerOutput, stackAPI, now, lookupEnv
 	t.Cleanup(func() {
 		docker, dockerOutput, stackAPI, now, lookupEnv = oldDocker, oldOutput, oldAPI, oldNow, oldLookup
@@ -81,6 +81,7 @@ func stackEnv(t *testing.T, config string) (*Env, *bytes.Buffer, *bytes.Buffer, 
 		if args[0] == "--config" {
 			args = append([]string{"--config", "TMP"}, args[2:]...)
 		}
+		args = recordBakeFile(args)
 		// A pushing bake reports each target's digest in its metadata file.
 		for i, a := range args {
 			if a == "--metadata-file" {
@@ -113,6 +114,21 @@ func stackEnv(t *testing.T, config string) (*Env, *bytes.Buffer, *bytes.Buffer, 
 	return env, &stdout, &stderr, fake, &calls
 }
 
+// bakeInputs are the files bake was given, read before they are removed.
+var bakeInputs []string
+
+// recordBakeFile keeps the bake file's content and names it BAKE in args.
+func recordBakeFile(args []string) []string {
+	for i, a := range args {
+		if a == "-f" && i > 0 && args[i-1] == "bake" {
+			data, _ := os.ReadFile(args[i+1])
+			bakeInputs = append(bakeInputs, string(data))
+			return append(append(append([]string{}, args[:i+1]...), "BAKE"), args[i+2:]...)
+		}
+	}
+	return args
+}
+
 func joinCalls(calls [][]string) string {
 	var lines []string
 	for _, c := range calls {
@@ -130,10 +146,15 @@ func TestStackPushBuildsPushesAndSaves(t *testing.T) {
 	want := strings.Join([]string{
 		"compose --env-file /dev/null -f compose.yaml config --format json --no-interpolate",
 		"buildx inspect meteorcli",
-		"--config TMP buildx bake -f compose.yaml --builder meteorcli --push --metadata-file META --set web.tags=" + target + " --set web.platform=linux/arm64,linux/amd64 web",
+		"--config TMP buildx bake -f BAKE --builder meteorcli --metadata-file META --set web.tags=" + target + " --set web.platform=linux/arm64,linux/amd64 --set web.output=type=registry web",
 	}, "\n")
 	if got := joinCalls(*calls); got != want {
 		t.Fatalf("docker calls\n%s\nwant\n%s", got, want)
+	}
+	// Bake gets only what builds web: no environment, which may name
+	// deploy-time ${DB_PASSWORD:?} values, and no db.
+	if len(bakeInputs) != 1 || bakeInputs[0] != `{"services":{"web":{"build":{"context":"/src/web"},"image":"shop-web"}}}` {
+		t.Errorf("bake input %q", bakeInputs)
 	}
 	if len(fake.pushed) != 1 {
 		t.Fatalf("pushed %d", len(fake.pushed))
@@ -511,7 +532,7 @@ func TestStackBuild(t *testing.T) {
 	if code := runStack(context.Background(), env, []string{"build"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := "buildx bake -f compose.yaml --builder meteorcli --set web.platform=linux/arm64,linux/amd64 web"
+	want := "buildx bake -f BAKE --builder meteorcli --set web.platform=linux/arm64,linux/amd64 --set web.output=type=cacheonly web"
 	if got := joinCalls(*calls); !strings.HasSuffix(got, want) || strings.Contains(got, "--push") || strings.Contains(got, "--config") {
 		t.Errorf("docker calls\n%s\nwant last\n%s", got, want)
 	}
@@ -524,7 +545,7 @@ func TestStackBuild(t *testing.T) {
 	if code := runStack(context.Background(), env, []string{"build", "--platform", "linux/arm64", "web"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if got := joinCalls(*calls); !strings.HasSuffix(got, "--set web.platform=linux/arm64 --load web") {
+	if got := joinCalls(*calls); !strings.HasSuffix(got, "--set web.platform=linux/arm64 --set web.output=type=docker web") {
 		t.Errorf("docker calls\n%s", got)
 	}
 	if code := runStack(context.Background(), env, []string{"build", "db"}); code != 1 || !strings.Contains(stderr.String(), "db is not a service with build:") {
@@ -532,6 +553,45 @@ func TestStackBuild(t *testing.T) {
 	}
 	if len(fake.pushed) != 0 {
 		t.Error("saved")
+	}
+}
+
+func TestStackPushMakesAPlainHTTPBuilderForAPrivateRegistry(t *testing.T) {
+	env, _, stderr, _, calls := stackEnv(t, shopConfig)
+	store, _ := registry.UserStore()
+	if err := store.Put(registry.Account{Host: "192.168.1.20:5000", Namespace: "acme", Access: "stack", Token: "rgt_x"}); err != nil {
+		t.Fatal(err)
+	}
+	old := buildkitdConfig
+	t.Cleanup(func() { buildkitdConfig = old })
+	var configured string
+	buildkitdConfig = func(host string) (string, error) { configured = host; return "/cfg.toml", nil }
+	inner := dockerOutput
+	dockerOutput = func(ctx context.Context, e *Env, environ []string, args ...string) ([]byte, error) {
+		if args[0] == "buildx" {
+			*calls = append(*calls, args)
+			return nil, errors.New("no builder")
+		}
+		return inner(ctx, e, environ, args...)
+	}
+	if code := runStack(context.Background(), env, []string{"push", "--registry", "192.168.1.20:5000"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	got := joinCalls(*calls)
+	if configured != "192.168.1.20:5000" ||
+		!strings.Contains(got, "buildx create --name meteorcli-192-168-1-20-5000 --driver docker-container --driver-opt network=host --buildkitd-config /cfg.toml") ||
+		!strings.Contains(got, "--builder meteorcli-192-168-1-20-5000") {
+		t.Errorf("configured %q, docker calls\n%s", configured, got)
+	}
+}
+
+func TestBakeInputKeepsOnlyBuilds(t *testing.T) {
+	got, err := bakeInput([]byte(`{"name":"s","secrets":{"npm":{"file":"/n"}},"services":{
+	 "web":{"build":{"context":"/w","args":{"V":"${TAG}"},"x-bake":{"output":["type=registry"]}},"image":"web:${TAG}","environment":{"DB":"${DB_PASSWORD:?set it}"}},
+	 "db":{"image":"postgres:16"}}}`))
+	want := `{"secrets":{"npm":{"file":"/n"}},"services":{"web":{"build":{"context":"/w","args":{"V":"${TAG}"},"x-bake":{"output":["type=registry"]}},"image":"web:${TAG}"}}}`
+	if err != nil || string(got) != want {
+		t.Errorf("%s, %v\nwant %s", got, err, want)
 	}
 }
 

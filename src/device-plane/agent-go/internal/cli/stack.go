@@ -118,7 +118,7 @@ func runStackBuild(ctx context.Context, env *Env, args []string) int {
 		fmt.Fprintln(env.Stderr, "no Compose file here: give one with -f")
 		return 1
 	}
-	p, err := readProject(ctx, env, found)
+	p, config, err := readProject(ctx, env, found)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
@@ -139,16 +139,26 @@ func runStackBuild(ctx context.Context, env *Env, args []string) int {
 		fmt.Fprintln(env.Stdout, "Nothing to build: no service has build:. Its images are pulled as they are.")
 		return 0
 	}
-	if builder, err = ensureBuilder(ctx, env, builder); err != nil {
+	if builder, err = ensureBuilder(ctx, env, builder, ""); err != nil {
 		fmt.Fprintln(env.Stderr, err)
 		return 1
 	}
-	bake := []string{"buildx", "bake", "-f", found, "--builder", builder}
-	for _, name := range names {
-		bake = append(bake, "--set", name+".platform="+strings.Join(platforms, ","))
+	bakeFile, err := writeBakeFile(config)
+	if err != nil {
+		fmt.Fprintln(env.Stderr, err)
+		return 1
 	}
+	defer os.Remove(bakeFile)
+	// The output is set per target, not with --load: that is added to an
+	// x-bake output of the file, which could push. Several platforms only
+	// check that they build: Docker holds one platform of an image.
+	output := "type=cacheonly"
 	if len(platforms) == 1 {
-		bake = append(bake, "--load")
+		output = "type=docker"
+	}
+	bake := []string{"buildx", "bake", "-f", bakeFile, "--builder", builder}
+	for _, name := range names {
+		bake = append(bake, "--set", name+".platform="+strings.Join(platforms, ","), "--set", name+".output="+output)
 	}
 	fmt.Fprintf(env.Stdout, "Building %s for %s\n", strings.Join(names, ", "), strings.Join(platforms, ", "))
 	if err := docker(ctx, env, append(bake, names...)...); err != nil {
@@ -257,7 +267,7 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 
 	project := ""
 	if file != "" {
-		p, err := readProject(ctx, env, file)
+		p, config, err := readProject(ctx, env, file)
 		if err != nil {
 			return registry.StackSave{}, err
 		}
@@ -286,7 +296,7 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 					}
 				}
 			}
-			if err := buildAndPush(ctx, env, d, file, p.Builds, services, o); err != nil {
+			if err := buildAndPush(ctx, env, d, config, p.Builds, services, o); err != nil {
 				return registry.StackSave{}, err
 			}
 		}
@@ -346,15 +356,16 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 	return save, nil
 }
 
-// readProject reads a Compose file for stack build and push.
-func readProject(ctx context.Context, env *Env, file string) (stackfile.Project, error) {
+// readProject reads a Compose file for stack build and push. It also returns
+// what bake builds from: the services with build:, with only build and image.
+func readProject(ctx context.Context, env *Env, file string) (stackfile.Project, []byte, error) {
 	dir, err := filepath.Abs(filepath.Dir(file))
 	if err != nil {
-		return stackfile.Project{}, err
+		return stackfile.Project{}, nil, err
 	}
 	dotenv, err := readDotenv(filepath.Join(dir, ".env"))
 	if err != nil {
-		return stackfile.Project{}, err
+		return stackfile.Project{}, nil, err
 	}
 	// Compose reads the file without the developer's variables (no .env, a
 	// cleaned environment): "- DB_PASSWORD" must stay a reference, never
@@ -367,7 +378,7 @@ func readProject(ctx context.Context, env *Env, file string) (stackfile.Project,
 	}
 	out, err := config(environ)
 	if err != nil {
-		return stackfile.Project{}, err
+		return stackfile.Project{}, nil, err
 	}
 	// As Compose: a variable set in the shell wins, even when empty; then .env.
 	lookup := func(name string) (string, bool) {
@@ -379,7 +390,11 @@ func readProject(ctx context.Context, env *Env, file string) (stackfile.Project,
 	}
 	p, err := stackfile.Read(out, dir, lookup)
 	if err != nil {
-		return stackfile.Project{}, fmt.Errorf("%s: %w", file, err)
+		return stackfile.Project{}, nil, fmt.Errorf("%s: %w", file, err)
+	}
+	bake, err := bakeInput(out)
+	if err != nil {
+		return stackfile.Project{}, nil, fmt.Errorf("%s: %w", file, err)
 	}
 	probe := func(environ []string) (map[string]map[string]string, error) {
 		out, err := config(environ)
@@ -389,7 +404,55 @@ func readProject(ctx context.Context, env *Env, file string) (stackfile.Project,
 		return serviceEnvironments(out)
 	}
 	p.References = append(p.References, keepReferences(p.Services, environ, probe)...)
-	return p, nil
+	return p, bake, nil
+}
+
+// bakeInput is the Compose file bake builds from: each service with build:,
+// with only its build and image. Bake evaluates every variable of the file
+// it reads, so a deploy-time ${DB_PASSWORD:?} in a service's environment
+// would stop the build; build settings (args, x-bake) stay as written.
+func bakeInput(config []byte) ([]byte, error) {
+	var doc struct {
+		Services map[string]map[string]json.RawMessage `json:"services"`
+		Secrets  json.RawMessage                       `json:"secrets,omitempty"`
+	}
+	if err := json.Unmarshal(config, &doc); err != nil {
+		return nil, err
+	}
+	services := map[string]map[string]json.RawMessage{}
+	for name, svc := range doc.Services {
+		if svc["build"] == nil {
+			continue
+		}
+		keep := map[string]json.RawMessage{"build": svc["build"]}
+		if svc["image"] != nil {
+			keep["image"] = svc["image"]
+		}
+		services[name] = keep
+	}
+	out := map[string]any{"services": services}
+	if len(doc.Secrets) > 0 { // build secrets name them
+		out["secrets"] = doc.Secrets
+	}
+	return json.Marshal(out)
+}
+
+// writeBakeFile writes bake's input to a temporary file. JSON is YAML, and the
+// .yaml name makes bake read it as a Compose file.
+func writeBakeFile(data []byte) (string, error) {
+	f, err := os.CreateTemp("", "meteorcli-bake-*.yaml")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 func findComposeFile(given string) (string, error) {
@@ -409,7 +472,7 @@ func findComposeFile(given string) (string, error) {
 
 // buildAndPush builds the services with build:, pushes each image to the
 // registry and points the service at the pushed image, pinned to its digest.
-func buildAndPush(ctx context.Context, env *Env, d registry.Docker, file string, builds []stackfile.Build, services []map[string]any, o pushOptions) error {
+func buildAndPush(ctx context.Context, env *Env, d registry.Docker, config []byte, builds []stackfile.Build, services []map[string]any, o pushOptions) error {
 	tag := o.tag
 	if tag == "" {
 		tag = now().UTC().Format("20060102-1504")
@@ -445,10 +508,15 @@ func buildAndPush(ctx context.Context, env *Env, d registry.Docker, file string,
 	if err != nil {
 		return err
 	}
-	builder, err := ensureBuilder(ctx, env, o.builder)
+	builder, err := ensureBuilder(ctx, env, o.builder, d.Account.Host)
 	if err != nil {
 		return err
 	}
+	file, err := writeBakeFile(config)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file)
 	meta, err := os.CreateTemp("", "meteorcli-bake-*.json")
 	if err != nil {
 		return err
@@ -456,10 +524,12 @@ func buildAndPush(ctx context.Context, env *Env, d registry.Docker, file string,
 	_ = meta.Close()
 	defer os.Remove(meta.Name())
 	// One bake builds every service for every platform and pushes each as one
-	// multi-platform image; devices pull the platform they run on.
-	args := []string{"bake", "-f", file, "--builder", builder, "--push", "--metadata-file", meta.Name()}
+	// multi-platform image; devices pull the platform they run on. The output
+	// replaces any x-bake output (--push would only be added to it).
+	args := []string{"bake", "-f", file, "--builder", builder, "--metadata-file", meta.Name()}
 	for _, name := range names {
-		args = append(args, "--set", name+".tags="+targets[name], "--set", name+".platform="+strings.Join(platforms, ","))
+		args = append(args, "--set", name+".tags="+targets[name], "--set", name+".platform="+strings.Join(platforms, ","),
+			"--set", name+".output=type=registry")
 	}
 	fmt.Fprintf(env.Stdout, "Building %s for %s\n", strings.Join(names, ", "), strings.Join(platforms, ", "))
 	if err := d.Buildx(ctx, append(args, names...)...); err != nil {
@@ -508,19 +578,52 @@ func platformList(text string) ([]string, error) {
 }
 
 // ensureBuilder returns the builder to use: the one given, else meteorcli's
-// own docker-container builder, made the first time.
-func ensureBuilder(ctx context.Context, env *Env, given string) (string, error) {
+// own docker-container builder, made the first time. BuildKit runs in a
+// container there and knows nothing of Docker's insecure-registries, so a
+// registry reached over plain HTTP (localhost, a private address) gets a
+// builder of its own that uses HTTP for that host and the host's network,
+// where localhost is this machine.
+func ensureBuilder(ctx context.Context, env *Env, given, host string) (string, error) {
 	if given != "" {
 		return given, nil
 	}
-	if _, err := dockerOutput(ctx, env, nil, "buildx", "inspect", builderName); err == nil {
-		return builderName, nil
+	name := builderName
+	plainHTTP := host != "" && registry.PlainHTTP(host)
+	if plainHTTP {
+		name += "-" + strings.NewReplacer(".", "-", ":", "-", "[", "", "]", "").Replace(host)
 	}
-	fmt.Fprintf(env.Stdout, "Making the buildx builder %s (multi-platform builds)\n", builderName)
-	if err := docker(ctx, env, "buildx", "create", "--name", builderName, "--driver", "docker-container"); err != nil {
-		return "", fmt.Errorf("could not make the buildx builder %s: %w", builderName, err)
+	if _, err := dockerOutput(ctx, env, nil, "buildx", "inspect", name); err == nil {
+		return name, nil
 	}
-	return builderName, nil
+	create := []string{"buildx", "create", "--name", name, "--driver", "docker-container"}
+	if plainHTTP {
+		config, err := buildkitdConfig(host)
+		if err != nil {
+			return "", err
+		}
+		create = append(create, "--driver-opt", "network=host", "--buildkitd-config", config)
+	}
+	fmt.Fprintf(env.Stdout, "Making the buildx builder %s (multi-platform builds)\n", name)
+	if err := docker(ctx, env, create...); err != nil {
+		return "", fmt.Errorf("could not make the buildx builder %s: %w", name, err)
+	}
+	return name, nil
+}
+
+// buildkitdConfig writes the BuildKit settings for a plain-HTTP registry next
+// to meteorcli's sign-ins and returns the file's path.
+var buildkitdConfig = func(host string) (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	dir = filepath.Join(dir, "meteorcli")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "buildkitd-"+strings.NewReplacer(":", "-", "[", "", "]", "").Replace(host)+".toml")
+	body := fmt.Sprintf("[registry.%q]\n  http = true\n  insecure = true\n", host)
+	return path, os.WriteFile(path, []byte(body), 0o600)
 }
 
 // buildFailed adds how to build for other CPUs when that is the likely cause.
