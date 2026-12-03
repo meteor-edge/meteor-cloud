@@ -121,7 +121,15 @@ def main(base: str, state_file: str | None = None) -> None:
     api = f"{base}/api/v1"
     wait_for(f"{base}/health")
 
-    expect("API health", *request("GET", f"{base}/health"), 200)
+    health = expect("API health", *request("GET", f"{base}/health"), 200)
+    try:
+        health_body = json.loads(health)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(
+            f"FAIL API health: body is not JSON (ingress must route /health to the API, not the console): {health[:200]!r}"
+        ) from exc
+    if health_body.get("status") != "ok":
+        raise SystemExit(f"FAIL API health: expected status ok, got {health_body!r}")
     expect("versioned API health", *request("GET", f"{api}/health"), 200)
     console = expect("console", *request("GET", f"{base}/"), 200)
     if b"<html" not in console.lower():

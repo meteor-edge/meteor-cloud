@@ -83,6 +83,10 @@ data:
   DATA_PLANE_API_URL: {{ printf "http://%s-data-api:8092" $fullname | quote }}
   DATA_PLANE_PUBLIC_URL: {{ .Values.config.publicUrl | quote }}
   {{- end }}
+  {{- if .Values.nats.enabled }}
+  # Rule processor internal API (ClusterIP only; never on the ingress).
+  RULES_ENGINE_URL: {{ printf "http://%s-rule-processor:8095" $fullname | quote }}
+  {{- end }}
   {{- range $key, $value := .Values.config.extraEnv }}
   {{- if eq $key "METRICS_ENABLED" }}
   {{- fail "config.extraEnv.METRICS_ENABLED: set metrics.enabled instead" }}

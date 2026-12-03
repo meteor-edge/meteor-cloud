@@ -40,7 +40,7 @@ config:
 #   MQTT_PLATFORM_PASSWORD, MQTT_INTERNAL_TOKEN      mqtt.enabled
 #   EMQX_DASHBOARD_PASSWORD, EMQX_NODE_COOKIE        bundled EMQX (mqtt.provider=emqx)
 #   DATA_PLANE_INTERNAL_TOKEN                        dataApi.enabled or nats.enabled
-#   DATAPLANE_DATABASE_URL                           dataApi.storage=postgres (postgres://..., not +psycopg)
+#   DATAPLANE_DATABASE_URL                           dataApi.storage=postgres or nats.enabled (postgres://..., not +psycopg; also RULES_DATABASE_URL)
 #   DATAPLANE_MQTT_JWT_SECRET                        dataApi.mqtt.direct (32+ characters)
 #   CLICKHOUSE_PASSWORD                              clickhouse.enabled or nats.enabled
 #   NATS_*_PASSWORD                                  nats.enabled
