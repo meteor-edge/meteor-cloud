@@ -12,7 +12,7 @@ from app.audit.models import AuditEvent
 from app.core.config import get_settings
 from app.tenancy.models import OrganizationMembership, OrganizationRole
 from tests.conftest import add_member, auth_header, create_user
-from tests.test_registry import HOST, registry_settings
+from tests.test_registry import HOST, _access, registry_settings
 from tests.test_registry_catalog import FakeRegistry
 from tests.test_stacks import CAMERA, _setup, fake_registry, stacks  # noqa: F401  (fixtures)
 
@@ -90,6 +90,18 @@ def test_other_tokens_and_passwords_cannot_save_stacks(
     assert pushing.post(URL, headers=headers, json=CAMERA).status_code == 401  # a console session is no token
     denied = db_session.query(AuditEvent).filter_by(action="artifact.stack_save", outcome="denied").count()
     assert denied == 2
+
+
+def test_stack_access_is_never_a_registry_grant(
+    pushing: TestClient,
+    db_session: Session,
+) -> None:
+    org, headers = _setup(pushing, db_session)
+    secret = _token(pushing, org, headers, kind="robot")
+    # "stack" is MeteorCloud's own permission: a registry token never carries it.
+    assert _access(pushing, db_session, secret, "repository:acme/app:pull,push,stack") == {
+        "acme/app": ["pull", "push"]
+    }
 
 
 def test_personal_stack_token_follows_the_role(
