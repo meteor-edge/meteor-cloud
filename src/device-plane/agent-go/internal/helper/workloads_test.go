@@ -199,6 +199,35 @@ func TestCompose(t *testing.T) {
 	}
 }
 
+// A stack bundle's compose.yaml is a symlink into its release directory: the
+// helper runs Compose on the release's file, so "./" mounts are that release's.
+func TestComposeFollowsTheReleaseLink(t *testing.T) {
+	f := &fakeHost{output: "web\n"}
+	h, root := deployHost(t, f)
+	dir := filepath.Join(h.ComposeDir, "shop")
+	release := filepath.Join(dir, "releases", "0123456789abcdef")
+	_ = os.MkdirAll(release, 0o755)
+	real := touch(t, filepath.Join(release, "compose.yaml"))
+	link := filepath.Join(dir, "compose.yaml")
+	if err := os.Symlink("releases/0123456789abcdef/compose.yaml", link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(t, h, "compose.up", ComposeRequest{Project: "shop", File: link}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"docker", "compose", "-p", "shop", "-f", real, "up", "-d", "--remove-orphans"}
+	if !slices.Equal(f.calls[0], want) {
+		t.Errorf("ran %v\nwant %v", f.calls[0], want)
+	}
+	// A link that leaves the project is refused.
+	evil := touch(t, filepath.Join(root, "evil.yaml"))
+	_ = os.Remove(link)
+	_ = os.Symlink(evil, link)
+	if _, err := call(t, h, "compose.up", ComposeRequest{Project: "shop", File: link}); localrpc.CodeOf(err) != localrpc.CodeBadRequest {
+		t.Errorf("link outside: err = %v", err)
+	}
+}
+
 func TestSystemdControl(t *testing.T) {
 	f := &fakeHost{}
 	h, _ := deployHost(t, f)

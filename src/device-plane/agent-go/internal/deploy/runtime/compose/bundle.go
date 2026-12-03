@@ -29,6 +29,12 @@ var composeNames = []string{"docker-compose.yml", "docker-compose.yaml", "compos
 // artifact's definition can be picked; other files stay (a project may keep
 // data in its directory through a relative bind mount).
 func materialize(artifact, dir string) (string, error) {
+	// After a stack bundle, its releases go: this artifact brings its own files.
+	if currentRelease(filepath.Join(dir, "compose.yaml")) != "" {
+		if err := os.RemoveAll(filepath.Join(dir, releasesDir)); err != nil {
+			return "", fmt.Errorf("compose artifact: %w", err)
+		}
+	}
 	for _, name := range composeNames {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", fmt.Errorf("compose artifact: %w", err)
