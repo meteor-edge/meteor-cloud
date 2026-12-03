@@ -67,6 +67,8 @@ def test_restart_is_handed_out_once_and_never_shows_a_password(client: TestClien
         "module": None,
         "workload_key": None,
         "service": None,
+        "delete_data": False,
+        "revision": None,
     }
     # Already handed out: a second collect is empty, and the heartbeat flag clears.
     assert _collect(client, agent) == []
@@ -137,9 +139,7 @@ def test_add_user_and_permissions(client: TestClient, db_session: Session) -> No
     assert PASSWORD not in client.get(url, headers=headers).text
 
 
-def test_update_agent_requires_permission_and_rejects_a_second_order(
-    client: TestClient, db_session: Session
-) -> None:
+def test_update_agent_requires_permission_and_rejects_a_second_order(client: TestClient, db_session: Session) -> None:
     org, headers, agent, url = _device(client, db_session)
     add_member(db_session, org, create_user(db_session, email="operator@example.com"), OrganizationRole.OPERATOR)
     operator = auth_header(client, "operator@example.com")
@@ -172,9 +172,7 @@ def test_update_agent_requires_permission_and_rejects_a_second_order(
     assert len(events) == 1
 
 
-def test_sent_update_agent_expires_so_a_lost_response_does_not_block(
-    client: TestClient, db_session: Session
-) -> None:
+def test_sent_update_agent_expires_so_a_lost_response_does_not_block(client: TestClient, db_session: Session) -> None:
     _org, headers, agent, url = _device(client, db_session)
     client.post("/api/v1/agent/heartbeat", headers=agent, json={"agent_version": "0.3.3"})
     ordered = client.post(f"{url}/update-agent", headers=headers)

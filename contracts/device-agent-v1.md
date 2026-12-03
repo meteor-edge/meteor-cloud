@@ -200,6 +200,12 @@ secrets, at most 16000 characters). `restart_module` and `run_diagnostics` are n
 (additive); an agent that does not know them reports them `failed: Unsupported…`.
 `workload_restart`, `workload_stop`, `workload_start` and `workload_snapshot` (new in v1, additive) act on
 one installed workload, `workload_key`; the first three may name one `service` of a compose workload.
+`workload_uninstall` (new in v1, additive) removes one workload for good: its containers and the images
+no other container uses, its compose project and directory, or its systemd unit; with `delete_data` also
+its volumes. The server stops listing the workload as desired before it hands the action out, and
+`revision` is the desired revision the uninstall ended: afterwards the agent ignores a desired item of
+that workload with this revision or older (a list fetched before the uninstall). A workload the device
+does not have is reported `done`. An uninstall waits for a device that is offline (days, not an hour).
 The device changes only what it can prove MeteorCloud deployed (docker: the label
 `meteorcloud.workload`; compose: the project's directory in Compose's own labels; systemd: a record the
 root helper keeps) and fails the action otherwise, or while a deploy runs.

@@ -143,25 +143,30 @@ func (h Host) systemdControl(ctx context.Context, _ localrpc.Peer, raw json.RawM
 		_, err := h.Run(ctx, "systemctl", "restart", "--", req.Unit)
 		return SystemdControlReply{}, err
 	case "remove":
-		dest := filepath.Join(h.UnitDir, req.Unit)
-		st, statErr := os.Lstat(dest)
-		installed := statErr == nil && st.Mode().IsRegular()
-		if _, err := h.Run(ctx, "systemctl", "disable", "--now", "--", req.Unit); err != nil && installed {
-			// The unit may still run (RefuseManualStop=, say): keep its file
-			// so it can be stopped and removed later. A unit we never
-			// installed failing to disable is fine.
-			return nil, err
-		}
-		if installed {
-			if err := os.Remove(dest); err != nil {
-				return nil, err
-			}
-		}
-		if err := h.forgetUnit(req.Unit); err != nil {
-			return nil, err
-		}
-		_, err := h.Run(ctx, "systemctl", "daemon-reload")
-		return SystemdControlReply{}, err
+		return SystemdControlReply{}, h.removeUnit(ctx, req.Unit)
 	}
 	return nil, localrpc.Errorf(localrpc.CodeBadRequest, "action must be is_active, restart or remove")
+}
+
+// removeUnit stops, disables and deletes a unit file and forgets it.
+func (h Host) removeUnit(ctx context.Context, unit string) error {
+	dest := filepath.Join(h.UnitDir, unit)
+	st, statErr := os.Lstat(dest)
+	installed := statErr == nil && st.Mode().IsRegular()
+	if _, err := h.Run(ctx, "systemctl", "disable", "--now", "--", unit); err != nil && installed {
+		// The unit may still run (RefuseManualStop=, say): keep its file
+		// so it can be stopped and removed later. A unit we never
+		// installed failing to disable is fine.
+		return err
+	}
+	if installed {
+		if err := os.Remove(dest); err != nil {
+			return err
+		}
+	}
+	if err := h.forgetUnit(unit); err != nil {
+		return err
+	}
+	_, err := h.Run(ctx, "systemctl", "daemon-reload")
+	return err
 }

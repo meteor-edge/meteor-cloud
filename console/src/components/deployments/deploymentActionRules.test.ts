@@ -55,4 +55,25 @@ describe("availableActions", () => {
     expect(actions({ status: "failed", counts: failed, has_previous: false })).toEqual(["retry"]);
     expect(actions({ has_previous: true })).toEqual(["rollback"]);
   });
+
+  it("offers Uninstall for a finished native Deploy, and nothing that writes it again after", () => {
+    expect(actions({ provider: "native" })).toEqual(["rollback", "uninstall"]);
+    expect(actions({ provider: "native", status: "in_progress" })).toEqual(["cancel"]);
+    expect(actions({ provider: "native", status: "paused" })).toEqual([
+      "cancel",
+      "resume",
+      "rollback",
+    ]);
+    expect(actions({ provider: "mender" })).toEqual(["rollback"]);
+    const failed = { ...deployment({}).counts, failed: 1 };
+    // Uninstall again for devices whose uninstall failed; no rollback or retry.
+    expect(
+      actions({
+        provider: "native",
+        status: "failed",
+        counts: failed,
+        uninstalled_at: "2026-12-02T10:00:00Z",
+      }),
+    ).toEqual(["uninstall"]);
+  });
 });

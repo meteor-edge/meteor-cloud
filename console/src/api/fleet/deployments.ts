@@ -7,6 +7,8 @@ import type {
   Page,
   RollbackPreview,
   RollbackResponse,
+  UninstallPreview,
+  UninstallResponse,
 } from "@/api/fleet/types";
 
 function buildQuery(params: DeploymentListParams): string {
@@ -106,6 +108,35 @@ export function rollbackDeployment(
   return apiRequest<RollbackResponse>(
     `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/rollback`,
     { method: "POST", token },
+  );
+}
+
+/**
+ * Remove a Deploy's software from the devices where it is current (owners and admins).
+ * deviceIds are the devices the operator confirmed (the preview's list): if another device
+ * runs it now, the server refuses (409) and the preview must be looked at again.
+ */
+export function uninstallDeployment(
+  token: string,
+  organizationId: string,
+  deploymentId: string,
+  deleteData: boolean,
+  deviceIds: string[],
+): Promise<UninstallResponse> {
+  return apiRequest<UninstallResponse>(
+    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/uninstall`,
+    { method: "POST", token, body: { delete_data: deleteData, device_ids: deviceIds } },
+  );
+}
+
+export function previewUninstall(
+  token: string,
+  organizationId: string,
+  deploymentId: string,
+): Promise<UninstallPreview> {
+  return apiRequest<UninstallPreview>(
+    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/uninstall-preview`,
+    { token },
   );
 }
 

@@ -92,6 +92,12 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
     PermissionDef("deployment", "create", "Create deployments", "Start deployments."),
     PermissionDef("deployment", "cancel", "Cancel deployments", "Cancel in-progress deployments."),
     PermissionDef("deployment", "rollback", "Rollback deployments", "Roll back a deployment."),
+    PermissionDef(
+        "deployment",
+        "uninstall",
+        "Uninstall deployments",
+        "Remove a deployment's software from its devices: containers, images, units and files, and its data if asked.",
+    ),
     PermissionDef("endpoint", "read", "View endpoints", "List and open public application endpoints."),
     PermissionDef("endpoint", "create", "Create endpoints", "Register public application hostnames."),
     PermissionDef("endpoint", "update", "Update endpoints", "Change or disable public application endpoints."),
@@ -187,6 +193,8 @@ _DEVELOPER = _VIEWER | frozenset(
         "image.push",
         "deployment.create",
         "deployment.cancel",
+        # deployment.uninstall is owner/admin only: it deletes software, and maybe data, from devices.
+        "deployment.rollback",
         "endpoint.create",
         "endpoint.update",
         "endpoint.delete",

@@ -88,7 +88,7 @@ Under `/api/v1/organizations/{org}/devices/{device}/software/{software}`:
 | `GET` | The workload, its latest snapshot, `supported_actions`, `can_manage` |
 | `GET /history?range=24h\|7d\|30d` | Health segments, events, deploys, series; `503` without the data plane |
 | `GET /actions` | The last 50 actions |
-| `POST /actions` | `{"kind": "workload_restart", "service": "web"}`; kinds `workload_restart`, `workload_stop`, `workload_start`, `workload_snapshot` |
+| `POST /actions` | `{"kind": "workload_restart", "service": "web"}`; kinds `workload_restart`, `workload_stop`, `workload_start`, `workload_snapshot` (removing software is a deployment's [Uninstall](deployments.md#uninstall)) |
 
 ## Run an app
 

@@ -484,6 +484,18 @@ and the `workload_*` actions (`internal/actions/workload.go`) restart, stop and 
 - **Readings** (`workload.stats`, `docker.disk`) are added just before a snapshot is sent, so they never cause
   one. `docker.disk` runs at most every 30 minutes, or every minute for `workload_snapshot`; it returns totals
   and the sizes of the volumes it was asked for.
+- **Uninstall.** `workload_uninstall` (a deployment's Uninstall) takes the lock, records the desired
+  revision it ended in `uninstalled-software.json` (a desired item of that workload with this revision or
+  an older one is then ignored, so a list fetched before the uninstall cannot reinstall it), and calls the
+  helper's `workload.uninstall`. That checks ownership as `workload.control` does, removes the
+  containers (`docker rm -f`, or `compose down --remove-orphans`) or the unit, then each image those
+  containers ran that no other container uses, and with `delete_data` their volumes that no other
+  container mounts (`-v` / `--volumes`, then `docker volume rm`); for Compose also the project's
+  directory (with `delete_data` and no container left, the project's volumes are found by its
+  compose label while that directory is there). What it keeps (in use, or a failed `rm`) is logged. The agent then drops its applied
+  record, stop record, application token and cached artifact. A workload it does not have is `done`, and
+  so is one applied at a newer revision than the order's (a later Deploy: it is kept). A rollback never
+  restores a revision an uninstall ended.
 - **Stopped** workloads are kept in `workload-stops.json`. Reconcile reports them `in_sync`, health
   `unknown`, `stopped_by_user`, does not apply or health-check them, and stops them again if something
   else started them. Start, restart, or a new Deploy or revision that was applied clears it.

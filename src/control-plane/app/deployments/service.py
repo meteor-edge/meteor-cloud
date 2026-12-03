@@ -27,6 +27,7 @@ from app.core.metrics import (
     DEPLOYMENTS_FINISHED,
     inc_after_commit,
 )
+from app.deployments import uninstall
 from app.deployments.install import Install, effective_spec, install_of, workload_kind
 from app.deployments.kinds import WorkloadKind, docker_host_ports
 from app.deployments.models import (
@@ -61,11 +62,14 @@ from app.deployments.schemas import (
     RollbackPreviewGroup,
     RollbackResponse,
     RollbackSkippedDevice,
+    UninstallPreview,
+    UninstallResponse,
 )
 from app.deployments.secrets import DeploymentSecrets
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.deployments.software_service import DeviceSoftwareService
+from app.deployments.uninstall import uninstall_states
 from app.devices.models import Device, DeviceType
 from app.devices.repository import DeviceRepository
 from app.devices.schemas import Page
@@ -255,6 +259,11 @@ class DeploymentService:
                 "deployment_rolled_back",
                 "This deployment was rolled back; create a new deployment instead.",
             )
+        if deployment.uninstalled_at is not None:
+            raise ConflictError(
+                "deployment_uninstalled",
+                "This deployment was uninstalled; create a new deployment instead.",
+            )
 
     def device_supports_kind(self, device: Device, kind: WorkloadKind | str) -> bool:
         """False only when the device has reported capabilities and cannot install the kind."""
@@ -419,9 +428,11 @@ class DeploymentService:
                 if workload_key is not None
                 else {}
             )
+            uninstalls = uninstall_states(self.session, deployment.id) if deployment.uninstalled_at else {}
             devices_payload = []
             for row in rows:
                 software_row = software_rows.get(row.device_id)
+                uninstall = uninstalls.get(row.device_id)
                 device = devices.get(row.device_id)
                 devices_payload.append(
                     DeploymentDeviceResponse(
@@ -443,6 +454,8 @@ class DeploymentService:
                             if software_row and software_row.health == "unhealthy" and software_row.last_error
                             else row.last_error
                         ),
+                        uninstall_state=uninstall.state if uninstall else None,
+                        uninstall_error=uninstall.last_error if uninstall else None,
                         created_at=row.created_at,
                         updated_at=row.updated_at,
                     )
@@ -468,6 +481,7 @@ class DeploymentService:
             rolled_back=self._rolled_back(deployment),
             has_previous=self._has_previous(deployment),
             secret_names=sorted(str(name) for name in (deployment.spec or {}).get("secret_env") or []),
+            uninstalled_at=deployment.uninstalled_at,
             created_at=deployment.created_at,
             updated_at=deployment.updated_at,
             devices=devices_payload,
@@ -1288,6 +1302,32 @@ class DeploymentService:
         ]
         return RollbackResponse(deployments=created, skipped=skipped, failed=failed)
 
+    def uninstall_deployment(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        deployment_id: uuid.UUID,
+        delete_data: bool,
+        device_ids: list[uuid.UUID] | None = None,
+    ) -> UninstallResponse:
+        """Remove this Deploy's software from the devices where it is current (see uninstall.py)."""
+        return uninstall.uninstall_deployment(
+            self,
+            actor=actor,
+            organization_id=organization_id,
+            deployment_id=deployment_id,
+            delete_data=delete_data,
+            device_ids=device_ids,
+        )
+
+    def preview_uninstall(
+        self, *, actor: User, organization_id: uuid.UUID, deployment_id: uuid.UUID
+    ) -> UninstallPreview:
+        return uninstall.preview_uninstall(
+            self, actor=actor, organization_id=organization_id, deployment_id=deployment_id
+        )
+
     def _rollback_groups(self, original: Deployment) -> tuple[dict[uuid.UUID, list[uuid.UUID]], list[uuid.UUID]]:
         """Devices that received this Deploy, by the Deploy each ran before; and those with none."""
         # Only devices that received this Deploy; queued devices never changed.
@@ -1307,6 +1347,11 @@ class DeploymentService:
 
     def _rollback_blocked(self, original: Deployment) -> AppError | None:
         """Why this Deploy cannot be rolled back now, or None."""
+        if original.uninstalled_at is not None:
+            return ConflictError(
+                "deployment_uninstalled",
+                "This deployment was uninstalled; deploy the version you want instead of rolling back.",
+            )
         # Paused is allowed: activated devices may already run the bad version.
         if original.status == DeploymentStatus.IN_PROGRESS.value:
             return ConflictError(

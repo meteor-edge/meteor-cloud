@@ -176,7 +176,7 @@ class DeviceSoftwareService:
             raise NotFoundError("device_not_found", "Device was not found.")
 
         workload_key = deployment.workload_key
-        row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key)
+        row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key, for_update=True)
         if row is None:
             row = DeviceSoftware(
                 organization_id=organization_id,
@@ -209,7 +209,7 @@ class DeviceSoftwareService:
         commit: bool = True,
     ) -> DeviceSoftware | None:
         """Clear the desired Deploy of a workload (used when cancelling a Deploy)."""
-        row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key)
+        row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key, for_update=True)
         if row is None or row.organization_id != organization_id:
             return None
         row.desired_deployment_id = None
@@ -325,6 +325,8 @@ class DeviceSoftwareService:
 
             if replaced:
                 pass  # the deploy keeps the status it has
+            elif row.sync_status == SoftwareSyncStatus.UNINSTALLING.value and row.desired_deployment_id is None:
+                pass  # an uninstall order is out: only its own report ends it (uninstall_reported)
             elif (
                 report.sync_status == SoftwareSyncStatus.IN_SYNC
                 and report.installed_deployment_id is not None
