@@ -37,19 +37,24 @@ export function StackFilesEditor({
   const upload = useRef<HTMLInputElement>(null);
   const current = files.find((file) => file.path === selected) ?? null;
 
-  function add(file: BundleFile) {
-    const problem = bundlePathProblem(file.path);
-    if (problem) {
-      setError(problem);
-      return false;
-    }
-    if (files.some((other) => other.path === file.path)) {
-      setError(`${file.path} is already a file of the stack.`);
-      return false;
+  /** Add files at once (several uploads), or none when one of them cannot be added. */
+  function add(...added: BundleFile[]) {
+    const paths = new Set(files.map((file) => file.path));
+    for (const file of added) {
+      const problem = bundlePathProblem(file.path);
+      if (problem) {
+        setError(`${file.path}: ${problem}`);
+        return false;
+      }
+      if (paths.has(file.path)) {
+        setError(`${file.path} is already a file of the stack.`);
+        return false;
+      }
+      paths.add(file.path);
     }
     setError(null);
-    onChange([...files, file].sort((a, b) => (a.path < b.path ? -1 : 1)));
-    setSelected(file.path);
+    onChange([...files, ...added].sort((a, b) => (a.path < b.path ? -1 : 1)));
+    setSelected(added[added.length - 1]?.path ?? null);
     return true;
   }
 
@@ -66,10 +71,12 @@ export function StackFilesEditor({
 
   async function onUpload(list: FileList | null) {
     const folder = newPath.trim().replace(/\/+$/, "");
-    for (const picked of Array.from(list ?? [])) {
-      const path = folder ? `${folder}/${picked.name}` : picked.name;
-      if (!add(await readLocalFile(picked, path))) break;
-    }
+    const read = await Promise.all(
+      Array.from(list ?? []).map((picked) =>
+        readLocalFile(picked, folder ? `${folder}/${picked.name}` : picked.name),
+      ),
+    );
+    if (read.length) add(...read);
     if (upload.current) upload.current.value = "";
   }
 

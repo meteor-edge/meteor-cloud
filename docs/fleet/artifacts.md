@@ -120,8 +120,10 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
 - **Files (bundles):** a stack can ship files next to its Compose file: configs, html, certificates
   an image does not have. Add them in the builder's **Files** tab (text files are edited there,
   binary files show size and SHA-256), or let `meteorcli stack push` pick up what services mount.
-  Services mount them with `./path:/in/container[:ro]` (field `files` of a service, rendered
-  between named volumes and host paths), for example
+  Services mount them with `./path:/in/container` (field `files` of a service, rendered
+  between named volumes and host paths). Stack files are always mounted read-only (`:ro` is
+  added; `:rw` is refused) because each version replaces them: keep data a service writes in a
+  named volume. For example
   `./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro` or a folder `./html:/usr/share/nginx/html:ro`.
   - Paths are relative to the stack root, `/` between folders, no `..`, no `:` or `\`, at most 255
     characters; `compose.yaml` and the other Compose names are reserved at the root.

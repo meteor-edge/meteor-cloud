@@ -198,13 +198,15 @@ services:
         target: /usr/share/nginx/html
       - /opt/logs:/var/log/nginx
 `);
-    expect(warnings).toEqual([]);
+    expect(warnings).toEqual([
+      "web: ./html is mounted read-only on devices; keep data a service writes in a named volume.",
+    ]);
     expect(services[0].files).toEqual([
       "./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro",
-      "./html:/usr/share/nginx/html",
+      "./html:/usr/share/nginx/html:ro",
     ]);
     expect(stackToCompose(services)).toContain(
-      "      - cache:/var/cache/nginx\n      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro\n      - ./html:/usr/share/nginx/html\n      - /opt/logs:/var/log/nginx",
+      "      - cache:/var/cache/nginx\n      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro\n      - ./html:/usr/share/nginx/html:ro\n      - /opt/logs:/var/log/nginx",
     );
   });
 

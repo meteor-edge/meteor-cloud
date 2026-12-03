@@ -123,7 +123,6 @@ function FileMounts({
 }) {
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
-  const [readOnly, setReadOnly] = useState(true);
   const chosen = source || choices[0]?.path || "";
   return (
     <div className="md:col-span-2">
@@ -172,21 +171,14 @@ function FileMounts({
             value={target}
             onChange={(event) => setTarget(event.target.value)}
           />
-          <label className="flex items-center gap-1 text-sm">
-            <input
-              type="checkbox"
-              checked={readOnly}
-              onChange={(event) => setReadOnly(event.target.checked)}
-            />
-            read-only
-          </label>
+          <span className="text-xs text-muted-foreground">read-only</span>
           <Button
             type="button"
             size="sm"
             variant="secondary"
             disabled={!chosen || !target.trim().startsWith("/")}
             onClick={() => {
-              onChange([...mounts, `./${chosen}:${target.trim()}${readOnly ? ":ro" : ""}`]);
+              onChange([...mounts, `./${chosen}:${target.trim()}:ro`]);
               setTarget("");
             }}
           >

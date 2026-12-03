@@ -98,7 +98,11 @@ func materializeRelease(artifact, dir string, files []bundleFile) (string, error
 		os.Remove(tmp)
 		return "", fmt.Errorf("compose release: %w", err)
 	}
-	pruneReleases(root, id, previous)
+	// The same version applied again: keep what is there, the release
+	// before included, rather than guess which one it was.
+	if previous != id {
+		pruneReleases(root, id, previous)
+	}
 	return link, nil
 }
 

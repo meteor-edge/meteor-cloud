@@ -157,8 +157,10 @@ def parse_dotenv(text: str) -> dict[str, str]:
         if match is None:
             continue
         value = match[2]
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
+        if value[:1] in ("'", '"'):
+            # A quoted value ends at its closing quote; a comment may follow.
+            end = value.find(value[0], 1)
+            value = value[1:end] if end > 0 else value[1:]
         elif " #" in value:
             value = value.split(" #", 1)[0].rstrip()
         values[match[1]] = value
@@ -177,6 +179,7 @@ class _Budget:
         self.entries = 0
 
     def entry(self, name: str) -> None:
+        """Count a file (folders are not counted)."""
         self.entries += 1
         # The compose file and .env files come on top of the stack's files.
         if self.entries > self.limits.max_files + 10:
@@ -222,11 +225,11 @@ def _read_zip(data: bytes, budget: _Budget) -> dict[str, bytes]:
     out: dict[str, bytes] = {}
     with archive:
         for info in archive.infolist():
-            budget.entry(info.filename)
             path = _entry_path(info.filename)
             mode = info.external_attr >> 16
             if path is None or info.is_dir():
                 continue
+            budget.entry(info.filename)
             if info.create_system == 3 and stat.S_IFMT(mode) and not stat.S_ISREG(mode):
                 kind = "a link" if stat.S_ISLNK(mode) else "not a regular file"
                 raise _invalid(f"{info.filename} is {kind}; a stack ships regular files only.")
@@ -275,10 +278,10 @@ def _read_tar(data: bytes, budget: _Budget) -> dict[str, bytes]:
     try:
         with tarfile.open(fileobj=raw, mode="r|") as archive:
             for member in archive:
-                budget.entry(member.name)
                 path = _entry_path(member.name)
                 if member.isdir() or (path is None and not (member.issym() or member.islnk())):
                     continue
+                budget.entry(member.name)
                 if not member.isreg():
                     kind = "a link" if member.issym() or member.islnk() else "not a regular file"
                     raise _invalid(f"{member.name} is {kind}; a stack ships regular files only.")
@@ -328,10 +331,12 @@ def read_archive(data: bytes, file_name: str | None, limits: BundleLimits) -> Im
     for path in sorted(entries):
         base = path.rsplit("/", 1)[-1]
         if base == ".env" or base.startswith(".env."):
-            text = as_text(entries[path])
-            if text is not None:
-                env_files[path] = parse_dotenv(text)
-                del entries[path]
+            # Never shipped as an ordinary file: offered as stack variables or secrets instead.
+            content = entries.pop(path)
+            try:
+                env_files[path] = parse_dotenv(content.decode("utf-8"))
+            except UnicodeDecodeError:
+                warnings.append(f"{path} was left out: it is not UTF-8 text.")
         elif path in RESERVED_BUNDLE_PATHS:
             warnings.append(f"{path} was left out: the stack's Compose file is {compose_file}.")
             del entries[path]

@@ -250,3 +250,22 @@ func TestApplyBundleThenRollback(t *testing.T) {
 		t.Fatal("rollback did not bring the earlier release back")
 	}
 }
+
+func TestReapplyingTheCurrentReleaseKeepsTheOneBefore(t *testing.T) {
+	dir := t.TempDir()
+	art1, spec1 := bundle(t, "v: 1\n", map[string]string{"app.conf": "one"})
+	art2, spec2 := bundle(t, "v: 2\n", map[string]string{"app.conf": "two"})
+	link := filepath.Join(dir, "compose.yaml")
+	if _, err := materializeRelease(art1, dir, mustFiles(t, spec1)); err != nil {
+		t.Fatal(err)
+	}
+	first := currentRelease(link)
+	for i := 0; i < 2; i++ {
+		if _, err := materializeRelease(art2, dir, mustFiles(t, spec2)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, releasesDir, first)); err != nil {
+		t.Fatal("the release before was removed by applying the current one again")
+	}
+}

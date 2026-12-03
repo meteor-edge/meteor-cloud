@@ -115,7 +115,24 @@ func stackFiles(dir string, sources []string) ([]registry.StackFile, error) {
 		return nil, err
 	}
 	found := map[string]string{} // stack path -> file on disk
+	// With a "!" rule, a file below an ignored folder may still be wanted:
+	// the walk then looks inside ignored folders too.
+	negated := false
+	for _, r := range rules {
+		negated = negated || r.negate
+	}
 	for _, src := range sources {
+		if ignored(rules, src) {
+			return nil, fmt.Errorf("./%s is mounted by a service but .dockerignore or .meteorignore leaves it out", src)
+		}
+		// No folder on the way may be a link either: it could lead out of the project.
+		parts := strings.Split(src, "/")
+		for end := 1; end < len(parts); end++ {
+			st, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(strings.Join(parts[:end], "/"))))
+			if err == nil && st.Mode()&fs.ModeSymlink != 0 {
+				return nil, fmt.Errorf("./%s is a link; a stack ships regular files and folders only", strings.Join(parts[:end], "/"))
+			}
+		}
 		root := filepath.Join(dir, filepath.FromSlash(src))
 		st, err := os.Lstat(root)
 		if err != nil {
@@ -138,10 +155,12 @@ func stackFiles(dir string, sources []string) ([]registry.StackFile, error) {
 			rel, _ := filepath.Rel(dir, p)
 			rel = filepath.ToSlash(rel)
 			if p != root && ignored(rules, rel) {
-				if d.IsDir() {
+				if d.IsDir() && !negated {
 					return filepath.SkipDir
 				}
-				return nil
+				if !d.IsDir() {
+					return nil
+				}
 			}
 			switch {
 			case d.IsDir():

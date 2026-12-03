@@ -172,19 +172,27 @@ def bundle_path_problem(path: str) -> str | None:
         return f"{path!r}: a file path has no empty, . or .. parts"
     if any(_BUNDLE_PART_RE.fullmatch(part) is None or part.endswith(" ") for part in parts):
         return f"{path!r}: use letters, digits, spaces and . _ - @ + = , ~ in file names"
-    if path in RESERVED_BUNDLE_PATHS:
-        return f"{path}: the stack's Compose file is written here; give the file another name"
+    if parts[0] in RESERVED_BUNDLE_PATHS:
+        return f"{path}: the stack's Compose file is written at {parts[0]}; give the file another name"
     return None
 
 
 # "./nginx/nginx.conf:/etc/nginx/nginx.conf:ro": a file or folder of the bundle mounted into a service.
-_FILE_MOUNT_RE = re.compile(r"\./([^:\s][^:]*?)/?:(/[^:\s]+)(:ro|:rw)?")
+_FILE_MOUNT_RE = re.compile(r"\./([^:\s][^:]*?)/*:(/[^:\s]+)(:ro|:rw)?")
 
 
 def check_file_mounts(value: list[str]) -> list[str]:
-    """``./path/in/stack:/path/in/container[:ro|:rw]`` entries, one per target; ValueError otherwise."""
+    """``./path/in/stack:/path/in/container[:ro]`` entries, one per target, always read-only; ValueError otherwise.
+
+    The stack's files are replaced with each version, so they are mounted read-only: data a
+    service writes belongs in a named volume. An entry without ``:ro`` is stored with it.
+    """
     targets = set()
+    out = []
     for entry in value:
+        if "$" in entry:
+            # Compose would fill it in on the device, after these checks.
+            raise ValueError(f"{entry!r}: write the paths out; ${{...}} is not allowed in file mounts")
         match = _FILE_MOUNT_RE.fullmatch(entry)
         if match is None:
             raise ValueError(f"{entry!r} is not ./path/in/stack:/path/in/container or ...:ro")
@@ -198,8 +206,14 @@ def check_file_mounts(value: list[str]) -> list[str]:
             raise ValueError(f"nothing can be mounted at {match[2]}")
         if target in targets:
             raise ValueError(f"two stack files are mounted at {target}")
+        if match[3] == ":rw":
+            raise ValueError(
+                f"{entry!r}: stack files are mounted read-only (each version replaces them); "
+                "keep data a service writes in a named volume"
+            )
         targets.add(target)
-    return value
+        out.append(f"./{match[1]}:{match[2]}:ro")
+    return out
 
 
 def file_mount_source(entry: str) -> str:

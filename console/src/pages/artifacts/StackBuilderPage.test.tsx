@@ -440,4 +440,63 @@ describe("StackBuilderPage", () => {
     await user.upload(screen.getByLabelText("Stack archive"), new File(["zip"], "bad.zip"));
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot leave the archive");
   });
+
+  it("keeps every file of a multiple-file upload", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    await user.type(screen.getByLabelText("Path in the stack"), "html");
+    await user.upload(screen.getByLabelText("Upload stack files"), [
+      new File(["<h1>a"], "a.html"),
+      new File(["<h1>b"], "b.html"),
+    ]);
+    const list = await screen.findByLabelText("Stack files");
+    await waitFor(() => expect(list).toHaveTextContent("html/a.html"));
+    expect(list).toHaveTextContent("html/b.html");
+  });
+
+  it("does not leave YAML that does not parse for the Files tab", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
+    fireEvent.change(screen.getByLabelText("Compose file"), { target: { value: "services: [" } });
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    expect(screen.getByLabelText("Compose file")).toBeInTheDocument();
+  });
+
+  it("waits for a version's files before saving, and an import is not replaced by them", async () => {
+    vi.mocked(getArtifact).mockResolvedValue({
+      id: "v1",
+      name: "web",
+      device_type_ids: [],
+      spec: { project_name: "web", services: [{ name: "web", image: "nginx:1.27" }] },
+    } as never);
+    let resolveFiles: (value: never) => void = () => undefined;
+    vi.mocked(getStackFiles).mockReturnValue(
+      new Promise((resolve) => {
+        resolveFiles = resolve as never;
+      }),
+    );
+    vi.mocked(importStackArchive).mockResolvedValue({
+      compose_file: "compose.yaml",
+      compose: "services:\n  web:\n    image: nginx:1.28\n",
+      files: [{ path: "new.conf", size_bytes: 1, sha256: "d".repeat(64), text: "x" }],
+      env_files: [],
+      warnings: [],
+    });
+    const user = userEvent.setup();
+    renderPage("/organizations/org-1/artifacts/stacks/new?from=v1");
+    expect(await screen.findByText("New version of web")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save stack" })).toBeDisabled();
+    await user.upload(screen.getByLabelText("Stack archive"), new File(["zip"], "web.zip"));
+    expect(await screen.findByRole("tab", { name: "Files (1)" })).toBeInTheDocument();
+    await act(async () => {
+      resolveFiles([
+        { path: "old.conf", size_bytes: 1, sha256: "e".repeat(64), text: "y" },
+      ] as never);
+    });
+    await user.click(screen.getByRole("tab", { name: "Files (1)" }));
+    expect(screen.getByLabelText("Stack files")).toHaveTextContent("new.conf");
+    expect(screen.getByLabelText("Stack files")).not.toHaveTextContent("old.conf");
+  });
 });

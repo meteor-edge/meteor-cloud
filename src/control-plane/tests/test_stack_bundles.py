@@ -125,7 +125,9 @@ def test_file_mounts_render_between_volumes_and_host_paths() -> None:
         (["/etc/passwd:/x"], [], "is not ./path/in/stack"),
         (["./a.conf:/run/secrets/x"], ["a.conf"], "nothing can be mounted at"),
         (["./a.conf:/etc/a", "./b.conf:/etc/a"], ["a.conf", "b.conf"], "two stack files are mounted at /etc/a"),
-        (["./compose.yaml:/x"], [], "Compose file is written here"),
+        (["./compose.yaml:/x"], [], "Compose file is written at compose.yaml"),
+        (["./data:/var/lib/app:rw"], ["data/seed"], "mounted read-only"),
+        (["./config:/${DEST}"], ["config"], "not allowed in file mounts"),
     ],
 )
 def test_bad_file_mounts_are_refused(mounts: list[str], files: list[str], message: str) -> None:
@@ -158,7 +160,8 @@ def test_a_folder_mount_matches_the_files_under_it() -> None:
         ({"../x": b""}, "no empty, . or .. parts"),
         ({"/etc/x": b""}, "relative to the stack"),
         ({"a\\b": b""}, "relative to the stack"),
-        ({"compose.yaml": b""}, "Compose file is written here"),
+        ({"compose.yaml": b""}, "Compose file is written at compose.yaml"),
+        ({"compose.yaml/config.json": b""}, "Compose file is written at compose.yaml"),
         ({"a": b"", "a/b": b""}, "a is a file and a folder"),
         ({"A.conf": b"", "a.conf": b""}, "differ only in upper and lower case"),
         ({"big": b"x" * (LIMITS.max_file_bytes + 1)}, "a stack file has at most"),
@@ -183,8 +186,34 @@ def test_bundles_are_deterministic_zips_with_compose_first() -> None:
 
 
 def test_dotenv_values_are_read() -> None:
-    text = "# comment\nexport A=1\nB = 'two words'\nC=\"x#y\"\nD=plain # note\n\nbad line\n"
-    assert parse_dotenv(text) == {"A": "1", "B": "two words", "C": "x#y", "D": "plain"}
+    text = "# comment\nexport A=1\nB = 'two words'\nC=\"x#y\"\nD=plain # note\nE=\"two words\" # note\n\nbad line\n"
+    assert parse_dotenv(text) == {"A": "1", "B": "two words", "C": "x#y", "D": "plain", "E": "two words"}
+
+
+def test_file_mounts_are_stored_read_only() -> None:
+    spec = validate_artifact_spec(
+        ArtifactKind.DOCKER_COMPOSE,
+        {
+            "project_name": "web",
+            "services": [{"name": "web", "image": "nginx:1.27", "files": ["./html/:/usr/share/nginx/html"]}],
+            "files": [{"path": "html/index.html", "size_bytes": 1, "sha256": "a" * 64}],
+        },
+    )
+    assert spec is not None and spec["services"][0]["files"] == ["./html:/usr/share/nginx/html:ro"]
+
+
+def test_folders_do_not_count_as_files_and_big_env_files_are_not_shipped() -> None:
+    entries = {"compose.yaml": b"services: {}\n", ".env": b"BIG=" + b"x" * (300 * 1024) + b"\n"}
+    entries.update({f"d{n}/f": b"x" for n in range(15)})
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for n in range(15):
+            archive.writestr(f"d{n}/", b"")
+        for name, data in entries.items():
+            archive.writestr(name, data)
+    bundle = read_archive(out.getvalue(), "s.zip", LIMITS)
+    assert len(bundle.files) == 15 and ".env" not in bundle.files
+    assert bundle.env_files[".env"]["BIG"].startswith("xxx")
 
 
 # ---------------------------------------------------------------- archive imports

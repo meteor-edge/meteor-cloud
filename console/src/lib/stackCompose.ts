@@ -300,7 +300,14 @@ function readVolume(
       .split("/")
       .filter((part) => part && part !== ".")
       .join("/");
-    if (path) return { kind: "file", entry: `./${path}:${target}${suffix}` };
+    // The stack's files are replaced with each version: always mounted read-only.
+    if (path) {
+      if (!readOnly)
+        warnings.push(
+          `${service}: ./${path} is mounted read-only on devices; keep data a service writes in a named volume.`,
+        );
+      return { kind: "file", entry: `./${path}:${target}:ro` };
+    }
   }
   if (source.startsWith(".") || source.startsWith("~")) {
     warnings.push(

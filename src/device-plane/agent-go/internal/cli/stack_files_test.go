@@ -79,3 +79,34 @@ func TestKeptFilesKeepsEveryFile(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestStackFilesRefusesLinkedFoldersAndIgnoredMounts(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	writeTree(t, outside, "token", "secret")
+	if err := os.Symlink(outside, filepath.Join(dir, "config")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stackFiles(dir, []string{"config/token"}); err == nil || !strings.Contains(err.Error(), "./config is a link") {
+		t.Fatalf("linked folder: %v", err)
+	}
+	writeTree(t, dir, "secrets.env", "A=1")
+	writeTree(t, dir, ".meteorignore", "secrets.env\nhtml/cache\n!html/cache/keep.conf\n")
+	if _, err := stackFiles(dir, []string{"secrets.env"}); err == nil || !strings.Contains(err.Error(), "leaves it out") {
+		t.Fatalf("ignored mount: %v", err)
+	}
+	writeTree(t, dir, "html/cache/junk", "x")
+	writeTree(t, dir, "html/cache/keep.conf", "y")
+	writeTree(t, dir, "html/index.html", "z")
+	files, err := stackFiles(dir, []string{"html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range files {
+		got = append(got, f.Path)
+	}
+	if strings.Join(got, ",") != "html/cache/keep.conf,html/index.html" {
+		t.Fatalf("files = %v", got)
+	}
+}

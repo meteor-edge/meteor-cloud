@@ -404,7 +404,10 @@ func (p *Project) volumes(service, dir string, v any) (volumes, files, binds []s
 			if dir != "" && strings.HasPrefix(source, cwd+string(filepath.Separator)) {
 				// A file of the project: shipped with the stack, mounted from its copy on the device.
 				rel := filepath.ToSlash(source[len(cwd)+1:])
-				files = append(files, "./"+rel+":"+target+suffix)
+				if !ro {
+					p.warn("%s: ./%s is mounted read-only on devices (each version replaces it); keep data the service writes in a named volume", service, rel)
+				}
+				files = append(files, "./"+rel+":"+target+":ro")
 				if !slices.Contains(p.Files, rel) {
 					p.Files = append(p.Files, rel)
 				}

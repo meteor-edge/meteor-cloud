@@ -135,11 +135,14 @@ export function StackBuilderPage() {
     enabled: Boolean(token && organizationId && fromId && !importId),
   });
 
+  // The source version's files fill the Files tab until the user changes them or imports.
+  const filesTouched = useRef(false);
   useEffect(() => {
-    if (filesQuery.data) setFilesState(filesFromVersion(filesQuery.data));
+    if (filesQuery.data && !filesTouched.current) setFilesState(filesFromVersion(filesQuery.data));
   }, [filesQuery.data]);
 
   function setFiles(next: BundleFile[]) {
+    filesTouched.current = true;
     setFilesState(next);
     setChecked(null);
   }
@@ -265,7 +268,8 @@ export function StackBuilderPage() {
   }
 
   function selectTab(next: Tab) {
-    if (next === "form" && tab === "yaml" && !currentServices()) return;
+    // Leaving YAML that does not parse would save the services from before the edit.
+    if (tab === "yaml" && next !== "yaml" && !currentServices()) return;
     setTab(next);
   }
 
@@ -351,7 +355,10 @@ export function StackBuilderPage() {
     services.length > 0 &&
     parsedForSave &&
     !saving &&
-    bundle.errors.length === 0;
+    !importing &&
+    bundle.errors.length === 0 &&
+    // A new version of a stack waits for its files, so none is dropped.
+    (!fromId || Boolean(importId) || filesQuery.isSuccess);
 
   return (
     <section className="mx-auto max-w-6xl space-y-6">
@@ -370,7 +377,7 @@ export function StackBuilderPage() {
         <div className="flex flex-wrap gap-2">
           <Button
             variant="secondary"
-            disabled={importing}
+            disabled={importing || saving}
             onClick={() => archiveInput.current?.click()}
           >
             {importing ? "Reading…" : "Import .zip or .tar.gz"}
@@ -681,6 +688,15 @@ export function StackBuilderPage() {
             <li key={message}>⚠ {message}</li>
           ))}
         </ul>
+      )}
+
+      {filesQuery.isError && (
+        <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
+          The stack's files could not be loaded, so it cannot be saved yet.{" "}
+          <button type="button" className="underline" onClick={() => void filesQuery.refetch()}>
+            Try again
+          </button>
+        </p>
       )}
 
       {error && (
