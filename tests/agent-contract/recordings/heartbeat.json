@@ -183,7 +183,8 @@
               "registry",
               "run_options",
               "compose_registry",
-              "compose_secrets"
+              "compose_secrets",
+              "host_access"
             ],
             "container_engine": "docker"
           },
@@ -359,7 +360,8 @@
               "registry",
               "run_options",
               "compose_registry",
-              "compose_secrets"
+              "compose_secrets",
+              "host_access"
             ],
             "container_engine": "docker"
           },

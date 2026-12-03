@@ -187,5 +187,5 @@ Every device on the default `release_url` updates to that release when it is ord
 
 ## Container images
 
-`meteorcli login`, `push`, `pull`, `logout` and `stack build|push|ls|get` work with the organization's container registry from a
-developer machine or CI, without an agent. See [Push and run in 2 minutes](registry.md#push-and-run-in-2-minutes) and [Push a stack](registry.md#push-a-stack).
+`meteorcli login`, `push`, `pull` and `logout` work with the organization's container registry from a
+developer machine or CI, without an agent. See [Push and run in 2 minutes](registry.md#push-and-run-in-2-minutes).

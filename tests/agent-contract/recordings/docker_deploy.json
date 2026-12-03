@@ -127,7 +127,8 @@
               "registry",
               "run_options",
               "compose_registry",
-              "compose_secrets"
+              "compose_secrets",
+              "host_access"
             ],
             "modules": {
               "actions": {
