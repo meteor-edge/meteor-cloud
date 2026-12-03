@@ -43,6 +43,21 @@ func mustFiles(t *testing.T, spec runtime.Spec) []bundleFile {
 	return files
 }
 
+// up materializes a bundle and records it as brought up, as Apply does after
+// a successful compose up.
+func up(t *testing.T, art, dir string, spec runtime.Spec) string {
+	t.Helper()
+	link, err := materializeRelease(art, dir, mustFiles(t, spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := currentRelease(link)
+	if err := releaseUp(dir, id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func read(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -83,32 +98,68 @@ func TestANewReleaseKeepsThePreviousOneAndRollsBack(t *testing.T) {
 	art1, spec1 := bundle(t, "v: 1\n", map[string]string{"app.conf": "one"})
 	art2, spec2 := bundle(t, "v: 2\n", map[string]string{"app.conf": "two"})
 	art3, spec3 := bundle(t, "v: 3\n", map[string]string{"app.conf": "three"})
-	link := filepath.Join(dir, "compose.yaml")
-	if _, err := materializeRelease(art1, dir, mustFiles(t, spec1)); err != nil {
-		t.Fatal(err)
-	}
-	first := currentRelease(link)
-	if _, err := materializeRelease(art2, dir, mustFiles(t, spec2)); err != nil {
-		t.Fatal(err)
-	}
-	second := currentRelease(link)
+	first := up(t, art1, dir, spec1)
+	second := up(t, art2, dir, spec2)
 	if second == first || read(t, filepath.Join(dir, releasesDir, first, "app.conf")) != "one" {
 		t.Fatal("the previous release must stay for a rollback")
 	}
 	// Rollback: the earlier version is applied again and reuses its release.
-	if _, err := materializeRelease(art1, dir, mustFiles(t, spec1)); err != nil || currentRelease(link) != first {
-		t.Fatalf("rollback: %v", err)
+	if up(t, art1, dir, spec1) != first {
+		t.Fatal("rollback did not reuse the earlier release")
 	}
-	if _, err := materializeRelease(art3, dir, mustFiles(t, spec3)); err != nil {
-		t.Fatal(err)
+	up(t, art3, dir, spec3)
+	if names := releaseNames(dir); len(names) != 2 || !strings.Contains(strings.Join(names, ","), first) {
+		t.Fatalf("releases kept %v: want the current and the one before (%s)", names, first)
 	}
+}
+
+func releaseNames(dir string) []string {
 	entries, _ := os.ReadDir(filepath.Join(dir, releasesDir))
 	var names []string
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if len(names) != 2 || !strings.Contains(strings.Join(names, ","), first) {
-		t.Fatalf("releases kept %v: want the current and the one before (%s)", names, first)
+	return names
+}
+
+// Nothing is pruned before compose up succeeds: the services may still mount
+// any release, whatever compose.yaml points at after a failed update.
+func TestReleasesArePrunedOnlyAfterASuccessfulUp(t *testing.T) {
+	dir := t.TempDir()
+	art1, spec1 := bundle(t, "v: 1\n", map[string]string{"app.conf": "one"})
+	art2, spec2 := bundle(t, "v: 2\n", map[string]string{"app.conf": "two"})
+	art3, spec3 := bundle(t, "v: 3\n", map[string]string{"app.conf": "three"})
+	running := up(t, art1, dir, spec1)
+	// A plain update whose up fails: its link replaced the release link.
+	plain := filepath.Join(t.TempDir(), "plain")
+	_ = os.WriteFile(plain, []byte("plain: 1\n"), 0o600)
+	if _, err := materialize(plain, dir); err != nil {
+		t.Fatal(err)
+	}
+	// Then a bundle whose up fails too, then one that comes up.
+	if _, err := materializeRelease(art2, dir, mustFiles(t, spec2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := materializeRelease(art3, dir, mustFiles(t, spec3)); err != nil {
+		t.Fatal(err)
+	}
+	if len(releaseNames(dir)) != 3 {
+		t.Fatalf("releases pruned before an up succeeded: %v", releaseNames(dir))
+	}
+	third := up(t, art3, dir, spec3)
+	names := strings.Join(releaseNames(dir), ",")
+	if !strings.Contains(names, running) || !strings.Contains(names, third) || len(releaseNames(dir)) != 2 {
+		t.Fatalf("after up: kept %s, want the new release and the one that ran (%s)", names, running)
+	}
+	// A plain file brought up needs no release.
+	if _, err := materialize(plain, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := releaseUp(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, releasesDir)); !os.IsNotExist(err) {
+		t.Fatal("releases kept after a plain file came up")
 	}
 }
 
@@ -205,11 +256,9 @@ func TestBundlesAndPlainFilesReplaceEachOther(t *testing.T) {
 		t.Fatal("releases of the bundle removed before the plain version is up")
 	}
 	art2, spec2 := bundle(t, "v: 2\n", map[string]string{"app.conf": "two"})
-	if _, err := materializeRelease(art2, dir, mustFiles(t, spec2)); err != nil {
-		t.Fatal(err)
-	}
-	if entries, _ := os.ReadDir(filepath.Join(dir, releasesDir)); len(entries) != 1 {
-		t.Fatalf("old releases not pruned by the next bundle: %d left", len(entries))
+	up(t, art2, dir, spec2)
+	if names := releaseNames(dir); len(names) != 1 {
+		t.Fatalf("old releases not pruned once the next bundle is up: %v", names)
 	}
 }
 
@@ -270,15 +319,9 @@ func TestReapplyingTheCurrentReleaseKeepsTheOneBefore(t *testing.T) {
 	dir := t.TempDir()
 	art1, spec1 := bundle(t, "v: 1\n", map[string]string{"app.conf": "one"})
 	art2, spec2 := bundle(t, "v: 2\n", map[string]string{"app.conf": "two"})
-	link := filepath.Join(dir, "compose.yaml")
-	if _, err := materializeRelease(art1, dir, mustFiles(t, spec1)); err != nil {
-		t.Fatal(err)
-	}
-	first := currentRelease(link)
+	first := up(t, art1, dir, spec1)
 	for i := 0; i < 2; i++ {
-		if _, err := materializeRelease(art2, dir, mustFiles(t, spec2)); err != nil {
-			t.Fatal(err)
-		}
+		up(t, art2, dir, spec2)
 	}
 	if _, err := os.Stat(filepath.Join(dir, releasesDir, first)); err != nil {
 		t.Fatal("the release before was removed by applying the current one again")

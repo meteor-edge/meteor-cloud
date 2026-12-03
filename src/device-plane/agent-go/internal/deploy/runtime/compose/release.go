@@ -82,7 +82,6 @@ func materializeRelease(artifact, dir string, files []bundleFile) (string, error
 		}
 	}
 	link := filepath.Join(dir, "compose.yaml")
-	previous := currentRelease(link)
 	tmp := filepath.Join(dir, ".compose.yaml.new")
 	_ = os.Remove(tmp)
 	if err := os.Symlink(filepath.Join(releasesDir, id, "compose.yaml"), tmp); err != nil {
@@ -101,12 +100,43 @@ func materializeRelease(artifact, dir string, files []bundleFile) (string, error
 		os.Remove(tmp)
 		return "", fmt.Errorf("compose release: %w", err)
 	}
-	// The same version applied again: keep what is there, the release
-	// before included, rather than guess which one it was.
-	if previous != id {
-		pruneReleases(root, id, previous)
-	}
+	// Older releases go only once this one is up (releaseUp): until then a
+	// running service may still mount any of them.
 	return link, nil
+}
+
+// runningMarker, in the project directory, names the release the services
+// were last brought up on ("" or missing: none, or a plain Compose file).
+const runningMarker = ".compose-release"
+
+// releaseUp records that compose up succeeded on release id ("" for a plain
+// Compose file or legacy zip) and prunes what no service can mount any more:
+// it keeps id and the release that ran before it, for a rollback. A plain
+// file needs no release, so all go.
+func releaseUp(dir, id string) error {
+	marker := filepath.Join(dir, runningMarker)
+	root := filepath.Join(dir, releasesDir)
+	if id == "" {
+		if err := os.RemoveAll(root); err != nil {
+			return fmt.Errorf("compose release: %w", err)
+		}
+		if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("compose release: %w", err)
+		}
+		return nil
+	}
+	data, _ := os.ReadFile(marker)
+	before := strings.TrimSpace(string(data))
+	// The same version brought up again: keep what is there, the release
+	// before included, rather than guess which one it was.
+	if before == id {
+		return nil
+	}
+	pruneReleases(root, id, before)
+	if err := os.WriteFile(marker, []byte(id+"\n"), 0o600); err != nil {
+		return fmt.Errorf("compose release: %w", err)
+	}
+	return nil
 }
 
 // currentRelease is the release id dir/compose.yaml points at, "" for none.

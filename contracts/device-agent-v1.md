@@ -175,9 +175,11 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    bundle: the artifact is a zip with `compose.yaml` and those files. The agent unpacks it into
    `releases/<first 16 hex of the artifact SHA-256>/` in the project directory, refuses it when any file
    differs from the list (size, SHA-256, an extra or missing file, a link), and only then points the
-   project's `compose.yaml` (a symlink) at the release. It keeps the release before for a rollback and
-   removes older ones. Agents without this unpack the zip into the project directory, which also works.
-   `releases/` is reserved: a zip without `spec.files` may not write into it.
+   project's `compose.yaml` (a symlink) at the release. Only once `compose up` succeeds does it prune:
+   it keeps this release and the one the services ran on before (for a rollback), and removes the
+   rest; a plain Compose file brought up removes them all. Agents without this unpack the zip into
+   the project directory, which also works. `releases/` is reserved: a zip without `spec.files` may
+   not write into it.
 
 Deploy kinds today: `systemd`, `docker`, `docker_compose`.
 

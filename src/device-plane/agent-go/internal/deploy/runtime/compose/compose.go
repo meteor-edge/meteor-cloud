@@ -131,6 +131,14 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	if !out.OK {
 		return runtime.Result{}, runtime.Failf("docker compose up %s failed: %s", name, detail(out.Output))
 	}
+	// The services now run on this version: releases they no longer mount can go.
+	release := ""
+	if isBundle {
+		release = currentRelease(file)
+	}
+	if err := releaseUp(dir, release); err != nil {
+		return runtime.Result{}, err
+	}
 	h := r.Check(ctx, w)
 	if h.Status == runtime.Unhealthy || h.Status == runtime.Missing {
 		return runtime.Result{}, runtime.Failf("%s after apply.", h.Problem)
