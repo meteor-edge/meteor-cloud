@@ -190,6 +190,11 @@ def test_dotenv_values_are_read() -> None:
     assert parse_dotenv(text) == {"A": "1", "B": "two words", "C": "x#y", "D": "plain", "E": "two words"}
 
 
+def test_dotenv_quotes_can_be_escaped() -> None:
+    text = "A='it\\'s # valid' # note\nB=\"say \\\"hi\\\"\"\nC=\"back\\\\slash\"\n"
+    assert parse_dotenv(text) == {"A": "it's # valid", "B": 'say "hi"', "C": "back\\slash"}
+
+
 def test_file_mounts_are_stored_read_only() -> None:
     spec = validate_artifact_spec(
         ArtifactKind.DOCKER_COMPOSE,

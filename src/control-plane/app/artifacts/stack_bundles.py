@@ -147,6 +147,23 @@ def encode_content(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+def _quoted_value(value: str) -> str:
+    """The text of a quoted .env value: it ends at the first unescaped closing quote (a
+    comment may follow), and a backslash escapes the quote or another backslash."""
+    quote, out, at = value[0], [], 1
+    while at < len(value):
+        char = value[at]
+        if char == "\\" and at + 1 < len(value) and value[at + 1] in (quote, "\\"):
+            out.append(value[at + 1])
+            at += 2
+            continue
+        if char == quote:
+            break
+        out.append(char)
+        at += 1
+    return "".join(out)
+
+
 def parse_dotenv(text: str) -> dict[str, str]:
     """KEY=VALUE lines of a .env file (quotes taken off, comments and blank lines skipped)."""
     values: dict[str, str] = {}
@@ -158,9 +175,7 @@ def parse_dotenv(text: str) -> dict[str, str]:
             continue
         value = match[2]
         if value[:1] in ("'", '"'):
-            # A quoted value ends at its closing quote; a comment may follow.
-            end = value.find(value[0], 1)
-            value = value[1:end] if end > 0 else value[1:]
+            value = _quoted_value(value)
         elif " #" in value:
             value = value.split(" #", 1)[0].rstrip()
         values[match[1]] = value
