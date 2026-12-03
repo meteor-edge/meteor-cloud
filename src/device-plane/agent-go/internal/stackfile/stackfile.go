@@ -398,6 +398,9 @@ func (p *Project) volumes(service, dir string, v any) (volumes, files, binds []s
 			}
 			volumes = append(volumes, source+":"+target+suffix)
 		case "bind":
+			if source != "" {
+				source = filepath.Clean(source) // so "<project>/../x" is not taken for a project file
+			}
 			if dir != "" && source == cwd {
 				return nil, nil, nil, fmt.Errorf("%s is the whole project folder; mount the files or folders services need (./config:/etc/app)", source)
 			}
