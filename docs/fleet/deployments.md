@@ -352,9 +352,15 @@ its settings; devices on other Deploys run other settings, so they are named and
 own **Deploy again**, so moving a fleet to a newer or a previous
 version keeps its ports, env and secrets.
 
-The **Settings** step starts from the artifact version's install defaults: ports and
-environment (one per line), secrets (single containers, stored encrypted), and other spec
-fields as JSON. Only what differs from the defaults is sent as `overrides`. The **Review**
+The **Settings** step starts from the artifact version's install defaults and shows the
+same fields as [Run an app](../registry.md#run-an-app), by kind: a single container has
+ports, environment and secret values, volumes, and under Advanced devices, host paths,
+privileged mode and memory/CPU limits; a stack has values (plain or secret) for its
+`${NAME}`s; a systemd service has none of these. Every other spec field (command,
+`health_check`, ...) is under Other settings as JSON. Only what differs from the defaults
+is sent as `overrides`; secrets reused from an earlier Deploy show as rows that keep
+their value until you type a new one. Device access the target's device type does not
+allow shows in the review as a skipped device. The **Review**
 step asks the server for a preview: what each device runs now and whether it installs or is
 skipped (and why), plus the settings devices get. The review
 step picks **Immediate**, **Batched** or **Phased** (presets

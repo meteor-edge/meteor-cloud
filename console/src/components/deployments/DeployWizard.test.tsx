@@ -329,11 +329,21 @@ describe("DeployWizard", () => {
     await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
     await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByLabelText("Ports")).toHaveValue("8080:80");
-    await user.clear(screen.getByLabelText("Ports"));
-    await user.type(screen.getByLabelText("Ports"), "9090:80");
-    await user.type(screen.getByLabelText("Environment"), "MODE=fast");
-    await user.type(screen.getByLabelText("Secrets"), "TOKEN=abc");
+    expect(await screen.findByLabelText("Device port 1")).toHaveValue("8080");
+    expect(screen.getByLabelText("Container port 1")).toHaveValue("80");
+    await user.clear(screen.getByLabelText("Device port 1"));
+    await user.type(screen.getByLabelText("Device port 1"), "9090");
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    await user.type(screen.getByLabelText("Variable 1 name"), "MODE");
+    await user.click(screen.getByLabelText("Variable 1 is secret"));
+    await user.type(screen.getByLabelText("Variable 1 value"), "fast");
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    await user.type(screen.getByLabelText("Variable 2 name"), "TOKEN");
+    await user.type(screen.getByLabelText("Variable 2 value"), "abc");
+    // The same options as Run an app: device access and limits under Advanced.
+    await user.click(screen.getByText("Advanced"));
+    await user.type(screen.getByLabelText("Devices"), "/dev/video0");
+    await user.type(screen.getByLabelText("Memory limit (MB)"), "256");
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
@@ -342,12 +352,22 @@ describe("DeployWizard", () => {
     expect(screen.getByText("camera-agent 1.1.0")).toBeInTheDocument();
     expect(vi.mocked(previewDeployment).mock.calls.at(-1)?.[2]).toMatchObject({
       artifact_id: "rel-1",
-      overrides: { ports: ["9090:80"], env: { MODE: "fast" } },
+      overrides: {
+        ports: ["9090:80"],
+        env: { MODE: "fast" },
+        devices: ["/dev/video0"],
+        resources: { memory_mb: 256, cpu_millis: null },
+      },
       secrets: { TOKEN: "abc" },
     });
     await user.click(screen.getByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
-      overrides: { ports: ["9090:80"], env: { MODE: "fast" } },
+      overrides: {
+        ports: ["9090:80"],
+        env: { MODE: "fast" },
+        devices: ["/dev/video0"],
+        resources: { memory_mb: 256, cpu_millis: null },
+      },
       secrets: { TOKEN: "abc" },
     });
   });
@@ -399,8 +419,12 @@ describe("DeployWizard", () => {
     await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
     expect(screen.getByLabelText("Artifact version")).toHaveValue("rel-1");
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByLabelText("Ports")).toHaveValue("9090:80");
+    expect(await screen.findByLabelText("Device port 1")).toHaveValue("9090");
     expect(screen.getByText(/Secrets TOKEN are reused from Shop v1/)).toBeInTheDocument();
+    // The reused secret is a row that keeps its value and cannot be removed.
+    expect(screen.getByLabelText("Variable 1 name")).toHaveValue("TOKEN");
+    expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute("placeholder", "unchanged");
+    expect(screen.getByLabelText("Remove variable 1")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("checkbox", { name: "edge-01" })).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Next" }));
