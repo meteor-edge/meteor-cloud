@@ -23,12 +23,11 @@ import {
 import {
   buildSettings,
   settingsForm,
-  supportsEnv,
-  supportsPorts,
   requiredSecrets,
   supportsSecrets,
   type SettingsForm,
 } from "@/components/deployments/deploySettings";
+import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
 import { ApiError } from "@/api/http";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
 import { Button } from "@/components/ui/button";
@@ -146,7 +145,7 @@ export function DeployWizard({
   const [publish, setPublish] = useState(false);
   const [endpointHostname, setEndpointHostname] = useState<string | null>(null);
   const [endpointPort, setEndpointPort] = useState("");
-  const [settings, setSettings] = useState<SettingsForm>(settingsForm({}));
+  const [settings, setSettings] = useState<SettingsForm>(settingsForm("docker", {}));
   // Settings carried over from an earlier Deploy, applied on top of the version's defaults.
   const [baseOverrides, setBaseOverrides] = useState<Record<string, unknown>>({});
   const [secretsFrom, setSecretsFrom] = useState<{ id: string; names: string[] } | null>(null);
@@ -231,9 +230,13 @@ export function DeployWizard({
   // A new version starts from its own install defaults.
   const selectedId = selected?.id;
   useEffect(() => {
-    if (selected) setSettings(settingsForm(selected.spec, baseOverrides));
+    if (selected) {
+      setSettings(
+        settingsForm(selected.kind, selected.spec, baseOverrides, secretsFrom?.names ?? []),
+      );
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, baseOverrides]);
+  }, [selectedId, baseOverrides, secretsFrom]);
 
   /** Carry over an earlier Deploy's settings and secrets (not its version). */
   function copySettingsFrom(source: Deployment) {
@@ -321,8 +324,7 @@ export function DeployWizard({
   const settingsResult = useMemo(() => {
     if (!selected) return { overrides: {}, secrets: {}, error: null as string | null };
     try {
-      const reused = secretsFrom?.names ?? [];
-      return { ...buildSettings(selected.kind, selected.spec, settings, reused), error: null };
+      return { ...buildSettings(selected.kind, selected.spec, settings), error: null };
     } catch (err) {
       return {
         overrides: {},
@@ -330,7 +332,7 @@ export function DeployWizard({
         error: err instanceof Error ? err.message : "Invalid settings.",
       };
     }
-  }, [selected, settings, secretsFrom]);
+  }, [selected, settings]);
   const devices = devicesQuery.data?.items ?? [];
   const groups = groupsQuery.data ?? [];
 
@@ -720,67 +722,29 @@ export function DeployWizard({
                 </p>
                 {secretsFrom && supportsSecrets(selected.kind) && (
                   <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                    Secrets {secretsFrom.names.join(", ")} are reused from {copiedFrom}. A line
-                    below with the same name replaces one.
+                    Secrets {secretsFrom.names.join(", ")} are reused from {copiedFrom}. Type a
+                    value to replace one.
                   </p>
                 )}
-                {supportsPorts(selected.kind) && (
-                  <label className="block space-y-1 text-sm">
-                    <span className="font-medium">Ports</span>
-                    <textarea
-                      aria-label="Ports"
-                      className="min-h-[64px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
-                      placeholder="8080:80"
-                      value={settings.ports}
-                      onChange={(event) => setSettings({ ...settings, ports: event.target.value })}
-                      spellCheck={false}
-                    />
-                    <span className="text-xs text-muted-foreground">
-                      One <code>host:container</code> per line.
-                    </span>
-                  </label>
+                {selected.kind === "systemd" && (
+                  <p className="text-sm text-muted-foreground">
+                    A systemd service takes its settings from its unit file. Its health check and
+                    whether it starts are under Other settings.
+                  </p>
                 )}
-                {supportsEnv(selected.kind) && (
-                  <label className="block space-y-1 text-sm">
-                    <span className="font-medium">Environment</span>
-                    <textarea
-                      aria-label="Environment"
-                      className="min-h-[80px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
-                      placeholder="LOG_LEVEL=info"
-                      value={settings.env}
-                      onChange={(event) => setSettings({ ...settings, env: event.target.value })}
-                      spellCheck={false}
-                    />
-                    <span className="text-xs text-muted-foreground">
-                      One <code>NAME=value</code> per line. Everyone who can see deployments can
-                      read these.
-                    </span>
-                  </label>
-                )}
-                {supportsSecrets(selected.kind) && (
-                  <label className="block space-y-1 text-sm">
-                    <span className="font-medium">Secrets</span>
-                    <textarea
-                      aria-label="Secrets"
-                      className="min-h-[64px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
-                      placeholder="API_TOKEN=…"
-                      value={settings.secrets}
-                      onChange={(event) =>
-                        setSettings({ ...settings, secrets: event.target.value })
-                      }
-                      spellCheck={false}
-                      autoComplete="off"
-                    />
-                    <span className="text-xs text-muted-foreground">
-                      Stored encrypted and fetched by the device when it starts the container; never
-                      shown again.
-                      {requiredSecrets(selected.kind, selected.spec).length > 0 &&
-                        ` This stack needs ${requiredSecrets(selected.kind, selected.spec)
-                          .map((name) => `${name}=…`)
-                          .join(", ")}.`}
-                    </span>
-                  </label>
-                )}
+                <WorkloadSettingsFields
+                  // A new version starts the fields again (Advanced opens when it is used).
+                  key={selected.id}
+                  kind={selected.kind}
+                  idPrefix="deploy"
+                  value={settings.workload}
+                  onChange={(workload) => setSettings({ ...settings, workload })}
+                  knownPorts={
+                    Array.isArray(selected.spec.ports) ? selected.spec.ports.map(String) : []
+                  }
+                  lockStoredSecrets
+                  requiredSecrets={requiredSecrets(selected.kind, selected.spec)}
+                />
                 <details
                   className="rounded-md border border-border p-3"
                   open={Boolean(settings.extra)}
@@ -797,7 +761,7 @@ export function DeployWizard({
                     spellCheck={false}
                   />
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Any other field of the spec: volumes, resources, command, health_check, a
+                    Any other field of the spec, such as command, restart, health_check or a
                     different container or project name. The image or file comes from the artifact.
                   </p>
                 </details>
