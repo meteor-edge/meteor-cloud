@@ -333,6 +333,11 @@ export function DeployWizard({
       };
     }
   }, [selected, settings]);
+  // Publish checks the ports devices will actually get: artifact defaults + this Deploy's overrides.
+  const installWorkload = useMemo(() => {
+    if (!selected) return undefined;
+    return { kind: selected.kind, spec: { ...selected.spec, ...settingsResult.overrides } };
+  }, [selected, settingsResult.overrides]);
   const devices = devicesQuery.data?.items ?? [];
   const groups = groupsQuery.data ?? [];
 
@@ -375,10 +380,10 @@ export function DeployWizard({
   });
   const deviceEndpoints = endpointsQuery.data ?? [];
   // Redeploying an app that is already public keeps its address (the API reuses it too).
-  const currentEndpoint = existingEndpointFor(selected, deviceEndpoints);
+  const currentEndpoint = existingEndpointFor(installWorkload, deviceEndpoints);
   const effectiveHostname = currentEndpoint?.hostname ?? endpointHostname;
   const portCheck = endpointPort.trim()
-    ? checkEndpointPort(selected, Number(endpointPort), deviceEndpoints)
+    ? checkEndpointPort(installWorkload, Number(endpointPort), deviceEndpoints)
     : null;
 
   function toggleId(list: string[], id: string, setList: (next: string[]) => void) {
@@ -1094,7 +1099,7 @@ export function DeployWizard({
                         onChange={(event) => {
                           setPublish(event.target.checked);
                           if (event.target.checked && !endpointPort.trim()) {
-                            setEndpointPort(suggestedEndpointPort(selected));
+                            setEndpointPort(suggestedEndpointPort(installWorkload));
                           }
                         }}
                       />
