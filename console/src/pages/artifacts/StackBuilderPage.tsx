@@ -141,6 +141,10 @@ export function StackBuilderPage() {
     if (filesQuery.data && !filesTouched.current) setFilesState(filesFromVersion(filesQuery.data));
   }, [filesQuery.data]);
 
+  // Until they load, the Files tab cannot be edited: an edit would hide them from the new version.
+  const filesLoading =
+    Boolean(fromId) && !importId && !filesQuery.isSuccess && !filesTouched.current;
+
   function setFiles(next: BundleFile[]) {
     filesTouched.current = true;
     setFilesState(next);
@@ -476,7 +480,10 @@ export function StackBuilderPage() {
         ]}
       />
 
-      {tab === "files" && (
+      {tab === "files" && filesLoading && (
+        <p className="text-sm text-muted-foreground">Loading the stack's files…</p>
+      )}
+      {tab === "files" && !filesLoading && (
         <StackFilesEditor
           files={files}
           services={services}

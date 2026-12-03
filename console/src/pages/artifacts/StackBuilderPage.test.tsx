@@ -499,4 +499,34 @@ describe("StackBuilderPage", () => {
     expect(screen.getByLabelText("Stack files")).toHaveTextContent("new.conf");
     expect(screen.getByLabelText("Stack files")).not.toHaveTextContent("old.conf");
   });
+
+  it("does not let files be edited before a version's files load", async () => {
+    vi.mocked(getArtifact).mockResolvedValue({
+      id: "v1",
+      name: "web",
+      device_type_ids: [],
+      spec: { project_name: "web", services: [{ name: "web", image: "nginx:1.27" }] },
+    } as never);
+    let resolveFiles: (value: never) => void = () => undefined;
+    vi.mocked(getStackFiles).mockReturnValue(
+      new Promise((resolve) => {
+        resolveFiles = resolve as never;
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage("/organizations/org-1/artifacts/stacks/new?from=v1");
+    expect(await screen.findByText("New version of web")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /^Files/ }));
+    expect(screen.getByText("Loading the stack's files…")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Path in the stack")).not.toBeInTheDocument();
+    await act(async () => {
+      resolveFiles([
+        { path: "old.conf", size_bytes: 1, sha256: "e".repeat(64), text: "y" },
+      ] as never);
+    });
+    await user.type(await screen.findByLabelText("Path in the stack"), "new.conf");
+    await user.click(screen.getByRole("button", { name: "New text file" }));
+    expect(screen.getByLabelText("Stack files")).toHaveTextContent("old.conf");
+    expect(screen.getByLabelText("Stack files")).toHaveTextContent("new.conf");
+  });
 });
