@@ -317,9 +317,7 @@ class Settings(BaseSettings):
     registry_reconcile_interval_seconds: int = Field(default=3600, ge=0, alias="REGISTRY_RECONCILE_INTERVAL_SECONDS")
     registry_token_ttl_seconds: int = Field(default=300, ge=60, le=3600, alias="REGISTRY_TOKEN_TTL_SECONDS")
     registry_token_rate_limit_requests: int = Field(default=600, alias="REGISTRY_TOKEN_RATE_LIMIT_REQUESTS")
-    registry_token_rate_limit_window_seconds: int = Field(
-        default=60, alias="REGISTRY_TOKEN_RATE_LIMIT_WINDOW_SECONDS"
-    )
+    registry_token_rate_limit_window_seconds: int = Field(default=60, alias="REGISTRY_TOKEN_RATE_LIMIT_WINDOW_SECONDS")
     # Image bytes one organization may store before pushes are refused. 0 = unlimited.
     registry_org_quota_bytes: int = Field(default=0, ge=0, alias="REGISTRY_ORG_QUOTA_BYTES")
     # S3 storage only. Empty bucket: the artifact bucket, under the prefix.
@@ -330,6 +328,10 @@ class Settings(BaseSettings):
         default=8 * 1024 * 1024 * 1024,
         alias="ARTIFACT_MAX_UPLOAD_BYTES",
     )
+    # Stack bundles: the files a stack ships next to compose.yaml (docs/fleet/stacks.md).
+    stack_bundle_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, alias="STACK_BUNDLE_MAX_BYTES")
+    stack_bundle_max_file_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, alias="STACK_BUNDLE_MAX_FILE_BYTES")
+    stack_bundle_max_files: int = Field(default=200, ge=1, le=1000, alias="STACK_BUNDLE_MAX_FILES")
     artifact_download_link_ttl_seconds: int = Field(
         default=300,
         alias="ARTIFACT_DOWNLOAD_LINK_TTL_SECONDS",
@@ -425,7 +427,6 @@ class Settings(BaseSettings):
                 "CONNECTIVITY_PROVIDER is enabled and APP_ENV=production"
             )
         return self
-
 
     @model_validator(mode="after")
     def _require_registry_addresses(self) -> Settings:

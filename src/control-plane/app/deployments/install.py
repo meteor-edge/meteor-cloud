@@ -21,7 +21,7 @@ from app.deployments.kinds import (
 )
 
 # What the software is: it comes from the artifact, and a Deploy cannot change it.
-CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images", "services"})
+CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images", "services", "files"})
 
 _NAME_CHARS = re.compile(r"[^a-z0-9_.-]+")
 
@@ -85,7 +85,8 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
                 spec["registry"] = "meteorcloud"
     elif kind == WorkloadKind.DOCKER_COMPOSE:
         spec.setdefault("project_name", default_workload_name(artifact.name))
-        # A stack's services are already in its rendered Compose file (the artifact's content).
+        # A stack's services are already in its rendered Compose file (the artifact's content). Its
+        # files list stays: the agent checks each unpacked file against it.
         spec.pop("services", None)
     # A stack names the secrets its file needs; a Deploy must give each of them.
     declared = sorted((artifact.spec or {}).get("secret_env") or []) if kind == WorkloadKind.DOCKER_COMPOSE else []

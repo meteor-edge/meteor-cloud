@@ -26,6 +26,8 @@ from app.artifacts.schemas import (
     ArtifactVersionCreate,
     ExternalImageCreate,
     RunningDevice,
+    StackFilesResponse,
+    StackImportResponse,
     StackPreviewResponse,
     StackSave,
     StackSaveResponse,
@@ -208,6 +210,30 @@ def preview_stack(
 ) -> StackPreviewResponse:
     """Validate a stack and show the Compose file it renders, without saving it."""
     return service.preview_stack(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.post("/stacks/import", response_model=StackImportResponse)
+def import_stack_archive(
+    organization_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+    file: Annotated[UploadFile, File(description="A .zip or .tar.gz with compose.yaml and the stack's files")],
+) -> StackImportResponse:
+    """Read a stack archive for the builder: its Compose text, files and .env values. Nothing is saved."""
+    return service.import_stack_archive(
+        actor=current_user, organization_id=organization_id, data=file.file, file_name=file.filename
+    )
+
+
+@router.get("/{artifact_id}/stack-files", response_model=StackFilesResponse)
+def stack_files(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> StackFilesResponse:
+    """The files a stack version ships next to compose.yaml (text for small UTF-8 files)."""
+    return service.stack_files(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
 
 
 @router.get("/{artifact_id}/stack-updates", response_model=list[StackUpdateOffer])

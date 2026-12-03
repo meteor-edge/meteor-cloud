@@ -306,6 +306,23 @@ class ArtifactPruneResponse(BaseModel):
     kept: list[KeptVersion]
 
 
+class StackFileIn(BaseModel):
+    """A file of a stack bundle in a save: its content, or ``keep`` to copy it from ``files_from``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=255)
+    content_base64: str | None = None
+    # The file of the same path in the stack version ``files_from`` (not sent again).
+    keep: bool = False
+
+    @model_validator(mode="after")
+    def _content_or_keep(self) -> StackFileIn:
+        if (self.content_base64 is None) == (not self.keep):
+            raise ValueError(f"{self.path}: give content_base64, or keep: true to copy it from files_from")
+        return self
+
+
 class StackSave(BaseModel):
     """A stack version from the stack builder: services become a Compose file on save.
 
@@ -326,6 +343,10 @@ class StackSave(BaseModel):
     meteorcloud: dict[str, Any] | None = None
     device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
     description: str | None = Field(default=None, max_length=2000)
+    # Files shipped next to compose.yaml; services mount them with "./path:/in/container".
+    files: list[StackFileIn] = Field(default_factory=list, max_length=1000)
+    # A version of this stack to copy ``keep`` files from.
+    files_from: uuid.UUID | None = None
 
     @field_validator("name")
     @classmethod
@@ -364,6 +385,38 @@ class StackPreviewResponse(BaseModel):
     spec: dict[str, Any]
     compose: str
     warnings: list[StackWarningResponse] = Field(default_factory=list)
+
+
+class StackFileOut(BaseModel):
+    """A file of a stack bundle: ``text`` for small UTF-8 files, else only its size and hash."""
+
+    path: str
+    size_bytes: int
+    sha256: str
+    text: str | None = None
+    # Imports only: the content, to send back with the save.
+    content_base64: str | None = None
+
+
+class StackFilesResponse(BaseModel):
+    files: list[StackFileOut] = Field(default_factory=list)
+
+
+class StackEnvFile(BaseModel):
+    """A .env file found in an import, offered as stack env or secrets instead of a shipped file."""
+
+    path: str
+    values: dict[str, str]
+
+
+class StackImportResponse(BaseModel):
+    """An uploaded zip or tar.gz, read: the Compose text (parsed by the builder) and the files."""
+
+    compose_file: str
+    compose: str
+    files: list[StackFileOut] = Field(default_factory=list)
+    env_files: list[StackEnvFile] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class StackSaveResponse(BaseModel):
