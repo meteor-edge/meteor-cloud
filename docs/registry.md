@@ -154,6 +154,9 @@ overrides. Needs `deployment.create`, and `endpoint.create` for the URL; operato
 without being able to manage artifacts. A device has one app per name
 (`app_exists`).
 
+The settings form is shared with the **Settings** step of a [Deploy](fleet/deployments.md)
+of a single-container artifact, so the same options are there.
+
 | Setting | Meaning |
 | --- | --- |
 | Secret environment values | Stored encrypted, fetched by the device when it starts the app, never returned by the API. On the device they are visible to root (`docker inspect`). One line per value. Other values can be read by everyone who can read deployments |

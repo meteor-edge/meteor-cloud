@@ -11,24 +11,29 @@ import {
   redeployApp,
   runApp,
   type AppRun,
-  type AppSpec,
   type DeployedApp,
 } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { getRegistry, listImages, listImageTags } from "@/api/registry";
-import { bindProblem, deviceProblem, hostAccessProblem, lines } from "@/components/apps/hostAccess";
+import { hostAccessProblem } from "@/components/apps/hostAccess";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
 import { stackHostAccess } from "@/components/fleet/StackHostAccessCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
+import {
+  firstProblem,
+  workloadFields,
+  workloadOptions,
+  workloadProblems,
+  workloadSettingsFrom,
+  type WorkloadSettings,
+} from "@/components/workloads/workloadSettings";
 
 const POLL_MS = 2000;
+const DOCKER = workloadOptions("docker");
 const selectClass = "h-10 w-full rounded-md border border-border bg-background px-3 text-sm";
-
-type Port = { host: string; container: string };
-/** stored: a secret that already has a value, kept while the value is empty. */
-type EnvRow = { key: string; value: string; secret: boolean; stored?: boolean };
 
 type RunAppSheetProps = {
   token: string;
@@ -48,30 +53,6 @@ function defaultName(image: string): string {
     .split(":")[0]
     .toLowerCase()
     .replace(/[^a-z0-9_.-]+/g, "-");
-}
-
-function initialPorts(spec: AppSpec | undefined): Port[] {
-  return spec
-    ? (spec.ports ?? []).map((port) => {
-        const at = port.lastIndexOf(":");
-        return { host: port.slice(0, Math.max(at, 0)), container: port.slice(at + 1) };
-      })
-    : [{ host: "8080", container: "8080" }];
-}
-
-function initialEnv(spec: AppSpec | undefined): EnvRow[] {
-  return [
-    ...Object.entries(spec?.env ?? {}).map(([key, value]) => ({ key, value, secret: false })),
-    ...(spec?.secret_env ?? []).map((key) => ({ key, value: "", secret: true, stored: true })),
-  ];
-}
-
-function portText(port: Port): string {
-  return port.host ? `${port.host}:${port.container}` : port.container;
-}
-
-function isPort(value: string): boolean {
-  return /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535;
 }
 
 function ImageField({
@@ -265,25 +246,11 @@ export function RunAppSheet({
   const [source, setSource] = useState<"meteorcloud" | "public">("meteorcloud");
   const [image, setImage] = useState(fixedImage ?? "");
   const [editedName, setEditedName] = useState<string | null>(null);
-  const [ports, setPorts] = useState<Port[]>(() => initialPorts(app?.spec));
-  const [env, setEnv] = useState<EnvRow[]>(() => initialEnv(app?.spec));
-  const [volumes, setVolumes] = useState((app?.spec.volumes ?? []).join("\n"));
-  const [memory, setMemory] = useState(String(app?.spec.resources?.memory_mb ?? ""));
-  const [cpus, setCpus] = useState(
-    app?.spec.resources?.cpu_millis ? String(app.spec.resources.cpu_millis / 1000) : "",
-  );
-  const [hostDevices, setHostDevices] = useState((app?.spec.devices ?? []).join("\n"));
-  const [binds, setBinds] = useState((app?.spec.binds ?? []).join("\n"));
-  const [privileged, setPrivileged] = useState(app?.spec.privileged === true);
-  // Advanced (device access, limits) starts open only for an app that already uses it.
-  const [advancedOpen, setAdvancedOpen] = useState(
-    Boolean(
-      app?.spec.devices?.length ||
-      app?.spec.binds?.length ||
-      app?.spec.privileged ||
-      app?.spec.resources?.memory_mb ||
-      app?.spec.resources?.cpu_millis,
-    ),
+  const [settings, setSettings] = useState<WorkloadSettings>(() =>
+    // A new app starts with one port; an app keeps its own settings and stored secrets.
+    app
+      ? workloadSettingsFrom(app.spec, app.spec.secret_env ?? [])
+      : workloadSettingsFrom({ ports: ["8080:8080"] }),
   );
   const [publish, setPublish] = useState(false);
   const [hostname, setHostname] = useState<string | null>(null);
@@ -303,23 +270,14 @@ export function RunAppSheet({
     ? app.spec.registry === "meteorcloud"
     : Boolean(fixedImage) || (ownRegistry && source === "meteorcloud");
   const name = app?.workload_key ?? editedName ?? defaultName(image);
-  // An app deployed from an artifact may use other forms (127.0.0.1:80, 53/udp); they are sent as they are.
-  const known = new Set(app?.spec.ports ?? []);
-  const badPort = ports.some(
-    (port) => !known.has(portText(port)) && !(isPort(port.host) && isPort(port.container)),
-  );
-  const volumeList = volumes
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const badVolume = volumeList.some(
-    (line) => !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:\/[^:\s]+(:ro)?$/.test(line),
-  );
-  // A volume at /dev/video0 is an empty directory, not the camera.
-  const deviceVolume = volumeList.some((line) => /^[^:]+:\/dev(\/|:|$)/.test(line));
-  const hostAccess = { devices: lines(hostDevices), binds: lines(binds), privileged };
-  const deviceError = hostAccess.devices.map(deviceProblem).find(Boolean) ?? null;
-  const bindError = hostAccess.binds.map(bindProblem).find(Boolean) ?? null;
+  // An app deployed from an artifact may use other port forms (127.0.0.1:80, 53/udp); they are sent as they are.
+  const problem = firstProblem(workloadProblems(settings, DOCKER, app?.spec.ports ?? []));
+  const { fields, secrets } = workloadFields(settings);
+  const hostAccess = {
+    devices: fields.devices,
+    binds: fields.binds,
+    privileged: fields.privileged,
+  };
   const usesDevice =
     hostAccess.devices.length > 0 || hostAccess.binds.length > 0 || hostAccess.privileged;
   // The device's type must allow what the app uses of the device; the server checks it again.
@@ -341,64 +299,30 @@ export function RunAppSheet({
       : deviceType.isSuccess
         ? hostAccessProblem(hostAccess, stackHostAccess(deviceType.data), deviceType.data.name)
         : null;
-  const badLimit =
-    (memory !== "" && !/^\d+$/.test(memory)) || (cpus !== "" && !(Number(cpus) >= 0.05));
-  const badEnv = env.some((row) => row.key && !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(row.key));
-  // What keeps Run disabled must stay in view.
-  const advancedProblem = Boolean(deviceError || bindError || notAllowed || badLimit);
   const ready =
     Boolean(deviceId && image.trim() && name) &&
     registry.isSuccess &&
-    !badPort &&
-    !badEnv &&
-    !badVolume &&
-    !deviceVolume &&
-    !badLimit &&
-    !deviceError &&
-    !bindError &&
+    !problem &&
     !notAllowed &&
-    (!publish || (Boolean(hostname) && ports.length > 0));
+    (!publish || (Boolean(hostname) && fields.ports.length > 0));
 
   const mutation = useMutation({
     mutationFn: () => {
-      const rows = env.filter((row) => row.key);
-      const settings = {
-        image: image.trim(),
-        ports: ports.map(portText),
-        env: Object.fromEntries(
-          rows.filter((row) => !row.secret).map((row) => [row.key, row.value]),
-        ),
-        volumes: volumeList,
-        resources:
-          memory || cpus
-            ? {
-                memory_mb: memory ? Number(memory) : null,
-                cpu_millis: cpus ? Math.round(Number(cpus) * 1000) : null,
-              }
-            : null,
-        devices: hostAccess.devices,
-        binds: hostAccess.binds,
-        privileged,
-      };
-      const secrets: Record<string, string> = Object.fromEntries(
-        rows
-          .filter((row) => row.secret && !(row.stored && row.value === ""))
-          .map((row) => [row.key, row.value]),
-      );
+      const appSettings = { image: image.trim(), ...fields };
       if (app) {
-        const kept = new Set(rows.filter((row) => row.secret).map((row) => row.key));
+        const kept = new Set(settings.env.filter((row) => row.key && row.secret).map((r) => r.key));
         const removed = (app.spec.secret_env ?? []).filter((key) => !kept.has(key));
         return redeployApp(token, organizationId, deviceId, app.workload_key, {
-          ...settings,
+          ...appSettings,
           secret_env: { ...secrets, ...Object.fromEntries(removed.map((key) => [key, null])) },
         });
       }
       return runApp(token, organizationId, deviceId, {
-        ...settings,
+        ...appSettings,
         registry: fromRegistry ? "meteorcloud" : null,
         name,
         secret_env: secrets,
-        endpoint: publish ? { hostname, port: Number(ports[0].host) } : null,
+        endpoint: publish ? { hostname, port: Number(settings.ports[0].host) } : null,
       });
     },
     onSuccess: async (result) => {
@@ -411,14 +335,6 @@ export function RunAppSheet({
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     mutation.mutate();
-  }
-
-  function setPort(index: number, change: Partial<Port>) {
-    setPorts(ports.map((port, i) => (i === index ? { ...port, ...change } : port)));
-  }
-
-  function setEnvRow(index: number, change: Partial<EnvRow>) {
-    setEnv(env.map((row, i) => (i === index ? { ...row, ...change } : row)));
   }
 
   return (
@@ -538,225 +454,14 @@ export function RunAppSheet({
               />
             </div>
 
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">Ports (device → container)</legend>
-              {ports.map((port, index) => (
-                <div key={index} className="flex items-center gap-2">
-                  <Input
-                    aria-label={`Device port ${index + 1}`}
-                    inputMode="numeric"
-                    value={port.host}
-                    onChange={(event) => setPort(index, { host: event.target.value.trim() })}
-                  />
-                  →
-                  <Input
-                    aria-label={`Container port ${index + 1}`}
-                    inputMode="numeric"
-                    value={port.container}
-                    onChange={(event) => setPort(index, { container: event.target.value.trim() })}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Remove port ${index + 1}`}
-                    onClick={() => setPorts(ports.filter((_, i) => i !== index))}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              ))}
-              {badPort && <p className="text-xs text-destructive">Ports are 1 to 65535.</p>}
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setPorts([...ports, { host: "", container: "" }])}
-              >
-                Add port
-              </Button>
-            </fieldset>
-
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">Environment</legend>
-              {env.map((row, index) => (
-                <div key={index} className="flex items-center gap-2">
-                  <Input
-                    aria-label={`Variable ${index + 1} name`}
-                    placeholder="NAME"
-                    value={row.key}
-                    onChange={(event) => setEnvRow(index, { key: event.target.value.trim() })}
-                  />
-                  <Input
-                    aria-label={`Variable ${index + 1} value`}
-                    type={row.secret ? "password" : "text"}
-                    placeholder={row.stored ? "unchanged" : undefined}
-                    autoComplete="off"
-                    value={row.value}
-                    onChange={(event) => setEnvRow(index, { value: event.target.value })}
-                  />
-                  <label className="flex items-center gap-1 text-xs">
-                    <input
-                      type="checkbox"
-                      aria-label={`Variable ${index + 1} is secret`}
-                      checked={row.secret}
-                      onChange={(event) =>
-                        setEnvRow(index, {
-                          secret: event.target.checked,
-                          // A stored value never comes back to the browser.
-                          ...(row.stored ? { stored: false } : {}),
-                        })
-                      }
-                    />
-                    Secret
-                  </label>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Remove variable ${index + 1}`}
-                    onClick={() => setEnv(env.filter((_, i) => i !== index))}
-                  >
-                    ✕
-                  </Button>
-                </div>
-              ))}
-              {badEnv && (
-                <p className="text-xs text-destructive">
-                  Names are letters, digits, &quot;_&quot;, &quot;.&quot; and &quot;-&quot;.
-                </p>
-              )}
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setEnv([...env, { key: "", value: "", secret: true }])}
-              >
-                Add variable
-              </Button>
-              {env.length > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  Secret values are stored encrypted and never shown again. Other values can be read
-                  by everyone who can see deployments.
-                </p>
-              )}
-            </fieldset>
-
-            <div>
-              <Label htmlFor="run-volumes">Volumes</Label>
-              <textarea
-                id="run-volumes"
-                className="min-h-16 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm"
-                placeholder="data:/var/lib/app"
-                value={volumes}
-                onChange={(event) => setVolumes(event.target.value)}
-              />
-              <p
-                className={
-                  badVolume || deviceVolume
-                    ? "text-xs text-destructive"
-                    : "text-xs text-muted-foreground"
-                }
-              >
-                {deviceVolume
-                  ? "A volume cannot be mounted under /dev. Put host devices such as /dev/video0 in Devices."
-                  : "One per line: name:/path in the container, :ro for read-only. Volumes keep their data when the app is updated or removed. Paths on the device go in Host paths."}
-              </p>
-            </div>
-
-            <details
-              className="rounded-md border border-border p-3"
-              open={advancedOpen || advancedProblem}
-              onToggle={(event) => {
-                const { open } = event.currentTarget;
-                // React would not set open again (its value did not change): reopen here.
-                if (!open && advancedProblem) event.currentTarget.open = true;
-                setAdvancedOpen(open);
-              }}
-            >
-              <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
-              <div className="mt-3 space-y-5">
-                <fieldset className="space-y-3">
-                  <legend className="text-sm font-medium">Device access</legend>
-                  <p className="text-xs text-muted-foreground">
-                    For hardware such as a camera. The device&apos;s type must allow each of these
-                    in its Host access settings.
-                  </p>
-                  <div>
-                    <Label htmlFor="run-devices">Devices</Label>
-                    <textarea
-                      id="run-devices"
-                      className="min-h-16 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm"
-                      placeholder={"/dev/video0\n/dev/video1"}
-                      value={hostDevices}
-                      onChange={(event) => setHostDevices(event.target.value)}
-                    />
-                    <p
-                      className={
-                        deviceError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                      }
-                    >
-                      {deviceError ??
-                        "One per line: /dev/name, or /dev/name:/dev/name-in-container[:rwm]."}
-                    </p>
-                  </div>
-                  <div>
-                    <Label htmlFor="run-binds">Host paths</Label>
-                    <textarea
-                      id="run-binds"
-                      className="min-h-16 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm"
-                      placeholder="/run/udev:/run/udev:ro"
-                      value={binds}
-                      onChange={(event) => setBinds(event.target.value)}
-                    />
-                    <p
-                      className={
-                        bindError ? "text-xs text-destructive" : "text-xs text-muted-foreground"
-                      }
-                    >
-                      {bindError ??
-                        "One per line: /path/on/device:/path/in/container, :ro for read-only."}
-                    </p>
-                  </div>
-                  <label className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={privileged}
-                      onChange={(event) => setPrivileged(event.target.checked)}
-                    />
-                    Privileged (full access to the device)
-                  </label>
-                  {notAllowed && (
-                    <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm text-midnight">
-                      {notAllowed}
-                    </p>
-                  )}
-                </fieldset>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <Label htmlFor="run-memory">Memory limit (MB)</Label>
-                    <Input
-                      id="run-memory"
-                      inputMode="numeric"
-                      placeholder="No limit"
-                      value={memory}
-                      onChange={(event) => setMemory(event.target.value.trim())}
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="run-cpus">CPU limit</Label>
-                    <Input
-                      id="run-cpus"
-                      inputMode="decimal"
-                      placeholder="No limit"
-                      value={cpus}
-                      onChange={(event) => setCpus(event.target.value.trim())}
-                    />
-                  </div>
-                </div>
-              </div>
-            </details>
+            <WorkloadSettingsFields
+              kind="docker"
+              idPrefix="run"
+              value={settings}
+              onChange={setSettings}
+              knownPorts={app?.spec.ports ?? []}
+              hostAccessProblem={notAllowed}
+            />
 
             {canPublish && !app && (
               <div className="space-y-2">
@@ -764,7 +469,7 @@ export function RunAppSheet({
                   <input
                     type="checkbox"
                     checked={publish}
-                    disabled={!deviceId || ports.length === 0}
+                    disabled={!deviceId || settings.ports.length === 0}
                     onChange={(event) => setPublish(event.target.checked)}
                   />
                   Public URL
