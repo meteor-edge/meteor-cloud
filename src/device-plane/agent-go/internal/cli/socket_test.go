@@ -66,15 +66,19 @@ func runningAgentWith(t *testing.T, groups groupsOf, extra map[string]string) st
 			t.Error("agent did not stop")
 		}
 	})
+	// The socket file exists a moment before the agent accepts on it, so wait
+	// for an answer, not the file. Any answer counts, a denial too: only
+	// "unavailable" means the agent is not ready yet.
 	sock := filepath.Join(root, "run", "meteorcli", "agent.sock")
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(sock); err == nil {
+		err = localrpc.Call(context.Background(), sock, "status", nil, nil)
+		if err == nil || localrpc.CodeOf(err) != localrpc.CodeUnavailable {
 			return root
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("agent socket never appeared")
+	t.Fatalf("agent socket never answered: %v", err)
 	return ""
 }
 
@@ -189,7 +193,7 @@ func TestDoctorThroughAgentForReadGroup(t *testing.T) {
 	}
 	for _, want := range []string{"[fail] server", "does not answer", "[ok  ] enrollment", "[fail] root helper", "module socket", "Problems found"} {
 		if !strings.Contains(r.stdout, want) {
-			t.Errorf("doctor lacks %q:\n%s", want, r.stdout)
+			t.Errorf("doctor lacks %q:\n%s\nstderr: %s", want, r.stdout, r.stderr)
 		}
 	}
 	if strings.Contains(r.stdout, "dev_secret") {
