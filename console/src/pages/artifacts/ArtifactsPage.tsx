@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -97,7 +97,7 @@ export function ArtifactsPage() {
     }
     setError(null);
     try {
-      await deleteArtifactAllVersions(token!, organizationId, pkg.latest.id);
+      await deleteArtifactAllVersions(token!, organizationId, pkg.latest.id, count);
       await refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not delete the artifact.");
@@ -106,6 +106,11 @@ export function ArtifactsPage() {
 
   const total = packagesQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // A delete can empty the last page: go to the new last one.
+  const loaded = packagesQuery.data !== undefined;
+  useEffect(() => {
+    if (loaded && page > totalPages) setPage(totalPages);
+  }, [loaded, page, totalPages]);
 
   function updateFilter(apply: () => void) {
     setPage(1);

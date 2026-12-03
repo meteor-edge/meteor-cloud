@@ -78,7 +78,8 @@ func TestReadsARealComposeConfig(t *testing.T) {
 		t.Errorf("references %v", p.References)
 	}
 	joined := strings.Join(p.Warnings, "\n")
-	for _, w := range []string{"env_file left out", "container_name left out", "port 5000 has no host port"} {
+	for _, w := range []string{"env_file left out", "container_name left out", "port 5000 has no host port",
+		"restart on-failure:3: the retry limit is left out"} {
 		if !strings.Contains(joined, w) {
 			t.Errorf("no warning %q in\n%s", w, joined)
 		}
@@ -97,6 +98,31 @@ func TestBindsIntoTheProjectAreRefused(t *testing.T) {
 	_, err := Read(data, "/work/camera", func(string) (string, bool) { return "", false })
 	if err == nil || !strings.Contains(err.Error(), "ships no files") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestVolumeSettingsALocalVolumeCannotKeepAreReported(t *testing.T) {
+	p, err := Read([]byte(`{"name":"s","services":{"a":{"image":"a"}},"volumes":{
+	 "pg":{"name":"s_pg"},"ext":{"external":true,"name":"ext"},"named":{"name":"shared"},"drv":{"driver":"local","driver_opts":{"type":"nfs"},"name":"s_drv"}}}`),
+		"", func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"volume drv: driver, driver_opts left out: devices make it as a volume of the stack's own",
+		"volume ext: external left out: devices make it as a volume of the stack's own",
+		"volume named: name shared left out: devices make it as a volume of the stack's own",
+	}
+	if !reflect.DeepEqual(p.Warnings, want) {
+		t.Errorf("warnings\n%s", strings.Join(p.Warnings, "\n"))
+	}
+}
+
+func TestNestedImageVariablesAreNotHalfFilledIn(t *testing.T) {
+	_, err := Read([]byte(`{"services":{"a":{"image":"a:${TAG:-${DEF}}"}}}`), "",
+		func(name string) (string, bool) { return "1", name == "TAG" })
+	if err == nil || !strings.Contains(err.Error(), "not nested") {
+		t.Errorf("err = %v", err)
 	}
 }
 
@@ -125,6 +151,8 @@ func TestSmallComposeFiles(t *testing.T) {
 		"bad memory":       {json: `{"services":{"a":{"image":"a","mem_limit":"lots"}}}`, err: "memory"},
 		"short volume":     {json: `{"services":{"a":{"image":"a","volumes":["x:/y"]}}}`, err: "unexpected"},
 		"not compose json": {json: `services: {}`, err: "reading docker compose config"},
+		"unbraced var":     {json: `{"services":{"a":{"image":"a:$TAG"}}}`, err: "without braces"},
+		"nested var":       {json: `{"services":{"a":{"image":"a:${TAG:-${DEF}}"}}}`, err: "not set"},
 	}
 	for name, c := range cases {
 		p, err := Read([]byte(c.json), "", func(string) (string, bool) { return "", false })

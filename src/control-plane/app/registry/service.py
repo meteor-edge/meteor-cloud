@@ -41,6 +41,7 @@ _ACTION_PERMISSIONS = {
     # Not a registry action: saving stack versions with the token (`meteorcli stack push`).
     "stack": "artifact.create",
 }
+_REGISTRY_ACTIONS = frozenset({"pull", "push", "delete"})
 _ACCESS_CEILING = {"pull": {"pull"}, "push": {"pull", "push"}, "stack": {"pull", "push", "stack"}}
 
 
@@ -277,7 +278,8 @@ class RegistryService:
             match = _REPOSITORY_RE.fullmatch(scope.repository)
             granted: list[str] = []
             if match is not None and match[1] == namespace and self._within_prefix(token, match[2]):
-                granted = [action for action in scope.actions if action in allowed]
+                # "stack" is MeteorCloud's own permission, never a registry action.
+                granted = [action for action in scope.actions if action in allowed and action in _REGISTRY_ACTIONS]
             if granted:
                 access.append({"type": "repository", "name": scope.repository, "actions": granted})
             refused = [a for a in ("push", "delete") if a in scope.actions and a not in granted]

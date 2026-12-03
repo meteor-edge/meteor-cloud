@@ -136,14 +136,18 @@ export function deleteArtifact(
   });
 }
 
-/** Every version of the artifact (kind and name) of this version, or none when one was deployed. */
+/**
+ * Every version of the artifact (kind and name) of this version, or none when one was deployed,
+ * or when there are no longer `expectedCount` versions (the number the user confirmed).
+ */
 export function deleteArtifactAllVersions(
   token: string,
   organizationId: string,
   artifactId: string,
+  expectedCount: number,
 ): Promise<void> {
   return apiRequest<void>(
-    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}?all_versions=true`,
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}?all_versions=true&expected_count=${expectedCount}`,
     { method: "DELETE", token },
   );
 }
@@ -316,6 +320,9 @@ export type StackSavePayload = {
   env?: Record<string, string>;
   /** ${NAME}s whose values are given, encrypted, with each deploy. */
   secret_env?: string[];
+  /** The stack's health check and MeteorCloud settings, kept from the version it is based on. */
+  health_check?: Record<string, unknown>;
+  meteorcloud?: Record<string, unknown>;
   device_type_ids?: string[];
   description?: string | null;
 };

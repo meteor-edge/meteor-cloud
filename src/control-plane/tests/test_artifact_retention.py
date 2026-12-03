@@ -126,9 +126,11 @@ def test_prune_deletes_only_what_the_preview_listed(client: TestClient, db_sessi
     assert _versions(db_session) == ["2.1", "2.2"]
 
 
-def _delete_all(client: TestClient, org_id, headers, artifact_id):
+def _delete_all(client: TestClient, org_id, headers, artifact_id, **params):
     return client.delete(
-        f"/api/v1/organizations/{org_id}/artifacts/{artifact_id}", headers=headers, params={"all_versions": True}
+        f"/api/v1/organizations/{org_id}/artifacts/{artifact_id}",
+        headers=headers,
+        params={"all_versions": True, **params},
     )
 
 
@@ -150,7 +152,12 @@ def test_delete_all_versions_removes_the_artifact_and_its_files(
     add_member(db_session, org, operator, OrganizationRole.OPERATOR)
     assert _delete_all(client, org.id, auth_header(client, "op@example.com"), v1["id"]).status_code == 403
 
-    response = _delete_all(client, org.id, headers, v2["id"])
+    # The user confirmed two versions; a third was saved since: nothing goes.
+    changed = _delete_all(client, org.id, headers, v2["id"], expected_count=2)
+    assert changed.status_code == 409 and changed.json()["error"]["code"] == "artifact_versions_changed"
+    assert len(_versions(db_session)) == 3
+
+    response = _delete_all(client, org.id, headers, v2["id"], expected_count=3)
     assert response.status_code == 204, response.text
     assert _versions(db_session) == []
     # 1.2.0 and 2.0 had their own files (2.0-b shared 2.0's); other-agent keeps its own.

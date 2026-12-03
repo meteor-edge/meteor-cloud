@@ -91,6 +91,7 @@ def test_a_container_takes_the_stack_host_access_fields() -> None:
         ({"devices": ["video0"]}, "/dev/name"),
         ({"devices": ["/dev/../etc/passwd"]}, "/dev/name"),
         ({"binds": ["/:/host"]}, "whole file system"),
+        ({"binds": ["/./:/host"]}, "/path/on/device"),
         ({"binds": ["/run:/run"]}, "nothing can be mounted at /run"),
         ({"binds": ["/opt/a:/run/secrets/x"]}, "nothing can be mounted"),
         ({"binds": ["relative:/x"]}, "/path/on/device"),

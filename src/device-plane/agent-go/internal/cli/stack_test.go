@@ -144,7 +144,7 @@ func TestStackPushBuildsPushesAndSaves(t *testing.T) {
 	}
 	target := stackHost + "/acme/shop-web:20261201-2215"
 	want := strings.Join([]string{
-		"compose --env-file /dev/null -f compose.yaml config --format json --no-interpolate",
+		"compose --env-file /dev/null -f compose.yaml config --format json --no-interpolate --no-env-resolution",
 		"buildx inspect meteorcli",
 		"--config TMP buildx bake -f BAKE --builder meteorcli --metadata-file META --set web.tags=" + target + " --set web.platform=linux/arm64,linux/amd64 --set web.output=type=registry web",
 	}, "\n")
@@ -238,7 +238,7 @@ func TestStackPushDryRunTouchesNothing(t *testing.T) {
 	if code := runStack(context.Background(), env, []string{"push", "--dry-run", "--tag", "v2", "--name", "web-shop"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if got := joinCalls(*calls); got != "compose --env-file /dev/null -f compose.yaml config --format json --no-interpolate" {
+	if got := joinCalls(*calls); got != "compose --env-file /dev/null -f compose.yaml config --format json --no-interpolate --no-env-resolution" {
 		t.Errorf("docker calls %s", got)
 	}
 	out := stdout.String()
@@ -288,6 +288,8 @@ func TestPushTarget(t *testing.T) {
 		{"ghcr.io/me/web:1.2", true, stackHost + "/acme/web:1.2"},
 		{"localhost:5000/web", true, stackHost + "/acme/web:T"},
 		{stackHost + "/acme/team/web:3", true, stackHost + "/acme/team/web:3"},
+		// In the namespace without a tag: the whole path, with --tag.
+		{stackHost + "/acme/team/web", true, stackHost + "/acme/team/web:T"},
 	}
 	for _, c := range cases {
 		got, err := pushTarget(a, stackfileBuild(c.image, c.explicit), "T")
@@ -314,7 +316,7 @@ func TestStackPushRefusesBadSetsBeforePushing(t *testing.T) {
 			t.Errorf("--set %s: exit %d: %s", c.set, code, stderr)
 		}
 		for _, call := range *calls {
-			if call[0] != "compose" || call[len(call)-1] != "--no-interpolate" {
+			if call[0] != "compose" || call[len(call)-1] != "--no-env-resolution" {
 				t.Errorf("--set %s: docker %v ran", c.set, call)
 			}
 		}
@@ -363,6 +365,15 @@ func TestStackPushReadsComposeWithoutTheDevelopersVariables(t *testing.T) {
 	}
 }
 
+func TestReadDotenvTakesBothSeparators(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	_ = os.WriteFile(path, []byte("TAG: 2.0\nURL=http://x:80\nexport MODE: 'prod'\n"), 0o600)
+	got, err := readDotenv(path)
+	if err != nil || got["TAG"] != "2.0" || got["URL"] != "http://x:80" || got["MODE"] != "prod" {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
 func TestImageNamesComeFromTheShellThenDotenv(t *testing.T) {
 	config := `{"name":"shop","services":{"web":{"image":"web:${TAG:-1.0}"},"edge":{"image":"edge:release${TAG-1.0}"},"db":{"image":"db:${DB_TAG}"}}}`
 	env, stdout, stderr, _, _ := stackEnv(t, config)
@@ -391,9 +402,9 @@ func TestImageNamesComeFromTheShellThenDotenv(t *testing.T) {
 	}
 }
 
-func TestPushTargetsCollideOnDockersDefaultTag(t *testing.T) {
+func TestPushTargetsCollide(t *testing.T) {
 	config := `{"name":"shop","services":{
- "a":{"build":{"context":"/src/a"},"image":"` + stackHost + `/acme/web"},
+ "a":{"build":{"context":"/src/a"},"image":"` + stackHost + `/acme/web:latest"},
  "b":{"build":{"context":"/src/b"},"image":"web:latest"}}}`
 	env, _, stderr, _, _ := stackEnv(t, config)
 	if code := runStack(context.Background(), env, []string{"push"}); code != 1 || !strings.Contains(stderr.String(), "would both be pushed as "+stackHost+"/acme/web:latest") {
@@ -457,16 +468,26 @@ func TestRealComposeKeepsBareEntriesAsReferences(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("no docker")
 	}
+	// stackEnv moves HOME; Compose is found in the same Docker settings as by this check.
+	if os.Getenv("DOCKER_CONFIG") == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			t.Setenv("DOCKER_CONFIG", filepath.Join(home, ".docker"))
+		}
+	}
 	if exec.Command("docker", "compose", "version").Run() != nil {
 		t.Skip("no docker compose")
 	}
 	env, stdout, stderr, _, _ := stackEnv(t, "")
 	dockerOutput = realDockerOutput
 	t.Setenv("DOCKER_PASSWORD", "sentinel-docker-password")
-	// "api" writes the developer's HOME out: that literal stays.
-	compose := "name: shop\nservices:\n  web:\n    image: nginx:1.27\n    environment:\n      - HOME\n      - DOCKER_PASSWORD\n      - PATH\n      - LITERAL=x\n" +
+	// "api" writes the developer's HOME out: that literal stays. "web"'s env_file
+	// is left out, never read into its environment.
+	compose := "name: shop\nservices:\n  web:\n    image: nginx:1.27\n    env_file: app.env\n    environment:\n      - HOME\n      - DOCKER_PASSWORD\n      - PATH\n      - LITERAL=x\n" +
 		"  api:\n    image: nginx:1.27\n    environment:\n      HOME: " + os.Getenv("HOME") + "\n"
 	if err := os.WriteFile("compose.yaml", []byte(compose), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("app.env", []byte("APP_PASSWORD=sentinel-env-file\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code := runStack(context.Background(), env, []string{"push", "--dry-run"}); code != 0 {

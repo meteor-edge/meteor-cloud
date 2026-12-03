@@ -254,6 +254,21 @@ def test_named_networks_are_declared() -> None:
         ([{"name": "a", "image": "x", "ports": ["8080:http"]}], "is not a port"),
         ([{"name": "a", "image": "x", "ports": ["web:80"]}], "is not a port"),
         ([{"name": "a", "image": "x", "ports": ["8080:80/icmp"]}], "is not a port"),
+        ([{"name": "a", "image": "x", "ports": ["8080:99999"]}], "is not a port"),
+        ([{"name": "a", "image": "x", "ports": ["8090-8080:80"]}], "is not a port"),
+        ([{"name": "a", "image": "x", "ports": ["0:80"]}], "is not a port"),
+        ([{"name": "a", "image": "x", "expose": ["70000"]}], "container port"),
+        (
+            [
+                {"name": "a", "image": "x", "ports": ["::1:80:80"]},
+                {"name": "b", "image": "y", "ports": ["[::1]:80:81"]},
+            ],
+            "both publish host port 80",
+        ),
+        (
+            [{"name": "a", "image": "x", "volumes": ["data:/data"], "binds": ["/opt/a:/data/"]}],
+            "a volume and a host path are both mounted at /data",
+        ),
         ([{"name": "a", "image": "x", "build": "."}], "Extra inputs"),
         ([{"name": "a", "image": "x", "volumes": ["/etc:/etc"]}], "not name:/path"),
         ([{"name": "a", "image": "x", "expose": ["http"]}], "container port"),
@@ -290,11 +305,19 @@ def test_plain_text_secrets_are_flagged_but_references_are_not() -> None:
     spec = {
         "env": {"DB_PASSWORD": "hunter2"},
         "services": [
-            {"name": "api", "environment": {"API_KEY": "abc", "TOKEN": "${TOKEN}", "MQTT_HOST": "broker", "SECRET": ""}}
+            {
+                "name": "api",
+                "environment": {"API_KEY": "abc", "TOKEN": "${TOKEN}", "MQTT_HOST": "broker", "SECRET": ""},
+            },
+            # A fallback is a value written into the stack; ${NAME:?message} is not.
+            {
+                "name": "db",
+                "environment": {"DB_PASSWORD": "${DB_PASSWORD:-hunter2}", "DB_TOKEN": "${DB_TOKEN:?set it}"},
+            },
         ],
     }
     found = [(w.service, w.field) for w in secret_warnings(spec)]
-    assert found == [(None, "env.DB_PASSWORD"), ("api", "environment.API_KEY")]
+    assert found == [(None, "env.DB_PASSWORD"), ("api", "environment.API_KEY"), ("db", "environment.DB_PASSWORD")]
 
 
 # ---------------------------------------------------------------------- API
@@ -416,6 +439,31 @@ def test_preview_renders_without_saving(client: TestClient, db_session: Session,
         json={"name": "x", "services": [{"name": "a", "image": "x", "build": "."}]},
     )
     assert bad.status_code == 422 and bad.json()["error"]["code"] == "invalid_artifact_spec"
+
+
+def test_the_compose_project_name_is_one_devices_accept(
+    client: TestClient, db_session: Session, stacks: list[str]
+) -> None:
+    org, headers = _setup(client, db_session)
+    url = f"/api/v1/organizations/{org.id}/artifacts/stacks/preview"
+    services = [{"name": "a", "image": "nginx:1.27@sha256:" + "a" * 64}]
+    dotted = client.post(url, headers=headers, json={"name": "Camera.V2", "services": services})
+    assert dotted.status_code == 200, dotted.text
+    assert dotted.json()["spec"]["project_name"] == "camera-v2"
+    bad = client.post(url, headers=headers, json={"name": "x", "project_name": "My Stack", "services": services})
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "invalid_project_name"
+
+
+def test_too_many_registry_images_are_refused_before_any_pin(
+    client: TestClient, db_session: Session, stacks: list[str], fake_registry: FakeRegistry
+) -> None:
+    org, headers = _setup(client, db_session)
+    for i in range(21):
+        fake_registry.push(f"acme/img{i}", "1")
+    services = [{"name": f"s{i}", "image": f"{HOST}/acme/img{i}:1"} for i in range(21)]
+    response = _save(client, org.id, headers, {"name": "big", "services": services})
+    assert response.status_code == 422 and "at most 20" in response.json()["error"]["message"]
+    assert not [tag for tags in fake_registry.images.values() for tag in tags if tag.startswith("meteorcloud-pin-")]
 
 
 def test_members_without_create_permission_cannot_save(

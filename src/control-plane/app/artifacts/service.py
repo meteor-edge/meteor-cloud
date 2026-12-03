@@ -90,6 +90,11 @@ DOWNLOAD_TICKET_TYPE = "artifact_download"
 _UNSAFE_FILE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 
 
+# What the device's helper accepts as a Compose project (agent-go internal/helper/compose.go).
+_COMPOSE_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+# registry_images of a DockerComposeSpec (app/artifacts/kinds.py).
+_MAX_STACK_REGISTRY_IMAGES = 20
+
 class ArtifactTooLargeError(AppError):
     def __init__(self, max_bytes: int) -> None:
         """Report an exceeded upload limit in bytes with HTTP status 413."""
@@ -616,8 +621,17 @@ class ArtifactService:
         """The validated, normalized spec of a stack (images not pinned yet)."""
         from app.deployments.install import default_workload_name
 
+        # Compose project names allow no dots or capitals; the device's helper refuses others.
+        default = default_workload_name(payload.name).replace(".", "-").strip("-_") or "app"
+        project_name = payload.project_name or default
+        if not _COMPOSE_PROJECT_RE.fullmatch(project_name):
+            raise ValidationAppError(
+                "invalid_project_name",
+                f"{project_name!r} is not a Compose project name: a-z, 0-9, _ and -, starting with a letter "
+                "or digit, at most 63 characters.",
+            )
         spec: dict[str, Any] = {
-            "project_name": payload.project_name or default_workload_name(payload.name),
+            "project_name": project_name,
             "env": payload.env,
             "services": payload.services,
             "secret_env": payload.secret_env,
@@ -670,6 +684,13 @@ class ArtifactService:
         registry_images: dict[str, str] = {}
         services = []
         own: RegistryImages | None = None
+        # Refused before any pin tag is written: the spec lists at most this many (DockerComposeSpec).
+        distinct = {service["image"] for service in spec["services"] if self._is_registry_image(service["image"])}
+        if len(distinct) > _MAX_STACK_REGISTRY_IMAGES:
+            raise ValidationAppError(
+                "invalid_artifact_spec",
+                f"The stack uses {len(distinct)} images of this registry; at most {_MAX_STACK_REGISTRY_IMAGES}.",
+            )
         for service in spec["services"]:
             service = dict(service)
             image = service["image"]
@@ -942,12 +963,14 @@ class ArtifactService:
                 )
             ).all()
             pinned_at = min((row.pushed_at for row in rows if row.digest == digest), default=None)
-            if pinned_at is None:
-                # Only the hidden pin tag holds the pinned image: no push time to compare with, so
-                # only the service's own tag moving to other content is offered.
-                newer = [row for row in rows if row.digest != digest and row.tag == tag]
-            else:
-                newer = [row for row in rows if row.digest != digest and row.pushed_at > pinned_at]
+            # The service's own tag moving to other content is always offered. Other tags count
+            # when pushed after the pinned image; that time is only known while a tag still points
+            # at it, and a later alias of it must not hide the tag that moved before.
+            newer = [
+                row
+                for row in rows
+                if row.digest != digest and (row.tag == tag or (pinned_at is not None and row.pushed_at > pinned_at))
+            ]
             if not newer:
                 continue
             best = max(newer, key=lambda row: (row.pushed_at, row.tag))
@@ -1110,11 +1133,20 @@ class ArtifactService:
         if key is not None:
             self._discard_object(key)
 
-    def delete_all_versions(self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID) -> None:
+    def delete_all_versions(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        artifact_id: uuid.UUID,
+        expected_count: int | None = None,
+    ) -> None:
         """Delete every version of the artifact (same kind and name), or none.
 
         Raise ConflictError (``artifact_in_use``) when a version was deployed: deploy history and
-        rollbacks use it. Stored objects go once no other artifact uses them.
+        rollbacks use it. ``expected_count`` is how many versions the user confirmed: when another
+        number exists now (one was saved since), nothing is deleted (``artifact_versions_changed``).
+        Stored objects go once no other artifact uses them.
         """
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.delete")
@@ -1122,6 +1154,12 @@ class ArtifactService:
         self.artifacts.lock_names(organization_id=organization_id)
         artifact = self._require_artifact(organization_id, artifact_id)
         versions = self._package_versions(artifact)
+        if expected_count is not None and len(versions) != expected_count:
+            raise ConflictError(
+                "artifact_versions_changed",
+                f"{artifact.name} has {len(versions)} versions now, not {expected_count}; nothing was deleted. "
+                "Look at them again before deleting.",
+            )
         counts = self._deployment_counts([item.id for item in versions])
         deployed = [item.version for item in versions if counts.get(item.id)]
         if deployed:

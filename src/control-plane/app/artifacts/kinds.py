@@ -122,7 +122,8 @@ def check_binds(value: list[str]) -> list[str]:
             # Compose would fill it in on the device, after the host access check.
             raise ValueError(f"{entry!r}: write the paths out; ${{...}} is not allowed in host paths")
         match = _BIND_RE.fullmatch(entry)
-        if match is None or any(".." in path.split("/") for path in (match[1], match[2])):
+        # "." and ".." parts are refused: "/./" or "/a/.." would be the whole file system.
+        if match is None or any({".", ".."} & set(path.split("/")) for path in (match[1], match[2])):
             raise ValueError(f"{entry!r} is not /path/on/device:/path/in/container or ...:ro")
         host, target = match[1].rstrip("/") or "/", match[2].rstrip("/")
         if host == "/":
@@ -133,6 +134,15 @@ def check_binds(value: list[str]) -> list[str]:
             raise ValueError(f"two paths are mounted at {target}")
         targets.add(target)
     return value
+
+
+def check_one_mount_per_path(volumes: list[str], binds: list[str]) -> None:
+    """A named volume and a host path never share a container path; ValueError otherwise."""
+    volume_targets = {entry.split(":")[1].rstrip("/") for entry in volumes}
+    for entry in binds:
+        target = entry.split(":")[1].rstrip("/")
+        if target in volume_targets:
+            raise ValueError(f"a volume and a host path are both mounted at {target}")
 
 
 class DockerResources(BaseModel):
@@ -187,11 +197,7 @@ class DockerSpec(BaseModel):
 
     @model_validator(mode="after")
     def _one_mount_per_path(self) -> DockerSpec:
-        volume_targets = {entry.split(":")[1].rstrip("/") for entry in self.volumes}
-        for entry in self.binds:
-            target = entry.split(":")[1].rstrip("/")
-            if target in volume_targets:
-                raise ValueError(f"a volume and a host path are both mounted at {target}")
+        check_one_mount_per_path(self.volumes, self.binds)
         return self
 
     @field_validator("secret_env")
@@ -296,6 +302,11 @@ class StackService(BaseModel):
         return check_binds(value)
 
     @model_validator(mode="after")
+    def _one_mount_per_path(self) -> StackService:
+        check_one_mount_per_path(self.volumes, self.binds)
+        return self
+
+    @model_validator(mode="after")
     def _host_network_has_no_ports(self) -> StackService:
         if self.network_mode == "host" and (self.ports or self.expose or self.networks):
             raise ValueError(
@@ -318,7 +329,7 @@ class StackService(BaseModel):
     @classmethod
     def _check_ports(cls, value: list[str]) -> list[str]:
         for entry in value:
-            if not _published_port_ok(entry) and not _EXPOSE_RE.fullmatch(entry.strip()):
+            if not _published_port_ok(entry) and not _container_port_ok(entry.strip()):
                 raise ValueError(f"{entry!r} is not a port such as 8080:80 or 127.0.0.1:8080:80/udp")
         return _reject_wide_host_ranges(value)
 
@@ -326,7 +337,7 @@ class StackService(BaseModel):
     @classmethod
     def _check_expose(cls, value: list[str]) -> list[str]:
         for entry in value:
-            if not _EXPOSE_RE.fullmatch(entry):
+            if not _container_port_ok(entry):
                 raise ValueError(f"{entry!r} is not a container port such as 1883 or 5353/udp")
         return value
 
@@ -558,6 +569,9 @@ def _split_port_entry(raw: Any) -> tuple[str | None, str, str] | None:
         parts = mapping.split(":")
         if len(parts) == 3:
             host_ip = parts.pop(0) or None
+        elif len(parts) > 3:
+            # Compose also takes an IPv6 address without brackets: "::1:6000:6000".
+            host_ip, parts = ":".join(parts[:-2]), parts[-2:]
     if len(parts) != 2 or not parts[0]:
         return None
     return host_ip, parts[0], protocol
@@ -580,13 +594,26 @@ def _host_port_count(raw: str) -> int:
         return 0
 
 
+def _ports_ok(text: str) -> bool:
+    """A port (1-65535) or an ascending range of them ("8000-8010")."""
+    if not _PORTS_RE.fullmatch(text):
+        return False
+    start, _, end = text.partition("-")
+    return 1 <= int(start) <= int(end or start) <= 65535
+
+
+def _container_port_ok(text: str) -> bool:
+    """A container port or range, with an optional protocol ("1883", "5353/udp")."""
+    return bool(_EXPOSE_RE.fullmatch(text)) and _ports_ok(text.partition("/")[0])
+
+
 def _published_port_ok(raw: str) -> bool:
     """A whole ``[ip:]host:container[/protocol]`` entry: both sides ports or ranges ("8080:80")."""
     entry = _split_port_entry(raw)
     if entry is None or entry[2] not in ("tcp", "udp"):
         return False
     container = str(raw).strip().partition("/")[0].rsplit(":", 1)[1]
-    return bool(_PORTS_RE.fullmatch(entry[1]) and _PORTS_RE.fullmatch(container))
+    return _ports_ok(entry[1]) and _ports_ok(container)
 
 
 def docker_host_ports(spec: dict[str, Any]) -> list[HostPortBinding]:

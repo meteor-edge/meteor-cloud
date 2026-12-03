@@ -16,7 +16,8 @@ type Props = {
   organizationId: string;
   latest: Artifact;
   canManage: boolean;
-  onSaved: (artifact: Artifact) => void;
+  /** Awaited: the button stays busy until it is done (a refresh, a navigation). */
+  onSaved: (artifact: Artifact) => void | Promise<void>;
 };
 
 /** Offers newer images pushed for the stack's services, and saves the next version with them. */
@@ -35,7 +36,7 @@ export function StackUpdateOffers({ token, organizationId, latest, canManage, on
     setError(null);
     try {
       const result = await saveStack(token, organizationId, nextStackVersion(latest, offers));
-      onSaved(result.artifact);
+      await onSaved(result.artifact);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save the new version.");
     } finally {

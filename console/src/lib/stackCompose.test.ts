@@ -7,6 +7,7 @@ import {
   parseDuration,
   parseMemory,
   secretCandidates,
+  quoteCommandWord,
   splitCommand,
   stackToCompose,
   unknownServiceReferences,
@@ -201,6 +202,10 @@ describe("helpers", () => {
     expect(parseMemory(268435456)).toBe(256);
     expect(splitCommand(`sh -c 'echo "hi there"'`)).toEqual(["sh", "-c", 'echo "hi there"']);
     expect(splitCommand(`run ""`)).toEqual(["run", ""]);
+    // Written back by the form: every word comes back as it was.
+    for (const word of ["plain", "", "two words", `say "hi"`, "it's", `it's "both"`, `'"`]) {
+      expect(splitCommand(`run ${quoteCommandWord(word)}`)).toEqual(["run", word]);
+    }
   });
 
   it("flags host variables that name no service", () => {
@@ -233,6 +238,16 @@ describe("stack secrets", () => {
       { service: "db", name: "POSTGRES_PASSWORD" },
       { service: "web", name: "DB_PASSWORD" },
     ]);
+    // A fallback is a value written into the stack; ${NAME:?message} is not.
+    expect(
+      secretCandidates([
+        {
+          name: "x",
+          image: "x",
+          environment: { DB_PASSWORD: "${DB_PASSWORD:-hunter2}", DB_TOKEN: "${DB_TOKEN:?set it}" },
+        },
+      ]),
+    ).toEqual([{ service: "x", name: "DB_PASSWORD" }]);
   });
 
   it("replaces the value with a reference in that service only", () => {

@@ -18,8 +18,9 @@ from typing import Any
 
 # Environment variable names that usually hold a secret.
 _SECRET_NAME = re.compile(r"PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL")
-# A ${VAR} reference is filled in on the device, not a value written into the stack.
-_REFERENCE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-?][^}]*)?\}$")
+# A ${VAR} reference is filled in on the device, not a value written into the stack. ${VAR:?message}
+# and an empty ${VAR:-} hold no value; ${VAR:-fallback} writes the fallback into the stack.
+_REFERENCE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*(:?\?[^}]*|:?-)?\}$")
 _PLAIN_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 # Plain YAML words that would not read back as the string they are.
 _YAML_WORDS = {"y", "n", "yes", "no", "on", "off", "true", "false", "null", "~"}

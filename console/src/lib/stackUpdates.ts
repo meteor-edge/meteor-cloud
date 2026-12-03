@@ -1,6 +1,17 @@
 import type { Artifact, StackSavePayload, StackUpdateOffer } from "@/api/fleet";
 import type { StackService } from "@/lib/stackCompose";
 
+/** Settings of a stack the builder does not edit, so a new version keeps them. */
+export function keptStackSettings(
+  spec: Record<string, unknown>,
+): Pick<StackSavePayload, "health_check" | "meteorcloud"> {
+  const object = (value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  return { health_check: object(spec.health_check), meteorcloud: object(spec.meteorcloud) };
+}
+
 /** The stack's next version with the offered images, everything else as it is. */
 export function nextStackVersion(latest: Artifact, offers: StackUpdateOffer[]): StackSavePayload {
   const spec = latest.spec ?? {};
@@ -16,6 +27,7 @@ export function nextStackVersion(latest: Artifact, offers: StackUpdateOffer[]): 
     services,
     env: (spec.env as Record<string, string> | undefined) ?? undefined,
     secret_env: Array.isArray(spec.secret_env) ? (spec.secret_env as string[]) : undefined,
+    ...keptStackSettings(spec),
     device_type_ids: latest.device_type_ids ?? [],
     description: latest.description ?? null,
   };

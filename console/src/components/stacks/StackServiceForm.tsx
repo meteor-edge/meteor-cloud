@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  quoteCommandWord,
   splitCommand,
   type DependsOnCondition,
   type RestartPolicy,
@@ -83,10 +84,8 @@ const formatEnv = (env: Record<string, string> | undefined) =>
     .map(([key, value]) => `${key}=${value}`)
     .join("\n");
 
-function quoteWord(word: string): string {
-  return /[\s"']/.test(word) || word === "" ? `"${word.replace(/"/g, "'")}"` : word;
-}
-const formatCommand = (command: string[] | undefined) => (command ?? []).map(quoteWord).join(" ");
+const formatCommand = (command: string[] | undefined) =>
+  (command ?? []).map(quoteCommandWord).join(" ");
 
 function optionalNumber(text: string): number | undefined {
   const value = Number(text);

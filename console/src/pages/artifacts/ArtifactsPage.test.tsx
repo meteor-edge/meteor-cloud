@@ -111,7 +111,7 @@ describe("deleting an artifact from its row", () => {
     expect(confirm.mock.calls[0][0]).toContain("Delete nginx and all 3 versions?");
     expect(confirm.mock.calls[0][0]).toContain("The images stay in the registry");
     await waitFor(() =>
-      expect(deleteArtifactAllVersions).toHaveBeenCalledWith("t", "org-1", "a-3"),
+      expect(deleteArtifactAllVersions).toHaveBeenCalledWith("t", "org-1", "a-3", 3),
     );
     confirm.mockRestore();
   });

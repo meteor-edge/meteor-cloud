@@ -47,21 +47,23 @@ func TestHostAccessOptions(t *testing.T) {
 		t.Errorf("args %v", got)
 	}
 	for name, bad := range map[string]DockerRunRequest{
-		"device name":           {Devices: []string{"video0"}},
-		"device as option":      {Devices: []string{"--privileged"}},
-		"device out of /dev":    {Devices: []string{"/dev/../etc/shadow"}},
-		"device permissions":    {Devices: []string{"/dev/video0:/dev/video0:rwx"}},
-		"whole file system":     {Binds: []string{"/:/host"}},
-		"whole file system //":  {Binds: []string{"//:/host"}},
-		"bind at /run":          {Binds: []string{"/run/udev:/run"}},
-		"bind at /run/secrets":  {Binds: []string{"/opt/a:/run/secrets/meteorcloud-token"}},
-		"bind at /":             {Binds: []string{"/opt/a:/"}},
-		"bind with ..":          {Binds: []string{"/opt/../etc:/etc2"}},
-		"named volume as bind":  {Binds: []string{"web-data:/data"}},
-		"bind as named volume":  {Volumes: []string{"/run/udev:/run/udev"}},
-		"volume as the camera":  {Volumes: []string{"web-video0:/dev/video0"}},
-		"volume and bind at /x": {Volumes: []string{"web-data:/x"}, Binds: []string{"/opt/x:/x"}},
-		"too many devices":      {Devices: slices.Repeat([]string{"/dev/video0"}, maxDevices+1)},
+		"device name":             {Devices: []string{"video0"}},
+		"device as option":        {Devices: []string{"--privileged"}},
+		"device out of /dev":      {Devices: []string{"/dev/../etc/shadow"}},
+		"device permissions":      {Devices: []string{"/dev/video0:/dev/video0:rwx"}},
+		"whole file system":       {Binds: []string{"/:/host"}},
+		"whole file system //":    {Binds: []string{"//:/host"}},
+		"whole file system /./":   {Binds: []string{"/./:/host"}},
+		"whole file system /a/..": {Binds: []string{"/run/..:/host"}},
+		"bind at /run":            {Binds: []string{"/run/udev:/run"}},
+		"bind at /run/secrets":    {Binds: []string{"/opt/a:/run/secrets/meteorcloud-token"}},
+		"bind at /":               {Binds: []string{"/opt/a:/"}},
+		"bind with ..":            {Binds: []string{"/opt/../etc:/etc2"}},
+		"named volume as bind":    {Binds: []string{"web-data:/data"}},
+		"bind as named volume":    {Volumes: []string{"/run/udev:/run/udev"}},
+		"volume as the camera":    {Volumes: []string{"web-video0:/dev/video0"}},
+		"volume and bind at /x":   {Volumes: []string{"web-data:/x"}, Binds: []string{"/opt/x:/x"}},
+		"too many devices":        {Devices: slices.Repeat([]string{"/dev/video0"}, maxDevices+1)},
 	} {
 		bad.Name = "web"
 		if bad.validateOptions() == nil {

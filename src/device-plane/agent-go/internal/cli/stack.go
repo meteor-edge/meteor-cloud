@@ -195,7 +195,7 @@ func runStackPush(ctx context.Context, env *Env, args []string) int {
 	fl.StringVar(&o.platform, "platform", "", "Platforms to build for, comma-separated (default: "+defaultPlatforms+": 64-bit Raspberry Pi and PCs).")
 	fl.StringVar(&o.builder, "builder", "", "buildx builder to use (default: "+builderName+", made the first time).")
 	fl.BoolVar(&o.noBuild, "no-build", false, "Do not build or push services with build: (their images must be pushed already).")
-	fl.BoolVar(&o.dryRun, "dry-run", false, "Print the stack that would be saved; build, push and save nothing.")
+	fl.BoolVar(&o.dryRun, "dry-run", false, "Print the stack read from the Compose file, offline: settings a saved version would pass on (env, secrets, device types) are not looked up. Builds, pushes and saves nothing.")
 	if code, done := parseFlags(fl, args); done {
 		return code
 	}
@@ -372,9 +372,16 @@ func readProject(ctx context.Context, env *Env, file string) (stackfile.Project,
 	// become the local value. Image names are filled in below, from the
 	// shell and then .env, as Compose does when it builds.
 	environ := configEnviron(os.Environ(), dotenv)
+	// --no-env-resolution: a service's env_file stays a file, its values are not
+	// read into environment (and so never shipped). Without the flag, some Compose
+	// versions do read them, so an older Compose is refused rather than trusted.
 	config := func(environ []string) ([]byte, error) {
-		return dockerOutput(ctx, env, environ,
-			"compose", "--env-file", os.DevNull, "-f", file, "config", "--format", "json", "--no-interpolate")
+		out, err := dockerOutput(ctx, env, environ,
+			"compose", "--env-file", os.DevNull, "-f", file, "config", "--format", "json", "--no-interpolate", "--no-env-resolution")
+		if err != nil && strings.Contains(err.Error(), "unknown flag: --no-env-resolution") {
+			return nil, errors.New("this Docker Compose is too old to read the file without its env_file values: update Docker Compose")
+		}
+		return out, err
 	}
 	out, err := config(environ)
 	if err != nil {
@@ -672,6 +679,10 @@ func bakeDigests(path string) (map[string]string, error) {
 func pushTarget(a registry.Account, b stackfile.Build, tag string) (string, error) {
 	prefix := a.Host + "/" + a.Namespace + "/"
 	if strings.HasPrefix(b.Image, prefix) {
+		// The whole path is kept; --tag (or the time) when it names no tag.
+		if _, imageTag := splitTag(b.Image); imageTag == "" {
+			return a.Image(b.Image + ":" + tag)
+		}
 		return a.Image(b.Image)
 	}
 	repo, imageTag := splitTag(b.Image)
@@ -996,10 +1007,13 @@ func readDotenv(path string) (map[string]string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		name, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
-		if !ok {
+		// Compose takes NAME=value and NAME: value.
+		entry := strings.TrimPrefix(line, "export ")
+		at := strings.IndexAny(entry, "=:")
+		if at < 0 {
 			continue
 		}
+		name, value := entry[:at], entry[at+1:]
 		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
 		switch {
 		case len(value) >= 2 && value[0] == '\'' && strings.Contains(value[1:], "'"):

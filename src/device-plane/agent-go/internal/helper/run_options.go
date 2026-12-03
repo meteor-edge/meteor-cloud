@@ -60,7 +60,8 @@ func (r *DockerRunRequest) validateOptions() error {
 	}
 	for _, b := range r.Binds {
 		m := bindRe.FindStringSubmatch(b)
-		if m == nil || slices.Contains(strings.Split(m[1], "/"), "..") {
+		// "." and ".." parts are refused: "/./" or "/a/.." would be the whole file system.
+		if m == nil || slices.Contains(strings.Split(m[1], "/"), "..") || slices.Contains(strings.Split(m[1], "/"), ".") {
 			return badRequest("%q is not /path/on/device:/path/in/container", b)
 		}
 		if strings.TrimRight(m[1], "/") == "" {

@@ -219,9 +219,9 @@ class AppService:
             "volumes": payload.volumes,
             "resources": payload.resources.model_dump() if payload.resources else None,
             "health_check": payload.health_check.model_dump() if payload.health_check else None,
-            "devices": payload.devices or None,
-            "binds": payload.binds or None,
-            "privileged": payload.privileged or None,
+            "devices": payload.devices,
+            "binds": payload.binds,
+            "privileged": payload.privileged,
         }
         return self._deploy(
             actor=actor,

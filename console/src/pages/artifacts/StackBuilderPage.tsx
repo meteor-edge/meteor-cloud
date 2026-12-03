@@ -30,6 +30,7 @@ import {
   unknownServiceReferences,
   type StackService,
 } from "@/lib/stackCompose";
+import { keptStackSettings } from "@/lib/stackUpdates";
 
 type Tab = "form" | "yaml";
 
@@ -67,6 +68,10 @@ export function StackBuilderPage() {
   const [version, setVersion] = useState("");
   // Kept from the source version: the devices' workload stays the same one.
   const [projectName, setProjectName] = useState<string | undefined>(undefined);
+  // Settings the builder does not edit, kept from the source version: stack env, health check, MeteorCloud.
+  const [kept, setKept] = useState<Pick<StackSavePayload, "env" | "health_check" | "meteorcloud">>(
+    {},
+  );
   const [description, setDescription] = useState("");
   const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>([]);
   const [secretEnv, setSecretEnv] = useState<string[]>([]);
@@ -122,6 +127,14 @@ export function StackBuilderPage() {
     );
     const project = source.spec?.project_name;
     setProjectName(typeof project === "string" ? project : undefined);
+    const env = source.spec?.env;
+    setKept({
+      env:
+        env && typeof env === "object" && !Array.isArray(env)
+          ? (env as Record<string, string>)
+          : undefined,
+      ...keptStackSettings(source.spec ?? {}),
+    });
     if (importId) return;
     const secrets = source.spec?.secret_env;
     setSecretEnv(Array.isArray(secrets) ? secrets.filter((item) => typeof item === "string") : []);
@@ -204,19 +217,26 @@ export function StackBuilderPage() {
       version: version.trim() || undefined,
       project_name: projectName,
       services: current,
+      ...kept,
       secret_env: secretEnv,
       device_type_ids: deviceTypeIds,
       description: description.trim() || null,
     };
   }
 
+  // What the editor holds now; a Check whose answer comes after a change is dropped.
+  const editorState = useRef("");
+  editorState.current = JSON.stringify([payload(services), tab === "yaml" ? yamlText : null]);
+
   async function onCheck() {
     if (!token) return;
     const current = currentServices();
     if (!current) return;
     setError(null);
+    const sent = JSON.stringify([payload(current), tab === "yaml" ? yamlText : null]);
     try {
       const result = await previewStack(token, organizationId, payload(current));
+      if (sent !== editorState.current) return;
       setServerWarnings(result.warnings);
       setChecked(result.compose);
     } catch (err) {
@@ -443,7 +463,10 @@ export function StackBuilderPage() {
                   size="sm"
                   variant="secondary"
                   onClick={() => {
-                    const moved = moveToSecret(services, candidate);
+                    // On the YAML tab, the text as it is now: a pending parse is not lost.
+                    const current = currentServices();
+                    if (!current) return;
+                    const moved = moveToSecret(current, candidate);
                     setServices(moved.services);
                     addSecret(moved.secret);
                   }}

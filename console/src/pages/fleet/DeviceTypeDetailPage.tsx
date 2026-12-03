@@ -161,7 +161,8 @@ export function DeviceTypeDetailPage() {
 
       {tab === "overview" && (
         <DeviceTypeOverview
-          key={deviceType.updated_at}
+          // Not updated_at: a save in one of its forms must not reset the other's unsaved input.
+          key={deviceType.id}
           deviceType={deviceType}
           canManage={canManageType}
           canSetHostAccess={canSetHostAccess}
@@ -350,6 +351,8 @@ function DeviceTypeOverview({
       </div>
 
       <StackHostAccessCard
+        // Starts again from the saved settings when they change (its own save), not on other edits.
+        key={JSON.stringify(deviceType.capabilities?.stack ?? null)}
         deviceType={deviceType}
         canManage={canSetHostAccess}
         token={token}

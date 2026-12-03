@@ -97,6 +97,14 @@ def test_personal_token_pushes_and_pulls_in_its_namespace(registry: TestClient, 
     assert "token" not in listed[0]
 
 
+def test_stack_access_is_never_a_registry_grant(registry: TestClient, db_session: Session) -> None:
+    org, headers = _setup(registry, db_session)
+    secret = _token(registry, org, headers, kind="robot", access="stack")["token"]
+    assert _access(registry, db_session, secret, "repository:acme/app:pull,push,stack") == {
+        "acme/app": ["pull", "push"]
+    }
+
+
 def test_other_namespaces_and_the_catalog_are_never_granted(registry: TestClient, db_session: Session) -> None:
     org, headers = _setup(registry, db_session)
     _setup(registry, db_session, slug="other", email="other@example.com")

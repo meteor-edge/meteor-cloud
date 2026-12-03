@@ -96,6 +96,12 @@ def test_a_moved_tag_is_offered(
         f"/api/v1/organizations/{org.id}/artifacts/{artifact['id']}/stack-updates", headers=headers
     ).json()
     assert [(o["image"], o["tag_moved"]) for o in offers] == [(f"{HOST}/acme/camera-app:1.4", True)]
+    # A later alias of the pinned image does not hide the tag that moved before it.
+    _image(db_session, org, "camera-app", "1.4-old", A, T0 + timedelta(days=1))
+    offers = client.get(
+        f"/api/v1/organizations/{org.id}/artifacts/{artifact['id']}/stack-updates", headers=headers
+    ).json()
+    assert [(o["image"], o["tag_moved"]) for o in offers] == [(f"{HOST}/acme/camera-app:1.4", True)]
 
 
 def test_no_offers_for_other_artifacts_and_outsiders(

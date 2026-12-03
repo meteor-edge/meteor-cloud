@@ -60,6 +60,7 @@ func Read(data []byte, dir string, lookup Lookup) (Project, error) {
 		Services map[string]map[string]any  `json:"services"`
 		Secrets  map[string]json.RawMessage `json:"secrets"`
 		Configs  map[string]json.RawMessage `json:"configs"`
+		Volumes  map[string]map[string]any  `json:"volumes"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return Project{}, fmt.Errorf("reading docker compose config: %w", err)
@@ -71,6 +72,7 @@ func Read(data []byte, dir string, lookup Lookup) (Project, error) {
 	if len(doc.Secrets) > 0 || len(doc.Configs) > 0 {
 		p.warn("top-level secrets: and configs: are not part of a stack; use stack secrets (--secret NAME) instead")
 	}
+	p.volumeWarnings(doc.Volumes)
 	names := make([]string, 0, len(doc.Services))
 	for name := range doc.Services {
 		names = append(names, name)
@@ -89,6 +91,33 @@ func Read(data []byte, dir string, lookup Lookup) (Project, error) {
 	}
 	sort.Strings(p.References)
 	return p, nil
+}
+
+// volumeWarnings reports what a stack's named volumes leave out: devices make
+// each volume themselves, in the stack's Compose project, with the local driver.
+func (p *Project) volumeWarnings(volumes map[string]map[string]any) {
+	names := make([]string, 0, len(volumes))
+	for name := range volumes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		v := volumes[name]
+		var left []string
+		if external, _ := v["external"].(bool); external {
+			left = append(left, "external")
+		} else if custom, _ := v["name"].(string); custom != "" && custom != p.Name+"_"+name {
+			left = append(left, "name "+custom)
+		}
+		for _, key := range []string{"driver", "driver_opts"} {
+			if v[key] != nil {
+				left = append(left, key)
+			}
+		}
+		if len(left) > 0 {
+			p.warn("volume %s: %s left out: devices make it as a volume of the stack's own", name, strings.Join(left, ", "))
+		}
+	}
 }
 
 func (p *Project) warn(format string, args ...any) {
@@ -118,6 +147,10 @@ func (p *Project) service(name string, raw map[string]any, dir string, lookup Lo
 	image = expand(image, lookup)
 	if strings.Contains(image, "${") {
 		return nil, fmt.Errorf("image %q names a variable that is not set", image)
+	}
+	// What expand does not read ($VAR, ${A:-${B}}) is refused, never half filled in.
+	if strings.ContainsAny(image, "$}") {
+		return nil, fmt.Errorf("image %q: write variables as ${VAR}, ${VAR:-default} or ${VAR-default}, not nested or without braces", image)
 	}
 	if raw["build"] != nil {
 		b := Build{Service: name, Image: image, Explicit: image != ""}
@@ -179,7 +212,11 @@ func (p *Project) service(name string, raw map[string]any, dir string, lookup Lo
 	}
 	if r, ok := raw["restart"].(string); ok && r != "" {
 		if r == "unless-stopped" || r == "always" || r == "no" || strings.HasPrefix(r, "on-failure") {
-			out["restart"] = strings.SplitN(r, ":", 2)[0]
+			policy, retries, _ := strings.Cut(r, ":")
+			if retries != "" {
+				p.warn("%s: restart %s: the retry limit is left out; it restarts on every failure", name, r)
+			}
+			out["restart"] = policy
 		} else {
 			return nil, fmt.Errorf("restart %q is not no, always, on-failure or unless-stopped", r)
 		}

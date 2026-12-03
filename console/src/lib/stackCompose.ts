@@ -8,9 +8,7 @@
 import { parseYamlObject, toYaml } from "@/lib/yaml";
 
 export type DependsOnCondition =
-  | "service_started"
-  | "service_healthy"
-  | "service_completed_successfully";
+  "service_started" | "service_healthy" | "service_completed_successfully";
 export type RestartPolicy = "no" | "always" | "on-failure" | "unless-stopped";
 
 export type StackHealthcheck = {
@@ -195,6 +193,18 @@ export function parseMemory(value: unknown): number | undefined {
 }
 
 /** A shell-like command line split into words, with "…" and '…' quoting. */
+/** A command word that splitCommand reads back unchanged (quotes, spaces and empty words too). */
+export function quoteCommandWord(word: string): string {
+  if (word !== "" && !/[\s"']/.test(word)) return word;
+  if (!word.includes('"')) return `"${word}"`;
+  if (!word.includes("'")) return `'${word}'`;
+  // Both quote kinds: single-quoted parts, each ' between them in double quotes.
+  return word
+    .split("'")
+    .map((part) => `'${part}'`)
+    .join(`"'"`);
+}
+
 export function splitCommand(line: string): string[] {
   const words: string[] = [];
   let current = "";
@@ -450,7 +460,8 @@ export function unknownServiceReferences(services: StackService[]): string[] {
 // Same names the server warns about (app/artifacts/stacks.py).
 const SECRET_NAME =
   /PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL/;
-const REFERENCE = /^\$\{[A-Za-z_][A-Za-z0-9_]*(:?[-?][^}]*)?\}$/;
+// ${VAR:?message} and an empty ${VAR:-} hold no value; ${VAR:-fallback} writes the fallback into the stack.
+const REFERENCE = /^\$\{[A-Za-z_][A-Za-z0-9_]*(:?\?[^}]*|:?-)?\}$/;
 export const SECRET_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export type SecretCandidate = { service: string; name: string };

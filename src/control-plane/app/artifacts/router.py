@@ -314,10 +314,19 @@ def delete_artifact(
     all_versions: Annotated[
         bool, Query(description="Delete every version of this artifact; nothing when one was deployed")
     ] = False,
+    expected_count: Annotated[
+        int | None,
+        Query(ge=1, description="With all_versions: how many versions the user confirmed; 409 when that changed"),
+    ] = None,
 ) -> None:
     """Delete an artifact version, or with ``all_versions`` the whole artifact, returning no body."""
     if all_versions:
-        service.delete_all_versions(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+        service.delete_all_versions(
+            actor=current_user,
+            organization_id=organization_id,
+            artifact_id=artifact_id,
+            expected_count=expected_count,
+        )
     else:
         service.delete_artifact(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
 
