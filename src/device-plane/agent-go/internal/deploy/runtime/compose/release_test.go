@@ -117,7 +117,9 @@ func releaseNames(dir string) []string {
 	entries, _ := os.ReadDir(filepath.Join(dir, releasesDir))
 	var names []string
 	for _, e := range entries {
-		names = append(names, e.Name())
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
 	}
 	return names
 }
@@ -380,5 +382,28 @@ func TestALegacyZipCannotWriteIntoReleases(t *testing.T) {
 		if read(t, filepath.Join(dir, releasesDir, id, "app.conf")) != "one" {
 			t.Fatalf("%s: the running release was changed", name)
 		}
+	}
+}
+
+func TestALegacyZipCannotChangeTheRunningMarker(t *testing.T) {
+	dir := t.TempDir()
+	art1, spec1 := bundle(t, "v: 1\n", map[string]string{"app.conf": "one"})
+	art2, spec2 := bundle(t, "v: 2\n", map[string]string{"app.conf": "two"})
+	art3, spec3 := bundle(t, "v: 3\n", map[string]string{"app.conf": "three"})
+	up(t, art1, dir, spec1)
+	running := up(t, art2, dir, spec2)
+	legacy := filepath.Join(t.TempDir(), "legacy.zip")
+	f, _ := os.Create(legacy)
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("releases/" + runningMarker)
+	_, _ = w.Write([]byte("bogus\n"))
+	_ = zw.Close()
+	_ = f.Close()
+	if _, err := materialize(legacy, dir); err == nil {
+		t.Fatal("a zip writing the running marker was accepted")
+	}
+	up(t, art3, dir, spec3)
+	if names := strings.Join(releaseNames(dir), ","); !strings.Contains(names, running) {
+		t.Fatalf("the release that ran (%s) was pruned: kept %s", running, names)
 	}
 }

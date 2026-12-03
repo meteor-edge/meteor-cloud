@@ -105,22 +105,19 @@ func materializeRelease(artifact, dir string, files []bundleFile) (string, error
 	return link, nil
 }
 
-// runningMarker, in the project directory, names the release the services
-// were last brought up on ("" or missing: none, or a plain Compose file).
-const runningMarker = ".compose-release"
+// runningMarker, in releases/ (which no legacy zip may write), names the
+// release the services were last brought up on (missing: none).
+const runningMarker = ".running"
 
 // releaseUp records that compose up succeeded on release id ("" for a plain
 // Compose file or legacy zip) and prunes what no service can mount any more:
 // it keeps id and the release that ran before it, for a rollback. A plain
 // file needs no release, so all go.
 func releaseUp(dir, id string) error {
-	marker := filepath.Join(dir, runningMarker)
 	root := filepath.Join(dir, releasesDir)
+	marker := filepath.Join(root, runningMarker)
 	if id == "" {
 		if err := os.RemoveAll(root); err != nil {
-			return fmt.Errorf("compose release: %w", err)
-		}
-		if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("compose release: %w", err)
 		}
 		return nil
@@ -159,7 +156,7 @@ func pruneReleases(root, keep, previous string) {
 		return
 	}
 	for _, e := range entries {
-		if name := e.Name(); name != keep && name != previous {
+		if name := e.Name(); name != keep && name != previous && name != runningMarker {
 			_ = os.RemoveAll(filepath.Join(root, name))
 		}
 	}
