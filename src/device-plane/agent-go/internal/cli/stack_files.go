@@ -122,6 +122,11 @@ func stackFiles(dir string, sources []string) ([]registry.StackFile, error) {
 		negated = negated || r.negate
 	}
 	for _, src := range sources {
+		// Only paths inside the project: checked before anything is read.
+		if clean := path.Clean(src); src == "" || clean != src || clean == "." || clean == ".." ||
+			strings.HasPrefix(clean, "../") || path.IsAbs(clean) || filepath.IsAbs(filepath.FromSlash(clean)) {
+			return nil, fmt.Errorf("./%s is not a path inside the project folder", src)
+		}
 		if ignored(rules, src) {
 			return nil, fmt.Errorf("./%s is mounted by a service but .dockerignore or .meteorignore leaves it out", src)
 		}

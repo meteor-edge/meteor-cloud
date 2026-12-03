@@ -110,3 +110,19 @@ func TestStackFilesRefusesLinkedFoldersAndIgnoredMounts(t *testing.T) {
 		t.Fatalf("files = %v", got)
 	}
 }
+
+func TestStackFilesRefusesPathsOutsideTheProject(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "project")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "token"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{"../token", "a/../../token", "/etc/passwd", "..", "."} {
+		if _, err := stackFiles(dir, []string{src}); err == nil || !strings.Contains(err.Error(), "inside the project") {
+			t.Errorf("%q: got %v, want a refusal", src, err)
+		}
+	}
+}
