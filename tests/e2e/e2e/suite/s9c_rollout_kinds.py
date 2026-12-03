@@ -38,17 +38,8 @@ Restart=on-failure
 WantedBy=multi-user.target
 """
 
-COMPOSE_FILE = """services:
-  web:
-    image: busybox:1.36.1
-    command: ["sh", "-c", "mkdir -p /www && echo \\"$$RUN_ID-$$VERSION\\" > /www/index.html && exec httpd -f -p 8080 -h /www"]
-    environment:
-      RUN_ID: ${{RUN_ID}}
-      VERSION: ${{VERSION}}
-    ports:
-      - "{port}:8080"
-    restart: unless-stopped
-"""
+# A stack: the control plane writes the Compose file. $$ is a literal $ for the container's shell.
+COMPOSE_COMMAND = ["sh", "-c", 'mkdir -p /www && echo "$$RUN_ID-$$VERSION" > /www/index.html && exec httpd -f -p 8080 -h /www']
 
 
 def activation_times(deployment: dict) -> list:
@@ -64,10 +55,20 @@ def systemd_release(ctx, version: str) -> dict:
 
 
 def compose_release(ctx, version: str) -> dict:
-    return upload_artifact(ctx, name=f"e2e-fleet-compose-{ctx.run_id}", version=version,
-                           kind="docker_compose", filename="compose.yml",
-                           data=COMPOSE_FILE.format(port=COMPOSE_PORT).encode(), content_type="text/yaml",
-                           spec={"project_name": COMPOSE_PROJECT, "env": {"RUN_ID": ctx.run_id, "VERSION": version}})
+    body = {
+        "name": f"e2e-fleet-compose-{ctx.run_id}",
+        "version": version,
+        "project_name": COMPOSE_PROJECT,
+        "services": [{
+            "name": "web",
+            "image": "busybox:1.36.1",
+            "command": COMPOSE_COMMAND,
+            "environment": {"RUN_ID": ctx.run_id, "VERSION": version},
+            "ports": [f"{COMPOSE_PORT}:8080"],
+        }],
+    }
+    saved = ctx.admin().call("POST", ctx.org_path("/artifacts/stacks"), json_body=body, expect=(201,))
+    return saved["artifact"]
 
 
 def unit_state(ctx, index: int) -> str:

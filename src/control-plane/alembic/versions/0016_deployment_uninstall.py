@@ -5,8 +5,8 @@ Permission deployment.uninstall (owners and admins); developers may now roll bac
 delete the workload's data, the desired revision it ends, and the Deploy it came from;
 deployments.uninstalled_at says when its Uninstall was ordered.
 
-Revision ID: 0015_deployment_uninstall
-Revises: 0014_drop_unused_artifact_kinds
+Revision ID: 0016_deployment_uninstall
+Revises: 0015_device_type_host_access
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0015_deployment_uninstall"
-down_revision: str | Sequence[str] | None = "0014_drop_unused_artifact_kinds"
+revision: str = "0016_deployment_uninstall"
+down_revision: str | Sequence[str] | None = "0015_device_type_host_access"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

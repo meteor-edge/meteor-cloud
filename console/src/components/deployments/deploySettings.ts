@@ -24,7 +24,13 @@ export function supportsEnv(kind: WorkloadKind): boolean {
 }
 
 export function supportsSecrets(kind: WorkloadKind): boolean {
-  return kind === "docker";
+  return kind === "docker" || kind === "docker_compose";
+}
+
+/** A stack's ${NAME}s that every deploy must give a value for. */
+export function requiredSecrets(kind: WorkloadKind, spec: Record<string, unknown>): string[] {
+  if (kind !== "docker_compose" || !Array.isArray(spec.secret_env)) return [];
+  return spec.secret_env.filter((name): name is string => typeof name === "string");
 }
 
 function envText(env: unknown): string {
@@ -90,6 +96,8 @@ export function buildSettings(
   kind: WorkloadKind,
   defaults: Record<string, unknown>,
   form: SettingsForm,
+  /** Secret names whose values are reused from an earlier deploy. */
+  reused: string[] = [],
 ): { overrides: Record<string, unknown>; secrets: Record<string, string> } {
   let overrides: Record<string, unknown> = {};
   if (form.extra.trim()) {
@@ -127,6 +135,12 @@ export function buildSettings(
   const clash = Object.keys(secrets).filter((key) => key in env);
   if (clash.length) {
     throw new Error(`${clash.join(", ")} is set in environment and in secrets.`);
+  }
+  const missing = requiredSecrets(kind, defaults).filter(
+    (name) => !(name in secrets) && !reused.includes(name),
+  );
+  if (missing.length) {
+    throw new Error(`This stack needs a value for ${missing.join(", ")} under Secrets.`);
   }
   return { overrides, secrets };
 }

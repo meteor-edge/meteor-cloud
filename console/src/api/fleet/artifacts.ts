@@ -8,6 +8,7 @@ import type {
   Page,
 } from "@/api/fleet/types";
 import { resolveApiBaseUrl } from "@/lib/apiBase";
+import type { StackService } from "@/lib/stackCompose";
 
 export type ArtifactUploadPayload = {
   file: File;
@@ -133,6 +134,22 @@ export function deleteArtifact(
     method: "DELETE",
     token,
   });
+}
+
+/**
+ * Every version of the artifact (kind and name) of this version, or none when one was deployed,
+ * or when there are no longer `expectedCount` versions (the number the user confirmed).
+ */
+export function deleteArtifactAllVersions(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+  expectedCount: number,
+): Promise<void> {
+  return apiRequest<void>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}?all_versions=true&expected_count=${expectedCount}`,
+    { method: "DELETE", token },
+  );
 }
 
 /**
@@ -291,4 +308,104 @@ export function pruneArtifactVersions(
       body: { keep, dry_run: dryRun, ...(expectedIds ? { expected_ids: expectedIds } : {}) },
     },
   );
+}
+
+/** A stack version from the stack builder (POST …/artifacts/stacks). */
+export type StackSavePayload = {
+  name: string;
+  /** Omit for the next whole number. */
+  version?: string;
+  project_name?: string;
+  services: StackService[];
+  env?: Record<string, string>;
+  /** ${NAME}s whose values are given, encrypted, with each deploy. */
+  secret_env?: string[];
+  /** The stack's health check and MeteorCloud settings, kept from the version it is based on. */
+  health_check?: Record<string, unknown>;
+  meteorcloud?: Record<string, unknown>;
+  device_type_ids?: string[];
+  description?: string | null;
+};
+
+export type StackWarning = {
+  code: string;
+  message: string;
+  service?: string | null;
+  field?: string | null;
+};
+
+export type StackSaveResult = { artifact: Artifact; compose: string; warnings: StackWarning[] };
+export type StackPreviewResult = {
+  spec: Record<string, unknown>;
+  compose: string;
+  warnings: StackWarning[];
+};
+
+/** Save a stack version: images pinned to digests, Compose file rendered and stored. */
+export function saveStack(
+  token: string,
+  organizationId: string,
+  payload: StackSavePayload,
+): Promise<StackSaveResult> {
+  return apiRequest<StackSaveResult>(`/api/v1/organizations/${organizationId}/artifacts/stacks`, {
+    method: "POST",
+    token,
+    body: payload,
+  });
+}
+
+/** A newer image pushed for one of a stack's services. */
+export type StackUpdateOffer = {
+  service: string;
+  current_image: string;
+  current_digest: string | null;
+  image: string;
+  digest: string;
+  pushed_at: string;
+  /** The service's own tag now points to another image. */
+  tag_moved: boolean;
+};
+
+/** Newer images pushed for a stack version's services ("Update stack to web:1.5?"). */
+export function getStackUpdates(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<StackUpdateOffer[]> {
+  return apiRequest<StackUpdateOffer[]>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/stack-updates`,
+    { token },
+  );
+}
+
+/** Validate a stack and render its Compose file without saving it. */
+export function previewStack(
+  token: string,
+  organizationId: string,
+  payload: StackSavePayload,
+): Promise<StackPreviewResult> {
+  return apiRequest<StackPreviewResult>(
+    `/api/v1/organizations/${organizationId}/artifacts/stacks/preview`,
+    { method: "POST", token, body: payload },
+  );
+}
+
+/** The text of a file artifact (a Compose file the stack builder opens). */
+export async function downloadArtifactText(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<string> {
+  const response = await fetch(
+    `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/artifacts/${artifactId}/download`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      "download_failed",
+      `Download failed with status ${response.status}`,
+    );
+  }
+  return response.text();
 }

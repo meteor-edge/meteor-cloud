@@ -115,6 +115,11 @@ export function canManageDeviceTypes(role: string | undefined): boolean {
   return role === "owner" || role === "admin" || role === "developer";
 }
 
+/** Choose what stacks may use of a device type's devices (device_type.host_access): owners and admins only. */
+export function canSetStackHostAccess(role: string | undefined): boolean {
+  return role === "owner" || role === "admin";
+}
+
 export function canManageDeviceGroups(role: string | undefined): boolean {
   return role === "owner" || role === "admin";
 }

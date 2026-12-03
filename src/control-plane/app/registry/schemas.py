@@ -28,7 +28,8 @@ class RegistryAccountResponse(BaseModel):
     host: str
     namespace: str
     token_name: str
-    access: Literal["pull", "push"]
+    # stack: push, and save stack versions (`meteorcli stack push`).
+    access: Literal["pull", "push", "stack"]
 
 
 class RegistryInfoResponse(BaseModel):
@@ -44,7 +45,8 @@ class RegistryInfoResponse(BaseModel):
 class RegistryTokenCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     kind: Literal["personal", "robot"] = "personal"
-    access: Literal["pull", "push"] = "push"
+    # stack: push, and save stack versions with `meteorcli stack push`.
+    access: Literal["pull", "push", "stack"] = "push"
     repository_prefix: str | None = Field(default=None, max_length=200)
     expires_at: AwareDatetime | None = None
 

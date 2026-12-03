@@ -45,10 +45,15 @@ function renderPage(role: string, enabled = true) {
       : { enabled, host: null, namespace: null },
   );
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <MemoryRouter initialEntries={["/organizations/org-1/registry"]}>
         <Routes>
-          <Route path="/organizations/:organizationId/registry" element={<RegistrySettingsPage />} />
+          <Route
+            path="/organizations/:organizationId/registry"
+            element={<RegistrySettingsPage />}
+          />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -95,6 +100,25 @@ describe("RegistrySettingsPage", () => {
         "test-token",
         "org-1",
         expect.objectContaining({ kind: "personal", access: "pull" }),
+      ),
+    );
+  });
+
+  it("creates a token that saves stacks", async () => {
+    vi.mocked(createRegistryToken).mockResolvedValue({
+      ...entry,
+      access: "stack",
+      token: "rgt_secret",
+    });
+    renderPage("developer");
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "ci" } });
+    fireEvent.change(screen.getByLabelText("Access"), { target: { value: "stack" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    await waitFor(() =>
+      expect(createRegistryToken).toHaveBeenCalledWith(
+        "test-token",
+        "org-1",
+        expect.objectContaining({ access: "stack" }),
       ),
     );
   });

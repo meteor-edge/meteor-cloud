@@ -203,7 +203,10 @@ class ArtifactPackageResponse(BaseModel):
     name: str
     kind: ArtifactKind
     latest: ArtifactResponse
+    # Versions that match the list's filters (a device type filter counts only its versions).
     version_count: int
+    # Every version, whatever the filters: what deleting the artifact removes.
+    all_version_count: int = 0
     # Devices that have any version of it installed now.
     device_count: int = 0
 
@@ -301,3 +304,83 @@ class ArtifactPruneResponse(BaseModel):
     deleted: list[PrunedVersion]
     # Older than the newest ``keep`` but not deleted, with the reason.
     kept: list[KeptVersion]
+
+
+class StackSave(BaseModel):
+    """A stack version from the stack builder: services become a Compose file on save.
+
+    Saving under an existing name makes its next version. ``version`` defaults to the latest
+    numeric version plus one ("1" for a new stack). Images are pinned to digests on save.
+    """
+
+    name: str = Field(min_length=1, max_length=120)
+    version: str | None = Field(default=None, max_length=64)
+    # Compose project on the device; defaults to the name made safe.
+    project_name: str | None = Field(default=None, max_length=255)
+    services: list[dict[str, Any]] = Field(min_length=1, max_length=30)
+    # ${VAR} values of the Compose file, set for the whole stack.
+    env: dict[str, str] = Field(default_factory=dict)
+    # ${VAR}s whose values are secrets: given with each Deploy, never stored in the stack.
+    secret_env: list[str] = Field(default_factory=list, max_length=100)
+    health_check: dict[str, Any] | None = None
+    meteorcloud: dict[str, Any] | None = None
+    device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
+    description: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Name must not be blank")
+        return cleaned
+
+    @field_validator("version")
+    @classmethod
+    def _validate_version(cls, value: str | None) -> str | None:
+        return None if value is None or not value.strip() else _clean_version(value)
+
+    @field_validator("description")
+    @classmethod
+    def _strip_description(cls, value: str | None) -> str | None:
+        return _clean_description(value)
+
+    @field_validator("device_type_ids")
+    @classmethod
+    def _distinct_device_types(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        return list(dict.fromkeys(value))
+
+
+class StackWarningResponse(BaseModel):
+    code: str
+    message: str
+    service: str | None = None
+    field: str | None = None
+
+
+class StackPreviewResponse(BaseModel):
+    """What a save would store, without saving or contacting a registry (images not pinned yet)."""
+
+    spec: dict[str, Any]
+    compose: str
+    warnings: list[StackWarningResponse] = Field(default_factory=list)
+
+
+class StackSaveResponse(BaseModel):
+    artifact: ArtifactResponse
+    compose: str
+    warnings: list[StackWarningResponse] = Field(default_factory=list)
+
+
+class StackUpdateOffer(BaseModel):
+    """A newer image pushed to the repository of one of a stack's services."""
+
+    service: str
+    current_image: str
+    current_digest: str | None = None
+    # host/namespace/repository:tag and its digest, ready for the stack's next version.
+    image: str
+    digest: str
+    pushed_at: datetime
+    # The service's own tag now points to another image.
+    tag_moved: bool = False

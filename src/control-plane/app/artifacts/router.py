@@ -26,6 +26,10 @@ from app.artifacts.schemas import (
     ArtifactVersionCreate,
     ExternalImageCreate,
     RunningDevice,
+    StackPreviewResponse,
+    StackSave,
+    StackSaveResponse,
+    StackUpdateOffer,
 )
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -180,6 +184,43 @@ def create_external_image_artifact(
     return service.create_external_image(actor=current_user, organization_id=organization_id, payload=payload)
 
 
+@router.post("/stacks", response_model=StackSaveResponse, status_code=201)
+def save_stack(
+    organization_id: uuid.UUID,
+    payload: StackSave,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> StackSaveResponse:
+    """Save a stack version from the stack builder: images pinned, Compose file rendered and stored.
+
+    An existing stack name makes its next version. Warnings (secrets in plain text, images that
+    could not be pinned) come back with the saved artifact.
+    """
+    return service.save_stack(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.post("/stacks/preview", response_model=StackPreviewResponse)
+def preview_stack(
+    organization_id: uuid.UUID,
+    payload: StackSave,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> StackPreviewResponse:
+    """Validate a stack and show the Compose file it renders, without saving it."""
+    return service.preview_stack(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.get("/{artifact_id}/stack-updates", response_model=list[StackUpdateOffer])
+def stack_updates(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> list[StackUpdateOffer]:
+    """Newer images pushed for the stack's services: "Update stack to web:1.5?"."""
+    return service.stack_updates(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+
+
 def _json_object_field(field: str, raw: str | None) -> dict | None:
     """Parse an optional multipart field holding a JSON object; RequestValidationError otherwise."""
     if not raw:
@@ -270,9 +311,24 @@ def delete_artifact(
     artifact_id: uuid.UUID,
     current_user: CurrentUser,
     service: ArtifactSvc,
+    all_versions: Annotated[
+        bool, Query(description="Delete every version of this artifact; nothing when one was deployed")
+    ] = False,
+    expected_count: Annotated[
+        int | None,
+        Query(ge=1, description="With all_versions: how many versions the user confirmed; 409 when that changed"),
+    ] = None,
 ) -> None:
-    """Delete an artifact for an owner or admin, returning no response body."""
-    service.delete_artifact(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+    """Delete an artifact version, or with ``all_versions`` the whole artifact, returning no body."""
+    if all_versions:
+        service.delete_all_versions(
+            actor=current_user,
+            organization_id=organization_id,
+            artifact_id=artifact_id,
+            expected_count=expected_count,
+        )
+    else:
+        service.delete_artifact(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
 
 
 @router.get("/{artifact_id}/download")

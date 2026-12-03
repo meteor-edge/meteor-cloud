@@ -337,6 +337,7 @@ describe("Artifacts", () => {
           kind: "os_image",
           latest: { ...osImage, version: "1.2.0" },
           version_count: 3,
+          all_version_count: 3,
           device_count: 7,
         },
       ],
@@ -347,7 +348,10 @@ describe("Artifacts", () => {
 
     renderApp(["/organizations/org-1/artifacts"]);
     const link = await screen.findByRole("link", { name: "Raspberry Pi OS" });
-    expect(link).toHaveAttribute("href", "/organizations/org-1/artifacts/os_image/Raspberry%20Pi%20OS");
+    expect(link).toHaveAttribute(
+      "href",
+      "/organizations/org-1/artifacts/os_image/Raspberry%20Pi%20OS",
+    );
     const row = link.closest("tr") as HTMLElement;
     expect(within(row).getByText("OS Image")).toBeInTheDocument();
     expect(within(row).getByText("1.2.0")).toBeInTheDocument();
@@ -380,13 +384,31 @@ describe("Artifacts", () => {
       spec: { unit_name: "camera.service", start: true },
     };
     vi.mocked(fleetApi.listArtifactPackages).mockResolvedValue({
-      items: [{ name: "camera", kind: "systemd", latest: unit, version_count: 2, device_count: 0 }],
+      items: [
+        {
+          name: "camera",
+          kind: "systemd",
+          latest: unit,
+          version_count: 2,
+          all_version_count: 2,
+          device_count: 0,
+        },
+      ],
       total: 1,
       page: 1,
       page_size: 20,
     });
-    vi.mocked(fleetApi.uploadArtifact).mockResolvedValue({ ...unit, id: "unit-3", version: "1.4.1" });
-    vi.mocked(fleetApi.listArtifacts).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 });
+    vi.mocked(fleetApi.uploadArtifact).mockResolvedValue({
+      ...unit,
+      id: "unit-3",
+      version: "1.4.1",
+    });
+    vi.mocked(fleetApi.listArtifacts).mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 20,
+    });
 
     renderApp(["/organizations/org-1/artifacts"]);
     await user.click(await screen.findByRole("button", { name: "Upload new version of camera" }));
@@ -421,8 +443,20 @@ describe("Artifacts", () => {
 
 describe("Artifact versions", () => {
   const base = { ...osImage, name: "camera", kind: "systemd" as const };
-  const latest = { ...base, id: "v2", version: "1.1.0", device_count: 0, spec: { unit_name: "a.service" } };
-  const older = { ...base, id: "v1", version: "1.0.0", device_count: 4, spec: { unit_name: "a.service" } };
+  const latest = {
+    ...base,
+    id: "v2",
+    version: "1.1.0",
+    device_count: 0,
+    spec: { unit_name: "a.service" },
+  };
+  const older = {
+    ...base,
+    id: "v1",
+    version: "1.0.0",
+    device_count: 4,
+    spec: { unit_name: "a.service" },
+  };
 
   it("lists versions with the latest marked and where each runs", async () => {
     vi.mocked(fleetApi.listArtifacts).mockResolvedValue({
@@ -433,7 +467,16 @@ describe("Artifact versions", () => {
     });
     // The header counts devices on every version, also those not on this page.
     vi.mocked(fleetApi.listArtifactPackages).mockResolvedValue({
-      items: [{ name: "camera", kind: "systemd", latest, version_count: 60, device_count: 9 }],
+      items: [
+        {
+          name: "camera",
+          kind: "systemd",
+          latest,
+          version_count: 60,
+          all_version_count: 60,
+          device_count: 9,
+        },
+      ],
       total: 1,
       page: 1,
       page_size: 1,
@@ -486,10 +529,16 @@ describe("Artifact versions", () => {
       page: 1,
       page_size: 50,
     });
-    vi.mocked(fleetApi.createArtifactVersion).mockResolvedValue({ ...older, id: "v3", version: "1.1.1" });
+    vi.mocked(fleetApi.createArtifactVersion).mockResolvedValue({
+      ...older,
+      id: "v3",
+      version: "1.1.1",
+    });
 
     renderApp(["/organizations/org-1/artifacts/systemd/camera"]);
-    await user.click(await screen.findByRole("button", { name: "New version of camera from 1.0.0" }));
+    await user.click(
+      await screen.findByRole("button", { name: "New version of camera from 1.0.0" }),
+    );
     const dialog = await screen.findByRole("dialog", { name: "New version of camera" });
     // The next number after the newest version, not after the one being copied.
     const versionField = within(dialog).getByLabelText(/^version$/i);
@@ -1028,7 +1077,10 @@ describe("API keys", () => {
 
   it("keeps a generated name in step with the device type picked at approval", async () => {
     const user = userEvent.setup();
-    const request = { ...pendingWithSuggestion("req-1", "raspberrypi-dda1b2"), name_suffix: "dda1b2" };
+    const request = {
+      ...pendingWithSuggestion("req-1", "raspberrypi-dda1b2"),
+      name_suffix: "dda1b2",
+    };
     vi.mocked(fleetApi.listEnrollmentRequests).mockResolvedValue([request]);
     vi.mocked(fleetApi.listDeviceTypes).mockResolvedValue([deviceType]);
     vi.mocked(fleetApi.approveEnrollmentRequest).mockResolvedValue(request);

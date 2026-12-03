@@ -211,3 +211,28 @@ func CheckName(what, name string) (string, error) {
 	}
 	return name, nil
 }
+
+// Secrets returns the values of spec.secret_env, nil when there are none. The
+// signed spec names them, so an answer with other names is refused.
+func (w Workload) Secrets(ctx context.Context) (map[string]string, error) {
+	names := w.Spec.Strings("secret_env")
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if w.SecretEnv == nil {
+		return nil, Failf("This deploy has secrets, and they are not available.")
+	}
+	values, err := w.SecretEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(values) != len(names) {
+		return nil, Failf("The server's secrets do not match this deploy.")
+	}
+	for _, n := range names {
+		if _, ok := values[n]; !ok {
+			return nil, Failf("The server's secrets do not match this deploy.")
+		}
+	}
+	return values, nil
+}

@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
+  deleteArtifactAllVersions,
   listArtifactPackages,
   listDeviceTypes,
   type Artifact,
   type ArtifactKind,
+  type ArtifactPackage,
   type ArtifactPackageListParams,
 } from "@/api/fleet";
+import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { ArtifactPackageTable } from "@/components/artifacts/ArtifactPackageTable";
@@ -81,8 +84,33 @@ export function ArtifactsPage() {
   const canPublish = canPublishOsImages(orgQuery.data?.current_user_role);
   const { refresh } = useArtifactActions(token, organizationId, setError);
 
+  async function onDeletePackage(pkg: ArtifactPackage) {
+    // Every version goes, also those a device type filter hides.
+    const count = pkg.all_version_count || pkg.version_count;
+    const versions = count === 1 ? "its version" : `all ${count} versions`;
+    const registry =
+      pkg.latest.source === "registry_image"
+        ? " The images stay in the registry; a new push makes the artifact again."
+        : "";
+    if (!window.confirm(`Delete ${pkg.name} and ${versions}? This cannot be undone.${registry}`)) {
+      return;
+    }
+    setError(null);
+    try {
+      await deleteArtifactAllVersions(token!, organizationId, pkg.latest.id, count);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not delete the artifact.");
+    }
+  }
+
   const total = packagesQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // A delete can empty the last page: go to the new last one.
+  const loaded = packagesQuery.data !== undefined;
+  useEffect(() => {
+    if (loaded && page > totalPages) setPage(totalPages);
+  }, [loaded, page, totalPages]);
 
   function updateFilter(apply: () => void) {
     setPage(1);
@@ -99,34 +127,35 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            What you install on devices: Docker images, Compose stacks, systemd units and OS
-            images. Each artifact keeps all its versions; all but OS images can be deployed.
+            What you install on devices: Docker images, stacks, systemd units and OS images. Each
+            artifact keeps all its versions; all but OS images can be deployed.
           </p>
         </div>
+        {/* Each kind tab offers the one way to add that kind; the All tab offers none. */}
         <div className="flex flex-wrap gap-2">
           {type === "docker" && (
-            <Button variant="outline" asChild>
+            <Button asChild>
               <Link to={`/organizations/${organizationId}/images`}>Registry images</Link>
             </Button>
           )}
-          {canManage && type !== "docker" && (
+          {canManage && type === "docker_compose" && (
+            <Button asChild>
+              <Link to={`/organizations/${organizationId}/artifacts/stacks/new`}>New stack</Link>
+            </Button>
+          )}
+          {canManage && (type === "systemd" || type === "os_image") && (
             <Button onClick={() => setUpload("new")}>
-              {type === "os_image" ? "Upload OS image" : "Upload artifact"}
+              {type === "os_image" ? "Upload OS image" : "Upload systemd unit"}
             </Button>
           )}
         </div>
       </div>
 
-      <Tabs
-        tabs={TYPE_TABS}
-        active={type ?? "all"}
-        onChange={onTypeChange}
-        label="Artifact kind"
-      />
+      <Tabs tabs={TYPE_TABS} active={type ?? "all"} onChange={onTypeChange} label="Artifact kind" />
       {type === "docker" && (
         <p className="text-sm text-muted-foreground">
-          Each push to the registry makes a version (<code>docker push</code>, see Registry
-          images). OS images are flashed with Meteor Imager or updated over the air, not deployed.
+          Each push to the registry makes a version (<code>docker push</code>, see Registry images).
+          OS images are flashed with Meteor Imager or updated over the air, not deployed.
         </p>
       )}
 
@@ -162,7 +191,18 @@ export function ArtifactsPage() {
         canManage={canManage}
         showKind={!type}
         onUploadVersion={(pkg) => setUpload(pkg.latest)}
-        emptyMessage={packagesQuery.isLoading ? "Loading artifacts…" : "No artifacts found."}
+        onDelete={canManage ? onDeletePackage : undefined}
+        emptyMessage={
+          packagesQuery.isLoading
+            ? "Loading artifacts…"
+            : packagesQuery.isError
+              ? `Could not load artifacts: ${
+                  packagesQuery.error instanceof ApiError
+                    ? packagesQuery.error.message
+                    : "try again later."
+                }`
+              : "No artifacts found."
+        }
       />
 
       <div className="flex items-center justify-between gap-3">
@@ -195,7 +235,7 @@ export function ArtifactsPage() {
           token={token}
           organizationId={organizationId}
           deviceTypes={typesQuery.data ?? []}
-          defaultType={type && UPLOAD_KINDS.includes(type) ? type : "docker_compose"}
+          defaultType={type && UPLOAD_KINDS.includes(type) ? type : "systemd"}
           canPublish={canPublish}
           basedOn={upload === "new" ? undefined : upload}
           onClose={() => setUpload(null)}

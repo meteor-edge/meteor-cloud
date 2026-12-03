@@ -436,7 +436,10 @@ export type ArtifactPackage = {
   name: string;
   kind: ArtifactKind;
   latest: Artifact;
+  /** Versions that match the list's filters (a device type filter counts only its versions). */
   version_count: number;
+  /** Every version, whatever the filters: what deleting the artifact removes. */
+  all_version_count: number;
   /** Devices that have any version installed now. */
   device_count: number;
 };

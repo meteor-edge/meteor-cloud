@@ -69,6 +69,12 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
     PermissionDef("device_type", "create", "Create device types", "Create hardware models."),
     PermissionDef("device_type", "update", "Update device types", "Edit device types."),
     PermissionDef("device_type", "delete", "Delete device types", "Delete device types."),
+    PermissionDef(
+        "device_type",
+        "host_access",
+        "Set stack host access",
+        "Choose what stacks may use of a device type's devices: device files, host paths, host network, privileged.",
+    ),
     PermissionDef("artifact", "read", "View artifacts", "List and download artifacts."),
     PermissionDef("artifact", "create", "Upload artifacts", "Upload new artifact versions."),
     PermissionDef("artifact", "update", "Update artifacts", "Edit artifact metadata."),
@@ -180,6 +186,7 @@ _DEVELOPER = _VIEWER | frozenset(
         "device_type.create",
         "device_type.update",
         "device_type.delete",
+        # device_type.host_access (what stacks may use of the device) is owner/admin only.
         "artifact.create",
         "artifact.update",
         "artifact.delete",

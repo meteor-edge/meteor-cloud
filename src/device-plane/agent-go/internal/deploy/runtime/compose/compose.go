@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -60,16 +61,35 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	if err := mkdirShared(r.Dir, dir); err != nil {
 		return runtime.Result{}, err
 	}
+	// Stack secrets are fetched before anything in the project directory
+	// changes: a failed fetch leaves the running project's files as they are.
+	secrets, err := w.Secrets(ctx)
+	if err != nil {
+		return runtime.Result{}, err
+	}
 	file, err := materialize(w.Artifact, dir)
 	if err != nil {
 		return runtime.Result{}, err
 	}
 	req := helper.ComposeRequest{Project: name, File: file, ForceRecreate: w.ForceRecreate}
-	if env := w.Spec.Env("env"); len(env) > 0 {
+	// Stack secrets join the env file, which only root can read. Names in both
+	// are refused by the server, so a secret never silently replaces a value.
+	env := w.Spec.Env("env")
+	if len(secrets) > 0 {
+		env = maps.Clone(env)
+		if env == nil {
+			env = map[string]string{}
+		}
+		maps.Copy(env, secrets)
+	}
+	if len(env) > 0 {
 		req.EnvFile = filepath.Join(dir, envFile)
 		if err := config.WriteFileAtomic(req.EnvFile, envLines(env), 0o600); err != nil {
 			return runtime.Result{}, fmt.Errorf("compose %s: %w", name, err)
 		}
+	} else if err := os.Remove(filepath.Join(dir, envFile)); err != nil && !os.IsNotExist(err) {
+		// An old version's values (secrets too) must not reach this one.
+		return runtime.Result{}, fmt.Errorf("compose %s: %w", name, err)
 	}
 	override := filepath.Join(dir, overrideFile)
 	if w.App != nil {
@@ -143,10 +163,11 @@ func envLines(env map[string]string) []byte {
 }
 
 // dotenvQuote quotes v for Compose's dotenv parser: single quotes are taken
-// literally (also across lines); a value with a single quote goes in double
-// quotes, where \\, \", \$ and \n are the escapes.
+// literally (also across lines); a value with a single quote, or ending in a
+// backslash (which would escape the closing quote), goes in double quotes,
+// where \\, \", \$ and \n are the escapes.
 func dotenvQuote(v string) string {
-	if !strings.Contains(v, "'") {
+	if !strings.Contains(v, "'") && !strings.HasSuffix(v, `\`) {
 		return "'" + v + "'"
 	}
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "\n", `\n`, "\r", `\r`)

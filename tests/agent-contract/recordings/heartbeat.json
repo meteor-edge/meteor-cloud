@@ -183,7 +183,9 @@
             "deploy_features": [
               "registry",
               "run_options",
-              "compose_registry"
+              "compose_registry",
+              "compose_secrets",
+              "host_access"
             ],
             "container_engine": "docker"
           },
@@ -359,7 +361,9 @@
             "deploy_features": [
               "registry",
               "run_options",
-              "compose_registry"
+              "compose_registry",
+              "compose_secrets",
+              "host_access"
             ],
             "container_engine": "docker"
           },

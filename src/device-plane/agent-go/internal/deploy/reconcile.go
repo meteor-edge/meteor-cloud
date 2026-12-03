@@ -291,7 +291,7 @@ func (c *cycle) apply(ctx context.Context, it item, app *runtime.App, wasApplied
 			return runtime.PullAuth{Registry: t.Registry, Username: t.Username, Password: t.Password}, nil
 		}
 	}
-	if kind == "docker" && len(it.spec().Strings("secret_env")) > 0 {
+	if (kind == "docker" || kind == "docker_compose") && len(it.spec().Strings("secret_env")) > 0 {
 		w.SecretEnv = func(ctx context.Context) (map[string]string, error) {
 			env, err := c.r.d.API.DeploymentSecrets(ctx, c.token, key, w.Release)
 			if err != nil {
