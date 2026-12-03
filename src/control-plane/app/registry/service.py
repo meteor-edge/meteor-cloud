@@ -34,7 +34,31 @@ from app.tenancy.models import Organization
 # More scopes than any client asks for at once (a push with cross-repository mounts asks for a few).
 _MAX_SCOPES = 20
 _REPOSITORY_RE = re.compile(rf"({COMPONENT})/({COMPONENT}(?:/{COMPONENT})*)")
-_ACTION_PERMISSIONS = {"pull": "image.read", "push": "image.push", "delete": "image.delete"}
+_ACTION_PERMISSIONS = {
+    "pull": "image.read",
+    "push": "image.push",
+    "delete": "image.delete",
+    # Not a registry action: saving stack versions with the token (`meteorcli stack push`).
+    "stack": "artifact.create",
+}
+_REGISTRY_ACTIONS = frozenset({"pull", "push", "delete"})
+_ACCESS_CEILING = {"pull": {"pull"}, "push": {"pull", "push"}, "stack": {"pull", "push", "stack"}}
+
+
+@dataclass(frozen=True)
+class StackPusher:
+    """A registry token allowed to save stack versions, and how far it reaches."""
+
+    token_id: uuid.UUID
+    organization_id: uuid.UUID
+    user_id: uuid.UUID | None
+    namespace: str
+    repository_prefix: str | None
+
+    def reaches(self, repository: str) -> bool:
+        """``repository`` is a path inside the namespace (``team/web``)."""
+        prefix = self.repository_prefix
+        return prefix is None or repository == prefix or repository.startswith(f"{prefix}/")
 
 
 class RegistryAuthError(AppError):
@@ -143,10 +167,39 @@ class RegistryService:
             host=self.settings.registry_public_host,
             namespace=namespace,
             token_name=token.name,
-            access="push" if "push" in self._allowed_actions(token) else "pull",
+            access=_access_name(self._allowed_actions(token)),
         )
         self.session.commit()
         return response
+
+    def stack_pusher(self, *, presented: str | None) -> StackPusher:
+        """The token behind `meteorcli stack push`. It must be a stack token whose owner may create artifacts."""
+        self._require_enabled()
+        token = self._authenticate(presented)
+        if "stack" not in self._allowed_actions(token):
+            self.audit.record(
+                organization_id=token.organization_id,
+                action="artifact.stack_save",
+                resource_type="artifact",
+                resource_id=None,
+                outcome=OUTCOME_DENIED,
+                metadata={"token_prefix": token.token_prefix},
+            )
+            self.session.commit()
+            raise ForbiddenError(
+                "stack_push_not_allowed",
+                'This registry token cannot save stacks. Create one with the access "Push and save stacks".',
+            )
+        self._touch(token, datetime.now(UTC))
+        namespace = namespace_for(self.session, self.session.get(Organization, token.organization_id))
+        self.session.commit()
+        return StackPusher(
+            token_id=token.id,
+            organization_id=token.organization_id,
+            user_id=token.user_id,
+            namespace=namespace,
+            repository_prefix=token.repository_prefix,
+        )
 
     def _device_access(self, presented: str, scopes: list[RequestedScope]) -> tuple[str, list[dict[str, Any]]]:
         # Imported here: it names images with this module's namespace_for.
@@ -200,10 +253,10 @@ class RegistryService:
         return self.authz.get_active_membership(user_id=token.user_id, organization_id=token.organization_id)
 
     def _allowed_actions(self, token: RegistryToken) -> set[str]:
-        ceiling = {"pull"} if token.access == "pull" else {"pull", "push"}
+        ceiling = set(_ACCESS_CEILING.get(token.access, {"pull"}))
         if token.kind == "robot":
             return ceiling
-        if token.access == "push":
+        if "push" in ceiling:
             ceiling = ceiling | {"delete"}
         membership = self._membership(token)
         granted = self.authz.permission_ids_for_role(membership.role_id) if membership is not None else frozenset()
@@ -225,7 +278,8 @@ class RegistryService:
             match = _REPOSITORY_RE.fullmatch(scope.repository)
             granted: list[str] = []
             if match is not None and match[1] == namespace and self._within_prefix(token, match[2]):
-                granted = [action for action in scope.actions if action in allowed]
+                # "stack" is MeteorCloud's own permission, never a registry action.
+                granted = [action for action in scope.actions if action in allowed and action in _REGISTRY_ACTIONS]
             if granted:
                 access.append({"type": "repository", "name": scope.repository, "actions": granted})
             refused = [a for a in ("push", "delete") if a in scope.actions and a not in granted]
@@ -293,7 +347,9 @@ class RegistryService:
     ) -> RegistryTokenCreateResponse:
         self._require_enabled()
         membership = self.authz.require_membership(user_id=actor.id, organization_id=organization_id)
-        self.authz.require(membership, "image.push" if payload.access == "push" else "image.read")
+        self.authz.require(membership, "image.read" if payload.access == "pull" else "image.push")
+        if payload.access == "stack":
+            self.authz.require(membership, "artifact.create")
         if payload.kind == "robot":
             # A robot keeps working after its creator leaves, so it is an organization setting.
             self.authz.require(membership, "organization.update")
@@ -358,3 +414,9 @@ class RegistryService:
             self.session.commit()
             self.session.refresh(row)
         return RegistryTokenResponse.model_validate(row)
+
+
+def _access_name(allowed: set[str]) -> str:
+    if "stack" in allowed:
+        return "stack"
+    return "push" if "push" in allowed else "pull"

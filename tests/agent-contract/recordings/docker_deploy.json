@@ -126,7 +126,9 @@
             "deploy_features": [
               "registry",
               "run_options",
-              "compose_registry"
+              "compose_registry",
+              "compose_secrets",
+              "host_access"
             ],
             "modules": {
               "actions": {

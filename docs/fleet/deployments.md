@@ -75,8 +75,10 @@ Device-group scoped operators can only target devices in their groups.
 (`422 override_not_allowed`); so is `secret_env`. A docker artifact without a
 `container_name` (or a Compose one without a `project_name`) gets the last part of the
 artifact's name (`team/web` runs as `web`). The result is checked against the kind
-(`422 invalid_deploy_spec`). `secrets` (single containers only) are environment values
-stored encrypted for this Deploy and fetched by the device when it starts the container;
+(`422 invalid_deploy_spec`). `secrets` (single containers and stacks) are environment values
+stored encrypted for this Deploy and fetched by the device when it starts the container or
+stack; a stack's `secret_env` names are required (`422 secrets_missing` names the ones not
+given), and a device whose agent does not list `compose_secrets` is skipped for it;
 they are never returned (`secret_names` lists the names). `secrets_from_deployment_id` reuses
 the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them.
 

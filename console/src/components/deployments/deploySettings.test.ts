@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildSettings,
   parseKeyValues,
+  requiredSecrets,
   settingsForm,
 } from "@/components/deployments/deploySettings";
 
@@ -42,6 +43,19 @@ describe("deploy settings", () => {
     expect(() =>
       buildSettings("docker", defaults, { ...settingsForm(defaults), secrets: "MODE=x" }),
     ).toThrow(/environment and in secrets/);
+  });
+
+  it("asks for every secret a stack declares", () => {
+    const spec = { project_name: "db", secret_env: ["DB_PASSWORD", "API_TOKEN"] };
+    expect(requiredSecrets("docker_compose", spec)).toEqual(["DB_PASSWORD", "API_TOKEN"]);
+    expect(requiredSecrets("docker", spec)).toEqual([]);
+    const form = { ...settingsForm(spec), secrets: "DB_PASSWORD=x" };
+    expect(() => buildSettings("docker_compose", spec, form)).toThrow(
+      /needs a value for API_TOKEN/,
+    );
+    expect(buildSettings("docker_compose", spec, form, ["API_TOKEN"]).secrets).toEqual({
+      DB_PASSWORD: "x",
+    });
   });
 
   it("ignores ports and secrets for kinds without them", () => {

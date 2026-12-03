@@ -9,6 +9,11 @@ type AppSettings = {
   env: Record<string, string>;
   volumes: string[];
   resources: AppResources | null;
+  /** Host access; the device's type must allow each entry (its Host access settings). */
+  devices: string[];
+  /** Paths on the device: "/run/udev:/run/udev:ro". Never named volumes. */
+  binds: string[];
+  privileged: boolean;
 };
 
 export type AppRunPayload = AppSettings & {
@@ -33,6 +38,9 @@ export type AppSpec = {
   env?: Record<string, string> | null;
   volumes?: string[] | null;
   resources?: Partial<AppResources> | null;
+  devices?: string[] | null;
+  binds?: string[] | null;
+  privileged?: boolean | null;
   /** Names only. */
   secret_env?: string[] | null;
 };

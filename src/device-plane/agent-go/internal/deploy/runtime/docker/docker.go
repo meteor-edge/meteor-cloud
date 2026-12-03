@@ -61,7 +61,7 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 			return runtime.Result{}, err
 		}
 	}
-	secrets, err := secretEnv(ctx, w)
+	secrets, err := w.Secrets(ctx)
 	if err != nil {
 		return runtime.Result{}, err
 	}
@@ -77,6 +77,9 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	for _, v := range w.Spec.Strings("volumes") {
 		req.Volumes = append(req.Volumes, name+"-"+v) // each app has its own volumes
 	}
+	// Host access: the server sends it only when the device's type allows it.
+	req.Devices, req.Binds = w.Spec.Strings("devices"), w.Spec.Strings("binds")
+	req.Privileged, _ = w.Spec["privileged"].(bool) // only a real true, never "false" as text
 	if limits, ok := w.Spec["resources"].(map[string]any); ok {
 		if req.MemoryMB, err = limit(limits, "memory_mb"); err != nil {
 			return runtime.Result{}, err
@@ -117,31 +120,6 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 		return runtime.Result{}, runtime.Failf("%s after apply.", h.Problem)
 	}
 	return runtime.Result{Health: h}, nil
-}
-
-// secretEnv returns the values of spec.secret_env. The signed spec names them,
-// so an answer with other names is refused.
-func secretEnv(ctx context.Context, w runtime.Workload) (map[string]string, error) {
-	names := w.Spec.Strings("secret_env")
-	if len(names) == 0 {
-		return nil, nil
-	}
-	if w.SecretEnv == nil {
-		return nil, runtime.Failf("This deploy has secrets, and they are not available.")
-	}
-	values, err := w.SecretEnv(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(values) != len(names) {
-		return nil, runtime.Failf("The server's secrets do not match this deploy.")
-	}
-	for _, n := range names {
-		if _, ok := values[n]; !ok {
-			return nil, runtime.Failf("The server's secrets do not match this deploy.")
-		}
-	}
-	return values, nil
 }
 
 // limit reads a whole number from spec.resources, 0 when it is missing or null.

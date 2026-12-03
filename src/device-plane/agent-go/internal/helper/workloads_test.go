@@ -302,3 +302,30 @@ func TestComposeParsedOutputIsStdoutOnly(t *testing.T) {
 		t.Fatalf("failure reply %+v", reply)
 	}
 }
+
+// The Pi camera meter reader: the camera, udev and privileged mode next to its named volume.
+func TestDockerRunWithHostAccess(t *testing.T) {
+	f := &fakeHost{output: "0123\n"}
+	h, _ := deployHost(t, f)
+	_, err := call(t, h, "docker.run", DockerRunRequest{
+		Name: "meter-reader", Image: "meter-reader:arm64", Ports: []string{"8090:8080"},
+		Env:        map[string]string{"CAMERA_SOURCE": "/dev/video0", "CAMERA_BACKEND": "picamera2"},
+		Volumes:    []string{"meter-reader-data:/var/lib/app"},
+		Devices:    []string{"/dev/video0", "/dev/video1"},
+		Binds:      []string{"/run/udev:/run/udev:ro"},
+		Privileged: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := strings.Join(f.calls[1], " ")
+	for _, want := range []string{"-p 8090:8080", "-v meter-reader-data:/var/lib/app", "-v /run/udev:/run/udev:ro",
+		"--device /dev/video0", "--device /dev/video1", "--privileged"} {
+		if !strings.Contains(ran, want) {
+			t.Errorf("ran %q, want %q", ran, want)
+		}
+	}
+	if !strings.HasSuffix(ran, " meter-reader:arm64") {
+		t.Errorf("options after the image: %q", ran)
+	}
+}

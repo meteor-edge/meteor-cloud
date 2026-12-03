@@ -6,7 +6,6 @@ import hashlib
 import logging
 import os
 import sys
-import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -46,11 +45,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters import object_storage as build_object_storage
-from app.artifacts.kinds import ArtifactKind
+from app.artifacts.kinds import ArtifactKind, validate_artifact_spec
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
-from app.artifacts.schemas import ArtifactCreate, ExternalImageCreate
+from app.artifacts.schemas import ArtifactCreate, ExternalImageCreate, StackSave
 from app.artifacts.service import ArtifactService
+from app.artifacts.stacks import COMPOSE_CONTENT_TYPE, COMPOSE_FILE_NAME, render_compose
 from app.authorization.seed import seed_authorization_catalog
 from app.core.config import get_settings
 from app.core.database import SessionLocal
@@ -158,28 +158,9 @@ RemainAfterExit=no
 WantedBy=multi-user.target
 """
 
-_COMPOSE_OK_YAML = """services:
-  web:
-    image: nginx:alpine
-    ports:
-      - "8080:80"
-    volumes:
-      - ./html:/usr/share/nginx/html:ro
-"""
-
-_COMPOSE_OK_HTML = """<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8"><title>MeteorCloud seed</title></head>
-<body><h1>seed-compose 1.0.0-ok</h1></body>
-</html>
-"""
-
-_COMPOSE_FAIL_YAML = """services:
-  web:
-    image: busybox:1.36
-    command: ["false"]
-    restart: "no"
-"""
+# Stacks: the control plane writes their Compose files (app/artifacts/stacks.py).
+_COMPOSE_OK_SERVICES = [{"name": "web", "image": "nginx:alpine", "ports": ["8080:80"]}]
+_COMPOSE_FAIL_SERVICES = [{"name": "web", "image": "busybox:1.36", "command": ["false"], "restart": "no"}]
 
 
 @dataclass(frozen=True)
@@ -194,22 +175,8 @@ class _SeedArtifact:
     file_name: str | None = None
     content_type: str | None = None
     content: bytes | None = None
-
-
-# Fixed entry timestamp so every seed run builds byte-identical zips (same SHA-256).
-_ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
-
-
-def _compose_zip(compose_yaml: str, extra: dict[str, str] | None = None) -> bytes:
-    buffer = BytesIO()
-    entries = {"docker-compose.yml": compose_yaml, **(extra or {})}
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path, body in entries.items():
-            info = zipfile.ZipInfo(path, date_time=_ZIP_EPOCH)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o644 << 16
-            archive.writestr(info, body)
-    return buffer.getvalue()
+    # A stack: saved with the stack builder, which writes the Compose file.
+    services: list[dict[str, Any]] | None = None
 
 
 def _demo_artifacts() -> tuple[_SeedArtifact, ...]:
@@ -261,24 +228,89 @@ def _demo_artifacts() -> tuple[_SeedArtifact, ...]:
         _SeedArtifact(
             name="seed-compose",
             version="1.0.0-ok",
-            description="Nginx + static HTML zip. Use to test a successful Compose Deploy.",
+            description="Nginx stack on port 8080. Use to test a successful Compose Deploy.",
             spec={"project_name": _COMPOSE_PROJECT},
             artifact_kind=ArtifactKind.DOCKER_COMPOSE,
-            file_name="seed-compose-ok.zip",
-            content_type="application/zip",
-            content=_compose_zip(_COMPOSE_OK_YAML, {"html/index.html": _COMPOSE_OK_HTML}),
+            services=_COMPOSE_OK_SERVICES,
         ),
         _SeedArtifact(
             name="seed-compose",
             version="1.0.0-fail",
-            description="Compose service that exits. Use to test a failing Compose Deploy.",
+            description="Stack whose service exits. Use to test a failing Compose Deploy.",
             spec={"project_name": _COMPOSE_PROJECT},
             artifact_kind=ArtifactKind.DOCKER_COMPOSE,
-            file_name="seed-compose-fail.zip",
-            content_type="application/zip",
-            content=_compose_zip(_COMPOSE_FAIL_YAML),
+            services=_COMPOSE_FAIL_SERVICES,
         ),
     )
+
+
+def _seed_stack(
+    session: Session,
+    storage: ObjectStorage,
+    artifact_svc: ArtifactService,
+    artifact_repo: ArtifactRepository,
+    *,
+    actor: User,
+    organization: Organization,
+    item: _SeedArtifact,
+) -> bool:
+    """Save a demo stack, or restore its Compose file; False when it cannot be stored now."""
+    existing = artifact_repo.find_duplicate(
+        organization_id=organization.id,
+        device_type_ids=[],
+        kind=item.artifact_kind,
+        name=item.name,
+        version=item.version,
+    )
+    if existing is not None:
+        if not (existing.spec or {}).get("services"):
+            # Seeded as an uploaded Compose file before stacks: its own file stays as it is. When
+            # that file is gone nothing can deploy the row, so the seed makes it the stack instead.
+            if not _seeded_file_missing(storage, existing):
+                logger.info("Keeping %s %s: an uploaded Compose file, not a stack", item.name, item.version)
+                return True
+            existing.spec = validate_artifact_spec(item.artifact_kind, {**item.spec, "services": item.services or []})
+            session.flush()
+        if (existing.metadata_ or {}).get("seeded"):
+            # A legacy row turned into the stack (also on a retry) is downloaded as YAML, not as its old zip.
+            existing.file_name = COMPOSE_FILE_NAME
+            existing.content_type = COMPOSE_CONTENT_TYPE
+            session.flush()
+        rendered = render_compose(existing.spec or {}).encode()
+        return _sync_seed_artifact_bytes(
+            session, storage, existing, content=rendered, content_type=COMPOSE_CONTENT_TYPE
+        )
+    try:
+        saved = artifact_svc.save_stack(
+            actor=actor,
+            organization_id=organization.id,
+            payload=StackSave(
+                name=item.name,
+                version=item.version,
+                project_name=item.spec.get("project_name"),
+                services=item.services or [],
+                description=item.description,
+            ),
+        )
+    except AppError as exc:
+        logger.warning("Skipping stack %s %s: %s", item.name, item.version, exc.message)
+        return False
+    artifact = session.get(Artifact, saved.artifact.id)
+    if artifact is not None:
+        artifact.metadata_ = {**(artifact.metadata_ or {}), "seeded": True}
+        session.flush()
+    logger.info("Created stack %s %s", item.name, item.version)
+    return True
+
+
+def _seeded_file_missing(storage: ObjectStorage, artifact: Artifact) -> bool:
+    """A seed-made artifact whose stored object is gone (False when unsure or not the seed's)."""
+    if not (artifact.metadata_ or {}).get("seeded") or not artifact.storage_key:
+        return False
+    try:
+        return not storage.exists(artifact.storage_key)
+    except Exception:
+        return False
 
 
 def _sync_seed_artifact_bytes(
@@ -344,9 +376,7 @@ def _seed_demo_software(
         try:
             resolved = build_object_storage(get_settings())
         except Exception:
-            logger.warning(
-                "Object storage is not available; seeding docker image artifacts only"
-            )
+            logger.warning("Object storage is not available; seeding docker image artifacts only")
             resolved = None
 
     artifact_svc = ArtifactService(session, resolved) if resolved is not None else None
@@ -354,6 +384,16 @@ def _seed_demo_software(
     seeded: list[str] = []
 
     for item in _demo_artifacts():
+        if item.services is not None:
+            if (
+                artifact_svc is not None
+                and resolved is not None
+                and _seed_stack(
+                    session, resolved, artifact_svc, artifact_repo, actor=actor, organization=organization, item=item
+                )
+            ):
+                seeded.append(f"{item.name} {item.version}")
+            continue
         if item.content is None:
             if _seed_image_artifact(session, actor=actor, organization=organization, item=item):
                 seeded.append(f"{item.name} {item.version}")

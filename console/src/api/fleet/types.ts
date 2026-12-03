@@ -33,8 +33,7 @@ export type DeviceGroup = {
 };
 
 /** How a device applies an artifact. docker, docker_compose and systemd take an install spec. */
-export type ArtifactKind =
-  "os_image" | "docker" | "docker_compose" | "systemd";
+export type ArtifactKind = "os_image" | "docker" | "docker_compose" | "systemd";
 
 /** Where an artifact's content is: an uploaded file, or a container image pinned by digest. */
 export type ArtifactSource = "file" | "registry_image" | "external_image";
@@ -421,7 +420,10 @@ export type ArtifactPackage = {
   name: string;
   kind: ArtifactKind;
   latest: Artifact;
+  /** Versions that match the list's filters (a device type filter counts only its versions). */
   version_count: number;
+  /** Every version, whatever the filters: what deleting the artifact removes. */
+  all_version_count: number;
   /** Devices that have any version installed now. */
   device_count: number;
 };

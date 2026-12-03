@@ -18,6 +18,7 @@ from app.applications.router import agent_router as applications_agent_router
 from app.applications.router import router as applications_router
 from app.artifacts.public_router import router as public_os_images_router
 from app.artifacts.router import router as artifacts_router
+from app.artifacts.stack_push_router import router as stack_push_router
 from app.audit.denials import record_forbidden
 from app.audit.router import router as audit_router
 from app.authorization.router import router as authorization_router
@@ -124,6 +125,7 @@ def create_app() -> FastAPI:
     application.include_router(artifacts_router)
     application.include_router(public_os_images_router)
     application.include_router(registry_token_router)
+    application.include_router(stack_push_router)
     application.include_router(registry_router)
     application.include_router(registry_agent_router)
     application.include_router(deployments_router)

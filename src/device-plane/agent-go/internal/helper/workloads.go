@@ -76,6 +76,13 @@ type DockerRunRequest struct {
 	// MemoryMB and CPUMillis (1000 is one CPU) limit the container, 0 for no limit.
 	MemoryMB  int `json:"memory_mb,omitempty"`
 	CPUMillis int `json:"cpu_millis,omitempty"`
+	// Host access, allowed by the device's type on the server: Devices are
+	// "/dev/video0" or "/dev/ttyUSB0:/dev/ttyACM0:rw", Binds are paths on the
+	// device, "/run/udev:/run/udev:ro" (never a named volume), Privileged is
+	// --privileged.
+	Devices    []string `json:"devices,omitempty"`
+	Binds      []string `json:"binds,omitempty"`
+	Privileged bool     `json:"privileged,omitempty"`
 }
 
 func (r *DockerRunRequest) validate(h Host) error {
@@ -127,7 +134,8 @@ func (r *DockerRunRequest) validate(h Host) error {
 func auditDockerRun(raw json.RawMessage) []any {
 	var r DockerRunRequest
 	_ = json.Unmarshal(raw, &r)
-	return []any{"container", r.Name, "image", r.Image, "env_keys", len(r.Env)}
+	return []any{"container", r.Name, "image", r.Image, "env_keys", len(r.Env),
+		"devices", r.Devices, "binds", r.Binds, "privileged", r.Privileged}
 }
 
 func auditDockerName(raw json.RawMessage) []any {

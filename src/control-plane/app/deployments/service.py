@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.adapters import deployment_provider as resolve_deployment_provider
+from app.artifacts.kinds import host_access_problem, host_needs, stack_host_access
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.audit.service import AuditRecorder
@@ -65,7 +66,7 @@ from app.deployments.secrets import DeploymentSecrets
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.deployments.software_service import DeviceSoftwareService
-from app.devices.models import Device
+from app.devices.models import Device, DeviceType
 from app.devices.repository import DeviceRepository
 from app.devices.schemas import Page
 from app.endpoints.models import ApplicationEndpoint
@@ -277,6 +278,17 @@ class DeploymentService:
             return None
         return f"Device lacks {required} capability."
 
+    def _host_access_mismatch(self, device: Device, needs: list[tuple[str, str]]) -> str | None:
+        """Why a stack or app that uses the device itself may not run on it (its device type's host access)."""
+        device_type = self.session.get(DeviceType, device.device_type_id) if device.device_type_id else None
+        if device_type is None:
+            return (
+                f"{device.name} has no device type, so nothing may use the device itself (devices, host "
+                "paths, host network or privileged mode). Give it a device type that allows it."
+            )
+        problem = host_access_problem(needs, stack_host_access(device_type.capabilities), device_type.name)
+        return f"{problem} Allow it in the device type's host access settings." if problem else None
+
     @staticmethod
     def missing_feature(device: Device, spec: dict[str, Any]) -> str | None:
         """Why the device's agent would ignore a setting of the Deploy, or None (also when it never said)."""
@@ -288,8 +300,13 @@ class DeploymentService:
             needed.add("registry")
         if spec.get("registry_images"):
             needed.add("compose_registry")
-        if any(spec.get(key) for key in ("volumes", "resources", "secret_env")):
+        if spec.get("project_name") and spec.get("secret_env"):
+            needed.add("compose_secrets")
+        elif any(spec.get(key) for key in ("volumes", "resources", "secret_env")):
             needed.add("run_options")
+        if not spec.get("project_name") and any(spec.get(key) for key in ("devices", "binds", "privileged")):
+            # An older agent would start the container without them.
+            needed.add("host_access")
         if needed - set(caps.get("deploy_features") or []):
             return f"The agent on {device.name} is too old for these settings. Update meteorcli on the device."
         return None
@@ -509,12 +526,17 @@ class DeploymentService:
         code = "agent_update_needed"
         images = RegistryImages(self.session)
         platforms = images.platforms(organization_id, spec)
+        # A stack's services are in the artifact; a container's settings are the Deploy's own.
+        uses_device = host_needs(kind.value, artifact.spec if kind == WorkloadKind.DOCKER_COMPOSE else spec)
         for device in devices:
             mismatch = self.missing_feature(device, spec)
             code = "agent_update_needed"
             if mismatch is None:
                 code = "image_platform_mismatch"
                 mismatch = images.platform_mismatch(platforms, device)
+            if mismatch is None and uses_device:
+                code = "host_access_not_allowed"
+                mismatch = self._host_access_mismatch(device, uses_device)
             if mismatch is not None:
                 mismatches[device.id] = mismatch
         if mismatches and len(mismatches) == len(devices):
