@@ -44,9 +44,10 @@ type StackSave struct {
 // StackFile is one file of a stack bundle: its content, or Keep to copy it
 // from the version FilesFrom names.
 type StackFile struct {
-	Path          string `json:"path"`
-	ContentBase64 string `json:"content_base64,omitempty"`
-	Keep          bool   `json:"keep,omitempty"`
+	Path string `json:"path"`
+	// A pointer so an empty file still sends "" (unset means Keep).
+	ContentBase64 *string `json:"content_base64,omitempty"`
+	Keep          bool    `json:"keep,omitempty"`
 }
 
 // StackWarning is something worth a second look that did not stop the save.

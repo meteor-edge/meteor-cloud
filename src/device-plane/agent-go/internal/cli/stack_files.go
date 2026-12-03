@@ -198,7 +198,8 @@ func stackFiles(dir string, sources []string) ([]registry.StackFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, registry.StackFile{Path: p, ContentBase64: base64.StdEncoding.EncodeToString(data)})
+		content := base64.StdEncoding.EncodeToString(data)
+		out = append(out, registry.StackFile{Path: p, ContentBase64: &content})
 	}
 	return out, nil
 }

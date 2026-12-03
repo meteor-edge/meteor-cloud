@@ -2,6 +2,7 @@ package compose
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -73,7 +74,9 @@ func materializeRelease(artifact, dir string, files []bundleFile) (string, error
 		return "", err
 	}
 	target := filepath.Join(root, id)
-	if verifyRelease(target, files) != nil {
+	// A release is reused only when its compose.yaml is still the bundle's
+	// (the files are checked against spec.files).
+	if verifyRelease(target, files) != nil || !sameCompose(artifact, filepath.Join(target, "compose.yaml")) {
 		if err := unpackRelease(artifact, root, target, files); err != nil {
 			return "", err
 		}
@@ -216,6 +219,32 @@ func verifyRelease(dir string, files []bundleFile) error {
 		return runtime.Failf("Stack bundle is missing %d of its files.", len(want)-seen)
 	}
 	return nil
+}
+
+// sameCompose says whether path holds the bundle's own compose.yaml.
+func sameCompose(artifact, path string) bool {
+	zr, err := zip.OpenReader(artifact)
+	if err != nil {
+		return false
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name != "compose.yaml" {
+			continue
+		}
+		src, err := f.Open()
+		if err != nil {
+			return false
+		}
+		want, err := io.ReadAll(io.LimitReader(src, maxBundleBytes))
+		src.Close()
+		if err != nil {
+			return false
+		}
+		got, err := os.ReadFile(path)
+		return err == nil && bytes.Equal(got, want)
+	}
+	return false
 }
 
 func fileSHA256(path string) (string, error) {

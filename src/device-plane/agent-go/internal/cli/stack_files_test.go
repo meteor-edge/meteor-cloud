@@ -42,7 +42,7 @@ func TestStackFilesPacksMountedFilesAndFoldersMinusIgnored(t *testing.T) {
 	if strings.Join(got, ",") != want {
 		t.Fatalf("files = %v, want %s", got, want)
 	}
-	if b, _ := base64.StdEncoding.DecodeString(files[3].ContentBase64); string(b) != "server {}" {
+	if b, _ := base64.StdEncoding.DecodeString(*files[3].ContentBase64); string(b) != "server {}" {
 		t.Fatalf("content %q", b)
 	}
 }

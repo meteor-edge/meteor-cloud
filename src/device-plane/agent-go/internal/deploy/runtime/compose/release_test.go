@@ -171,6 +171,11 @@ func TestATamperedReleaseIsUnpackedAgain(t *testing.T) {
 	if _, err := materializeRelease(art, dir, mustFiles(t, spec)); err != nil || read(t, conf) != "one" {
 		t.Fatalf("not restored: %v", err)
 	}
+	// The compose file is checked against the bundle too.
+	_ = os.WriteFile(filepath.Join(filepath.Dir(conf), "compose.yaml"), []byte("v: evil\n"), 0o644)
+	if _, err := materializeRelease(art, dir, mustFiles(t, spec)); err != nil || read(t, link) != "v: 1\n" {
+		t.Fatalf("compose not restored: %v", err)
+	}
 }
 
 func TestBundlesAndPlainFilesReplaceEachOther(t *testing.T) {
