@@ -20,7 +20,11 @@ FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends mosquitto ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && install -d -o 1000 -g 1000 /mosquitto/config /mosquitto/data /mosquitto/certs
+    && install -d -o 1000 -g 1000 /mosquitto/config /mosquitto/data /mosquitto/certs \
+    # Ubuntu's host AppArmor profile attaches to /usr/sbin/mosquitto and denies
+    # /mosquitto/config (k3s starts unconfined, then the path-based profile
+    # still applies). Run from /usr/local/sbin so that profile does not attach.
+    && install -m 0755 /usr/sbin/mosquitto /usr/local/sbin/mosquitto
 
 COPY --from=plugin /out/meteorcloud_auth.so /usr/lib/mosquitto/meteorcloud_auth.so
 COPY mosquitto.conf /mosquitto/config/mosquitto.conf
@@ -33,4 +37,4 @@ VOLUME ["/mosquitto/data"]
 HEALTHCHECK --interval=10s --timeout=5s --retries=12 \
     CMD bash -c '</dev/tcp/127.0.0.1/8883' || exit 1
 
-CMD ["/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
+CMD ["/usr/local/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]

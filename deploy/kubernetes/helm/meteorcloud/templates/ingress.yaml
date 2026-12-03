@@ -22,6 +22,11 @@ spec:
     - http:
         # Only the public API and health check reach the backend; /internal and
         # /metrics fall through to the console.
+        #
+        # Traefik (k3s) sets router priority from the length of the rule string.
+        # PathPrefix(`/`) is longer than Path(`/health`), so pathType Exact for
+        # /health loses to the console catch-all. PathPrefix(`/health`) is longer
+        # than PathPrefix(`/`) and matches Compose Traefik (PathPrefix(`/health`)).
         paths:
           - path: /api
             pathType: Prefix
@@ -30,7 +35,7 @@ spec:
                 name: {{ $fullname }}-backend
                 port: { name: http }
           - path: /health
-            pathType: Exact
+            pathType: Prefix
             backend:
               service:
                 name: {{ $fullname }}-backend

@@ -190,4 +190,14 @@ app.kubernetes.io/component: {{ .component }}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if and $v.nats.enabled $v.secrets.existingSecret }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $v.secrets.existingSecret }}
+{{- if $existing }}
+{{- range $key := list "DATA_PLANE_INTERNAL_TOKEN" "DATAPLANE_DATABASE_URL" }}
+{{- if not (get ($existing.data | default dict) $key) }}
+{{- fail (printf "nats.enabled: Secret %s has no %s (rule processor)" $v.secrets.existingSecret $key) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}

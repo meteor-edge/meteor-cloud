@@ -136,6 +136,11 @@ spec:
           image: {{ include "meteorcloud.image" (dict "ctx" . "image" $image) }}
           imagePullPolicy: {{ $image.pullPolicy }}
           command: ["rule-processor"]
+          ports:
+            - name: api
+              containerPort: 8095
+            - name: ops
+              containerPort: 8094
           env:
             - name: LOG_FORMAT
               value: {{ .Values.config.logFormat | quote }}
@@ -148,6 +153,19 @@ spec:
                 secretKeyRef: { name: {{ $secretName }}, key: NATS_RULES_PASSWORD }
             - name: RULES_WORKERS
               value: {{ .Values.nats.ruleProcessor.workers | toString | quote }}
+            - name: RULES_API_ADDR
+              value: ":8095"
+            - name: CONTROL_PLANE_URL
+              value: {{ printf "http://%s-backend:8000" $fullname | quote }}
+            - name: DATA_PLANE_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ $secretName }}, key: DATA_PLANE_INTERNAL_TOKEN }
+            # Same postgres:// URL as the data API; schema "rules" is separate.
+            - name: RULES_DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: {{ $secretName }}, key: DATAPLANE_DATABASE_URL }
+            - name: RULES_CONSOLE_URL
+              value: {{ .Values.config.publicUrl | quote }}
           readinessProbe:
             exec: { command: ["rule-processor", "healthcheck"] }
             periodSeconds: 10
@@ -163,6 +181,21 @@ spec:
               drop: [ALL]
           resources:
             {{- toYaml .Values.nats.ruleProcessor.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-rule-processor
+  labels:
+    {{- include "meteorcloud.componentLabels" (dict "ctx" . "component" "rule-processor") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "meteorcloud.selectorLabels" (dict "ctx" . "component" "rule-processor") | nindent 4 }}
+  ports:
+    - name: api
+      port: 8095
+      targetPort: api
 ---
 apiVersion: apps/v1
 kind: Deployment
