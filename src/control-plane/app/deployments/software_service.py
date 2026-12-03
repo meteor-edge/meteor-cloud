@@ -325,6 +325,8 @@ class DeviceSoftwareService:
 
             if replaced:
                 pass  # the deploy keeps the status it has
+            elif row.sync_status == SoftwareSyncStatus.UNINSTALLING.value and row.desired_deployment_id is None:
+                pass  # an uninstall order is out: only its own report ends it (uninstall_reported)
             elif (
                 report.sync_status == SoftwareSyncStatus.IN_SYNC
                 and report.installed_deployment_id is not None

@@ -115,9 +115,18 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 
 // uninstalled reports whether workload_uninstall removed this item's workload
 // after the list was fetched (read from disk: the action may run meanwhile).
+// When the record cannot be read, it says yes: nothing is installed until it can.
 func (c *cycle) uninstalled(it item) bool {
 	_, revision, ok := it.identity()
-	return ok && (uninstalled{c.r.d.State}).covers(it.key(), revision)
+	if !ok {
+		return false
+	}
+	covered, err := (uninstalled{c.r.d.State}).covers(it.key(), revision)
+	if err != nil {
+		c.r.d.Log.Error("read the uninstalled software; not installing", "workload", it.key(), "err", err)
+		return true
+	}
+	return covered
 }
 
 // stale refuses an older revision than the one applied (a replayed signed item).

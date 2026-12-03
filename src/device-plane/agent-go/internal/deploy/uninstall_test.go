@@ -76,7 +76,7 @@ func TestUninstallOfAnUnknownWorkloadIsDone(t *testing.T) {
 	if e.host.count("workload.uninstall") != 0 {
 		t.Error("asked the helper to remove what was never installed")
 	}
-	if !(uninstalled{e.d.State}).covers("nothing-here", 2) {
+	if !covered(t, e, "nothing-here", 2) {
 		t.Error("revision not recorded")
 	}
 }
@@ -92,7 +92,7 @@ func TestAFailedUninstallStillBlocksTheOldList(t *testing.T) {
 	if all, _ := InstalledWorkloads(e.d.State); len(all) != 1 {
 		t.Error("forgot a workload that is still there")
 	}
-	if !(uninstalled{e.d.State}).covers("demo-app", 1) {
+	if !covered(t, e, "demo-app", 1) {
 		t.Error("the old revision may come back")
 	}
 }
@@ -131,5 +131,58 @@ func TestARollbackDoesNotRestoreWhatAnUninstallEnded(t *testing.T) {
 	}
 	if e.host.containers["demo-app"] == "demo:1" {
 		t.Error("restored the uninstalled release")
+	}
+}
+
+func covered(t *testing.T, e *env, key string, revision int) bool {
+	t.Helper()
+	ok, err := (uninstalled{e.d.State}).covers(key, revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+func TestAnUnreadableUninstallRecordInstallsNothing(t *testing.T) {
+	e := newEnv(t)
+	// A directory where the file should be: reading fails, but not as missing or damaged.
+	if err := os.Mkdir(filepath.Join(e.d.State.Dir(), uninstalledFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (uninstalled{e.d.State}).covers("demo-app", 1); err == nil {
+		t.Fatal("an unreadable record read as empty")
+	}
+	if err := (uninstalled{e.d.State}).record("demo-app", 1); err == nil {
+		t.Fatal("recorded over a file it could not read")
+	}
+	e.desire(dockerItem(rel1, "1", 1, map[string]any{"image": "nginx:1"}))
+	e.cycle()
+	if e.host.count("docker.run") != 0 {
+		t.Error("installed while the uninstall record could not be read")
+	}
+}
+
+func TestRemoveKeepsASaveMadeSinceTheLoad(t *testing.T) {
+	e := newEnv(t)
+	applied := appliedState{store: e.d.State}
+	if err := applied.save(record{key: "a", release: "r1", revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := applied.load() // an uninstall's load
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applied.save(record{key: "b", release: "r2", revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	left, err := applied.remove("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := left["b"]; !ok || len(stale) != 1 {
+		t.Errorf("left %v", left)
+	}
+	if all, _ := applied.load(); len(all) != 1 || all["b"].Revision != 1 {
+		t.Errorf("file %v", all)
 	}
 }

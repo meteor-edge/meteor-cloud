@@ -1303,11 +1303,22 @@ class DeploymentService:
         return RollbackResponse(deployments=created, skipped=skipped, failed=failed)
 
     def uninstall_deployment(
-        self, *, actor: User, organization_id: uuid.UUID, deployment_id: uuid.UUID, delete_data: bool
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        deployment_id: uuid.UUID,
+        delete_data: bool,
+        device_ids: list[uuid.UUID] | None = None,
     ) -> UninstallResponse:
         """Remove this Deploy's software from the devices where it is current (see uninstall.py)."""
         return uninstall.uninstall_deployment(
-            self, actor=actor, organization_id=organization_id, deployment_id=deployment_id, delete_data=delete_data
+            self,
+            actor=actor,
+            organization_id=organization_id,
+            deployment_id=deployment_id,
+            delete_data=delete_data,
+            device_ids=device_ids,
         )
 
     def preview_uninstall(

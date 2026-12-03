@@ -119,15 +119,19 @@ export function DeploymentActions({
     }
   }
 
-  async function uninstall(deleteData: boolean) {
+  async function uninstall(deleteData: boolean, deviceIds: string[]) {
     setBusy("uninstall");
     setError(null);
     try {
-      await uninstallDeployment(token, organizationId, deployment.id, deleteData);
+      await uninstallDeployment(token, organizationId, deployment.id, deleteData, deviceIds);
       setConfirmUninstall(false);
       await refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not uninstall the deployment.");
+      // The devices may have changed since the preview: show the current list to confirm again.
+      await queryClient.invalidateQueries({
+        queryKey: ["uninstall-preview", organizationId, deployment.id],
+      });
     } finally {
       setBusy(null);
     }
@@ -184,7 +188,7 @@ export function DeploymentActions({
           label={label}
           busy={busy === "uninstall"}
           error={error}
-          onConfirm={(deleteData) => void uninstall(deleteData)}
+          onConfirm={(deleteData, deviceIds) => void uninstall(deleteData, deviceIds)}
           onClose={() => {
             setConfirmUninstall(false);
             setError(null);
@@ -211,7 +215,7 @@ function UninstallDialog({
   label: string;
   busy: boolean;
   error: string | null;
-  onConfirm: (deleteData: boolean) => void;
+  onConfirm: (deleteData: boolean, deviceIds: string[]) => void;
   onClose: () => void;
 }) {
   const [deleteData, setDeleteData] = useState(false);
@@ -326,7 +330,12 @@ function UninstallDialog({
             variant="outline"
             className="border-destructive text-destructive hover:bg-destructive/10"
             disabled={busy || !preview || Boolean(preview.blocked_code) || count === 0}
-            onClick={() => onConfirm(deleteData)}
+            onClick={() =>
+              onConfirm(
+                deleteData,
+                (preview?.devices ?? []).map((item) => item.device_id),
+              )
+            }
           >
             {busy ? "Uninstalling…" : `Uninstall from ${count} device${count === 1 ? "" : "s"}`}
           </Button>

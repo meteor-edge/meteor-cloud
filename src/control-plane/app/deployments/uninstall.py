@@ -165,6 +165,7 @@ def uninstall_deployment(
     organization_id: uuid.UUID,
     deployment_id: uuid.UUID,
     delete_data: bool,
+    device_ids: list[uuid.UUID] | None = None,
 ) -> UninstallResponse:
     membership = service._require_membership(organization_id, actor.id)
     service.authz.require(membership, "deployment.uninstall")
@@ -178,6 +179,14 @@ def uninstall_deployment(
     targets, skipped, devices = _plan(service, deployment)
     if not targets:
         raise _nothing_to_uninstall(skipped)
+    if device_ids is not None:
+        confirmed = set(device_ids)
+        if any(row.device_id not in confirmed for row, _ in targets):
+            # E.g. a later Deploy was rolled back to this one: those devices were not shown.
+            raise ConflictError(
+                "uninstall_devices_changed",
+                "The devices that run this deployment changed since you checked. Review them and confirm again.",
+            )
 
     now = datetime.now(UTC)
     ordered: list[UninstallDevice] = []

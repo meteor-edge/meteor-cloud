@@ -49,7 +49,7 @@ Device-group scoped operators can only target devices in their groups.
 | `GET` | `/api/v1/organizations/{org}/deployments/{id}/rollback-preview` | Where a rollback would send each device (groups by previous Deploy, skipped devices) and `blocked_code` / `blocked_reason` when it cannot run now |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/rollback` | Returns `{ deployments, skipped, failed }`: one new Deploy per previous Deploy the devices ran (`deployment.rollback`) |
 | `GET` | `/api/v1/organizations/{org}/deployments/{id}/uninstall-preview` | Which devices an uninstall would act on (`devices`), which are left alone and why (`skipped`), and `blocked_code` / `blocked_reason` |
-| `POST` | `/api/v1/organizations/{org}/deployments/{id}/uninstall` | Body `{ "delete_data": false }`. `202 { devices, skipped }`: the devices that got an uninstall order (`deployment.uninstall`, owners and admins) |
+| `POST` | `/api/v1/organizations/{org}/deployments/{id}/uninstall` | Body `{ "delete_data": false, "device_ids": [...] }` (`device_ids` optional: the preview's devices; `409 uninstall_devices_changed` if another device runs it now). `202 { devices, skipped }`: the devices that got an uninstall order (`deployment.uninstall`, owners and admins) |
 
 ### Create body
 
@@ -286,8 +286,10 @@ not uninstall) removes a Deploy's software from its devices for good.
 - An order that reaches a device after a newer Deploy of the workload was applied there leaves that
   Deploy in place and reports `done`.
 - **Also delete its data** (`delete_data: true`, off by default) removes the workload's volumes
-  too (`docker rm -v`, `compose down --volumes`, then named volumes no other container mounts).
-  This cannot be undone.
+  too (`docker rm -v`, `compose down --volumes`, then named volumes no other container mounts;
+  a Compose project with no container left is searched by its label). This cannot be undone.
+- The console sends the devices it showed: if another device runs the Deploy by then (a later
+  Deploy was rolled back to it, say), the request is refused and the dialog shows the new list.
 - Offline devices uninstall when they come back: the order waits up to 90 days (other device
   actions expire after an hour).
 - The detail page shows each device's uninstall (`uninstall_state`: `pending`, `sent`, `done`,

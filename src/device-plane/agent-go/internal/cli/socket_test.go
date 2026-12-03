@@ -72,7 +72,9 @@ func runningAgentWith(t *testing.T, groups groupsOf, extra map[string]string) st
 	sock := filepath.Join(root, "run", "meteorcli", "agent.sock")
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		err = localrpc.Call(context.Background(), sock, "status", nil, nil)
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		err = localrpc.Call(ctx, sock, "status", nil, nil)
+		cancel()
 		if err == nil || localrpc.CodeOf(err) != localrpc.CodeUnavailable {
 			return root
 		}

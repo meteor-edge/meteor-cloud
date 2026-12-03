@@ -111,16 +111,21 @@ export function rollbackDeployment(
   );
 }
 
-/** Remove a Deploy's software from the devices where it is current (owners and admins). */
+/**
+ * Remove a Deploy's software from the devices where it is current (owners and admins).
+ * deviceIds are the devices the operator confirmed (the preview's list): if another device
+ * runs it now, the server refuses (409) and the preview must be looked at again.
+ */
 export function uninstallDeployment(
   token: string,
   organizationId: string,
   deploymentId: string,
   deleteData: boolean,
+  deviceIds: string[],
 ): Promise<UninstallResponse> {
   return apiRequest<UninstallResponse>(
     `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/uninstall`,
-    { method: "POST", token, body: { delete_data: deleteData } },
+    { method: "POST", token, body: { delete_data: deleteData, device_ids: deviceIds } },
   );
 }
 

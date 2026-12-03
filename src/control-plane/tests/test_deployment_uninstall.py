@@ -227,3 +227,34 @@ def test_a_failed_uninstall_of_a_deploy_that_never_installed_can_run_again(
     (retry,) = d.collect()
     d.done(retry["id"])
     assert _software(d) is None
+
+
+def test_uninstall_refuses_devices_the_operator_did_not_confirm(client: TestClient, db_session: Session) -> None:
+    d = _device(client, db_session)
+    # The preview the operator confirmed listed no such device: this one runs it now, so look again.
+    stale = _uninstall(d, delete_data=True, device_ids=[])
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["error"]["code"] == "uninstall_devices_changed"
+    assert _software(d).sync_status != "uninstalling"
+    assert d.collect() == []
+
+    confirmed = _uninstall(d, delete_data=True, device_ids=[d.reg["device_id"]])
+    assert confirmed.status_code == 202, confirmed.text
+
+
+def test_a_report_without_revision_does_not_end_a_waiting_uninstall(client: TestClient, db_session: Session) -> None:
+    d = _device(client, db_session)
+    assert _uninstall(d).status_code == 202
+    d.heartbeat(
+        software_report=[
+            {
+                "workload_key": KEY,
+                "installed_deployment_id": d.deployment["id"],
+                "installed_version": d.release["version"],
+                "health": "healthy",
+                "sync_status": "in_sync",
+            }
+        ]
+    )
+    software = _software(d)
+    assert software is not None and software.sync_status == "uninstalling" and software.health == "healthy"

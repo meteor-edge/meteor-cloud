@@ -583,6 +583,9 @@ class DeviceActionService:
         return bool(rows)
 
     def changes_for_agent(self, *, device: Device) -> AgentDeviceActionsResponse:
+        # Device first, then its actions (the order every writer takes): an uninstall that
+        # replaces a pending order waits, so it never fails one that is being handed out.
+        self.session.scalar(select(Device.id).where(Device.id == device.id).with_for_update())
         rows = self._pending(device.id, for_update=True)
         dirty = self._expire(rows)
         now = datetime.now(UTC)

@@ -461,7 +461,9 @@ describe("DeploymentDetailPage", () => {
       expect(deleteData).not.toBeChecked();
       await user.click(deleteData);
       await user.click(within(dialog).getByRole("button", { name: "Uninstall from 1 device" }));
-      expect(uninstallDeployment).toHaveBeenCalledWith("test-token", "org-1", "dep-1", true);
+      expect(uninstallDeployment).toHaveBeenCalledWith("test-token", "org-1", "dep-1", true, [
+        "dev-1",
+      ]);
     });
 
     it("is not offered to operators or developers", async () => {

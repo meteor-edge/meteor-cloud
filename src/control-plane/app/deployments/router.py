@@ -246,6 +246,7 @@ def uninstall_deployment(
         organization_id=organization_id,
         deployment_id=deployment_id,
         delete_data=payload.delete_data,
+        device_ids=payload.device_ids,
     )
 
 

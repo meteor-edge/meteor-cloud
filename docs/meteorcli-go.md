@@ -491,7 +491,8 @@ and the `workload_*` actions (`internal/actions/workload.go`) restart, stop and 
   containers (`docker rm -f`, or `compose down --remove-orphans`) or the unit, then each image those
   containers ran that no other container uses, and with `delete_data` their volumes that no other
   container mounts (`-v` / `--volumes`, then `docker volume rm`); for Compose also the project's
-  directory. What it keeps (in use, or a failed `rm`) is logged. The agent then drops its applied
+  directory (with `delete_data` and no container left, the project's volumes are found by its
+  compose label while that directory is there). What it keeps (in use, or a failed `rm`) is logged. The agent then drops its applied
   record, stop record, application token and cached artifact. A workload it does not have is `done`, and
   so is one applied at a newer revision than the order's (a later Deploy: it is kept). A rollback never
   restores a revision an uninstall ended.

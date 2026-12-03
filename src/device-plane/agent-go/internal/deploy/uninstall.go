@@ -26,25 +26,41 @@ const uninstalledVersion = 1
 
 type uninstalled struct{ store *state.Store }
 
-func (u uninstalled) load() map[string]int {
-	out := map[string]int{}
+// load reads the file. Only a missing or damaged one (moved aside by the store)
+// is empty: any other error is returned, so a workload is not reinstalled, nor
+// the other workloads' records dropped, because the file could not be read.
+func (u uninstalled) load() (map[string]int, error) {
 	var raw struct {
 		Workloads map[string]int `json:"workloads"`
 	}
-	if _, err := u.store.Read(uninstalledFile, &raw); err == nil && raw.Workloads != nil {
-		out = raw.Workloads
+	_, err := u.store.Read(uninstalledFile, &raw)
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, state.ErrCorrupt):
+		return map[string]int{}, nil
+	case err != nil:
+		return nil, fmt.Errorf("uninstalled software: %w", err)
 	}
-	return out
+	if raw.Workloads == nil {
+		return map[string]int{}, nil
+	}
+	return raw.Workloads, nil
 }
 
 // covers reports whether an uninstall ended revision (or a newer one) of key.
-func (u uninstalled) covers(key string, revision int) bool {
-	ended, ok := u.load()[key]
-	return ok && revision <= ended
+func (u uninstalled) covers(key string, revision int) (bool, error) {
+	all, err := u.load()
+	if err != nil {
+		return false, err
+	}
+	ended, ok := all[key]
+	return ok && revision <= ended, nil
 }
 
 func (u uninstalled) record(key string, revision int) error {
-	all := u.load()
+	all, err := u.load()
+	if err != nil {
+		return err
+	}
 	if revision <= all[key] {
 		return nil
 	}
@@ -103,8 +119,7 @@ func (u Uninstaller) Uninstall(ctx context.Context, key string, revision int, de
 		}
 	}
 	if had {
-		delete(all, key)
-		if err := applied.write(all); err != nil {
+		if all, err = applied.remove(key); err != nil {
 			return reply, err
 		}
 	}

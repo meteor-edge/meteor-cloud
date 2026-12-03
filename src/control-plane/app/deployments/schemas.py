@@ -316,6 +316,9 @@ class DeploymentPreview(BaseModel):
 class UninstallRequest(BaseModel):
     # Also delete the workload's volumes (a stack's database, say). Cannot be undone.
     delete_data: bool = False
+    # The devices the operator confirmed (the preview's list). When set, the order goes to these
+    # only, and a device that runs the Deploy now but is not listed refuses it (409): look again.
+    device_ids: list[uuid.UUID] | None = None
 
 
 class UninstallDevice(BaseModel):

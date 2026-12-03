@@ -147,6 +147,46 @@ func TestWorkloadUninstallCompose(t *testing.T) {
 	}
 }
 
+func TestWorkloadUninstallComposeFindsVolumesWithoutContainers(t *testing.T) {
+	h, calls, answers := manageHost(t)
+	dir := filepath.Join(h.ComposeDir, "shop")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The containers are gone (an earlier attempt); the volumes are not.
+	answers["volume ls -q --filter label=com.docker.compose.project=shop"] = "shop_db\nshop_cache\n"
+	answers["volume=shop_cache"] = "someone\n"
+	raw, err := call(t, h, "workload.uninstall", uninstall("docker_compose", "shop", "shop", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ran(calls)
+	if !slices.Contains(got, "docker volume rm shop_db") || slices.Contains(got, "docker volume rm shop_cache") {
+		t.Errorf("ran %v", got)
+	}
+	if r := uninstallReply(t, raw); !slices.Equal(r.Volumes, []string{"shop_db"}) || len(r.Kept) != 1 {
+		t.Errorf("reply %+v", r)
+	}
+
+	// Without delete_data, or once the project's directory is gone, volumes are not looked for.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	*calls = nil
+	if _, err := call(t, h, "workload.uninstall", uninstall("docker_compose", "shop", "shop", false)); err != nil {
+		t.Fatal(err)
+	}
+	*calls = nil
+	if _, err := call(t, h, "workload.uninstall", uninstall("docker_compose", "shop", "shop", true)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range ran(calls) {
+		if strings.Contains(c, "volume") {
+			t.Errorf("looked for volumes without the project's directory: %v", ran(calls))
+		}
+	}
+}
+
 func TestWorkloadUninstallUnit(t *testing.T) {
 	h, calls, _ := manageHost(t)
 	_ = os.MkdirAll(h.UnitDir, 0o755)

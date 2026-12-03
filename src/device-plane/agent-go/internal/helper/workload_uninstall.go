@@ -22,7 +22,9 @@ import (
 //     uses; with DeleteData their anonymous and named volumes, unless another
 //     container mounts them.
 //   - docker_compose: `compose down --remove-orphans` (with DeleteData `-v`), the
-//     images and volumes as for docker, then the project's directory.
+//     images and volumes as for docker, then the project's directory. With no
+//     container left, DeleteData finds the volumes by the project's label while
+//     its directory is still there.
 //   - systemd: stop, disable and delete the unit file.
 //
 // A workload that is already gone is not an error: nothing is left to remove.
@@ -120,6 +122,17 @@ func (h Host) uninstallContainers(ctx context.Context, r WorkloadUninstallReques
 			}
 		}
 	}
+	if r.Kind == "docker_compose" && r.DeleteData && len(ids) == 0 {
+		// No container left to find them through (removed by an earlier attempt,
+		// or by hand): the project's volumes still carry its label.
+		found, err := h.projectVolumes(ctx, r.Name)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range found {
+			volumes.add(v)
+		}
+	}
 	reply.Containers = len(ids)
 	if len(ids) > 0 {
 		var args []string
@@ -173,6 +186,25 @@ func (h Host) uninstallContainers(ctx context.Context, r WorkloadUninstallReques
 		}
 	}
 	return reply, nil
+}
+
+// projectVolumes lists the volumes labelled with compose project name, only
+// while the project's directory under ComposeDir is there: it shows MeteorCloud
+// deployed a project of that name. None otherwise.
+func (h Host) projectVolumes(ctx context.Context, name string) ([]string, error) {
+	if h.ComposeDir == "" || name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
+		return nil, badRequest("%q is not a compose project name", name)
+	}
+	st, err := os.Lstat(filepath.Join(h.ComposeDir, name))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case !st.IsDir():
+		return nil, nil
+	}
+	return h.dockerLines(ctx, "volume", "ls", "-q", "--filter", "label="+labelComposeProject+"="+name)
 }
 
 // inUse says why an image or volume must stay: a container matches filter, or
