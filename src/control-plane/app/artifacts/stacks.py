@@ -1,7 +1,8 @@
 """Stacks: Compose files the control plane renders from the stack builder's services.
 
 A stack is a ``docker_compose`` artifact whose spec has ``services``. Devices get the
-rendered file exactly as they get an uploaded one, so the agent needs nothing new: images
+rendered file exactly as they get an uploaded one (in a zip with the stack's files when it has
+any, app/artifacts/stack_bundles.py): images
 of this platform's registry are listed in ``registry_images`` (pulled by digest and tagged
 with the name the file uses), other images are written as ``name:tag@sha256:…``.
 

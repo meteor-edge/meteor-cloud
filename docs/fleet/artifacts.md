@@ -106,7 +106,8 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
   `docker_compose` returns `422 use_stack_builder`); paste a file into the builder's YAML tab
   instead. Compose artifacts uploaded before keep deploying, and **Open in stack builder** on their
   versions page reads a plain Compose file into the builder as the next version, keeping its
-  Compose project. Zip bundles cannot be opened; build the stack from their images.
+  Compose project. Zip bundles uploaded before cannot be opened; import the zip in the builder
+  instead (see Files below).
 - **Warnings** come back with the save: `plain_text_secret` for env values whose name looks like a
   secret (`*_PASSWORD`, `*_TOKEN`, `*_KEY`, …) and `image_not_pinned`.
 - **Update offers:** when a newer tag of a stack's registry image is pushed (or its own tag moves),
@@ -116,6 +117,36 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
   pinned one; needs `artifact.read` and `image.read`).
 - **From the command line:** `meteorcli stack push` saves a version from a Compose file, building and
   pushing its images first ([Push a stack](../registry.md#push-a-stack)).
+- **Files (bundles):** a stack can ship files next to its Compose file: configs, html, certificates
+  an image does not have. Add them in the builder's **Files** tab (text files are edited there,
+  binary files show size and SHA-256), or let `meteorcli stack push` pick up what services mount.
+  Services mount them with `./path:/in/container[:ro]` (field `files` of a service, rendered
+  between named volumes and host paths), for example
+  `./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro` or a folder `./html:/usr/share/nginx/html:ro`.
+  - Paths are relative to the stack root, `/` between folders, no `..`, no `:` or `\`, at most 255
+    characters; `compose.yaml` and the other Compose names are reserved at the root.
+  - A `./` mount with no file or folder of that path is refused; a file no service mounts is the
+    `unused_file` warning.
+  - Limits: `STACK_BUNDLE_MAX_BYTES` (default 20 MiB together), `STACK_BUNDLE_MAX_FILE_BYTES`
+    (10 MiB per file), `STACK_BUNDLE_MAX_FILES` (200).
+  - A stack with files is stored as one zip (`stack.zip`: `compose.yaml` first, then the files,
+    fixed times and modes, so the same stack is always the same bytes). `spec.files` lists each
+    file's `path`, `size_bytes` and `sha256`; it is part of the signed deploy spec and cannot be
+    overridden. A Deploy sends devices only the artifact's id, checksum and short-lived download
+    link, as for any artifact.
+  - The agent unpacks the zip into `releases/<id>/` of the project folder, checks every file
+    against `spec.files` (nothing extra, no links), then points `compose.yaml` at the new release.
+    The release before stays for a rollback; a bundle that fails its checks leaves the running
+    version alone. Each version's files have their own paths, so Compose recreates the services
+    whose mounted files changed. Agents older than this unpack the zip in place, which still works.
+  - **Import:** **Import .zip or .tar.gz** in the builder (`POST …/artifacts/stacks/import`) reads an
+    archive with exactly one Compose file at its root (or in one top folder), fills the form, YAML
+    and Files, and saves nothing. Paths that leave the archive, absolute paths, links, devices,
+    encrypted entries, oversized files and entries that inflate more than 200 times (zip bombs) are
+    refused. `.env` files are not shipped by default: the builder offers them as stack variables or
+    secrets. `.dockerignore`, `.meteorignore` and OS leftovers (`__MACOSX`, `.DS_Store`) are dropped.
+  - A new version made in the builder or by **Update stack** copies unchanged files on the server
+    (`{"path": "…", "keep": true}` with `files_from` = the version they come from).
 - **Secrets:** `secret_env` lists names whose values are not stored with the stack. Services use
   them as `${DB_PASSWORD}`; each Deploy must give their values (`secrets`, stored encrypted), and the
   agent writes them to the project's root-only `.env.meteorcloud` before `compose up`. A name cannot
@@ -183,8 +214,10 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 | `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `kind` (default `os_image`), `spec` (JSON object; `systemd` only here). Kind `docker_compose` is refused (`422 use_stack_builder`): save a [stack](#stacks), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}` | |
 | `POST` | `/api/v1/organizations/{org}/artifacts/images` | JSON `{"image": "nginx:1.27", "name": "...", "version": "...", "image_digest": "sha256:...", "spec": {...}, "device_type_ids": [...], "description": "..."}`: a `docker` artifact with source `external_image`. Name and version default to the repository and tag. The digest comes from `image@sha256:…`, from `image_digest`, or is looked up anonymously in a public registry (`RELEASE_RESOLVE_IMAGE_DIGESTS`); when that fails it stays pinned by tag unless `RELEASE_REQUIRE_IMAGE_DIGESTS` refuses it (`422 image_digest_unresolved`). Images of this platform's registry are refused (`422 use_registry_push`): a push makes those |
-| `POST` | `/api/v1/organizations/{org}/artifacts/stacks` | JSON `{"name": "camera-stack", "version": "3", "services": [...], "env": {...}, "project_name": "...", "health_check": {...}, "device_type_ids": [...], "description": "..."}`: save a [stack](#stacks) version. Returns `artifact`, the rendered `compose` and `warnings`. Needs `artifact.create` (and `image.read` for registry images); audited as `artifact.stack_save` |
+| `POST` | `/api/v1/organizations/{org}/artifacts/stacks` | JSON `{"name": "camera-stack", "version": "3", "services": [...], "env": {...}, "project_name": "...", "health_check": {...}, "device_type_ids": [...], "description": "...", "files": [{"path": "nginx/nginx.conf", "content_base64": "..."}, {"path": "html/logo.png", "keep": true}], "files_from": "<version id>"}`: save a [stack](#stacks) version. Returns `artifact`, the rendered `compose` and `warnings`. Needs `artifact.create` (and `image.read` for registry images); audited as `artifact.stack_save` |
 | `POST` | `/api/v1/organizations/{org}/artifacts/stacks/preview` | Same body: validates and returns `spec`, `compose` and `warnings` without saving or contacting a registry |
+| `POST` | `/api/v1/organizations/{org}/artifacts/stacks/import` | `multipart/form-data` `file`: a `.zip` or `.tar.gz` with a Compose file. Returns `compose_file`, `compose` (text), `files` (`path`, `size_bytes`, `sha256`, `text` for small UTF-8 files, `content_base64`), `env_files` and `warnings`; saves nothing (`422 invalid_stack_bundle` for a refused archive). Needs `artifact.create` |
+| `GET` | `/api/v1/organizations/{org}/artifacts/{id}/stack-files` | The files a stack version ships (`path`, `size_bytes`, `sha256`, `text` for small UTF-8 files). Needs `artifact.read` |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/versions` | JSON `{"version": "1.4.1", "spec": {...}, "device_type_ids": [...], "description": "..."}`: new version with the same content, nothing uploaded. Needs `artifact.create` |
 | `PATCH` | `/api/v1/organizations/{org}/artifacts/{id}` | JSON `{"published": true}`: show or hide an OS image in [Meteor Imager](#meteor-imager-public-os-images). `{"device_type_ids": [...]}`: change the device types |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}/devices` | Devices with **any** version of this artifact installed: device, version, workload, and the Deploy it came with, newest Deploy first. Group-scoped members see their groups only |
@@ -273,7 +306,7 @@ What the device does with each workload kind ([Deploy](../meteorcli-go.md#deploy
 |------|---------|------|
 | `systemd` | a unit file | `unit_name` (required), `start` (default true) |
 | `docker` | an image (registry or external) or a `docker save` tarball | `container_name` (default: the artifact's name), `ports`, `env`, `volumes`, `resources`, `command` |
-| `docker_compose` | a compose file written from the stack's `services` (older artifacts: an uploaded YAML or zip) | `project_name` (default: the artifact's name), optional `env`, `registry_images` |
+| `docker_compose` | a compose file written from the stack's `services`, or a zip of it with the stack's files (older artifacts: an uploaded YAML or zip) | `project_name` (default: the artifact's name), optional `env`, `registry_images` |
 
 Every kind also takes an optional `health_check`: devices wait for the update to be healthy
 and roll back to what they ran before if it is not. See [automatic rollback](rollback.md).

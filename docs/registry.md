@@ -72,7 +72,11 @@ cd my-project && meteorcli stack push    # reads compose.yaml
 
 - What a stack cannot hold is printed as a warning and left out: `env_file:` (write the values under
   `environment`, passwords as secrets), `container_name`, anonymous volumes, top-level `secrets:`, …
-  Binds of files inside the project are refused: a stack ships no files.
+- Binds of files or folders inside the project (`./nginx.conf:/etc/nginx/nginx.conf:ro`,
+  `./html:/usr/share/nginx/html`) are shipped with the stack as its [files](fleet/artifacts.md#stacks):
+  only what services mount is sent, minus what `.dockerignore` and `.meteorignore` list (same
+  patterns: `*`, `**`, `!` to keep). Links are refused, and so is mounting the whole project folder.
+  `--set` alone keeps the saved version's files.
 - `--secret NAME` (repeatable) makes `${NAME}` a [stack secret](fleet/artifacts.md#stacks), whose value
   each deploy gives. A `${NAME}` that is neither a secret nor stack env is reported.
 - CI bump without the file: `meteorcli stack push --name shop --set web=:1.5` saves the next version
