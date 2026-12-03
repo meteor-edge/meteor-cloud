@@ -199,8 +199,17 @@ func TestBundlesAndPlainFilesReplaceEachOther(t *testing.T) {
 	if st, _ := os.Lstat(link); st.Mode()&os.ModeSymlink != 0 {
 		t.Fatal("compose.yaml still a link")
 	}
-	if _, err := os.Stat(filepath.Join(dir, releasesDir)); !os.IsNotExist(err) {
-		t.Fatal("releases of the bundle kept after a plain file")
+	// The bundle's files stay until the next bundle prunes them: services
+	// may mount them until the plain version is up.
+	if _, err := os.Stat(filepath.Join(dir, releasesDir)); err != nil {
+		t.Fatal("releases of the bundle removed before the plain version is up")
+	}
+	art2, spec2 := bundle(t, "v: 2\n", map[string]string{"app.conf": "two"})
+	if _, err := materializeRelease(art2, dir, mustFiles(t, spec2)); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, releasesDir)); len(entries) != 1 {
+		t.Fatalf("old releases not pruned by the next bundle: %d left", len(entries))
 	}
 }
 
@@ -302,5 +311,31 @@ func TestAFailedPlainUpdateKeepsTheReleaseFiles(t *testing.T) {
 	}
 	if read(t, filepath.Join(dir, releasesDir, id, "app.conf")) != "one" {
 		t.Fatal("the running release's files were removed by a missing artifact")
+	}
+}
+
+func TestALegacyZipCannotWriteIntoReleases(t *testing.T) {
+	dir := t.TempDir()
+	art, spec := bundle(t, "v: 1\n", map[string]string{"app.conf": "one"})
+	if _, err := materializeRelease(art, dir, mustFiles(t, spec)); err != nil {
+		t.Fatal(err)
+	}
+	id := currentRelease(filepath.Join(dir, "compose.yaml"))
+	for _, name := range []string{"releases", "releases/" + id + "/app.conf", "./releases/x"} {
+		legacy := filepath.Join(t.TempDir(), "legacy.zip")
+		f, _ := os.Create(legacy)
+		zw := zip.NewWriter(f)
+		w, _ := zw.Create(name)
+		_, _ = w.Write([]byte("clobber"))
+		w, _ = zw.Create("compose.yaml")
+		_, _ = w.Write([]byte("v: 9\n"))
+		_ = zw.Close()
+		_ = f.Close()
+		if _, err := materialize(legacy, dir); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Fatalf("%s: got %v, want a refusal", name, err)
+		}
+		if read(t, filepath.Join(dir, releasesDir, id, "app.conf")) != "one" {
+			t.Fatalf("%s: the running release was changed", name)
+		}
 	}
 }

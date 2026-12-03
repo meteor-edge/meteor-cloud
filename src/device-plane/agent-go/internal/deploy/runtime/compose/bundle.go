@@ -29,19 +29,9 @@ var composeNames = []string{"docker-compose.yml", "docker-compose.yaml", "compos
 // artifact's definition can be picked; other files stay (a project may keep
 // data in its directory through a relative bind mount).
 func materialize(artifact, dir string) (string, error) {
-	// After a stack bundle, its releases go once this artifact is in place: it
-	// brings its own files, and until then the running services keep theirs.
-	bundled := currentRelease(filepath.Join(dir, "compose.yaml")) != ""
-	path, err := materializeFiles(artifact, dir)
-	if err != nil {
-		return "", err
-	}
-	if bundled {
-		if err := os.RemoveAll(filepath.Join(dir, releasesDir)); err != nil {
-			return "", fmt.Errorf("compose artifact: %w", err)
-		}
-	}
-	return path, nil
+	// A stack bundle's releases/ stays: the running services may still mount
+	// it until this artifact is up, and the next bundle prunes it.
+	return materializeFiles(artifact, dir)
 }
 
 func materializeFiles(artifact, dir string) (string, error) {
@@ -90,6 +80,10 @@ func unzip(zr *zip.Reader, dir string) error {
 		name := filepath.FromSlash(f.Name)
 		if name == "" || filepath.IsAbs(name) || strings.HasPrefix(filepath.Clean(name), "..") || strings.Contains(f.Name, `\`) {
 			return runtime.Failf("Compose zip entry %q is outside the bundle.", f.Name)
+		}
+		// releases/ holds stack bundle releases a running service may mount.
+		if first, _, _ := strings.Cut(filepath.ToSlash(filepath.Clean(name)), "/"); first == releasesDir {
+			return runtime.Failf("Compose zip entry %q uses the reserved folder %s/.", f.Name, releasesDir)
 		}
 		dest := filepath.Join(dir, filepath.Clean(name))
 		mode := f.Mode()

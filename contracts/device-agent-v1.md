@@ -177,6 +177,7 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    differs from the list (size, SHA-256, an extra or missing file, a link), and only then points the
    project's `compose.yaml` (a symlink) at the release. It keeps the release before for a rollback and
    removes older ones. Agents without this unpack the zip into the project directory, which also works.
+   `releases/` is reserved: a zip without `spec.files` may not write into it.
 
 Deploy kinds today: `systemd`, `docker`, `docker_compose`.
 
