@@ -35,6 +35,18 @@ type StackSave struct {
 	HealthCheck   map[string]any    `json:"health_check,omitempty"`
 	DeviceTypeIDs []string          `json:"device_type_ids,omitempty"`
 	Description   *string           `json:"description,omitempty"`
+	// Files ship next to compose.yaml; services mount them with "./path:/in/container".
+	Files []StackFile `json:"files,omitempty"`
+	// FilesFrom is the version whose files Keep entries copy.
+	FilesFrom string `json:"files_from,omitempty"`
+}
+
+// StackFile is one file of a stack bundle: its content, or Keep to copy it
+// from the version FilesFrom names.
+type StackFile struct {
+	Path          string `json:"path"`
+	ContentBase64 string `json:"content_base64,omitempty"`
+	Keep          bool   `json:"keep,omitempty"`
 }
 
 // StackWarning is something worth a second look that did not stop the save.

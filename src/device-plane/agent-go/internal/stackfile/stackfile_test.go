@@ -93,11 +93,28 @@ func TestImageTagsComeFromTheEnvironment(t *testing.T) {
 	}
 }
 
-func TestBindsIntoTheProjectAreRefused(t *testing.T) {
+func TestBindsIntoTheProjectBecomeStackFiles(t *testing.T) {
 	data, _ := os.ReadFile("testdata/camera.json")
-	_, err := Read(data, "/work/camera", func(string) (string, bool) { return "", false })
-	if err == nil || !strings.Contains(err.Error(), "ships no files") {
-		t.Fatalf("err = %v", err)
+	p, err := Read(data, "/work/camera", func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Files) != 1 || p.Files[0] != "local" {
+		t.Fatalf("files = %v", p.Files)
+	}
+	var mounts []string
+	for _, s := range p.Services {
+		if f, ok := s["files"].([]string); ok {
+			mounts = append(mounts, f...)
+		}
+	}
+	if len(mounts) != 1 || !strings.HasPrefix(mounts[0], "./local:") {
+		t.Fatalf("file mounts = %v", mounts)
+	}
+	_, err = Read([]byte(`{"name":"s","services":{"a":{"image":"a","volumes":[{"type":"bind","source":"/work/s","target":"/app"}]}}}`),
+		"/work/s", func(string) (string, bool) { return "", false })
+	if err == nil || !strings.Contains(err.Error(), "whole project folder") {
+		t.Fatalf("whole folder: %v", err)
 	}
 }
 
