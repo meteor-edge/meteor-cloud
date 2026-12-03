@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -272,5 +273,34 @@ func TestReapplyingTheCurrentReleaseKeepsTheOneBefore(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, releasesDir, first)); err != nil {
 		t.Fatal("the release before was removed by applying the current one again")
+	}
+}
+
+func TestAFailedPlainUpdateKeepsTheReleaseFiles(t *testing.T) {
+	dir := t.TempDir()
+	art, spec := bundle(t, "v: 1\n", map[string]string{"app.conf": "one"})
+	if _, err := materializeRelease(art, dir, mustFiles(t, spec)); err != nil {
+		t.Fatal(err)
+	}
+	id := currentRelease(filepath.Join(dir, "compose.yaml"))
+	// A legacy zip without a compose file fails after the old link is gone.
+	broken := filepath.Join(t.TempDir(), "broken.zip")
+	f, _ := os.Create(broken)
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("readme.txt")
+	_, _ = w.Write([]byte("no compose here"))
+	_ = zw.Close()
+	_ = f.Close()
+	if _, err := materialize(broken, dir); err == nil {
+		t.Fatal("a zip without a compose file was accepted")
+	}
+	if read(t, filepath.Join(dir, releasesDir, id, "app.conf")) != "one" {
+		t.Fatal("the running release's files were removed by a failed update")
+	}
+	if _, err := materialize(filepath.Join(t.TempDir(), "missing"), dir); err == nil {
+		t.Fatal("a missing artifact was accepted")
+	}
+	if read(t, filepath.Join(dir, releasesDir, id, "app.conf")) != "one" {
+		t.Fatal("the running release's files were removed by a missing artifact")
 	}
 }
