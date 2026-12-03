@@ -30,5 +30,14 @@ export function nextStackVersion(latest: Artifact, offers: StackUpdateOffer[]): 
     ...keptStackSettings(spec),
     device_type_ids: latest.device_type_ids ?? [],
     description: latest.description ?? null,
+    // The stack's files stay as they are, copied on the server.
+    ...keptFiles(latest),
   };
+}
+
+/** Every file of a saved stack version, kept (copied on the server, not sent again). */
+export function keptFiles(latest: Artifact): Pick<StackSavePayload, "files" | "files_from"> {
+  const files = (latest.spec?.files as { path: string }[] | undefined) ?? [];
+  if (!files.length) return {};
+  return { files: files.map((file) => ({ path: file.path, keep: true })), files_from: latest.id };
 }

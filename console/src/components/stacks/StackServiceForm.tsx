@@ -109,11 +109,101 @@ function withoutEmpty(service: StackService): StackService {
   return out as StackService;
 }
 
+/** Mounts of the stack's own files: pick a file or folder, type only the container path. */
+function FileMounts({
+  id,
+  mounts,
+  choices,
+  onChange,
+}: {
+  id: string;
+  mounts: string[];
+  choices: { path: string; folder: boolean }[];
+  onChange: (mounts: string[]) => void;
+}) {
+  const [source, setSource] = useState("");
+  const [target, setTarget] = useState("");
+  const [readOnly, setReadOnly] = useState(true);
+  const chosen = source || choices[0]?.path || "";
+  return (
+    <div className="md:col-span-2">
+      <Label htmlFor={`${id}-source`}>Stack files</Label>
+      {mounts.length > 0 && (
+        <ul className="mt-1 space-y-1">
+          {mounts.map((entry) => (
+            <li key={entry} className="flex items-center gap-2 font-mono text-xs">
+              <span className="flex-1 truncate">{entry}</span>
+              <button
+                type="button"
+                aria-label={`Remove mount ${entry}`}
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => onChange(mounts.filter((item) => item !== entry))}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {choices.length === 0 ? (
+        <p className="mt-1 text-xs text-muted-foreground">
+          Add configs or html in the Files tab, then mount them here.
+        </p>
+      ) : (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <select
+            id={`${id}-source`}
+            aria-label="Stack file or folder"
+            className={SELECT}
+            value={chosen}
+            onChange={(event) => setSource(event.target.value)}
+          >
+            {choices.map((choice) => (
+              <option key={choice.path} value={choice.path}>
+                ./{choice.path}
+                {choice.folder ? "/" : ""}
+              </option>
+            ))}
+          </select>
+          <Input
+            aria-label="Path in the container"
+            className="max-w-xs font-mono"
+            placeholder="/etc/nginx/conf.d/default.conf"
+            value={target}
+            onChange={(event) => setTarget(event.target.value)}
+          />
+          <label className="flex items-center gap-1 text-sm">
+            <input
+              type="checkbox"
+              checked={readOnly}
+              onChange={(event) => setReadOnly(event.target.checked)}
+            />
+            read-only
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={!chosen || !target.trim().startsWith("/")}
+            onClick={() => {
+              onChange([...mounts, `./${chosen}:${target.trim()}${readOnly ? ":ro" : ""}`]);
+              setTarget("");
+            }}
+          >
+            Mount
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function StackServiceForm({
   service,
   index,
   otherServices,
   imageOptions,
+  fileChoices = [],
   onChange,
   onRemove,
 }: {
@@ -121,6 +211,8 @@ export function StackServiceForm({
   index: number;
   otherServices: string[];
   imageOptions: string[];
+  /** Files and folders of the stack (Files tab), for the mount picker. */
+  fileChoices?: { path: string; folder: boolean }[];
   onChange: (next: StackService) => void;
   onRemove: () => void;
 }) {
@@ -220,6 +312,12 @@ export function StackServiceForm({
           onChange={(volumes) => set({ volumes })}
           placeholder="frames:/var/lib/frames"
           rows={3}
+        />
+        <FileMounts
+          id={id("files")}
+          mounts={service.files ?? []}
+          choices={fileChoices}
+          onChange={(files) => set({ files })}
         />
         <TextField
           id={id("command")}

@@ -35,6 +35,8 @@ export type StackService = {
   networks?: string[];
   devices?: string[];
   binds?: string[];
+  /** Files or folders of the stack mounted into the service: "./nginx.conf:/etc/nginx/nginx.conf:ro". */
+  files?: string[];
   network_mode?: "host";
   privileged?: boolean;
 };
@@ -118,7 +120,7 @@ export function composeDocument(services: StackService[]): Record<string, unknow
           : undefined,
       ports: service.ports,
       expose: service.expose,
-      volumes: [...(service.volumes ?? []), ...(service.binds ?? [])],
+      volumes: [...(service.volumes ?? []), ...(service.files ?? []), ...(service.binds ?? [])],
       devices: service.devices,
       network_mode: service.network_mode,
       privileged: service.privileged ? true : undefined,
@@ -263,7 +265,7 @@ function readVolume(
   value: unknown,
   service: string,
   warnings: string[],
-): { kind: "volume" | "bind"; entry: string } | null {
+): { kind: "volume" | "bind" | "file"; entry: string } | null {
   let source: string;
   let target: string;
   let readOnly: boolean;
@@ -291,9 +293,18 @@ function readVolume(
   if (!source || !target) return null;
   const suffix = readOnly ? ":ro" : "";
   if (source.startsWith("/")) return { kind: "bind", entry: `${source}:${target}${suffix}` };
+  if (source.startsWith("./") && source.length > 2 && !source.split("/").includes("..")) {
+    // A file or folder next to the Compose file: shipped with the stack (Files tab).
+    const path = source
+      .slice(2)
+      .split("/")
+      .filter((part) => part && part !== ".")
+      .join("/");
+    if (path) return { kind: "file", entry: `./${path}:${target}${suffix}` };
+  }
   if (source.startsWith(".") || source.startsWith("~")) {
     warnings.push(
-      `${service}: ${source} is a path next to the Compose file, which devices do not have. Use a named volume or an absolute path on the device.`,
+      `${service}: ${source} is outside the stack's folder. Mount files with ./path (Files tab), a named volume or an absolute path on the device.`,
     );
     return null;
   }
@@ -352,6 +363,7 @@ function readService(name: string, raw: unknown, warnings: string[]): StackServi
     const volume = readVolume(entry, name, warnings);
     if (volume?.kind === "volume") service.volumes = [...(service.volumes ?? []), volume.entry];
     if (volume?.kind === "bind") service.binds = [...(service.binds ?? []), volume.entry];
+    if (volume?.kind === "file") service.files = [...(service.files ?? []), volume.entry];
   }
   const devices = stringList(raw.devices);
   if (devices.length) service.devices = devices;

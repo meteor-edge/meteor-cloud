@@ -325,7 +325,71 @@ export type StackSavePayload = {
   meteorcloud?: Record<string, unknown>;
   device_type_ids?: string[];
   description?: string | null;
+  /** Files shipped next to compose.yaml; services mount them with "./path:/in/container". */
+  files?: StackFilePayload[];
+  /** The version whose files `keep` entries copy. */
+  files_from?: string;
 };
+
+/** A file of a stack in a save: its content, or keep to copy it from files_from. */
+export type StackFilePayload = { path: string; content_base64?: string; keep?: boolean };
+
+/** A file of a stack version or an imported archive. */
+export type StackFileInfo = {
+  path: string;
+  size_bytes: number;
+  sha256: string;
+  /** Small UTF-8 files only; others are shown by size and hash. */
+  text: string | null;
+  /** Imports only. */
+  content_base64?: string | null;
+};
+
+export type StackImportResult = {
+  compose_file: string;
+  compose: string;
+  files: StackFileInfo[];
+  env_files: { path: string; values: Record<string, string> }[];
+  warnings: string[];
+};
+
+/** The files a stack version ships next to compose.yaml. */
+export async function getStackFiles(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<StackFileInfo[]> {
+  const result = await apiRequest<{ files: StackFileInfo[] }>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/stack-files`,
+    { token },
+  );
+  return result.files;
+}
+
+/** Read a .zip or .tar.gz (compose.yaml and files) for the builder; nothing is saved. */
+export async function importStackArchive(
+  token: string,
+  organizationId: string,
+  file: File,
+): Promise<StackImportResult> {
+  const form = new FormData();
+  form.set("file", file, file.name);
+  const response = await fetch(
+    `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/artifacts/stacks/import`,
+    { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form },
+  );
+  const text = await response.text();
+  const data = text ? (JSON.parse(text) as unknown) : null;
+  if (!response.ok) {
+    const body = data as { error?: { code?: string; message?: string } } | null;
+    throw new ApiError(
+      response.status,
+      body?.error?.code ?? "import_failed",
+      body?.error?.message ?? `Import failed with status ${response.status}`,
+    );
+  }
+  return data as StackImportResult;
+}
 
 export type StackWarning = {
   code: string;
