@@ -34,7 +34,7 @@ If you add a third-party script or font to the console, extend the CSP in `nginx
 
 ## Fleet UI
 
-- **Public app addresses** — on a device's page, under its public URLs; a deployed app's address also appears as a link in the device's software list once it is ready. Addresses are suggested (`app.device.org.<domain>`) or a custom `name.<org>.<domain>`, checked for availability as you type. Create from a device page or optionally when deploying to a single device. See [Endpoints](fleet/endpoints.md).
+- **Public app addresses** — on a device's page, under its public URLs; a deployed app's address also appears as a link in the device's software list once it is ready. Addresses are the app name plus the device's MAC suffix (`name-2b7e0b.<org>.<domain>`, recommended) or suggested (`app.device.org.<domain>`); every address names its device. Checked for availability as you type. Create from a device page or optionally when deploying to a single device. See [Endpoints](fleet/endpoints.md).
 - **Device → Terminal** — browser SSH over WireGuard (`device.shell`). See [Connectivity](fleet/connectivity.md).
 - **Device → Software → a workload** — what runs, health history, its logs, and restart, stop and start (`software.manage`). See [Software on a device](fleet/software.md).
 - **Device → Logs** — follow and search systemd, Docker, nginx and journal logs over WireGuard (`device.logs`). See [Device logs](fleet/logs.md).

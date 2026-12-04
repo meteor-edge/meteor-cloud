@@ -6,17 +6,21 @@ A public address for one app on one device. Two forms, both under
 | Form | Example | Who picks it |
 |------|---------|--------------|
 | **Suggested** `<app>.<device>.<org>.<domain>` | `shop.kiosk-12.acme.meteor-edge.com` | the platform, from the app (artifact), device and organization names; a number is added (`shop-2`) while it is taken |
-| **Custom** `<name>.<org>.<domain>` | `shop.acme.meteor-edge.com` | the user; checked before saving |
+| **Name + device** `<name>-<mac>.<org>.<domain>` | `shop-2b7e0b.acme.meteor-edge.com` | the user picks the name; it must end in the device's MAC suffix (or `-<device name>`); checked before saving |
 
 The organization is part of every address, so names never collide between
 organizations: an organization can only use addresses that end in its own
-organization name (and, for suggested addresses, one of **its own** devices).
+organization name and name the device: a suggested address has the device as its own part, and
+any other must end in `-<mac>` (the last six hex digits of the device's MAC, `device_part` below)
+or `-<device name>`. So two devices never compete for one address, and an address says which
+device serves it. `shop.acme.meteor-edge.com` is refused (`reason` `no_device`); an endpoint made
+before this rule keeps its address until it is renamed.
 "Taken" means another endpoint in your organization already has that address.
 An organization whose slug is reserved (`www`, `api`, `admin`, `console`, …, plus
-`APPS_RESERVED_NAMES`) can't use custom names, only suggested addresses.
+`APPS_RESERVED_NAMES`) can't use `<name>-<mac>.<org>` names, only suggested addresses.
 
 **Short names.** A single-company install can set `APPS_ALLOW_SHORT_NAMES=true`
-(Helm: `connectivity.apps.allowShortNames`) to also allow `<name>.<domain>`.
+(Helm: `connectivity.apps.allowShortNames`) to also allow `<name>-<mac>.<domain>`.
 These are first come, first served across all organizations, and reserved names
 are refused. It is off by default. Endpoints that already have a short name keep
 it either way; the rule applies when an address is created or changed.
@@ -49,11 +53,11 @@ Requires `endpoint.read`. Create/update/delete need the matching
 `hostname-suggestion` returns `{apps_domain, custom_domain, hostname, available, device_part}`;
 `device_part` is what `{mac}` is for that device (`2b7e0b`), so a single device can use the same
 `<name>-<mac>.<org>.<domain>` form as a Deploy to many: the console offers it first, on the
-device's **Public URLs** panel and in the Deploy wizard, and checks it like a custom name;
-`custom_domain` is the domain a custom name goes under. Without `device_id` only the domains
+device's **Public URLs** panel and in the Deploy wizard, and checks it as you type;
+`custom_domain` is the domain such a name goes under. Without `device_id` only the domains
 are returned (`hostname` empty), for naming a pattern for several devices.
 `hostname-check` returns `{hostname, available, reason, message}` with
-`reason` one of `available`, `taken`, `reserved`, `invalid`, `not_yours`
+`reason` one of `available`, `taken`, `reserved`, `invalid`, `not_yours`, `no_device`
 (an address of another device or organization). Pass
 `endpoint_id` when renaming so the endpoint's own address counts as available.
 
@@ -72,7 +76,7 @@ already runs it, gets its own address:
 
 ```json
 "endpoint": { "port": 80 }                                          // each device: kept or suggested address
-"endpoint": { "hostname": "shop.acme.meteor-edge.com", "port": 80 }       // one device only
+"endpoint": { "hostname": "shop-2b7e0b.acme.meteor-edge.com", "port": 80 } // one device only
 "endpoint": { "hostname": "shop-{mac}.acme.meteor-edge.com", "port": 80 } // any number of devices
 ```
 

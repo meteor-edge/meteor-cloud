@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  createArtifactVersion,
   createDeployment,
   listDeviceGroups,
   listDevices,
@@ -18,6 +19,7 @@ import {
 import { DeployWizard } from "@/components/deployments/DeployWizard";
 
 vi.mock("@/api/fleet", () => ({
+  createArtifactVersion: vi.fn(),
   createDeployment: vi.fn(),
   listDeviceGroups: vi.fn(),
   listEndpoints: vi.fn(),
@@ -114,6 +116,76 @@ async function openReview() {
   await user.click(screen.getByRole("button", { name: "Next" }));
   return user;
 }
+
+describe("DeployWizard version number", () => {
+  function useTaggedImages() {
+    setArtifacts([
+      { id: "img-latest", name: "kidapp", version: "latest", kind: "docker", spec: { ports: [] } },
+      { id: "img-3", name: "kidapp", version: "1.0.3", kind: "docker", spec: { ports: [] } },
+      { id: "img-2", name: "kidapp", version: "1.0.2", kind: "docker", spec: { ports: [] } },
+    ]);
+  }
+
+  async function openWizard() {
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /kidapp latest/ });
+    return user;
+  }
+
+  it("asks a number for an image tag, suggests the next one and refuses a duplicate", async () => {
+    useTaggedImages();
+    const user = await openWizard();
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "img-latest");
+    const field = screen.getByLabelText("Version number");
+    expect(field).toHaveValue("1.0.4");
+
+    await user.clear(field);
+    await user.type(field, "1.0.3");
+    expect(screen.getByRole("alert")).toHaveTextContent("kidapp 1.0.3 already exists");
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    await user.clear(field);
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a version number");
+    await user.click(screen.getByRole("button", { name: "Use 1.0.4" }));
+    expect(screen.getByLabelText("Version number")).toHaveValue("1.0.4");
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+  });
+
+  it("saves the image as the numbered version and deploys that", async () => {
+    useTaggedImages();
+    vi.mocked(createArtifactVersion).mockResolvedValue({ id: "img-4" } as never);
+    const user = await openWizard();
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "img-latest");
+    await user.clear(screen.getByLabelText("Version number"));
+    await user.type(screen.getByLabelText("Version number"), "2.0.0");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("kidapp 2.0.0")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+
+    await waitFor(() =>
+      expect(createArtifactVersion).toHaveBeenCalledWith("t", "org-1", "img-latest", {
+        version: "2.0.0",
+      }),
+    );
+    expect(vi.mocked(createDeployment).mock.calls[0][2].artifact_id).toBe("img-4");
+  });
+
+  it("deploys a numbered version as it is", async () => {
+    useTaggedImages();
+    const user = await openWizard();
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "img-3");
+    expect(screen.queryByLabelText("Version number")).not.toBeInTheDocument();
+  });
+});
 
 describe("DeployWizard", () => {
   it("sends the 1 / 10% / 100% phased preset", async () => {
@@ -267,7 +339,9 @@ describe("DeployWizard", () => {
 
     await user.clear(port);
     await user.type(port, "80");
-    expect(screen.getByText(/80 is the port inside the container; on the device it is 8080/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/80 is the port inside the container; on the device it is 8080/),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Deploy" }));
     expect(createDeployment).not.toHaveBeenCalled();
   });
@@ -739,7 +813,9 @@ describe("DeployWizard", () => {
         />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText(/Settings and 1 device\(s\) copied from Shop 1.1/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Settings and 1 device\(s\) copied from Shop 1.1/),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByLabelText("Device port 1")).toHaveValue("9090");
     await user.click(screen.getByRole("button", { name: "Next" }));

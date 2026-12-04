@@ -72,6 +72,35 @@ export function suggestNextVersion(version: string | null | undefined): string {
   return `${head}${next}${tail}`;
 }
 
+/** Whether a version has a number in it: an image tag like "latest" does not. */
+export function hasVersionNumber(version: string): boolean {
+  return /\d/.test(version);
+}
+
+/** Whether ``version`` is already one of ``versions`` (versions are unique regardless of case). */
+export function versionTaken(version: string, versions: readonly string[]): boolean {
+  const wanted = version.trim().toLowerCase();
+  return versions.some((item) => item.toLowerCase() === wanted);
+}
+
+/** Numbers in a version compared as numbers: 1.10 is after 1.9, 10 after 9. */
+function compareVersions(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
+/**
+ * The next free version after the highest numbered one ("1.0.3" → "1.0.4", "7" → "8"), "1" when
+ * there is none; counted further while taken, so it is never a duplicate.
+ */
+export function nextFreeVersion(versions: readonly string[]): string {
+  const numbered = versions.filter(hasVersionNumber).sort(compareVersions);
+  let candidate = numbered.length ? suggestNextVersion(numbered[numbered.length - 1]) : "1";
+  for (let guard = 0; versionTaken(candidate, versions) && guard < 1000; guard += 1) {
+    candidate = suggestNextVersion(candidate);
+  }
+  return candidate;
+}
+
 /** The page listing every version of one artifact; `version` filters to one. */
 export function artifactVersionsPath(
   organizationId: string,

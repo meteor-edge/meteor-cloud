@@ -10,6 +10,8 @@ import {
   type Connectivity,
 } from "@/api/fleet/history";
 import type { TelemetryRange } from "@/api/fleet/telemetry";
+import { Link } from "react-router-dom";
+
 import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
 import { RefreshButton } from "@/components/ui/refresh-button";
@@ -135,6 +137,16 @@ function statusLabel(status: string): string {
   return status.replace(/_/g, " ");
 }
 
+function releaseLabel(item: {
+  artifact_name: string | null;
+  artifact_version: string | null;
+  deployment_name?: string | null;
+}): string {
+  return item.artifact_name
+    ? `${item.artifact_name} ${item.artifact_version ?? ""}`.trim()
+    : (item.deployment_name ?? "—");
+}
+
 /** Every status change of this device in a Deploy, newest first, with how long it took. */
 export function DeploymentHistoryPanel({
   token,
@@ -157,11 +169,19 @@ export function DeploymentHistoryPanel({
     <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Deployment history</h2>
-        <RefreshButton
-          label="Refresh deployment history"
-          spinning={refreshing}
-          onClick={() => void refresh()}
-        />
+        <div className="flex items-center gap-2">
+          <Link
+            to={`/organizations/${organizationId}/deployments?device_id=${deviceId}`}
+            className="text-sm text-link hover:underline"
+          >
+            All Deploys of this device
+          </Link>
+          <RefreshButton
+            label="Refresh deployment history"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+        </div>
       </div>
       {query.isLoading ? (
         <p className="text-sm text-muted-foreground">Loading deployment history…</p>
@@ -189,9 +209,16 @@ export function DeploymentHistoryPanel({
                     {formatDateTime(item.t)}
                   </td>
                   <td className="py-1.5 pr-3">
-                    {item.artifact_name
-                      ? `${item.artifact_name} ${item.artifact_version ?? ""}`.trim()
-                      : (item.deployment_name ?? "—")}
+                    {item.deployment_id ? (
+                      <Link
+                        to={`/organizations/${organizationId}/deployments/${item.deployment_id}`}
+                        className="text-link hover:underline"
+                      >
+                        {releaseLabel(item)}
+                      </Link>
+                    ) : (
+                      releaseLabel(item)
+                    )}
                   </td>
                   <td className="py-1.5 pr-3">
                     <span className={cn("font-medium capitalize", STATUS_TONE[item.status])}>

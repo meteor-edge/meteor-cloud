@@ -239,6 +239,15 @@ class RollbackResponse(BaseModel):
     failed: list[RollbackFailedGroup] = Field(default_factory=list)
 
 
+class PreviousVersion(BaseModel):
+    """What devices of a Deploy ran before it: a rollback of this Deploy goes back to these."""
+
+    deployment_id: uuid.UUID
+    name: str
+    version: str
+    devices: int
+
+
 class DeploymentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -265,6 +274,8 @@ class DeploymentResponse(BaseModel):
     # A device that received this Deploy ran something before it, so a rollback has a target.
     # False for a first install: there is nothing to go back to.
     has_previous: bool = False
+    # The versions this Deploy replaced, most devices first (a first install has none).
+    previous: list[PreviousVersion] = Field(default_factory=list)
     # Names of the secret values stored with this Deploy (never the values).
     secret_names: list[str] = Field(default_factory=list)
     # When an Uninstall was ordered for this Deploy; rollback and retry are refused after.

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"meteorcloud/meteorcli/internal/deploy/runtime"
@@ -48,8 +49,9 @@ func bundleFiles(spec runtime.Spec) (files []bundleFile, ok bool, err error) {
 		m, _ := e.(map[string]any)
 		path, _ := m["path"].(string)
 		sum, _ := m["sha256"].(string)
-		size, isNum := m["size_bytes"].(float64)
-		if path == "" || len(sum) != 64 || !isNum || size < 0 {
+		// json.Number from the server, float64 from the applied state (a rollback).
+		size, numErr := strconv.ParseFloat(runtime.Stringify(m["size_bytes"]), 64)
+		if path == "" || len(sum) != 64 || numErr != nil || size < 0 || size != float64(int64(size)) {
 			return nil, true, runtime.Failf("Invalid stack file entry in spec.files.")
 		}
 		files = append(files, bundleFile{Path: path, Size: int64(size), SHA256: strings.ToLower(sum)})

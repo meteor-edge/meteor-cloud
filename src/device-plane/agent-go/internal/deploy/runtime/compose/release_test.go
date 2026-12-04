@@ -269,10 +269,19 @@ func TestBadFileEntriesAreRefused(t *testing.T) {
 		{"files": []any{map[string]any{"path": "a", "sha256": "short", "size_bytes": float64(1)}}},
 		{"files": []any{map[string]any{"sha256": strings.Repeat("a", 64), "size_bytes": float64(1)}}},
 		{"files": []any{"nope"}},
+		{"files": []any{map[string]any{"path": "a", "sha256": strings.Repeat("a", 64), "size_bytes": json.Number("x")}}},
+		{"files": []any{map[string]any{"path": "a", "sha256": strings.Repeat("a", 64), "size_bytes": json.Number("1.5")}}},
 	} {
 		if _, ok, err := bundleFiles(spec); !ok || err == nil {
 			t.Errorf("%v: ok=%v err=%v", spec, ok, err)
 		}
+	}
+	// The server's spec is decoded with UseNumber: sizes arrive as json.Number.
+	files, ok, err := bundleFiles(runtime.Spec{"files": []any{
+		map[string]any{"path": "a", "sha256": strings.Repeat("A", 64), "size_bytes": json.Number("12")},
+	}})
+	if !ok || err != nil || len(files) != 1 || files[0].Size != 12 || files[0].SHA256 != strings.Repeat("a", 64) {
+		t.Errorf("json.Number size: files=%v ok=%v err=%v", files, ok, err)
 	}
 	if _, ok, _ := bundleFiles(runtime.Spec{}); ok {
 		t.Error("no files is not a bundle")

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import {
+  createArtifactVersion,
   createDeployment,
   listDeviceGroups,
   listEndpoints,
@@ -28,12 +29,14 @@ import {
   type SettingsForm,
 } from "@/components/deployments/deploySettings";
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
+import {
+  hasVersionNumber,
+  nextFreeVersion,
+  versionTaken,
+} from "@/components/artifacts/artifactTypes";
 import { ApiError } from "@/api/http";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
-import {
-  GroupAddressPicker,
-  type GroupAddress,
-} from "@/components/deployments/GroupAddressPicker";
+import { GroupAddressPicker, type GroupAddress } from "@/components/deployments/GroupAddressPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -138,6 +141,9 @@ export function DeployWizard({
   // Device-type targets of an earlier Deploy: the guided steps cannot pick them, but they are kept.
   const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>([]);
   const [name, setName] = useState("");
+  // A version without a number ("latest") gets one before it is deployed; null: the suggestion.
+  const [typedVersion, setTypedVersion] = useState<string | null>(null);
+  const madeVersion = useRef<{ from: string; version: string; id: string } | null>(null);
   const [strategy, setStrategy] = useState<Strategy>("immediate");
   const [batchSize, setBatchSize] = useState(DEFAULT_BATCH_SIZE);
   const [preset, setPreset] = useState("canary");
@@ -235,6 +241,30 @@ export function DeployWizard({
     () => deployables.find((item) => item.id === artifactId),
     [deployables, artifactId],
   );
+  // An image tag like "latest" says nothing about what runs: the Deploy saves it as a numbered
+  // version first (same image), suggested from the artifact's newest number and never a duplicate.
+  const siblingVersions = useMemo(
+    () =>
+      selected
+        ? deployables
+            .filter((item) => item.kind === selected.kind && item.name === selected.name)
+            .map((item) => item.version)
+        : [],
+    [deployables, selected],
+  );
+  const needsNumber = Boolean(selected && !hasVersionNumber(selected.version));
+  const versionNumber = (typedVersion ?? nextFreeVersion(siblingVersions)).trim();
+  const versionProblem = !needsNumber
+    ? null
+    : !versionNumber
+      ? "Enter a version number."
+      : !hasVersionNumber(versionNumber)
+        ? "The version needs a number, e.g. 1.0.4."
+        : versionTaken(versionNumber, siblingVersions)
+          ? `${selected!.name} ${versionNumber} already exists. Choose another number.`
+          : null;
+  const shownVersion = selected ? (needsNumber ? versionNumber : selected.version) : "";
+
   // A new version starts from its own install defaults.
   const selectedId = selected?.id;
   useEffect(() => {
@@ -316,7 +346,9 @@ export function DeployWizard({
       try {
         const rows = (await listRunningDevices(token, organizationId, started.id)) ?? [];
         const { deviceIds: chosen, groupIds: groups, deviceTypeIds: types } = targetsRef.current;
-        const relevant = chosen.length ? rows.filter((row) => chosen.includes(row.device_id)) : rows;
+        const relevant = chosen.length
+          ? rows.filter((row) => chosen.includes(row.device_id))
+          : rows;
         if (relevant.length === 0) return;
         const newest = await getDeployment(token, organizationId, relevant[0].deployment_id);
         if (autoCopiedFor.current !== key) return;
@@ -329,9 +361,7 @@ export function DeployWizard({
         if (noTargets) {
           const devicesOfNewest = [
             ...new Set(
-              relevant
-                .filter((row) => row.deployment_id === newest.id)
-                .map((row) => row.device_id),
+              relevant.filter((row) => row.deployment_id === newest.id).map((row) => row.device_id),
             ),
           ];
           setDeviceIds(devicesOfNewest);
@@ -339,7 +369,9 @@ export function DeployWizard({
             `Settings and ${devicesOfNewest.length} device(s) copied from ${label}. Change them in the next steps, or just press Next.`,
           );
         } else {
-          setAutoNote(`Settings copied from ${label}. Change them in the next step, or just press Next.`);
+          setAutoNote(
+            `Settings copied from ${label}. Change them in the next step, or just press Next.`,
+          );
         }
       } catch {
         // Nothing copied: the artifact's own defaults stay, as before.
@@ -526,6 +558,19 @@ export function DeployWizard({
     setSubmitting(true);
     setError(null);
     try {
+      if (needsNumber && selected && payload.artifact_id === selected.id) {
+        // Saved once: a retry after a failed Deploy reuses the version made the first time.
+        const numbered =
+          madeVersion.current?.from === selected.id && madeVersion.current.version === versionNumber
+            ? madeVersion.current.id
+            : (
+                await createArtifactVersion(token, organizationId, selected.id, {
+                  version: versionNumber,
+                })
+              ).id;
+        madeVersion.current = { from: selected.id, version: versionNumber, id: numbered };
+        payload = { ...payload, artifact_id: numbered };
+      }
       const deployment = await createDeployment(token, organizationId, payload);
       onCreated(deployment.id);
     } catch (err) {
@@ -538,6 +583,11 @@ export function DeployWizard({
   async function onDeploy() {
     if (!artifactId) {
       setError("Select an artifact version.");
+      return;
+    }
+    if (versionProblem) {
+      setError(versionProblem);
+      setStep(1);
       return;
     }
     if (deviceIds.length === 0 && groupIds.length === 0 && deviceTypeIds.length === 0) {
@@ -763,6 +813,7 @@ export function DeployWizard({
                   value={artifactId}
                   onChange={(event) => {
                     setArtifactId(event.target.value);
+                    setTypedVersion(null);
                     // The address was picked for the old version; step 3 picks a new one.
                     setEndpointHostname(null);
                   }}
@@ -779,6 +830,42 @@ export function DeployWizard({
                     </optgroup>
                   ))}
                 </select>
+                {needsNumber && selected && (
+                  <div className="space-y-1 rounded-md border border-border bg-muted/30 p-3">
+                    <label className="block text-sm font-medium" htmlFor="deploy-version-number">
+                      Version number
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      &quot;{selected.version}&quot; is an image tag, not a version. This Deploy
+                      saves the same image as {selected.name} {versionNumber || "…"}, so you can
+                      tell versions apart and roll back to one.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="deploy-version-number"
+                        className="max-w-[12rem] font-mono"
+                        value={typedVersion ?? nextFreeVersion(siblingVersions)}
+                        aria-invalid={Boolean(versionProblem)}
+                        onChange={(event) => setTypedVersion(event.target.value)}
+                      />
+                      {typedVersion !== null && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setTypedVersion(null)}
+                        >
+                          Use {nextFreeVersion(siblingVersions)}
+                        </Button>
+                      )}
+                    </div>
+                    {versionProblem && (
+                      <p role="alert" className="text-xs text-destructive">
+                        {versionProblem}
+                      </p>
+                    )}
+                  </div>
+                )}
                 <Input
                   placeholder="Optional name for this deploy"
                   value={name}
@@ -808,7 +895,11 @@ export function DeployWizard({
                   </p>
                 )}
                 <div className="flex justify-end gap-2 pt-2">
-                  <Button type="button" disabled={!selected} onClick={() => setStep(2)}>
+                  <Button
+                    type="button"
+                    disabled={!selected || Boolean(versionProblem)}
+                    onClick={() => setStep(2)}
+                  >
                     Next
                   </Button>
                 </div>
@@ -981,7 +1072,12 @@ export function DeployWizard({
                   <div className="flex justify-between gap-4">
                     <dt className="text-muted-foreground">Artifact</dt>
                     <dd className="font-medium">
-                      {selected ? `${selected.name} ${selected.version}` : artifactId}
+                      {selected ? `${selected.name} ${shownVersion}` : artifactId}
+                      {needsNumber && selected && (
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          new version, the image of {selected.name} {selected.version}
+                        </span>
+                      )}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-4">
@@ -1249,8 +1345,8 @@ export function DeployWizard({
                         {selected?.kind === "docker" && appPorts?.length === 0 && (
                           <div className="space-y-1 rounded-md bg-muted/40 px-3 py-2 text-xs">
                             <p>
-                              This container maps no port on the device yet. Which port does the
-                              app listen on inside the container?
+                              This container maps no port on the device yet. Which port does the app
+                              listen on inside the container?
                             </p>
                             <div className="flex flex-wrap items-center gap-1">
                               <Input

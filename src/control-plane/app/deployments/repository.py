@@ -5,8 +5,9 @@ from __future__ import annotations
 import uuid
 
 from sqlalchemy import Select, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
+from app.artifacts.models import Artifact
 from app.deployments.models import (
     Deployment,
     DeploymentDevice,
@@ -43,6 +44,8 @@ class DeploymentRepository:
         organization_id: uuid.UUID,
         status: str | None = None,
         artifact_id: uuid.UUID | None = None,
+        artifact_name: str | None = None,
+        device_id: uuid.UUID | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[Deployment], int]:
@@ -51,6 +54,20 @@ class DeploymentRepository:
             statement = statement.where(Deployment.status == status)
         if artifact_id is not None:
             statement = statement.where(Deployment.artifact_id == artifact_id)
+        if artifact_name is not None:
+            # Every version of the artifact: its track of Deploys and rollbacks.
+            statement = statement.where(
+                Deployment.artifact_id.in_(
+                    select(Artifact.id).where(
+                        Artifact.organization_id == organization_id,
+                        func.lower(Artifact.name) == artifact_name.strip().lower(),
+                    )
+                )
+            )
+        if device_id is not None:
+            statement = statement.where(
+                Deployment.id.in_(select(DeploymentDevice.deployment_id).where(DeploymentDevice.device_id == device_id))
+            )
 
         total = int(self.session.scalar(select(func.count()).select_from(statement.subquery())) or 0)
         statement = (
@@ -59,6 +76,20 @@ class DeploymentRepository:
             .limit(page_size)
         )
         return list(self.session.scalars(statement).all()), total
+
+    def previous_versions(self, *, deployment_id: uuid.UUID) -> list[tuple[uuid.UUID, str, str, int]]:
+        """(Deploy, artifact name, version, devices) its devices ran before it, most devices first."""
+        previous = aliased(Deployment)
+        rows = self.session.execute(
+            select(previous.id, Artifact.name, Artifact.version, func.count())
+            .select_from(DeploymentDevice)
+            .join(previous, previous.id == DeploymentDevice.previous_deployment_id)
+            .join(Artifact, Artifact.id == previous.artifact_id)
+            .where(DeploymentDevice.deployment_id == deployment_id)
+            .group_by(previous.id, Artifact.name, Artifact.version, previous.created_at)
+            .order_by(func.count().desc(), previous.created_at.desc())
+        ).all()
+        return [(row[0], row[1], row[2], int(row[3])) for row in rows]
 
     def list_devices(self, *, deployment_id: uuid.UUID) -> list[DeploymentDevice]:
         return list(
