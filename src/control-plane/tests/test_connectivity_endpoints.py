@@ -256,7 +256,7 @@ def test_routing_document_sends_unready_to_no_server_and_requires_token(
         headers=headers,
         json={
             "device_id": offline_reg["device_id"],
-            "hostname": f"offline-dd0005.{org.slug}.meteor-edge.com",
+            "hostname": f"offline-dd0015.{org.slug}.meteor-edge.com",
             "port": 80,
         },
     )
@@ -270,7 +270,7 @@ def test_routing_document_sends_unready_to_no_server_and_requires_token(
     # so its hostname does not fall through to the console.
     assert len(still["http"]["routers"]) == 2
     offline_router = still["http"]["routers"][f"app-{offline.json()['id'].replace('-', '')}"]
-    assert offline_router["rule"] == f"Host(`offline.{org.slug}.meteor-edge.com`)"
+    assert offline_router["rule"] == f"Host(`offline-dd0015.{org.slug}.meteor-edge.com`)"
     assert offline_router["service"] == "app-unavailable"
     assert still["http"]["services"]["app-unavailable"] == {"loadBalancer": {"servers": []}}
 
