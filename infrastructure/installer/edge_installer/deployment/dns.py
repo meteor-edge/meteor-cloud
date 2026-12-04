@@ -21,6 +21,9 @@ def dns_records(config: InstallationConfig, outputs: TerraformOutputs) -> list[t
         (domain, ip, "console, API (/api), MQTT (TCP 8883)"),
         (f"*.{domain}", ip, "public app URLs"),
     ]
+    if config.services.registry.enabled:
+        host = config.services.registry.public_host.strip() or f"registry.{domain}"
+        records.append((host, ip, "container registry (TCP 443)"))
     if "vpn" in config.enabled_service_names():
         port = config.services.vpn.listen_port
         records.append((wireguard_name(domain), outputs.vpn_gateway_public_ip or ip,

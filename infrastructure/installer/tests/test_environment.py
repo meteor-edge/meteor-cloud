@@ -152,6 +152,25 @@ def test_build_ansible_extra_vars_external_mqtt_uses_broker_host() -> None:
     assert extra["mqtt_public_host"] == "mqtt.example.net"
 
 
+def test_build_ansible_extra_vars_enables_registry() -> None:
+    config = load_configuration(EXAMPLE)
+    config.platform.domain = "meteor-edge.io"
+    config.services.registry.enabled = True
+    extra = build_ansible_extra_vars(config, _outputs())
+
+    assert extra["registry_enabled"] == "true"
+    assert extra["registry_public_host"] == "registry.meteor-edge.io"
+    assert extra["registry_storage_prefix"] == "registry"
+    assert extra["registry_org_quota_bytes"] == "0"
+    assert "registry_storage_bucket" not in extra
+
+
+def test_build_ansible_extra_vars_disables_registry_by_default() -> None:
+    config = load_configuration(EXAMPLE)
+    extra = build_ansible_extra_vars(config, _outputs())
+    assert extra["registry_enabled"] == "false"
+
+
 def test_build_ansible_extra_vars_disables_mqtt() -> None:
     config = load_configuration(EXAMPLE)
     config.services.mqtt.enabled = False

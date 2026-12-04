@@ -7,7 +7,8 @@ installation:
 platform:
   version: "0.2.0"
   # Public hostname. With aws.dns_zone_id, apply creates the A records.
-  domain: demo.meteor-edge.io
+  # Apex meteor-edge.io is the public website (Google). This host is the app.
+  domain: cloud.meteor-edge.io
   public_url: null
 
 aws:
@@ -42,13 +43,17 @@ services:
     # instance (instance_type, root_volume_size_gb), linked to the API host.
     placement: same_host
 
-  # Device MQTT. bundled: EMQX on the cloud_app host, TLS on 8883 (self-signed CA,
+  # Device MQTT. bundled: Mosquitto on the cloud_app host, TLS on 8883 (self-signed CA,
   # handed to devices with their credentials). external: set broker_host.
   mqtt:
     enabled: true
     broker: bundled
     allowed_client_cidrs:
       - 0.0.0.0/0
+
+  # Container registry at registry.<domain> (Traefik on 443; the * DNS record covers it).
+  registry:
+    enabled: true
 
 components:
   postgres:

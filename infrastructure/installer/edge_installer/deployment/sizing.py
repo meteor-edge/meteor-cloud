@@ -23,6 +23,8 @@ _CONTAINER_MIB: dict[str, int] = {
     "redis": 50,
     "minio": 200,
     "data_plane": 150,
+    "mosquitto": 80,
+    "registry": 80,
     "emqx": 400,
     # Observability, per component (prometheus+node-exporter, loki+alloy, alertmanager, grafana).
     "observability_metrics": 400,
@@ -76,6 +78,10 @@ def workload_units(config: InstallationConfig) -> list[str]:
         units.append("postgres")
     if config.components.redis.enabled:
         units.append("redis")
+    if config.services.registry.enabled:
+        units.append("registry")
+    if config.services.mqtt.enabled and config.services.mqtt.broker == "bundled":
+        units.extend(["data_plane", "mosquitto"])
     if config.observability.enabled:
         units.extend(f"observability_{name}" for name in config.observability.components.enabled_names())
     if config.deployment.image_source == "git":
@@ -94,6 +100,8 @@ def estimate_disk_gb(config: InstallationConfig) -> int:
     if config.services.cloud_app.enabled:
         disk += 10
     if config.deployment.image_source == "git":
+        disk += 10
+    if config.services.registry.enabled:
         disk += 10
     if config.observability.enabled:
         components = config.observability.components

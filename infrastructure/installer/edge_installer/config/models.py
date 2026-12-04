@@ -166,6 +166,19 @@ class VpnServiceSettings(BaseModel):
     root_volume_size_gb: int = Field(default=16, ge=8, le=1024)
 
 
+class RegistryServiceSettings(BaseModel):
+    """Container registry on the cloud_app host (Traefik, TCP 443). Not its own EC2."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    # Empty: registry.<platform.domain>. Set this when TLS ends at another proxy.
+    public_host: str = ""
+    storage_bucket: str = ""
+    storage_prefix: str = "registry"
+    org_quota_bytes: int = Field(default=0, ge=0)
+
+
 class MqttServiceSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -192,6 +205,7 @@ class ServicesSettings(BaseModel):
     vpn: VpnServiceSettings = Field(default_factory=VpnServiceSettings)
     # Deployed by Ansible with cloud_app, not a separate Terraform service.
     mqtt: MqttServiceSettings = Field(default_factory=MqttServiceSettings)
+    registry: RegistryServiceSettings = Field(default_factory=RegistryServiceSettings)
 
     def enabled_map(self) -> dict[str, bool]:
         return {
