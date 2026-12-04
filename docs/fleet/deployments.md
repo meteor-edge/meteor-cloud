@@ -369,6 +369,8 @@ needs **Next**. The first step says what was copied.
 artifact a workload runs was uploaded (the newest one for the device's type; `newer` in
 `GET …/devices/{id}/software`). It opens the wizard with that version, that device only, and the
 settings and secrets of the workload's current Deploy. Each workload also shows its version.
+Under **Desired** (and **Installed**, while the device still runs an earlier Deploy) a link opens
+the Deploy the version came from, where it can be rolled back, uninstalled or deployed again.
 
 The **Settings** step starts from the artifact version's install defaults and shows the
 same fields as [Run an app](../registry.md#run-an-app), by kind: a single container has
