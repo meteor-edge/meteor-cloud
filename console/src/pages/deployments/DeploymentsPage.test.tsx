@@ -55,6 +55,9 @@ vi.mock("@/api/fleet", async () => {
           },
           created_by_user_id: "user-1",
           rollback_of_deployment_id: null,
+          previous: [
+            { deployment_id: "dep-0", name: "camera-agent", version: "1.1.0", devices: 3 },
+          ],
           created_at: "2026-10-16T12:00:00Z",
           updated_at: "2026-10-16T12:00:00Z",
         },
@@ -64,6 +67,13 @@ vi.mock("@/api/fleet", async () => {
       page_size: 20,
     })),
     getArtifact: vi.fn(async () => ({ id: "art-1", name: "camera-agent", version: "1.2.0" })),
+    getDevice: vi.fn(async () => ({ id: "dev-9", name: "kiosk-9" })),
+    listArtifactPackages: vi.fn(async () => ({
+      items: [{ name: "camera-agent" }, { name: "kidapp" }],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    })),
     cancelDeployment: vi.fn(async () => ({})),
   };
 });
@@ -132,5 +142,31 @@ describe("DeploymentsPage", () => {
     // An immediate Deploy in progress offers no pause, and nothing to roll back yet.
     expect(screen.queryByRole("button", { name: /^Pause/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Rollback/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the version each Deploy replaced, linked to that Deploy", async () => {
+    renderPage();
+    expect(await screen.findByRole("link", { name: "camera-agent 1.1.0" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-0",
+    );
+  });
+
+  it("filters by artifact across its versions", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("option", { name: "kidapp" });
+    await user.selectOptions(screen.getByLabelText("Filter by artifact"), "kidapp");
+    await waitFor(() =>
+      expect(vi.mocked(listDeployments).mock.lastCall?.[2]).toMatchObject({
+        artifact_name: "kidapp",
+      }),
+    );
+  });
+
+  it("lists one device's Deploys from the device page link", async () => {
+    renderPage("/organizations/org-1/deployments?device_id=dev-9");
+    expect(await screen.findByRole("link", { name: "kiosk-9" })).toBeInTheDocument();
+    expect(vi.mocked(listDeployments).mock.calls[0][2]).toMatchObject({ device_id: "dev-9" });
   });
 });

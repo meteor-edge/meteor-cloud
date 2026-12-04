@@ -24,7 +24,6 @@ import { DeviceMqttStatus } from "@/components/fleet/DeviceMqttStatus";
 import { DeviceNetworkPanel } from "@/components/fleet/DeviceNetworkPanel";
 import { DeviceUplinkPanel } from "@/components/fleet/DeviceUplinkPanel";
 import { DeviceResourceMeters } from "@/components/fleet/DeviceResourceMeters";
-import { DeployedApps } from "@/components/apps/DeployedApps";
 import { RunAppSheet } from "@/components/apps/RunAppSheet";
 import { DeviceSoftwarePanel } from "@/components/fleet/DeviceSoftwarePanel";
 import { DeviceTelemetryCharts } from "@/components/fleet/DeviceTelemetryCharts";
@@ -357,34 +356,32 @@ export function DeviceDetailPage() {
 
       <Tabs tabs={tabs} active={activeTab} onChange={selectTab} label="Device detail sections" />
 
-      {activeTab === "software" && (
-        <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">Installed software</h2>
-            {canDeploy && (
-              <Button size="sm" variant="secondary" onClick={() => setRunOpen(true)}>
-                Run an app
-              </Button>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Desired vs installed software on this device. Empty until something is deployed.
-          </p>
-          {token && (
-            <DeviceSoftwarePanel
-              token={token}
-              organizationId={organizationId}
-              deviceId={deviceId}
-              canDeploy={canDeploy}
-              deviceOnline={device.status === "online"}
-              canViewLogs={canLogs}
-            />
-          )}
+      {activeTab === "software" && token && (
+        <div className="rounded-lg border border-border bg-card p-6 shadow-glow">
+          <DeviceSoftwarePanel
+            token={token}
+            organizationId={organizationId}
+            deviceId={deviceId}
+            canDeploy={canDeploy}
+            deviceOnline={device.status === "online"}
+            canViewLogs={canLogs}
+            header={
+              <>
+                <h2 className="text-lg font-semibold">Installed software</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  What this device should run, and what it reports running.
+                </p>
+              </>
+            }
+            actions={
+              canDeploy && (
+                <Button size="sm" variant="secondary" onClick={() => setRunOpen(true)}>
+                  Run an app
+                </Button>
+              )
+            }
+          />
         </div>
-      )}
-
-      {activeTab === "software" && canDeploy && token && (
-        <DeployedApps token={token} organizationId={organizationId} deviceId={deviceId} />
       )}
 
       {runOpen && token && (

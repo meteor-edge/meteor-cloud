@@ -78,6 +78,7 @@ class DeviceSoftwareService:
             name=artifact.name,
             version=artifact.version,
             kind=deployment.kind,
+            deployed_at=deployment.created_at,
         )
 
     def _newer(self, row: DeviceSoftware) -> NewerVersion | None:

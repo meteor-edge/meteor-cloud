@@ -110,6 +110,8 @@ def list_deployments(
     service: DeploymentSvc,
     status: Annotated[str | None, Query(max_length=32)] = None,
     artifact_id: Annotated[uuid.UUID | None, Query()] = None,
+    artifact_name: Annotated[str | None, Query(max_length=120)] = None,
+    device_id: Annotated[uuid.UUID | None, Query()] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[DeploymentResponse]:
@@ -118,6 +120,8 @@ def list_deployments(
         organization_id=organization_id,
         status=status,
         artifact_id=artifact_id,
+        artifact_name=artifact_name,
+        device_id=device_id,
         page=page,
         page_size=page_size,
     )

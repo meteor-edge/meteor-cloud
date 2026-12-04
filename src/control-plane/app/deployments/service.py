@@ -57,6 +57,7 @@ from app.deployments.schemas import (
     EndpointSpec,
     PreviewCounts,
     PreviewDevice,
+    PreviousVersion,
     RollbackFailedGroup,
     RollbackPreview,
     RollbackPreviewGroup,
@@ -484,6 +485,10 @@ class DeploymentService:
             rollback_of_deployment_id=deployment.rollback_of_deployment_id,
             rolled_back=self._rolled_back(deployment),
             has_previous=self._has_previous(deployment),
+            previous=[
+                PreviousVersion(deployment_id=key, name=name, version=version, devices=count)
+                for key, name, version, count in self.deployments.previous_versions(deployment_id=deployment.id)
+            ],
             secret_names=sorted(str(name) for name in (deployment.spec or {}).get("secret_env") or []),
             uninstalled_at=deployment.uninstalled_at,
             created_at=deployment.created_at,
@@ -1098,6 +1103,8 @@ class DeploymentService:
         organization_id: uuid.UUID,
         status: str | None = None,
         artifact_id: uuid.UUID | None = None,
+        artifact_name: str | None = None,
+        device_id: uuid.UUID | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> Page[DeploymentResponse]:
@@ -1108,6 +1115,8 @@ class DeploymentService:
             organization_id=organization_id,
             status=status,
             artifact_id=artifact_id,
+            artifact_name=artifact_name,
+            device_id=device_id,
             page=page,
             page_size=page_size,
         )

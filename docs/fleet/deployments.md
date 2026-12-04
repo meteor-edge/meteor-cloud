@@ -66,7 +66,7 @@ Device-group scoped operators can only target devices in their groups.
   },
   "rollout": { "strategy": "immediate" },
   "endpoint": {
-    "hostname": "shop.acme.meteor-edge.com",
+    "hostname": "shop-2b7e0b.acme.meteor-edge.com",
     "port": 80
   }
 }
@@ -339,6 +339,19 @@ Planned OS A/B path (Mender-friendly Pi images, kind-based routing, BYO Mender):
 
 **Deployments** in the organization menu: list, detail, and a Deploy wizard
 (artifact version → settings → devices/groups → review).
+
+The list filters by **Artifact** (every version of it, `artifact_name=`) and by device
+(`device_id=`, from **All Deploys of this device** on a device's Deployment history), so the
+track of one app or one device is a click away. Under each version the list shows what that
+Deploy replaced on its devices (`previous`: `from kidapp 2`, linked to that Deploy): for a
+rollback, the version it went back from; for an update, the version a rollback of it returns to.
+
+**Version numbers.** An image tag such as `latest` is not a version. When the chosen version
+has no number in it, the wizard asks for one, suggested as the artifact's newest number plus
+one (`1.0.3` → `1.0.4`) and refused if that version exists. On **Deploy** it saves the same
+image as that numbered version (`POST …/artifacts/{id}/versions`) and deploys it, so each
+Deploy names a version you can tell apart and roll back to. A new stack version in the stack
+builder is filled in the same way.
 
 Each row of the list, and the detail page, has the actions its state allows:
 **Retry failed** (failed devices), **Rollback** (paused or finished, not rolled back yet, and

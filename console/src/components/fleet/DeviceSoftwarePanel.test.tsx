@@ -12,10 +12,11 @@ vi.mock("@/api/fleet", async () => {
     ...actual,
     listDeviceSoftware: vi.fn(),
     listEndpoints: vi.fn(),
+    listDeployedApps: vi.fn(),
   };
 });
 
-import { listDeviceSoftware, listEndpoints } from "@/api/fleet";
+import { listDeployedApps, listDeviceSoftware, listEndpoints } from "@/api/fleet";
 
 const listMock = vi.mocked(listDeviceSoftware);
 const endpointsMock = vi.mocked(listEndpoints);
@@ -99,6 +100,8 @@ describe("DeviceSoftwarePanel", () => {
     listMock.mockReset();
     endpointsMock.mockReset();
     endpointsMock.mockResolvedValue([]);
+    vi.mocked(listDeployedApps).mockReset();
+    vi.mocked(listDeployedApps).mockResolvedValue([]);
   });
 
   it("links to the app when its address is available", async () => {
@@ -219,7 +222,7 @@ describe("DeviceSoftwarePanel", () => {
     ]);
     renderPanel();
     expect(await screen.findByText("camera-agent.service")).toBeInTheDocument();
-    expect(screen.getByText("camera-agent 1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("v1.2.0")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
   });
 
@@ -395,5 +398,51 @@ describe("DeviceSoftwarePanel", () => {
     listMock.mockResolvedValue([inSyncRow()]);
     renderPanel();
     expect(await screen.findAllByRole("link", { name: /^Deploy of app/ })).toHaveLength(1);
+  });
+
+  it("labels an update to a re-pushed version of the same name without repeating it", async () => {
+    listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.0" } })]);
+    renderPanel({ canDeploy: true });
+    const update = await screen.findByRole("link", { name: "Update app to 2.0" });
+    expect(update).toHaveTextContent(/^Update$/);
+  });
+
+  it("puts an app's Edit on its row, and one Update when a newer artifact exists", async () => {
+    vi.mocked(listDeployedApps).mockResolvedValue([
+      {
+        workload_key: "app",
+        spec: { image: "r/app:2.0" },
+        repository: "app",
+        tag: "2.0",
+        tag_moved: true,
+        newer_tag: null,
+      },
+    ] as never);
+    listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.1" } })]);
+    renderPanel({ canDeploy: true });
+    expect(await screen.findByRole("button", { name: "Edit app" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Update app to 2.1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update 2.0" })).not.toBeInTheDocument();
+  });
+
+  it("lists the most recently deployed software first", async () => {
+    const at = (iso: string, key: string, id: string) =>
+      inSyncRow({
+        id,
+        workload_key: key,
+        desired: { ...inSyncRow().desired!, deployment_id: `dep-${id}`, deployed_at: iso },
+      });
+    listMock.mockResolvedValue([
+      at("2026-12-01T10:00:00Z", "alpha", "a"),
+      at("2026-12-03T10:00:00Z", "zulu", "z"),
+      at("2026-12-02T10:00:00Z", "mike", "m"),
+    ]);
+    renderPanel();
+    await screen.findByText("zulu");
+    const names = screen
+      .getAllByRole("link")
+      .map((link) => link.textContent)
+      .filter((text) => ["alpha", "mike", "zulu"].includes(text ?? ""));
+    expect(names).toEqual(["zulu", "mike", "alpha"]);
   });
 });

@@ -155,6 +155,8 @@ export type Deployment = {
   rolled_back?: boolean;
   /** A device that got this Deploy ran something before it; false for a first install (no rollback). */
   has_previous?: boolean;
+  /** What this Deploy replaced on its devices, most devices first: where a rollback goes back to. */
+  previous?: { deployment_id: string; name: string; version: string; devices: number }[];
   /** Names of the secret values stored with this Deploy (never the values). */
   secret_names?: string[];
   /** When an Uninstall removed this Deploy from its devices; rollback and retry are refused after. */
@@ -229,6 +231,10 @@ export type RollbackResponse = {
 export type DeploymentListParams = {
   status?: string;
   artifact_id?: string;
+  /** Every version of one artifact. */
+  artifact_name?: string;
+  /** Deploys that included this device. */
+  device_id?: string;
   page?: number;
   page_size?: number;
 };
@@ -360,6 +366,8 @@ export type DeploySummary = {
   name: string;
   version: string;
   kind: WorkloadKind;
+  /** When that Deploy was made. */
+  deployed_at?: string | null;
 };
 
 export type DeviceSoftware = {

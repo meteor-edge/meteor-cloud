@@ -147,11 +147,18 @@ def validate_hostname(
     device_name: str,
     reserved: frozenset[str] = frozenset(),
     allow_short_names: bool = False,
+    device_part: str = "",
 ) -> str:
-    """Normalized hostname, or HostnameRejected. An address must name this organization (and device, if it has one)."""
+    """Normalized hostname, or HostnameRejected.
+
+    An address must name this organization and this device: ``app.<device>.<org>`` or, for a name
+    of its own, one ending in the device's MAC suffix or name (``shop-2b7e0b.<org>``), so two
+    devices never compete for one address. ``device_part`` is the MAC suffix (``device_address_part``).
+    """
     labels = parse_hostname(hostname, apps_base_domain=apps_base_domain, reserved=reserved)
     domain = normalize_domain(apps_base_domain)
     org = dns_label(org_slug, "org")
+    device = dns_label(device_name, "device")
     if len(labels) == 1:
         if not allow_short_names:
             raise HostnameRejected("invalid", f"Add your organization: {labels[0]}.{org}.{domain}.")
@@ -164,12 +171,22 @@ def validate_hostname(
                 "reserved", f"The organization name '{org}' is reserved, so use the suggested address instead."
             )
     else:
-        device = dns_label(device_name, "device")
         if labels[2] != org or labels[1] != device:
             raise HostnameRejected(
                 "not_yours", f"An app.device.organization address must end in .{device}.{org}.{domain}."
             )
+    if len(labels) < 3:
+        _require_device_in_name(labels, device_parts=(device_part or device, device), rest=labels[1:] + [domain])
     return normalize_hostname(hostname)
+
+
+def _require_device_in_name(labels: list[str], *, device_parts: tuple[str, ...], rest: list[str]) -> None:
+    """A name of its own must end in ``-<MAC suffix>`` (or ``-<device name>``), e.g. ``shop-2b7e0b``."""
+    name = labels[0]
+    if any(name == part or name.endswith(f"-{part}") for part in device_parts if part):
+        return
+    example = ".".join([f"{name[: 62 - len(device_parts[0])]}-{device_parts[0]}", *rest])
+    raise HostnameRejected("no_device", f"The address must name this device, e.g. {example}.")
 
 
 def tls_domain(hostname: str, *, apps_base_domain: str) -> str:

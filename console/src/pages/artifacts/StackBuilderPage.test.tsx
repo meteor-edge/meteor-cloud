@@ -69,16 +69,22 @@ function renderPage(path = "/organizations/org-1/artifacts/stacks/new") {
 
 beforeEach(() => {
   vi.mocked(listDeviceTypes).mockResolvedValue([]);
-  vi.mocked(listArtifacts).mockResolvedValue({
-    items: [{ image_ref: "registry.example.com/acme/camera-app:1.4" }],
-    total: 1,
-    page: 1,
-    page_size: 100,
-  } as never);
+  setStackVersions([]);
   vi.mocked(saveStack).mockReset();
   vi.mocked(getStackFiles).mockResolvedValue([]);
   vi.mocked(previewStack).mockReset();
 });
+
+/** Registry images for the image pickers; ``versions`` are the stack's saved versions so far. */
+function setStackVersions(versions: string[]) {
+  vi.mocked(listArtifacts).mockImplementation(async (_token, _org, params) => {
+    const items =
+      params?.kind === "docker_compose"
+        ? versions.map((version) => ({ kind: "docker_compose", name: params.name, version }))
+        : [{ image_ref: "registry.example.com/acme/camera-app:1.4", version: "1.4" }];
+    return { items, total: items.length, page: 1, page_size: 100 } as never;
+  });
+}
 
 describe("StackBuilderPage", () => {
   it("opens a new stack on Upload stack, the first tab, with compose.yaml in the tree", async () => {
@@ -152,7 +158,7 @@ describe("StackBuilderPage", () => {
     await waitFor(() => expect(screen.getByText("Versions page")).toBeInTheDocument());
     expect(saveStack).toHaveBeenCalledWith("t", "org-1", {
       name: "camera-stack",
-      version: undefined,
+      version: "1",
       services: [{ name: "app", image: "nginx:1.27" }],
       secret_env: [],
       device_type_ids: [],
@@ -250,16 +256,20 @@ describe("StackBuilderPage", () => {
       compose: "",
       warnings: [],
     } as never);
+    setStackVersions(["1.0.3", "1.0.2"]);
     const user = userEvent.setup();
     renderPage("/organizations/org-1/artifacts/stacks/new?from=a1");
     expect(await screen.findByText("New version of camera-stack")).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toBeDisabled();
+    // The previous version, counted up: the user may still type another.
+    await waitFor(() => expect(screen.getByLabelText("Version")).toHaveValue("1.0.4"));
     expect(screen.getByLabelText("Image")).toHaveValue("nginx:1.27");
     await user.click(screen.getByRole("button", { name: "Save stack" }));
     await waitFor(() => expect(saveStack).toHaveBeenCalled());
     // The digest is pinned again on save, so a changed tag is not stuck on the old digest.
     expect(vi.mocked(saveStack).mock.calls[0][2]).toMatchObject({
       name: "camera-stack",
+      version: "1.0.4",
       device_type_ids: ["dt-1"],
       services: [{ name: "web", image: "nginx:1.27" }],
     });
@@ -454,7 +464,9 @@ describe("StackBuilderPage", () => {
       screen.getByLabelText("Stack archive"),
       new File(["zip"], "site.zip", { type: "application/zip" }),
     );
-    await waitFor(() => expect(screen.getByLabelText("Stack files")).toHaveTextContent("nginx.conf"));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Stack files")).toHaveTextContent("nginx.conf"),
+    );
     expect(screen.getByLabelText("Name")).toHaveValue("site");
     await user.click(screen.getByRole("tab", { name: "Form" }));
     expect(screen.getByLabelText("Service name")).toHaveValue("web");
@@ -553,5 +565,23 @@ describe("StackBuilderPage", () => {
     await user.click(screen.getByRole("button", { name: "Open old.conf" }));
     fireEvent.change(screen.getByLabelText("Content of old.conf"), { target: { value: "z" } });
     expect(screen.getByLabelText("Content of old.conf")).toHaveValue("z");
+  });
+
+  it("refuses a version the stack already has", async () => {
+    vi.mocked(getArtifact).mockResolvedValue({
+      id: "a1",
+      name: "camera-stack",
+      device_type_ids: [],
+      spec: { project_name: "camera-stack", services: [{ name: "web", image: "nginx:1.27" }] },
+    } as never);
+    setStackVersions(["2", "1"]);
+    const user = userEvent.setup();
+    renderPage("/organizations/org-1/artifacts/stacks/new?from=a1");
+    await waitFor(() => expect(screen.getByLabelText("Version")).toHaveValue("3"));
+    await user.clear(screen.getByLabelText("Version"));
+    await user.type(screen.getByLabelText("Version"), "2");
+    expect(screen.getByRole("alert")).toHaveTextContent("camera-stack 2 already exists");
+    await user.click(screen.getByRole("button", { name: "Save stack" }));
+    expect(saveStack).not.toHaveBeenCalled();
   });
 });

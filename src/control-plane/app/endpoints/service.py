@@ -79,6 +79,11 @@ class EndpointService:
             device_name=device.name,
             reserved=self.settings.reserved_app_names,
             allow_short_names=self.settings.apps_allow_short_names,
+            device_part=device_address_part(
+                mac_addresses=list(device.mac_addresses or []),
+                serial_number=device.serial_number,
+                device_name=device.name,
+            ),
         )
 
     def check_hostname(

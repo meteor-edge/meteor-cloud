@@ -22,6 +22,8 @@ class DeploySummary(BaseModel):
     name: str
     version: str
     kind: WorkloadKind
+    # When that Deploy was made: the device page lists its software newest Deploy first.
+    deployed_at: datetime | None = None
 
 
 class NewerVersion(BaseModel):

@@ -18,7 +18,11 @@ import {
 import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
 import { DeviceTypeChecklist } from "@/components/artifacts/DeviceTypeChecklist";
-import { artifactVersionsPath } from "@/components/artifacts/artifactTypes";
+import {
+  artifactVersionsPath,
+  nextFreeVersion,
+  versionTaken,
+} from "@/components/artifacts/artifactTypes";
 import { StackFilesEditor } from "@/components/stacks/StackFilesEditor";
 import { StackServiceForm } from "@/components/stacks/StackServiceForm";
 import { Button } from "@/components/ui/button";
@@ -78,7 +82,8 @@ export function StackBuilderPage() {
   // A new stack opens on Upload stack, the first tab; a new version of one on its Form.
   const [tab, setTab] = useState<Tab>(fromId ? "form" : "files");
   const [name, setName] = useState("");
-  const [version, setVersion] = useState("");
+  // null: the suggested next version (the newest number plus one), until the user types one.
+  const [typedVersion, setVersion] = useState<string | null>(null);
   // Kept from the source version: the devices' workload stays the same one.
   const [projectName, setProjectName] = useState<string | undefined>(undefined);
   // Settings the builder does not edit, kept from the source version: stack env, health check, MeteorCloud.
@@ -115,6 +120,30 @@ export function StackBuilderPage() {
       listArtifacts(token!, organizationId, { source: "registry_image", page_size: 100 }),
     enabled: Boolean(token && organizationId),
   });
+  // The stack's versions so far: the next number is suggested from them and a duplicate is refused.
+  const stackName = name.trim();
+  const versionsQuery = useQuery({
+    queryKey: ["artifacts", organizationId, { kind: "docker_compose", name: stackName }, token],
+    queryFn: () =>
+      listArtifacts(token!, organizationId, {
+        kind: "docker_compose",
+        name: stackName,
+        page_size: 100,
+      }),
+    enabled: Boolean(token && organizationId && stackName),
+  });
+  const existingVersions = useMemo(
+    () => (versionsQuery.data?.items ?? []).map((item) => item.version),
+    [versionsQuery.data],
+  );
+  const version = typedVersion ?? (stackName ? nextFreeVersion(existingVersions) : "");
+  const versionProblem = !version.trim()
+    ? stackName
+      ? "Enter a version."
+      : null
+    : versionTaken(version, existingVersions)
+      ? `${stackName} ${version.trim()} already exists. Choose another version.`
+      : null;
   const fromQuery = useQuery({
     queryKey: ["artifact", organizationId, fromId, token],
     queryFn: () => getArtifact(token!, organizationId, fromId!),
@@ -331,6 +360,10 @@ export function StackBuilderPage() {
 
   async function onSave() {
     if (!token) return;
+    if (versionProblem) {
+      setError(versionProblem);
+      return;
+    }
     const current = currentServices();
     if (!current) return;
     setError(null);
@@ -447,9 +480,22 @@ export function StackBuilderPage() {
           <Input
             id="stack-version"
             value={version}
-            placeholder="Next number"
+            placeholder="1"
+            aria-invalid={Boolean(versionProblem)}
             onChange={(event) => setVersion(event.target.value)}
           />
+          {versionProblem ? (
+            <p role="alert" className="mt-1 text-xs text-destructive">
+              {versionProblem}
+            </p>
+          ) : (
+            existingVersions.length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Newest: {existingVersions[0]}. Change the number if you like; each version is used
+                once.
+              </p>
+            )
+          )}
         </div>
         <div>
           <Label htmlFor="stack-description">Description</Label>
