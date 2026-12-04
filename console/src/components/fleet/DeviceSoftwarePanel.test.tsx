@@ -364,4 +364,36 @@ describe("DeviceSoftwarePanel", () => {
     expect(await screen.findByText("v2.0")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Update app/ })).not.toBeInTheDocument();
   });
+
+  it("links each version to the Deploy it came from, for rollback or uninstall", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({
+        desired: {
+          deployment_id: "dep-2",
+          deployment_name: "Kid app v2",
+          artifact_id: "art-2",
+          name: "app",
+          version: "2.1",
+          kind: "docker",
+        },
+        sync_status: "updating",
+      }),
+    ]);
+    renderPanel();
+    expect(await screen.findByRole("link", { name: "Deploy of app: Kid app v2" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-2",
+    );
+    // Still running the previous Deploy: that one is linked too.
+    expect(screen.getByRole("link", { name: "Deploy of app: app 2.0" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-1",
+    );
+  });
+
+  it("links one Deploy when desired and installed are the same", async () => {
+    listMock.mockResolvedValue([inSyncRow()]);
+    renderPanel();
+    expect(await screen.findAllByRole("link", { name: /^Deploy of app/ })).toHaveLength(1);
+  });
 });

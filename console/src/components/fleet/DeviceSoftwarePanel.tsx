@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpCircle, RefreshCw } from "lucide-react";
+import { ArrowUpCircle, RefreshCw, Rocket } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fleet";
@@ -39,6 +39,29 @@ function deployLabel(item: DeviceSoftware["desired"]): string {
     return "—";
   }
   return `${item.name} ${item.version}`;
+}
+
+/** The Deploy a workload came from: its page has Rollback, Uninstall and Deploy again. */
+function DeployLink({
+  organizationId,
+  summary,
+  workload,
+}: {
+  organizationId: string;
+  summary: NonNullable<DeviceSoftware["desired"]>;
+  workload: string;
+}) {
+  return (
+    <Link
+      to={`/organizations/${organizationId}/deployments/${summary.deployment_id}`}
+      aria-label={`Deploy of ${workload}: ${summary.deployment_name || `${summary.name} ${summary.version}`}`}
+      title="Open this Deploy to roll back, uninstall or deploy again"
+      className="mt-1 flex items-center gap-1 text-xs text-link hover:underline"
+    >
+      <Rocket className="h-3 w-3 shrink-0" />
+      <span className="break-all">{summary.deployment_name || "Deploy"}</span>
+    </Link>
+  );
 }
 
 type DeviceSoftwarePanelProps = {
@@ -202,9 +225,26 @@ export function DeviceSoftwarePanel({
                       </a>
                     ))}
                 </td>
-                <td className="px-4 py-3">{deployLabel(row.desired)}</td>
+                <td className="px-4 py-3">
+                  {deployLabel(row.desired)}
+                  {row.desired && (
+                    <DeployLink
+                      organizationId={organizationId}
+                      summary={row.desired}
+                      workload={row.workload_key}
+                    />
+                  )}
+                </td>
                 <td className="px-4 py-3">
                   {row.installed ? deployLabel(row.installed) : row.installed_version || "—"}
+                  {row.installed &&
+                    row.installed.deployment_id !== row.desired?.deployment_id && (
+                      <DeployLink
+                        organizationId={organizationId}
+                        summary={row.installed}
+                        workload={row.workload_key}
+                      />
+                    )}
                 </td>
                 <td className="px-4 py-3">
                   {SYNC_LABELS[row.sync_status] ?? row.sync_status}
