@@ -161,7 +161,7 @@ services:
     container_name: app
     env_file: .env
     volumes:
-      - ./config:/config
+      - ../config:/config
       - /data
     network_mode: bridge
     deploy:
@@ -177,12 +177,37 @@ volumes:
     expect(warnings.join("\n")).toMatch(/build is not supported: devices only pull images/);
     expect(warnings.join("\n")).toMatch(/container_name was left out/);
     expect(warnings.join("\n")).toMatch(/env_file is not supported/);
-    expect(warnings.join("\n")).toMatch(/\.\/config is a path next to the Compose file/);
+    expect(warnings.join("\n")).toMatch(/\.\.\/config is outside the stack's folder/);
     expect(warnings.join("\n")).toMatch(/anonymous volume \/data/);
     expect(warnings.join("\n")).toMatch(/network_mode bridge is not supported/);
     expect(warnings.join("\n")).toMatch(/deploy settings other than resource limits/);
     expect(warnings.join("\n")).toMatch(/secrets is not supported/);
     expect(warnings.join("\n")).toMatch(/Settings of volume data/);
+  });
+
+  it("reads ./ mounts as stack files, in the order the server writes them", () => {
+    const { services, warnings } = composeToStack(`
+services:
+  web:
+    image: nginx:1.27
+    volumes:
+      - cache:/var/cache/nginx
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - type: bind
+        source: ./html/
+        target: /usr/share/nginx/html
+      - /opt/logs:/var/log/nginx
+`);
+    expect(warnings).toEqual([
+      "web: ./html is mounted read-only on devices; keep data a service writes in a named volume.",
+    ]);
+    expect(services[0].files).toEqual([
+      "./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro",
+      "./html:/usr/share/nginx/html:ro",
+    ]);
+    expect(stackToCompose(services)).toContain(
+      "      - cache:/var/cache/nginx\n      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro\n      - ./html:/usr/share/nginx/html:ro\n      - /opt/logs:/var/log/nginx",
+    );
   });
 
   it("refuses text that is not a Compose file", () => {

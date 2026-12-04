@@ -10,6 +10,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,7 +25,10 @@ type Project struct {
 	// References are the ${NAME}s used in environment values: the device fills
 	// them from the stack's env or secrets.
 	References []string
-	Warnings   []string
+	// Files are the project's own files and folders that services mount
+	// ("nginx/nginx.conf", "html"), relative to dir: the stack ships them.
+	Files    []string
+	Warnings []string
 }
 
 // Build is a service built from source before the push.
@@ -49,8 +53,8 @@ var (
 )
 
 // Read converts the JSON of `docker compose config --no-interpolate`. dir is
-// the project's directory: its files are not shipped, so binds into it are
-// refused. lookup fills ${VAR}s in image names only (tags often come from the
+// the project's directory: binds of its files become file mounts of the
+// stack (Project.Files), which ships them. lookup fills ${VAR}s in image names only (tags often come from the
 // environment); everything else keeps its references, so no local secret ends
 // up in the stack. Like os.LookupEnv it says whether a variable is set: set
 // but empty is not the same as unset for ${VAR-default}.
@@ -196,12 +200,15 @@ func (p *Project) service(name string, raw map[string]any, dir string, lookup Lo
 		out["expose"] = expose
 	}
 
-	volumes, binds, err := p.volumes(name, dir, raw["volumes"])
+	volumes, files, binds, err := p.volumes(name, dir, raw["volumes"])
 	if err != nil {
 		return nil, err
 	}
 	if len(volumes) > 0 {
 		out["volumes"] = volumes
+	}
+	if len(files) > 0 {
+		out["files"] = files
 	}
 	if len(binds) > 0 {
 		out["binds"] = binds
@@ -369,13 +376,13 @@ func (p *Project) ports(service string, v any) (ports, expose []string, err erro
 	return ports, expose, nil
 }
 
-func (p *Project) volumes(service, dir string, v any) (volumes, binds []string, err error) {
+func (p *Project) volumes(service, dir string, v any) (volumes, files, binds []string, err error) {
 	list, _ := v.([]any)
 	cwd := filepath.Clean(dir)
 	for _, item := range list {
 		m, ok := item.(map[string]any)
 		if !ok {
-			return nil, nil, fmt.Errorf("volumes: unexpected %T (expected docker compose config output)", item)
+			return nil, nil, nil, fmt.Errorf("volumes: unexpected %T (expected docker compose config output)", item)
 		}
 		source, target := scalar(m["source"]), scalar(m["target"])
 		ro, _ := m["read_only"].(bool)
@@ -391,8 +398,23 @@ func (p *Project) volumes(service, dir string, v any) (volumes, binds []string, 
 			}
 			volumes = append(volumes, source+":"+target+suffix)
 		case "bind":
-			if dir != "" && (source == cwd || strings.HasPrefix(source, cwd+string(filepath.Separator))) {
-				return nil, nil, fmt.Errorf("%s is a file of this project; a stack ships no files, so put it in the image or use a named volume", source)
+			if source != "" {
+				source = filepath.Clean(source) // so "<project>/../x" is not taken for a project file
+			}
+			if dir != "" && source == cwd {
+				return nil, nil, nil, fmt.Errorf("%s is the whole project folder; mount the files or folders services need (./config:/etc/app)", source)
+			}
+			if dir != "" && strings.HasPrefix(source, cwd+string(filepath.Separator)) {
+				// A file of the project: shipped with the stack, mounted from its copy on the device.
+				rel := filepath.ToSlash(source[len(cwd)+1:])
+				if !ro {
+					p.warn("%s: ./%s is mounted read-only on devices (each version replaces it); keep data the service writes in a named volume", service, rel)
+				}
+				files = append(files, "./"+rel+":"+target+":ro")
+				if !slices.Contains(p.Files, rel) {
+					p.Files = append(p.Files, rel)
+				}
+				continue
 			}
 			binds = append(binds, filepath.ToSlash(source)+":"+target+suffix)
 		case "tmpfs":
@@ -401,7 +423,7 @@ func (p *Project) volumes(service, dir string, v any) (volumes, binds []string, 
 			p.warn("%s: volume %s of type %s left out", service, target, scalar(m["type"]))
 		}
 	}
-	return volumes, binds, nil
+	return volumes, files, binds, nil
 }
 
 func dependsOn(v any) map[string]string {

@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   downloadArtifactText,
   getArtifact,
+  getStackFiles,
+  importStackArchive,
   listArtifacts,
   listDeviceTypes,
   previewStack,
@@ -20,6 +22,8 @@ vi.mock("@/api/fleet", async () => {
   return {
     ...actual,
     getArtifact: vi.fn(),
+    getStackFiles: vi.fn(),
+    importStackArchive: vi.fn(),
     downloadArtifactText: vi.fn(),
     listArtifacts: vi.fn(),
     listDeviceTypes: vi.fn(),
@@ -72,6 +76,7 @@ beforeEach(() => {
     page_size: 100,
   } as never);
   vi.mocked(saveStack).mockReset();
+  vi.mocked(getStackFiles).mockResolvedValue([]);
   vi.mocked(previewStack).mockReset();
 });
 
@@ -283,5 +288,245 @@ describe("StackBuilderPage", () => {
     vi.mocked(downloadArtifactText).mockResolvedValue("PK\u0003\u0004binary");
     renderPage("/organizations/org-1/artifacts/stacks/new?import=zip");
     expect(await screen.findByRole("alert")).toHaveTextContent("not a plain Compose file");
+  });
+
+  it("adds a text file in the Files tab, mounts it and saves it with the stack", async () => {
+    vi.mocked(saveStack).mockResolvedValue({
+      artifact: { kind: "docker_compose", name: "web", version: "1" },
+      compose: "",
+      warnings: [],
+    } as never);
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByLabelText("Name"), "web");
+    await user.clear(screen.getByLabelText("Image"));
+    await user.type(screen.getByLabelText("Image"), "nginx:1.27");
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    expect(
+      screen.getByText(/Services mount them with a path that starts with/),
+    ).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Path in the stack"), "nginx/nginx.conf");
+    await user.click(screen.getByRole("button", { name: "New text file" }));
+    fireEvent.change(screen.getByLabelText("nginx/nginx.conf"), {
+      target: { value: "server { listen 80; }" },
+    });
+    // Not mounted yet: a warning, not an error.
+    expect(screen.getByLabelText("Stack warnings")).toHaveTextContent(
+      "nginx/nginx.conf is not mounted into any service",
+    );
+    await user.type(
+      screen.getByLabelText("Path in the container"),
+      "/etc/nginx/conf.d/default.conf",
+    );
+    await user.click(screen.getByRole("button", { name: "Mount read-only" }));
+    await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
+    expect((screen.getByLabelText("Compose file") as HTMLTextAreaElement).value).toContain(
+      "./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro",
+    );
+    await user.click(screen.getByRole("button", { name: "Save stack" }));
+    await waitFor(() => expect(saveStack).toHaveBeenCalled());
+    const payload = vi.mocked(saveStack).mock.calls[0][2];
+    expect(payload.services[0].files).toEqual([
+      "./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro",
+    ]);
+    expect(payload.files).toEqual([
+      { path: "nginx/nginx.conf", content_base64: btoa("server { listen 80; }") },
+    ]);
+  });
+
+  it("refuses to save a ./ mount without its file", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByLabelText("Name"), "web");
+    await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
+    fireEvent.change(screen.getByLabelText("Compose file"), {
+      target: {
+        value:
+          "services:\n  web:\n    image: nginx\n    volumes:\n      - ./site:/usr/share/nginx/html\n",
+      },
+    });
+    expect(await screen.findByLabelText("Stack file problems")).toHaveTextContent(
+      "web: ./site is not a file or folder of the stack",
+    );
+    expect(screen.getByRole("button", { name: "Save stack" })).toBeDisabled();
+  });
+
+  it("keeps a saved version's files and sends only the edited one", async () => {
+    vi.mocked(getArtifact).mockResolvedValue({
+      id: "v1",
+      name: "web",
+      device_type_ids: [],
+      spec: {
+        project_name: "web",
+        services: [
+          { name: "web", image: "nginx:1.27", files: ["./html:/usr/share/nginx/html:ro"] },
+        ],
+        files: [{ path: "html/index.html" }, { path: "html/logo.png" }],
+      },
+    } as never);
+    vi.mocked(getStackFiles).mockResolvedValue([
+      { path: "html/index.html", size_bytes: 4, sha256: "a".repeat(64), text: "<h1>" },
+      { path: "html/logo.png", size_bytes: 2048, sha256: "b".repeat(64), text: null },
+    ]);
+    vi.mocked(saveStack).mockResolvedValue({
+      artifact: { kind: "docker_compose", name: "web", version: "2" },
+      compose: "",
+      warnings: [],
+    } as never);
+    const user = userEvent.setup();
+    renderPage("/organizations/org-1/artifacts/stacks/new?from=v1");
+    expect(await screen.findByRole("tab", { name: "Files (2)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Files (2)" }));
+    await user.click(screen.getByRole("button", { name: "html/logo.png" }));
+    expect(screen.getByText("2.0 KB")).toBeInTheDocument();
+    expect(screen.getByText("b".repeat(64))).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "html/index.html" }));
+    fireEvent.change(screen.getByLabelText("html/index.html"), { target: { value: "<h1>v2" } });
+    await user.click(screen.getByRole("button", { name: "Save stack" }));
+    await waitFor(() => expect(saveStack).toHaveBeenCalled());
+    expect(vi.mocked(saveStack).mock.calls[0][2]).toMatchObject({
+      files_from: "v1",
+      files: [
+        { path: "html/index.html", content_base64: btoa("<h1>v2") },
+        { path: "html/logo.png", keep: true },
+      ],
+    });
+  });
+
+  it("imports a zip: form, files and .env offered as secrets", async () => {
+    vi.mocked(importStackArchive).mockResolvedValue({
+      compose_file: "compose.yaml",
+      compose:
+        "services:\n  web:\n    image: nginx:1.27\n    volumes:\n      - ./nginx.conf:/etc/nginx/nginx.conf:ro\n",
+      files: [
+        {
+          path: "nginx.conf",
+          size_bytes: 3,
+          sha256: "c".repeat(64),
+          text: "x;\n",
+          content_base64: "eDsK",
+        },
+      ],
+      env_files: [{ path: ".env", values: { DB_PASSWORD: "hunter2" } }],
+      warnings: [],
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.upload(
+      screen.getByLabelText("Stack archive"),
+      new File(["zip"], "site.zip", { type: "application/zip" }),
+    );
+    await waitFor(() => expect(screen.getByLabelText("Service name")).toHaveValue("web"));
+    expect(screen.getByLabelText("Name")).toHaveValue("site");
+    expect(screen.getByRole("tab", { name: "Files (1)" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Stack file problems")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Environment files")).toHaveTextContent("DB_PASSWORD");
+    await user.click(screen.getByRole("button", { name: "Make them secrets" }));
+    expect(screen.getByLabelText("Stack secrets")).toHaveTextContent("DB_PASSWORD");
+    expect(screen.queryByLabelText("Environment files")).not.toBeInTheDocument();
+  });
+
+  it("shows why an archive was refused", async () => {
+    const { ApiError } = await import("@/api/http");
+    vi.mocked(importStackArchive).mockRejectedValue(
+      new ApiError(
+        422,
+        "invalid_stack_bundle",
+        "../evil: archive paths cannot leave the archive (..).",
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.upload(screen.getByLabelText("Stack archive"), new File(["zip"], "bad.zip"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot leave the archive");
+  });
+
+  it("keeps every file of a multiple-file upload", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    await user.type(screen.getByLabelText("Path in the stack"), "html");
+    await user.upload(screen.getByLabelText("Upload stack files"), [
+      new File(["<h1>a"], "a.html"),
+      new File(["<h1>b"], "b.html"),
+    ]);
+    const list = await screen.findByLabelText("Stack files");
+    await waitFor(() => expect(list).toHaveTextContent("html/a.html"));
+    expect(list).toHaveTextContent("html/b.html");
+  });
+
+  it("does not leave YAML that does not parse for the Files tab", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
+    fireEvent.change(screen.getByLabelText("Compose file"), { target: { value: "services: [" } });
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    expect(screen.getByLabelText("Compose file")).toBeInTheDocument();
+  });
+
+  it("waits for a version's files before saving, and an import is not replaced by them", async () => {
+    vi.mocked(getArtifact).mockResolvedValue({
+      id: "v1",
+      name: "web",
+      device_type_ids: [],
+      spec: { project_name: "web", services: [{ name: "web", image: "nginx:1.27" }] },
+    } as never);
+    let resolveFiles: (value: never) => void = () => undefined;
+    vi.mocked(getStackFiles).mockReturnValue(
+      new Promise((resolve) => {
+        resolveFiles = resolve as never;
+      }),
+    );
+    vi.mocked(importStackArchive).mockResolvedValue({
+      compose_file: "compose.yaml",
+      compose: "services:\n  web:\n    image: nginx:1.28\n",
+      files: [{ path: "new.conf", size_bytes: 1, sha256: "d".repeat(64), text: "x" }],
+      env_files: [],
+      warnings: [],
+    });
+    const user = userEvent.setup();
+    renderPage("/organizations/org-1/artifacts/stacks/new?from=v1");
+    expect(await screen.findByText("New version of web")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save stack" })).toBeDisabled();
+    await user.upload(screen.getByLabelText("Stack archive"), new File(["zip"], "web.zip"));
+    expect(await screen.findByRole("tab", { name: "Files (1)" })).toBeInTheDocument();
+    await act(async () => {
+      resolveFiles([
+        { path: "old.conf", size_bytes: 1, sha256: "e".repeat(64), text: "y" },
+      ] as never);
+    });
+    await user.click(screen.getByRole("tab", { name: "Files (1)" }));
+    expect(screen.getByLabelText("Stack files")).toHaveTextContent("new.conf");
+    expect(screen.getByLabelText("Stack files")).not.toHaveTextContent("old.conf");
+  });
+
+  it("does not let files be edited before a version's files load", async () => {
+    vi.mocked(getArtifact).mockResolvedValue({
+      id: "v1",
+      name: "web",
+      device_type_ids: [],
+      spec: { project_name: "web", services: [{ name: "web", image: "nginx:1.27" }] },
+    } as never);
+    let resolveFiles: (value: never) => void = () => undefined;
+    vi.mocked(getStackFiles).mockReturnValue(
+      new Promise((resolve) => {
+        resolveFiles = resolve as never;
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage("/organizations/org-1/artifacts/stacks/new?from=v1");
+    expect(await screen.findByText("New version of web")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /^Files/ }));
+    expect(screen.getByText("Loading the stack's files…")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Path in the stack")).not.toBeInTheDocument();
+    await act(async () => {
+      resolveFiles([
+        { path: "old.conf", size_bytes: 1, sha256: "e".repeat(64), text: "y" },
+      ] as never);
+    });
+    await user.type(await screen.findByLabelText("Path in the stack"), "new.conf");
+    await user.click(screen.getByRole("button", { name: "New text file" }));
+    expect(screen.getByLabelText("Stack files")).toHaveTextContent("old.conf");
+    expect(screen.getByLabelText("Stack files")).toHaveTextContent("new.conf");
   });
 });

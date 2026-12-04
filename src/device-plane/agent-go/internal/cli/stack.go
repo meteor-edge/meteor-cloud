@@ -248,6 +248,7 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 	}
 	var services []map[string]any
 	var references []string
+	var files []registry.StackFile
 	name := o.name
 	var latest *registry.Stack
 	getLatest := func() error {
@@ -281,6 +282,15 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 			return registry.StackSave{}, errors.New("give the stack a --name (the Compose file has no project name)")
 		}
 		project, services, references = p.Name, p.Services, p.References
+		if len(p.Files) > 0 {
+			dir, err := filepath.Abs(filepath.Dir(file))
+			if err != nil {
+				return registry.StackSave{}, err
+			}
+			if files, err = stackFiles(dir, p.Files); err != nil {
+				return registry.StackSave{}, err
+			}
+		}
 		if err := getLatest(); err != nil {
 			return registry.StackSave{}, err
 		}
@@ -314,12 +324,21 @@ func buildStack(ctx context.Context, env *Env, d registry.Docker, api stackClien
 			return registry.StackSave{}, fmt.Errorf("there is no stack named %s", name)
 		}
 		services = servicesOf(latest.Spec)
+		// The new version ships the same files, copied on the server.
+		if files = keptFiles(latest.Spec); len(files) > 0 {
+			if latest.ID == "" {
+				return registry.StackSave{}, fmt.Errorf("the server did not say which version of %s has its files", name)
+			}
+		}
 	}
 	if err := applySets(services, o.sets); err != nil {
 		return registry.StackSave{}, err
 	}
 
-	save := registry.StackSave{Name: name, Version: o.version, Services: services}
+	save := registry.StackSave{Name: name, Version: o.version, Services: services, Files: files}
+	if file == "" && len(files) > 0 {
+		save.FilesFrom = latest.ID
+	}
 	if o.description != "" {
 		save.Description = &o.description
 	}

@@ -136,13 +136,126 @@ def check_binds(value: list[str]) -> list[str]:
     return value
 
 
-def check_one_mount_per_path(volumes: list[str], binds: list[str]) -> None:
-    """A named volume and a host path never share a container path; ValueError otherwise."""
+def check_one_mount_per_path(volumes: list[str], binds: list[str], files: list[str] | None = None) -> None:
+    """Named volumes, host paths and bundle files never share a container path; ValueError otherwise."""
     volume_targets = {entry.split(":")[1].rstrip("/") for entry in volumes}
     for entry in binds:
         target = entry.split(":")[1].rstrip("/")
         if target in volume_targets:
             raise ValueError(f"a volume and a host path are both mounted at {target}")
+    taken = volume_targets | {entry.split(":")[1].rstrip("/") for entry in binds}
+    for entry in files or []:
+        target = entry.split(":")[1].rstrip("/")
+        if target in taken:
+            raise ValueError(f"a stack file and another mount are both at {target}")
+
+
+# A file of a stack bundle: "nginx/nginx.conf", relative to the stack root (where compose.yaml is).
+_BUNDLE_PART_RE = re.compile(r"[A-Za-z0-9_@+=,.-][A-Za-z0-9_ @+=,.~-]*")
+BUNDLE_PATH_MAX = 255
+# Names at the root that the bundle's own Compose file uses.
+RESERVED_BUNDLE_PATHS = frozenset({"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"})
+
+
+def bundle_path_problem(path: str) -> str | None:
+    """Why ``path`` cannot be a file of a stack bundle, or None.
+
+    Paths are relative with "/" between parts: no leading "/", no "." or ".." parts, no
+    backslash, no empty part and no control characters, at most 255 characters.
+    """
+    if not path or len(path) > BUNDLE_PATH_MAX:
+        return f"{path!r}: a file path has 1 to {BUNDLE_PATH_MAX} characters"
+    if path.startswith("/") or "\\" in path or ":" in path:
+        return f"{path!r}: give a path relative to the stack, with / between folders and no :"
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return f"{path!r}: a file path has no empty, . or .. parts"
+    if any(_BUNDLE_PART_RE.fullmatch(part) is None or part.endswith(" ") for part in parts):
+        return f"{path!r}: use letters, digits, spaces and . _ - @ + = , ~ in file names"
+    if parts[0] in RESERVED_BUNDLE_PATHS:
+        return f"{path}: the stack's Compose file is written at {parts[0]}; give the file another name"
+    return None
+
+
+# "./nginx/nginx.conf:/etc/nginx/nginx.conf:ro": a file or folder of the bundle mounted into a service.
+_FILE_MOUNT_RE = re.compile(r"\./([^:\s][^:]*?)/*:(/[^:\s]+)(:ro|:rw)?")
+
+
+def check_file_mounts(value: list[str]) -> list[str]:
+    """``./path/in/stack:/path/in/container[:ro]`` entries, one per target, always read-only; ValueError otherwise.
+
+    The stack's files are replaced with each version, so they are mounted read-only: data a
+    service writes belongs in a named volume. An entry without ``:ro`` is stored with it.
+    """
+    targets = set()
+    out = []
+    for entry in value:
+        if "$" in entry:
+            # Compose would fill it in on the device, after these checks.
+            raise ValueError(f"{entry!r}: write the paths out; ${{...}} is not allowed in file mounts")
+        match = _FILE_MOUNT_RE.fullmatch(entry)
+        if match is None:
+            raise ValueError(f"{entry!r} is not ./path/in/stack:/path/in/container or ...:ro")
+        problem = bundle_path_problem(match[1])
+        if problem:
+            raise ValueError(problem)
+        target = match[2].rstrip("/")
+        if any(part in (".", "..") for part in target.split("/")):
+            raise ValueError(f"{entry!r}: the container path has no . or .. parts")
+        if not target or target == "/run" or target.startswith("/run/secrets"):
+            raise ValueError(f"nothing can be mounted at {match[2]}")
+        if target in targets:
+            raise ValueError(f"two stack files are mounted at {target}")
+        if match[3] == ":rw":
+            raise ValueError(
+                f"{entry!r}: stack files are mounted read-only (each version replaces them); "
+                "keep data a service writes in a named volume"
+            )
+        targets.add(target)
+        out.append(f"./{match[1]}:{match[2]}:ro")
+    return out
+
+
+def file_mount_source(entry: str) -> str:
+    """The stack path of a file mount: "./nginx/:/etc/nginx" is "nginx"."""
+    return entry.split(":", 1)[0][2:].rstrip("/")
+
+
+class BundleFile(BaseModel):
+    """One file of a stack bundle, as the signed spec lists it (the agent checks each one)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=BUNDLE_PATH_MAX)
+    size_bytes: int = Field(ge=0)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, value: str) -> str:
+        problem = bundle_path_problem(value)
+        if problem:
+            raise ValueError(problem)
+        return value
+
+
+def missing_file_mounts(services: list[dict[str, Any]], paths: set[str]) -> list[tuple[str, str]]:
+    """(service, entry) of file mounts with no bundle file at that path or under that folder."""
+    folders = {"/".join(path.split("/")[:end]) for path in paths for end in range(1, path.count("/") + 1)}
+    return [
+        (service["name"], entry)
+        for service in services
+        for entry in service.get("files") or []
+        if file_mount_source(entry) not in paths and file_mount_source(entry) not in folders
+    ]
+
+
+def unmounted_files(services: list[dict[str, Any]], paths: set[str]) -> list[str]:
+    """Bundle files that no service mounts (themselves or a folder they are in)."""
+    sources = {file_mount_source(entry) for service in services for entry in service.get("files") or []}
+    return sorted(
+        path for path in paths if not any(path == source or path.startswith(source + "/") for source in sources)
+    )
 
 
 class DockerResources(BaseModel):
@@ -287,6 +400,8 @@ class StackService(BaseModel):
     devices: list[str] = Field(default_factory=list, max_length=20)
     # "/opt/models:/models:ro": a path on the device mounted into the container.
     binds: list[str] = Field(default_factory=list, max_length=20)
+    # "./nginx/nginx.conf:/etc/nginx/nginx.conf:ro": a file or folder of the stack bundle (spec files).
+    files: list[str] = Field(default_factory=list, max_length=50)
     # "host": share the device's network (other services cannot reach it by name).
     network_mode: Literal["host"] | None = None
     privileged: bool = False
@@ -301,9 +416,14 @@ class StackService(BaseModel):
     def _check_binds(cls, value: list[str]) -> list[str]:
         return check_binds(value)
 
+    @field_validator("files")
+    @classmethod
+    def _check_files(cls, value: list[str]) -> list[str]:
+        return check_file_mounts(value)
+
     @model_validator(mode="after")
     def _one_mount_per_path(self) -> StackService:
-        check_one_mount_per_path(self.volumes, self.binds)
+        check_one_mount_per_path(self.volumes, self.binds, self.files)
         return self
 
     @model_validator(mode="after")
@@ -414,6 +534,34 @@ class DockerComposeSpec(BaseModel):
     services: list[StackService] = Field(default_factory=list, max_length=30)
     # Secret ${VAR}s of the file: values are given with each Deploy and kept encrypted (deploy secrets).
     secret_env: list[str] = Field(default_factory=list, max_length=100)
+    # A stack bundle: files shipped next to compose.yaml in the artifact's zip (app/artifacts/stack_bundles.py).
+    files: list[BundleFile] = Field(default_factory=list, max_length=1000)
+
+    @field_validator("files")
+    @classmethod
+    def _check_files(cls, value: list[BundleFile]) -> list[BundleFile]:
+        paths = [item.path for item in value]
+        if len(set(paths)) != len(paths):
+            raise ValueError("files lists each path once")
+        lowered = {path.lower() for path in paths}
+        prefixes = {"/".join(path.split("/")[:end]) for path in paths for end in range(1, path.count("/") + 1)}
+        clash = sorted(set(paths) & prefixes)
+        if clash:
+            raise ValueError(f"{clash[0]} is a file and a folder")
+        if len(lowered) != len(paths):
+            raise ValueError("two files differ only in upper and lower case")
+        return sorted(value, key=lambda item: item.path)
+
+    @model_validator(mode="after")
+    def _file_mounts_have_files(self) -> DockerComposeSpec:
+        services = [service.model_dump() for service in self.services]
+        missing = missing_file_mounts(services, {item.path for item in self.files})
+        if missing:
+            service, entry = missing[0]
+            raise ValueError(
+                f"{service}: ./{file_mount_source(entry)} is not a file or folder of the stack; add it in Files"
+            )
+        return self
 
     @field_validator("secret_env")
     @classmethod
@@ -466,7 +614,7 @@ def normalize_spec(model: type[BaseModel], spec: dict[str, Any]) -> dict[str, An
         validated.pop("health_check", None)
     if validated.get("meteorcloud") is None:
         validated.pop("meteorcloud", None)
-    for optional in ("volumes", "resources", "secret_env", "registry_images", "services", "devices", "binds"):
+    for optional in ("volumes", "resources", "secret_env", "registry_images", "services", "devices", "binds", "files"):
         if not validated.get(optional):
             validated.pop(optional, None)
     if validated.get("privileged") is False:

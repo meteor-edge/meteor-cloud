@@ -1,7 +1,8 @@
 """Stacks: Compose files the control plane renders from the stack builder's services.
 
 A stack is a ``docker_compose`` artifact whose spec has ``services``. Devices get the
-rendered file exactly as they get an uploaded one, so the agent needs nothing new: images
+rendered file exactly as they get an uploaded one (in a zip with the stack's files when it has
+any, app/artifacts/stack_bundles.py): images
 of this platform's registry are listed in ``registry_images`` (pulled by digest and tagged
 with the name the file uses), other images are written as ``name:tag@sha256:…``.
 
@@ -15,6 +16,8 @@ import json
 import re
 from dataclasses import dataclass
 from typing import Any
+
+from app.artifacts.kinds import unmounted_files
 
 # Environment variable names that usually hold a secret.
 _SECRET_NAME = re.compile(r"PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL")
@@ -77,6 +80,19 @@ def host_network_warnings(spec: dict[str, Any]) -> list[StackWarning]:
     ]
 
 
+def unmounted_file_warnings(spec: dict[str, Any]) -> list[StackWarning]:
+    """Files of the stack that no service mounts: shipped to devices but never used."""
+    paths = {str(item["path"]) for item in spec.get("files") or []}
+    return [
+        StackWarning(
+            code="unused_file",
+            message=f"{path} is not mounted into any service: devices get it, but nothing reads it.",
+            field=f"files.{path}",
+        )
+        for path in unmounted_files(spec.get("services") or [], paths)
+    ]
+
+
 def _duration(seconds: int) -> str:
     return f"{seconds}s"
 
@@ -106,8 +122,11 @@ def compose_document(spec: dict[str, Any]) -> dict[str, Any]:
             out["ports"] = list(service["ports"])
         if service.get("expose"):
             out["expose"] = list(service["expose"])
-        if service.get("volumes") or service.get("binds"):
-            out["volumes"] = list(service.get("volumes") or []) + list(service.get("binds") or [])
+        if service.get("volumes") or service.get("files") or service.get("binds"):
+            # Named volumes, then the stack's own files ("./nginx.conf:…"), then host paths.
+            out["volumes"] = (
+                list(service.get("volumes") or []) + list(service.get("files") or []) + list(service.get("binds") or [])
+            )
             volumes.update(entry.split(":", 1)[0] for entry in service.get("volumes") or [])
         if service.get("devices"):
             out["devices"] = list(service["devices"])

@@ -229,6 +229,21 @@ func TestStackPushSetAloneBumpsTheSavedStack(t *testing.T) {
 	}
 }
 
+func TestStackPushSetAloneKeepsTheStacksFiles(t *testing.T) {
+	env, _, stderr, fake, _ := stackEnv(t, "")
+	fake.latest = &registry.Stack{ID: "v1-id", Name: "web", Spec: map[string]any{"project_name": "web",
+		"services": []any{map[string]any{"name": "web", "image": stackHost + "/acme/web:1.0", "files": []any{"./nginx.conf:/etc/nginx/nginx.conf:ro"}}},
+		"files":    []any{map[string]any{"path": "nginx.conf", "size_bytes": float64(3), "sha256": strings.Repeat("a", 64)}},
+	}}
+	if code := runStack(context.Background(), env, []string{"push", "--name", "web", "--set", "web=:1.1"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	s := fake.pushed[0]
+	if s.FilesFrom != "v1-id" || len(s.Files) != 1 || !s.Files[0].Keep || s.Files[0].Path != "nginx.conf" {
+		t.Fatalf("files %+v from %q", s.Files, s.FilesFrom)
+	}
+}
+
 func TestStackPushDryRunTouchesNothing(t *testing.T) {
 	env, stdout, stderr, fake, calls := stackEnv(t, shopConfig)
 	stackAPI = func(context.Context, registry.Account) (stackClient, error) {

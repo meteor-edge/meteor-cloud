@@ -1,6 +1,8 @@
 // Package compose is the deploy runtime for kind "docker_compose": the
 // artifact is a compose file or a zip bundle with one, brought up as project
-// spec.project_name in its own directory. The root helper runs docker compose.
+// spec.project_name in its own directory. A stack bundle (spec.files) is
+// unpacked into a release directory of its own (release.go). The root helper
+// runs docker compose.
 package compose
 
 import (
@@ -67,7 +69,18 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	file, err := materialize(w.Artifact, dir)
+	// A stack bundle gets its own verified release directory; other artifacts
+	// are unpacked into the project directory as before.
+	files, isBundle, err := bundleFiles(w.Spec)
+	if err != nil {
+		return runtime.Result{}, err
+	}
+	var file string
+	if isBundle {
+		file, err = materializeRelease(w.Artifact, dir, files)
+	} else {
+		file, err = materialize(w.Artifact, dir)
+	}
 	if err != nil {
 		return runtime.Result{}, err
 	}
@@ -117,6 +130,14 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	}
 	if !out.OK {
 		return runtime.Result{}, runtime.Failf("docker compose up %s failed: %s", name, detail(out.Output))
+	}
+	// The services now run on this version: releases they no longer mount can go.
+	release := ""
+	if isBundle {
+		release = currentRelease(file)
+	}
+	if err := releaseUp(dir, release); err != nil {
+		return runtime.Result{}, err
 	}
 	h := r.Check(ctx, w)
 	if h.Status == runtime.Unhealthy || h.Status == runtime.Missing {
@@ -288,7 +309,8 @@ func (r Runtime) missing(ctx context.Context, name string, rows []psRow) string 
 	dir := filepath.Join(r.Dir, name)
 	req := helper.ComposeRequest{Project: name}
 	for _, n := range composeNames {
-		if st, err := os.Lstat(filepath.Join(dir, n)); err == nil && st.Mode().IsRegular() {
+		// compose.yaml of a stack bundle is a symlink into its release.
+		if st, err := os.Stat(filepath.Join(dir, n)); err == nil && st.Mode().IsRegular() {
 			req.File = filepath.Join(dir, n)
 			break
 		}

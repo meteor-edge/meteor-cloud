@@ -46,11 +46,29 @@ from app.artifacts.schemas import (
     PublicOsImage,
     PublicOsImageDeviceType,
     RunningDevice,
+    StackEnvFile,
+    StackFileOut,
+    StackFilesResponse,
+    StackImportResponse,
     StackPreviewResponse,
     StackSave,
     StackSaveResponse,
     StackUpdateOffer,
     StackWarningResponse,
+)
+from app.artifacts.stack_bundles import (
+    BUNDLE_CONTENT_TYPE,
+    BUNDLE_FILE_NAME,
+    BundleLimits,
+    as_text,
+    build_bundle,
+    check_files,
+    decode_content,
+    encode_content,
+    file_digest,
+    manifest,
+    read_archive,
+    read_bundle,
 )
 from app.artifacts.stacks import (
     COMPOSE_CONTENT_TYPE,
@@ -59,6 +77,7 @@ from app.artifacts.stacks import (
     host_network_warnings,
     render_compose,
     secret_warnings,
+    unmounted_file_warnings,
 )
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -94,6 +113,7 @@ _UNSAFE_FILE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 _COMPOSE_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 # registry_images of a DockerComposeSpec (app/artifacts/kinds.py).
 _MAX_STACK_REGISTRY_IMAGES = 20
+
 
 class ArtifactTooLargeError(AppError):
     def __init__(self, max_bytes: int) -> None:
@@ -617,7 +637,52 @@ class ArtifactService:
         return self._to_responses([artifact])[0]
 
     # ----------------------------------------------------------------- stacks
-    def _stack_spec(self, payload: StackSave) -> dict[str, Any]:
+    def _bundle_limits(self) -> BundleLimits:
+        return BundleLimits(
+            max_bytes=self.settings.stack_bundle_max_bytes,
+            max_file_bytes=self.settings.stack_bundle_max_file_bytes,
+            max_files=self.settings.stack_bundle_max_files,
+        )
+
+    def _read_stack_bundle(self, artifact: Artifact) -> dict[str, bytes]:
+        """The files of a saved stack bundle (none for a stack without files)."""
+        if not (artifact.spec or {}).get("files"):
+            return {}
+        stored = self._open(artifact)
+        data = b"".join(stored.chunks)
+        try:
+            return read_bundle(data)
+        except Exception as exc:
+            raise AppError("invalid_stack_bundle", "The stack's bundle could not be read.", status_code=500) from exc
+
+    def _stack_files(self, organization_id: uuid.UUID, payload: StackSave) -> dict[str, bytes]:
+        """The files of a stack being saved: sent content, and ``keep`` files copied from ``files_from``."""
+        files: dict[str, bytes] = {}
+        kept: dict[str, bytes] | None = None
+        for item in payload.files:
+            if item.path in files:
+                raise ValidationAppError("invalid_stack_bundle", f"{item.path} is listed twice.")
+            if item.content_base64 is not None:
+                files[item.path] = decode_content(item.path, item.content_base64)
+                continue
+            if kept is None:
+                if payload.files_from is None:
+                    raise ValidationAppError(
+                        "invalid_stack_bundle", f"{item.path}: keep needs files_from, the version to copy it from."
+                    )
+                source = self._require_artifact(organization_id, payload.files_from)
+                if source.kind != ArtifactKind.DOCKER_COMPOSE or not (source.spec or {}).get("services"):
+                    raise ValidationAppError("invalid_stack_bundle", "files_from must be a version of a stack.")
+                kept = self._read_stack_bundle(source)
+            if item.path not in kept:
+                raise ValidationAppError(
+                    "invalid_stack_bundle", f"{item.path} is not a file of the version files_from names."
+                )
+            files[item.path] = kept[item.path]
+        check_files(files, self._bundle_limits())
+        return files
+
+    def _stack_spec(self, payload: StackSave, files: dict[str, bytes] | None = None) -> dict[str, Any]:
         """The validated, normalized spec of a stack (images not pinned yet)."""
         from app.deployments.install import default_workload_name
 
@@ -635,6 +700,7 @@ class ArtifactService:
             "env": payload.env,
             "services": payload.services,
             "secret_env": payload.secret_env,
+            "files": manifest(files or {}),
         }
         if payload.health_check is not None:
             spec["health_check"] = payload.health_check
@@ -773,11 +839,54 @@ class ArtifactService:
         """Validate a stack and render its Compose file without saving or contacting a registry."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
-        spec = self._stack_spec(payload)
+        spec = self._stack_spec(payload, self._stack_files(organization_id, payload))
         return StackPreviewResponse(
             spec=spec,
             compose=render_compose(spec),
-            warnings=self._warning_responses(secret_warnings(spec) + host_network_warnings(spec)),
+            warnings=self._warning_responses(
+                secret_warnings(spec) + host_network_warnings(spec) + unmounted_file_warnings(spec)
+            ),
+        )
+
+    def stack_files(self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID) -> StackFilesResponse:
+        """The files of a stack version, for the builder's Files tab (text for small UTF-8 files)."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.read")
+        artifact = self._require_artifact(organization_id, artifact_id)
+        if artifact.kind != ArtifactKind.DOCKER_COMPOSE:
+            raise ValidationAppError("not_a_stack", "Only stacks have files.")
+        files = self._read_stack_bundle(artifact)
+        return StackFilesResponse(
+            files=[
+                StackFileOut(path=path, size_bytes=len(data), sha256=file_digest(data), text=as_text(data))
+                for path, data in sorted(files.items())
+            ]
+        )
+
+    def import_stack_archive(
+        self, *, actor: User, organization_id: uuid.UUID, data: BinaryIO, file_name: str | None
+    ) -> StackImportResponse:
+        """Read an uploaded zip or tar.gz for the builder; nothing is saved."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        limits = self._bundle_limits()
+        content = data.read(limits.max_bytes + 1)
+        bundle = read_archive(content, file_name, limits)
+        return StackImportResponse(
+            compose_file=bundle.compose_file,
+            compose=bundle.compose,
+            files=[
+                StackFileOut(
+                    path=path,
+                    size_bytes=len(item),
+                    sha256=file_digest(item),
+                    text=as_text(item),
+                    content_base64=encode_content(item),
+                )
+                for path, item in sorted(bundle.files.items())
+            ],
+            env_files=[StackEnvFile(path=path, values=values) for path, values in sorted(bundle.env_files.items())],
+            warnings=bundle.warnings,
         )
 
     def save_stack(self, *, actor: User, organization_id: uuid.UUID, payload: StackSave) -> StackSaveResponse:
@@ -853,15 +962,20 @@ class ArtifactService:
         reaches: Callable[[str], bool] | None = None,
         via_token: uuid.UUID | None = None,
     ) -> StackSaveResponse:
-        spec = self._stack_spec(payload)
+        files = self._stack_files(organization_id, payload)
+        spec = self._stack_spec(payload, files)
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
         self._check_host_access(spec, device_types)
         spec, warnings = self._pin_stack_images(require_image_read, organization_id, spec, reaches)
         # Again with the pinned images: a deploy validates the same spec.
         spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, spec) or spec
-        warnings = secret_warnings(spec) + host_network_warnings(spec) + warnings
+        warnings = secret_warnings(spec) + host_network_warnings(spec) + unmounted_file_warnings(spec) + warnings
         compose = render_compose(spec)
-        data = compose.encode()
+        # A stack with files is a zip bundle (compose.yaml and the files); devices unpack it.
+        if files:
+            data, file_name, content_type = build_bundle(compose, files), BUNDLE_FILE_NAME, BUNDLE_CONTENT_TYPE
+        else:
+            data, file_name, content_type = compose.encode(), COMPOSE_FILE_NAME, COMPOSE_CONTENT_TYPE
 
         self.artifacts.lock_names(organization_id=organization_id)
         version = payload.version or self._next_stack_version(organization_id, payload.name)
@@ -869,9 +983,9 @@ class ArtifactService:
             organization_id, payload.device_type_ids, ArtifactKind.DOCKER_COMPOSE, payload.name, version
         )
         artifact_id = uuid.uuid4()
-        key = build_storage_key(organization_id, artifact_id, COMPOSE_FILE_NAME)
+        key = build_storage_key(organization_id, artifact_id, file_name)
         try:
-            self.storage.put(key, io.BytesIO(data), content_type=COMPOSE_CONTENT_TYPE)
+            self.storage.put(key, io.BytesIO(data), content_type=content_type)
         except Exception as exc:
             self._discard_object(key)
             logger.exception("Stack upload to object storage failed", extra={"storage_key": key})
@@ -888,13 +1002,13 @@ class ArtifactService:
             source=ArtifactSource.FILE,
             spec=spec,
             description=payload.description,
-            file_name=COMPOSE_FILE_NAME,
-            content_type=COMPOSE_CONTENT_TYPE,
+            file_name=file_name,
+            content_type=content_type,
             storage_key=key,
             size_bytes=len(data),
             checksum_sha256=hashlib.sha256(data).hexdigest(),
             platforms=[],
-            metadata_={"stack": True},
+            metadata_={"stack": True, **({"bundle": True} if files else {})},
             created_by_user_id=created_by,
         )
         try:
@@ -909,6 +1023,7 @@ class ArtifactService:
                     "name": artifact.name,
                     "version": artifact.version,
                     "services": [service["name"] for service in spec["services"]],
+                    **({"files": len(files)} if files else {}),
                     "device_type_ids": [str(value) for value in payload.device_type_ids],
                     **({"registry_token_id": str(via_token)} if via_token else {}),
                 },
