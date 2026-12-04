@@ -134,6 +134,8 @@ export type HostnameSuggestion = {
   custom_domain: string;
   hostname: string;
   available: boolean;
+  /** {mac} for this device: the last six hex digits of its MAC (absent without a device). */
+  device_part?: string | null;
 };
 
 export function suggestHostname(

@@ -30,6 +30,7 @@ from app.endpoints.validation import (
     HostnameRejected,
     assert_wireguard_upstream,
     custom_name_domain,
+    device_address_part,
     normalize_domain,
     normalize_hostname,
     suggested_hostname,
@@ -144,6 +145,11 @@ class EndpointService:
             custom_domain=custom_domain,
             hostname=hostname or self._suggestion_base(organization=organization, device=device, app=app),
             available=hostname is not None,
+            device_part=device_address_part(
+                mac_addresses=list(device.mac_addresses or []),
+                serial_number=device.serial_number,
+                device_name=device.name,
+            ),
         )
 
     def _suggestion_base(self, *, organization: Organization, device, app: str) -> str:

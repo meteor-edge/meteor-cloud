@@ -46,7 +46,10 @@ Requires `endpoint.read`. Create/update/delete need the matching
 | `PATCH` | `/api/v1/organizations/{org}/endpoints/{id}` |
 | `DELETE` | `/api/v1/organizations/{org}/endpoints/{id}` |
 
-`hostname-suggestion` returns `{apps_domain, custom_domain, hostname, available}`;
+`hostname-suggestion` returns `{apps_domain, custom_domain, hostname, available, device_part}`;
+`device_part` is what `{mac}` is for that device (`2b7e0b`), so a single device can use the same
+`<name>-<mac>.<org>.<domain>` form as a Deploy to many: the console offers it first, on the
+device's **Public URLs** panel and in the Deploy wizard, and checks it like a custom name;
 `custom_domain` is the domain a custom name goes under. Without `device_id` only the domains
 are returned (`hostname` empty), for naming a pattern for several devices.
 `hostname-check` returns `{hostname, available, reason, message}` with

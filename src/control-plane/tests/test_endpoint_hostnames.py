@@ -119,6 +119,7 @@ def test_suggestion_check_and_create(client: TestClient, db_session: Session) ->
         "custom_domain": f"{org.slug}.{DOMAIN}",
         "hostname": expected,
         "available": True,
+        "device_part": "dd1001",
     }
 
     def check(hostname: str) -> dict:

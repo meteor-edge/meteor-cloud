@@ -169,4 +169,23 @@ def test_hostname_suggestion_without_a_device_gives_the_domains(client: TestClie
         "custom_domain": f"{org.slug}.meteor-edge.com",
         "hostname": "",
         "available": False,
+        "device_part": None,
     }
+
+
+def test_hostname_suggestion_gives_the_device_mac_part(client: TestClient, db_session: Session) -> None:
+    org, headers, token, _ = _setup_release(client, db_session)
+    device = _register_device(client, token, name="mac-part", mac="dc:a6:32:2b:7e:0b")
+    response = client.get(
+        f"/api/v1/organizations/{org.id}/endpoints/hostname-suggestion",
+        headers=headers,
+        params={"app": "shop", "device_id": device["device_id"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["device_part"] == "2b7e0b"
+    check = client.get(
+        f"/api/v1/organizations/{org.id}/endpoints/hostname-check",
+        headers=headers,
+        params={"device_id": device["device_id"], "hostname": f"shop-2b7e0b.{org.slug}.meteor-edge.com"},
+    )
+    assert check.json()["available"] is True
