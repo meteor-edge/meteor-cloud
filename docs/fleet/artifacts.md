@@ -118,8 +118,12 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
 - **From the command line:** `meteorcli stack push` saves a version from a Compose file, building and
   pushing its images first ([Push a stack](../registry.md#push-a-stack)).
 - **Files (bundles):** a stack can ship files next to its Compose file: configs, html, certificates
-  an image does not have. Add them in the builder's **Stack files** tab (text files are edited there,
-  binary files show size and SHA-256), or let `meteorcli stack push` pick up what services mount.
+  an image does not have. Put `compose.yaml` and every file it uses in one `.zip` or `.tar.gz`,
+  referenced relative to `compose.yaml`, and upload it in the builder's **Stack files** tab (or with
+  **Import .zip or .tar.gz**): it fills the form and YAML, lists the files (text files can be edited
+  there, binary files show size and SHA-256) and checks that every `./` path is in the archive.
+  There is no per-file path or mount form: the archive says where everything goes. Or let
+  `meteorcli stack push` pick up what services mount.
   Services mount them with `./path:/in/container` (field `files` of a service, rendered
   between named volumes and host paths). Stack files are always mounted read-only (`:ro` is
   added; `:rw` is refused) because each version replaces them: keep data a service writes in a

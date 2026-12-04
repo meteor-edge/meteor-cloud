@@ -48,7 +48,7 @@ describe("stack files", () => {
       [file("html/index.html"), file("notes.txt")],
     );
     expect(check.errors).toEqual([
-      "web: ./missing.conf is not a file or folder of the stack; add it in Files.",
+      "web: ./missing.conf is not in the stack's files. Add it to the zip at that path, next to compose.yaml.",
     ]);
     expect(check.warnings.join("\n")).toMatch(/notes\.txt is not mounted/);
     expect(check.warnings.join("\n")).toMatch(/\/opt\/logs is a path on the device/);

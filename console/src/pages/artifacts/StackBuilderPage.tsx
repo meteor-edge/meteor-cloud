@@ -486,17 +486,10 @@ export function StackBuilderPage() {
       {tab === "files" && !filesLoading && (
         <StackFilesEditor
           files={files}
-          services={services}
+          check={bundle}
+          importing={importing}
           onChange={setFiles}
-          onMount={(serviceName, entry) =>
-            setServices(
-              services.map((service) =>
-                service.name === serviceName
-                  ? { ...service, files: [...(service.files ?? []), entry] }
-                  : service,
-              ),
-            )
-          }
+          onImport={(archive) => void onImportArchive(archive)}
         />
       )}
 
@@ -663,7 +656,8 @@ export function StackBuilderPage() {
         </form>
       </div>
 
-      {bundle.errors.length > 0 && (
+      {/* The Stack files tab lists them itself, next to the files. */}
+      {bundle.errors.length > 0 && tab !== "files" && (
         <ul
           aria-label="Stack file problems"
           className="space-y-1 rounded-lg bg-ember p-4 text-sm font-medium text-midnight"

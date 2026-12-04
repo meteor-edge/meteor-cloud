@@ -146,7 +146,7 @@ function FileMounts({
       )}
       {choices.length === 0 ? (
         <p className="mt-1 text-xs text-muted-foreground">
-          Add configs or html in the Stack files tab, then mount them here.
+          Configs and html come from the stack zip (Stack files tab); mount them here as ./path.
         </p>
       ) : (
         <div className="mt-1 flex flex-wrap items-center gap-2">

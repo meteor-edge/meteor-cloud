@@ -74,7 +74,7 @@ export function checkBundle(services: StackService[], files: BundleFile[]): Bund
       sources.add(source);
       if (!choices.has(source))
         errors.push(
-          `${service.name}: ./${source} is not a file or folder of the stack; add it in Files.`,
+          `${service.name}: ./${source} is not in the stack's files. Add it to the zip at that path, next to compose.yaml.`,
         );
     }
     for (const entry of service.binds ?? []) {
