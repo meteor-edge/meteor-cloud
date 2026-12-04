@@ -46,6 +46,27 @@ describe("AppAddressPicker", () => {
     });
   });
 
+  it("starts with the app name plus the device MAC, checked like a custom name", async () => {
+    suggestMock.mockResolvedValue({
+      apps_domain: DOMAIN,
+      custom_domain: CUSTOM_DOMAIN,
+      hostname: SUGGESTED,
+      available: true,
+      device_part: "2b7e0b",
+    });
+    checkMock.mockImplementation(async (_t, _o, _d, hostname) => ({
+      hostname,
+      available: true,
+      reason: "available",
+      message: "Available.",
+    }));
+    const onChange = renderPicker();
+    expect(await screen.findByText(`-2b7e0b.${CUSTOM_DOMAIN}`)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /App name \+ device MAC/ })).toBeChecked();
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`shop-2b7e0b.${CUSTOM_DOMAIN}`));
+    expect(checkMock).toHaveBeenCalledWith("t", "org-1", "dev-1", `shop-2b7e0b.${CUSTOM_DOMAIN}`);
+  });
+
   it("offers the suggested app.device.org address", async () => {
     const onChange = renderPicker();
     expect(await screen.findByText(SUGGESTED)).toBeInTheDocument();
