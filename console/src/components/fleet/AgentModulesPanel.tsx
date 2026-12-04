@@ -11,6 +11,8 @@ import {
 } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { agentCapabilities, supportsAction, type ModuleHealth } from "@/lib/agentCapabilities";
 import { agentModuleDescription } from "@/lib/agentModules";
 import { cn, formatDateTime } from "@/lib/utils";
@@ -94,6 +96,12 @@ export function AgentModulesPanel({ token, organizationId, deviceId, device, can
     refetchInterval: (query) =>
       watch || (query.state.data?.actions ?? []).some(isInFlight) ? 5000 : 30000,
   });
+  const { refreshing, refresh } = useRefreshAction(() =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["device", organizationId, deviceId] }),
+      canRepair ? actionsQuery.refetch() : Promise.resolve(),
+    ]),
+  );
   const actions = actionsQuery.data?.actions ?? [];
   const repairs = actions.filter(
     (action) => action.kind === "restart_module" || action.kind === "run_diagnostics",
@@ -173,15 +181,22 @@ export function AgentModulesPanel({ token, organizationId, deviceId, device, can
             </p>
           )}
         </div>
-        {canDiagnose && (
-          <Button
-            variant="outline"
-            disabled={busy || (diagnostics !== null && isInFlight(diagnostics))}
-            onClick={() => diagnoseMutation.mutate()}
-          >
-            {diagnostics && isInFlight(diagnostics) ? "Diagnosing…" : "Run diagnostics"}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <RefreshButton
+            label="Refresh modules"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+          {canDiagnose && (
+            <Button
+              variant="outline"
+              disabled={busy || (diagnostics !== null && isInFlight(diagnostics))}
+              onClick={() => diagnoseMutation.mutate()}
+            >
+              {diagnostics && isInFlight(diagnostics) ? "Diagnosing…" : "Run diagnostics"}
+            </Button>
+          )}
+        </div>
       </div>
 
       {modules === null ? (

@@ -81,6 +81,13 @@ describe("device history panels", () => {
     expect(screen.getByText("failed")).toBeInTheDocument();
     expect(screen.getByText("health check failed")).toBeInTheDocument();
     expect(screen.getByText("3 min 20 s")).toBeInTheDocument();
+    const before = vi.mocked(historyApi.getDeviceDeploymentHistory).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh deployment history" }));
+    await waitFor(() =>
+      expect(vi.mocked(historyApi.getDeviceDeploymentHistory).mock.calls.length).toBeGreaterThan(
+        before,
+      ),
+    );
   });
 
   it("explains when history is not enabled", async () => {

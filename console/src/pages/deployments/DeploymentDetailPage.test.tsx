@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -133,6 +133,16 @@ function renderPage() {
 }
 
 describe("DeploymentDetailPage", () => {
+  it("reloads device progress", async () => {
+    vi.mocked(getDeployment).mockResolvedValue(deployment([device({ device_name: "edge-01" })]));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("edge-01")).toBeInTheDocument();
+    const before = vi.mocked(getDeployment).mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Refresh deployment" }));
+    await waitFor(() => expect(vi.mocked(getDeployment).mock.calls.length).toBeGreaterThan(before));
+  });
+
   it("shows install, health and URL separately, with a legend", async () => {
     vi.mocked(getDeployment).mockResolvedValue(
       deployment([

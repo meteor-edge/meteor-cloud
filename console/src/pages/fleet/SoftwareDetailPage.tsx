@@ -20,6 +20,8 @@ import { SoftwareHealth } from "@/components/fleet/SoftwareHealth";
 import { SoftwareOverview } from "@/components/fleet/SoftwareOverview";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { matchesWorkloadLogs } from "@/lib/logSources";
 import { canViewDeviceLogs } from "@/lib/permissions";
@@ -98,15 +100,27 @@ export function SoftwareDetailPage() {
     },
   });
 
+  const { refreshing, refresh } = useRefreshAction(() =>
+    queryClient.invalidateQueries({
+      predicate: (query) => query.queryKey.includes(deviceId),
+    }),
+  );
   const deviceHref = `/organizations/${organizationId}/devices/${deviceId}`;
   const software = softwareQuery.data;
   const device = deviceQuery.data;
   if (!software) {
     return (
       <div className="space-y-4">
-        <Link to={deviceHref} className="text-sm text-link hover:underline">
-          ← Device
-        </Link>
+        <div className="flex items-center justify-between gap-3">
+          <Link to={deviceHref} className="text-sm text-link hover:underline">
+            ← Device
+          </Link>
+          <RefreshButton
+            label="Refresh status"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+        </div>
         <p className="text-sm text-muted-foreground">
           {softwareQuery.isError
             ? softwareQuery.error instanceof ApiError
@@ -177,7 +191,12 @@ export function SoftwareDetailPage() {
               <HealthBadge status={software.health} stale={device !== undefined && !online} />
             )}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <RefreshButton
+              label="Refresh status"
+              spinning={refreshing}
+              onClick={() => void refresh()}
+            />
             {canRefresh && (
               <Button
                 type="button"

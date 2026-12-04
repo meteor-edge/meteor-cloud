@@ -6,6 +6,8 @@ import { ApiError } from "@/api/http";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
 import { AvailabilityBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { Input } from "@/components/ui/input";
 
 type DeviceEndpointsPanelProps = {
@@ -31,6 +33,7 @@ export function DeviceEndpointsPanel({
     queryKey: ["endpoints", organizationId, deviceId, token],
     queryFn: () => listEndpoints(token, organizationId, deviceId),
   });
+  const { refreshing, refresh } = useRefreshAction(() => query.refetch());
 
   const createMutation = useMutation({
     mutationFn: () =>
@@ -54,6 +57,9 @@ export function DeviceEndpointsPanel({
 
   return (
     <div className="space-y-4">
+      <div className="flex justify-end">
+        <RefreshButton label="Refresh URLs" spinning={refreshing} onClick={() => void refresh()} />
+      </div>
       {items.length === 0 ? (
         <p className="text-sm text-muted-foreground">No public URLs on this device.</p>
       ) : (

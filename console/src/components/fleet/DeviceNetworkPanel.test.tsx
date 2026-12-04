@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/http";
@@ -67,6 +67,15 @@ describe("DeviceNetworkPanel", () => {
     renderPanel(false, false);
     expect(await screen.findByText("10.8.0.2")).toBeInTheDocument();
     expect(screen.queryByText(/meteorcloud-ssh/)).not.toBeInTheDocument();
+  });
+
+  it("reloads the tunnel status", async () => {
+    getMock.mockResolvedValue(connectivity);
+    renderPanel();
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    const before = getMock.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh WireGuard status" }));
+    await waitFor(() => expect(getMock.mock.calls.length).toBeGreaterThan(before));
   });
 
   it("shows the internal IP and the SSH command", async () => {

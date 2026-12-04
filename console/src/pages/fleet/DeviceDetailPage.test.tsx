@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { getMyAccess } from "@/api/access";
+import { getDevice } from "@/api/fleet";
 import type { Device } from "@/api/fleet/types";
 import { DeviceDetailPage } from "@/pages/fleet/DeviceDetailPage";
 
@@ -86,7 +87,11 @@ vi.mock("@/components/fleet/DeviceUplinkPanel", () => ({
 vi.mock("@/components/fleet/DeviceWifiPanel", () => ({ DeviceWifiPanel: () => <p>wifi panel</p> }));
 vi.mock("@/components/fleet/MqttConsole", () => ({ MqttConsole: () => null }));
 vi.mock("@/components/fleet/DeviceLogs", () => ({
-  DeviceLogs: ({ only }: { only?: (source: { kind: string; name: string; project?: string }) => boolean }) => (
+  DeviceLogs: ({
+    only,
+  }: {
+    only?: (source: { kind: string; name: string; project?: string }) => boolean;
+  }) => (
     <p>
       logs window
       {only
@@ -124,6 +129,14 @@ describe("DeviceDetailPage logs", () => {
     expect(screen.getByText("0.3.4")).toBeInTheDocument();
   });
 
+  it("reloads the device", async () => {
+    renderPage();
+    expect(await screen.findByText("edge-01")).toBeInTheDocument();
+    const before = vi.mocked(getDevice).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh device" }));
+    await waitFor(() => expect(vi.mocked(getDevice).mock.calls.length).toBeGreaterThan(before));
+  });
+
   it("opens logs from the Access tab only when the user asks", async () => {
     renderPage();
 
@@ -147,7 +160,9 @@ describe("DeviceDetailPage logs", () => {
   });
 
   it("opens one workload's logs from a View logs link", async () => {
-    renderPage("/organizations/org-1/devices/dev-1?tab=logs&kind=docker&workload=webapp#device-logs");
+    renderPage(
+      "/organizations/org-1/devices/dev-1?tab=logs&kind=docker&workload=webapp#device-logs",
+    );
 
     expect(await screen.findByText("logs window true false")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Access" })).toHaveAttribute("aria-selected", "true");

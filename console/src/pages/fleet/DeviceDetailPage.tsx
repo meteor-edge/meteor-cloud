@@ -42,6 +42,8 @@ import { MqttConsole } from "@/components/fleet/MqttConsole";
 import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { StatusBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
@@ -151,6 +153,12 @@ export function DeviceDetailPage() {
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["device", organizationId, deviceId] });
+  // Status, software, URLs, and history all key off this device and change as it reports.
+  const { refreshing, refresh } = useRefreshAction(() =>
+    queryClient.invalidateQueries({
+      predicate: (query) => query.queryKey.includes(deviceId),
+    }),
+  );
 
   const enabledMutation = useMutation({
     mutationFn: (enabled: boolean) => setDeviceEnabled(token!, organizationId, deviceId, enabled),
@@ -331,9 +339,16 @@ export function DeviceDetailPage() {
             {device.hostname ?? device.mac_addresses[0] ?? "—"}
           </p>
         </div>
-        <Button variant="secondary" asChild>
-          <Link to={`/organizations/${organizationId}/devices`}>Back to devices</Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          <RefreshButton
+            label="Refresh device"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+          <Button variant="secondary" asChild>
+            <Link to={`/organizations/${organizationId}/devices`}>Back to devices</Link>
+          </Button>
+        </div>
       </div>
 
       {error && (
@@ -558,6 +573,8 @@ export function DeviceDetailPage() {
           <DeviceResourceMeters
             metrics={device.mqtt_metrics}
             updatedAt={device.mqtt_metrics_at ? formatDateTime(device.mqtt_metrics_at) : null}
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
           />
           {token ? (
             <AgentModulesPanel

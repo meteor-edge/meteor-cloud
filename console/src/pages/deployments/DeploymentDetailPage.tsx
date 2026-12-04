@@ -14,6 +14,8 @@ import { useAuth } from "@/auth/AuthContext";
 import { AvailabilityBadge, HealthBadge } from "@/components/fleet/StatusBadge";
 import { DeploymentActions } from "@/components/deployments/DeploymentActions";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { LIVE_POLL_MS, LIVE_STATUSES } from "@/components/deployments/liveStatus";
 import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
 import {
@@ -185,6 +187,7 @@ export function DeploymentDetailPage() {
     ? orgAccess.permissions.includes("device.logs")
     : canViewDeviceLogs(orgQuery.data?.current_user_role);
   const deployment = detailQuery.data;
+  const { refreshing, refresh } = useRefreshAction(() => detailQuery.refetch());
   const artifactLabel = deployment ? deployedArtifactLabel(deployment) : undefined;
   const rows = deployment?.devices ?? [];
   const healthyCount = rows.filter((row) => row.health === "healthy").length;
@@ -241,37 +244,44 @@ export function DeploymentDetailPage() {
               {deployment?.rollback_of_deployment_id ? " · rollback" : ""}
             </p>
           </div>
-          {deployment && token && (
-            <div className="flex flex-wrap items-start gap-2">
-              {canManage && (
-                <Button variant="outline" asChild>
-                  <Link
-                    to={`/organizations/${organizationId}/deployments?deploy=1&from=${deployment.id}`}
-                    title="Same version, settings, secrets and targets; change any of them before deploying"
-                  >
-                    Deploy again
-                  </Link>
-                </Button>
-              )}
-              <DeploymentActions
-                token={token}
-                organizationId={organizationId}
-                deployment={deployment}
-                canManage={canManage}
-                canRollback={canRollback}
-                canUninstall={canUninstall}
-                onRolledBack={onRolledBack}
-              />
-            </div>
-          )}
+          <div className="flex flex-wrap items-start gap-2">
+            <RefreshButton
+              label="Refresh deployment"
+              spinning={refreshing}
+              onClick={() => void refresh()}
+            />
+            {deployment && token && (
+              <>
+                {canManage && (
+                  <Button variant="outline" asChild>
+                    <Link
+                      to={`/organizations/${organizationId}/deployments?deploy=1&from=${deployment.id}`}
+                      title="Same version, settings, secrets and targets; change any of them before deploying"
+                    >
+                      Deploy again
+                    </Link>
+                  </Button>
+                )}
+                <DeploymentActions
+                  token={token}
+                  organizationId={organizationId}
+                  deployment={deployment}
+                  canManage={canManage}
+                  canRollback={canRollback}
+                  canUninstall={canUninstall}
+                  onRolledBack={onRolledBack}
+                />
+              </>
+            )}
+          </div>
         </div>
       </div>
 
       {deployment && firstInstallFailed(deployment) && (
         <div className="rounded-md border border-border bg-muted/40 px-4 py-3 text-sm">
           <p>
-            No earlier version of this app worked on these devices, so there is nothing to roll
-            back to.{" "}
+            No earlier version of this app worked on these devices, so there is nothing to roll back
+            to.{" "}
             {canUninstall
               ? LIVE_STATUSES.has(deployment.status)
                 ? "To remove it, cancel the deployment, then use Uninstall."
@@ -362,11 +372,13 @@ export function DeploymentDetailPage() {
                   </Link>
                   {canLogs && deployment && (
                     <Link
-                      to={`/organizations/${organizationId}/devices/${row.device_id}?${new URLSearchParams({
-                        tab: "logs",
-                        kind: deployment.kind,
-                        workload: deployment.workload_key,
-                      }).toString()}#device-logs`}
+                      to={`/organizations/${organizationId}/devices/${row.device_id}?${new URLSearchParams(
+                        {
+                          tab: "logs",
+                          kind: deployment.kind,
+                          workload: deployment.workload_key,
+                        },
+                      ).toString()}#device-logs`}
                       className="ml-2 text-xs text-link hover:underline"
                       aria-label={`Logs for ${row.device_name || row.device_id}`}
                     >
