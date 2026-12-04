@@ -5,7 +5,7 @@ Creates, through the same public API and meteorcli the suite uses:
   - every device host registered as demo-device-N, online, with its WireGuard tunnel up
   - the demo-app docker artifact with versions for app 1.0.0 and 2.0.0, deployed to demo-device-1 at the
     suggested address https://demo-app.demo-device-1.<org>.<env>.<domain>
-  - hello 1.0.0 on demo-device-2 at a custom address, https://hello.<org>.<env>.<domain>
+  - hello 1.0.0 on demo-device-2 at a custom address, https://hello-demo-device-2.<org>.<env>.<domain>
 """
 
 from __future__ import annotations
@@ -163,10 +163,14 @@ def seed(cfg: Config, state: State, secrets: dict[str, str], say: Callable[[str]
 
 
 def _available_custom_name(ctx: Context, index: int, names: tuple[str, ...]) -> str:
-    """The first custom <name>.<org>.<apps domain> the platform reports as available."""
+    """The first custom <name>-<device>.<org>.<apps domain> the platform reports as available.
+
+    A name of its own has to end in the device's name (or MAC suffix), or the API rejects it.
+    """
     device_id = ctx.data["devices"][index]["id"]
+    device = ctx.data["devices"][index]["name"]
     for name in names:
-        hostname = f"{name}.{ctx.data['org_slug']}.{ctx.cfg.apps_base_domain}"
+        hostname = f"{name}-{device}.{ctx.data['org_slug']}.{ctx.cfg.apps_base_domain}"
         result = ctx.admin().call("GET", ctx.org_path(
             f"/endpoints/hostname-check?device_id={device_id}&hostname={hostname}"))
         if result["available"]:
