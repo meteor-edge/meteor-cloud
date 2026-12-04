@@ -20,7 +20,7 @@ import { listDeviceSoftware, listEndpoints } from "@/api/fleet";
 const listMock = vi.mocked(listDeviceSoftware);
 const endpointsMock = vi.mocked(listEndpoints);
 
-function renderPanel(props: { deviceOnline?: boolean; onViewLogs?: () => void } = {}) {
+function renderPanel(props: { deviceOnline?: boolean; canViewLogs?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -308,21 +308,30 @@ describe("DeviceSoftwarePanel", () => {
     expect(screen.queryByText("Healthy")).not.toBeInTheDocument();
   });
 
-  it("links an unhealthy workload to the Logs section on the page", async () => {
+  it("links an unhealthy workload to that app's logs on the Access tab", async () => {
     listMock.mockResolvedValue([
       inSyncRow({
         health: "unhealthy",
         last_error: "container app is not running (exited, exit 1)",
       }),
     ]);
-    const onViewLogs = vi.fn();
-    renderPanel({ onViewLogs });
+    renderPanel({ canViewLogs: true });
 
     const link = await screen.findByRole("link", { name: "View logs" });
-    expect(link).toHaveAttribute("href", "#device-logs");
-    fireEvent.click(link);
-    expect(onViewLogs).toHaveBeenCalledOnce();
+    expect(link).toHaveAttribute(
+      "href",
+      "/organizations/org-1/devices/dev-1?tab=logs&kind=docker&workload=app#device-logs",
+    );
     expect(screen.getByText("Unhealthy")).toBeInTheDocument();
+  });
+
+  it("refreshes the installed software list", async () => {
+    listMock.mockResolvedValue([inSyncRow()]);
+    renderPanel();
+    expect(await screen.findByRole("button", { name: "Refresh software" })).toBeInTheDocument();
+    expect(listMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh software" }));
+    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
   });
 
   it("has no logs link when the user cannot view logs", async () => {

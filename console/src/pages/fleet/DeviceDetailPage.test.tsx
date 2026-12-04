@@ -86,7 +86,14 @@ vi.mock("@/components/fleet/DeviceUplinkPanel", () => ({
 vi.mock("@/components/fleet/DeviceWifiPanel", () => ({ DeviceWifiPanel: () => <p>wifi panel</p> }));
 vi.mock("@/components/fleet/MqttConsole", () => ({ MqttConsole: () => null }));
 vi.mock("@/components/fleet/DeviceLogs", () => ({
-  DeviceLogs: () => <p>logs window</p>,
+  DeviceLogs: ({ only }: { only?: (source: { kind: string; name: string; project?: string }) => boolean }) => (
+    <p>
+      logs window
+      {only
+        ? ` ${String(only({ kind: "docker", name: "webapp" }))} ${String(only({ kind: "docker", name: "other", project: "shop" }))}`
+        : ""}
+    </p>
+  ),
 }));
 
 function renderPage(path = "/organizations/org-1/devices/dev-1") {
@@ -136,6 +143,13 @@ describe("DeviceDetailPage logs", () => {
     renderPage("/organizations/org-1/devices/dev-1?tab=logs");
 
     expect(await screen.findByText("logs window")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Access" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens one workload's logs from a View logs link", async () => {
+    renderPage("/organizations/org-1/devices/dev-1?tab=logs&kind=docker&workload=webapp#device-logs");
+
+    expect(await screen.findByText("logs window true false")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Access" })).toHaveAttribute("aria-selected", "true");
   });
 });

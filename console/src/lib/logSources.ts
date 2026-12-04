@@ -1,4 +1,35 @@
-import type { LogSource } from "@/api/fleet/types";
+import type { LogSource, WorkloadKind } from "@/api/fleet/types";
+
+const WORKLOAD_KINDS = new Set<string>(["systemd", "docker", "docker_compose"]);
+
+export function isWorkloadKind(value: string | null): value is WorkloadKind {
+  return value !== null && WORKLOAD_KINDS.has(value);
+}
+
+/** Log sources for one installed workload: its unit, its container, or its compose project. */
+export function matchesWorkloadLogs(kind: WorkloadKind, workloadKey: string) {
+  return (source: LogSource) =>
+    kind === "systemd"
+      ? source.kind === "systemd" && source.name === workloadKey
+      : source.kind === "docker" &&
+        (kind === "docker_compose"
+          ? source.project === workloadKey
+          : source.name === workloadKey);
+}
+
+/** Device Access tab, logs open, scrolled to the logs panel, optionally one workload. */
+export function deviceLogsHref(
+  organizationId: string,
+  deviceId: string,
+  workload?: { kind: WorkloadKind; workloadKey: string },
+): string {
+  const params = new URLSearchParams({ tab: "logs" });
+  if (workload) {
+    params.set("kind", workload.kind);
+    params.set("workload", workload.workloadKey);
+  }
+  return `/organizations/${organizationId}/devices/${deviceId}?${params.toString()}#device-logs`;
+}
 
 export function sourceKey(source: Pick<LogSource, "kind" | "name">): string {
   return source.kind === "journal" ? "journal" : `${source.kind}:${source.name}`;

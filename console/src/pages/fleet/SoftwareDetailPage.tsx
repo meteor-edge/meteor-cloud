@@ -8,7 +8,6 @@ import {
   getDeviceSoftware,
   listSoftwareActions,
   orderSoftwareAction,
-  type LogSource,
   type SoftwareAction,
   type SoftwareActionKind,
 } from "@/api/fleet";
@@ -21,6 +20,7 @@ import { SoftwareOverview } from "@/components/fleet/SoftwareOverview";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { matchesWorkloadLogs } from "@/lib/logSources";
 import { canViewDeviceLogs } from "@/lib/permissions";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils";
 
@@ -145,13 +145,7 @@ export function SoftwareDetailPage() {
     order.mutate({ kind, ...(service ? { service } : {}) });
   }
 
-  const isWorkloadLog = (source: LogSource) =>
-    software.kind === "systemd"
-      ? source.kind === "systemd" && source.name === software.workload_key
-      : source.kind === "docker" &&
-        (software.kind === "docker_compose"
-          ? source.project === software.workload_key
-          : source.name === software.workload_key);
+  const isWorkloadLog = matchesWorkloadLogs(software.kind, software.workload_key);
 
   const tabs: TabItem<Tab>[] = [
     { id: "overview", label: "Overview" },

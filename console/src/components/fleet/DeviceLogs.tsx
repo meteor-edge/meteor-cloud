@@ -175,16 +175,17 @@ export function DeviceLogs({ token, organizationId, deviceId, deviceName, only }
     [deviceId, follow, grep, lines, organizationId, since, stop, token],
   );
 
-  // One workload with one log: nothing to pick.
+  // A workload link lists only its sources and opens one (a running container when there are several).
   const own = only ? (sourcesQuery.data?.sources ?? []).filter(only) : [];
-  const single = own.length === 1 ? own[0] : null;
-  const singleKey = single ? sourceKey(single) : null;
+  const preferred =
+    own.find((source) => source.state === "running" || source.state === "active") ?? own[0] ?? null;
+  const preferredKey = preferred ? sourceKey(preferred) : null;
   useEffect(() => {
-    if (single) {
-      setSelected((current) => current ?? single);
+    if (preferred) {
+      setSelected((current) => (current && (!only || only(current)) ? current : preferred));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [singleKey]);
+  }, [preferredKey]);
 
   // Changing the source or a device-side option starts a new session.
   useEffect(() => {

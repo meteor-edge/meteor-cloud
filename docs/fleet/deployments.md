@@ -376,8 +376,9 @@ device's Software tab (the device is preselected).
 While any Deploy on the current page is in progress or paused, the list
 and the detail page poll every 5 seconds (progress arrives with device
 heartbeats, so there is no push channel). Each device row on the detail
-page has a **Logs** link that opens that device's logs
-(`/devices/{id}?tab=logs`); only one log session opens, and only on click.
+page has a **Logs** link that opens that device's Access tab with this Deploy's
+logs already selected (`/devices/{id}?tab=logs&kind=…&workload=…#device-logs`).
+Only one log session opens, and only on click.
 
 ## After you deploy
 
@@ -399,8 +400,9 @@ The page refreshes every 5 s while the Deploy runs or is paused and every 30 s a
 **Retry failed** is for install failures only. If the software crashes after a
 successful install, the agent does not reinstall it (unless the container or
 compose project was removed entirely): the device shows
-**Unhealthy** with a short error. Open the device page and use **View logs**
-(or the Logs window) to see why it stopped.
+**Unhealthy** with a short error. On the device's Installed software list, **View logs**
+opens the Access tab with that app's logs already selected. **Refresh** reloads
+desired and installed software. The Logs window on Access does the same for any source.
 
 ## Related
 

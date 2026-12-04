@@ -343,7 +343,10 @@ describe("DeploymentDetailPage", () => {
     renderPage();
 
     const link = await screen.findByRole("link", { name: "Logs for edge-01" });
-    expect(link).toHaveAttribute("href", "/organizations/org-1/devices/dev-1?tab=logs");
+    expect(link).toHaveAttribute(
+      "href",
+      "/organizations/org-1/devices/dev-1?tab=logs&kind=systemd&workload=camera-agent.service#device-logs",
+    );
   });
 
   it("rolls back per previous Deploy and says which devices were left alone", async () => {

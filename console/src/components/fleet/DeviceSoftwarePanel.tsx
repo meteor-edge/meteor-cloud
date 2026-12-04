@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fleet";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
-import { formatRelativeTime } from "@/lib/utils";
+import { deviceLogsHref } from "@/lib/logSources";
+import { cn, formatRelativeTime } from "@/lib/utils";
 
 const SYNC_LABELS: Record<string, string> = {
   in_sync: "In sync",
@@ -15,6 +17,28 @@ const SYNC_LABELS: Record<string, string> = {
   rolled_back: "Rolled back",
   uninstalling: "Uninstalling",
 };
+
+function RefreshSoftwareButton({
+  fetching,
+  onClick,
+}: {
+  fetching: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-label="Refresh software"
+      disabled={fetching}
+      onClick={onClick}
+    >
+      <RefreshCw className={cn("mr-1 h-3.5 w-3.5", fetching && "animate-spin")} />
+      Refresh
+    </Button>
+  );
+}
 
 function deployLabel(item: DeviceSoftware["desired"]): string {
   if (!item) {
@@ -30,8 +54,8 @@ type DeviceSoftwarePanelProps = {
   canDeploy?: boolean;
   /** When false, health is shown as stale: the last report may no longer be true. */
   deviceOnline?: boolean;
-  /** When set, unhealthy rows get a "View logs" link that opens the Logs section (id="device-logs"). */
-  onViewLogs?: () => void;
+  /** Unhealthy rows get a "View logs" link to this workload's logs on the Access tab. */
+  canViewLogs?: boolean;
 };
 
 export function DeviceSoftwarePanel({
@@ -40,7 +64,7 @@ export function DeviceSoftwarePanel({
   deviceId,
   canDeploy = false,
   deviceOnline = true,
-  onViewLogs,
+  canViewLogs = false,
 }: DeviceSoftwarePanelProps) {
   const softwareQuery = useQuery({
     queryKey: ["device-software", organizationId, deviceId, token],
@@ -71,7 +95,15 @@ export function DeviceSoftwarePanel({
   }
 
   if (softwareQuery.isError) {
-    return <p className="text-sm text-destructive">Could not load software.</p>;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-destructive">Could not load software.</p>
+        <RefreshSoftwareButton
+          fetching={softwareQuery.isFetching}
+          onClick={() => void softwareQuery.refetch()}
+        />
+      </div>
+    );
   }
 
   if (items.length === 0) {
@@ -92,13 +124,17 @@ export function DeviceSoftwarePanel({
 
   return (
     <div className="space-y-3">
-      {canDeploy && (
-        <div className="flex justify-end">
+      <div className="flex justify-end gap-2">
+        <RefreshSoftwareButton
+          fetching={softwareQuery.isFetching}
+          onClick={() => void softwareQuery.refetch()}
+        />
+        {canDeploy && (
           <Button type="button" size="sm" asChild>
             <Link to={deployHref}>Deploy software</Link>
           </Button>
-        </div>
-      )}
+        )}
+      </div>
       <div className="overflow-x-auto rounded-md border border-border">
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="border-b border-border bg-muted/40 text-muted-foreground">
@@ -161,17 +197,16 @@ export function DeviceSoftwarePanel({
                 </td>
                 <td className="px-4 py-3 text-muted-foreground">
                   {row.last_error || "—"}
-                  {onViewLogs && (row.health === "unhealthy" || row.last_error) && (
-                    <a
-                      href="#device-logs"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        onViewLogs();
-                      }}
+                  {canViewLogs && (row.health === "unhealthy" || row.last_error) && (
+                    <Link
+                      to={deviceLogsHref(organizationId, deviceId, {
+                        kind: row.kind,
+                        workloadKey: row.workload_key,
+                      })}
                       className="ml-2 whitespace-nowrap text-link hover:underline"
                     >
                       View logs
-                    </a>
+                    </Link>
                   )}
                 </td>
               </tr>
