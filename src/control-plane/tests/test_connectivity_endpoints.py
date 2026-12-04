@@ -211,7 +211,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
     assert cross.status_code in {403, 404}
 
 
-def test_routing_document_omits_unready_and_requires_token(
+def test_routing_document_sends_unready_to_no_server_and_requires_token(
     client: TestClient, db_session: Session
 ) -> None:
     org, headers, token, _release = _setup_release(client, db_session)
@@ -242,6 +242,8 @@ def test_routing_document_omits_unready_and_requires_token(
     assert ready.status_code == 200
     routers = ready.json()["http"]["routers"]
     assert len(routers) == 1
+    # No error page configured: no middleware.
+    assert "middlewares" not in next(iter(routers.values()))
     service = next(iter(ready.json()["http"]["services"].values()))
     url = service["loadBalancer"]["servers"][0]["url"]
     assert url.startswith("http://10.8.0.")
@@ -264,7 +266,13 @@ def test_routing_document_omits_unready_and_requires_token(
         "/internal/routing/traefik",
         headers={"X-Routing-Internal-Token": "test-connectivity-internal"},
     ).json()
-    assert len(still["http"]["routers"]) == 1
+    # The offline device's address keeps a route, to a service with no servers (Traefik: 503),
+    # so its hostname does not fall through to the console.
+    assert len(still["http"]["routers"]) == 2
+    offline_router = still["http"]["routers"][f"app-{offline.json()['id'].replace('-', '')}"]
+    assert offline_router["rule"] == f"Host(`offline.{org.slug}.meteor-edge.com`)"
+    assert offline_router["service"] == "app-unavailable"
+    assert still["http"]["services"]["app-unavailable"] == {"loadBalancer": {"servers": []}}
 
 
 def test_internal_peers_and_shell_ticket(client: TestClient, db_session: Session) -> None:

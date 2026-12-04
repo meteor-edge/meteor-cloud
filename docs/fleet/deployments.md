@@ -360,6 +360,16 @@ its settings; devices on other Deploys run other settings, so they are named and
 own **Deploy again**, so moving a fleet to a newer or a previous
 version keeps its ports, env and secrets.
 
+Opening the wizard for an artifact that is already deployed (without **Deploy again**) does the
+same by itself: it copies the settings and secrets of the newest Deploy of that artifact (on the
+chosen devices, if any) and, when no target is chosen yet, its devices, so a new version only
+needs **Next**. The first step says what was copied.
+
+**Update to {version}** on a device's **Installed software** shows when a newer version of the
+artifact a workload runs was uploaded (the newest one for the device's type; `newer` in
+`GET …/devices/{id}/software`). It opens the wizard with that version, that device only, and the
+settings and secrets of the workload's current Deploy. Each workload also shows its version.
+
 The **Settings** step starts from the artifact version's install defaults and shows the
 same fields as [Run an app](../registry.md#run-an-app), by kind: a single container has
 ports, environment and secret values, volumes, and under Advanced devices, host paths,

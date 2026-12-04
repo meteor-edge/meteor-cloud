@@ -701,4 +701,106 @@ describe("DeployWizard", () => {
     });
     expect(vi.mocked(createDeployment).mock.calls[0][2].secrets_from_deployment_id).toBeUndefined();
   });
+
+  it("copies the settings and devices of the artifact's last Deploy, so Next is enough", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listRunningDevices).mockResolvedValue([
+      {
+        device_id: "dev-1",
+        device_name: "edge-01",
+        artifact_id: "rel-0",
+        version: "1.1.0",
+        workload_key: "web",
+        deployment_id: "dep-7",
+        deployment_name: "Shop 1.1",
+        deployed_at: "2026-11-30T10:00:00Z",
+      },
+    ]);
+    vi.mocked(getDeployment).mockResolvedValue({
+      id: "dep-7",
+      name: "Shop 1.1",
+      artifact_id: "rel-0",
+      artifact: null,
+      overrides: { ports: ["9090:80"] },
+      secret_names: [],
+      target: { device_ids: ["dev-1"] },
+      rollout: { strategy: "immediate" },
+    } as never);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard
+          token="t"
+          organizationId="org-1"
+          initialArtifactId="rel-1"
+          onClose={vi.fn()}
+          onCreated={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/Settings and 1 device\(s\) copied from Shop 1.1/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByLabelText("Device port 1")).toHaveValue("9090");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("checkbox", { name: "edge-01" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      artifact_id: "rel-1",
+      overrides: { ports: ["9090:80"] },
+      target: { device_ids: ["dev-1"] },
+    });
+  });
+
+  it("updates one device from its current Deploy: the new version on that device only", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listDevices).mockResolvedValue({
+      items: [
+        { id: "dev-1", name: "edge-01", metadata: {} },
+        { id: "dev-2", name: "edge-02", metadata: {} },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    } as never);
+    vi.mocked(getDeployment).mockResolvedValue({
+      id: "dep-0",
+      name: "Shop fleet",
+      artifact_id: "rel-0",
+      artifact: null,
+      overrides: { command: "serve" },
+      secret_names: [],
+      target: { device_ids: ["dev-1", "dev-2"], group_ids: ["grp-1"] },
+      rollout: { strategy: "immediate" },
+    } as never);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard
+          token="t"
+          organizationId="org-1"
+          initialArtifactId="rel-1"
+          initialDeviceId="dev-2"
+          fromDeploymentId="dep-0"
+          onClose={vi.fn()}
+          onCreated={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    expect(screen.getByLabelText("Artifact version")).toHaveValue("rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("checkbox", { name: "edge-02" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "edge-01" })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      artifact_id: "rel-1",
+      overrides: { command: "serve" },
+      target: { device_ids: ["dev-2"], group_ids: [] },
+    });
+  });
 });

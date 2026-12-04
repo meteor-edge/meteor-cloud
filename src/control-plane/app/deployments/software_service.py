@@ -22,6 +22,7 @@ from app.deployments.software_schemas import (
     DesiredSoftwareItem,
     DeviceSoftwareDetailResponse,
     DeviceSoftwareResponse,
+    NewerVersion,
     SoftwareReportItem,
 )
 from app.devices.models import Device
@@ -79,6 +80,18 @@ class DeviceSoftwareService:
             kind=deployment.kind,
         )
 
+    def _newer(self, row: DeviceSoftware) -> NewerVersion | None:
+        """A version uploaded after the one this workload is deployed with, that its device can run."""
+        found = self._deployed(row.organization_id, row.desired_deployment_id)
+        if found is None:
+            return None
+        _, current = found
+        device = self.session.get(Device, row.device_id)
+        newest = self.artifacts.newest_version(current, device_type_id=device.device_type_id if device else None)
+        if newest is None or newest.id == current.id or newest.created_at <= current.created_at:
+            return None
+        return NewerVersion(artifact_id=newest.id, version=newest.version)
+
     def _to_response(self, row: DeviceSoftware) -> DeviceSoftwareResponse:
         return DeviceSoftwareResponse(
             id=row.id,
@@ -93,6 +106,7 @@ class DeviceSoftwareService:
             installed_deployment_id=row.installed_deployment_id,
             installed_version=row.installed_version,
             installed=self._summary(row.organization_id, row.installed_deployment_id),
+            newer=self._newer(row),
             health=row.health,
             sync_status=row.sync_status,
             progress_percent=row.progress_percent,

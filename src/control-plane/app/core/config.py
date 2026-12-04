@@ -259,6 +259,9 @@ class Settings(BaseSettings):
     apps_reserved_names: str = Field(default="", alias="APPS_RESERVED_NAMES")
     apps_allow_short_names: bool = Field(default=False, alias="APPS_ALLOW_SHORT_NAMES")
     routing_internal_token: str = Field(default="", alias="ROUTING_INTERNAL_TOKEN")
+    # Where Traefik fetches /app-unavailable.html for an app address whose app cannot be reached
+    # (the console serves it). Empty: Traefik's own 502/503 text.
+    routing_error_page_url: str = Field(default="", alias="ROUTING_ERROR_PAGE_URL")
     # Browser SSH. "echo" is for tests only.
     shell_provider: Literal["ssh_gateway", "echo", "none"] = Field(default="none", alias="SHELL_PROVIDER")
     shell_ssh_user: str = Field(default="root", alias="SHELL_SSH_USER")

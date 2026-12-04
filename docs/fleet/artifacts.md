@@ -119,7 +119,7 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
   pushing its images first ([Push a stack](../registry.md#push-a-stack)).
 - **Files (bundles):** a stack can ship files next to its Compose file: configs, html, certificates
   an image does not have. Put `compose.yaml` and every file it uses in one `.zip` or `.tar.gz`,
-  referenced relative to `compose.yaml`, and upload it in the builder's **Stack files** tab (or with
+  referenced relative to `compose.yaml`, and upload it in the builder's **Upload stack** tab (the first tab; it shows `compose.yaml` and the files as a tree, and a click shows a file) (or with
   **Import .zip or .tar.gz**): it fills the form and YAML, lists the files (text files can be edited
   there, binary files show size and SHA-256) and checks that every `./` path is in the archive.
   There is no per-file path or mount form: the archive says where everything goes. Or let

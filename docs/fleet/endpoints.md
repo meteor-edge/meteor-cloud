@@ -60,7 +60,8 @@ are returned (`hostname` empty), for naming a pattern for several devices.
 Create body: `{ "device_id", "hostname", "port", "protocol": "http" }`.
 
 Availability (`unknown` / `ready` / `unhealthy` / `offline`) is separate from
-Deploy status. Traefik only routes **enabled** + **ready** endpoints. Manual
+Deploy status. Traefik only sends traffic to **enabled** + **ready** endpoints; any other
+endpoint keeps its hostname with a "This app is not running" page (HTTP 503), not the console. Manual
 endpoints (no workload or Deploy) are `ready` when the device’s WireGuard
 session is active, otherwise `offline`.
 
@@ -114,7 +115,14 @@ they bind without one is not checked; the agent reports the bind error.
 
 Traefik polls `GET /internal/routing/traefik` (internal token, not public).
 No per-app file edit or Traefik restart. Disable or delete an endpoint and the
-next poll drops the route.
+next poll stops sending traffic to it.
+
+An address that is not ready, turned off, or on an offline device routes to a service with no
+servers (503). With `ROUTING_ERROR_PAGE_URL` set (Compose: `http://console:80`, the default), a
+502, 503 or 504 at an app address shows the console's `/app-unavailable.html` ("This app is not
+running"), so a device that refuses or times out does too. A subdomain of `PLATFORM_DOMAIN` with
+no app address shows the same page (`apps-unknown` in `deploy/compose/traefik/dynamic.yml`) instead
+of the console. Helm leaves `ROUTING_ERROR_PAGE_URL` empty: Traefik's own 503 text.
 
 DNS: one wildcard `*.<APPS_BASE_DOMAIN>` to the gateway; it answers for every
 depth, so it covers both forms. Certificates (Traefik DNS-01, resolver

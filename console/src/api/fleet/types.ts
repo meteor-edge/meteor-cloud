@@ -375,6 +375,8 @@ export type DeviceSoftware = {
   installed_deployment_id: string | null;
   installed_version: string | null;
   installed: DeploySummary | null;
+  /** The newest version of the deployed artifact when it is not the deployed one; absent from older servers. */
+  newer?: { artifact_id: string; version: string } | null;
   health: string;
   sync_status: string;
   progress_percent: number;

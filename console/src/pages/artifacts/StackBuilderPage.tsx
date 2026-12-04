@@ -75,7 +75,8 @@ export function StackBuilderPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState<Tab>("form");
+  // A new stack opens on Upload stack, the first tab; a new version of one on its Form.
+  const [tab, setTab] = useState<Tab>(fromId ? "form" : "files");
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
   // Kept from the source version: the devices' workload stays the same one.
@@ -135,13 +136,13 @@ export function StackBuilderPage() {
     enabled: Boolean(token && organizationId && fromId && !importId),
   });
 
-  // The source version's files fill the Stack files tab until the user changes them or imports.
+  // The source version's files fill the Upload stack tab until the user changes them or imports.
   const filesTouched = useRef(false);
   useEffect(() => {
     if (filesQuery.data && !filesTouched.current) setFilesState(filesFromVersion(filesQuery.data));
   }, [filesQuery.data]);
 
-  // Until they load, the Stack files tab cannot be edited: an edit would hide them from the new version.
+  // Until they load, the Upload stack tab cannot be edited: an edit would hide them from the new version.
   const filesLoading =
     Boolean(fromId) && !importId && !filesQuery.isSuccess && !filesTouched.current;
 
@@ -151,7 +152,7 @@ export function StackBuilderPage() {
     setChecked(null);
   }
 
-  /** A zip or tar.gz: its Compose file fills the form and YAML, its files the Stack files tab. */
+  /** A zip or tar.gz: its Compose file fills the form and YAML, its files the Upload stack tab. */
   async function onImportArchive(file: File | undefined) {
     if (!token || !file) return;
     setError(null);
@@ -474,9 +475,9 @@ export function StackBuilderPage() {
         active={tab}
         onChange={selectTab}
         tabs={[
+          { id: "files", label: "Upload stack" },
           { id: "form", label: "Form" },
           { id: "yaml", label: "Compose YAML" },
-          { id: "files", label: files.length ? `Stack files (${files.length})` : "Stack files" },
         ]}
       />
 
@@ -486,6 +487,7 @@ export function StackBuilderPage() {
       {tab === "files" && !filesLoading && (
         <StackFilesEditor
           files={files}
+          compose={yamlText}
           check={bundle}
           importing={importing}
           onChange={setFiles}
@@ -656,7 +658,7 @@ export function StackBuilderPage() {
         </form>
       </div>
 
-      {/* The Stack files tab lists them itself, next to the files. */}
+      {/* The Upload stack tab lists them itself, next to the files. */}
       {bundle.errors.length > 0 && tab !== "files" && (
         <ul
           aria-label="Stack file problems"

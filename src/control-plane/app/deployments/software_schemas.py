@@ -24,6 +24,13 @@ class DeploySummary(BaseModel):
     kind: WorkloadKind
 
 
+class NewerVersion(BaseModel):
+    """A newer upload of the artifact a workload runs, for this device's type."""
+
+    artifact_id: uuid.UUID
+    version: str
+
+
 class DeviceSoftwareResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -39,6 +46,8 @@ class DeviceSoftwareResponse(BaseModel):
     installed_deployment_id: uuid.UUID | None
     installed_version: str | None
     installed: DeploySummary | None = None
+    # The newest version of the desired artifact when it is not the one deployed; None otherwise.
+    newer: NewerVersion | None = None
     health: str
     sync_status: str
     progress_percent: int

@@ -146,7 +146,7 @@ function FileMounts({
       )}
       {choices.length === 0 ? (
         <p className="mt-1 text-xs text-muted-foreground">
-          Configs and html come from the stack zip (Stack files tab); mount them here as ./path.
+          Configs and html come from the stack zip (Upload stack tab); mount them here as ./path.
         </p>
       ) : (
         <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -203,7 +203,7 @@ export function StackServiceForm({
   index: number;
   otherServices: string[];
   imageOptions: string[];
-  /** Files and folders of the stack (Stack files tab), for the mount picker. */
+  /** Files and folders of the stack (Upload stack tab), for the mount picker. */
   fileChoices?: { path: string; folder: boolean }[];
   onChange: (next: StackService) => void;
   onRemove: () => void;

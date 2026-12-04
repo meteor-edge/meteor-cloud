@@ -40,6 +40,9 @@ export function DeployedApps({ token, organizationId, deviceId }: DeployedAppsPr
           >
             <span className="min-w-0">
               <span className="font-medium">{app.workload_key}</span>{" "}
+              <span className="rounded-full border border-border px-2 py-0.5 font-mono text-xs text-muted-foreground">
+                v{app.artifact_version}
+              </span>{" "}
               <span className="break-all font-mono text-xs text-muted-foreground">
                 {app.repository ? `${app.repository}:${app.tag}` : app.spec.image}
               </span>

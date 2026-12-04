@@ -12,6 +12,11 @@ from app.core.exceptions import UnauthorizedError
 from app.endpoints.dependencies import EndpointSvc
 from app.endpoints.validation import tls_domain
 
+# The service of app addresses that cannot be reached (no servers: Traefik answers 503), and the
+# error page shown for them and for a device that refuses or times out.
+UNAVAILABLE = "app-unavailable"
+UNAVAILABLE_PAGE = "app-unavailable-page"
+
 router = APIRouter(prefix="/internal/routing", tags=["internal-routing"], include_in_schema=False)
 
 
@@ -32,15 +37,26 @@ def traefik_http_provider(
 ) -> dict[str, Any]:
     routers: dict[str, Any] = {}
     services: dict[str, Any] = {}
+    middlewares: dict[str, Any] = {}
     use_tls = bool(settings.apps_base_domain)
-    for endpoint, upstream in service.routable_upstreams():
+    error_page = settings.routing_error_page_url.strip()
+    if error_page:
+        # Traefik's 502 (device refused), 503 (no upstream) or 504 (timed out) gets this page instead.
+        middlewares[UNAVAILABLE_PAGE] = {
+            "errors": {"status": ["502-504"], "service": UNAVAILABLE_PAGE, "query": "/app-unavailable.html"}
+        }
+        services[UNAVAILABLE_PAGE] = {"loadBalancer": {"servers": [{"url": error_page}]}}
+    for endpoint, upstream in service.routes():
         name = f"app-{endpoint.id.hex}"
         router: dict[str, Any] = {
             "rule": f"Host(`{endpoint.hostname}`)",
-            "service": name,
+            # Not ready, turned off, or its device is offline: no server answers 503.
+            "service": name if upstream else UNAVAILABLE,
             "priority": 20,
             "entryPoints": ["websecure"] if use_tls else ["web"],
         }
+        if error_page:
+            router["middlewares"] = [UNAVAILABLE_PAGE]
         if use_tls:
             # One wildcard per device (*.<device>.<org>.<domain>) or organization (*.<org>.<domain>).
             router["tls"] = {
@@ -48,8 +64,14 @@ def traefik_http_provider(
                 "domains": [{"main": tls_domain(endpoint.hostname, apps_base_domain=settings.apps_base_domain)}],
             }
         routers[name] = router
-        services[name] = {"loadBalancer": {"servers": [{"url": upstream}]}}
+        if upstream:
+            services[name] = {"loadBalancer": {"servers": [{"url": upstream}]}}
+        else:
+            services[UNAVAILABLE] = {"loadBalancer": {"servers": []}}
     if not routers:
         # Traefik rejects empty routers/services maps and keeps serving its previous routes; {} clears them.
         return {}
-    return {"http": {"routers": routers, "services": services}}
+    http: dict[str, Any] = {"routers": routers, "services": services}
+    if middlewares:
+        http["middlewares"] = middlewares
+    return {"http": http}

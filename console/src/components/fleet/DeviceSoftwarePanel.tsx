@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { ArrowUpCircle, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fleet";
@@ -84,6 +84,15 @@ export function DeviceSoftwarePanel({
     device_id: deviceId,
   }).toString()}`;
 
+  /** The Deploy wizard with the newer version, this device, and the settings of the current Deploy. */
+  const updateHref = (row: DeviceSoftware) =>
+    `/organizations/${organizationId}/deployments?${new URLSearchParams({
+      deploy: "1",
+      artifact_id: row.newer!.artifact_id,
+      device_id: deviceId,
+      ...(row.desired_deployment_id ? { from: row.desired_deployment_id } : {}),
+    }).toString()}`;
+
   if (softwareQuery.isLoading) {
     return <p className="text-sm text-muted-foreground">Loading software…</p>;
   }
@@ -151,6 +160,30 @@ export function DeviceSoftwarePanel({
                   >
                     {row.workload_key}
                   </Link>
+                  {row.desired && (
+                    <span
+                      className="ml-2 rounded-full border border-border px-2 py-0.5 font-mono text-xs text-muted-foreground"
+                      title={`${row.desired.name} version ${row.desired.version}`}
+                    >
+                      v{row.desired.version}
+                    </span>
+                  )}
+                  {canDeploy && row.newer && row.sync_status !== "uninstalling" && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        {row.newer.version} is available.
+                      </span>
+                      <Button type="button" size="sm" asChild>
+                        <Link
+                          to={updateHref(row)}
+                          aria-label={`Update ${row.workload_key} to ${row.newer.version}`}
+                        >
+                          <ArrowUpCircle className="mr-1 h-3.5 w-3.5" />
+                          Update to {row.newer.version}
+                        </Link>
+                      </Button>
+                    </div>
+                  )}
                   {availableEndpoints
                     .filter(
                       (endpoint) =>

@@ -473,26 +473,35 @@ class EndpointService:
             else:
                 row.availability = EndpointAvailability.UNKNOWN.value
 
-    def routable_upstreams(self) -> list[tuple[ApplicationEndpoint, str]]:
-        """Enabled + ready endpoints whose upstream is the device WireGuard address.
+    def routes(self) -> list[tuple[ApplicationEndpoint, str | None]]:
+        """Every app address with its upstream: the device WireGuard address, or None when unreachable.
 
+        An address is reachable when it is enabled and ready and its device is enabled and connected.
         The address comes from the device's connectivity record, never from the endpoint itself.
+        Unreachable addresses keep a route too, so their hostname shows "app not running", not the console.
         """
-        result: list[tuple[ApplicationEndpoint, str]] = []
+        result: list[tuple[ApplicationEndpoint, str | None]] = []
         cidr = self.settings.wireguard_client_cidr
-        for row in self.endpoints.list_enabled_ready():
+        for row in self.endpoints.list_all():
             if row.port == self.settings.shell_ssh_port:
                 continue
-            device = self.devices.get(organization_id=row.organization_id, device_id=row.device_id)
-            if device is None or not device.is_enabled or device.credential_hash is None:
-                continue
-            peer = self.connectivity.get(row.device_id)
-            if peer is None or peer.wg_address is None or peer.status != ConnectivityStatus.ACTIVE.value:
-                continue
-            host = str(peer.wg_address).split("/", 1)[0]
-            try:
-                assert_wireguard_upstream(host, client_cidr=cidr)
-            except ValidationAppError:
-                continue
-            result.append((row, f"{row.protocol}://{host}:{row.port}"))
+            result.append((row, self._upstream(row, cidr) if row.enabled and row.availability == "ready" else None))
         return result
+
+    def routable_upstreams(self) -> list[tuple[ApplicationEndpoint, str]]:
+        """Enabled + ready endpoints whose upstream is the device WireGuard address."""
+        return [(row, upstream) for row, upstream in self.routes() if upstream is not None]
+
+    def _upstream(self, row: ApplicationEndpoint, cidr: str) -> str | None:
+        device = self.devices.get(organization_id=row.organization_id, device_id=row.device_id)
+        if device is None or not device.is_enabled or device.credential_hash is None:
+            return None
+        peer = self.connectivity.get(row.device_id)
+        if peer is None or peer.wg_address is None or peer.status != ConnectivityStatus.ACTIVE.value:
+            return None
+        host = str(peer.wg_address).split("/", 1)[0]
+        try:
+            assert_wireguard_upstream(host, client_cidr=cidr)
+        except ValidationAppError:
+            return None
+        return f"{row.protocol}://{host}:{row.port}"
