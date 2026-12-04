@@ -4,6 +4,7 @@ import {
   checkEndpointPort,
   dockerHostPorts,
   existingEndpointFor,
+  publishablePorts,
   suggestedEndpointPort,
 } from "@/components/deployments/ports";
 
@@ -12,9 +13,9 @@ const docker = (ports: string[]) => ({ kind: "docker" as const, spec: { containe
 describe("dockerHostPorts", () => {
   it("reads the host side of each mapping", () => {
     expect(dockerHostPorts({ ports: ["8080:80", "127.0.0.1:9000:9000", "53:53/udp", "80"] })).toEqual([
-      { port: 8080, protocol: "tcp", loopbackOnly: false },
-      { port: 9000, protocol: "tcp", loopbackOnly: true },
-      { port: 53, protocol: "udp", loopbackOnly: false },
+      { port: 8080, protocol: "tcp", loopbackOnly: false, containerPort: "80" },
+      { port: 9000, protocol: "tcp", loopbackOnly: true, containerPort: "9000" },
+      { port: 53, protocol: "udp", loopbackOnly: false, containerPort: "53" },
     ]);
   });
 });
@@ -43,5 +44,33 @@ describe("existingEndpointFor", () => {
       { workload_key: "web", port: 8080, enabled: true, hostname: "b.example.com" },
     ] as never;
     expect(existingEndpointFor(docker(["8080:80"]), endpoints)?.hostname).toBe("b.example.com");
+  });
+});
+
+describe("ports of a stack", () => {
+  const stack = {
+    kind: "docker_compose" as const,
+    spec: {
+      project_name: "shop",
+      services: [
+        { name: "db", ports: [] },
+        { name: "web", ports: ["8080:80"] },
+      ],
+    },
+  };
+
+  it("lists each service's device ports and checks the published one", () => {
+    expect(publishablePorts(stack)).toEqual([
+      { port: 8080, protocol: "tcp", loopbackOnly: false, containerPort: "80", service: "web" },
+    ]);
+    expect(suggestedEndpointPort(stack)).toBe("8080");
+    expect(checkEndpointPort(stack, 8080, [])).toBeNull();
+    expect(checkEndpointPort(stack, 80, [])?.message).toMatch(/on the device it is 8080/);
+  });
+
+  it("cannot tell for an uploaded Compose file, so any port is allowed", () => {
+    const uploaded = { kind: "docker_compose" as const, spec: { project_name: "shop" } };
+    expect(publishablePorts(uploaded)).toBeNull();
+    expect(checkEndpointPort(uploaded, 3000, [])).toBeNull();
   });
 });

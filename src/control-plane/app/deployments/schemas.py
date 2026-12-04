@@ -95,7 +95,9 @@ class DeployRollout(BaseModel):
 
 
 class EndpointSpec(BaseModel):
-    # Empty: the suggested <release>.<device>.<org>.<apps domain>.
+    # Empty: the address the app already has on a device, else the suggested
+    # <app>.<device>.<org>.<apps domain>. For several devices, {mac} (last six hex digits of
+    # the device's MAC) or {device} makes one address per device: "shop-{mac}.acme.example.com".
     hostname: str | None = Field(default=None, max_length=255)
     port: int = Field(ge=1, le=65535)
     protocol: str = "http"
@@ -288,6 +290,8 @@ class PreviewDevice(BaseModel):
     action: Literal["install", "skip"]
     reason: str | None = None
     current: DeployedVersion | None = None
+    # The public address this device gets, when the Deploy publishes the app.
+    public_hostname: str | None = None
 
 
 class PreviewCounts(BaseModel):

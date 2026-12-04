@@ -469,6 +469,24 @@ describe("DeploymentDetailPage", () => {
       ]);
     });
 
+    it("points a failed first install at Uninstall instead of Rollback", async () => {
+      vi.mocked(getOrganization).mockResolvedValue({
+        id: "org-1",
+        name: "Acme",
+        current_user_role: "admin",
+      } as never);
+      vi.mocked(getDeployment).mockResolvedValue({
+        ...docker([device({ status: "failed" })]),
+        status: "failed",
+        has_previous: false,
+      });
+      renderPage();
+      expect(await screen.findByText(/nothing to roll\s+back to/)).toBeInTheDocument();
+      expect(screen.getByText(/Uninstall removes it from the devices/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Uninstall" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Rollback" })).not.toBeInTheDocument();
+    });
+
     it("is not offered to operators or developers", async () => {
       for (const role of ["operator", "developer"]) {
         vi.mocked(getOrganization).mockResolvedValue({

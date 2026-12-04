@@ -39,7 +39,7 @@ Requires `endpoint.read`. Create/update/delete need the matching
 | Method | Path |
 |--------|------|
 | `GET` | `/api/v1/organizations/{org}/endpoints` (`device_id` filter) |
-| `GET` | `/api/v1/organizations/{org}/endpoints/hostname-suggestion?device_id=&app=` |
+| `GET` | `/api/v1/organizations/{org}/endpoints/hostname-suggestion?app=[&device_id=]` |
 | `GET` | `/api/v1/organizations/{org}/endpoints/hostname-check?device_id=&hostname=` |
 | `POST` | `/api/v1/organizations/{org}/endpoints` |
 | `GET` | `/api/v1/organizations/{org}/endpoints/{id}` |
@@ -47,7 +47,8 @@ Requires `endpoint.read`. Create/update/delete need the matching
 | `DELETE` | `/api/v1/organizations/{org}/endpoints/{id}` |
 
 `hostname-suggestion` returns `{apps_domain, custom_domain, hostname, available}`;
-`custom_domain` is the domain a custom name goes under.
+`custom_domain` is the domain a custom name goes under. Without `device_id` only the domains
+are returned (`hostname` empty), for naming a pattern for several devices.
 `hostname-check` returns `{hostname, available, reason, message}` with
 `reason` one of `available`, `taken`, `reserved`, `invalid`, `not_yours`
 (an address of another device or organization). Pass
@@ -60,15 +61,28 @@ Deploy status. Traefik only routes **enabled** + **ready** endpoints. Manual
 endpoints (no workload or Deploy) are `ready` when the device’s WireGuard
 session is active, otherwise `offline`.
 
-Optional on Deploy create (exactly one target device, and only for `docker` or
-`docker_compose` artifacts; a `systemd` unit returns `422 endpoint_requires_container`
-because it declares no port. Publish a systemd app by hand from the device's
-endpoints panel if it serves HTTP):
+Optional on Deploy create, for `docker` or `docker_compose` artifacts (a `systemd` unit returns
+`422 endpoint_requires_container` because it declares no port. Publish a systemd app by hand
+from the device's endpoints panel if it serves HTTP). Every device that installs the app, or
+already runs it, gets its own address:
 
 ```json
-"endpoint": { "port": 80 }                                   // suggested address
-"endpoint": { "hostname": "shop.acme.meteor-edge.com", "port": 80 } // custom address
+"endpoint": { "port": 80 }                                          // each device: kept or suggested address
+"endpoint": { "hostname": "shop.acme.meteor-edge.com", "port": 80 }       // one device only
+"endpoint": { "hostname": "shop-{mac}.acme.meteor-edge.com", "port": 80 } // any number of devices
 ```
+
+`{mac}` is the last six hex digits of the device's primary MAC, as in default device names
+(`dc:a6:32:2b:7e:0b` → `shop-2b7e0b.acme.meteor-edge.com`); a device with no MAC uses the end
+of its serial, else its name. `{device}` is the device name as one DNS label. A pattern under
+`<org>.<domain>` needs one certificate for the whole fleet; suggested addresses need one per
+device. Several devices with a fixed name return `422 endpoint_hostname_not_unique`; an address
+that is taken, invalid or the same for two devices returns `422 invalid_hostname` naming the
+devices, before anything is written. Without a `hostname`, a device that already publishes the
+app keeps its address; with one, its address is renamed to the new one.
+The console's Deploy wizard offers **App name + device MAC** for several devices, shows each
+device's address in the review, and lists the ports the app maps on the device (and, for a
+container that maps none, offers to map one).
 
 The URL is not marked `ready` until that workload is in-sync and healthy. If
 the process stops after install, the Deploy stays Succeeded but the URL is no
@@ -83,7 +97,7 @@ device**. For a docker container that is the host side of `host:container`
 | Code | When |
 |------|------|
 | `reserved_port` | The port is the device SSH port. |
-| `endpoint_port_mismatch` | Container whose `ports` do not publish this host port on TCP, including one with no fixed host port (`"80"` alone, or no `ports`). |
+| `endpoint_port_mismatch` | Container (or a stack from the stack builder) whose `ports` do not publish this device port on TCP, including one with no fixed host port (`"80"` alone, or no `ports`). An uploaded Compose file is not read. |
 | `endpoint_port_loopback` | Docker binds the port to `127.0.0.1`/`::1` only; WireGuard cannot reach it. |
 | `device_port_in_use` (409) | Another workload on a target device already uses the port: a docker host binding or another app's public address. Also raised for a container whose host ports clash, even without publishing. Devices that skip the Deploy (no runtime for its kind) are not checked. A docker `ports` entry may span at most 1023 host ports (`invalid_deploy_spec` otherwise), so every bound port is checked. |
 

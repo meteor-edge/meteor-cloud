@@ -1,5 +1,5 @@
 /**
- * Stack files: what the builder's Files tab edits, and the checks shown before save.
+ * Stack files: what the builder's Stack files tab edits, and the checks shown before save.
  *
  * A stack ships these next to compose.yaml; services mount them with "./path:/in/container".
  * Files loaded from the version being edited are `keep`: the server copies them, so binary
@@ -74,7 +74,7 @@ export function checkBundle(services: StackService[], files: BundleFile[]): Bund
       sources.add(source);
       if (!choices.has(source))
         errors.push(
-          `${service.name}: ./${source} is not a file or folder of the stack; add it in Files.`,
+          `${service.name}: ./${source} is not in the stack's files. Add it to the zip at that path, next to compose.yaml.`,
         );
     }
     for (const entry of service.binds ?? []) {

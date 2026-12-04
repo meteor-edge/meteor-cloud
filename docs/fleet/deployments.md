@@ -85,17 +85,23 @@ they are never returned (`secret_names` lists the names). `secrets_from_deployme
 the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them.
 
 Responses also carry `rolled_back` (a rollback was made from this Deploy, so resume and retry
-are refused) and `has_previous` (a device that received it ran an earlier Deploy, so a rollback
-has somewhere to go; false for a first install, where the console shows no **Rollback**).
+are refused) and `has_previous` (a device that received it has an earlier working Deploy, so a
+rollback has somewhere to go; false for a first install, where the console shows no **Rollback**
+and, if the install failed, points at **Uninstall**).
 
 The artifact version must be a workload kind (`422 artifact_not_deployable` for OS images,
 firmware and the like). Registry images are pinned by digest, so every device gets the
 same bytes even if the tag moves.
 
-`endpoint` is optional and only valid when the Deploy targets **one** device.
-Each app/port needs its own hostname (80 and 8080 on the same device are two
-endpoints). The public URL stays `unknown` until that workload is healthy.
-See [Endpoints](endpoints.md).
+`endpoint` is optional. It publishes the app on every device that installs it (or already
+runs it), one address per device. For one device `hostname` is that address. For several
+devices (or groups) it is a pattern with `{mac}`, the last six hex digits of each device's MAC
+(`shop-{mac}.acme.meteor-edge.com` → `shop-2b7e0b.acme.meteor-edge.com`), or leave it out for
+each device's suggested address. A fixed name for several devices is refused
+(`422 endpoint_hostname_not_unique`). `POST .../deployments/preview` with the same `endpoint`
+returns each device's address in `devices[].public_hostname`. Each app/port needs its own
+hostname (80 and 8080 on the same device are two endpoints). The public URL stays `unknown`
+until that workload is healthy. See [Endpoints](endpoints.md).
 
 Batched example: `"rollout": { "strategy": "batched", "batch_size": 2 }`.
 Devices beyond the batch stay **queued** until the current batch is terminal.
@@ -247,13 +253,15 @@ timed out (or failed) ends as **failed**.
 - Rollback is per **workload** (systemd `unit_name`, container `container_name`,
   Compose `project_name`): rolling back a Compose Deploy only touches that
   Compose app, never a systemd unit or another container on the same device.
-- Each device goes back to **its own** previous Deploy
-  (`previous_deployment_id` on its row): the same artifact version, settings
-  and secrets. Devices that ran different previous Deploys get one rollback
-  Deploy each (largest group first); devices for which this Deploy was the
-  first install are left as is and listed in `skipped`. If no device has a
-  previous Deploy the call returns `422 no_previous_deployment` (use
-  [Uninstall](#uninstall) to remove it instead).
+- Each device goes back to **its own** last working Deploy before this one
+  (following `previous_deployment_id` on its rows): the same artifact version,
+  settings and secrets. Earlier Deploys that failed, were cancelled or timed out
+  on the device, or installed the very same version with the same settings, are
+  passed over; an Uninstall ends the history. Devices that go back to different
+  Deploys get one rollback Deploy each (largest group first); devices with no
+  earlier working Deploy (a first install, or only failed attempts before) are
+  left as is and listed in `skipped`. If no device has one the call returns
+  `422 no_previous_deployment` (use [Uninstall](#uninstall) to remove it instead).
 - Each group's Deploy is created on its own. If the first one fails, the call
   returns that error and nothing changed. If a later one fails, the call still
   returns `201` with the Deploys that were created, and lists the group that
@@ -334,7 +342,7 @@ Planned OS A/B path (Mender-friendly Pi images, kind-based routing, BYO Mender):
 
 Each row of the list, and the detail page, has the actions its state allows:
 **Retry failed** (failed devices), **Rollback** (paused or finished, not rolled back yet, and
-not a first install),
+not a first install; a failed first install says to use **Uninstall** instead),
 **Pause** (batched or phased, in progress), **Resume** (paused) and **Cancel** (in progress
 or paused). Rollback opens a dialog from `rollback-preview`: how many devices go back to
 which version, and which are left as is, before anything changes. The detail page also offers

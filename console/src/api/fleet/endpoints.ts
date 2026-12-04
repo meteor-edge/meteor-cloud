@@ -139,10 +139,11 @@ export type HostnameSuggestion = {
 export function suggestHostname(
   token: string,
   organizationId: string,
-  deviceId: string,
+  deviceId: string | null,
   app: string,
 ): Promise<HostnameSuggestion> {
-  const query = new URLSearchParams({ device_id: deviceId, app });
+  // Without a device only the domains come back (hostname is empty).
+  const query = new URLSearchParams(deviceId ? { device_id: deviceId, app } : { app });
   return apiRequest<HostnameSuggestion>(
     `/api/v1/organizations/${organizationId}/endpoints/hostname-suggestion?${query}`,
     { token },

@@ -78,11 +78,25 @@ from app.endpoints.repository import EndpointRepository
 from app.identity.models import User
 from app.ports.deployment import DeploymentProvider
 from app.registry.images import RegistryImages
-from app.tenancy.models import OrganizationMembership
+from app.tenancy.models import Organization, OrganizationMembership
 
 logger = logging.getLogger(__name__)
 
-_NO_PREVIOUS_REASON = "Nothing ran before: this Deploy was its first install, so it was left as is."
+_NO_PREVIOUS_REASON = (
+    "No earlier working version: this Deploy was its first install (or the ones before it failed), "
+    "so it was left as is. Uninstall removes it."
+)
+# How many earlier Deploys of one device a rollback looks through for one that worked.
+_ROLLBACK_HISTORY_DEPTH = 20
+# Results of an earlier Deploy on a device that mean it is not a version to go back to.
+_NOT_INSTALLED_RESULTS = frozenset(
+    {
+        DeploymentDeviceStatus.FAILED.value,
+        DeploymentDeviceStatus.CANCELLED.value,
+        DeploymentDeviceStatus.TIMED_OUT.value,
+        DeploymentDeviceStatus.SKIPPED.value,
+    }
+)
 
 _KIND_LABELS = {
     WorkloadKind.SYSTEMD.value: "systemd service",
@@ -115,7 +129,8 @@ class _DeployPlan:
     install: Install
     devices: list[Device]
     outcomes: list[_DeviceOutcome]
-    endpoint_device: Device | None
+    # The public address each published device gets (empty when the Deploy publishes nothing).
+    endpoint_hostnames: dict[uuid.UUID, str]
 
 
 def _kind_value(kind: Any) -> str:
@@ -237,20 +252,9 @@ class DeploymentService:
         )
 
     def _has_previous(self, deployment: Deployment) -> bool:
-        """Whether a device that received this Deploy has a previous Deploy to go back to."""
-        return (
-            self.session.scalar(
-                select(DeploymentDevice.id)
-                .where(
-                    DeploymentDevice.deployment_id == deployment.id,
-                    DeploymentDevice.activated_at.is_not(None),
-                    DeploymentDevice.status != DeploymentDeviceStatus.SKIPPED.value,
-                    DeploymentDevice.previous_deployment_id.is_not(None),
-                )
-                .limit(1)
-            )
-            is not None
-        )
+        """Whether a device that received this Deploy has an earlier, working Deploy to go back to."""
+        groups, _ = self._rollback_groups(deployment)
+        return bool(groups)
 
     def _require_not_rolled_back(self, deployment: Deployment) -> None:
         """Resume/retry would write this Deploy again onto devices a rollback restored."""
@@ -581,24 +585,25 @@ class DeploymentService:
                 outcome = _DeviceOutcome(device, previous_desired, current, install=True, reason=None)
             outcomes.append(outcome)
 
-        endpoint_device: Device | None = None
+        endpoint_hostnames: dict[uuid.UUID, str] = {}
         if payload.endpoint is not None:
             # An app that is already installed can still be published, without a reinstall.
             publishable = [item.device for item in outcomes if item.install or item.installed]
-            if len(publishable) != 1:
-                # Capability skips empty the list; do not blame "exactly one device".
-                if devices and not any(self.device_supports_kind(d, kind) for d in devices):
-                    raise ValidationAppError(
-                        "endpoint_requires_capable_device",
-                        f"None of the selected devices can run this {kind.value} artifact "
-                        f"(need {_KIND_CAPABILITY.get(kind.value, kind.value)} on the device). Install the "
-                        "runtime, let the agent heartbeat, then try again.",
-                    )
+            if not publishable:
+                # Capability skips empty the list.
                 raise ValidationAppError(
-                    "endpoint_requires_one_device",
-                    "A public URL can only be attached when the Deploy targets exactly one device.",
+                    "endpoint_requires_capable_device",
+                    f"None of the selected devices can run this {kind.value} artifact "
+                    f"(need {_KIND_CAPABILITY.get(kind.value, kind.value)} on the device). Install the "
+                    "runtime, let the agent heartbeat, then try again.",
                 )
-            endpoint_device = publishable[0]
+            self._check_endpoint_port(install=install, artifact_spec=artifact.spec or {}, port=payload.endpoint.port)
+            endpoint_hostnames = self._plan_endpoint_hostnames(
+                organization_id=organization_id,
+                install=install,
+                devices=publishable,
+                spec=payload.endpoint,
+            )
         return _DeployPlan(
             artifact=artifact,
             kind=kind,
@@ -608,7 +613,7 @@ class DeploymentService:
             install=install,
             devices=devices,
             outcomes=outcomes,
-            endpoint_device=endpoint_device,
+            endpoint_hostnames=endpoint_hostnames,
         )
 
     def preview_deployment(
@@ -642,6 +647,7 @@ class DeploymentService:
                     action="install" if item.install else "skip",
                     reason=item.reason,
                     current=current,
+                    public_hostname=plan.endpoint_hostnames.get(item.device.id),
                 )
             )
         installs = sum(1 for row in rows if row.action == "install")
@@ -771,15 +777,17 @@ class DeploymentService:
         flag_modified(deployment, "rollout")
         self.session.flush()
 
-        if plan.endpoint_device is not None and payload.endpoint is not None:
-            self._attach_endpoint(
-                actor=actor,
-                organization_id=organization_id,
-                deployment_id=deployment.id,
-                device_id=plan.endpoint_device.id,
-                install=install,
-                spec=payload.endpoint,
-            )
+        if payload.endpoint is not None:
+            for device_id, hostname in plan.endpoint_hostnames.items():
+                self._attach_endpoint(
+                    actor=actor,
+                    organization_id=organization_id,
+                    deployment_id=deployment.id,
+                    device_id=device_id,
+                    install=install,
+                    spec=payload.endpoint,
+                    hostname=hostname,
+                )
 
         if activate_ids:
             provider_ref = provider.deploy(
@@ -903,6 +911,139 @@ class DeploymentService:
                 f"{shown}. Use a different port or replace that workload first.",
             )
 
+    @staticmethod
+    def _check_endpoint_port(*, install: Install, artifact_spec: dict[str, Any], port: int) -> None:
+        """The public address reaches ``<device>:<port>``, so something must publish that port on the device."""
+        if install.kind == WorkloadKind.DOCKER:
+            bindings = [b for b in docker_host_ports(dict(install.spec)) if b.protocol == "tcp"]
+            owner = "This container"
+        elif install.kind == WorkloadKind.DOCKER_COMPOSE and artifact_spec.get("services"):
+            # A stack from the stack builder lists its services; an uploaded Compose file is not read here.
+            bindings = [
+                b
+                for service in artifact_spec["services"]
+                for b in docker_host_ports({"ports": service.get("ports") or []})
+                if b.protocol == "tcp"
+            ]
+            owner = "This stack"
+        else:
+            return
+        # The tunnel connects to <device WireGuard IP>:<port>, so the port is the host side.
+        match = next((b for b in bindings if b.port == port), None)
+        if match is None:
+            listed = ", ".join(str(b.port) for b in bindings)
+            raise ValidationAppError(
+                "endpoint_port_mismatch",
+                f"{owner} publishes device port {listed}, not {port}. Publish one of those, or map the "
+                f'port first (ports "{port}:<container port>").'
+                if bindings
+                else f"{owner} publishes no fixed TCP port on the device, so nothing listens on {port}. "
+                f'Add a ports entry such as "{port}:80" (device port:container port).',
+            )
+        if match.loopback_only:
+            raise ValidationAppError(
+                "endpoint_port_loopback",
+                f"Port {port} is bound to {match.host_ip} only, so the public address "
+                'cannot reach it. Publish it on all interfaces (e.g. "8080:80").',
+            )
+
+    def _current_endpoint(self, *, organization_id: uuid.UUID, device_id: uuid.UUID, workload_key: str):
+        """The app's public address on the device, which a redeploy keeps (enabled first, then by name)."""
+        return min(
+            (
+                row
+                for row in EndpointRepository(self.session).list_for_device(device_id=device_id)
+                if row.organization_id == organization_id and row.workload_key == workload_key
+            ),
+            key=lambda row: (not row.enabled, row.hostname),
+            default=None,
+        )
+
+    def _plan_endpoint_hostnames(
+        self,
+        *,
+        organization_id: uuid.UUID,
+        install: Install,
+        devices: list[Device],
+        spec: EndpointSpec,
+    ) -> dict[uuid.UUID, str]:
+        """The public address of the app on each device, checked before anything is written.
+
+        One fixed name fits one device. For several, the name carries ``{mac}`` (or ``{device}``)
+        so each device gets its own, e.g. ``shop-{mac}.acme.example.com`` → ``shop-2b7e0b...``.
+        Without a name, a device keeps the address the app already has, else gets the suggested one.
+        """
+        from app.endpoints.service import EndpointService
+        from app.endpoints.validation import (
+            HostnameRejected,
+            device_address_part,
+            has_device_placeholder,
+            render_device_hostname,
+        )
+
+        template = spec.hostname
+        if template and len(devices) > 1 and not has_device_placeholder(template):
+            raise ValidationAppError(
+                "endpoint_hostname_not_unique",
+                f"{len(devices)} devices cannot share one address. Add {{mac}} to the name so each "
+                f"device gets its own, e.g. {template.split('.', 1)[0]}-{{mac}}.{template.split('.', 1)[-1]}.",
+            )
+        organization = self.session.get(Organization, organization_id)
+        if organization is None:
+            raise NotFoundError("organization_not_found", "Organization was not found.")
+        endpoints = EndpointService(self.session)
+        repository = EndpointRepository(self.session)
+        chosen: dict[uuid.UUID, str] = {}
+        owners: dict[str, str] = {}
+        problems: list[str] = []
+        for device in devices:
+            current = self._current_endpoint(
+                organization_id=organization_id, device_id=device.id, workload_key=install.workload_key
+            )
+            if template:
+                hostname = render_device_hostname(
+                    template,
+                    mac=device_address_part(
+                        mac_addresses=list(device.mac_addresses or []),
+                        serial_number=device.serial_number,
+                        device_name=device.name,
+                    ),
+                    device_name=device.name,
+                )
+            elif current is not None:
+                hostname = current.hostname
+            else:
+                hostname = (
+                    endpoints.free_suggestion(
+                        organization=organization, device=device, app=install.app_name, also_taken=frozenset(owners)
+                    )
+                    or ""
+                )
+                if not hostname:
+                    problems.append(f"{device.name}: no free suggested address; choose a name")
+                    continue
+            if current is None or hostname != current.hostname:
+                try:
+                    hostname = endpoints.check_device_hostname(
+                        organization_id=organization_id, device=device, hostname=hostname
+                    )
+                except HostnameRejected as exc:
+                    problems.append(f"{device.name}: {exc.message}" if len(devices) > 1 else exc.message)
+                    continue
+                taken = repository.get_by_hostname(hostname)
+                if taken is not None and (current is None or taken.id != current.id):
+                    problems.append(f"{hostname} is already in use")
+                    continue
+            if hostname in owners:
+                problems.append(f"{owners[hostname]} and {device.name} would both get {hostname}")
+                continue
+            owners[hostname] = device.name
+            chosen[device.id] = hostname
+        if problems:
+            shown = "; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
+            raise ValidationAppError("invalid_hostname", f"Cannot publish: {shown}.")
+        return chosen
+
     def _attach_endpoint(
         self,
         *,
@@ -912,44 +1053,18 @@ class DeploymentService:
         device_id: uuid.UUID,
         install: Install,
         spec: EndpointSpec,
+        hostname: str,
     ) -> None:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "endpoint.create")
-        if install.kind == WorkloadKind.DOCKER:
-            # The tunnel connects to <device WireGuard IP>:<port>, so the port is the host side.
-            bindings = [b for b in docker_host_ports(dict(install.spec)) if b.protocol == "tcp"]
-            match = next((b for b in bindings if b.port == spec.port), None)
-            if match is None:
-                # Without a fixed TCP host binding nothing on the device listens on the port.
-                listed = ", ".join(str(b.port) for b in bindings)
-                raise ValidationAppError(
-                    "endpoint_port_mismatch",
-                    f"Endpoint port must be a host port this container publishes ({listed})."
-                    if bindings
-                    else "This container publishes no fixed TCP host port, so nothing on the "
-                    'device listens on the endpoint port. Add a ports entry such as "8080:80".',
-                )
-            if match is not None and match.loopback_only:
-                raise ValidationAppError(
-                    "endpoint_port_loopback",
-                    f"Port {spec.port} is bound to {match.host_ip} only, so the public address "
-                    'cannot reach it. Publish it on all interfaces (e.g. "8080:80").',
-                )
         from app.endpoints.schemas import EndpointCreate
         from app.endpoints.service import EndpointService
 
         endpoints = EndpointService(self.session)
         workload_key = install.workload_key
-        # Redeploying an app that already has a public address keeps that address.
-        # Prefer an enabled row, then the hostname, so the console and the API pick the same one.
-        current = min(
-            (
-                row
-                for row in EndpointRepository(self.session).list_for_device(device_id=device_id)
-                if row.organization_id == organization_id and row.workload_key == workload_key
-            ),
-            key=lambda row: (not row.enabled, row.hostname),
-            default=None,
+        # Redeploying an app that already has a public address keeps that address unless renamed.
+        current = self._current_endpoint(
+            organization_id=organization_id, device_id=device_id, workload_key=workload_key
         )
         if current is not None:
             endpoints.reattach_endpoint(
@@ -959,15 +1074,9 @@ class DeploymentService:
                 deployment_id=deployment_id,
                 port=spec.port,
                 protocol=spec.protocol,
-                hostname=spec.hostname,
+                hostname=hostname,
             )
             return
-        hostname = (
-            spec.hostname
-            or endpoints.suggest_hostname(
-                actor=actor, organization_id=organization_id, device_id=device_id, app=install.app_name
-            ).hostname
-        )
         endpoints.create_endpoint(
             actor=actor,
             organization_id=organization_id,
@@ -1329,7 +1438,7 @@ class DeploymentService:
         )
 
     def _rollback_groups(self, original: Deployment) -> tuple[dict[uuid.UUID, list[uuid.UUID]], list[uuid.UUID]]:
-        """Devices that received this Deploy, by the Deploy each ran before; and those with none."""
+        """Devices that received this Deploy, by the Deploy each goes back to; and those with none."""
         # Only devices that received this Deploy; queued devices never changed.
         activated_rows = [
             row
@@ -1339,11 +1448,39 @@ class DeploymentService:
         groups: dict[uuid.UUID, list[uuid.UUID]] = {}
         no_previous: list[uuid.UUID] = []
         for row in activated_rows:
-            if row.previous_deployment_id is None:
+            target = self._rollback_target(original, row)
+            if target is None:
                 no_previous.append(row.device_id)
             else:
-                groups.setdefault(row.previous_deployment_id, []).append(row.device_id)
+                groups.setdefault(target, []).append(row.device_id)
         return groups, no_previous
+
+    def _rollback_target(self, original: Deployment, row: DeploymentDevice) -> uuid.UUID | None:
+        """The last earlier Deploy that worked on this device and installed something else.
+
+        A first install has none. Earlier attempts that failed on the device, were cancelled or timed
+        out there, or installed the very same version with the same settings are passed over: going back to them
+        restores nothing. An Uninstall ends the history: the device had no app after it.
+        """
+        candidate = row.previous_deployment_id
+        seen: set[uuid.UUID] = {original.id}
+        while candidate is not None and candidate not in seen and len(seen) <= _ROLLBACK_HISTORY_DEPTH:
+            seen.add(candidate)
+            previous = self.session.get(Deployment, candidate)
+            if previous is None or previous.uninstalled_at is not None:
+                return None
+            on_device = self.session.scalar(
+                select(DeploymentDevice).where(
+                    DeploymentDevice.deployment_id == candidate, DeploymentDevice.device_id == row.device_id
+                )
+            )
+            # Older Deploys may have no row for the device (it was set some other way): trust them.
+            worked = on_device is None or on_device.status not in _NOT_INSTALLED_RESULTS
+            same = previous.artifact_id == original.artifact_id and (previous.spec or {}) == (original.spec or {})
+            if worked and not same:
+                return candidate
+            candidate = on_device.previous_deployment_id if on_device is not None else None
+        return None
 
     def _rollback_blocked(self, original: Deployment) -> AppError | None:
         """Why this Deploy cannot be rolled back now, or None."""
@@ -1362,7 +1499,8 @@ class DeploymentService:
         if not groups:
             return ValidationAppError(
                 "no_previous_deployment",
-                "No device of this deployment ran something before it, so there is nothing to roll back to.",
+                "No device of this deployment had another working version before it, so there is nothing "
+                "to roll back to. To remove the app from the devices, use Uninstall.",
             )
         return None
 
