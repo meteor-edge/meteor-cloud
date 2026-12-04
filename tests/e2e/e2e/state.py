@@ -13,6 +13,20 @@ from typing import Any
 from e2e.config import E2E_DIR, Config
 from e2e.redact import redact
 
+
+def _urlsafe_secret(nbytes: int) -> str:
+    """A url-safe secret that does not start with ``-``.
+
+    Bitnami MinIO runs ``mc config host add`` with the root password as an
+    argument. A leading dash is taken as a flag, setup never creates the
+    bucket, and the container restarts until the suite's HeadBucket 404s.
+    """
+    while True:
+        value = secrets.token_urlsafe(nbytes)
+        if not value.startswith("-"):
+            return value
+
+
 SECRET_KEYS = (
     "EDGE_PLATFORM_POSTGRES_PASSWORD",
     "EDGE_PLATFORM_JWT_SECRET",
@@ -159,7 +173,7 @@ class State:
             "EDGE_PLATFORM_NATS_CHWRITER_PASSWORD": secrets.token_urlsafe(24),
             "EDGE_PLATFORM_NATS_ADMIN_PASSWORD": secrets.token_urlsafe(24),
             "EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID": "e2e" + secrets.token_hex(8),
-            "EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY": secrets.token_urlsafe(32),
+            "EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY": _urlsafe_secret(32),
             "EDGE_PLATFORM_ADMIN_EMAIL": f"e2e-admin@{cfg.fqdn or 'example.com'}",
             "EDGE_PLATFORM_ADMIN_PASSWORD": secrets.token_urlsafe(24),
             "EDGE_PLATFORM_ACME_EMAIL": cfg.acme_email,
