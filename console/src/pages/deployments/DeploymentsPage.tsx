@@ -11,6 +11,8 @@ import { DeployWizard } from "@/components/deployments/DeployWizard";
 import { listRefetchInterval } from "@/components/deployments/liveStatus";
 import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { canManageDeployments, canRollbackDeployments } from "@/lib/permissions";
 
 const PAGE_SIZE = 20;
@@ -70,6 +72,7 @@ export function DeploymentsPage() {
   const total = deploymentsQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const items = deploymentsQuery.data?.items ?? [];
+  const { refreshing, refresh } = useRefreshAction(() => deploymentsQuery.refetch());
 
   function openWizard() {
     setShowWizard(true);
@@ -102,11 +105,18 @@ export function DeploymentsPage() {
             each device got.
           </p>
         </div>
-        {canManage && (
-          <Button type="button" onClick={openWizard}>
-            Deploy
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <RefreshButton
+            label="Refresh deployments"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+          {canManage && (
+            <Button type="button" onClick={openWizard}>
+              Deploy
+            </Button>
+          )}
+        </div>
       </div>
 
       {artifactFilter && (

@@ -12,6 +12,8 @@ import {
 import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { Input } from "@/components/ui/input";
 import { cn, formatBytes, formatDateTime, formatDuration } from "@/lib/utils";
 
@@ -150,9 +152,17 @@ export function DeploymentHistoryPanel({
     refetchInterval: 15_000,
     retry: noRetryOnApiError,
   });
+  const { refreshing, refresh } = useRefreshAction(() => query.refetch());
   return (
     <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
-      <h2 className="text-lg font-semibold">Deployment history</h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">Deployment history</h2>
+        <RefreshButton
+          label="Refresh deployment history"
+          spinning={refreshing}
+          onClick={() => void refresh()}
+        />
+      </div>
       {query.isLoading ? (
         <p className="text-sm text-muted-foreground">Loading deployment history…</p>
       ) : query.isError ? (
@@ -240,6 +250,7 @@ export function DeviceAppsPanel({
     refetchInterval: 60_000,
     retry: noRetryOnApiError,
   });
+  const { refreshing, refresh } = useRefreshAction(() => query.refetch());
   const data = query.data;
   // Nothing to show on devices without containers or without the data API.
   if (!data || (!data.apps.length && !data.events.length)) {
@@ -247,13 +258,20 @@ export function DeviceAppsPanel({
   }
   return (
     <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Apps</h2>
-        {data.reported_at ? (
-          <span className="text-xs text-muted-foreground">
-            Reported {formatDateTime(data.reported_at)}
-          </span>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {data.reported_at ? (
+            <span className="text-xs text-muted-foreground">
+              Reported {formatDateTime(data.reported_at)}
+            </span>
+          ) : null}
+          <RefreshButton
+            label="Refresh apps"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+        </div>
       </div>
       {data.apps.length ? (
         <div className="overflow-x-auto">
@@ -358,6 +376,7 @@ export function DeviceLogHistory({
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     retry: noRetryOnApiError,
   });
+  const { refreshing, refresh } = useRefreshAction(() => query.refetch());
   const entries = query.data?.pages.flatMap((page) => page.entries) ?? [];
 
   function onSubmit(event: FormEvent) {
@@ -367,12 +386,19 @@ export function DeviceLogHistory({
 
   return (
     <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
-      <div>
-        <h2 className="text-lg font-semibold">Saved warnings</h2>
-        <p className="text-sm text-muted-foreground">
-          Warnings and errors from the device's system journal, kept in the cloud so you can search
-          them after the device is gone or offline.
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Saved warnings</h2>
+          <p className="text-sm text-muted-foreground">
+            Warnings and errors from the device's system journal, kept in the cloud so you can
+            search them after the device is gone or offline.
+          </p>
+        </div>
+        <RefreshButton
+          label="Refresh saved warnings"
+          spinning={refreshing}
+          onClick={() => void refresh()}
+        />
       </div>
       <form onSubmit={onSubmit} className="flex flex-wrap gap-2">
         <Input
