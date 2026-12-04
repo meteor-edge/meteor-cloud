@@ -160,6 +160,12 @@ def test_revoked_device_is_removed_and_stays_blocked_until_reenrolled(client: Te
     assert _peer_keys(client) == {WG_KEY_C}
 
 
+def _live_upstreams(client: TestClient) -> list[str]:
+    """The device addresses Traefik sends app traffic to (an unreachable app keeps a route with none)."""
+    services = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]["services"]
+    return [server["url"] for service in services.values() for server in service["loadBalancer"]["servers"]]
+
+
 def test_disabled_device_or_revoked_credential_drops_peer_and_routes(client: TestClient, db_session: Session) -> None:
     org, headers, token, _release = _setup_release(client, db_session)
     reg = _register_device(client, token, name="pi-off", mac="aa:bb:cc:dd:01:05")
@@ -170,20 +176,20 @@ def test_disabled_device_or_revoked_credential_drops_peer_and_routes(client: Tes
         json={"device_id": reg["device_id"], "hostname": f"pump.{org.slug}.meteor-edge.com", "port": 80},
     )
     assert created.status_code == 201, created.text
-    assert len(client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]["routers"]) == 1
+    assert len(_live_upstreams(client)) == 1
 
     client.post(f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}/disable", headers=headers)
     assert _peer_keys(client) == set()
-    assert client.get("/internal/routing/traefik", headers=ROUTING).json() == {}
+    assert _live_upstreams(client) == []
 
     # Re-enabling restores the same peer and route without any device action.
     client.post(f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}/enable", headers=headers)
     assert _peer_keys(client) == {WG_KEY_A}
-    assert len(client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]["routers"]) == 1
+    assert len(_live_upstreams(client)) == 1
 
     client.post(f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}/revoke-credential", headers=headers)
     assert _peer_keys(client) == set()
-    assert client.get("/internal/routing/traefik", headers=ROUTING).json() == {}
+    assert _live_upstreams(client) == []
 
 
 def test_registration_retries_once_after_a_concurrent_insert(
@@ -567,3 +573,36 @@ def test_ssh_user_and_destination_cannot_become_ssh_options() -> None:
 
     SshGatewayProvider(runner=runner).connect(host="10.8.0.5", port=22, username="pi")
     assert seen[0][-2:] == ["--", "pi@10.8.0.5"]
+
+
+def test_unreachable_app_addresses_get_the_error_page(client: TestClient, db_session: Session) -> None:
+    with_page = get_settings().model_copy(update={"routing_error_page_url": "http://console:80"})
+    client.app.dependency_overrides[get_settings] = lambda: with_page
+    org, headers, token, _release = _setup_release(client, db_session)
+    reg = _register_device(client, token, name="pi-page", mac="aa:bb:cc:dd:01:09")
+    _register_wg(client, reg["device_token"], WG_KEY_A)
+    created = client.post(
+        f"/api/v1/organizations/{org.id}/endpoints",
+        headers=headers,
+        json={"device_id": reg["device_id"], "hostname": f"kid.{org.slug}.meteor-edge.com", "port": 80},
+    )
+    assert created.status_code == 201, created.text
+    name = f"app-{created.json()['id'].replace('-', '')}"
+
+    live = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]
+    # A device that refuses or times out (502/504) shows the page too.
+    assert live["routers"][name]["service"] == name
+    assert live["routers"][name]["middlewares"] == ["app-unavailable-page"]
+    assert live["middlewares"]["app-unavailable-page"]["errors"] == {
+        "status": ["502-504"],
+        "service": "app-unavailable-page",
+        "query": "/app-unavailable.html",
+    }
+    assert live["services"]["app-unavailable-page"] == {"loadBalancer": {"servers": [{"url": "http://console:80"}]}}
+
+    client.post(f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}/disable", headers=headers)
+    down = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]
+    assert down["routers"][name]["service"] == "app-unavailable"
+    assert down["routers"][name]["middlewares"] == ["app-unavailable-page"]
+    assert down["services"]["app-unavailable"] == {"loadBalancer": {"servers": []}}
+    assert name not in down["services"]

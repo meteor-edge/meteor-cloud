@@ -266,9 +266,16 @@ export function DeployWizard({
       group_ids?: string[];
       device_type_ids?: string[];
     };
-    setDeviceIds(target.device_ids ?? []);
-    setGroupIds(target.group_ids ?? []);
-    setDeviceTypeIds(target.device_type_ids ?? []);
+    if (initialDeviceId) {
+      // "Update" on a device page: that device only, with the settings of its current Deploy.
+      setDeviceIds([initialDeviceId]);
+      setGroupIds([]);
+      setDeviceTypeIds([]);
+    } else {
+      setDeviceIds(target.device_ids ?? []);
+      setGroupIds(target.group_ids ?? []);
+      setDeviceTypeIds(target.device_type_ids ?? []);
+    }
     // The whole rollout, not only its strategy: a smaller batch or slower phases stay as they were.
     const rollout = source.rollout;
     const previous = rollout.strategy;
@@ -289,6 +296,57 @@ export function DeployWizard({
   }, [fromQuery.data, prefilled]);
 
   const [runningNote, setRunningNote] = useState<string | null>(null);
+  // Set when the settings of the artifact's last Deploy were copied without asking (see below).
+  const [autoNote, setAutoNote] = useState<string | null>(null);
+  // The artifact (name and kind) whose last Deploy was looked up: once per artifact, not per version.
+  const autoCopiedFor = useRef<string | null>(null);
+  const targetsRef = useRef({ deviceIds, groupIds, deviceTypeIds });
+  targetsRef.current = { deviceIds, groupIds, deviceTypeIds };
+
+  // Picking an artifact that is already deployed starts from the settings of its newest Deploy
+  // (on the chosen devices, if any), so a new version only needs Next. "Deploy again" and
+  // "Update" (fromDeploymentId) bring their own.
+  useEffect(() => {
+    if (!selected || fromDeploymentId) return;
+    const key = `${selected.kind}:${selected.name.toLowerCase()}`;
+    if (autoCopiedFor.current === key) return;
+    autoCopiedFor.current = key;
+    const started = selected;
+    void (async () => {
+      try {
+        const rows = (await listRunningDevices(token, organizationId, started.id)) ?? [];
+        const { deviceIds: chosen, groupIds: groups, deviceTypeIds: types } = targetsRef.current;
+        const relevant = chosen.length ? rows.filter((row) => chosen.includes(row.device_id)) : rows;
+        if (relevant.length === 0) return;
+        const newest = await getDeployment(token, organizationId, relevant[0].deployment_id);
+        if (autoCopiedFor.current !== key) return;
+        copySettingsFrom(newest);
+        const label = newest.name || deployedArtifactLabel(newest);
+        const current = targetsRef.current;
+        const noTargets =
+          current.deviceIds.length + current.groupIds.length + current.deviceTypeIds.length === 0 &&
+          chosen.length + groups.length + types.length === 0;
+        if (noTargets) {
+          const devicesOfNewest = [
+            ...new Set(
+              relevant
+                .filter((row) => row.deployment_id === newest.id)
+                .map((row) => row.device_id),
+            ),
+          ];
+          setDeviceIds(devicesOfNewest);
+          setAutoNote(
+            `Settings and ${devicesOfNewest.length} device(s) copied from ${label}. Change them in the next steps, or just press Next.`,
+          );
+        } else {
+          setAutoNote(`Settings copied from ${label}. Change them in the next step, or just press Next.`);
+        }
+      } catch {
+        // Nothing copied: the artifact's own defaults stay, as before.
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, fromDeploymentId]);
   // The artifact version now selected, read after each request of the lookup below.
   const selectedRef = useRef<string | undefined>(undefined);
   selectedRef.current = selected?.id;
@@ -742,6 +800,11 @@ export function DeployWizard({
                       Try again
                     </button>{" "}
                     or pick a version above.
+                  </p>
+                )}
+                {autoNote && (
+                  <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                    {autoNote}
                   </p>
                 )}
                 <div className="flex justify-end gap-2 pt-2">

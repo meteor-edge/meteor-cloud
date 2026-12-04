@@ -208,6 +208,25 @@ class ArtifactRepository:
         rows = self.session.execute(statement).all()
         return [(artifact, int(count), int(every)) for artifact, count, every in rows], total
 
+    def newest_version(self, artifact: Artifact, *, device_type_id: uuid.UUID | None) -> Artifact | None:
+        """The newest upload of the same artifact (organization, kind, name) a device of this type can run.
+
+        A version for named device types fits only those types; one for none fits every device.
+        """
+        statement = select(Artifact).where(
+            Artifact.organization_id == artifact.organization_id,
+            Artifact.kind == artifact.kind,
+            func.lower(Artifact.name) == artifact.name.lower(),
+        )
+        typed = select(artifact_device_types.c.artifact_id).where(
+            artifact_device_types.c.artifact_id == Artifact.id
+        )
+        fits = ~typed.exists()
+        if device_type_id is not None:
+            fits = or_(fits, typed.where(artifact_device_types.c.device_type_id == device_type_id).exists())
+        statement = statement.where(fits).order_by(Artifact.created_at.desc(), Artifact.id.asc()).limit(1)
+        return self.session.scalar(statement)
+
     def others_share_content(self, artifact: Artifact) -> bool:
         """Whether another artifact (a version made with a changed spec) uses this one's stored object."""
         if artifact.storage_key is None:

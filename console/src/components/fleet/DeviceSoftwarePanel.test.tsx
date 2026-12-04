@@ -20,7 +20,9 @@ import { listDeviceSoftware, listEndpoints } from "@/api/fleet";
 const listMock = vi.mocked(listDeviceSoftware);
 const endpointsMock = vi.mocked(listEndpoints);
 
-function renderPanel(props: { deviceOnline?: boolean; canViewLogs?: boolean } = {}) {
+function renderPanel(
+  props: { deviceOnline?: boolean; canViewLogs?: boolean; canDeploy?: boolean } = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -339,5 +341,27 @@ describe("DeviceSoftwarePanel", () => {
     renderPanel();
     expect(await screen.findByText("Unhealthy")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "View logs" })).not.toBeInTheDocument();
+  });
+
+  it("shows the version and offers an update to a newer one", async () => {
+    listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.1" } })]);
+    renderPanel({ canDeploy: true });
+    expect(await screen.findByText("v2.0")).toBeInTheDocument();
+    const update = screen.getByRole("link", { name: "Update app to 2.1" });
+    const href = new URL(update.getAttribute("href")!, "http://x");
+    expect(href.pathname).toBe("/organizations/org-1/deployments");
+    expect(Object.fromEntries(href.searchParams)).toEqual({
+      deploy: "1",
+      artifact_id: "art-2",
+      device_id: "dev-1",
+      from: "dep-1",
+    });
+  });
+
+  it("offers no update without a newer version or the right to deploy", async () => {
+    listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.1" } })]);
+    renderPanel();
+    expect(await screen.findByText("v2.0")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Update app/ })).not.toBeInTheDocument();
   });
 });

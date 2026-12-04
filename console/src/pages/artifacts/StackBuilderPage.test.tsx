@@ -81,9 +81,22 @@ beforeEach(() => {
 });
 
 describe("StackBuilderPage", () => {
+  it("opens a new stack on Upload stack, the first tab, with compose.yaml in the tree", async () => {
+    renderPage();
+    const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
+    expect(tabs).toEqual(["Upload stack", "Form", "Compose YAML"]);
+    expect(screen.getByRole("tab", { name: "Upload stack" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByLabelText("Stack files")).toHaveTextContent("compose.yaml");
+    expect(screen.getByLabelText("compose.yaml")).toHaveTextContent("image:");
+  });
+
   it("shows form edits in the Compose YAML", async () => {
     const user = userEvent.setup();
     renderPage();
+    await user.click(screen.getByRole("tab", { name: "Form" }));
     await user.clear(screen.getByLabelText("Image"));
     await user.type(screen.getByLabelText("Image"), "nginx:1.27");
     await user.type(screen.getByLabelText("Published on the device"), "8080:80");
@@ -132,6 +145,7 @@ describe("StackBuilderPage", () => {
     } as never);
     const user = userEvent.setup();
     renderPage();
+    await user.click(screen.getByRole("tab", { name: "Form" }));
     await user.type(screen.getByLabelText("Name"), "camera-stack");
     await user.type(screen.getByLabelText("Image"), "nginx:1.27");
     await user.click(screen.getByRole("button", { name: "Save stack" }));
@@ -186,6 +200,7 @@ describe("StackBuilderPage", () => {
     } as never);
     const user = userEvent.setup();
     renderPage();
+    await user.click(screen.getByRole("tab", { name: "Form" }));
     await user.type(screen.getByLabelText("Name"), "db-stack");
     await user.type(screen.getByLabelText("Image"), "postgres:16");
     fireEvent.change(screen.getByLabelText("Environment"), {
@@ -290,7 +305,7 @@ describe("StackBuilderPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("not a plain Compose file");
   });
 
-  it("takes a zip in the Stack files tab, checks its ./ paths and saves its files", async () => {
+  it("takes a zip in the Upload stack tab, checks its ./ paths and saves its files", async () => {
     vi.mocked(importStackArchive).mockResolvedValue({
       compose_file: "compose.yaml",
       compose:
@@ -314,7 +329,6 @@ describe("StackBuilderPage", () => {
     } as never);
     const user = userEvent.setup();
     renderPage();
-    await user.click(screen.getByRole("tab", { name: "Stack files" }));
     expect(screen.getByText(/relative to it/)).toBeInTheDocument();
     // No per-file path or mount form: the zip says where everything goes.
     expect(screen.queryByLabelText("Path in the stack")).not.toBeInTheDocument();
@@ -324,7 +338,13 @@ describe("StackBuilderPage", () => {
       new File(["zip"], "web.zip", { type: "application/zip" }),
     );
     expect(await screen.findByText(/path in compose.yaml is in the stack/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Stack files")).toHaveTextContent("nginx/nginx.conf");
+    // A tree: the nginx folder holds nginx.conf; a click shows the file.
+    const tree = screen.getByLabelText("Stack files");
+    expect(tree).toHaveTextContent("nginx/");
+    await user.click(screen.getByRole("button", { name: "Open nginx/nginx.conf" }));
+    expect(screen.getByLabelText("Content of nginx/nginx.conf")).toHaveValue("x;\n");
+    await user.click(screen.getByRole("button", { name: "Folder nginx" }));
+    expect(screen.queryByRole("button", { name: "Open nginx/nginx.conf" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save stack" }));
     await waitFor(() => expect(saveStack).toHaveBeenCalled());
     const payload = vi.mocked(saveStack).mock.calls[0][2];
@@ -345,7 +365,6 @@ describe("StackBuilderPage", () => {
     });
     const user = userEvent.setup();
     renderPage();
-    await user.click(screen.getByRole("tab", { name: "Stack files" }));
     await user.upload(screen.getByLabelText("Stack zip"), new File(["zip"], "web.zip"));
     expect(await screen.findByLabelText("Stack files problems")).toHaveTextContent(
       "web: ./site is not in the stack's files. Add it to the zip at that path",
@@ -393,13 +412,14 @@ describe("StackBuilderPage", () => {
     } as never);
     const user = userEvent.setup();
     renderPage("/organizations/org-1/artifacts/stacks/new?from=v1");
-    expect(await screen.findByRole("tab", { name: "Stack files (2)" })).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Stack files (2)" }));
-    await user.click(screen.getByRole("button", { name: "html/logo.png" }));
-    expect(screen.getByText("2.0 KB")).toBeInTheDocument();
+    await user.click(await screen.findByRole("tab", { name: "Upload stack" }));
+    await user.click(await screen.findByRole("button", { name: "Open html/logo.png" }));
+    expect(screen.getAllByText("2.0 KB").length).toBeGreaterThan(0);
     expect(screen.getByText("b".repeat(64))).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "html/index.html" }));
-    fireEvent.change(screen.getByLabelText("html/index.html"), { target: { value: "<h1>v2" } });
+    await user.click(screen.getByRole("button", { name: "Open html/index.html" }));
+    fireEvent.change(screen.getByLabelText("Content of html/index.html"), {
+      target: { value: "<h1>v2" },
+    });
     await user.click(screen.getByRole("button", { name: "Save stack" }));
     await waitFor(() => expect(saveStack).toHaveBeenCalled());
     expect(vi.mocked(saveStack).mock.calls[0][2]).toMatchObject({
@@ -434,9 +454,10 @@ describe("StackBuilderPage", () => {
       screen.getByLabelText("Stack archive"),
       new File(["zip"], "site.zip", { type: "application/zip" }),
     );
-    await waitFor(() => expect(screen.getByLabelText("Service name")).toHaveValue("web"));
+    await waitFor(() => expect(screen.getByLabelText("Stack files")).toHaveTextContent("nginx.conf"));
     expect(screen.getByLabelText("Name")).toHaveValue("site");
-    expect(screen.getByRole("tab", { name: "Stack files (1)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Form" }));
+    expect(screen.getByLabelText("Service name")).toHaveValue("web");
     expect(screen.queryByLabelText("Stack file problems")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Environment files")).toHaveTextContent("DB_PASSWORD");
     await user.click(screen.getByRole("button", { name: "Make them secrets" }));
@@ -459,12 +480,12 @@ describe("StackBuilderPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot leave the archive");
   });
 
-  it("does not leave YAML that does not parse for the Stack files tab", async () => {
+  it("does not leave YAML that does not parse for the Upload stack tab", async () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
     fireEvent.change(screen.getByLabelText("Compose file"), { target: { value: "services: [" } });
-    await user.click(screen.getByRole("tab", { name: "Stack files" }));
+    await user.click(screen.getByRole("tab", { name: "Upload stack" }));
     expect(screen.getByLabelText("Compose file")).toBeInTheDocument();
   });
 
@@ -493,13 +514,13 @@ describe("StackBuilderPage", () => {
     expect(await screen.findByText("New version of web")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save stack" })).toBeDisabled();
     await user.upload(screen.getByLabelText("Stack archive"), new File(["zip"], "web.zip"));
-    expect(await screen.findByRole("tab", { name: "Stack files (1)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Upload stack" }));
+    expect(await screen.findByRole("button", { name: "Open new.conf" })).toBeInTheDocument();
     await act(async () => {
       resolveFiles([
         { path: "old.conf", size_bytes: 1, sha256: "e".repeat(64), text: "y" },
       ] as never);
     });
-    await user.click(screen.getByRole("tab", { name: "Stack files (1)" }));
     expect(screen.getByLabelText("Stack files")).toHaveTextContent("new.conf");
     expect(screen.getByLabelText("Stack files")).not.toHaveTextContent("old.conf");
   });
@@ -520,7 +541,7 @@ describe("StackBuilderPage", () => {
     const user = userEvent.setup();
     renderPage("/organizations/org-1/artifacts/stacks/new?from=v1");
     expect(await screen.findByText("New version of web")).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: /^Stack files/ }));
+    await user.click(screen.getByRole("tab", { name: "Upload stack" }));
     expect(screen.getByText("Loading the stack's files…")).toBeInTheDocument();
     expect(screen.queryByLabelText("Stack zip")).not.toBeInTheDocument();
     await act(async () => {
@@ -529,7 +550,8 @@ describe("StackBuilderPage", () => {
       ] as never);
     });
     expect(await screen.findByLabelText("Stack zip")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("old.conf"), { target: { value: "z" } });
-    expect(screen.getByLabelText("old.conf")).toHaveValue("z");
+    await user.click(screen.getByRole("button", { name: "Open old.conf" }));
+    fireEvent.change(screen.getByLabelText("Content of old.conf"), { target: { value: "z" } });
+    expect(screen.getByLabelText("Content of old.conf")).toHaveValue("z");
   });
 });
