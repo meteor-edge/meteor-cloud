@@ -15,7 +15,7 @@ function size(bytes: number): string {
 }
 
 /**
- * The Files tab: files the stack ships next to compose.yaml. Text files are edited here;
+ * The Stack files tab: files the stack ships next to compose.yaml. Text files are edited here;
  * binary files show their size and hash. "Mount into service" adds the ./path volume line.
  */
 export function StackFilesEditor({

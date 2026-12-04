@@ -114,37 +114,65 @@ class EndpointService:
         return HostnameCheckResponse(hostname=value, available=True, reason="available", message="Available.")
 
     def suggest_hostname(
-        self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, app: str
+        self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID | None, app: str
     ) -> HostnameSuggestionResponse:
-        """``<app>.<device>.<org>.<domain>``; a number is added to the app part while that is taken."""
+        """``<app>.<device>.<org>.<domain>``; a number is added to the app part while that is taken.
+
+        Without a device only the domains are returned (``hostname`` empty).
+        """
         membership = self._require_membership(organization_id, actor.id)
-        device = self._device(organization_id, device_id)
-        self.authz.require(membership, "endpoint.read", device_group_id=device.device_group_id)
+        device = self._device(organization_id, device_id) if device_id is not None else None
+        self.authz.require(
+            membership, "endpoint.read", device_group_id=device.device_group_id if device is not None else None
+        )
         organization = self.session.get(Organization, organization_id)
         if organization is None:
             raise NotFoundError("organization_not_found", "Organization was not found.")
-        base = suggested_hostname(
-            app=app,
-            device_name=device.name,
-            org_slug=organization.slug,
-            apps_base_domain=self.settings.apps_base_domain,
-        )
         custom_domain = custom_name_domain(
             org_slug=organization.slug,
             apps_base_domain=self.settings.apps_base_domain,
             allow_short_names=self.settings.apps_allow_short_names,
         )
         apps_domain = normalize_domain(self.settings.apps_base_domain)
+        if device is None:
+            return HostnameSuggestionResponse(
+                apps_domain=apps_domain, custom_domain=custom_domain, hostname="", available=False
+            )
+        hostname = self.free_suggestion(organization=organization, device=device, app=app)
+        return HostnameSuggestionResponse(
+            apps_domain=apps_domain,
+            custom_domain=custom_domain,
+            hostname=hostname or self._suggestion_base(organization=organization, device=device, app=app),
+            available=hostname is not None,
+        )
+
+    def _suggestion_base(self, *, organization: Organization, device, app: str) -> str:
+        return suggested_hostname(
+            app=app,
+            device_name=device.name,
+            org_slug=organization.slug,
+            apps_base_domain=self.settings.apps_base_domain,
+        )
+
+    def free_suggestion(
+        self, *, organization: Organization, device, app: str, also_taken: frozenset[str] = frozenset()
+    ) -> str | None:
+        """The first free ``<app>[-n].<device>.<org>.<domain>``, or None (no permission check)."""
+        base = self._suggestion_base(organization=organization, device=device, app=app)
         label, rest = base.split(".", 1)
         for attempt in range(1, MAX_SUGGESTION_ATTEMPTS + 1):
             candidate = base if attempt == 1 else f"{label[: 63 - len(str(attempt)) - 1]}-{attempt}.{rest}"
-            if self.endpoints.get_by_hostname(candidate) is None:
-                return HostnameSuggestionResponse(
-                    apps_domain=apps_domain, custom_domain=custom_domain, hostname=candidate, available=True
-                )
-        return HostnameSuggestionResponse(
-            apps_domain=apps_domain, custom_domain=custom_domain, hostname=base, available=False
-        )
+            if candidate not in also_taken and self.endpoints.get_by_hostname(candidate) is None:
+                return candidate
+        return None
+
+    def check_device_hostname(self, *, organization_id: uuid.UUID, device, hostname: str) -> str:
+        """Normalized ``hostname`` if this organization may use it for ``device`` (no permission check).
+
+        Raises HostnameRejected for an address it can never use. Whether it is taken is the caller's
+        check, since a redeploy keeps the address the app already has.
+        """
+        return self._validate_hostname(hostname, organization_id=organization_id, device=device)
 
     def _reject_reserved_port(self, port: int) -> None:
         # Public app routing must never front the device's SSH daemon.
@@ -190,9 +218,7 @@ class EndpointService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require_role_permission(membership, "endpoint.read")
         items: list[EndpointResponse] = []
-        for row in self.endpoints.list_for_organization(
-            organization_id=organization_id, device_id=device_id
-        ):
+        for row in self.endpoints.list_for_organization(organization_id=organization_id, device_id=device_id):
             device = self.devices.get(organization_id=organization_id, device_id=row.device_id)
             if device is None:
                 continue
@@ -201,9 +227,7 @@ class EndpointService:
             items.append(self._to_response(row))
         return items
 
-    def get_endpoint(
-        self, *, actor: User, organization_id: uuid.UUID, endpoint_id: uuid.UUID
-    ) -> EndpointResponse:
+    def get_endpoint(self, *, actor: User, organization_id: uuid.UUID, endpoint_id: uuid.UUID) -> EndpointResponse:
         membership = self._require_membership(organization_id, actor.id)
         row = self.endpoints.get(organization_id=organization_id, endpoint_id=endpoint_id)
         if row is None:
@@ -385,9 +409,7 @@ class EndpointService:
         self.session.flush()
         return self._to_response(row)
 
-    def delete_endpoint(
-        self, *, actor: User, organization_id: uuid.UUID, endpoint_id: uuid.UUID
-    ) -> None:
+    def delete_endpoint(self, *, actor: User, organization_id: uuid.UUID, endpoint_id: uuid.UUID) -> None:
         membership = self._require_membership(organization_id, actor.id)
         row = self.endpoints.get(organization_id=organization_id, endpoint_id=endpoint_id)
         if row is None:

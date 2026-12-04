@@ -135,13 +135,13 @@ export function StackBuilderPage() {
     enabled: Boolean(token && organizationId && fromId && !importId),
   });
 
-  // The source version's files fill the Files tab until the user changes them or imports.
+  // The source version's files fill the Stack files tab until the user changes them or imports.
   const filesTouched = useRef(false);
   useEffect(() => {
     if (filesQuery.data && !filesTouched.current) setFilesState(filesFromVersion(filesQuery.data));
   }, [filesQuery.data]);
 
-  // Until they load, the Files tab cannot be edited: an edit would hide them from the new version.
+  // Until they load, the Stack files tab cannot be edited: an edit would hide them from the new version.
   const filesLoading =
     Boolean(fromId) && !importId && !filesQuery.isSuccess && !filesTouched.current;
 
@@ -151,7 +151,7 @@ export function StackBuilderPage() {
     setChecked(null);
   }
 
-  /** A zip or tar.gz: its Compose file fills the form and YAML, its files the Files tab. */
+  /** A zip or tar.gz: its Compose file fills the form and YAML, its files the Stack files tab. */
   async function onImportArchive(file: File | undefined) {
     if (!token || !file) return;
     setError(null);
@@ -476,7 +476,7 @@ export function StackBuilderPage() {
         tabs={[
           { id: "form", label: "Form" },
           { id: "yaml", label: "Compose YAML" },
-          { id: "files", label: files.length ? `Files (${files.length})` : "Files" },
+          { id: "files", label: files.length ? `Stack files (${files.length})` : "Stack files" },
         ]}
       />
 

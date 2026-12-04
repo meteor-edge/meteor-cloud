@@ -294,7 +294,7 @@ function readVolume(
   const suffix = readOnly ? ":ro" : "";
   if (source.startsWith("/")) return { kind: "bind", entry: `${source}:${target}${suffix}` };
   if (source.startsWith("./") && source.length > 2 && !source.split("/").includes("..")) {
-    // A file or folder next to the Compose file: shipped with the stack (Files tab).
+    // A file or folder next to the Compose file: shipped with the stack (Stack files tab).
     const path = source
       .slice(2)
       .split("/")
@@ -311,7 +311,7 @@ function readVolume(
   }
   if (source.startsWith(".") || source.startsWith("~")) {
     warnings.push(
-      `${service}: ${source} is outside the stack's folder. Mount files with ./path (Files tab), a named volume or an absolute path on the device.`,
+      `${service}: ${source} is outside the stack's folder. Mount files with ./path (Stack files tab), a named volume or an absolute path on the device.`,
     );
     return null;
   }

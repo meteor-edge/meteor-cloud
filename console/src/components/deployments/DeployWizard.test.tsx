@@ -267,7 +267,7 @@ describe("DeployWizard", () => {
 
     await user.clear(port);
     await user.type(port, "80");
-    expect(screen.getByText(/publishes host port 8080/)).toBeInTheDocument();
+    expect(screen.getByText(/80 is the port inside the container; on the device it is 8080/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Deploy" }));
     expect(createDeployment).not.toHaveBeenCalled();
   });
@@ -325,6 +325,59 @@ describe("DeployWizard", () => {
       hostname: "web.example.com",
       port: 8080,
       protocol: "http",
+    });
+  });
+
+  it("publishes on several devices with one address per device MAC", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listDevices).mockResolvedValue({
+      items: [
+        { id: "dev-1", name: "edge-01", metadata: {} },
+        { id: "dev-2", name: "edge-02", metadata: {} },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    } as never);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(screen.getByRole("checkbox", { name: "edge-02" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
+    // The port the container maps on the device is offered, with the port inside it.
+    expect(screen.getByRole("button", { name: "8080 → 80" })).toBeInTheDocument();
+    expect(await screen.findByText(/-\{mac\}\.acme\.apps\.example\.com/)).toBeInTheDocument();
+    await user.clear(screen.getByLabelText("App name in the address"));
+    await user.type(screen.getByLabelText("App name in the address"), "shop");
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2].endpoint).toEqual({
+      hostname: "shop-{mac}.acme.apps.example.com",
+      port: 8080,
+      protocol: "http",
+    });
+  });
+
+  it("maps a container port on the device when the container maps none", async () => {
+    useDockerArtifact([]);
+    const user = await openReview();
+    await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
+    expect(screen.getByText(/maps no port on the device yet/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Map it to device port 8080" }));
+    expect(screen.getByLabelText("Port the app listens on")).toHaveValue(8080);
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      overrides: { ports: ["8080:80"] },
+      endpoint: { port: 8080 },
     });
   });
 

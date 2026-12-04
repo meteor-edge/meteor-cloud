@@ -194,6 +194,8 @@ export type DeploymentPreview = {
     action: "install" | "skip";
     reason: string | null;
     current: DeployedVersion | null;
+    /** The public address this device gets, when the Deploy publishes the app. */
+    public_hostname?: string | null;
   }[];
   counts: { install: number; skip: number; total: number };
 };
@@ -255,7 +257,11 @@ export type DeploymentCreatePayload = {
     pending_timeout_seconds?: number | null;
   };
   endpoint?: {
-    hostname: string;
+    /**
+     * Empty: each device keeps its address or gets the suggested one. For several devices use
+     * {mac} (last six hex digits of the device MAC): "shop-{mac}.acme.example.com".
+     */
+    hostname?: string | null;
     port: number;
     protocol?: string;
   } | null;

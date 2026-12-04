@@ -30,11 +30,16 @@ import {
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
 import { ApiError } from "@/api/http";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
+import {
+  GroupAddressPicker,
+  type GroupAddress,
+} from "@/components/deployments/GroupAddressPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   checkEndpointPort,
   existingEndpointFor,
+  publishablePorts,
   suggestedEndpointPort,
 } from "@/components/deployments/ports";
 import { agentCapabilities, supportsDeployKind } from "@/lib/agentCapabilities";
@@ -145,6 +150,9 @@ export function DeployWizard({
   const [publish, setPublish] = useState(false);
   const [endpointHostname, setEndpointHostname] = useState<string | null>(null);
   const [endpointPort, setEndpointPort] = useState("");
+  const [groupAddress, setGroupAddress] = useState<GroupAddress>({ ready: false, hostname: null });
+  // "Map a port" for a container that maps none: device port → container port.
+  const [mapContainerPort, setMapContainerPort] = useState("80");
   const [settings, setSettings] = useState<SettingsForm>(settingsForm("docker", {}));
   // Settings carried over from an earlier Deploy, applied on top of the version's defaults.
   const [baseOverrides, setBaseOverrides] = useState<Record<string, unknown>>({});
@@ -372,19 +380,34 @@ export function DeployWizard({
   const singleDevice = deviceIds.length === 1 && groupIds.length === 0;
   // A systemd unit declares no port to route to; only containers can be published.
   const publishableKind = selected?.kind !== "systemd";
-  const canPublish = singleDevice && publishableKind;
+  const hasTargets = deviceIds.length + groupIds.length + deviceTypeIds.length > 0;
+  // One device: pick its address. Several (or a group): one name, and each device adds its MAC.
+  const canPublish = hasTargets && publishableKind;
   const endpointsQuery = useQuery({
     queryKey: ["endpoints", organizationId, deviceIds[0], token],
     queryFn: () => listEndpoints(token, organizationId, deviceIds[0]),
-    enabled: publish && canPublish,
+    enabled: publish && canPublish && singleDevice,
   });
-  const deviceEndpoints = endpointsQuery.data ?? [];
+  const deviceEndpoints = singleDevice ? (endpointsQuery.data ?? []) : [];
   // Redeploying an app that is already public keeps its address (the API reuses it too).
   const currentEndpoint = existingEndpointFor(installWorkload, deviceEndpoints);
   const effectiveHostname = currentEndpoint?.hostname ?? endpointHostname;
   const portCheck = endpointPort.trim()
     ? checkEndpointPort(installWorkload, Number(endpointPort), deviceEndpoints)
     : null;
+  const appPorts = publishablePorts(installWorkload);
+
+  /** Add "device port:container port" to the container's settings, and publish that device port. */
+  function mapPort(hostPort: string, containerPort: string) {
+    setSettings({
+      ...settings,
+      workload: {
+        ...settings.workload,
+        ports: [...settings.workload.ports, { host: hostPort, container: containerPort }],
+      },
+    });
+    setEndpointPort(hostPort);
+  }
 
   function toggleId(list: string[], id: string, setList: (next: string[]) => void) {
     setList(list.includes(id) ? list.filter((value) => value !== id) : [...list, id]);
@@ -428,10 +451,15 @@ export function DeployWizard({
         ...(deviceTypeIds.length ? { device_type_ids: deviceTypeIds } : {}),
       },
       rollout,
-      endpoint:
-        canPublish && publish && effectiveHostname && port
-          ? { hostname: effectiveHostname, port, protocol: "http" }
-          : null,
+      endpoint: !(canPublish && publish && port)
+        ? null
+        : singleDevice
+          ? effectiveHostname
+            ? { hostname: effectiveHostname, port, protocol: "http" }
+            : null
+          : groupAddress.ready
+            ? { hostname: groupAddress.hostname, port, protocol: "http" }
+            : null,
       force,
     };
   }
@@ -471,7 +499,7 @@ export function DeployWizard({
         setError(portCheck.message);
         return;
       }
-      if (!effectiveHostname) {
+      if (singleDevice ? !effectiveHostname : !groupAddress.ready) {
         setError("Choose an available public address.");
         return;
       }
@@ -558,7 +586,13 @@ export function DeployWizard({
 
   // What the server would do with this Deploy, refreshed as the choices change.
   const previewPayload: DeploymentCreatePayload | null =
-    step === 4 && !settingsResult.error ? { ...buildPayload(), endpoint: null } : null;
+    step === 4 && !settingsResult.error
+      ? (() => {
+          const payload = buildPayload();
+          // The preview also checks the public addresses, once the port looks right.
+          return portCheck?.level === "error" ? { ...payload, endpoint: null } : payload;
+        })()
+      : null;
   const previewQuery = useQuery({
     queryKey: ["deploy-preview", organizationId, JSON.stringify(previewPayload), token],
     queryFn: () => previewDeployment(token, organizationId, previewPayload!),
@@ -926,7 +960,10 @@ export function DeployWizard({
                           <tr>
                             <th className="py-1 pr-2 font-medium">Device</th>
                             <th className="py-1 pr-2 font-medium">Now</th>
-                            <th className="py-1 font-medium">Result</th>
+                            <th className="py-1 pr-2 font-medium">Result</th>
+                            {preview.devices.some((row) => row.public_hostname) && (
+                              <th className="py-1 font-medium">Public address</th>
+                            )}
                           </tr>
                         </thead>
                         <tbody>
@@ -936,9 +973,14 @@ export function DeployWizard({
                               <td className="py-1 pr-2 text-muted-foreground">
                                 {row.current ? `${row.current.name} ${row.current.version}` : "—"}
                               </td>
-                              <td className="py-1">
+                              <td className="py-1 pr-2">
                                 {row.action === "install" ? "Install" : `Skip: ${row.reason ?? ""}`}
                               </td>
+                              {preview.devices.some((item) => item.public_hostname) && (
+                                <td className="break-all py-1 font-mono">
+                                  {row.public_hostname ? `https://${row.public_hostname}` : "—"}
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>
@@ -1084,7 +1126,7 @@ export function DeployWizard({
                     by default, so they don't restart. Turn this on to reinstall on them too.
                   </p>
                 </div>
-                {singleDevice && !publishableKind && (
+                {hasTargets && !publishableKind && (
                   <p className="text-xs text-muted-foreground">
                     Publishing on the internet is available for Single container and Stack
                     artifacts.
@@ -1107,6 +1149,26 @@ export function DeployWizard({
                     </label>
                     {publish && (
                       <>
+                        <p className="text-sm font-medium">Port on the device</p>
+                        {appPorts && appPorts.some((p) => !p.loopbackOnly) && (
+                          <div className="flex flex-wrap gap-2" aria-label="Ports the app maps">
+                            {appPorts
+                              .filter((p) => !p.loopbackOnly)
+                              .map((p) => (
+                                <Button
+                                  key={`${p.service ?? ""}-${p.port}`}
+                                  type="button"
+                                  size="sm"
+                                  variant={endpointPort === String(p.port) ? "default" : "outline"}
+                                  className="h-7 px-2 font-mono text-xs"
+                                  onClick={() => setEndpointPort(String(p.port))}
+                                >
+                                  {p.port} → {p.containerPort}
+                                  {p.service ? ` (${p.service})` : ""}
+                                </Button>
+                              ))}
+                          </div>
+                        )}
                         <Input
                           type="number"
                           min={1}
@@ -1117,10 +1179,47 @@ export function DeployWizard({
                           aria-label="Port the app listens on"
                         />
                         <p className="text-xs text-muted-foreground">
-                          The port on the device (for docker, the host side of{" "}
-                          <code>host:container</code>). Each port can only be published once per
-                          device.
+                          Visitors reach this port on each device. For a container it is the device
+                          side of <code>device:container</code> (<code>8080:80</code> → publish{" "}
+                          <code>8080</code>). Each port can only be published once per device.
                         </p>
+                        {selected?.kind === "docker" && appPorts?.length === 0 && (
+                          <div className="space-y-1 rounded-md bg-muted/40 px-3 py-2 text-xs">
+                            <p>
+                              This container maps no port on the device yet. Which port does the
+                              app listen on inside the container?
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <Input
+                                type="number"
+                                min={1}
+                                max={65535}
+                                aria-label="Port inside the container"
+                                className="h-7 w-24 text-xs"
+                                value={mapContainerPort}
+                                onChange={(event) => setMapContainerPort(event.target.value)}
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-7 px-2 text-xs"
+                                disabled={!(Number(mapContainerPort) > 0)}
+                                onClick={() =>
+                                  mapPort(
+                                    endpointPort.trim() ||
+                                      (mapContainerPort === "80" ? "8080" : mapContainerPort),
+                                    mapContainerPort,
+                                  )
+                                }
+                              >
+                                Map it to device port{" "}
+                                {endpointPort.trim() ||
+                                  (mapContainerPort === "80" ? "8080" : mapContainerPort)}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                         {portCheck && (
                           <p
                             className={
@@ -1132,7 +1231,15 @@ export function DeployWizard({
                             {portCheck.message}
                           </p>
                         )}
-                        {currentEndpoint ? (
+                        <p className="text-sm font-medium">Public address</p>
+                        {!singleDevice ? (
+                          <GroupAddressPicker
+                            token={token}
+                            organizationId={organizationId}
+                            appName={selected?.name ?? "app"}
+                            onChange={setGroupAddress}
+                          />
+                        ) : currentEndpoint ? (
                           <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                             Already published at <strong>{currentEndpoint.hostname}</strong>. This
                             Deploy keeps that address and points it at the new version.

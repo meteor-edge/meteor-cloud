@@ -57,6 +57,14 @@ function uninstalling(rows: DeploymentDevice[] | null | undefined): boolean {
   );
 }
 
+/** A first install that went wrong: Rollback has nothing to go back to, so point at Uninstall. */
+function firstInstallFailed(deployment: Deployment): boolean {
+  if (deployment.has_previous !== false || deployment.uninstalled_at || deployment.rolled_back) {
+    return false;
+  }
+  return deployment.counts.failed + deployment.counts.timed_out > 0;
+}
+
 /** The heading follows the devices: "uninstalled" only once every one of them reported done. */
 function uninstallLabel(deployment: Deployment): string {
   if (!deployment.uninstalled_at) return "";
@@ -258,6 +266,20 @@ export function DeploymentDetailPage() {
           )}
         </div>
       </div>
+
+      {deployment && firstInstallFailed(deployment) && (
+        <div className="rounded-md border border-border bg-muted/40 px-4 py-3 text-sm">
+          <p>
+            No earlier version of this app worked on these devices, so there is nothing to roll
+            back to.{" "}
+            {canUninstall
+              ? LIVE_STATUSES.has(deployment.status)
+                ? "To remove it, cancel the deployment, then use Uninstall."
+                : "Uninstall removes it from the devices; then fix it and deploy again."
+              : "An administrator can uninstall it from the devices."}
+          </p>
+        </div>
+      )}
 
       {rollbackNotice &&
         (rollbackNotice.others.length > 0 ||

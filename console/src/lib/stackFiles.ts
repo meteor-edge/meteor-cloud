@@ -1,5 +1,5 @@
 /**
- * Stack files: what the builder's Files tab edits, and the checks shown before save.
+ * Stack files: what the builder's Stack files tab edits, and the checks shown before save.
  *
  * A stack ships these next to compose.yaml; services mount them with "./path:/in/container".
  * Files loaded from the version being edited are `keep`: the server copies them, so binary

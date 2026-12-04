@@ -6,16 +6,45 @@ import ipaddress
 import re
 
 from app.core.exceptions import ValidationAppError
+from app.devices.naming import hardware_suffix
 
 _LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 # Names directly under the apps domain that would shadow platform or well-known hosts. Sites add
 # their own with APPS_RESERVED_NAMES (e.g. hosts that already exist under the apps domain).
 _RESERVED_HOSTS = frozenset(
     {
-        "admin", "api", "app", "apps", "auth", "backend", "console", "dashboard", "docs",
-        "ftp", "grafana", "help", "localhost", "login", "mail", "metadata", "mqtt", "mx", "ns",
-        "ns1", "ns2", "postgres", "redis", "registry", "smtp", "sso", "status", "support", "traefik", "vpn",
-        "wg", "www",
+        "admin",
+        "api",
+        "app",
+        "apps",
+        "auth",
+        "backend",
+        "console",
+        "dashboard",
+        "docs",
+        "ftp",
+        "grafana",
+        "help",
+        "localhost",
+        "login",
+        "mail",
+        "metadata",
+        "mqtt",
+        "mx",
+        "ns",
+        "ns1",
+        "ns2",
+        "postgres",
+        "redis",
+        "registry",
+        "smtp",
+        "sso",
+        "status",
+        "support",
+        "traefik",
+        "vpn",
+        "wg",
+        "www",
     }
 )
 _MAX_HOSTNAME_LENGTH = 253
@@ -59,6 +88,26 @@ def suggested_hostname(*, app: str, device_name: str, org_slug: str, apps_base_d
             normalize_domain(apps_base_domain),
         )
     )
+
+
+# A Deploy to several devices publishes one address pattern; each device fills it in.
+# {mac}: the last six hex digits of the device's MAC (as in default device names), {device}: its name.
+DEVICE_PLACEHOLDERS = ("{mac}", "{device}")
+
+
+def has_device_placeholder(hostname: str) -> bool:
+    return any(token in hostname for token in DEVICE_PLACEHOLDERS)
+
+
+def device_address_part(*, mac_addresses: list[str], serial_number: str | None, device_name: str) -> str:
+    """What ``{mac}`` becomes: the device's hardware suffix (``2b7e0b``), else its name as a label."""
+    suffix = hardware_suffix(serial_number=serial_number, mac_addresses=mac_addresses)
+    return dns_label(suffix, "") or dns_label(device_name, "device")
+
+
+def render_device_hostname(template: str, *, mac: str, device_name: str) -> str:
+    """``shop-{mac}.acme.example.com`` → ``shop-2b7e0b.acme.example.com`` for one device."""
+    return normalize_hostname(template.replace("{mac}", mac).replace("{device}", dns_label(device_name, "device")))
 
 
 def custom_name_domain(*, org_slug: str, apps_base_domain: str, allow_short_names: bool = False) -> str:
