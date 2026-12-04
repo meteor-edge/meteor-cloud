@@ -118,7 +118,7 @@ VPN (optional): UDP 51820 -> WireGuard on the host, or on the dedicated gateway 
 - No zero-downtime upgrades
 - Git builds on EC2 (slower than registry pulls)
 
-With the example `installation.yaml`, `cloud_app`, bundled MQTT (EMQX on TCP 8883), and WireGuard (UDP 51820) are enabled. `ARGS='--route53'` creates/updates `<domain>`, `*.<domain>`, and `wg.<domain>` (existing A records for those names are overwritten).
+With the example `installation.yaml`, `cloud_app`, bundled MQTT (Mosquitto on TCP 8883), and WireGuard (UDP 51820) are enabled. Set `services.registry.enabled: true` to also run the container registry at `registry.<domain>` (HTTPS on 443; the `*.<domain>` record covers that name). `ARGS='--route53'` creates/updates `<domain>`, `*.<domain>`, and `wg.<domain>` (existing A records for those names are overwritten).
 
 ## Related docs
 

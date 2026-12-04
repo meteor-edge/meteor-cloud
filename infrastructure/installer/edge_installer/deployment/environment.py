@@ -52,6 +52,7 @@ def build_ansible_extra_vars(
         "vpn_network_cidr": config.services.vpn.network_cidr,
         "vpn_server_address": config.services.vpn.server_address,
         **_mqtt_extra_vars(config),
+        **_registry_extra_vars(config),
     }
     # Staging / throwaway MQTT live suites register many devices from one address.
     if config.installation.environment == "staging":
@@ -73,6 +74,25 @@ def build_ansible_extra_vars(
         extra["connectivity_internal_token"] = connectivity_token
     if db_url := os.environ.get("EDGE_PLATFORM_DATABASE_URL", "").strip():
         extra["external_database_url"] = db_url
+    return extra
+
+
+def _registry_extra_vars(config: InstallationConfig) -> dict[str, str]:
+    registry = config.services.registry
+    if not registry.enabled:
+        return {"registry_enabled": "false"}
+    extra = {
+        "registry_enabled": "true",
+        "registry_storage_prefix": registry.storage_prefix,
+        "registry_org_quota_bytes": str(registry.org_quota_bytes),
+    }
+    host = registry.public_host.strip()
+    if not host and config.platform.domain:
+        host = f"registry.{config.platform.domain}"
+    if host:
+        extra["registry_public_host"] = host
+    if registry.storage_bucket.strip():
+        extra["registry_storage_bucket"] = registry.storage_bucket.strip()
     return extra
 
 

@@ -252,6 +252,9 @@ Permissions: `image.read` (every role), `image.push` (owner, admin, developer), 
 
 You need a host name for the registry, normally `registry.<domain>` ([DNS](dns.md)).
 
+**AWS (`make aws-up`)**: set `services.registry.enabled: true` in `installation.yaml`.
+The installer passes that to Ansible. Needs `platform.domain` (HTTPS) or an `https://` `platform.public_url`.
+
 **Ansible / `make up`**: set `registry_enabled: true` (needs an `https://` `platform_public_url` and `platform_domain`; or
 `registry_public_host` instead of the domain when your own proxy ends TLS), then run the install again.
 

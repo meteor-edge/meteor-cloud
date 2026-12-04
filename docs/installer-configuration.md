@@ -52,6 +52,20 @@ services:
     `wg.<domain>` (see [connectivity](fleet/connectivity.md)).
 - At least one service must be enabled
 
+The container registry runs on the same host as `cloud_app` (Traefik, TCP 443).
+It is off until `services.registry.enabled` is true. With a domain, clients use
+`registry.<domain>` (the `*.<domain>` record already points there).
+
+```yaml
+services:
+  registry:
+    enabled: true
+    # public_host: registry.example.com   # default: registry.<platform.domain>
+```
+
+`services.registry` needs `cloud_app` and HTTPS (`platform.domain` with
+`network.allow_https`, or an `https://` `platform.public_url`).
+
 When `cloud_app` is disabled, Postgres/JWT secrets are not required.
 
 See [Modular services](services.md).
