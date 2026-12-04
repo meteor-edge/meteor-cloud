@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Cable, Network, Signal, Wifi, type LucideIcon } from "lucide-react";
 
 import { getDeviceWifi, type DeviceWifiStatus, type UplinkType } from "@/api/fleet";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils";
 
 type Props = {
@@ -40,18 +42,43 @@ export function DeviceUplinkPanel({ token, organizationId, deviceId }: Props) {
     queryFn: () => getDeviceWifi(token, organizationId, deviceId),
     refetchInterval: 30000,
   });
+  const { refreshing, refresh } = useRefreshAction(() => wifiQuery.refetch());
+  const refreshButton = (
+    <div className="flex justify-end">
+      <RefreshButton
+        label="Refresh connection"
+        spinning={refreshing}
+        onClick={() => void refresh()}
+      />
+    </div>
+  );
 
-  if (wifiQuery.isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (wifiQuery.isLoading) {
+    return (
+      <div className="space-y-2">
+        {refreshButton}
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      </div>
+    );
+  }
   if (wifiQuery.isError) {
-    return <p className="text-sm text-destructive">The connection could not be loaded.</p>;
+    return (
+      <div className="space-y-2">
+        {refreshButton}
+        <p className="text-sm text-destructive">The connection could not be loaded.</p>
+      </div>
+    );
   }
 
   const status = wifiQuery.data?.status ?? null;
   if (!status?.uplink_type) {
     return (
-      <p className="text-sm text-muted-foreground">
-        Not reported yet. The device reports it with meteorcli 0.3.0 or newer while it is online.
-      </p>
+      <div className="space-y-2">
+        {refreshButton}
+        <p className="text-sm text-muted-foreground">
+          Not reported yet. The device reports it with meteorcli 0.3.0 or newer while it is online.
+        </p>
+      </div>
     );
   }
 
@@ -61,6 +88,7 @@ export function DeviceUplinkPanel({ token, organizationId, deviceId }: Props) {
   const other = standby(status);
   return (
     <div className="space-y-2">
+      {refreshButton}
       <div className="flex items-center gap-3">
         <span className="flex h-9 w-9 items-center justify-center rounded-md border border-border">
           <Icon className="h-4 w-4" aria-hidden />

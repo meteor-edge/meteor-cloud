@@ -1,3 +1,4 @@
+import { RefreshButton } from "@/components/ui/refresh-button";
 import { cn } from "@/lib/utils";
 
 type Severity = "ok" | "warn" | "critical";
@@ -150,9 +151,13 @@ function Meter({
 export function DeviceResourceMeters({
   metrics,
   updatedAt,
+  refreshing = false,
+  onRefresh,
 }: {
   metrics: Record<string, unknown> | null;
   updatedAt?: string | null;
+  refreshing?: boolean;
+  onRefresh?: () => void;
 }) {
   const cpu = metricNumber(metrics, "cpu_percent");
   const memory = metricNumber(metrics, "memory_percent");
@@ -172,9 +177,12 @@ export function DeviceResourceMeters({
           </p>
           <h2 className="mt-1 text-base font-semibold text-foreground">Live resources</h2>
         </div>
-        {updatedAt ? (
-          <p className="text-xs text-muted-foreground">Updated {updatedAt}</p>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {updatedAt ? <p className="text-xs text-muted-foreground">Updated {updatedAt}</p> : null}
+          {onRefresh ? (
+            <RefreshButton label="Refresh resources" spinning={refreshing} onClick={onRefresh} />
+          ) : null}
+        </div>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

@@ -18,13 +18,7 @@ const SYNC_LABELS: Record<string, string> = {
   uninstalling: "Uninstalling",
 };
 
-function RefreshSoftwareButton({
-  fetching,
-  onClick,
-}: {
-  fetching: boolean;
-  onClick: () => void;
-}) {
+function RefreshSoftwareButton({ fetching, onClick }: { fetching: boolean; onClick: () => void }) {
   return (
     <Button
       type="button"
@@ -100,7 +94,7 @@ export function DeviceSoftwarePanel({
         <p className="text-sm text-destructive">Could not load software.</p>
         <RefreshSoftwareButton
           fetching={softwareQuery.isFetching}
-          onClick={() => void softwareQuery.refetch()}
+          onClick={() => void Promise.all([softwareQuery.refetch(), endpointsQuery.refetch()])}
         />
       </div>
     );
@@ -127,7 +121,7 @@ export function DeviceSoftwarePanel({
       <div className="flex justify-end gap-2">
         <RefreshSoftwareButton
           fetching={softwareQuery.isFetching}
-          onClick={() => void softwareQuery.refetch()}
+          onClick={() => void Promise.all([softwareQuery.refetch(), endpointsQuery.refetch()])}
         />
         {canDeploy && (
           <Button type="button" size="sm" asChild>

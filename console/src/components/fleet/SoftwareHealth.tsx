@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
+
 import { getSoftwareHistory, type SoftwareRange, type WorkloadHealth } from "@/api/fleet";
 import type { TelemetrySeries } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
@@ -71,6 +74,7 @@ export function SoftwareHealth({
     refetchInterval: 60_000,
     retry: (count, error) => !(error instanceof ApiError) && count < 1,
   });
+  const { refreshing, refresh } = useRefreshAction(() => query.refetch());
   const data = query.data;
   const t0 = data ? Date.parse(data.start) : 0;
   const span = data ? Math.max(1, Date.parse(data.end) - t0) : 1;
@@ -110,22 +114,29 @@ export function SoftwareHealth({
     <div className="space-y-4 rounded-lg border border-border bg-card p-4 shadow-glow sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Health history</h2>
-        <div role="radiogroup" aria-label="Time range" className="inline-flex gap-1">
-          {RANGES.map((r) => (
-            <button
-              key={r}
-              type="button"
-              role="radio"
-              aria-checked={range === r}
-              onClick={() => setRange(r)}
-              className={cn(
-                "rounded px-2.5 py-1 text-xs font-medium",
-                range === r ? "bg-primary text-primary-foreground" : "text-muted-foreground",
-              )}
-            >
-              {r}
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          <RefreshButton
+            label="Refresh health history"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+          <div role="radiogroup" aria-label="Time range" className="inline-flex gap-1">
+            {RANGES.map((r) => (
+              <button
+                key={r}
+                type="button"
+                role="radio"
+                aria-checked={range === r}
+                onClick={() => setRange(r)}
+                className={cn(
+                  "rounded px-2.5 py-1 text-xs font-medium",
+                  range === r ? "bg-primary text-primary-foreground" : "text-muted-foreground",
+                )}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
       {query.isLoading && <p className="text-sm text-muted-foreground">Loading health history…</p>}

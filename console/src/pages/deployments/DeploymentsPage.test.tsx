@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -93,6 +93,17 @@ describe("DeploymentsPage", () => {
     expect(await screen.findByText("Plant A rollout")).toBeInTheDocument();
     expect(screen.getByText(/1\/3 succeeded/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^deploy$/i })).toBeInTheDocument();
+  });
+
+  it("reloads deployment progress", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("Plant A rollout")).toBeInTheDocument();
+    const before = vi.mocked(listDeployments).mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Refresh deployments" }));
+    await waitFor(() =>
+      expect(vi.mocked(listDeployments).mock.calls.length).toBeGreaterThan(before),
+    );
   });
 
   it("links each Deploy to its artifact version", async () => {

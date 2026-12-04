@@ -9,6 +9,8 @@ import {
 } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { formatDateTime } from "@/lib/utils";
 
 type DeviceNetworkPanelProps = {
@@ -89,20 +91,38 @@ export function DeviceNetworkPanel({
     refetchInterval: REFRESH_MS,
     retry: false,
   });
+  const { refreshing, refresh } = useRefreshAction(() => query.refetch());
+  const refreshButton = (
+    <div className="flex justify-end">
+      <RefreshButton
+        label="Refresh WireGuard status"
+        spinning={refreshing}
+        onClick={() => void refresh()}
+      />
+    </div>
+  );
 
   if (query.isLoading) {
-    return <p className="text-sm text-muted-foreground">Loading…</p>;
+    return (
+      <div className="space-y-4">
+        {refreshButton}
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      </div>
+    );
   }
   if (query.error) {
     const code = query.error instanceof ApiError ? query.error.code : "";
     return (
-      <p className="text-sm text-muted-foreground">
-        {code === "connectivity_not_found"
-          ? "This device has not joined the WireGuard network yet. The agent joins it automatically when it starts."
-          : code === "connectivity_disabled"
-            ? "WireGuard is turned off on this server."
-            : "Could not load the WireGuard status."}
-      </p>
+      <div className="space-y-4">
+        {refreshButton}
+        <p className="text-sm text-muted-foreground">
+          {code === "connectivity_not_found"
+            ? "This device has not joined the WireGuard network yet. The agent joins it automatically when it starts."
+            : code === "connectivity_disabled"
+              ? "WireGuard is turned off on this server."
+              : "Could not load the WireGuard status."}
+        </p>
+      </div>
     );
   }
 
@@ -141,6 +161,7 @@ export function DeviceNetworkPanel({
 
   return (
     <div className="space-y-4">
+      {refreshButton}
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="Internal IP">
           <span className="font-mono">{net.wg_address ?? "—"}</span>
