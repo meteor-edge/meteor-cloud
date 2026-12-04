@@ -338,9 +338,13 @@ export function DeploymentDetailPage() {
                   >
                     {row.device_name || row.device_id}
                   </Link>
-                  {canLogs && (
+                  {canLogs && deployment && (
                     <Link
-                      to={`/organizations/${organizationId}/devices/${row.device_id}?tab=logs`}
+                      to={`/organizations/${organizationId}/devices/${row.device_id}?${new URLSearchParams({
+                        tab: "logs",
+                        kind: deployment.kind,
+                        workload: deployment.workload_key,
+                      }).toString()}#device-logs`}
                       className="ml-2 text-xs text-link hover:underline"
                       aria-label={`Logs for ${row.device_name || row.device_id}`}
                     >

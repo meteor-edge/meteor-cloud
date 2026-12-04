@@ -57,6 +57,7 @@ import {
   canViewDeviceLogs,
 } from "@/lib/permissions";
 import { agentCapabilities, supportsAction } from "@/lib/agentCapabilities";
+import { isWorkloadKind, matchesWorkloadLogs } from "@/lib/logSources";
 import { formatDateTime } from "@/lib/utils";
 
 function Detail({ label, value }: { label: string; value: string | null | undefined }) {
@@ -80,9 +81,14 @@ export function DeviceDetailPage() {
   const [rotatedToken, setRotatedToken] = useState<string | null>(null);
   const [pingResult, setPingResult] = useState<string | null>(null);
   const [pinging, setPinging] = useState(false);
-  const [searchParams] = useSearchParams();
-  // `?tab=logs` (e.g. from a Deploy row) lands on Access with logs open: the user asked for them.
+  const [searchParams, setSearchParams] = useSearchParams();
+  // `?tab=logs` (a Deploy row or View logs) lands on Access with logs open.
+  // `kind` and `workload` limit that window to one installed app.
   const logsRequested = searchParams.get("tab") === "logs";
+  const logKind = searchParams.get("kind");
+  const logWorkload = searchParams.get("workload");
+  const workloadLogs =
+    isWorkloadKind(logKind) && logWorkload ? matchesWorkloadLogs(logKind, logWorkload) : undefined;
   const [activeTab, setActiveTab] = useState<DeviceTab>(logsRequested ? "access" : "overview");
   // Logs are listed on the device over SSH, so nothing is asked until the user opens them.
   const [logsOpen, setLogsOpen] = useState(logsRequested);
@@ -173,15 +179,36 @@ export function DeviceDetailPage() {
   const permissionsKnown = !orgQuery.isLoading && !accessQuery.isLoading;
   const deviceLoaded = Boolean(deviceQuery.data);
   useEffect(() => {
-    if (!logsRequested || !deviceLoaded || !permissionsKnown) return;
+    if (!logsRequested || !permissionsKnown) return;
     if (!canLogs) {
       // Direct link without the logs permission: don't strand the user on an empty tab.
       setLogsOpen(false);
       setActiveTab((tab) => (tab === "access" && !canShell ? "overview" : tab));
       return;
     }
+    setActiveTab("access");
+    setLogsOpen(true);
+  }, [logsRequested, logKind, logWorkload, permissionsKnown, canLogs, canShell]);
+  useEffect(() => {
+    if (!logsRequested || !logsOpen || activeTab !== "access" || !deviceLoaded || !canLogs) return;
     document.getElementById("device-logs")?.scrollIntoView?.({ block: "start" });
-  }, [logsRequested, deviceLoaded, permissionsKnown, canLogs, canShell]);
+  }, [logsRequested, logsOpen, activeTab, deviceLoaded, canLogs, logKind, logWorkload]);
+
+  function selectTab(tab: DeviceTab) {
+    setActiveTab(tab);
+    if (tab !== "access" && searchParams.get("tab") === "logs") {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete("tab");
+          next.delete("kind");
+          next.delete("workload");
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }
 
   if (deviceQuery.isLoading) {
     return <p className="text-muted-foreground">Loading device…</p>;
@@ -313,7 +340,7 @@ export function DeviceDetailPage() {
         <p className="text-sm font-medium text-midnight bg-ember rounded-md px-2 py-1">{error}</p>
       )}
 
-      <Tabs tabs={tabs} active={activeTab} onChange={setActiveTab} label="Device detail sections" />
+      <Tabs tabs={tabs} active={activeTab} onChange={selectTab} label="Device detail sections" />
 
       {activeTab === "software" && (
         <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
@@ -335,14 +362,7 @@ export function DeviceDetailPage() {
               deviceId={deviceId}
               canDeploy={canDeploy}
               deviceOnline={device.status === "online"}
-              onViewLogs={
-                canLogs
-                  ? () => {
-                      setLogsOpen(true);
-                      setActiveTab("access");
-                    }
-                  : undefined
-              }
+              canViewLogs={canLogs}
             />
           )}
         </div>
@@ -436,10 +456,12 @@ export function DeviceDetailPage() {
           </div>
           {logsOpen ? (
             <DeviceLogs
+              key={workloadLogs ? `${logKind}:${logWorkload}` : "all"}
               token={token}
               organizationId={organizationId}
               deviceId={deviceId}
               deviceName={device.name}
+              only={workloadLogs}
             />
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">

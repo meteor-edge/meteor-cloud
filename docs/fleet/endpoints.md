@@ -105,8 +105,9 @@ depth, so it covers both forms. Certificates (Traefik DNS-01, resolver
 names, one `*.<device>.<org>.<domain>` per device with published apps, and
 `*.<domain>` if short names are used, requested the first time a route needs it (a minute or two). Let's Encrypt allows about 50 new
 certificates per registered domain per week (renewals excluded); ask for a
-higher limit before onboarding more devices than that per week. Credentials via
-env only.
+higher limit before onboarding more devices than that per week. `make aws-up`
+sets `AWS_REGION` from `aws.region` and Traefik uses the instance role. Off AWS,
+put a scoped key in the host env. Never commit either.
 
 ## Related
 

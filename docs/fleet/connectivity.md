@@ -279,8 +279,9 @@ Records that already exist under the domain (for example `www`) take precedence;
 list them in `APPS_RESERVED_NAMES`.
 
 Let’s Encrypt **HTTP-01** stays on `PLATFORM_DOMAIN`. App hostnames use Traefik
-**DNS-01** (`letsencrypt-dns`, default Route53). Put AWS keys in host env, never
-in git. See [Endpoints](endpoints.md).
+**DNS-01** (`letsencrypt-dns`, default Route53). `make aws-up` sets `AWS_REGION`
+from `aws.region`; the instance role writes the challenge records. Off AWS, put
+a scoped key in the host env, never in git. See [Endpoints](endpoints.md).
 
 ## SSH certificates instead of the shared key
 

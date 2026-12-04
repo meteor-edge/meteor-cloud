@@ -6,9 +6,9 @@ import { getMyAccess } from "@/api/access";
 import {
   getDevice,
   getDeviceSoftware,
+  listEndpoints,
   listSoftwareActions,
   orderSoftwareAction,
-  type LogSource,
   type SoftwareAction,
   type SoftwareActionKind,
 } from "@/api/fleet";
@@ -21,6 +21,7 @@ import { SoftwareOverview } from "@/components/fleet/SoftwareOverview";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { matchesWorkloadLogs } from "@/lib/logSources";
 import { canViewDeviceLogs } from "@/lib/permissions";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils";
 
@@ -64,6 +65,12 @@ export function SoftwareDetailPage() {
     queryFn: () => getDeviceSoftware(token!, organizationId, deviceId, softwareId),
     enabled: ready,
     refetchInterval: waiting.length > 0 ? 2_000 : 10_000,
+  });
+  const endpointsQuery = useQuery({
+    queryKey: ["endpoints", organizationId, deviceId, token],
+    queryFn: () => listEndpoints(token!, organizationId, deviceId),
+    enabled: ready,
+    refetchInterval: 15_000,
   });
   const deviceQuery = useQuery({
     queryKey: ["device", organizationId, deviceId, token],
@@ -145,13 +152,7 @@ export function SoftwareDetailPage() {
     order.mutate({ kind, ...(service ? { service } : {}) });
   }
 
-  const isWorkloadLog = (source: LogSource) =>
-    software.kind === "systemd"
-      ? source.kind === "systemd" && source.name === software.workload_key
-      : source.kind === "docker" &&
-        (software.kind === "docker_compose"
-          ? source.project === software.workload_key
-          : source.name === software.workload_key);
+  const isWorkloadLog = matchesWorkloadLogs(software.kind, software.workload_key);
 
   const tabs: TabItem<Tab>[] = [
     { id: "overview", label: "Overview" },
@@ -229,6 +230,23 @@ export function SoftwareDetailPage() {
             : ""}
           {software.snapshot_at ? ` · seen ${formatRelativeTime(software.snapshot_at)}` : ""}
         </p>
+        {(endpointsQuery.data ?? [])
+          .filter(
+            (endpoint) =>
+              endpoint.device_software_id === software.id ||
+              endpoint.workload_key === software.workload_key,
+          )
+          .map((endpoint) => (
+            <a
+              key={endpoint.id}
+              href={endpoint.public_url}
+              target="_blank"
+              rel="noreferrer"
+              className="block break-all text-sm text-link hover:underline"
+            >
+              {endpoint.public_url}
+            </a>
+          ))}
         {device && !online && (
           <p className="text-sm text-muted-foreground">
             The device is not connected: this is what it last reported. Actions wait until it is

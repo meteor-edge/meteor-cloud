@@ -96,9 +96,10 @@ aws:
 
 | Workload | Typical type | Disk |
 | --- | --- | --- |
-| API + console + Postgres + Traefik, registry images | `t3.small` | 30 GiB |
-| Same, `image_source: git` (build on the box) | `t3.medium` | 40 GiB |
-| + observability (all components) | `t3.large` | 50 GiB |
+| API + console + Postgres + Traefik, registry images, no MQTT | `t3.small` | 30 GiB |
+| Same, with MQTT (data API, NATS, ClickHouse) | `t3.medium` | 45 GiB |
+| Same, `image_source: git` (build on the box) | `t3.medium` | 55 GiB |
+| + observability (all components) | `t3.large` | 70 GiB |
 
 Observability is sized per enabled component (`observability.components`): metrics alone usually fits a `t3.medium`. The disk grows with `metrics_retention_size` and, for logs, about 5 GiB per 7 days of `log_retention_hours`.
 `arm64` uses `t4g.*`. A larger explicit type is kept. Changing type on an existing install replaces the instance (Elastic IP stays).
