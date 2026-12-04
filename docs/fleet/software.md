@@ -11,7 +11,8 @@ deployed to that device. Containers and services you run yourself are not shown 
 | Activity | Who ordered what, and how it ended |
 
 **Seen … ago** tells how old the picture is. The device sends it when something changed and every 5
-minutes; **Refresh now** asks for it at once.
+minutes; **Refresh now** asks for it at once. A public address for this workload, when one is set,
+is shown under the name and opens in a new tab.
 
 The Overview lists containers like `docker ps`: name, image, status with uptime, created, ports, plus CPU,
 memory, processes and the disk space the container wrote in its own filesystem (not its logs or volumes).

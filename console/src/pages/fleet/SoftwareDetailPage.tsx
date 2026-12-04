@@ -6,6 +6,7 @@ import { getMyAccess } from "@/api/access";
 import {
   getDevice,
   getDeviceSoftware,
+  listEndpoints,
   listSoftwareActions,
   orderSoftwareAction,
   type SoftwareAction,
@@ -64,6 +65,12 @@ export function SoftwareDetailPage() {
     queryFn: () => getDeviceSoftware(token!, organizationId, deviceId, softwareId),
     enabled: ready,
     refetchInterval: waiting.length > 0 ? 2_000 : 10_000,
+  });
+  const endpointsQuery = useQuery({
+    queryKey: ["endpoints", organizationId, deviceId, token],
+    queryFn: () => listEndpoints(token!, organizationId, deviceId),
+    enabled: ready,
+    refetchInterval: 15_000,
   });
   const deviceQuery = useQuery({
     queryKey: ["device", organizationId, deviceId, token],
@@ -223,6 +230,23 @@ export function SoftwareDetailPage() {
             : ""}
           {software.snapshot_at ? ` · seen ${formatRelativeTime(software.snapshot_at)}` : ""}
         </p>
+        {(endpointsQuery.data ?? [])
+          .filter(
+            (endpoint) =>
+              endpoint.device_software_id === software.id ||
+              endpoint.workload_key === software.workload_key,
+          )
+          .map((endpoint) => (
+            <a
+              key={endpoint.id}
+              href={endpoint.public_url}
+              target="_blank"
+              rel="noreferrer"
+              className="block break-all text-sm text-link hover:underline"
+            >
+              {endpoint.public_url}
+            </a>
+          ))}
         {device && !online && (
           <p className="text-sm text-muted-foreground">
             The device is not connected: this is what it last reported. Actions wait until it is

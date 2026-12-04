@@ -22,6 +22,7 @@ vi.mock("@/api/fleet", async () => ({
   ...(await vi.importActual<typeof import("@/api/fleet")>("@/api/fleet")),
   getDevice: vi.fn(),
   getDeviceSoftware: vi.fn(),
+  listEndpoints: vi.fn(),
   listSoftwareActions: vi.fn(),
   orderSoftwareAction: vi.fn(),
   getSoftwareHistory: vi.fn(),
@@ -32,6 +33,7 @@ import {
   getDevice,
   getDeviceSoftware,
   getSoftwareHistory,
+  listEndpoints,
   listSoftwareActions,
   orderSoftwareAction,
   type DeviceSoftwareDetail,
@@ -179,9 +181,53 @@ describe("SoftwareDetailPage", () => {
       status: "online",
     } as never);
     vi.mocked(getDeviceSoftware).mockResolvedValue(detail());
+    vi.mocked(listEndpoints).mockResolvedValue([]);
     vi.mocked(listSoftwareActions).mockResolvedValue([]);
     vi.mocked(orderSoftwareAction).mockResolvedValue({} as never);
     window.confirm = vi.fn(() => true);
+  });
+
+  it("shows the public URL when this workload has one", async () => {
+    vi.mocked(listEndpoints).mockResolvedValue([
+      {
+        id: "ep-1",
+        organization_id: "org-1",
+        device_id: "dev-1",
+        deployment_id: "dep-1",
+        device_software_id: "sw-1",
+        workload_key: "shop",
+        hostname: "shop.kiosk.acme.example.com",
+        protocol: "http",
+        port: 8080,
+        enabled: true,
+        availability: "ready",
+        public_url: "https://shop.kiosk.acme.example.com",
+        upstream_url: null,
+        created_at: "2026-11-24T10:00:00Z",
+        updated_at: "2026-11-24T10:00:00Z",
+      },
+      {
+        id: "ep-2",
+        organization_id: "org-1",
+        device_id: "dev-1",
+        deployment_id: null,
+        device_software_id: "other",
+        workload_key: "other",
+        hostname: "other.example.com",
+        protocol: "http",
+        port: 80,
+        enabled: true,
+        availability: "ready",
+        public_url: "https://other.example.com",
+        upstream_url: null,
+        created_at: "2026-11-24T10:00:00Z",
+        updated_at: "2026-11-24T10:00:00Z",
+      },
+    ]);
+    renderPage();
+    const link = await screen.findByRole("link", { name: "https://shop.kiosk.acme.example.com" });
+    expect(link).toHaveAttribute("href", "https://shop.kiosk.acme.example.com");
+    expect(screen.queryByRole("link", { name: "https://other.example.com" })).not.toBeInTheDocument();
   });
 
   it("shows services and volumes and stops one service after asking", async () => {
