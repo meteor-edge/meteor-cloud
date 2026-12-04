@@ -10,6 +10,10 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
   "fastapi>=0.115.0",
+  # FastAPI 0.165 calls opentelemetry._logs.get_logger with the pre-1.46
+  # positional signature. 1.46 made version and logger_provider keyword-only,
+  # so every request 500s. Drop this cap once FastAPI matches that signature.
+  "opentelemetry-api>=1.44.0,<1.46",
   "uvicorn[standard]>=0.34.0",
   "sqlalchemy>=2.0.36",
   "alembic>=1.14.0",
