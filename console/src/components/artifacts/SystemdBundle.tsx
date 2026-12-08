@@ -36,7 +36,7 @@ export function SystemdLayoutGuide({ name }: { name: string }) {
     [`├── ${app}.service`, "ExecStart=bin/run.sh"],
     ["├── bin/", ""],
     ["│   └── run.sh", "a script or a binary"],
-    ["└── app/", "anything else it uses (Python code, config)"],
+    ["└── app/", "other files (code, config)"],
   ];
   return (
     <div
@@ -59,14 +59,14 @@ export function SystemdLayoutGuide({ name }: { name: string }) {
       </div>
       <details className="mt-2">
         <summary className="cursor-pointer font-medium">How to build the zip</summary>
-        <pre className="mt-2 overflow-x-auto font-mono leading-5">
+        <div className="mt-2 font-mono leading-5">
           {rows.map(([path, note]) => (
-            <div key={path} className="flex gap-4">
-              <span className="w-44 shrink-0">{path}</span>
+            <div key={path} className="grid grid-cols-[minmax(0,11rem)_1fr] gap-x-3">
+              <span className="truncate whitespace-pre">{path}</span>
               {note && <span className="text-muted-foreground"># {note}</span>}
             </div>
           ))}
-        </pre>
+        </div>
         <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
           <li>
             In the unit, name files relative to the zip: <code>ExecStart=bin/run.sh</code>, or{" "}
@@ -175,7 +175,7 @@ function treeRows(node: TreeNode, depth: number): React.ReactNode[] {
 
 function UnitLines({ lines }: { lines: SystemdUnitLine[] }) {
   return (
-    <pre className="max-h-72 overflow-auto rounded-md border border-border bg-muted/40 py-2 font-mono text-xs leading-5">
+    <pre className="max-h-72 overflow-y-auto rounded-md border border-border bg-muted/40 py-2 font-mono text-xs leading-5">
       {lines.flatMap((line, index) => {
         const rows = [];
         if (line.change === "rewritten" && line.was !== null) {
@@ -186,7 +186,7 @@ function UnitLines({ lines }: { lines: SystemdUnitLine[] }) {
               title="As uploaded"
             >
               <span className="w-4 shrink-0 select-none no-underline">-</span>
-              <span>{line.was}</span>
+              <span className="min-w-0 whitespace-pre-wrap break-all">{line.was}</span>
             </div>,
           );
         }
@@ -205,7 +205,7 @@ function UnitLines({ lines }: { lines: SystemdUnitLine[] }) {
             <span className="w-4 shrink-0 select-none text-muted-foreground">
               {line.change ? "+" : " "}
             </span>
-            <span>{line.text}</span>
+            <span className="min-w-0 whitespace-pre-wrap break-all">{line.text}</span>
           </div>,
         );
         return rows;
