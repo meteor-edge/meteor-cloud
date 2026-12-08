@@ -2,11 +2,11 @@ package helper
 
 import (
 	"archive/zip"
-	"context"
-	"errors"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
