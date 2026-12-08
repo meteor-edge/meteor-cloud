@@ -211,7 +211,8 @@
               "run_options",
               "compose_registry",
               "compose_secrets",
-              "host_access"
+              "host_access",
+              "systemd_bundle"
             ],
             "container_engine": "docker"
           },

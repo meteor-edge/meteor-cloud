@@ -57,10 +57,12 @@ func failed(key, msg string) report {
 // one) of the workload, so it was not installed. It carries the revision, so
 // the server drops it when it is about an order it already replaced, and its
 // health is unknown, so it does not mark an uninstalling workload unhealthy.
-func endedByUninstall(key string, revision int) report {
+// applied_revision is the uninstall's revision, for a server whose count is
+// behind the device's.
+func endedByUninstall(key string, revision, ended int) report {
 	return report{
 		"workload_key": key, "sync_status": statusFailed, "progress_percent": 0, "health": runtime.Unknown,
-		"revision": revision,
+		"revision": revision, "applied_revision": ended,
 		"last_error": fmt.Sprintf("Not installed: revision %d is not newer than an uninstall that already ran on "+
 			"this device. Deploy it again to install it.", revision),
 	}

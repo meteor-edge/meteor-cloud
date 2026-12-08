@@ -104,6 +104,9 @@ class SoftwareReportItem(BaseModel):
     stopped_by_user: bool = False
     # Added in v1 (additive): the desired revision this report is about.
     revision: int | None = Field(default=None, ge=0)
+    # Added in v1 (additive): with a refusal of an older revision, the revision the device has
+    # applied (it was enrolled again, or the server's database was restored).
+    applied_revision: int | None = Field(default=None, ge=0, le=2**31 - 2)
 
     @field_validator("installed_version")
     @classmethod

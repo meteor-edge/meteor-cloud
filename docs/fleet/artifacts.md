@@ -158,6 +158,156 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
   agent writes them to the project's root-only `.env.meteorcloud` before `compose up`. A name cannot
   be in both `env` and `secret_env`. In the builder, **Move to secret** on an env value does this.
 
+## systemd units and bundles
+
+**Upload systemd unit** takes either a unit file or a bundle.
+
+- **A unit file** (`camera.service`) for software that is already on the device: `ExecStart=`
+  names a program the OS image or an earlier step installed. The upload is checked the way
+  the device checks it: UTF-8 text, a `[Service]` section, at most 256 KiB
+  (`422 invalid_systemd_artifact` otherwise, for example for a zip uploaded as a unit).
+- **A bundle**, a `.zip` or `.tar.gz` with exactly one `.service` file (the unit) and the files it
+  runs: a Bash script, a Python app with its packages, a compiled binary, config. The unit may sit
+  at the root or in a folder (`systemd/app.service`); one top folder around everything is taken
+  off. Every other file keeps its path from the archive root.
+
+Write the unit with paths **relative to the archive**: the upload writes the paths the device
+uses. A unit named `firstsystemd.service`:
+
+```
+firstsystemd.zip
+├── firstsystemd.service
+└── bin/firstsystemd.sh
+```
+
+```ini
+[Unit]
+Description=Heartbeat logger
+After=network-online.target
+
+[Service]
+ExecStart=bin/firstsystemd.sh
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+On the device the files go to a directory only root can write, and the unit runs them from a
+path that stays the same between versions:
+
+```
+/opt/meteor/apps/<unit name without .service>/
+  current -> releases/<id>      the version the unit runs
+  releases/<id>/...             this version's files
+  releases/<previous>/...       the version before, kept for a rollback
+```
+
+so the device installs:
+
+```ini
+[Service]
+# Added by MeteorCloud: the app's files, a data folder kept between versions, logs.
+WorkingDirectory=/opt/meteor/apps/firstsystemd/current
+StateDirectory=firstsystemd
+Environment=METEOR_APP_DIR=/opt/meteor/apps/firstsystemd/current METEOR_DATA_DIR=/var/lib/firstsystemd PYTHONUNBUFFERED=1
+ExecStart=/opt/meteor/apps/firstsystemd/current/bin/firstsystemd.sh
+Restart=on-failure
+```
+
+What is rewritten, in `[Service]` only:
+
+- the program of every `Exec…=` line (`ExecStart=bin/run.sh`, `ExecStart=./run.sh`, or
+  `ExecStart=run.sh` for a file at the root; a bare name that is not in the archive, like
+  `python3`, is a command the device looks up as usual);
+- an argument of an `Exec…=` line that is a path with a `/` of a file or folder in the archive
+  (`ExecStart=/usr/bin/python3 app/main.py`); quoted paths may hold spaces;
+- `WorkingDirectory=` and `EnvironmentFile=` (a `-` prefix is kept).
+
+And added after the `[Service]` header, so the unit's own settings win: `WorkingDirectory=` the
+app's folder (unless the unit sets one, so `main.py` alone works too), `StateDirectory=<name>`
+(unless the unit sets one), and `METEOR_APP_DIR` / `METEOR_DATA_DIR`. A unit that already names
+`/opt/meteor/apps/<name>/current/...` is kept as it is and gets the same additions.
+
+**Logs: just print.** What the program prints (`echo`, `print`, stdout and stderr) is its log:
+the journal keeps and rotates it, and the device's **Logs** tab shows it (`journalctl -u
+<name>.service` on the device). There is no log file or path to set up. The upload option **Keep
+what it prints as logs** (on by default; `keep_logs` form field) adds `PYTHONUNBUFFERED=1` so a
+Python program's lines show at once; turned off it adds `StandardOutput=null` and
+`StandardError=journal` (unless the unit sets them), so only errors are kept. It applies to a zip;
+a unit file is stored as it is.
+
+**State: `$METEOR_DATA_DIR`.** Whatever must survive an update (a counter, a database, downloads)
+goes in `$METEOR_DATA_DIR` (`/var/lib/<name>`), which the program reads from its environment
+(systemd does not expand it inside another `Environment=` value). The app's own folder is
+replaced with each version; the data folder is kept until an Uninstall with **Also delete its
+data**.
+
+A Python app ships its packages in the bundle (`pip install --target lib -r requirements.txt`,
+built for the device's CPU and Python version when a package has compiled parts), so the device
+needs no network or pip:
+
+```ini
+[Service]
+ExecStart=/usr/bin/python3 app.py
+Environment=PYTHONPATH=lib
+DynamicUser=yes
+```
+
+(`PYTHONPATH=lib` is relative to the working directory, the app's folder.) A compiled program is
+built for the device's CPU (`GOOS=linux GOARCH=arm64 go build`, say); give the artifact the device
+types it runs on so it is not deployed to another CPU.
+
+**Review before upload.** In the console, **Next: review** sends the file to
+`POST /api/v1/organizations/{org}/artifacts/systemd/inspect` (`file`, optional `unit_name`;
+`artifact.create`), which reads it exactly as an upload would and saves nothing. The dialog shows
+the archive as a tree (the unit, executables, sizes), where it goes on the device, the unit the
+device installs with rewritten and added lines marked, and every problem; **Upload** is offered
+once there are none. The upload checks again.
+
+What the upload checks and does:
+
+- The unit name is `unit_name` in the install defaults if given, else the unit file's name when
+  that is a valid unit name, else one made from the artifact's name (`Camera.service` or
+  `camera (1).service` named `My Camera` → `my-camera.service`); nobody has to type it.
+  A systemd artifact uploaded before this without a unit name gets one the same way at Deploy. It is lowercase
+  letters, digits, `.`, `_` and `-`, ends in `.service`, at most 63 characters, never
+  `meteorcli*`. It names the bundle's directory, so a Deploy or a new version cannot change it.
+- The unit must run something of the bundle, and every path it names in the bundle must be
+  there: a typo is refused at upload. A unit that runs a path elsewhere ending like one of the
+  bundle's files (`ExecStart=/home/me/app/bin/run.sh`, written on a laptop) gets the line to
+  write instead (`ExecStart=bin/run.sh`). It is refused when the unit uses nothing else of the
+  bundle; otherwise it is a warning in the review, and the device runs that path as written, so
+  fix it before you deploy.
+- The unit file the device installs, with the lines MeteorCloud adds, must stay within 256 KiB.
+- The spec's file list must fit in one request to the device's helper (512 KiB): with very many
+  files or very long paths, pack them into fewer files.
+- Executables: a file is unpacked with mode 0755 when the archive says so, when it starts with
+  `#!` or is an ELF binary, or when an `Exec…=` line of the unit starts it, so a zip made on
+  Windows works too. Everything else is 0644, folders 0755.
+- Only regular files: links, devices, absolute paths, `..`, a path that is a file and a folder,
+  and two paths that differ only in case are refused, as is a second `.service` file at the root
+  (put others in a folder). Limits: `SYSTEMD_BUNDLE_MAX_BYTES` (default 128 MiB unpacked, read into
+  memory while checked) and `SYSTEMD_BUNDLE_MAX_FILES` (1000).
+- The control plane stores its own zip: the unit at the root, then the files by path with fixed
+  times and modes, so the same bundle always has the same SHA-256. The spec's `files` lists each
+  file with its size, SHA-256 and `executable`; it is written from the upload, never taken from
+  the request (`422 invalid_artifact_spec`).
+- An archive with only a unit in it is stored as a unit file.
+
+On the device the root helper checks every unpacked file against the signed `files` (size,
+SHA-256, mode; nothing extra, nothing missing, no links) before anything the running version uses
+changes, then points `current` at the new release and restarts the unit. A **rollback** points
+`current` back at the release before, which is still there (or unpacks it again from the cached
+artifact). **Uninstall** stops and removes the unit and `/opt/meteor/apps/<name>`; with **Also
+delete its data** it also runs `systemctl clean --what=all`, which removes the unit's
+`StateDirectory=`, `CacheDirectory=` and `LogsDirectory=` (a unit without any has nothing to clean,
+which is fine). A unit runs as root unless it says
+otherwise (`User=`, `DynamicUser=yes`): a systemd deploy can do what root can, as Docker can.
+
+Devices need an agent that reports the deploy feature `systemd_bundle`; older agents are skipped
+with "too old for these settings", and so are devices whose agent has not reported its features.
+
 ## Storage
 
 The binary is stored in object storage behind the `ObjectStorage` port
@@ -310,7 +460,7 @@ What the device does with each workload kind ([Deploy](../meteorcli-go.md#deploy
 
 | Kind | Content | Spec |
 |------|---------|------|
-| `systemd` | a unit file | `unit_name` (required), `start` (default true) |
+| `systemd` | a unit file, or a [bundle](#systemd-units-and-bundles): a zip with the unit and the files it runs | `unit_name` (required), `start` (default true); `files` for a bundle (written by the control plane) |
 | `docker` | an image (registry or external) or a `docker save` tarball | `container_name` (default: the artifact's name), `ports`, `env`, `volumes`, `resources`, `command` |
 | `docker_compose` | a compose file written from the stack's `services`, or a zip of it with the stack's files (older artifacts: an uploaded YAML or zip) | `project_name` (default: the artifact's name), optional `env`, `registry_images` |
 
@@ -318,7 +468,9 @@ Every kind also takes an optional `health_check`: devices wait for the update to
 and roll back to what they ran before if it is not. See [automatic rollback](rollback.md).
 
 - **systemd**: the agent's root helper installs the unit under `/etc/systemd/system`, then
-  `daemon-reload` / `enable` / `restart` when `start` is true.
+  `daemon-reload` / `enable` / `restart` when `start` is true. A bundle's files are unpacked
+  first, into `/opt/meteor/apps/<name>/releases/<id>`, and `/opt/meteor/apps/<name>/current` is
+  pointed at them ([systemd units and bundles](#systemd-units-and-bundles)).
 - **docker**: `docker load` a tarball, or pull the image by digest, then `docker run`.
   External images are resolved to their digest when the artifact is created
   (`RELEASE_RESOLVE_IMAGE_DIGESTS=false` turns the lookup off;
@@ -352,8 +504,8 @@ and roll back to what they ran before if it is not. See [automatic rollback](rol
   newest first, the latest marked, **Running on** per version, **Upload new version**, and
   **New version with changed settings** on each row. Image artifacts show their image reference
   and digest. `?version=` shows one version.
-- Uploading a `systemd` artifact offers an optional
-  **Install defaults (JSON)** field: the artifact's spec.
+- Uploading a `systemd` artifact takes a `.service` file or a bundle (`.zip`, `.tar.gz`) and offers an
+  optional **Install defaults (JSON)** field: the artifact's spec.
 - **Clean up old versions** on the versions page keeps the newest N (5 by default): the dialog lists
   which versions go and which stay (deployed, or shown in Meteor Imager) before anything is deleted.
 - Each `systemd`, `docker` and `docker_compose` version has a **Deploy** button (opens the Deploy

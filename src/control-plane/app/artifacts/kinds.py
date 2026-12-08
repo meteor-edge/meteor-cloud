@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import enum
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -50,20 +51,6 @@ class HealthCheck(BaseModel):
     stable_seconds: int = Field(default=10, ge=0, le=600)
     http_url: str | None = Field(default=None, max_length=512, pattern=r"^https?://[^\s]+$")
     rollback: bool = True
-
-
-class SystemdSpec(BaseModel):
-    unit_name: str = Field(min_length=1, max_length=255)
-    start: bool = True
-    health_check: HealthCheck | None = None
-
-    @field_validator("unit_name")
-    @classmethod
-    def _strip_unit_name(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("unit_name must not be blank")
-        return cleaned
 
 
 class MeteorCloudBinding(BaseModel):
@@ -157,11 +144,12 @@ BUNDLE_PATH_MAX = 255
 RESERVED_BUNDLE_PATHS = frozenset({"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"})
 
 
-def bundle_path_problem(path: str) -> str | None:
-    """Why ``path`` cannot be a file of a stack bundle, or None.
+def bundle_path_problem(path: str, reserved: frozenset[str] = RESERVED_BUNDLE_PATHS) -> str | None:
+    """Why ``path`` cannot be a file of a stack (or systemd) bundle, or None.
 
     Paths are relative with "/" between parts: no leading "/", no "." or ".." parts, no
-    backslash, no empty part and no control characters, at most 255 characters.
+    backslash, no empty part and no control characters, at most 255 characters. A stack's
+    root names in ``reserved`` belong to its Compose file.
     """
     if not path or len(path) > BUNDLE_PATH_MAX:
         return f"{path!r}: a file path has 1 to {BUNDLE_PATH_MAX} characters"
@@ -172,7 +160,7 @@ def bundle_path_problem(path: str) -> str | None:
         return f"{path!r}: a file path has no empty, . or .. parts"
     if any(_BUNDLE_PART_RE.fullmatch(part) is None or part.endswith(" ") for part in parts):
         return f"{path!r}: use letters, digits, spaces and . _ - @ + = , ~ in file names"
-    if parts[0] in RESERVED_BUNDLE_PATHS:
+    if parts[0] in reserved:
         return f"{path}: the stack's Compose file is written at {parts[0]}; give the file another name"
     return None
 
@@ -239,6 +227,35 @@ class BundleFile(BaseModel):
         return value
 
 
+class SystemdFile(BundleFile):
+    """One file of a systemd bundle; ``executable`` files are unpacked with mode 0755."""
+
+    executable: bool = False
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, value: str) -> str:
+        problem = bundle_path_problem(value, frozenset())
+        if problem:
+            raise ValueError(problem)
+        return value
+
+
+def check_bundle_file_list[F: BundleFile](value: list[F]) -> list[F]:
+    """Each path once, never both a file and a folder, no two that differ only in case; sorted."""
+    paths = [item.path for item in value]
+    if len(set(paths)) != len(paths):
+        raise ValueError("files lists each path once")
+    lowered = {path.lower() for path in paths}
+    prefixes = {"/".join(path.split("/")[:end]) for path in paths for end in range(1, path.count("/") + 1)}
+    clash = sorted(set(paths) & prefixes)
+    if clash:
+        raise ValueError(f"{clash[0]} is a file and a folder")
+    if len(lowered) != len(paths):
+        raise ValueError("two files differ only in upper and lower case")
+    return sorted(value, key=lambda item: item.path)
+
+
 def missing_file_mounts(services: list[dict[str, Any]], paths: set[str]) -> list[tuple[str, str]]:
     """(service, entry) of file mounts with no bundle file at that path or under that folder."""
     folders = {"/".join(path.split("/")[:end]) for path in paths for end in range(1, path.count("/") + 1)}
@@ -256,6 +273,84 @@ def unmounted_files(services: list[dict[str, Any]], paths: set[str]) -> list[str
     return sorted(
         path for path in paths if not any(path == source or path.startswith(source + "/") for source in sources)
     )
+
+
+# Unit names the device's helper accepts (agent-go internal/helper/systemd.go).
+UNIT_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,54}\.service")
+# Where a device unpacks a systemd bundle; the unit refers to its files under <dir>/<name>/current/.
+SYSTEMD_APPS_DIR = "/opt/meteor/apps"
+
+
+def unit_name_problem(name: str) -> str | None:
+    """Why ``name`` cannot be a unit a device installs, or None."""
+    if not UNIT_NAME_RE.fullmatch(name):
+        return (
+            f"{name!r} is not a unit name: lowercase letters, digits, '.', '_' and '-', "
+            "ending in .service, at most 63 characters"
+        )
+    if name.startswith("meteorcli"):
+        return "meteorcli units belong to the device agent"
+    return None
+
+
+def default_unit_name(file_name: str | None, artifact_name: str) -> str:
+    """The unit name of a systemd artifact that does not give one.
+
+    The uploaded file's name when it is a unit name (``camera.service``), else one made from the
+    artifact's name (``My Camera`` → ``my-camera.service``).
+    """
+    base = (file_name or "").rsplit("/", 1)[-1]
+    if base.endswith(".service") and not unit_name_problem(base):
+        return base
+    # Stripped as the artifact's name is when it is saved, so review and upload agree.
+    plain = (
+        unicodedata.normalize("NFKD", artifact_name.strip().rsplit("/", 1)[-1].strip())
+        .encode("ascii", "ignore")
+        .decode()
+    )
+    slug = re.sub(r"[^a-z0-9._-]+", "-", plain.lower())
+    slug = re.sub(r"^[^a-z0-9]+", "", slug.removesuffix(".service"))[:54].rstrip("-._")
+    if not slug or slug.startswith("meteorcli"):
+        slug = f"app-{slug}".rstrip("-")[:54].rstrip("-._")
+    return f"{slug}.service"
+
+
+def systemd_app_dir(unit_name: str) -> str:
+    """The stable directory a bundle's unit runs its files from: /opt/meteor/apps/<name>/current."""
+    return f"{SYSTEMD_APPS_DIR}/{unit_name.removesuffix('.service')}/current"
+
+
+class SystemdSpec(BaseModel):
+    unit_name: str = Field(min_length=1, max_length=255)
+    start: bool = True
+    health_check: HealthCheck | None = None
+    # A systemd bundle: the files the unit runs, shipped with it in the artifact's zip
+    # (app/artifacts/systemd_bundles.py). Written by the control plane from the upload.
+    files: list[SystemdFile] = Field(default_factory=list, max_length=2000)
+
+    @field_validator("unit_name")
+    @classmethod
+    def _strip_unit_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("unit_name must not be blank")
+        return cleaned
+
+    @field_validator("files")
+    @classmethod
+    def _check_files(cls, value: list[SystemdFile]) -> list[SystemdFile]:
+        return check_bundle_file_list(value)
+
+    @model_validator(mode="after")
+    def _bundle_unit_name(self) -> SystemdSpec:
+        if self.files:
+            # The bundle's directory is named after the unit, and the device checks the name.
+            problem = unit_name_problem(self.unit_name)
+            if problem:
+                raise ValueError(problem)
+            if any("/" not in item.path and item.path.endswith(".service") for item in self.files):
+                raise ValueError("a bundle has one unit; other .service files go in a folder")
+        return self
 
 
 class DockerResources(BaseModel):
@@ -540,17 +635,7 @@ class DockerComposeSpec(BaseModel):
     @field_validator("files")
     @classmethod
     def _check_files(cls, value: list[BundleFile]) -> list[BundleFile]:
-        paths = [item.path for item in value]
-        if len(set(paths)) != len(paths):
-            raise ValueError("files lists each path once")
-        lowered = {path.lower() for path in paths}
-        prefixes = {"/".join(path.split("/")[:end]) for path in paths for end in range(1, path.count("/") + 1)}
-        clash = sorted(set(paths) & prefixes)
-        if clash:
-            raise ValueError(f"{clash[0]} is a file and a folder")
-        if len(lowered) != len(paths):
-            raise ValueError("two files differ only in upper and lower case")
-        return sorted(value, key=lambda item: item.path)
+        return check_bundle_file_list(value)
 
     @model_validator(mode="after")
     def _file_mounts_have_files(self) -> DockerComposeSpec:
@@ -621,6 +706,10 @@ def normalize_spec(model: type[BaseModel], spec: dict[str, Any]) -> dict[str, An
         validated.pop("privileged")
     if "services" in validated:
         validated["services"] = [_compact(service) for service in validated["services"]]
+    for item in validated.get("files") or []:
+        # Only a systemd bundle's files have it; stored when set, so other specs keep their shape.
+        if item.get("executable") is False:
+            del item["executable"]
     if validated.get("registry") is None:
         validated.pop("registry", None)
     if "image_digest" in validated and validated["image_digest"] is None:
