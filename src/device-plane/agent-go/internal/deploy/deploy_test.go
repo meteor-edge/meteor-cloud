@@ -113,6 +113,47 @@ func TestOutcomesAreSentAtOnceAndKeptUntilAccepted(t *testing.T) {
 	}
 }
 
+func TestAStartingWorkloadIsWatchedAndItsHealthSentAtOnce(t *testing.T) {
+	e := newEnv(t)
+	e.host.starting = true
+	e.desire(dockerItem(rel1, "1", 1, map[string]any{"image": "nginx"}))
+	if got := e.cycle()["demo-app"]; got.status() != statusInSync || got.health() != "unknown" {
+		t.Fatalf("report %v", got)
+	}
+	if _, ok := e.m.starting["demo-app"]; !ok {
+		t.Fatal("a starting workload is not watched")
+	}
+	// Still starting: nothing new to send at once.
+	sent := len(e.cp.Calls("POST", "/api/v1/agent/heartbeat"))
+	e.cycle()
+	if len(e.cp.Calls("POST", "/api/v1/agent/heartbeat")) != sent {
+		t.Error("an unchanged report was sent before the heartbeat")
+	}
+	// Healthy now: sent at once (its app address opens), and the watch ends.
+	e.host.starting = false
+	if got := e.cycle()["demo-app"]; got.health() != "healthy" {
+		t.Fatalf("report %v", got)
+	}
+	if len(e.cp.Calls("POST", "/api/v1/agent/heartbeat")) != sent+1 || len(e.pending()) != 0 {
+		t.Fatalf("a health change waited for the heartbeat: %v", e.pending())
+	}
+	if len(e.m.starting) != 0 {
+		t.Errorf("still watched: %v", e.m.starting)
+	}
+}
+
+func TestAWorkloadThatStaysStartingIsWatchedOnlyForAWhile(t *testing.T) {
+	e := newEnv(t)
+	e.host.starting = true
+	e.desire(dockerItem(rel1, "1", 1, map[string]any{"image": "nginx"}))
+	e.cycle()
+	e.m.clock.(*fakeClock).now = e.m.clock.Now().Add(startingWatch)
+	e.cycle()
+	if len(e.m.starting) != 0 {
+		t.Errorf("watched past startingWatch: %v", e.m.starting)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	tests := []struct {
 		name  string
