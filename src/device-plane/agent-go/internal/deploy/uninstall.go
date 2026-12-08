@@ -56,6 +56,15 @@ func (u uninstalled) covers(key string, revision int) (bool, error) {
 	return ok && revision <= ended, nil
 }
 
+// revision is the newest revision an uninstall of key ended (0 for none).
+func (u uninstalled) revision(key string) (int, error) {
+	all, err := u.load()
+	if err != nil {
+		return 0, err
+	}
+	return all[key], nil
+}
+
 func (u uninstalled) record(key string, revision int) error {
 	all, err := u.load()
 	if err != nil {

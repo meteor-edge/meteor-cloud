@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -14,7 +15,7 @@ from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.authorization.service import AuthzService
 from app.core.exceptions import NotFoundError
-from app.deployments.models import Deployment
+from app.deployments.models import Deployment, DeploymentDevice
 from app.deployments.snapshot_schemas import WorkloadSnapshot
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
@@ -31,6 +32,17 @@ from app.devices.models import Device
 from app.devices.repository import DeviceRepository
 from app.identity.models import User
 from app.signing.service import SigningService
+
+# How an agent without ``applied_revision`` says it refused an older revision (deploy/reconcile.go).
+_STALE_REVISION = re.compile(r"^Desired revision \d+ is older than applied revision (\d+); refusing rollback\.$")
+
+
+def applied_revision(report: SoftwareReportItem) -> int | None:
+    """The revision the device has applied, when the report refuses an older desired one."""
+    if report.applied_revision is not None:
+        return report.applied_revision
+    match = _STALE_REVISION.match(report.last_error or "") if report.sync_status == SoftwareSyncStatus.FAILED else None
+    return int(match[1]) if match and int(match[1]) <= 2**31 - 2 else None
 
 
 def signed_desired_payload(device_id: uuid.UUID, item: DesiredSoftwareItem) -> dict[str, Any]:
@@ -335,6 +347,8 @@ class DeviceSoftwareService:
             row = self.software.get_by_workload(device_id=device_id, workload_key=report.workload_key)
             if row is None or row.organization_id != organization_id:
                 continue
+            if self._count_past_device(row, report, now):
+                continue
 
             if report.installed_deployment_id is not None:
                 found = self._deployed(organization_id, report.installed_deployment_id)
@@ -396,6 +410,40 @@ class DeviceSoftwareService:
             self.session.commit()
         else:
             self.session.flush()
+
+    def _count_past_device(self, row: DeviceSoftware, report: SoftwareReportItem, now: datetime) -> bool:
+        """Move the Deploy past a revision the device already applied; True when it did.
+
+        The device refuses a desired revision older than the one it applied (a replayed signed
+        order). The server's count can be behind the device's: the device was removed and
+        enrolled again, or the database was restored. The device says which revision it has; the
+        Deploy gets the next one, is signed again with it, and the device installs it. Only a
+        Deploy that is still wanted moves, and only for a report about its current revision.
+        """
+        ahead = applied_revision(report)
+        current = int(row.desired_revision or 0)
+        if (
+            ahead is None
+            or row.desired_deployment_id is None
+            or ahead < current
+            or (report.revision is not None and report.revision != current)
+        ):
+            return False
+        row.desired_revision = ahead + 1
+        row.sync_status = SoftwareSyncStatus.PENDING.value
+        row.progress_percent = 0
+        row.last_error = None
+        row.reported_at = now
+        deploy_row = self.session.scalar(
+            select(DeploymentDevice).where(
+                DeploymentDevice.deployment_id == row.desired_deployment_id,
+                DeploymentDevice.device_id == row.device_id,
+            )
+        )
+        if deploy_row is not None and deploy_row.desired_revision == current:
+            # Cancel compares it with the row's: the Deploy still owns the write.
+            deploy_row.desired_revision = row.desired_revision
+        return True
 
     def _sync_deployment_progress(
         self,

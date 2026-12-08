@@ -143,7 +143,14 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
 4. Progress and results go in `software_report`: `sync_status` `updating` (with `progress_percent`),
    `in_sync`, `failed` (with `last_error`), `rolled_back`; `health` `unknown` / `healthy` / `unhealthy`.
    `revision` (new in v1, additive) is the item's revision: a result for an older one than desired does
-   not change the status of the newer deploy.
+   not change the status of the newer deploy. The agent refuses an item older than the revision it applied
+   for that workload (a replayed order) with `failed` and `applied_revision` (new in v1, additive): that
+   revision, or the revision an uninstall ended for an item it ignores because of one. The server's count
+   can be behind the device's (the device was removed and enrolled again, the database was restored): for
+   a report about the current revision with `applied_revision` at or above it, the server gives the
+   still-desired Deploy `applied_revision + 1` and signs it again. For agents without the field, the
+   server reads the revision from the refusal's `last_error` ("Desired revision N is older than applied
+   revision M; refusing rollback.").
 
 5. A `docker` item whose signed `spec.registry` is `meteorcloud` (new in v1, additive) names an image in
    the organization's registry, always with `spec.image_digest`. If the image is not on the device, the
