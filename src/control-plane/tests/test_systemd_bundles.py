@@ -415,8 +415,9 @@ def test_inspect_needs_upload_rights(client: TestClient, org: tuple[Any, dict], 
         ("ExecStartPre=+bin/run.sh", f"ExecStartPre=+{APP}/bin/run.sh"),
         ("ExecStart=/usr/bin/python3 app/main.py", f"ExecStart=/usr/bin/python3 {APP}/app/main.py"),
         ('ExecStart="bin/my tool" "app/my file.py"', f'ExecStart="{APP}/bin/my tool" "{APP}/app/my file.py"'),
-        # A bare name not in the archive is a command the device looks up; main.py runs from the app folder.
-        ("ExecStart=python3 main.py", "ExecStart=python3 main.py"),
+        # A bare name not in the archive is a command the device looks up; one that is a file of it is it.
+        ("ExecStart=python3 main.py", f"ExecStart=python3 {APP}/main.py"),
+        ("ExecStart=python3 -m http.server", "ExecStart=python3 -m http.server"),
         ("ExecStart=/usr/bin/env FOO=bar/baz bin/run.sh", f"ExecStart=/usr/bin/env FOO=bar/baz {APP}/bin/run.sh"),
         ("WorkingDirectory=app", f"WorkingDirectory={APP}/app"),
         ("WorkingDirectory=.", f"WorkingDirectory={APP}"),
@@ -515,6 +516,7 @@ def test_without_logs_the_output_is_dropped_and_errors_kept(
         ("firstsystemd.service", "Heartbeat", "firstsystemd.service"),
         # A name the device would refuse (a browser's "(1)", upper case): the artifact's name.
         ("Camera (1).service", "My Camera", "my-camera.service"),
+        ("Unit (1).service", "camera.service ", "camera.service"),
         ("unit.txt", "Ünïcode App", "unicode-app.service"),
     ],
 )
@@ -567,3 +569,23 @@ def test_a_zip_stored_as_a_unit_file_is_not_deployed(
     )
     assert response.status_code == 422, response.text
     assert "Upload the zip again" in response.text
+
+
+def test_a_root_level_file_given_to_an_interpreter_is_the_archives() -> None:
+    from app.artifacts.systemd_bundles import rewrite_unit
+
+    unit = "[Service]\nExecStart=/usr/bin/python3 -u main.py --port 80\n"
+    lines, problems, _, _ = rewrite_unit(unit, "app.service", {"main.py": b"print(1)\n", "80": b""})
+    assert problems == []
+    text = "\n".join(line.text for line in lines)
+    assert "ExecStart=/usr/bin/python3 -u /opt/meteor/apps/app/current/main.py --port" in text
+
+
+def test_a_unit_too_large_after_the_added_lines_is_a_problem(
+    client: TestClient, org: tuple[Any, dict], db_session: Session
+) -> None:
+    from app.artifacts.systemd_bundles import MAX_UNIT_BYTES
+
+    unit = RELATIVE_UNIT + "#" * (MAX_UNIT_BYTES - len(RELATIVE_UNIT) - 1) + "\n"
+    found = _inspect(client, org, _zip({"firstsystemd.service": unit.encode(), "bin/firstsystemd.sh": SCRIPT})).json()
+    assert any("with the lines MeteorCloud adds" in problem for problem in found["problems"]), found["problems"]

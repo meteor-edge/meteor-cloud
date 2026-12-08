@@ -302,7 +302,12 @@ def default_unit_name(file_name: str | None, artifact_name: str) -> str:
     base = (file_name or "").rsplit("/", 1)[-1]
     if base.endswith(".service") and not unit_name_problem(base):
         return base
-    plain = unicodedata.normalize("NFKD", artifact_name.rsplit("/", 1)[-1]).encode("ascii", "ignore").decode()
+    # Stripped as the artifact's name is when it is saved, so review and upload agree.
+    plain = (
+        unicodedata.normalize("NFKD", artifact_name.strip().rsplit("/", 1)[-1].strip())
+        .encode("ascii", "ignore")
+        .decode()
+    )
     slug = re.sub(r"[^a-z0-9._-]+", "-", plain.lower())
     slug = re.sub(r"^[^a-z0-9]+", "", slug.removesuffix(".service"))[:54].rstrip("-._")
     if not slug or slug.startswith("meteorcli"):

@@ -91,3 +91,13 @@ def test_nothing_moves_for_other_reports(client: TestClient, db_session: Session
     # Another failure that looks nothing like a refusal.
     _refuse(d, last_error="ExecStart failed: exit status 1")
     assert _software(d).desired_revision == current
+
+
+def test_a_late_message_about_an_older_revision_moves_nothing(client: TestClient, db_session: Session) -> None:
+    d = _Device(client, db_session)
+    current = _software(d).desired_revision
+    # An older agent refused current - 1 before the server wrote current.
+    _refuse(
+        d, last_error=f"Desired revision {current - 1} is older than applied revision {current}; refusing rollback."
+    )
+    assert _software(d).desired_revision == current

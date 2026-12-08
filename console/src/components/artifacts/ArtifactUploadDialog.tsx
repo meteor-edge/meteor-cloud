@@ -89,6 +89,12 @@ export function ArtifactUploadDialog({
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // A check answers for the inputs it was sent: one that ends after they changed is dropped.
+  const inputsRef = useRef(0);
+  useEffect(() => {
+    inputsRef.current += 1;
+  }, [file, keepLogs, name, specText, type]);
+
   const uploading = progress !== null;
 
   useEffect(() => {
@@ -139,20 +145,22 @@ export function ArtifactUploadDialog({
     if (type === "systemd" && !review) {
       // Read the file first: its tree, the unit the device gets, and what is wrong with it.
       const unitName = parsed.spec?.unit_name;
+      const sent = inputsRef.current;
       setChecking(true);
       try {
-        setReview(
-          await inspectSystemdFile(
-            token,
-            organizationId,
-            file,
-            typeof unitName === "string" ? unitName : null,
-            keepLogs,
-            name,
-          ),
+        const found = await inspectSystemdFile(
+          token,
+          organizationId,
+          file,
+          typeof unitName === "string" ? unitName : null,
+          keepLogs,
+          name,
         );
+        if (sent === inputsRef.current) setReview(found);
       } catch (err) {
-        setError(err instanceof ApiError ? err.message : "Checking the file failed.");
+        if (sent === inputsRef.current) {
+          setError(err instanceof ApiError ? err.message : "Checking the file failed.");
+        }
       } finally {
         setChecking(false);
       }

@@ -267,15 +267,19 @@ once there are none. The upload checks again.
 
 What the upload checks and does:
 
-- The unit name is `unit_name` in the install defaults if given, else the unit file's name, else
-  one made from the artifact's name (`My Camera` → `my-camera.service`); nobody has to type it.
+- The unit name is `unit_name` in the install defaults if given, else the unit file's name when
+  that is a valid unit name, else one made from the artifact's name (`Camera.service` or
+  `camera (1).service` named `My Camera` → `my-camera.service`); nobody has to type it.
   A systemd artifact uploaded before this without a unit name gets one the same way at Deploy. It is lowercase
   letters, digits, `.`, `_` and `-`, ends in `.service`, at most 63 characters, never
   `meteorcli*`. It names the bundle's directory, so a Deploy or a new version cannot change it.
 - The unit must run something of the bundle, and every path it names in the bundle must be
   there: a typo is refused at upload. A unit that runs a path elsewhere ending like one of the
-  bundle's files (`ExecStart=/home/me/app/bin/run.sh`, written on a laptop) is refused with the
-  line to write instead (`ExecStart=bin/run.sh`).
+  bundle's files (`ExecStart=/home/me/app/bin/run.sh`, written on a laptop) gets the line to
+  write instead (`ExecStart=bin/run.sh`). It is refused when the unit uses nothing else of the
+  bundle; otherwise it is a warning in the review, and the device runs that path as written, so
+  fix it before you deploy.
+- The unit file the device installs, with the lines MeteorCloud adds, must stay within 256 KiB.
 - The spec's file list must fit in one request to the device's helper (512 KiB): with very many
   files or very long paths, pack them into fewer files.
 - Executables: a file is unpacked with mode 0755 when the archive says so, when it starts with

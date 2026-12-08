@@ -317,4 +317,20 @@ describe("ArtifactUploadDialog", () => {
     await waitFor(() => expect(uploadArtifact).toHaveBeenCalled());
     expect(vi.mocked(uploadArtifact).mock.calls[0][2]).toMatchObject({ keep_logs: false });
   });
+
+  it("drops a review of a file that was changed while it was checked", async () => {
+    let answer: (found: SystemdInspection) => void = () => {};
+    vi.mocked(inspectSystemdFile).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    const { user } = setup();
+    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
+    await user.type(screen.getByLabelText("Version"), "1.0");
+    await user.click(screen.getByRole("button", { name: "Next: review" }));
+    await user.upload(screen.getByLabelText("File"), new File(["other"], "other.zip"));
+    await act(async () => answer(inspection));
+    expect(screen.queryByText(/Ready:/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next: review" })).toBeEnabled();
+  });
 });

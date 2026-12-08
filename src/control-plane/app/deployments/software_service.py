@@ -34,15 +34,21 @@ from app.identity.models import User
 from app.signing.service import SigningService
 
 # How an agent without ``applied_revision`` says it refused an older revision (deploy/reconcile.go).
-_STALE_REVISION = re.compile(r"^Desired revision \d+ is older than applied revision (\d+); refusing rollback\.$")
+_STALE_REVISION = re.compile(r"^Desired revision (\d+) is older than applied revision (\d+); refusing rollback\.$")
 
 
-def applied_revision(report: SoftwareReportItem) -> int | None:
-    """The revision the device has applied, when the report refuses an older desired one."""
+def stale_refusal(report: SoftwareReportItem) -> tuple[int | None, int] | None:
+    """(refused revision, applied revision) when the report refuses an older desired revision.
+
+    Agents without ``applied_revision`` say both only in the message; the refused revision is
+    None when the report does not say which it is about.
+    """
     if report.applied_revision is not None:
-        return report.applied_revision
+        return report.revision, report.applied_revision
     match = _STALE_REVISION.match(report.last_error or "") if report.sync_status == SoftwareSyncStatus.FAILED else None
-    return int(match[1]) if match and int(match[1]) <= 2**31 - 2 else None
+    if not match or int(match[2]) > 2**31 - 2:
+        return None
+    return int(match[1]), int(match[2])
 
 
 def signed_desired_payload(device_id: uuid.UUID, item: DesiredSoftwareItem) -> dict[str, Any]:
@@ -344,10 +350,14 @@ class DeviceSoftwareService:
         """Apply agent reports. Unknown workloads are ignored."""
         now = datetime.now(UTC)
         for report in reports:
-            row = self.software.get_by_workload(device_id=device_id, workload_key=report.workload_key)
+            refusal = stale_refusal(report)
+            # A catch-up writes the desired revision: serialize it with the other writers.
+            row = self.software.get_by_workload(
+                device_id=device_id, workload_key=report.workload_key, for_update=refusal is not None
+            )
             if row is None or row.organization_id != organization_id:
                 continue
-            if self._count_past_device(row, report, now):
+            if refusal is not None and self._count_past_device(row, refusal, now):
                 continue
 
             if report.installed_deployment_id is not None:
@@ -411,7 +421,7 @@ class DeviceSoftwareService:
         else:
             self.session.flush()
 
-    def _count_past_device(self, row: DeviceSoftware, report: SoftwareReportItem, now: datetime) -> bool:
+    def _count_past_device(self, row: DeviceSoftware, refusal: tuple[int | None, int], now: datetime) -> bool:
         """Move the Deploy past a revision the device already applied; True when it did.
 
         The device refuses a desired revision older than the one it applied (a replayed signed
@@ -420,14 +430,9 @@ class DeviceSoftwareService:
         Deploy gets the next one, is signed again with it, and the device installs it. Only a
         Deploy that is still wanted moves, and only for a report about its current revision.
         """
-        ahead = applied_revision(report)
+        refused, ahead = refusal
         current = int(row.desired_revision or 0)
-        if (
-            ahead is None
-            or row.desired_deployment_id is None
-            or ahead < current
-            or (report.revision is not None and report.revision != current)
-        ):
+        if row.desired_deployment_id is None or ahead < current or (refused is not None and refused != current):
             return False
         row.desired_revision = ahead + 1
         row.sync_status = SoftwareSyncStatus.PENDING.value

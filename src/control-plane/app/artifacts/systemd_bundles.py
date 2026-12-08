@@ -219,6 +219,11 @@ def inspect_systemd_upload(
         found.unit, name, files, keep_logs=keep_logs
     )
     found.problems += unit_problems
+    if len(found.installed_unit.encode()) > MAX_UNIT_BYTES:
+        # What the device gets is the rewritten unit; the helper refuses a larger one.
+        found.problems.append(
+            f"{found.unit_path} is larger than {MAX_UNIT_BYTES} bytes with the lines MeteorCloud adds; make it shorter."
+        )
     # Files the unit starts, scripts and binaries run even when the archive lost their mode
     # (a zip made on Windows).
     app_dir = found.app_dir
@@ -467,7 +472,8 @@ def _rewrite_exec(
     for found in _WORD.finditer(rest):
         quote, token = _unquote(found[0])
         path = _relative(token)
-        if path and "/" in token and (path in files or path in folders):
+        # A bare word is the archive's only when it names one of its files (python3 main.py).
+        if path and (path in files or ("/" in token and path in folders)):
             out.append(rest[at : found.start()] + f"{quote}{app_dir}/{path}{quote}")
             at = found.end()
     return space + prefix + word + "".join(out) + rest[at:]
