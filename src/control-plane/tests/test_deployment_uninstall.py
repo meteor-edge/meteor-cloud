@@ -156,6 +156,27 @@ def test_a_new_deploy_after_the_order_keeps_its_row(client: TestClient, db_sessi
     assert software is not None and software.sync_status == "pending" and software.desired_deployment_id
 
 
+def test_a_deploy_after_a_done_uninstall_gets_a_newer_revision_than_it_ended(
+    client: TestClient, db_session: Session
+) -> None:
+    # The row is deleted when the uninstall is done, but the device ignores the revision the
+    # uninstall ended and older ones: a new row must not start again at revision 1.
+    d = _device(client, db_session)
+    assert _uninstall(d).status_code == 202
+    (action,) = d.collect()
+    ended = action["revision"]
+    assert ended >= 2
+    d.done(action["id"])
+    assert _software(d) is None
+
+    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
+    (item,) = client.get("/api/v1/agent/software", headers=d.agent).json()
+    assert item["revision"] > ended
+    software = _software(d)
+    assert software is not None and software.desired_revision == item["revision"]
+
+
 def test_a_waiting_uninstall_does_not_expire_like_other_actions(client: TestClient, db_session: Session) -> None:
     d = _device(client, db_session)
     assert _uninstall(d).status_code == 202

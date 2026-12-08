@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"meteorcloud/meteorcli/internal/credstore"
@@ -51,7 +52,10 @@ func TestUninstallRemovesTheWorkloadAndForgetsIt(t *testing.T) {
 
 	// A list fetched before the uninstall (revision 3, even 4) must not bring it back.
 	runs := e.host.count("docker.run")
-	if got, ok := e.cycle()["demo-app"]; ok {
+	// It reports why, with the revision: the server drops it if it moved past
+	// that order, and shows it if it still waits for it (not stuck at pending).
+	if got := e.cycle()["demo-app"]; got.status() != statusFailed || toInt(got["revision"]) != 3 ||
+		got.health() != "unknown" || !strings.Contains(got.lastError(), "Deploy it again") {
 		t.Errorf("reported %v", got)
 	}
 	it["revision"] = 4

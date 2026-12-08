@@ -486,7 +486,8 @@ and the `workload_*` actions (`internal/actions/workload.go`) restart, stop and 
   and the sizes of the volumes it was asked for.
 - **Uninstall.** `workload_uninstall` (a deployment's Uninstall) takes the lock, records the desired
   revision it ended in `uninstalled-software.json` (a desired item of that workload with this revision or
-  an older one is then ignored, so a list fetched before the uninstall cannot reinstall it), and calls the
+  an older one is then not installed but reported `failed` with its revision, so a list fetched before the
+  uninstall cannot reinstall it and a server that still wants that revision shows why), and calls the
   helper's `workload.uninstall`. That checks ownership as `workload.control` does, removes the
   containers (`docker rm -f`, or `compose down --remove-orphans`) or the unit, then each image those
   containers ran that no other container uses, and with `delete_data` their volumes that no other
