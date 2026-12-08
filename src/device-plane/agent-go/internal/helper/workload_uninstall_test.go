@@ -109,7 +109,7 @@ func TestWorkloadUninstallKeepsAVolumeAnotherContainerMounts(t *testing.T) {
 func TestWorkloadUninstallCompose(t *testing.T) {
 	h, calls, answers := manageHost(t)
 	real, _ := filepath.EvalSymlinks(h.ComposeDir)
-	ours := "label=com.docker.compose.project.working_dir=" + filepath.Join(real, "shop")
+	ours := "--no-trunc --filter label=com.docker.compose.project=shop --format"
 	project := "--no-trunc --filter label=com.docker.compose.project=shop"
 	dir := filepath.Join(h.ComposeDir, "shop")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -118,7 +118,8 @@ func TestWorkloadUninstallCompose(t *testing.T) {
 	touch(t, filepath.Join(dir, ".env.meteorcloud"))
 
 	// Ours and someone else's containers in one project: refused, nothing removed.
-	answers[ours] = "a1\n"
+	// a1 runs from a stack bundle's release directory (releases/<id>).
+	answers[ours] = "a1\t" + filepath.Join(real, "shop", "releases", "a998e124a2fe0c2d") + "\nforeign\t/srv/shop\n"
 	answers[project] = "a1\nforeign\n"
 	if _, err := call(t, h, "workload.uninstall", uninstall("docker_compose", "shop", "shop", true)); localrpc.CodeOf(err) != localrpc.CodeBadRequest {
 		t.Fatalf("mixed project: err = %v", err)
@@ -128,6 +129,7 @@ func TestWorkloadUninstallCompose(t *testing.T) {
 	}
 
 	answers[project] = "a1\n"
+	answers[ours] = "a1\t" + filepath.Join(real, "shop", "releases", "a998e124a2fe0c2d") + "\n"
 	answers["container inspect"] = shopContainer
 	*calls = nil
 	if _, err := call(t, h, "workload.uninstall", uninstall("docker_compose", "shop", "shop", true)); err != nil {
