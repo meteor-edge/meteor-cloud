@@ -24,7 +24,6 @@ import { DeviceMqttStatus } from "@/components/fleet/DeviceMqttStatus";
 import { DeviceNetworkPanel } from "@/components/fleet/DeviceNetworkPanel";
 import { DeviceUplinkPanel } from "@/components/fleet/DeviceUplinkPanel";
 import { DeviceResourceMeters } from "@/components/fleet/DeviceResourceMeters";
-import { DeployedApps } from "@/components/apps/DeployedApps";
 import { RunAppSheet } from "@/components/apps/RunAppSheet";
 import { DeviceSoftwarePanel } from "@/components/fleet/DeviceSoftwarePanel";
 import { DeviceTelemetryCharts } from "@/components/fleet/DeviceTelemetryCharts";
@@ -42,6 +41,8 @@ import { MqttConsole } from "@/components/fleet/MqttConsole";
 import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { StatusBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
@@ -57,6 +58,7 @@ import {
   canViewDeviceLogs,
 } from "@/lib/permissions";
 import { agentCapabilities, supportsAction } from "@/lib/agentCapabilities";
+import { isWorkloadKind, matchesWorkloadLogs } from "@/lib/logSources";
 import { formatDateTime } from "@/lib/utils";
 
 function Detail({ label, value }: { label: string; value: string | null | undefined }) {
@@ -80,9 +82,14 @@ export function DeviceDetailPage() {
   const [rotatedToken, setRotatedToken] = useState<string | null>(null);
   const [pingResult, setPingResult] = useState<string | null>(null);
   const [pinging, setPinging] = useState(false);
-  const [searchParams] = useSearchParams();
-  // `?tab=logs` (e.g. from a Deploy row) lands on Access with logs open: the user asked for them.
+  const [searchParams, setSearchParams] = useSearchParams();
+  // `?tab=logs` (a Deploy row or View logs) lands on Access with logs open.
+  // `kind` and `workload` limit that window to one installed app.
   const logsRequested = searchParams.get("tab") === "logs";
+  const logKind = searchParams.get("kind");
+  const logWorkload = searchParams.get("workload");
+  const workloadLogs =
+    isWorkloadKind(logKind) && logWorkload ? matchesWorkloadLogs(logKind, logWorkload) : undefined;
   const [activeTab, setActiveTab] = useState<DeviceTab>(logsRequested ? "access" : "overview");
   // Logs are listed on the device over SSH, so nothing is asked until the user opens them.
   const [logsOpen, setLogsOpen] = useState(logsRequested);
@@ -145,6 +152,12 @@ export function DeviceDetailPage() {
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["device", organizationId, deviceId] });
+  // Status, software, URLs, and history all key off this device and change as it reports.
+  const { refreshing, refresh } = useRefreshAction(() =>
+    queryClient.invalidateQueries({
+      predicate: (query) => query.queryKey.includes(deviceId),
+    }),
+  );
 
   const enabledMutation = useMutation({
     mutationFn: (enabled: boolean) => setDeviceEnabled(token!, organizationId, deviceId, enabled),
@@ -173,15 +186,36 @@ export function DeviceDetailPage() {
   const permissionsKnown = !orgQuery.isLoading && !accessQuery.isLoading;
   const deviceLoaded = Boolean(deviceQuery.data);
   useEffect(() => {
-    if (!logsRequested || !deviceLoaded || !permissionsKnown) return;
+    if (!logsRequested || !permissionsKnown) return;
     if (!canLogs) {
       // Direct link without the logs permission: don't strand the user on an empty tab.
       setLogsOpen(false);
       setActiveTab((tab) => (tab === "access" && !canShell ? "overview" : tab));
       return;
     }
+    setActiveTab("access");
+    setLogsOpen(true);
+  }, [logsRequested, logKind, logWorkload, permissionsKnown, canLogs, canShell]);
+  useEffect(() => {
+    if (!logsRequested || !logsOpen || activeTab !== "access" || !deviceLoaded || !canLogs) return;
     document.getElementById("device-logs")?.scrollIntoView?.({ block: "start" });
-  }, [logsRequested, deviceLoaded, permissionsKnown, canLogs, canShell]);
+  }, [logsRequested, logsOpen, activeTab, deviceLoaded, canLogs, logKind, logWorkload]);
+
+  function selectTab(tab: DeviceTab) {
+    setActiveTab(tab);
+    if (tab !== "access" && searchParams.get("tab") === "logs") {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete("tab");
+          next.delete("kind");
+          next.delete("workload");
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }
 
   if (deviceQuery.isLoading) {
     return <p className="text-muted-foreground">Loading device…</p>;
@@ -304,52 +338,50 @@ export function DeviceDetailPage() {
             {device.hostname ?? device.mac_addresses[0] ?? "—"}
           </p>
         </div>
-        <Button variant="secondary" asChild>
-          <Link to={`/organizations/${organizationId}/devices`}>Back to devices</Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          <RefreshButton
+            label="Refresh device"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+          <Button variant="secondary" asChild>
+            <Link to={`/organizations/${organizationId}/devices`}>Back to devices</Link>
+          </Button>
+        </div>
       </div>
 
       {error && (
         <p className="text-sm font-medium text-midnight bg-ember rounded-md px-2 py-1">{error}</p>
       )}
 
-      <Tabs tabs={tabs} active={activeTab} onChange={setActiveTab} label="Device detail sections" />
+      <Tabs tabs={tabs} active={activeTab} onChange={selectTab} label="Device detail sections" />
 
-      {activeTab === "software" && (
-        <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">Installed software</h2>
-            {canDeploy && (
-              <Button size="sm" variant="secondary" onClick={() => setRunOpen(true)}>
-                Run an app
-              </Button>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Desired vs installed software on this device. Empty until something is deployed.
-          </p>
-          {token && (
-            <DeviceSoftwarePanel
-              token={token}
-              organizationId={organizationId}
-              deviceId={deviceId}
-              canDeploy={canDeploy}
-              deviceOnline={device.status === "online"}
-              onViewLogs={
-                canLogs
-                  ? () => {
-                      setLogsOpen(true);
-                      setActiveTab("access");
-                    }
-                  : undefined
-              }
-            />
-          )}
+      {activeTab === "software" && token && (
+        <div className="rounded-lg border border-border bg-card p-6 shadow-glow">
+          <DeviceSoftwarePanel
+            token={token}
+            organizationId={organizationId}
+            deviceId={deviceId}
+            canDeploy={canDeploy}
+            deviceOnline={device.status === "online"}
+            canViewLogs={canLogs}
+            header={
+              <>
+                <h2 className="text-lg font-semibold">Installed software</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  What this device should run, and what it reports running.
+                </p>
+              </>
+            }
+            actions={
+              canDeploy && (
+                <Button size="sm" variant="secondary" onClick={() => setRunOpen(true)}>
+                  Run an app
+                </Button>
+              )
+            }
+          />
         </div>
-      )}
-
-      {activeTab === "software" && canDeploy && token && (
-        <DeployedApps token={token} organizationId={organizationId} deviceId={deviceId} />
       )}
 
       {runOpen && token && (
@@ -436,10 +468,12 @@ export function DeviceDetailPage() {
           </div>
           {logsOpen ? (
             <DeviceLogs
+              key={workloadLogs ? `${logKind}:${logWorkload}` : "all"}
               token={token}
               organizationId={organizationId}
               deviceId={deviceId}
               deviceName={device.name}
+              only={workloadLogs}
             />
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -536,6 +570,8 @@ export function DeviceDetailPage() {
           <DeviceResourceMeters
             metrics={device.mqtt_metrics}
             updatedAt={device.mqtt_metrics_at ? formatDateTime(device.mqtt_metrics_at) : null}
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
           />
           {token ? (
             <AgentModulesPanel

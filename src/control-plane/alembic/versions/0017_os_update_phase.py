@@ -5,8 +5,8 @@
   ``os_update`` version with the same tag.
 - ``ck_artifacts_image_source`` lets an image artifact be ``os_update`` (a Kairos OS update).
 
-Revision ID: 0015_os_update_phase
-Revises: 0014_drop_unused_artifact_kinds
+Revision ID: 0017_os_update_phase
+Revises: 0016_deployment_uninstall
 Create Date: 2026-11-30 12:00:00.000000
 """
 
@@ -18,8 +18,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0015_os_update_phase"
-down_revision: str | Sequence[str] | None = "0014_drop_unused_artifact_kinds"
+revision: str = "0017_os_update_phase"
+down_revision: str | Sequence[str] | None = "0016_deployment_uninstall"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

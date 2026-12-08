@@ -83,4 +83,4 @@ Older agents keep working; the Load chart appears once a device runs 0.3.4. App 
 
 ## Requirements
 
-The history needs the NATS device path and ClickHouse: Compose profiles `nats` and `clickhouse` (plus `data-api`), Ansible `nats_enabled: true` and `dataplane_storage: clickhouse`, or Helm `nats.enabled`, `clickhouse.enabled` and `dataApi.enabled`. See [device event path](jetstream.md#deploy).
+The history needs the NATS device path and ClickHouse: Compose profiles `nats` and `clickhouse` (plus `data-api`), Ansible `nats_enabled: true` and `dataplane_storage: clickhouse`, or Helm `nats.enabled`, `clickhouse.enabled` and `dataApi.enabled`. `make aws-up` turns those on when `services.mqtt.enabled` is true (the example configuration). Helm leaves them off. See [device event path](jetstream.md#deploy).

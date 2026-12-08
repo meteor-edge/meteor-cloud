@@ -126,6 +126,9 @@ export type DeploymentDevice = {
   /** The Deploy this device ran before; a rollback goes back to it. */
   previous_deployment_id: string | null;
   last_error: string | null;
+  /** After an Uninstall: its device action's state, and why it failed. */
+  uninstall_state?: "pending" | "sent" | "done" | "failed" | null;
+  uninstall_error?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -154,12 +157,27 @@ export type Deployment = {
   rolled_back?: boolean;
   /** A device that got this Deploy ran something before it; false for a first install (no rollback). */
   has_previous?: boolean;
+  /** What this Deploy replaced on its devices, most devices first: where a rollback goes back to. */
+  previous?: { deployment_id: string; name: string; version: string; devices: number }[];
   /** Names of the secret values stored with this Deploy (never the values). */
   secret_names?: string[];
+  /** When an Uninstall removed this Deploy from its devices; rollback and retry are refused after. */
+  uninstalled_at?: string | null;
   created_at: string;
   updated_at: string;
   devices?: DeploymentDevice[] | null;
 };
+
+export type UninstallDevice = { device_id: string; device_name: string; reason?: string | null };
+
+export type UninstallPreview = {
+  devices: UninstallDevice[];
+  skipped: UninstallDevice[];
+  blocked_code: string | null;
+  blocked_reason: string | null;
+};
+
+export type UninstallResponse = { devices: UninstallDevice[]; skipped: UninstallDevice[] };
 
 export type DeployedVersion = {
   deployment_id: string;
@@ -180,6 +198,8 @@ export type DeploymentPreview = {
     action: "install" | "skip";
     reason: string | null;
     current: DeployedVersion | null;
+    /** The public address this device gets, when the Deploy publishes the app. */
+    public_hostname?: string | null;
   }[];
   counts: { install: number; skip: number; total: number };
 };
@@ -213,6 +233,10 @@ export type RollbackResponse = {
 export type DeploymentListParams = {
   status?: string;
   artifact_id?: string;
+  /** Every version of one artifact. */
+  artifact_name?: string;
+  /** Deploys that included this device. */
+  device_id?: string;
   page?: number;
   page_size?: number;
 };
@@ -241,7 +265,11 @@ export type DeploymentCreatePayload = {
     pending_timeout_seconds?: number | null;
   };
   endpoint?: {
-    hostname: string;
+    /**
+     * Empty: each device keeps its address or gets the suggested one. For several devices use
+     * {mac} (last six hex digits of the device MAC): "shop-{mac}.acme.example.com".
+     */
+    hostname?: string | null;
     port: number;
     protocol?: string;
   } | null;
@@ -340,6 +368,8 @@ export type DeploySummary = {
   name: string;
   version: string;
   kind: WorkloadKind;
+  /** When that Deploy was made. */
+  deployed_at?: string | null;
 };
 
 export type DeviceSoftware = {
@@ -355,6 +385,8 @@ export type DeviceSoftware = {
   installed_deployment_id: string | null;
   installed_version: string | null;
   installed: DeploySummary | null;
+  /** The newest version of the deployed artifact when it is not the deployed one; absent from older servers. */
+  newer?: { artifact_id: string; version: string } | null;
   health: string;
   sync_status: string;
   progress_percent: number;
@@ -424,7 +456,10 @@ export type ArtifactPackage = {
   name: string;
   kind: ArtifactKind;
   latest: Artifact;
+  /** Versions that match the list's filters (a device type filter counts only its versions). */
   version_count: number;
+  /** Every version, whatever the filters: what deleting the artifact removes. */
+  all_version_count: number;
   /** Devices that have any version installed now. */
   device_count: number;
 };

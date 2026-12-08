@@ -198,6 +198,20 @@ def test_os_update_cannot_have_a_public_url(client: TestClient, db_session: Sess
     assert response.status_code == 422
 
 
+def test_os_update_cannot_be_uninstalled(client: TestClient, db_session: Session) -> None:
+    org, headers, token = _setup(client, db_session)
+    update = _update(client, org.id, headers)
+    device = _device(client, db_session, token, "pi", "aa:bb:cc:00:03:01", _ab())
+    created = _deploy(client, org.id, headers, update["id"], device)
+    assert created.status_code == 201, created.text
+    url = f"/api/v1/organizations/{org.id}/deployments/{created.json()['id']}"
+    preview = client.get(f"{url}/uninstall-preview", headers=headers).json()
+    assert preview["blocked_code"] == "deployment_not_uninstallable"
+    response = client.post(f"{url}/uninstall", headers=headers, json={"delete_data": False})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "deployment_not_uninstallable"
+
+
 def test_capabilities_os_is_cleaned() -> None:
     caps = normalize_capabilities(
         {

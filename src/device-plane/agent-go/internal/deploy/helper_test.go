@@ -149,6 +149,17 @@ func (f *fakeHost) Call(ctx context.Context, op string, params, out any) error {
 		image, ok := f.containers[r.Name]
 		result = helper.WorkloadState{Managed: ok, Containers: []helper.WorkloadContainer{{Name: r.Name, Running: ok && !f.broken[image]}}}
 	case "workload.control":
+	case "workload.uninstall":
+		var r helper.WorkloadUninstallRequest
+		_ = json.Unmarshal(raw, &r)
+		n := 0
+		if _, ok := f.containers[r.Name]; ok {
+			n = 1
+		}
+		delete(f.containers, r.Name)
+		delete(f.projects, r.Name)
+		delete(f.units, r.Name)
+		result = helper.WorkloadUninstallReply{Containers: n}
 	default:
 		return fmt.Errorf("unexpected helper op %s", op)
 	}

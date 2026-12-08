@@ -118,7 +118,7 @@ VPN (optional): UDP 51820 -> WireGuard on the host, or on the dedicated gateway 
 - No zero-downtime upgrades
 - Git builds on EC2 (slower than registry pulls)
 
-With the example `installation.yaml`, `cloud_app`, bundled MQTT (EMQX on TCP 8883), and WireGuard (UDP 51820) are enabled. `ARGS='--route53'` creates/updates `<domain>`, `*.<domain>`, and `wg.<domain>` (existing A records for those names are overwritten).
+With the example `installation.yaml`, `cloud_app`, bundled MQTT (Mosquitto on TCP 8883), and WireGuard (UDP 51820) are enabled. App hostnames get certificates from Let's Encrypt DNS-01; Traefik's `AWS_REGION` is `aws.region` (the instance role calls Route53). MQTT also starts device history: the data API, NATS JetStream, and ClickHouse, so the console can chart CPU, memory, disk, and temperature. Without MQTT those three stay off. Set `services.registry.enabled: true` to also run the container registry at `registry.<domain>` (HTTPS on 443; the `*.<domain>` record covers that name). `ARGS='--route53'` creates/updates `<domain>`, `*.<domain>`, and `wg.<domain>` (existing A records for those names are overwritten).
 
 ## Related docs
 

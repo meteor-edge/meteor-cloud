@@ -176,6 +176,7 @@ class AgentDeviceAction(BaseModel):
         "workload_stop",
         "workload_start",
         "workload_snapshot",
+        "workload_uninstall",
     ]
     username: str | None = None
     password: str | None = None
@@ -188,6 +189,9 @@ class AgentDeviceAction(BaseModel):
     # workload_*: which workload, and which compose service of it (None: all).
     workload_key: str | None = None
     service: str | None = None
+    # workload_uninstall: also delete its volumes; the desired revision it ends (refuse it and older).
+    delete_data: bool = False
+    revision: int | None = None
 
 
 class AgentDeviceActionsResponse(BaseModel):

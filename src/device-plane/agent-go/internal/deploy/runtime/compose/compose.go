@@ -1,6 +1,8 @@
 // Package compose is the deploy runtime for kind "docker_compose": the
 // artifact is a compose file or a zip bundle with one, brought up as project
-// spec.project_name in its own directory. The root helper runs docker compose.
+// spec.project_name in its own directory. A stack bundle (spec.files) is
+// unpacked into a release directory of its own (release.go). The root helper
+// runs docker compose.
 package compose
 
 import (
@@ -10,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -60,16 +63,46 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	if err := mkdirShared(r.Dir, dir); err != nil {
 		return runtime.Result{}, err
 	}
-	file, err := materialize(w.Artifact, dir)
+	// Stack secrets are fetched before anything in the project directory
+	// changes: a failed fetch leaves the running project's files as they are.
+	secrets, err := w.Secrets(ctx)
+	if err != nil {
+		return runtime.Result{}, err
+	}
+	// A stack bundle gets its own verified release directory; other artifacts
+	// are unpacked into the project directory as before.
+	files, isBundle, err := bundleFiles(w.Spec)
+	if err != nil {
+		return runtime.Result{}, err
+	}
+	var file string
+	if isBundle {
+		file, err = materializeRelease(w.Artifact, dir, files)
+	} else {
+		file, err = materialize(w.Artifact, dir)
+	}
 	if err != nil {
 		return runtime.Result{}, err
 	}
 	req := helper.ComposeRequest{Project: name, File: file, ForceRecreate: w.ForceRecreate}
-	if env := w.Spec.Env("env"); len(env) > 0 {
+	// Stack secrets join the env file, which only root can read. Names in both
+	// are refused by the server, so a secret never silently replaces a value.
+	env := w.Spec.Env("env")
+	if len(secrets) > 0 {
+		env = maps.Clone(env)
+		if env == nil {
+			env = map[string]string{}
+		}
+		maps.Copy(env, secrets)
+	}
+	if len(env) > 0 {
 		req.EnvFile = filepath.Join(dir, envFile)
 		if err := config.WriteFileAtomic(req.EnvFile, envLines(env), 0o600); err != nil {
 			return runtime.Result{}, fmt.Errorf("compose %s: %w", name, err)
 		}
+	} else if err := os.Remove(filepath.Join(dir, envFile)); err != nil && !os.IsNotExist(err) {
+		// An old version's values (secrets too) must not reach this one.
+		return runtime.Result{}, fmt.Errorf("compose %s: %w", name, err)
 	}
 	override := filepath.Join(dir, overrideFile)
 	if w.App != nil {
@@ -97,6 +130,14 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	}
 	if !out.OK {
 		return runtime.Result{}, runtime.Failf("docker compose up %s failed: %s", name, detail(out.Output))
+	}
+	// The services now run on this version: releases they no longer mount can go.
+	release := ""
+	if isBundle {
+		release = currentRelease(file)
+	}
+	if err := releaseUp(dir, release); err != nil {
+		return runtime.Result{}, err
 	}
 	h := r.Check(ctx, w)
 	if h.Status == runtime.Unhealthy || h.Status == runtime.Missing {
@@ -143,10 +184,11 @@ func envLines(env map[string]string) []byte {
 }
 
 // dotenvQuote quotes v for Compose's dotenv parser: single quotes are taken
-// literally (also across lines); a value with a single quote goes in double
-// quotes, where \\, \", \$ and \n are the escapes.
+// literally (also across lines); a value with a single quote, or ending in a
+// backslash (which would escape the closing quote), goes in double quotes,
+// where \\, \", \$ and \n are the escapes.
 func dotenvQuote(v string) string {
-	if !strings.Contains(v, "'") {
+	if !strings.Contains(v, "'") && !strings.HasSuffix(v, `\`) {
 		return "'" + v + "'"
 	}
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "\n", `\n`, "\r", `\r`)
@@ -267,7 +309,8 @@ func (r Runtime) missing(ctx context.Context, name string, rows []psRow) string 
 	dir := filepath.Join(r.Dir, name)
 	req := helper.ComposeRequest{Project: name}
 	for _, n := range composeNames {
-		if st, err := os.Lstat(filepath.Join(dir, n)); err == nil && st.Mode().IsRegular() {
+		// compose.yaml of a stack bundle is a symlink into its release.
+		if st, err := os.Stat(filepath.Join(dir, n)); err == nil && st.Mode().IsRegular() {
 			req.File = filepath.Join(dir, n)
 			break
 		}

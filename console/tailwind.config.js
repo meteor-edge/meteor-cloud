@@ -29,6 +29,7 @@ export default {
         field: "var(--field)",
         nav: "var(--nav)",
         overlay: "var(--overlay)",
+        dialog: "var(--dialog)",
         sent: "var(--sent)",
         "sent-border": "var(--sent-border)",
         border: "var(--border)",

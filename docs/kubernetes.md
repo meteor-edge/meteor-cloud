@@ -25,7 +25,7 @@ render Prometheus Operator objects for clusters that already run it
 | MQTT broker (Mosquitto, or EMQX with `mqtt.provider=emqx`) | Deployment + Service (LoadBalancer, 8883 TLS) | `mqtt.enabled` and `mqtt.broker=bundled` |
 | ClickHouse | StatefulSet + Service (HTTP 8123) | `clickhouse.enabled` |
 | NATS JetStream | StatefulSet + Service (4222/8222 ClusterIP) | `nats.enabled` |
-| device-ingest / rule-processor / clickhouse-writer | Deployments (same `dataApi.image`) | `nats.enabled` (needs `mqtt.enabled` and ClickHouse) |
+| device-ingest / rule-processor / clickhouse-writer | Deployments (same `dataApi.image`); rule-processor also has a ClusterIP Service on 8095 (`RULES_ENGINE_URL`) | `nats.enabled` (needs `mqtt.enabled` and ClickHouse) |
 | Redis | Deployment (no persistence) | `cache.provider=redis` and `cache.redis.mode=bundled` |
 | Apps proxy | Traefik Deployment + LoadBalancer Service + PVC (ACME) for public app hostnames | `connectivity.apps.proxy.enabled` |
 | Test pod | `helm test` hook | `helm test` |

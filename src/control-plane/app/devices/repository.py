@@ -43,11 +43,14 @@ class DeviceTypeRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def get(self, *, organization_id: uuid.UUID, type_id: uuid.UUID) -> DeviceType | None:
+    def get(self, *, organization_id: uuid.UUID, type_id: uuid.UUID, lock: bool = False) -> DeviceType | None:
+        """The organization's device type; ``lock`` holds its row (FOR UPDATE) until commit."""
         statement = select(DeviceType).where(
             DeviceType.id == type_id,
             DeviceType.organization_id == organization_id,
         )
+        if lock:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return self.session.scalar(statement)
 
     def get_by_name(self, *, organization_id: uuid.UUID, name: str) -> DeviceType | None:

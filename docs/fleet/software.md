@@ -11,7 +11,8 @@ deployed to that device. Containers and services you run yourself are not shown 
 | Activity | Who ordered what, and how it ended |
 
 **Seen … ago** tells how old the picture is. The device sends it when something changed and every 5
-minutes; **Refresh now** asks for it at once.
+minutes; **Refresh now** asks for it at once. A public address for this workload, when one is set,
+is shown under the name and opens in a new tab.
 
 The Overview lists containers like `docker ps`: name, image, status with uptime, created, ports, plus CPU,
 memory, processes and the disk space the container wrote in its own filesystem (not its logs or volumes).
@@ -88,7 +89,7 @@ Under `/api/v1/organizations/{org}/devices/{device}/software/{software}`:
 | `GET` | The workload, its latest snapshot, `supported_actions`, `can_manage` |
 | `GET /history?range=24h\|7d\|30d` | Health segments, events, deploys, series; `503` without the data plane |
 | `GET /actions` | The last 50 actions |
-| `POST /actions` | `{"kind": "workload_restart", "service": "web"}`; kinds `workload_restart`, `workload_stop`, `workload_start`, `workload_snapshot` |
+| `POST /actions` | `{"kind": "workload_restart", "service": "web"}`; kinds `workload_restart`, `workload_stop`, `workload_start`, `workload_snapshot` (removing software is a deployment's [Uninstall](deployments.md#uninstall)) |
 
 ## Run an app
 

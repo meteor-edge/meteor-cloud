@@ -21,6 +21,7 @@ import { ARTIFACT_KIND_SECTION_LABELS, ARTIFACT_KINDS } from "@/components/artif
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import { DeviceListTable } from "@/components/fleet/DeviceListTable";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
+import { StackHostAccessCard } from "@/components/fleet/StackHostAccessCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,6 +29,7 @@ import { Tabs } from "@/components/ui/tabs";
 import {
   canManageArtifacts,
   canManageDeviceTypes,
+  canSetStackHostAccess,
   canManageEnrollmentKeys,
   canManageFleet,
   canPublishOsImages,
@@ -83,6 +85,7 @@ export function DeviceTypeDetailPage() {
   });
 
   const canManageType = canManageDeviceTypes(orgQuery.data?.current_user_role);
+  const canSetHostAccess = canSetStackHostAccess(orgQuery.data?.current_user_role);
   const canManage = canManageArtifacts(orgQuery.data?.current_user_role);
   const canPublish = canPublishOsImages(orgQuery.data?.current_user_role);
   const canSetUpDevices = canManageFleet(orgQuery.data?.current_user_role);
@@ -158,9 +161,11 @@ export function DeviceTypeDetailPage() {
 
       {tab === "overview" && (
         <DeviceTypeOverview
-          key={deviceType.updated_at}
+          // Not updated_at: a save in one of its forms must not reset the other's unsaved input.
+          key={deviceType.id}
           deviceType={deviceType}
           canManage={canManageType}
+          canSetHostAccess={canSetHostAccess}
           onError={setError}
           onSaved={() =>
             Promise.all([
@@ -199,7 +204,10 @@ export function DeviceTypeDetailPage() {
         <div className="space-y-8">
           {canManage && (
             <div className="flex justify-end">
-              <Button variant="secondary" onClick={() => setUploadType("docker_compose")}>
+              <Button variant="secondary" asChild>
+                <Link to={`/organizations/${organizationId}/artifacts/stacks/new`}>New stack</Link>
+              </Button>
+              <Button variant="secondary" onClick={() => setUploadType("systemd")}>
                 Upload other artifact
               </Button>
             </div>
@@ -275,6 +283,7 @@ export function DeviceTypeDetailPage() {
 function DeviceTypeOverview({
   deviceType,
   canManage,
+  canSetHostAccess,
   token,
   organizationId,
   onSaved,
@@ -283,6 +292,7 @@ function DeviceTypeOverview({
 }: {
   deviceType: DeviceType;
   canManage: boolean;
+  canSetHostAccess: boolean;
   token: string;
   organizationId: string;
   onSaved: () => Promise<unknown>;
@@ -339,6 +349,16 @@ function DeviceTypeOverview({
           <Detail label="Description" value={deviceType.description} />
         </div>
       </div>
+
+      <StackHostAccessCard
+        // Starts again from the saved settings when they change (its own save), not on other edits.
+        key={JSON.stringify(deviceType.capabilities?.stack ?? null)}
+        deviceType={deviceType}
+        canManage={canSetHostAccess}
+        token={token}
+        organizationId={organizationId}
+        onSaved={onSaved}
+      />
 
       {canManage && (
         <form

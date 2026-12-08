@@ -18,7 +18,7 @@ type AppAddressPickerProps = {
 
 const CHECK_DELAY_MS = 400;
 
-/** The app name as one DNS label, to start the custom name from. */
+/** The app name as one DNS label, to start the name from. */
 function appLabel(appName: string): string {
   return appName
     .trim()
@@ -46,7 +46,10 @@ function Status({ state, message }: { state: "checking" | "ok" | "bad"; message:
   );
 }
 
-/** Choose a public address for an app: the platform's suggestion or a custom name, checked as you type. */
+/**
+ * Choose a public address for an app: a name of your own plus the device's MAC suffix (checked as
+ * you type), or the platform's app.device.org suggestion. Both name the device.
+ */
 export function AppAddressPicker({
   token,
   organizationId,
@@ -54,8 +57,9 @@ export function AppAddressPicker({
   appName,
   onChange,
 }: AppAddressPickerProps) {
-  const [mode, setMode] = useState<"suggested" | "custom">("suggested");
-  // Follows the app name until the user edits it.
+  // App name + the device's MAC suffix first: one certificate per organization covers it.
+  const [picked, setMode] = useState<"mac" | "suggested">("mac");
+  // The name part: follows the app name until the user edits it.
   const [edited, setEdited] = useState<string | null>(null);
   const custom = edited ?? appLabel(appName);
   const app = useDebounced(appName.trim() || "app", CHECK_DELAY_MS);
@@ -65,12 +69,16 @@ export function AppAddressPicker({
     queryFn: () => suggestHostname(token, organizationId, deviceId, app),
   });
   const domain = suggestion.data?.custom_domain ?? "";
+  const devicePart = suggestion.data?.device_part ?? "";
+  // A server without device_part (or before it answers) offers the other two.
+  const mode = picked === "mac" && !devicePart ? "suggested" : picked;
   const label = useDebounced(custom.trim().toLowerCase(), CHECK_DELAY_MS);
-  const customHostname = label && domain ? `${label}.${domain}` : "";
+  // Every address names the device, so two devices never compete for one name.
+  const macHostname = label && domain && devicePart ? `${label}-${devicePart}.${domain}` : "";
   const check = useQuery({
-    queryKey: ["hostname-check", organizationId, deviceId, customHostname, token],
-    queryFn: () => checkHostname(token, organizationId, deviceId, customHostname),
-    enabled: mode === "custom" && Boolean(customHostname),
+    queryKey: ["hostname-check", organizationId, deviceId, macHostname, token],
+    queryFn: () => checkHostname(token, organizationId, deviceId, macHostname),
+    enabled: mode === "mac" && Boolean(macHostname),
   });
   const typing = custom.trim().toLowerCase() !== label;
 
@@ -86,6 +94,43 @@ export function AppAddressPicker({
 
   return (
     <div className="space-y-2">
+      {devicePart && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="radio"
+            className="mt-1"
+            checked={mode === "mac"}
+            onChange={() => setMode("mac")}
+          />
+          <span className="min-w-0 flex-1 space-y-1">
+            <span className="font-medium">App name + device MAC (recommended)</span>
+            <span className="flex flex-wrap items-center gap-1">
+              <Input
+                aria-label="App name in the address"
+                className="h-8 max-w-[12rem] font-mono text-xs"
+                placeholder="shop"
+                value={custom}
+                onFocus={() => setMode("mac")}
+                onChange={(event) => setEdited(event.target.value)}
+              />
+              <span className="break-all font-mono text-xs text-muted-foreground">
+                -{devicePart}.{domain}
+              </span>
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              Same form as a Deploy to several devices: name-&lt;last six hex digits of the MAC&gt;.
+            </span>
+            {mode === "mac" && custom.trim() && (
+              <Status
+                state={
+                  typing || check.isFetching ? "checking" : check.data?.available ? "ok" : "bad"
+                }
+                message={check.data?.message ?? ""}
+              />
+            )}
+          </span>
+        </label>
+      )}
       <label className="flex items-start gap-2 text-sm">
         <input
           type="radio"
@@ -104,39 +149,8 @@ export function AppAddressPicker({
               message={
                 suggestion.data.available
                   ? "Available"
-                  : "No free suggestion; choose a custom name."
+                  : "No free suggestion; use the app name + device MAC."
               }
-            />
-          )}
-        </span>
-      </label>
-
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="radio"
-          className="mt-1"
-          checked={mode === "custom"}
-          onChange={() => setMode("custom")}
-        />
-        <span className="min-w-0 flex-1 space-y-1">
-          <span className="font-medium">Custom name</span>
-          <span className="flex items-center gap-1">
-            <Input
-              aria-label="Custom name"
-              className="h-8 max-w-[12rem] font-mono text-xs"
-              placeholder="shop"
-              value={custom}
-              onFocus={() => setMode("custom")}
-              onChange={(event) => setEdited(event.target.value)}
-            />
-            <span className="break-all font-mono text-xs text-muted-foreground">
-              .{domain || "…"}
-            </span>
-          </span>
-          {mode === "custom" && custom.trim() && (
-            <Status
-              state={typing || check.isFetching ? "checking" : check.data?.available ? "ok" : "bad"}
-              message={check.data?.message ?? ""}
             />
           )}
         </span>

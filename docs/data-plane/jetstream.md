@@ -189,12 +189,13 @@ All services expose Prometheus metrics on their ops port (scraped by the bundled
 | Path | How |
 | --- | --- |
 | Compose (dev / VM) | Add `nats` and `clickhouse` to `COMPOSE_PROFILES`; set `NATS_*_PASSWORD` and `CLICKHOUSE_PASSWORD` (see `.env.example`) |
-| Ansible (EC2 / on-prem) | `nats_enabled: true`, `mqtt_enabled: true`, `dataplane_storage: clickhouse`, plus `EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN`, `EDGE_PLATFORM_NATS_*_PASSWORD`, and `EDGE_PLATFORM_CLICKHOUSE_PASSWORD` |
+| Ansible (on-prem `make up`) | `nats_enabled: true`, `mqtt_enabled: true`, `dataplane_storage: clickhouse`, plus `EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN`, `EDGE_PLATFORM_NATS_*_PASSWORD`, and `EDGE_PLATFORM_CLICKHOUSE_PASSWORD` |
+| `make aws-up` | On when `services.mqtt.enabled` is true. The installer sets those Ansible variables; `ensure-platform-secrets.sh` generates the passwords |
 | Helm (Kubernetes) | `nats.enabled: true`, `mqtt.enabled: true`, `clickhouse.enabled: true` (or `clickhouse.external.url`); passwords generated in the chart Secret |
 
 ## Local development
 
-Add `nats` (and `clickhouse`) to `COMPOSE_PROFILES` in `deploy/compose/.env` (`.env.example` has development passwords), then `make dev`.
+`nats` and `clickhouse` are in the default `COMPOSE_PROFILES` in `deploy/compose/.env.example` (with development passwords). Copy that file to `.env`, then `make dev`.
 
 To start only the device-event services on top of an **already running** stack (MQTT broker + control plane + Postgres must already be up — this command does not start them):
 

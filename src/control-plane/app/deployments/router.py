@@ -17,6 +17,9 @@ from app.deployments.schemas import (
     DeploymentResponse,
     RollbackPreview,
     RollbackResponse,
+    UninstallPreview,
+    UninstallRequest,
+    UninstallResponse,
 )
 from app.deployments.secrets import DeploymentSecrets
 from app.devices.dependencies import CurrentDevice
@@ -107,6 +110,8 @@ def list_deployments(
     service: DeploymentSvc,
     status: Annotated[str | None, Query(max_length=32)] = None,
     artifact_id: Annotated[uuid.UUID | None, Query()] = None,
+    artifact_name: Annotated[str | None, Query(max_length=120)] = None,
+    device_id: Annotated[uuid.UUID | None, Query()] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[DeploymentResponse]:
@@ -115,6 +120,8 @@ def list_deployments(
         organization_id=organization_id,
         status=status,
         artifact_id=artifact_id,
+        artifact_name=artifact_name,
+        device_id=device_id,
         page=page,
         page_size=page_size,
     )
@@ -227,6 +234,35 @@ def rollback_deployment(
         organization_id=organization_id,
         deployment_id=deployment_id,
     )
+
+
+@router.post("/{deployment_id}/uninstall", response_model=UninstallResponse, status_code=202)
+def uninstall_deployment(
+    organization_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    payload: UninstallRequest,
+    current_user: CurrentUser,
+    service: DeploymentSvc,
+) -> UninstallResponse:
+    """Remove this deployment's software from the devices where it is current (owners and admins)."""
+    return service.uninstall_deployment(
+        actor=current_user,
+        organization_id=organization_id,
+        deployment_id=deployment_id,
+        delete_data=payload.delete_data,
+        device_ids=payload.device_ids,
+    )
+
+
+@router.get("/{deployment_id}/uninstall-preview", response_model=UninstallPreview)
+def preview_uninstall(
+    organization_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: DeploymentSvc,
+) -> UninstallPreview:
+    """Which devices an uninstall would act on; nothing is written."""
+    return service.preview_uninstall(actor=current_user, organization_id=organization_id, deployment_id=deployment_id)
 
 
 @router.get("/{deployment_id}/rollback-preview", response_model=RollbackPreview)

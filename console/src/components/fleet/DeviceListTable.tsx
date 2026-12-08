@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 
 import { listDevices, type DeviceListParams } from "@/api/fleet";
 import { StatusBadge } from "@/components/fleet/StatusBadge";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { formatRelativeTime } from "@/lib/utils";
 
 const PAGE_SIZE = 100;
@@ -31,9 +33,17 @@ export function DeviceListTable({
   });
   const devices = devicesQuery.data?.items ?? [];
   const total = devicesQuery.data?.total ?? 0;
+  const { refreshing, refresh } = useRefreshAction(() => devicesQuery.refetch());
 
   return (
     <div className="space-y-2">
+      <div className="flex justify-end">
+        <RefreshButton
+          label="Refresh devices"
+          spinning={refreshing}
+          onClick={() => void refresh()}
+        />
+      </div>
       <div className="overflow-x-auto rounded-lg border border-border bg-card shadow-glow">
         <table className="min-w-full text-left text-sm">
           <thead className="border-b border-border bg-background text-xs uppercase tracking-wide text-muted-foreground">

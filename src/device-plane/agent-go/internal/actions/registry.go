@@ -63,12 +63,14 @@ var registry = map[string]kind{
 	"workload_stop":     {advertised: true, run: controlWorkload("stop")},
 	"workload_start":    {advertised: true, run: controlWorkload("start")},
 	"workload_snapshot": {advertised: true, run: snapshotWorkload},
+	// A deployment's Uninstall: remove the workload for good.
+	"workload_uninstall": {advertised: true, run: uninstallWorkload},
 }
 
 // order is the order of Kinds (the Python agent's capabilities order, then
 // the kinds only this agent has).
 var order = []string{"reboot", "shutdown", "set_password", "add_user", "update_agent", "restart_module", "run_diagnostics",
-	"workload_restart", "workload_stop", "workload_start", "workload_snapshot"}
+	"workload_restart", "workload_stop", "workload_start", "workload_snapshot", "workload_uninstall"}
 
 // Kinds returns the action kinds this agent can run, for capabilities.actions.
 func Kinds() []string {

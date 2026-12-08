@@ -66,6 +66,7 @@ def test_build_ansible_extra_vars_includes_core_deployment_fields() -> None:
     assert extra["platform_env"] == "production"
     assert extra["backend_image"] == config.deployment.backend_image
     assert extra["enabled_services"] == config.enabled_service_names()
+    assert extra["traefik_aws_region"] == "eu-central-1"
 
 
 def test_build_ansible_extra_vars_maps_components_to_providers() -> None:
@@ -152,6 +153,34 @@ def test_build_ansible_extra_vars_external_mqtt_uses_broker_host() -> None:
     assert extra["mqtt_public_host"] == "mqtt.example.net"
 
 
+def test_build_ansible_extra_vars_enables_registry() -> None:
+    config = load_configuration(EXAMPLE)
+    config.platform.domain = "meteor-edge.io"
+    config.services.registry.enabled = True
+    extra = build_ansible_extra_vars(config, _outputs())
+
+    assert extra["registry_enabled"] == "true"
+    assert extra["registry_public_host"] == "registry.meteor-edge.io"
+    assert extra["registry_storage_prefix"] == "registry"
+    assert extra["registry_org_quota_bytes"] == "0"
+    assert "registry_storage_bucket" not in extra
+
+
+def test_build_ansible_extra_vars_disables_registry_by_default() -> None:
+    config = load_configuration(EXAMPLE)
+    extra = build_ansible_extra_vars(config, _outputs())
+    assert extra["registry_enabled"] == "false"
+
+
+def test_build_ansible_extra_vars_enables_device_history_with_mqtt() -> None:
+    config = load_configuration(EXAMPLE)
+    extra = build_ansible_extra_vars(config, _outputs())
+
+    assert extra["data_api_enabled"] == "true"
+    assert extra["nats_enabled"] == "true"
+    assert extra["dataplane_storage"] == "clickhouse"
+
+
 def test_build_ansible_extra_vars_disables_mqtt() -> None:
     config = load_configuration(EXAMPLE)
     config.services.mqtt.enabled = False
@@ -159,6 +188,9 @@ def test_build_ansible_extra_vars_disables_mqtt() -> None:
 
     assert extra["mqtt_enabled"] == "false"
     assert "mqtt_broker" not in extra
+    assert extra["data_api_enabled"] == "false"
+    assert extra["nats_enabled"] == "false"
+    assert extra["dataplane_storage"] == "postgres"
 
 
 def test_build_ansible_extra_vars_passes_observability_components() -> None:
@@ -201,8 +233,12 @@ def test_grafana_password_reaches_ansible(monkeypatch: pytest.MonkeyPatch) -> No
     from edge_installer.deployment.environment import secret_env_vars
 
     monkeypatch.setenv("EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD", "grafana-secret")
+    monkeypatch.setenv("EDGE_PLATFORM_CLICKHOUSE_PASSWORD", "ch-secret")
+    monkeypatch.setenv("EDGE_PLATFORM_NATS_INGEST_PASSWORD", "nats-secret")
 
     assert secret_env_vars()["EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD"] == "grafana-secret"
+    assert secret_env_vars()["EDGE_PLATFORM_CLICKHOUSE_PASSWORD"] == "ch-secret"
+    assert secret_env_vars()["EDGE_PLATFORM_NATS_INGEST_PASSWORD"] == "nats-secret"
 
 
 def test_secrets_reach_ansible_only_while_the_playbook_runs(

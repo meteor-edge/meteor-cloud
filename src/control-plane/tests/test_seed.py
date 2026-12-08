@@ -120,3 +120,50 @@ def test_seed_survives_a_failed_artifact_repair(db_session, object_storage):
 
     assert object_storage.objects == {}
     assert db_session.scalar(select(Artifact).where(Artifact.name == "seed-compose")) is not None
+
+
+def test_seed_keeps_a_compose_file_seeded_before_stacks(db_session, object_storage):
+    seed(db_session, storage=object_storage)
+    artifact = db_session.scalar(
+        select(Artifact).where(Artifact.name == "seed-compose", Artifact.version == "1.0.0-ok")
+    )
+    assert artifact is not None
+    # An older seed uploaded a Compose zip: project name, no services.
+    artifact.spec = {"project_name": "seed-compose"}
+    artifact.file_name, artifact.content_type = "seed-compose.zip", "application/zip"
+    object_storage.objects[artifact.storage_key] = (b"legacy zip", "application/zip")
+    artifact.checksum_sha256 = hashlib.sha256(b"legacy zip").hexdigest()
+    db_session.flush()
+
+    seed(db_session, storage=object_storage)
+
+    db_session.refresh(artifact)
+    assert object_storage.objects[artifact.storage_key][0] == b"legacy zip"
+    assert artifact.checksum_sha256 == hashlib.sha256(b"legacy zip").hexdigest()
+    assert (artifact.file_name, artifact.content_type) == ("seed-compose.zip", "application/zip")
+
+
+def test_seed_makes_a_legacy_compose_demo_whose_file_is_gone_the_stack(db_session, object_storage):
+    seed(db_session, storage=object_storage)
+    artifact = db_session.scalar(
+        select(Artifact).where(Artifact.name == "seed-compose", Artifact.version == "1.0.0-ok")
+    )
+    assert artifact is not None
+    artifact.spec = {"project_name": "seed-compose"}
+    artifact.file_name, artifact.content_type = "seed-compose.zip", "application/zip"
+    del object_storage.objects[artifact.storage_key]
+    db_session.flush()
+
+    # The first try cannot store the file: the next run finishes the job.
+    object_storage.fail_puts = True
+    seed(db_session, storage=object_storage)
+    object_storage.fail_puts = False
+    seed(db_session, storage=object_storage)
+
+    db_session.refresh(artifact)
+    assert artifact.spec["services"][0]["name"] == "web"
+    content, content_type = object_storage.objects[artifact.storage_key]
+    assert b"nginx:alpine" in content and content_type == "application/yaml"
+    assert hashlib.sha256(content).hexdigest() == artifact.checksum_sha256
+    # Downloaded as the YAML it now is, not as the old zip.
+    assert (artifact.file_name, artifact.content_type) == ("compose.yaml", "application/yaml")

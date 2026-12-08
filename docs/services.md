@@ -6,7 +6,7 @@
 
 | Service | Description | Requires |
 |---------|-------------|----------|
-| `cloud_app` | Application stack via Docker Compose (API, console, PostgreSQL, Traefik; optional Redis, MQTT) | Docker on the host |
+| `cloud_app` | Application stack via Docker Compose (API, console, PostgreSQL, Traefik; optional Redis, MQTT, container registry) | Docker on the host |
 | `vpn` | WireGuard device gateway on the API host (or a dedicated AWS/on-prem server; see [Connectivity](fleet/connectivity.md)) | `cloud_app` (same host) |
 
 More services can be added following the extension guide below.

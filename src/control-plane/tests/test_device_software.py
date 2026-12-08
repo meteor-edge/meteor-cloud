@@ -156,3 +156,42 @@ def test_an_image_is_pulled_not_downloaded(client: TestClient, db_session: Sessi
     assert (item["artifact_name"], item["artifact_version"]) == ("web", "1.0.0")
     assert item["spec"]["image"] == "nginx:1.27" and item["spec"]["image_digest"] == "sha256:" + "d" * 64
     assert item["spec"]["container_name"] == "web" and item["spec"]["env"] == {"MODE": "edge"}
+
+
+def test_lists_a_newer_version_of_the_deployed_artifact(client: TestClient, db_session: Session) -> None:
+    import uuid
+    from datetime import timedelta
+
+    from app.artifacts.models import Artifact
+    from app.devices.models import DeviceType
+
+    org, headers, registration, release = _setup(client, db_session)
+    device_id = registration["device_id"]
+    deploy(client, org.id, headers, release, [device_id])
+    url = f"/api/v1/organizations/{org.id}/devices/{device_id}/software"
+    assert client.get(url, headers=headers).json()[0]["newer"] is None
+
+    def upload(version: str) -> Artifact:
+        made = make_artifact(
+            client, org.id, headers, name="camera-agent", version=version, spec={"unit_name": "camera-agent.service"}
+        )
+        row = db_session.get(Artifact, uuid.UUID(made["id"]))
+        assert row is not None
+        # Uploads in one test share a transaction time: order them like real uploads.
+        first = db_session.get(Artifact, uuid.UUID(release["id"]))
+        assert first is not None
+        row.created_at = first.created_at + timedelta(minutes=int(version[2]))
+        db_session.flush()
+        return row
+
+    upload("1.3.0")
+    # The newest upload is for another board: this device is offered the newest it can run.
+    other_board = upload("1.4.0")
+    board = DeviceType(organization_id=org.id, name="Other board", slug="other-board")
+    db_session.add(board)
+    db_session.flush()
+    other_board.device_types = [board]
+    db_session.flush()
+
+    newer = client.get(url, headers=headers).json()[0]["newer"]
+    assert newer["version"] == "1.3.0"

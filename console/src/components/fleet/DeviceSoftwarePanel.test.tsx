@@ -12,15 +12,18 @@ vi.mock("@/api/fleet", async () => {
     ...actual,
     listDeviceSoftware: vi.fn(),
     listEndpoints: vi.fn(),
+    listDeployedApps: vi.fn(),
   };
 });
 
-import { listDeviceSoftware, listEndpoints } from "@/api/fleet";
+import { listDeployedApps, listDeviceSoftware, listEndpoints } from "@/api/fleet";
 
 const listMock = vi.mocked(listDeviceSoftware);
 const endpointsMock = vi.mocked(listEndpoints);
 
-function renderPanel(props: { deviceOnline?: boolean; onViewLogs?: () => void } = {}) {
+function renderPanel(
+  props: { deviceOnline?: boolean; canViewLogs?: boolean; canDeploy?: boolean } = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -97,6 +100,8 @@ describe("DeviceSoftwarePanel", () => {
     listMock.mockReset();
     endpointsMock.mockReset();
     endpointsMock.mockResolvedValue([]);
+    vi.mocked(listDeployedApps).mockReset();
+    vi.mocked(listDeployedApps).mockResolvedValue([]);
   });
 
   it("links to the app when its address is available", async () => {
@@ -217,7 +222,7 @@ describe("DeviceSoftwarePanel", () => {
     ]);
     renderPanel();
     expect(await screen.findByText("camera-agent.service")).toBeInTheDocument();
-    expect(screen.getByText("camera-agent 1.2.0")).toBeInTheDocument();
+    expect(screen.getByText("v1.2.0")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
   });
 
@@ -308,21 +313,30 @@ describe("DeviceSoftwarePanel", () => {
     expect(screen.queryByText("Healthy")).not.toBeInTheDocument();
   });
 
-  it("links an unhealthy workload to the Logs section on the page", async () => {
+  it("links an unhealthy workload to that app's logs on the Access tab", async () => {
     listMock.mockResolvedValue([
       inSyncRow({
         health: "unhealthy",
         last_error: "container app is not running (exited, exit 1)",
       }),
     ]);
-    const onViewLogs = vi.fn();
-    renderPanel({ onViewLogs });
+    renderPanel({ canViewLogs: true });
 
     const link = await screen.findByRole("link", { name: "View logs" });
-    expect(link).toHaveAttribute("href", "#device-logs");
-    fireEvent.click(link);
-    expect(onViewLogs).toHaveBeenCalledOnce();
+    expect(link).toHaveAttribute(
+      "href",
+      "/organizations/org-1/devices/dev-1?tab=logs&kind=docker&workload=app#device-logs",
+    );
     expect(screen.getByText("Unhealthy")).toBeInTheDocument();
+  });
+
+  it("refreshes the installed software list", async () => {
+    listMock.mockResolvedValue([inSyncRow()]);
+    renderPanel();
+    expect(await screen.findByRole("button", { name: "Refresh software" })).toBeInTheDocument();
+    expect(listMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh software" }));
+    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
   });
 
   it("has no logs link when the user cannot view logs", async () => {
@@ -330,5 +344,105 @@ describe("DeviceSoftwarePanel", () => {
     renderPanel();
     expect(await screen.findByText("Unhealthy")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "View logs" })).not.toBeInTheDocument();
+  });
+
+  it("shows the version and offers an update to a newer one", async () => {
+    listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.1" } })]);
+    renderPanel({ canDeploy: true });
+    expect(await screen.findByText("v2.0")).toBeInTheDocument();
+    const update = screen.getByRole("link", { name: "Update app to 2.1" });
+    const href = new URL(update.getAttribute("href")!, "http://x");
+    expect(href.pathname).toBe("/organizations/org-1/deployments");
+    expect(Object.fromEntries(href.searchParams)).toEqual({
+      deploy: "1",
+      artifact_id: "art-2",
+      device_id: "dev-1",
+      from: "dep-1",
+    });
+  });
+
+  it("offers no update without a newer version or the right to deploy", async () => {
+    listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.1" } })]);
+    renderPanel();
+    expect(await screen.findByText("v2.0")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Update app/ })).not.toBeInTheDocument();
+  });
+
+  it("links each version to the Deploy it came from, for rollback or uninstall", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({
+        desired: {
+          deployment_id: "dep-2",
+          deployment_name: "Kid app v2",
+          artifact_id: "art-2",
+          name: "app",
+          version: "2.1",
+          kind: "docker",
+        },
+        sync_status: "updating",
+      }),
+    ]);
+    renderPanel();
+    expect(await screen.findByRole("link", { name: "Deploy of app: Kid app v2" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-2",
+    );
+    // Still running the previous Deploy: that one is linked too.
+    expect(screen.getByRole("link", { name: "Deploy of app: app 2.0" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-1",
+    );
+  });
+
+  it("links one Deploy when desired and installed are the same", async () => {
+    listMock.mockResolvedValue([inSyncRow()]);
+    renderPanel();
+    expect(await screen.findAllByRole("link", { name: /^Deploy of app/ })).toHaveLength(1);
+  });
+
+  it("labels an update to a re-pushed version of the same name without repeating it", async () => {
+    listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.0" } })]);
+    renderPanel({ canDeploy: true });
+    const update = await screen.findByRole("link", { name: "Update app to 2.0" });
+    expect(update).toHaveTextContent(/^Update$/);
+  });
+
+  it("puts an app's Edit on its row, and one Update when a newer artifact exists", async () => {
+    vi.mocked(listDeployedApps).mockResolvedValue([
+      {
+        workload_key: "app",
+        spec: { image: "r/app:2.0" },
+        repository: "app",
+        tag: "2.0",
+        tag_moved: true,
+        newer_tag: null,
+      },
+    ] as never);
+    listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.1" } })]);
+    renderPanel({ canDeploy: true });
+    expect(await screen.findByRole("button", { name: "Edit app" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Update app to 2.1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update 2.0" })).not.toBeInTheDocument();
+  });
+
+  it("lists the most recently deployed software first", async () => {
+    const at = (iso: string, key: string, id: string) =>
+      inSyncRow({
+        id,
+        workload_key: key,
+        desired: { ...inSyncRow().desired!, deployment_id: `dep-${id}`, deployed_at: iso },
+      });
+    listMock.mockResolvedValue([
+      at("2026-12-01T10:00:00Z", "alpha", "a"),
+      at("2026-12-03T10:00:00Z", "zulu", "z"),
+      at("2026-12-02T10:00:00Z", "mike", "m"),
+    ]);
+    renderPanel();
+    await screen.findByText("zulu");
+    const names = screen
+      .getAllByRole("link")
+      .map((link) => link.textContent)
+      .filter((text) => ["alpha", "mike", "zulu"].includes(text ?? ""));
+    expect(names).toEqual(["zulu", "mike", "alpha"]);
   });
 });

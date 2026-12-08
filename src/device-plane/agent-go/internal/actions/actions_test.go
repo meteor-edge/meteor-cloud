@@ -250,7 +250,7 @@ func TestModuleCollectsOnSignal(t *testing.T) {
 
 func TestKinds(t *testing.T) {
 	want := []string{"reboot", "shutdown", "set_password", "add_user", "update_agent", "restart_module", "run_diagnostics",
-		"workload_restart", "workload_stop", "workload_start", "workload_snapshot"}
+		"workload_restart", "workload_stop", "workload_start", "workload_snapshot", "workload_uninstall"}
 	if got := Kinds(); !slices.Equal(got, want) {
 		t.Errorf("Kinds = %v", got)
 	}

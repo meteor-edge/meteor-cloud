@@ -273,14 +273,15 @@ Manual gateway check:
 
 All DNS records are listed in [DNS records](../dns.md). SSH needs none of its
 own. App URLs need one **wildcard**
-`*.<APPS_BASE_DOMAIN>` A/AAAA (or CNAME) to the gateway. It covers custom names
-(`shop.acme.meteor-edge.com`) and suggested ones (`shop.kiosk-12.acme.meteor-edge.com`).
+`*.<APPS_BASE_DOMAIN>` A/AAAA (or CNAME) to the gateway. It covers names with the device's MAC suffix
+(`shop-2b7e0b.acme.meteor-edge.com`) and suggested ones (`shop.kiosk-12.acme.meteor-edge.com`).
 Records that already exist under the domain (for example `www`) take precedence;
 list them in `APPS_RESERVED_NAMES`.
 
 Let’s Encrypt **HTTP-01** stays on `PLATFORM_DOMAIN`. App hostnames use Traefik
-**DNS-01** (`letsencrypt-dns`, default Route53). Put AWS keys in host env, never
-in git. See [Endpoints](endpoints.md).
+**DNS-01** (`letsencrypt-dns`, default Route53). `make aws-up` sets `AWS_REGION`
+from `aws.region`; the instance role writes the challenge records. Off AWS, put
+a scoped key in the host env, never in git. See [Endpoints](endpoints.md).
 
 ## SSH certificates instead of the shared key
 

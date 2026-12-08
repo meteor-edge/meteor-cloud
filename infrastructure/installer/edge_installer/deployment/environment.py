@@ -51,7 +51,12 @@ def build_ansible_extra_vars(
         "vpn_listen_port": str(config.services.vpn.listen_port),
         "vpn_network_cidr": config.services.vpn.network_cidr,
         "vpn_server_address": config.services.vpn.server_address,
+        # Traefik DNS-01 (app certificates) calls Route53 with the instance role.
+        # The client has no region unless this is set.
+        "traefik_aws_region": config.aws.region if config.aws is not None else "",
         **_mqtt_extra_vars(config),
+        **_registry_extra_vars(config),
+        **_history_extra_vars(config),
     }
     # Staging / throwaway MQTT live suites register many devices from one address.
     if config.installation.environment == "staging":
@@ -76,6 +81,25 @@ def build_ansible_extra_vars(
     return extra
 
 
+def _registry_extra_vars(config: InstallationConfig) -> dict[str, str]:
+    registry = config.services.registry
+    if not registry.enabled:
+        return {"registry_enabled": "false"}
+    extra = {
+        "registry_enabled": "true",
+        "registry_storage_prefix": registry.storage_prefix,
+        "registry_org_quota_bytes": str(registry.org_quota_bytes),
+    }
+    host = registry.public_host.strip()
+    if not host and config.platform.domain:
+        host = f"registry.{config.platform.domain}"
+    if host:
+        extra["registry_public_host"] = host
+    if registry.storage_bucket.strip():
+        extra["registry_storage_bucket"] = registry.storage_bucket.strip()
+    return extra
+
+
 def _mqtt_extra_vars(config: InstallationConfig) -> dict[str, str]:
     mqtt = config.services.mqtt
     if not mqtt.enabled:
@@ -92,6 +116,21 @@ def _mqtt_extra_vars(config: InstallationConfig) -> dict[str, str]:
     return extra
 
 
+def _history_extra_vars(config: InstallationConfig) -> dict[str, str]:
+    """Device charts need the data API, ClickHouse, and the NATS path. That path reads MQTT."""
+    if not config.services.cloud_app.enabled or not config.services.mqtt.enabled:
+        return {
+            "data_api_enabled": "false",
+            "nats_enabled": "false",
+            "dataplane_storage": "postgres",
+        }
+    return {
+        "data_api_enabled": "true",
+        "nats_enabled": "true",
+        "dataplane_storage": "clickhouse",
+    }
+
+
 def secret_env_vars() -> dict[str, str]:
     keys = (
         "EDGE_PLATFORM_POSTGRES_PASSWORD",
@@ -104,6 +143,11 @@ def secret_env_vars() -> dict[str, str]:
         "EDGE_PLATFORM_MQTT_PLATFORM_PASSWORD",
         "EDGE_PLATFORM_MQTT_INTERNAL_TOKEN",
         "EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN",
+        "EDGE_PLATFORM_CLICKHOUSE_PASSWORD",
+        "EDGE_PLATFORM_NATS_INGEST_PASSWORD",
+        "EDGE_PLATFORM_NATS_RULES_PASSWORD",
+        "EDGE_PLATFORM_NATS_CHWRITER_PASSWORD",
+        "EDGE_PLATFORM_NATS_ADMIN_PASSWORD",
         "APP_SECRET_KEY",
         "EDGE_PLATFORM_ALERT_WEBHOOK_URL",
         "EDGE_PLATFORM_ALERT_HEARTBEAT_URL",

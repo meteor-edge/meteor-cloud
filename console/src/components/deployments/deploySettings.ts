@@ -1,81 +1,81 @@
 import type { WorkloadKind } from "@/api/fleet";
+import {
+  editedFields,
+  firstProblem,
+  workloadFields,
+  workloadOptions,
+  workloadProblems,
+  workloadSettingsFrom,
+  type WorkloadFields,
+  type WorkloadSettings,
+} from "@/components/workloads/workloadSettings";
 
-/** What the Settings step edits: the artifact's defaults as text, changed per Deploy. */
+/** What the Settings step edits: the artifact's defaults, changed per Deploy. */
 export type SettingsForm = {
-  /** One `host:container` mapping per line (docker only). */
-  ports: string;
-  /** `KEY=value` per line (docker and compose). */
-  env: string;
-  /** `KEY=value` per line, stored encrypted (docker only). */
-  secrets: string;
-  /** Any other overrides as a JSON object (health_check, volumes, resources, command, ...). */
+  /** The settings the kind has, in the same form as Run an app. */
+  workload: WorkloadSettings;
+  /** Any other overrides as a JSON object (health_check, command, restart, ...). */
   extra: string;
 };
 
 /** Content fields come from the artifact; a Deploy cannot change them. */
 const CONTENT_FIELDS = ["image", "image_digest", "registry", "registry_images", "secret_env"];
 
-export function supportsPorts(kind: WorkloadKind): boolean {
-  return kind === "docker";
-}
-
-export function supportsEnv(kind: WorkloadKind): boolean {
-  return kind === "docker" || kind === "docker_compose";
-}
-
 export function supportsSecrets(kind: WorkloadKind): boolean {
-  return kind === "docker";
+  return workloadOptions(kind).secrets;
 }
 
-function envText(env: unknown): string {
-  if (!env || typeof env !== "object" || Array.isArray(env)) return "";
-  return Object.entries(env as Record<string, unknown>)
-    .map(([key, value]) => `${key}=${String(value)}`)
-    .join("\n");
+/** A stack's ${NAME}s that every deploy must give a value for. */
+export function requiredSecrets(kind: WorkloadKind, spec: Record<string, unknown>): string[] {
+  if (kind !== "docker_compose" || !Array.isArray(spec.secret_env)) return [];
+  return spec.secret_env.filter((name): name is string => typeof name === "string");
 }
 
-function portsText(ports: unknown): string {
-  return Array.isArray(ports) ? ports.map(String).join("\n") : "";
-}
-
-/** The form for a Deploy of an artifact with these defaults, optionally with earlier overrides on top. */
+/**
+ * The form for a Deploy of an artifact with these defaults, optionally with earlier overrides on
+ * top. reusedSecrets are the secret names an earlier Deploy has values for (kept unless replaced).
+ */
 export function settingsForm(
+  kind: WorkloadKind,
   defaults: Record<string, unknown>,
   overrides: Record<string, unknown> = {},
+  reusedSecrets: string[] = [],
 ): SettingsForm {
-  const merged = { ...defaults, ...overrides };
+  const edited = editedFields(workloadOptions(kind));
   const extra = Object.fromEntries(
-    Object.entries(overrides).filter(([key]) => key !== "ports" && key !== "env"),
+    Object.entries(overrides).filter(([key]) => !edited.includes(key)),
   );
   return {
-    ports: portsText(merged.ports),
-    env: envText(merged.env),
-    secrets: "",
+    workload: workloadSettingsFrom(
+      { ...defaults, ...overrides },
+      supportsSecrets(kind) ? reusedSecrets : [],
+    ),
     extra: Object.keys(extra).length ? JSON.stringify(extra, null, 2) : "",
   };
 }
 
-/** `KEY=value` lines to an object; throws with the line that is wrong. */
-export function parseKeyValues(text: string, what: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  text.split("\n").forEach((raw, index) => {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) return;
-    const at = line.indexOf("=");
-    const key = at > 0 ? line.slice(0, at).trim() : "";
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-      throw new Error(`${what}, line ${index + 1}: use NAME=value.`);
+/** A spec's value of a field the form edits, in the form workloadFields gives it. */
+function defaultOf(key: keyof WorkloadFields, defaults: Record<string, unknown>): unknown {
+  const value = defaults[key];
+  switch (key) {
+    case "env":
+      return Object.fromEntries(
+        Object.entries((value as Record<string, unknown> | undefined) ?? {}).map(([k, v]) => [
+          k,
+          String(v),
+        ]),
+      );
+    case "privileged":
+      return value === true;
+    case "resources": {
+      const limits = (value ?? {}) as { memory_mb?: number | null; cpu_millis?: number | null };
+      return limits.memory_mb || limits.cpu_millis
+        ? { memory_mb: limits.memory_mb || null, cpu_millis: limits.cpu_millis || null }
+        : null;
     }
-    result[key] = line.slice(at + 1);
-  });
-  return result;
-}
-
-function parsePorts(text: string): string[] {
-  return text
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
+    default:
+      return Array.isArray(value) ? value.map(String) : [];
+  }
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
@@ -91,6 +91,8 @@ export function buildSettings(
   defaults: Record<string, unknown>,
   form: SettingsForm,
 ): { overrides: Record<string, unknown>; secrets: Record<string, string> } {
+  const options = workloadOptions(kind);
+  const edited = editedFields(options);
   let overrides: Record<string, unknown> = {};
   if (form.extra.trim()) {
     let parsed: unknown;
@@ -109,24 +111,27 @@ export function buildSettings(
         `${content.join(", ")} come from the artifact. Deploy another version to change them.`,
       );
     }
-  }
-  if (supportsPorts(kind)) {
-    const ports = parsePorts(form.ports);
-    if (!sameJson(ports, Array.isArray(defaults.ports) ? defaults.ports.map(String) : [])) {
-      overrides.ports = ports;
+    const twice = edited.filter((key) => key in overrides);
+    if (twice.length) {
+      throw new Error(`Set ${twice.join(", ")} in the fields above, not in Other settings.`);
     }
   }
-  if (supportsEnv(kind)) {
-    const env = parseKeyValues(form.env, "Environment");
-    const base = (defaults.env as Record<string, unknown> | undefined) ?? {};
-    const baseText = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, String(v)]));
-    if (!sameJson(env, baseText)) overrides.env = env;
+  const knownPorts = Array.isArray(defaults.ports) ? defaults.ports.map(String) : [];
+  const problem = firstProblem(workloadProblems(form.workload, options, knownPorts));
+  if (problem) throw new Error(problem);
+
+  const { fields, secrets: given, kept } = workloadFields(form.workload);
+  // A secret row left empty sets nothing (an artifact's secret names are listed to be filled).
+  const secrets = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== ""));
+  for (const key of edited as (keyof WorkloadFields)[]) {
+    if (!sameJson(fields[key], defaultOf(key, defaults))) overrides[key] = fields[key];
   }
-  const secrets = supportsSecrets(kind) ? parseKeyValues(form.secrets, "Secrets") : {};
-  const env = (overrides.env ?? defaults.env ?? {}) as Record<string, unknown>;
-  const clash = Object.keys(secrets).filter((key) => key in env);
-  if (clash.length) {
-    throw new Error(`${clash.join(", ")} is set in environment and in secrets.`);
+  if (!options.secrets) return { overrides, secrets: {} };
+  const missing = requiredSecrets(kind, defaults).filter(
+    (name) => !(name in secrets) && !kept.includes(name),
+  );
+  if (missing.length) {
+    throw new Error(`This stack needs a secret value for ${missing.join(", ")}.`);
   }
   return { overrides, secrets };
 }

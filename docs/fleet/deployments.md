@@ -21,8 +21,8 @@ Devices that reported they lack the runtime for the kind (e.g.
 [already run this version with these settings](#already-installed-devices). Rollout may be
 `immediate`, `batched` (`batch_size`, optional `delay_seconds`) or `phased`
 (canary and percentage phases with a soak time and a failure budget, see
-[Rollout strategies](#rollout-strategies)). Use **Retry failed** and
-**Rollback** on the Deploy detail page when needed. OS updates go through the
+[Rollout strategies](#rollout-strategies)). Use **Retry failed**,
+**Rollback** and [**Uninstall**](#uninstall) on the Deploy detail page when needed. OS updates go through the
 same native provider: the Mender (standalone) or Kairos client on the device
 does the A/B swap; there is no Mender server.
 
@@ -48,6 +48,8 @@ Device-group scoped operators can only target devices in their groups.
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/retry-failed` | Re-queue failed devices (`deployment.create`) |
 | `GET` | `/api/v1/organizations/{org}/deployments/{id}/rollback-preview` | Where a rollback would send each device (groups by previous Deploy, skipped devices) and `blocked_code` / `blocked_reason` when it cannot run now |
 | `POST` | `/api/v1/organizations/{org}/deployments/{id}/rollback` | Returns `{ deployments, skipped, failed }`: one new Deploy per previous Deploy the devices ran (`deployment.rollback`) |
+| `GET` | `/api/v1/organizations/{org}/deployments/{id}/uninstall-preview` | Which devices an uninstall would act on (`devices`), which are left alone and why (`skipped`), and `blocked_code` / `blocked_reason` |
+| `POST` | `/api/v1/organizations/{org}/deployments/{id}/uninstall` | Body `{ "delete_data": false, "device_ids": [...] }` (`device_ids` optional: the preview's devices; `409 uninstall_devices_changed` if another device runs it now). `202 { devices, skipped }`: the devices that got an uninstall order (`deployment.uninstall`, owners and admins) |
 
 ### Create body
 
@@ -64,7 +66,7 @@ Device-group scoped operators can only target devices in their groups.
   },
   "rollout": { "strategy": "immediate" },
   "endpoint": {
-    "hostname": "shop.acme.meteor-edge.com",
+    "hostname": "shop-2b7e0b.acme.meteor-edge.com",
     "port": 80
   }
 }
@@ -75,23 +77,31 @@ Device-group scoped operators can only target devices in their groups.
 (`422 override_not_allowed`); so is `secret_env`. A docker artifact without a
 `container_name` (or a Compose one without a `project_name`) gets the last part of the
 artifact's name (`team/web` runs as `web`). The result is checked against the kind
-(`422 invalid_deploy_spec`). `secrets` (single containers only) are environment values
-stored encrypted for this Deploy and fetched by the device when it starts the container;
+(`422 invalid_deploy_spec`). `secrets` (single containers and stacks) are environment values
+stored encrypted for this Deploy and fetched by the device when it starts the container or
+stack; a stack's `secret_env` names are required (`422 secrets_missing` names the ones not
+given), and a device whose agent does not list `compose_secrets` is skipped for it;
 they are never returned (`secret_names` lists the names). `secrets_from_deployment_id` reuses
 the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them.
 
 Responses also carry `rolled_back` (a rollback was made from this Deploy, so resume and retry
-are refused) and `has_previous` (a device that received it ran an earlier Deploy, so a rollback
-has somewhere to go; false for a first install, where the console shows no **Rollback**).
+are refused) and `has_previous` (a device that received it has an earlier working Deploy, so a
+rollback has somewhere to go; false for a first install, where the console shows no **Rollback**
+and, if the install failed, points at **Uninstall**).
 
 The artifact version must be a workload kind (`422 artifact_not_deployable` for OS images,
 firmware and the like). Registry images are pinned by digest, so every device gets the
 same bytes even if the tag moves.
 
-`endpoint` is optional and only valid when the Deploy targets **one** device.
-Each app/port needs its own hostname (80 and 8080 on the same device are two
-endpoints). The public URL stays `unknown` until that workload is healthy.
-See [Endpoints](endpoints.md).
+`endpoint` is optional. It publishes the app on every device that installs it (or already
+runs it), one address per device. For one device `hostname` is that address. For several
+devices (or groups) it is a pattern with `{mac}`, the last six hex digits of each device's MAC
+(`shop-{mac}.acme.meteor-edge.com` → `shop-2b7e0b.acme.meteor-edge.com`), or leave it out for
+each device's suggested address. A fixed name for several devices is refused
+(`422 endpoint_hostname_not_unique`). `POST .../deployments/preview` with the same `endpoint`
+returns each device's address in `devices[].public_hostname`. Each app/port needs its own
+hostname (80 and 8080 on the same device are two endpoints). The public URL stays `unknown`
+until that workload is healthy. See [Endpoints](endpoints.md).
 
 Batched example: `"rollout": { "strategy": "batched", "batch_size": 2 }`.
 Devices beyond the batch stay **queued** until the current batch is terminal.
@@ -243,13 +253,15 @@ timed out (or failed) ends as **failed**.
 - Rollback is per **workload** (systemd `unit_name`, container `container_name`,
   Compose `project_name`): rolling back a Compose Deploy only touches that
   Compose app, never a systemd unit or another container on the same device.
-- Each device goes back to **its own** previous Deploy
-  (`previous_deployment_id` on its row): the same artifact version, settings
-  and secrets. Devices that ran different previous Deploys get one rollback
-  Deploy each (largest group first); devices for which this Deploy was the
-  first install are left as is and listed in `skipped`. If no device has a
-  previous Deploy the call returns `422 no_previous_deployment` (there is no
-  uninstall).
+- Each device goes back to **its own** last working Deploy before this one
+  (following `previous_deployment_id` on its rows): the same artifact version,
+  settings and secrets. Earlier Deploys that failed, were cancelled or timed out
+  on the device, or installed the very same version with the same settings, are
+  passed over; an Uninstall ends the history. Devices that go back to different
+  Deploys get one rollback Deploy each (largest group first); devices with no
+  earlier working Deploy (a first install, or only failed attempts before) are
+  left as is and listed in `skipped`. If no device has one the call returns
+  `422 no_previous_deployment` (use [Uninstall](#uninstall) to remove it instead).
 - Each group's Deploy is created on its own. If the first one fails, the call
   returns that error and nothing changed. If a later one fails, the call still
   returns `201` with the Deploys that were created, and lists the group that
@@ -258,6 +270,41 @@ timed out (or failed) ends as **failed**.
 - A Deploy cannot replace a workload of another kind under the same name (a
   container `web` and a Compose project `web`): `409 workload_kind_mismatch`.
   Use a different unit, container or project name (an override).
+
+### Uninstall
+
+**Uninstall** (`deployment.uninstall`: owners and admins; developers can deploy and roll back but
+not uninstall) removes a Deploy's software from its devices for good.
+
+- It acts on the devices where this Deploy is still current: the one they run or are getting, or
+  one whose own uninstall is waiting or failed (an uninstall order belongs to its Deploy until a new
+  Deploy writes the device's software, so another Deploy's Uninstall cannot replace it or its data
+  choice). Devices that moved on to another Deploy of the same workload,
+  never installed it, or run a meteorcli that cannot uninstall are left alone and listed in
+  `skipped` with the reason. With none left the call returns `409 nothing_to_uninstall`.
+- An in-progress or paused Deploy must be cancelled (or finish) first:
+  `409 deployment_still_in_progress`. Only Deploys MeteorCloud's agent installs (provider `native`)
+  can be uninstalled.
+- Each device's desired software is cleared and a `workload_uninstall` action is queued in the same
+  transaction, so the device never sees the workload as desired again. The device stops it and
+  removes what MeteorCloud deployed: the container (label `meteorcloud.workload`) or the Compose
+  project (`compose down --remove-orphans`) and its directory with the env files, or the systemd
+  unit; then each image those containers ran that no other container uses, its application token,
+  and its cached download. Bind-mounted host paths are never touched.
+- An order that reaches a device after a newer Deploy of the workload was applied there leaves that
+  Deploy in place and reports `done`.
+- **Also delete its data** (`delete_data: true`, off by default) removes the workload's volumes
+  too (`docker rm -v`, `compose down --volumes`, then named volumes no other container mounts;
+  a Compose project with no container left is searched by its label). This cannot be undone.
+- The console sends the devices it showed: if another device runs the Deploy by then (a later
+  Deploy was rolled back to it, say), the request is refused and the dialog shows the new list.
+- Offline devices uninstall when they come back: the order waits up to 90 days (other device
+  actions expire after an hour).
+- The detail page shows each device's uninstall (`uninstall_state`: `pending`, `sent`, `done`,
+  `failed`, with `uninstall_error`). On `done` the device's software row is deleted; on `failed` it
+  shows the error and **Uninstall** can be run again.
+- After an Uninstall (`uninstalled_at` on the Deploy), **Rollback**, **Resume** and
+  **Retry failed** return `409 deployment_uninstalled`. Deploy again (a new Deploy) to reinstall.
 
 ### Compared with Balena and Mender
 
@@ -289,12 +336,27 @@ the `os_update` artifact kind on the native provider ([OS updates](os-updates.md
 **Deployments** in the organization menu: list, detail, and a Deploy wizard
 (artifact version → settings → devices/groups → review).
 
+The list filters by **Artifact** (every version of it, `artifact_name=`) and by device
+(`device_id=`, from **All Deploys of this device** on a device's Deployment history), so the
+track of one app or one device is a click away. Under each version the list shows what that
+Deploy replaced on its devices (`previous`: `from kidapp 2`, linked to that Deploy): for a
+rollback, the version it went back from; for an update, the version a rollback of it returns to.
+
+**Version numbers.** An image tag such as `latest` is not a version. When the chosen version
+has no number in it, the wizard asks for one, suggested as the artifact's newest number plus
+one (`1.0.3` → `1.0.4`) and refused if that version exists. On **Deploy** it saves the same
+image as that numbered version (`POST …/artifacts/{id}/versions`) and deploys it, so each
+Deploy names a version you can tell apart and roll back to. A new stack version in the stack
+builder is filled in the same way.
+
 Each row of the list, and the detail page, has the actions its state allows:
 **Retry failed** (failed devices), **Rollback** (paused or finished, not rolled back yet, and
-not a first install),
+not a first install; a failed first install says to use **Uninstall** instead),
 **Pause** (batched or phased, in progress), **Resume** (paused) and **Cancel** (in progress
 or paused). Rollback opens a dialog from `rollback-preview`: how many devices go back to
-which version, and which are left as is, before anything changes. Each row shows a progress
+which version, and which are left as is, before anything changes. The detail page also offers
+**Uninstall** to owners and admins on finished Deploys: its dialog (from `uninstall-preview`)
+lists the devices it acts on and those left as is, with an **Also delete its data** checkbox. Each row shows a progress
 bar of succeeded, failed and installing devices.
 
 **Deploy again** on a Deploy's page opens the wizard with its version (also one older than the
@@ -307,9 +369,27 @@ its settings; devices on other Deploys run other settings, so they are named and
 own **Deploy again**, so moving a fleet to a newer or a previous
 version keeps its ports, env and secrets.
 
-The **Settings** step starts from the artifact version's install defaults: ports and
-environment (one per line), secrets (single containers, stored encrypted), and other spec
-fields as JSON. Only what differs from the defaults is sent as `overrides`. The **Review**
+Opening the wizard for an artifact that is already deployed (without **Deploy again**) does the
+same by itself: it copies the settings and secrets of the newest Deploy of that artifact (on the
+chosen devices, if any) and, when no target is chosen yet, its devices, so a new version only
+needs **Next**. The first step says what was copied.
+
+**Update to {version}** on a device's **Installed software** shows when a newer version of the
+artifact a workload runs was uploaded (the newest one for the device's type; `newer` in
+`GET …/devices/{id}/software`). It opens the wizard with that version, that device only, and the
+settings and secrets of the workload's current Deploy. Each workload also shows its version.
+Under **Desired** (and **Installed**, while the device still runs an earlier Deploy) a link opens
+the Deploy the version came from, where it can be rolled back, uninstalled or deployed again.
+
+The **Settings** step starts from the artifact version's install defaults and shows the
+same fields as [Run an app](../registry.md#run-an-app), by kind: a single container has
+ports, environment and secret values, volumes, and under Advanced devices, host paths,
+privileged mode and memory/CPU limits; a stack has values (plain or secret) for its
+`${NAME}`s; a systemd service has none of these. Every other spec field (command,
+`health_check`, ...) is under Other settings as JSON. Only what differs from the defaults
+is sent as `overrides`; secrets reused from an earlier Deploy show as rows that keep
+their value until you type a new one. Device access the target's device type does not
+allow shows in the review as a skipped device. The **Review**
 step asks the server for a preview: what each device runs now and whether it installs or is
 skipped (and why), plus the settings devices get. The review
 step picks **Immediate**, **Batched** or **Phased** (presets
@@ -325,8 +405,9 @@ device's Software tab (the device is preselected).
 While any Deploy on the current page is in progress or paused, the list
 and the detail page poll every 5 seconds (progress arrives with device
 heartbeats, so there is no push channel). Each device row on the detail
-page has a **Logs** link that opens that device's logs
-(`/devices/{id}?tab=logs`); only one log session opens, and only on click.
+page has a **Logs** link that opens that device's Access tab with this Deploy's
+logs already selected (`/devices/{id}?tab=logs&kind=…&workload=…#device-logs`).
+Only one log session opens, and only on click.
 
 ## After you deploy
 
@@ -348,8 +429,9 @@ The page refreshes every 5 s while the Deploy runs or is paused and every 30 s a
 **Retry failed** is for install failures only. If the software crashes after a
 successful install, the agent does not reinstall it (unless the container or
 compose project was removed entirely): the device shows
-**Unhealthy** with a short error. Open the device page and use **View logs**
-(or the Logs window) to see why it stopped.
+**Unhealthy** with a short error. On the device's Installed software list, **View logs**
+opens the Access tab with that app's logs already selected. **Refresh** reloads
+desired and installed software. The Logs window on Access does the same for any source.
 
 ## Related
 

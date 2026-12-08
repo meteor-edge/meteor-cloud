@@ -75,7 +75,12 @@ def test_packages_group_versions_under_the_latest(client: TestClient, db_session
     first = _upload(client, org.id, headers, version="1.0")
     second = _upload(client, org.id, headers, version="1.1")
     # Same name, other kind: a different artifact.
-    _upload(client, org.id, headers, version="1.0", kind="docker_compose")
+    stack = client.post(
+        f"/api/v1/organizations/{org.id}/artifacts/stacks",
+        headers=headers,
+        json={"name": "camera", "version": "1.0", "services": [{"name": "web", "image": "nginx:alpine"}]},
+    )
+    assert stack.status_code == 201, stack.text
     # Names group without regard to case.
     _upload(client, org.id, headers, name="CAMERA", version="1.2")
     _install(db_session, org.id, first["id"], devices=2)
@@ -101,6 +106,23 @@ def test_packages_group_versions_under_the_latest(client: TestClient, db_session
     _upload(client, org.id, headers, name="camera-old", version="0.1")
     exact = client.get(url, headers=headers, params={"kind": "systemd", "name": "Camera"}).json()
     assert [(item["latest"]["name"], item["device_count"]) for item in exact["items"]] == [("CAMERA", 3)]
+
+
+def test_a_device_type_filter_counts_its_versions_and_says_how_many_a_delete_removes(
+    client: TestClient, db_session: Session
+) -> None:
+    org, headers = _setup(client, db_session)
+    pi = client.post(f"/api/v1/organizations/{org.id}/device-types", headers=headers, json={"name": "Pi 5"}).json()
+    _upload(client, org.id, headers, version="1.0", device_type_id=pi["id"])
+    _upload(client, org.id, headers, version="1.1")
+    _upload(client, org.id, headers, version="1.2")
+    url = f"/api/v1/organizations/{org.id}/artifacts/packages"
+
+    (item,) = client.get(url, headers=headers, params={"device_type_id": pi["id"]}).json()["items"]
+    # The table counts the Pi's version; deleting the artifact removes all three.
+    assert (item["version_count"], item["all_version_count"]) == (1, 3)
+    (item,) = client.get(url, headers=headers).json()["items"]
+    assert (item["version_count"], item["all_version_count"]) == (3, 3)
 
 
 def test_version_filter_is_a_substring_unless_exact(client: TestClient, db_session: Session) -> None:

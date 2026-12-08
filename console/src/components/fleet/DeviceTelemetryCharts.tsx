@@ -1,5 +1,5 @@
 import { useMemo, useState, type PointerEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   getDeviceTelemetry,
@@ -9,6 +9,8 @@ import {
 } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
 import { AvailabilityStrip } from "@/components/fleet/DeviceHistoryPanels";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { splitSegments } from "@/lib/telemetry";
 import { cn } from "@/lib/utils";
 
@@ -83,7 +85,10 @@ function niceDomain(points: TelemetryPoint[], spec: MetricSpec): [number, number
     return [0, Math.max(1, Math.ceil(hi))];
   }
   const pad = Math.max(2, (hi - lo) * 0.15);
-  return [Math.max(spec.floor ?? -Infinity, Math.floor((lo - pad) / 5) * 5), Math.ceil((hi + pad) / 5) * 5];
+  return [
+    Math.max(spec.floor ?? -Infinity, Math.floor((lo - pad) / 5) * 5),
+    Math.ceil((hi + pad) / 5) * 5,
+  ];
 }
 
 type Geometry = {
@@ -338,6 +343,7 @@ export function DeviceTelemetryCharts({
   deviceId: string;
 }) {
   const [range, setRange] = useState<TelemetryRange>("24h");
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["device-telemetry", organizationId, deviceId, range, token],
     queryFn: () => getDeviceTelemetry(token, organizationId, deviceId, range),
@@ -345,6 +351,14 @@ export function DeviceTelemetryCharts({
     // A refused or unconfigured request will not get better by retrying.
     retry: (count, error) => !(error instanceof ApiError) && count < 1,
   });
+  const { refreshing, refresh } = useRefreshAction(() =>
+    Promise.all([
+      query.refetch(),
+      queryClient.invalidateQueries({
+        queryKey: ["device-availability", organizationId, deviceId],
+      }),
+    ]),
+  );
 
   const data = query.data;
   const byName = new Map((data?.series ?? []).map((s) => [s.name, s]));
@@ -363,28 +377,35 @@ export function DeviceTelemetryCharts({
           </p>
           <h2 className="mt-1 text-base font-semibold text-foreground">History</h2>
         </div>
-        <div
-          role="radiogroup"
-          aria-label="Time range"
-          className="inline-flex rounded-md border border-border bg-field p-0.5"
-        >
-          {RANGES.map((r) => (
-            <button
-              key={r.value}
-              type="button"
-              role="radio"
-              aria-checked={range === r.value}
-              onClick={() => setRange(r.value)}
-              className={cn(
-                "rounded px-2.5 py-1 text-xs font-medium tabular-nums transition-colors",
-                range === r.value
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-[var(--tab-hover)] hover:text-foreground",
-              )}
-            >
-              {r.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          <RefreshButton
+            label="Refresh telemetry"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+          <div
+            role="radiogroup"
+            aria-label="Time range"
+            className="inline-flex rounded-md border border-border bg-field p-0.5"
+          >
+            {RANGES.map((r) => (
+              <button
+                key={r.value}
+                type="button"
+                role="radio"
+                aria-checked={range === r.value}
+                onClick={() => setRange(r.value)}
+                className={cn(
+                  "rounded px-2.5 py-1 text-xs font-medium tabular-nums transition-colors",
+                  range === r.value
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-[var(--tab-hover)] hover:text-foreground",
+                )}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

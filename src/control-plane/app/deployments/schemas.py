@@ -95,7 +95,9 @@ class DeployRollout(BaseModel):
 
 
 class EndpointSpec(BaseModel):
-    # Empty: the suggested <release>.<device>.<org>.<apps domain>.
+    # Empty: the address the app already has on a device, else the suggested
+    # <app>.<device>.<org>.<apps domain>. For several devices, {mac} (last six hex digits of
+    # the device's MAC) or {device} makes one address per device: "shop-{mac}.acme.example.com".
     hostname: str | None = Field(default=None, max_length=255)
     port: int = Field(ge=1, le=65535)
     protocol: str = "http"
@@ -189,6 +191,9 @@ class DeploymentDeviceResponse(BaseModel):
     # The Deploy this device ran before; a rollback goes back to it.
     previous_deployment_id: uuid.UUID | None
     last_error: str | None
+    # After an Uninstall: its device action's state (pending, sent, done, failed) and error.
+    uninstall_state: str | None = None
+    uninstall_error: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -234,6 +239,15 @@ class RollbackResponse(BaseModel):
     failed: list[RollbackFailedGroup] = Field(default_factory=list)
 
 
+class PreviousVersion(BaseModel):
+    """What devices of a Deploy ran before it: a rollback of this Deploy goes back to these."""
+
+    deployment_id: uuid.UUID
+    name: str
+    version: str
+    devices: int
+
+
 class DeploymentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -260,8 +274,12 @@ class DeploymentResponse(BaseModel):
     # A device that received this Deploy ran something before it, so a rollback has a target.
     # False for a first install: there is nothing to go back to.
     has_previous: bool = False
+    # The versions this Deploy replaced, most devices first (a first install has none).
+    previous: list[PreviousVersion] = Field(default_factory=list)
     # Names of the secret values stored with this Deploy (never the values).
     secret_names: list[str] = Field(default_factory=list)
+    # When an Uninstall was ordered for this Deploy; rollback and retry are refused after.
+    uninstalled_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     devices: list[DeploymentDeviceResponse] | None = None
@@ -283,6 +301,8 @@ class PreviewDevice(BaseModel):
     action: Literal["install", "skip"]
     reason: str | None = None
     current: DeployedVersion | None = None
+    # The public address this device gets, when the Deploy publishes the app.
+    public_hostname: str | None = None
 
 
 class PreviewCounts(BaseModel):
@@ -306,6 +326,38 @@ class DeploymentPreview(BaseModel):
     overrides: dict[str, Any] = Field(default_factory=dict)
     devices: list[PreviewDevice]
     counts: PreviewCounts
+
+
+class UninstallRequest(BaseModel):
+    # Also delete the workload's volumes (a stack's database, say). Cannot be undone.
+    delete_data: bool = False
+    # The devices the operator confirmed (the preview's list). When set, the order goes to these
+    # only, and a device that runs the Deploy now but is not listed refuses it (409): look again.
+    device_ids: list[uuid.UUID] | None = None
+
+
+class UninstallDevice(BaseModel):
+    device_id: uuid.UUID
+    device_name: str
+    # Skipped devices only: why it is left alone.
+    reason: str | None = None
+
+
+class UninstallPreview(BaseModel):
+    """Which devices ``POST …/uninstall`` would remove the software from, without doing it."""
+
+    devices: list[UninstallDevice]
+    skipped: list[UninstallDevice] = Field(default_factory=list)
+    # Why it cannot run now (still in progress, not installed by MeteorCloud's agent), or null.
+    blocked_code: str | None = None
+    blocked_reason: str | None = None
+
+
+class UninstallResponse(BaseModel):
+    """Devices that got an uninstall order (each removes the software when it is online)."""
+
+    devices: list[UninstallDevice]
+    skipped: list[UninstallDevice] = Field(default_factory=list)
 
 
 class RollbackPreviewGroup(BaseModel):

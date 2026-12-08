@@ -91,3 +91,34 @@ func controlWorkload(verb string) func(context.Context, env, api.Action) error {
 		return nil
 	}
 }
+
+// uninstallWorkload removes a workload for good (a deployment's Uninstall),
+// under the workloads lock so no deploy runs meanwhile. A workload this device
+// does not have is done: there is nothing left to remove.
+func uninstallWorkload(ctx context.Context, e env, a api.Action) error {
+	key := str(a.WorkloadKey)
+	if key == "" {
+		return fmt.Errorf("workload_uninstall needs a workload_key")
+	}
+	release, err := e.d.Workloads.AcquireSoon(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	revision := 0
+	if a.Revision != nil {
+		revision = *a.Revision
+	}
+	u := deploy.Uninstaller{State: e.d.State, Paths: e.d.Paths, Helper: e.helper}
+	reply, err := u.Uninstall(ctx, key, revision, a.DeleteData)
+	if err != nil {
+		return err
+	}
+	e.d.Log.Info("uninstalled a workload", "workload", key, "containers", reply.Containers,
+		"images", len(reply.Images), "volumes", len(reply.Volumes), "delete_data", a.DeleteData)
+	for _, kept := range reply.Kept {
+		e.d.Log.Warn("left on the device after an uninstall", "workload", key, "what", kept)
+	}
+	e.d.Signals.Publish(agent.WorkWaiting{Kind: "software"})
+	return nil
+}

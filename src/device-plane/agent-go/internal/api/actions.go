@@ -20,6 +20,10 @@ type Action struct {
 	// WorkloadKey and Service are what a workload_* action acts on.
 	WorkloadKey *string `json:"workload_key"`
 	Service     *string `json:"service"`
+	// DeleteData and Revision are for workload_uninstall: also remove the
+	// workload's volumes; the desired revision the uninstall ended.
+	DeleteData bool `json:"delete_data"`
+	Revision   *int `json:"revision"`
 }
 
 // Action result states.

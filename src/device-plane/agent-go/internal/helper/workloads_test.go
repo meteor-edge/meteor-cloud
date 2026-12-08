@@ -199,6 +199,35 @@ func TestCompose(t *testing.T) {
 	}
 }
 
+// A stack bundle's compose.yaml is a symlink into its release directory: the
+// helper runs Compose on the release's file, so "./" mounts are that release's.
+func TestComposeFollowsTheReleaseLink(t *testing.T) {
+	f := &fakeHost{output: "web\n"}
+	h, root := deployHost(t, f)
+	dir := filepath.Join(h.ComposeDir, "shop")
+	release := filepath.Join(dir, "releases", "0123456789abcdef")
+	_ = os.MkdirAll(release, 0o755)
+	real := touch(t, filepath.Join(release, "compose.yaml"))
+	link := filepath.Join(dir, "compose.yaml")
+	if err := os.Symlink("releases/0123456789abcdef/compose.yaml", link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(t, h, "compose.up", ComposeRequest{Project: "shop", File: link}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"docker", "compose", "-p", "shop", "-f", real, "up", "-d", "--remove-orphans"}
+	if !slices.Equal(f.calls[0], want) {
+		t.Errorf("ran %v\nwant %v", f.calls[0], want)
+	}
+	// A link that leaves the project is refused.
+	evil := touch(t, filepath.Join(root, "evil.yaml"))
+	_ = os.Remove(link)
+	_ = os.Symlink(evil, link)
+	if _, err := call(t, h, "compose.up", ComposeRequest{Project: "shop", File: link}); localrpc.CodeOf(err) != localrpc.CodeBadRequest {
+		t.Errorf("link outside: err = %v", err)
+	}
+}
+
 func TestSystemdControl(t *testing.T) {
 	f := &fakeHost{}
 	h, _ := deployHost(t, f)
@@ -300,5 +329,32 @@ func TestComposeParsedOutputIsStdoutOnly(t *testing.T) {
 	_ = json.Unmarshal(out, &reply)
 	if reply.OK || !strings.Contains(reply.Output, "yaml: line 2: bad") {
 		t.Fatalf("failure reply %+v", reply)
+	}
+}
+
+// The Pi camera meter reader: the camera, udev and privileged mode next to its named volume.
+func TestDockerRunWithHostAccess(t *testing.T) {
+	f := &fakeHost{output: "0123\n"}
+	h, _ := deployHost(t, f)
+	_, err := call(t, h, "docker.run", DockerRunRequest{
+		Name: "meter-reader", Image: "meter-reader:arm64", Ports: []string{"8090:8080"},
+		Env:        map[string]string{"CAMERA_SOURCE": "/dev/video0", "CAMERA_BACKEND": "picamera2"},
+		Volumes:    []string{"meter-reader-data:/var/lib/app"},
+		Devices:    []string{"/dev/video0", "/dev/video1"},
+		Binds:      []string{"/run/udev:/run/udev:ro"},
+		Privileged: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := strings.Join(f.calls[1], " ")
+	for _, want := range []string{"-p 8090:8080", "-v meter-reader-data:/var/lib/app", "-v /run/udev:/run/udev:ro",
+		"--device /dev/video0", "--device /dev/video1", "--privileged"} {
+		if !strings.Contains(ran, want) {
+			t.Errorf("ran %q, want %q", ran, want)
+		}
+	}
+	if !strings.HasSuffix(ran, " meter-reader:arm64") {
+		t.Errorf("options after the image: %q", ran)
 	}
 }

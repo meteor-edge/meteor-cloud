@@ -139,6 +139,36 @@ func TestApplyBuildsTheRunRequest(t *testing.T) {
 	}
 }
 
+func TestApplyPassesHostAccess(t *testing.T) {
+	h := &scripted{out: map[string]helper.DockerOutput{
+		"docker.run": {OK: true}, "docker.health": {OK: true, Output: "true|running|0|starting"},
+	}}
+	w := runtime.Workload{Key: "meter-reader", Spec: runtime.Spec{
+		"container_name": "meter-reader", "image": "meter-reader:arm64", "volumes": []any{"data:/var/lib/app"},
+		"devices": []any{"/dev/video0", "/dev/video1"}, "binds": []any{"/run/udev:/run/udev:ro"}, "privileged": true,
+	}}
+	if _, err := (Runtime{Helper: h}).Apply(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+	var req helper.DockerRunRequest
+	_ = json.Unmarshal(h.params["docker.run"], &req)
+	if !slices.Equal(req.Devices, []string{"/dev/video0", "/dev/video1"}) ||
+		!slices.Equal(req.Binds, []string{"/run/udev:/run/udev:ro"}) || !req.Privileged ||
+		!slices.Equal(req.Volumes, []string{"meter-reader-data:/var/lib/app"}) {
+		t.Fatalf("request %+v", req)
+	}
+	// Privileged only when it is a real true.
+	w.Spec["privileged"] = "false"
+	if _, err := (Runtime{Helper: h}).Apply(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+	req = helper.DockerRunRequest{}
+	_ = json.Unmarshal(h.params["docker.run"], &req)
+	if req.Privileged {
+		t.Error("privileged from the text \"false\"")
+	}
+}
+
 func TestAnArtifactImageIsNeverPulled(t *testing.T) {
 	h := &scripted{out: map[string]helper.DockerOutput{
 		"docker.load": {OK: true, Output: "Loaded image: demo/app:1.0\n"},

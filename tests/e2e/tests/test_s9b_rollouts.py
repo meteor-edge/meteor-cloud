@@ -30,7 +30,26 @@ def test_parse_time_accepts_z_suffix() -> None:
     assert s9b_rollouts.parse_time("2026-11-02T12:00:00Z").utcoffset().total_seconds() == 0
 
 
-def test_compose_file_renders_port_and_env_references() -> None:
-    rendered = s9c_rollout_kinds.COMPOSE_FILE.format(port=8082)
-    assert '"8082:8080"' in rendered
-    assert "RUN_ID: ${RUN_ID}" in rendered and "$$VERSION" in rendered
+def test_compose_release_is_a_stack_with_port_and_env() -> None:
+    sent = {}
+
+    class Api:
+        def call(self, method, path, **kwargs):
+            sent.update(method=method, path=path, **kwargs)
+            return {"artifact": {"id": "a1"}}
+
+    class Ctx:
+        run_id = "r1"
+
+        def admin(self):
+            return Api()
+
+        def org_path(self, path):
+            return f"/orgs/o{path}"
+
+    assert s9c_rollout_kinds.compose_release(Ctx(), "2") == {"id": "a1"}
+    assert sent["path"] == "/orgs/o/artifacts/stacks"
+    (web,) = sent["json_body"]["services"]
+    assert web["ports"] == ["8082:8080"] and web["environment"] == {"RUN_ID": "r1", "VERSION": "2"}
+    # $$ reaches the container's shell as $.
+    assert "$$VERSION" in web["command"][2]

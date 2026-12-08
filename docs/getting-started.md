@@ -41,7 +41,7 @@ includes Storefronts and Lab groups plus Raspberry Pi 5 and Intel NUC 13 device 
 | --- | --- | --- |
 | `seed-systemd` | `1.0.0-ok`, `1.0.0-fail` | systemd unit (`seed-systemd.service`) |
 | `seed-docker` | `1.0.0-ok`, `1.0.0-fail` | container `seed-nginx` (`nginx:alpine` vs exiting `busybox`) |
-| `seed-compose` | `1.0.0-ok`, `1.0.0-fail` | project `seed-compose` (nginx + HTML zip vs exiting busybox) |
+| `seed-compose` | `1.0.0-ok`, `1.0.0-fail` | stack, project `seed-compose` (nginx on port 8080 vs exiting busybox) |
 
 If Deploy fails with `artifact_content_missing`, the artifact row exists but MinIO has no
 file (host seed used AWS or Docker DNS). Re-run `make seed` with Compose MinIO up.

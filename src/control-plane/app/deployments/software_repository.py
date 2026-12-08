@@ -14,13 +14,17 @@ class DeviceSoftwareRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def get_by_workload(self, *, device_id: uuid.UUID, workload_key: str) -> DeviceSoftware | None:
-        return self.session.scalar(
-            select(DeviceSoftware).where(
-                DeviceSoftware.device_id == device_id,
-                DeviceSoftware.workload_key == workload_key,
-            )
+    def get_by_workload(
+        self, *, device_id: uuid.UUID, workload_key: str, for_update: bool = False
+    ) -> DeviceSoftware | None:
+        statement = select(DeviceSoftware).where(
+            DeviceSoftware.device_id == device_id,
+            DeviceSoftware.workload_key == workload_key,
         )
+        if for_update:
+            # Writers of the desired state serialize on the row and read what the last one committed.
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        return self.session.scalar(statement)
 
     def by_device_for_workload(
         self, *, device_ids: list[uuid.UUID], workload_key: str

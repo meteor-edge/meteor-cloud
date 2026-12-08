@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -33,10 +33,19 @@ vi.mock("@/api/fleet", async () => {
     resumeDeployment: vi.fn(),
     rollbackDeployment: vi.fn(),
     previewRollback: vi.fn(),
+    previewUninstall: vi.fn(),
+    uninstallDeployment: vi.fn(),
   };
 });
 
-import { getDeployment, previewRollback, resumeDeployment, rollbackDeployment } from "@/api/fleet";
+import {
+  getDeployment,
+  previewRollback,
+  previewUninstall,
+  resumeDeployment,
+  rollbackDeployment,
+  uninstallDeployment,
+} from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import type { DeploymentRollout, DeploymentStatus } from "@/api/fleet/types";
 
@@ -124,6 +133,16 @@ function renderPage() {
 }
 
 describe("DeploymentDetailPage", () => {
+  it("reloads device progress", async () => {
+    vi.mocked(getDeployment).mockResolvedValue(deployment([device({ device_name: "edge-01" })]));
+    const user = userEvent.setup();
+    renderPage();
+    expect(await screen.findByText("edge-01")).toBeInTheDocument();
+    const before = vi.mocked(getDeployment).mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Refresh deployment" }));
+    await waitFor(() => expect(vi.mocked(getDeployment).mock.calls.length).toBeGreaterThan(before));
+  });
+
   it("shows install, health and URL separately, with a legend", async () => {
     vi.mocked(getDeployment).mockResolvedValue(
       deployment([
@@ -334,7 +353,10 @@ describe("DeploymentDetailPage", () => {
     renderPage();
 
     const link = await screen.findByRole("link", { name: "Logs for edge-01" });
-    expect(link).toHaveAttribute("href", "/organizations/org-1/devices/dev-1?tab=logs");
+    expect(link).toHaveAttribute(
+      "href",
+      "/organizations/org-1/devices/dev-1?tab=logs&kind=systemd&workload=camera-agent.service#device-logs",
+    );
   });
 
   it("rolls back per previous Deploy and says which devices were left alone", async () => {
@@ -402,5 +424,147 @@ describe("DeploymentDetailPage", () => {
       "/organizations/org-1/deployments/dep-3",
     );
     expect(screen.getByText(/left as is.*edge-new/i)).toBeInTheDocument();
+  });
+
+  describe("Uninstall", () => {
+    const docker = (devices: DeploymentDevice[]): Deployment => ({
+      ...deployment(devices),
+      kind: "docker",
+      workload_key: "shop",
+    });
+
+    it("is offered to admins, asks about the data, and orders it", async () => {
+      vi.mocked(getOrganization).mockResolvedValue({
+        id: "org-1",
+        name: "Acme",
+        current_user_role: "admin",
+      } as never);
+      vi.mocked(getDeployment).mockResolvedValue(docker([device({})]));
+      vi.mocked(previewUninstall).mockResolvedValue({
+        devices: [{ device_id: "dev-1", device_name: "edge-01" }],
+        skipped: [
+          {
+            device_id: "dev-2",
+            device_name: "edge-02",
+            reason: "It runs another deployment of this software now.",
+          },
+        ],
+        blocked_code: null,
+        blocked_reason: null,
+      });
+      vi.mocked(uninstallDeployment).mockResolvedValue({ devices: [], skipped: [] });
+      const user = userEvent.setup();
+      renderPage();
+
+      const opener = await screen.findByRole("button", { name: "Uninstall" });
+      await user.click(opener);
+      let dialog = await screen.findByRole("dialog");
+      // The safe choice takes focus; Escape closes and gives focus back.
+      expect(within(dialog).getByRole("button", { name: "Keep it" })).toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(opener).toHaveFocus();
+
+      await user.click(opener);
+      dialog = await screen.findByRole("dialog");
+      expect(
+        await within(dialog).findByText(/Left as is: edge-02. It runs another deployment/),
+      ).toBeInTheDocument();
+      const deleteData = within(dialog).getByRole("checkbox");
+      expect(deleteData).not.toBeChecked();
+      await user.click(deleteData);
+      await user.click(within(dialog).getByRole("button", { name: "Uninstall from 1 device" }));
+      expect(uninstallDeployment).toHaveBeenCalledWith("test-token", "org-1", "dep-1", true, [
+        "dev-1",
+      ]);
+    });
+
+    it("points a failed first install at Uninstall instead of Rollback", async () => {
+      vi.mocked(getOrganization).mockResolvedValue({
+        id: "org-1",
+        name: "Acme",
+        current_user_role: "admin",
+      } as never);
+      vi.mocked(getDeployment).mockResolvedValue({
+        ...docker([device({ status: "failed" })]),
+        status: "failed",
+        has_previous: false,
+      });
+      renderPage();
+      expect(await screen.findByText(/nothing to roll\s+back to/)).toBeInTheDocument();
+      expect(screen.getByText(/Uninstall removes it from the devices/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Uninstall" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Rollback" })).not.toBeInTheDocument();
+    });
+
+    it("is not offered to operators or developers", async () => {
+      for (const role of ["operator", "developer"]) {
+        vi.mocked(getOrganization).mockResolvedValue({
+          id: "org-1",
+          name: "Acme",
+          current_user_role: role,
+        } as never);
+        vi.mocked(getDeployment).mockResolvedValue(docker([device({})]));
+        const { unmount } = renderPage();
+        await screen.findByText("edge-01");
+        expect(screen.queryByRole("button", { name: "Uninstall" })).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it("shows each device's uninstall and why it failed", async () => {
+      vi.mocked(getDeployment).mockResolvedValue({
+        ...docker([
+          device({ id: "dd-1", uninstall_state: "done" }),
+          device({
+            id: "dd-2",
+            device_id: "dev-2",
+            device_name: "edge-02",
+            uninstall_state: "failed",
+            uninstall_error: "docker rm failed",
+          }),
+          device({
+            id: "dd-3",
+            device_id: "dev-3",
+            device_name: "edge-03",
+            uninstall_state: "pending",
+          }),
+        ]),
+        uninstalled_at: "2026-12-02T10:00:00Z",
+      });
+      renderPage();
+      const failed = (await screen.findByText("edge-02")).closest("tr")!;
+      expect(within(failed).getByText("Uninstall failed")).toBeInTheDocument();
+      expect(within(failed).getByText("docker rm failed")).toBeInTheDocument();
+      expect(
+        within(screen.getByText("edge-01").closest("tr")!).getByText("Uninstalled"),
+      ).toBeInTheDocument();
+      expect(
+        within(screen.getByText("edge-03").closest("tr")!).getByText(
+          "Uninstall waiting for device",
+        ),
+      ).toBeInTheDocument();
+      // Not "uninstalled" while a device failed or has yet to do it.
+      expect(screen.getByText(/· uninstall failed/)).toBeInTheDocument();
+      expect(screen.queryByText(/· uninstalled/)).not.toBeInTheDocument();
+    });
+
+    it("says uninstalled only once every device has done it", async () => {
+      const at = "2026-12-02T10:00:00Z";
+      vi.mocked(getDeployment).mockResolvedValue({
+        ...docker([device({ id: "dd-1", uninstall_state: "sent" })]),
+        uninstalled_at: at,
+      });
+      const { unmount } = renderPage();
+      expect(await screen.findByText(/· uninstalling/)).toBeInTheDocument();
+      unmount();
+
+      vi.mocked(getDeployment).mockResolvedValue({
+        ...docker([device({ id: "dd-1", uninstall_state: "done" })]),
+        uninstalled_at: at,
+      });
+      renderPage();
+      expect(await screen.findByText(/· uninstalled/)).toBeInTheDocument();
+    });
   });
 });

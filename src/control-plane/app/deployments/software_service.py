@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.artifacts.kinds import ArtifactSource
@@ -22,8 +23,10 @@ from app.deployments.software_schemas import (
     DesiredSoftwareItem,
     DeviceSoftwareDetailResponse,
     DeviceSoftwareResponse,
+    NewerVersion,
     SoftwareReportItem,
 )
+from app.device_actions.models import KIND_WORKLOAD_UNINSTALL, DeviceAction
 from app.devices.models import Device
 from app.devices.repository import DeviceRepository
 from app.identity.models import User
@@ -77,7 +80,20 @@ class DeviceSoftwareService:
             name=artifact.name,
             version=artifact.version,
             kind=deployment.kind,
+            deployed_at=deployment.created_at,
         )
+
+    def _newer(self, row: DeviceSoftware) -> NewerVersion | None:
+        """A version uploaded after the one this workload is deployed with, that its device can run."""
+        found = self._deployed(row.organization_id, row.desired_deployment_id)
+        if found is None:
+            return None
+        _, current = found
+        device = self.session.get(Device, row.device_id)
+        newest = self.artifacts.newest_version(current, device_type_id=device.device_type_id if device else None)
+        if newest is None or newest.id == current.id or newest.created_at <= current.created_at:
+            return None
+        return NewerVersion(artifact_id=newest.id, version=newest.version)
 
     def _to_response(self, row: DeviceSoftware) -> DeviceSoftwareResponse:
         return DeviceSoftwareResponse(
@@ -93,6 +109,7 @@ class DeviceSoftwareService:
             installed_deployment_id=row.installed_deployment_id,
             installed_version=row.installed_version,
             installed=self._summary(row.organization_id, row.installed_deployment_id),
+            newer=self._newer(row),
             health=row.health,
             sync_status=row.sync_status,
             progress_percent=row.progress_percent,
@@ -161,6 +178,22 @@ class DeviceSoftwareService:
         self.session.commit()
         return True
 
+    def _next_revision(self, row: DeviceSoftware) -> int:
+        """The desired revision a write gives the row: newer than any revision the device has seen.
+
+        The row is deleted when an uninstall is done, but the device keeps the revision that
+        uninstall ended and ignores that revision and older ones of the workload. A new row would
+        start again at 1, so it is counted on from the uninstall orders too (they are kept).
+        """
+        ended = self.session.scalar(
+            select(func.max(DeviceAction.revision)).where(
+                DeviceAction.device_id == row.device_id,
+                DeviceAction.workload_key == row.workload_key,
+                DeviceAction.kind == KIND_WORKLOAD_UNINSTALL,
+            )
+        )
+        return max(int(row.desired_revision or 0), int(ended or 0)) + 1
+
     def set_desired_software(
         self,
         *,
@@ -177,7 +210,7 @@ class DeviceSoftwareService:
             raise NotFoundError("device_not_found", "Device was not found.")
 
         workload_key = deployment.workload_key
-        row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key)
+        row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key, for_update=True)
         if row is None:
             row = DeviceSoftware(
                 organization_id=organization_id,
@@ -189,7 +222,7 @@ class DeviceSoftwareService:
 
         row.kind = deployment.kind
         row.desired_deployment_id = deployment.id
-        row.desired_revision = int(row.desired_revision or 0) + 1
+        row.desired_revision = self._next_revision(row)
         row.desired_spec = dict(deployment.spec)
         row.sync_status = SoftwareSyncStatus.PENDING.value
         row.progress_percent = 0
@@ -210,11 +243,11 @@ class DeviceSoftwareService:
         commit: bool = True,
     ) -> DeviceSoftware | None:
         """Clear the desired Deploy of a workload (used when cancelling a Deploy)."""
-        row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key)
+        row = self.software.get_by_workload(device_id=device_id, workload_key=workload_key, for_update=True)
         if row is None or row.organization_id != organization_id:
             return None
         row.desired_deployment_id = None
-        row.desired_revision = int(row.desired_revision or 0) + 1
+        row.desired_revision = self._next_revision(row)
         row.desired_spec = {}
         row.sync_status = SoftwareSyncStatus.CANCELLED.value
         row.progress_percent = 0
@@ -331,6 +364,8 @@ class DeviceSoftwareService:
 
             if replaced:
                 pass  # the deploy keeps the status it has
+            elif row.sync_status == SoftwareSyncStatus.UNINSTALLING.value and row.desired_deployment_id is None:
+                pass  # an uninstall order is out: only its own report ends it (uninstall_reported)
             elif (
                 report.sync_status == SoftwareSyncStatus.IN_SYNC
                 and report.installed_deployment_id is not None

@@ -46,6 +46,27 @@ describe("AppAddressPicker", () => {
     });
   });
 
+  it("starts with the app name plus the device MAC, checked like a custom name", async () => {
+    suggestMock.mockResolvedValue({
+      apps_domain: DOMAIN,
+      custom_domain: CUSTOM_DOMAIN,
+      hostname: SUGGESTED,
+      available: true,
+      device_part: "2b7e0b",
+    });
+    checkMock.mockImplementation(async (_t, _o, _d, hostname) => ({
+      hostname,
+      available: true,
+      reason: "available",
+      message: "Available.",
+    }));
+    const onChange = renderPicker();
+    expect(await screen.findByText(`-2b7e0b.${CUSTOM_DOMAIN}`)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /App name \+ device MAC/ })).toBeChecked();
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`shop-2b7e0b.${CUSTOM_DOMAIN}`));
+    expect(checkMock).toHaveBeenCalledWith("t", "org-1", "dev-1", `shop-2b7e0b.${CUSTOM_DOMAIN}`);
+  });
+
   it("offers the suggested app.device.org address", async () => {
     const onChange = renderPicker();
     expect(await screen.findByText(SUGGESTED)).toBeInTheDocument();
@@ -53,9 +74,16 @@ describe("AppAddressPicker", () => {
     expect(suggestMock).toHaveBeenCalledWith("t", "org-1", "dev-1", "Shop");
   });
 
-  it("checks a custom name and only accepts it when available", async () => {
+  it("checks the name in front of the device MAC and only accepts it when available", async () => {
+    suggestMock.mockResolvedValue({
+      apps_domain: DOMAIN,
+      custom_domain: CUSTOM_DOMAIN,
+      hostname: SUGGESTED,
+      available: true,
+      device_part: "2b7e0b",
+    });
     checkMock.mockImplementation(async (_t, _o, _d, hostname) =>
-      hostname === `taken.${CUSTOM_DOMAIN}`
+      hostname === `taken-2b7e0b.${CUSTOM_DOMAIN}`
         ? {
             hostname,
             available: false,
@@ -65,8 +93,7 @@ describe("AppAddressPicker", () => {
         : { hostname, available: true, reason: "available", message: "Available." },
     );
     const onChange = renderPicker();
-    await screen.findByText(SUGGESTED);
-    const input = screen.getByRole("textbox", { name: /custom name/i });
+    const input = await screen.findByRole("textbox", { name: "App name in the address" });
 
     await userEvent.clear(input);
     await userEvent.type(input, "taken");
@@ -76,24 +103,20 @@ describe("AppAddressPicker", () => {
     await userEvent.clear(input);
     await userEvent.type(input, "hello");
     expect(await screen.findByText("Available.")).toBeInTheDocument();
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`hello.${CUSTOM_DOMAIN}`));
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`hello-2b7e0b.${CUSTOM_DOMAIN}`));
   });
 
-  it("starts the custom name from the app name and checks it before accepting it", async () => {
-    checkMock.mockResolvedValue({
-      hostname: `shop.${CUSTOM_DOMAIN}`,
-      available: false,
-      reason: "taken",
-      message: "This address is already in use.",
+  it("offers no address without the device in it", async () => {
+    suggestMock.mockResolvedValue({
+      apps_domain: DOMAIN,
+      custom_domain: CUSTOM_DOMAIN,
+      hostname: SUGGESTED,
+      available: true,
+      device_part: "2b7e0b",
     });
-    const onChange = renderPicker();
+    renderPicker();
     await screen.findByText(SUGGESTED);
-    const input = screen.getByRole("textbox", { name: /custom name/i });
-    expect(input).toHaveValue("shop");
-
-    await userEvent.click(screen.getAllByRole("radio")[1]);
-    expect(await screen.findByText(/already in use/i)).toBeInTheDocument();
-    expect(checkMock).toHaveBeenCalledWith("t", "org-1", "dev-1", `shop.${CUSTOM_DOMAIN}`);
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(null));
+    expect(screen.queryByRole("textbox", { name: /custom name/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
   });
 });

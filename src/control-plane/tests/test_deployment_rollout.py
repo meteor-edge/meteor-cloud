@@ -146,11 +146,11 @@ def test_batched_rollout_then_retry_and_rollback(client: TestClient, db_session:
     assert body["artifact_id"] == release["id"]
     assert body["rollback_of_deployment_id"] == finished["id"]
 
-    developer = create_user(db_session, email="dev-roll@example.com")
-    add_member(db_session, org, developer, OrganizationRole.DEVELOPER)
+    viewer = create_user(db_session, email="viewer-roll@example.com")
+    add_member(db_session, org, viewer, OrganizationRole.VIEWER)
     denied = client.post(
         f"/api/v1/organizations/{org.id}/deployments/{finished['id']}/rollback",
-        headers=auth_header(client, "dev-roll@example.com"),
+        headers=auth_header(client, "viewer-roll@example.com"),
     )
     assert denied.status_code == 403
 

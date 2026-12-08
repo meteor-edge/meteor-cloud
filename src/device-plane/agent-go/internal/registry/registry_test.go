@@ -55,6 +55,57 @@ func TestSignIn(t *testing.T) {
 	}
 }
 
+func TestSignInLocalhostUsesPrivateRegistryHost(t *testing.T) {
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	dialed := strings.TrimPrefix(srv.URL, "http://")
+	mux.HandleFunc("/v2/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="`+srv.URL+`/api/v1/registry/token",service="x"`)
+		w.WriteHeader(401)
+	})
+	mux.HandleFunc("/api/v1/registry/account", func(w http.ResponseWriter, r *http.Request) {
+		if _, pw, _ := r.BasicAuth(); pw != "rgt_good" {
+			w.WriteHeader(401)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"host": "192.168.1.20:5000", "namespace": "acme", "access": "stack",
+		})
+	})
+	a, err := SignIn(context.Background(), dialed, "rgt_good")
+	if err != nil || a.Host != "192.168.1.20:5000" || a.Namespace != "acme" {
+		t.Fatalf("%+v, %v", a, err)
+	}
+	// A loopback registry must not adopt a public host.
+	mux = http.NewServeMux()
+	pub := httptest.NewServer(mux)
+	t.Cleanup(pub.Close)
+	mux.HandleFunc("/v2/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="`+pub.URL+`/api/v1/registry/token",service="x"`)
+		w.WriteHeader(401)
+	})
+	mux.HandleFunc("/api/v1/registry/account", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"host": "registry.example.com", "namespace": "acme", "access": "stack"})
+	})
+	if _, err := SignIn(context.Background(), strings.TrimPrefix(pub.URL, "http://"), "rgt_good"); err == nil {
+		t.Error("a public registry host was accepted from localhost")
+	}
+}
+
+func TestInsecureHost(t *testing.T) {
+	for _, host := range []string{"localhost:5000", "127.0.0.1:5000", "192.168.1.20:5000", "10.1.2.3", "172.16.0.1:5000"} {
+		if !insecure(host) {
+			t.Errorf("%s should allow plain HTTP", host)
+		}
+	}
+	for _, host := range []string{"registry.example.com", "8.8.8.8:5000", "evil.example"} {
+		if insecure(host) {
+			t.Errorf("%s should not allow plain HTTP", host)
+		}
+	}
+}
+
 func TestStore(t *testing.T) {
 	s := Store{Path: filepath.Join(t.TempDir(), "a", "registry.json")}
 	if _, err := s.Get(""); err == nil {

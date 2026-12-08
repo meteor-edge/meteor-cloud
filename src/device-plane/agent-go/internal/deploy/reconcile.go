@@ -92,6 +92,14 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 			refuse(key, why)
 			continue
 		}
+		if c.uninstalled(it) {
+			// Nothing to install. Usually the list was fetched before the uninstall
+			// and the server already moved past this revision, so it drops the
+			// report; if the server still wants it, it shows why it waits.
+			_, revision, _ := it.identity()
+			reports = append(reports, endedByUninstall(key, revision))
+			continue
+		}
 		accepted = append(accepted, it)
 	}
 
@@ -159,6 +167,22 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 	return reports, attempts
 }
 
+// uninstalled reports whether workload_uninstall removed this item's workload
+// after the list was fetched (read from disk: the action may run meanwhile).
+// When the record cannot be read, it says yes: nothing is installed until it can.
+func (c *cycle) uninstalled(it item) bool {
+	_, revision, ok := it.identity()
+	if !ok {
+		return false
+	}
+	covered, err := (uninstalled{c.r.d.State}).covers(it.key(), revision)
+	if err != nil {
+		c.r.d.Log.Error("read the uninstalled software; not installing", "workload", it.key(), "err", err)
+		return true
+	}
+	return covered
+}
+
 // stale refuses an older revision than the one applied (a replayed signed item).
 func (c *cycle) stale(it item) string {
 	_, revision, ok := it.identity()
@@ -175,6 +199,9 @@ func (c *cycle) reconcile(ctx context.Context, it item) (rep report, attempted b
 	d := c.r.d
 	key := it.key()
 	rec, had := c.applied[key]
+	if c.uninstalled(it) {
+		return nil, false
+	}
 
 	if rep := c.stoppedByUser(ctx, it, rec, had, false); rep != nil {
 		return rep, false
@@ -211,6 +238,10 @@ func (c *cycle) reconcile(ctx context.Context, it item) (rep report, attempted b
 		return nil, false // stopping
 	}
 	defer release()
+	// An uninstall that ran meanwhile wins: the workload must not come back.
+	if c.uninstalled(it) {
+		return nil, false
+	}
 	// A stop that came in meanwhile wins over an apply of the same release.
 	if rep := c.stoppedByUser(ctx, it, rec, had, true); rep != nil {
 		return rep, false
@@ -323,7 +354,7 @@ func (c *cycle) apply(ctx context.Context, it item, app *runtime.App, wasApplied
 			return runtime.PullAuth{Registry: t.Registry, Username: t.Username, Password: t.Password}, nil
 		}
 	}
-	if kind == "docker" && len(it.spec().Strings("secret_env")) > 0 {
+	if (kind == "docker" || kind == "docker_compose") && len(it.spec().Strings("secret_env")) > 0 {
 		w.SecretEnv = func(ctx context.Context) (map[string]string, error) {
 			env, err := c.r.d.API.DeploymentSecrets(ctx, c.token, key, w.Release)
 			if err != nil {
@@ -412,6 +443,11 @@ func (c *cycle) stillRolledBack(ctx context.Context, it item, rec workload, had 
 		if err != nil {
 			return nil
 		}
+		// rec was read before the lock: an uninstall that ran meanwhile ended it too.
+		if c.uninstalled(it) || c.uninstalled(rec.Item) {
+			release()
+			return nil
+		}
 		if stopped := c.stoppedByUser(ctx, it, rec, had, true); stopped != nil {
 			release()
 			return stopped
@@ -466,6 +502,11 @@ func (c *cycle) rollBack(ctx context.Context, it item, failure report, rec workl
 	}
 	prevRelease, prevRevision, prevOK := previous.identity()
 	if !prevOK || (prevRelease == release && prevRevision == revision) {
+		return failure, nil
+	}
+	if c.uninstalled(previous) {
+		// An uninstall ended it while this release was being applied (rec was
+		// read before the workloads lock): it must not run again.
 		return failure, nil
 	}
 	d.Log.Warn("update failed; rolling back", "workload", it.key(), "reason", reason, "to", previous.version())

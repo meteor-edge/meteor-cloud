@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  createArtifactVersion,
   createDeployment,
   listDeviceGroups,
   listDevices,
@@ -18,6 +19,7 @@ import {
 import { DeployWizard } from "@/components/deployments/DeployWizard";
 
 vi.mock("@/api/fleet", () => ({
+  createArtifactVersion: vi.fn(),
   createDeployment: vi.fn(),
   listDeviceGroups: vi.fn(),
   listEndpoints: vi.fn(),
@@ -114,6 +116,76 @@ async function openReview() {
   await user.click(screen.getByRole("button", { name: "Next" }));
   return user;
 }
+
+describe("DeployWizard version number", () => {
+  function useTaggedImages() {
+    setArtifacts([
+      { id: "img-latest", name: "kidapp", version: "latest", kind: "docker", spec: { ports: [] } },
+      { id: "img-3", name: "kidapp", version: "1.0.3", kind: "docker", spec: { ports: [] } },
+      { id: "img-2", name: "kidapp", version: "1.0.2", kind: "docker", spec: { ports: [] } },
+    ]);
+  }
+
+  async function openWizard() {
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /kidapp latest/ });
+    return user;
+  }
+
+  it("asks a number for an image tag, suggests the next one and refuses a duplicate", async () => {
+    useTaggedImages();
+    const user = await openWizard();
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "img-latest");
+    const field = screen.getByLabelText("Version number");
+    expect(field).toHaveValue("1.0.4");
+
+    await user.clear(field);
+    await user.type(field, "1.0.3");
+    expect(screen.getByRole("alert")).toHaveTextContent("kidapp 1.0.3 already exists");
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    await user.clear(field);
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a version number");
+    await user.click(screen.getByRole("button", { name: "Use 1.0.4" }));
+    expect(screen.getByLabelText("Version number")).toHaveValue("1.0.4");
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+  });
+
+  it("saves the image as the numbered version and deploys that", async () => {
+    useTaggedImages();
+    vi.mocked(createArtifactVersion).mockResolvedValue({ id: "img-4" } as never);
+    const user = await openWizard();
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "img-latest");
+    await user.clear(screen.getByLabelText("Version number"));
+    await user.type(screen.getByLabelText("Version number"), "2.0.0");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("kidapp 2.0.0")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+
+    await waitFor(() =>
+      expect(createArtifactVersion).toHaveBeenCalledWith("t", "org-1", "img-latest", {
+        version: "2.0.0",
+      }),
+    );
+    expect(vi.mocked(createDeployment).mock.calls[0][2].artifact_id).toBe("img-4");
+  });
+
+  it("deploys a numbered version as it is", async () => {
+    useTaggedImages();
+    const user = await openWizard();
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "img-3");
+    expect(screen.queryByLabelText("Version number")).not.toBeInTheDocument();
+  });
+});
 
 describe("DeployWizard", () => {
   it("sends the 1 / 10% / 100% phased preset", async () => {
@@ -267,9 +339,39 @@ describe("DeployWizard", () => {
 
     await user.clear(port);
     await user.type(port, "80");
-    expect(screen.getByText(/publishes host port 8080/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/80 is the port inside the container; on the device it is 8080/),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Deploy" }));
     expect(createDeployment).not.toHaveBeenCalled();
+  });
+
+  it("publishes a host port added in Settings when the artifact has none", async () => {
+    useDockerArtifact([]);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Add port" }));
+    await user.type(screen.getByLabelText("Device port 1"), "80");
+    await user.type(screen.getByLabelText("Container port 1"), "80");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
+    expect(screen.getByLabelText("Port the app listens on")).toHaveValue(80);
+    expect(screen.queryByText(/publishes no fixed TCP host port/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      overrides: { ports: ["80:80"] },
+      endpoint: { port: 80, protocol: "http" },
+    });
   });
 
   it("blocks a port another app on the device already publishes", async () => {
@@ -290,13 +392,83 @@ describe("DeployWizard", () => {
       { workload_key: "web", hostname: "web.example.com", port: 8080, enabled: true },
     ] as never);
     const user = await openReview();
-    await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
+    // An update of a published app starts published, on the port it has.
     expect(await screen.findByText("web.example.com")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Publish on the internet" })).toBeChecked();
+    expect(screen.getByLabelText("Port the app listens on")).toHaveValue(8080);
     await user.click(screen.getByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2].endpoint).toEqual({
       hostname: "web.example.com",
       port: 8080,
       protocol: "http",
+    });
+  });
+
+  it("says an unticked published app stays published", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listEndpoints).mockResolvedValue([
+      { workload_key: "web", hostname: "web.example.com", port: 8080, enabled: true },
+    ] as never);
+    const user = await openReview();
+    const publish = await screen.findByRole("checkbox", { name: "Publish on the internet" });
+    await waitFor(() => expect(publish).toBeChecked());
+    await user.click(publish);
+    expect(publish).not.toBeChecked();
+    expect(screen.getByText(/a Deploy does not unpublish an app/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2].endpoint).toBeNull();
+  });
+
+  it("publishes on several devices with one address per device MAC", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listDevices).mockResolvedValue({
+      items: [
+        { id: "dev-1", name: "edge-01", metadata: {} },
+        { id: "dev-2", name: "edge-02", metadata: {} },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    } as never);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(screen.getByRole("checkbox", { name: "edge-02" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
+    // The port the container maps on the device is offered, with the port inside it.
+    expect(screen.getByRole("button", { name: "8080 → 80" })).toBeInTheDocument();
+    expect(await screen.findByText(/-\{mac\}\.acme\.apps\.example\.com/)).toBeInTheDocument();
+    await user.clear(screen.getByLabelText("App name in the address"));
+    await user.type(screen.getByLabelText("App name in the address"), "shop");
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2].endpoint).toEqual({
+      hostname: "shop-{mac}.acme.apps.example.com",
+      port: 8080,
+      protocol: "http",
+    });
+  });
+
+  it("maps a container port on the device when the container maps none", async () => {
+    useDockerArtifact([]);
+    const user = await openReview();
+    await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
+    expect(screen.getByText(/maps no port on the device yet/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Map it to device port 8080" }));
+    expect(screen.getByLabelText("Port the app listens on")).toHaveValue(8080);
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      overrides: { ports: ["8080:80"] },
+      endpoint: { port: 8080 },
     });
   });
 
@@ -313,7 +485,7 @@ describe("DeployWizard", () => {
       screen.queryByRole("checkbox", { name: "Publish on the internet" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText(/available for single container and compose artifacts/i),
+      screen.getByText(/available for single container and stack artifacts/i),
     ).toBeInTheDocument();
   });
 
@@ -329,11 +501,21 @@ describe("DeployWizard", () => {
     await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
     await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByLabelText("Ports")).toHaveValue("8080:80");
-    await user.clear(screen.getByLabelText("Ports"));
-    await user.type(screen.getByLabelText("Ports"), "9090:80");
-    await user.type(screen.getByLabelText("Environment"), "MODE=fast");
-    await user.type(screen.getByLabelText("Secrets"), "TOKEN=abc");
+    expect(await screen.findByLabelText("Device port 1")).toHaveValue("8080");
+    expect(screen.getByLabelText("Container port 1")).toHaveValue("80");
+    await user.clear(screen.getByLabelText("Device port 1"));
+    await user.type(screen.getByLabelText("Device port 1"), "9090");
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    await user.type(screen.getByLabelText("Variable 1 name"), "MODE");
+    await user.click(screen.getByLabelText("Variable 1 is secret"));
+    await user.type(screen.getByLabelText("Variable 1 value"), "fast");
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    await user.type(screen.getByLabelText("Variable 2 name"), "TOKEN");
+    await user.type(screen.getByLabelText("Variable 2 value"), "abc");
+    // The same options as Run an app: device access and limits under Advanced.
+    await user.click(screen.getByText("Advanced"));
+    await user.type(screen.getByLabelText("Devices"), "/dev/video0");
+    await user.type(screen.getByLabelText("Memory limit (MB)"), "256");
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
@@ -342,12 +524,22 @@ describe("DeployWizard", () => {
     expect(screen.getByText("camera-agent 1.1.0")).toBeInTheDocument();
     expect(vi.mocked(previewDeployment).mock.calls.at(-1)?.[2]).toMatchObject({
       artifact_id: "rel-1",
-      overrides: { ports: ["9090:80"], env: { MODE: "fast" } },
+      overrides: {
+        ports: ["9090:80"],
+        env: { MODE: "fast" },
+        devices: ["/dev/video0"],
+        resources: { memory_mb: 256, cpu_millis: null },
+      },
       secrets: { TOKEN: "abc" },
     });
     await user.click(screen.getByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
-      overrides: { ports: ["9090:80"], env: { MODE: "fast" } },
+      overrides: {
+        ports: ["9090:80"],
+        env: { MODE: "fast" },
+        devices: ["/dev/video0"],
+        resources: { memory_mb: 256, cpu_millis: null },
+      },
       secrets: { TOKEN: "abc" },
     });
   });
@@ -399,8 +591,12 @@ describe("DeployWizard", () => {
     await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
     expect(screen.getByLabelText("Artifact version")).toHaveValue("rel-1");
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByLabelText("Ports")).toHaveValue("9090:80");
+    expect(await screen.findByLabelText("Device port 1")).toHaveValue("9090");
     expect(screen.getByText(/Secrets TOKEN are reused from Shop v1/)).toBeInTheDocument();
+    // The reused secret is a row that keeps its value and cannot be removed.
+    expect(screen.getByLabelText("Variable 1 name")).toHaveValue("TOKEN");
+    expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute("placeholder", "unchanged");
+    expect(screen.getByLabelText("Remove variable 1")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("checkbox", { name: "edge-01" })).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Next" }));
@@ -595,5 +791,109 @@ describe("DeployWizard", () => {
       target: { device_ids: ["dev-1"] },
     });
     expect(vi.mocked(createDeployment).mock.calls[0][2].secrets_from_deployment_id).toBeUndefined();
+  });
+
+  it("copies the settings and devices of the artifact's last Deploy, so Next is enough", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listRunningDevices).mockResolvedValue([
+      {
+        device_id: "dev-1",
+        device_name: "edge-01",
+        artifact_id: "rel-0",
+        version: "1.1.0",
+        workload_key: "web",
+        deployment_id: "dep-7",
+        deployment_name: "Shop 1.1",
+        deployed_at: "2026-11-30T10:00:00Z",
+      },
+    ]);
+    vi.mocked(getDeployment).mockResolvedValue({
+      id: "dep-7",
+      name: "Shop 1.1",
+      artifact_id: "rel-0",
+      artifact: null,
+      overrides: { ports: ["9090:80"] },
+      secret_names: [],
+      target: { device_ids: ["dev-1"] },
+      rollout: { strategy: "immediate" },
+    } as never);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard
+          token="t"
+          organizationId="org-1"
+          initialArtifactId="rel-1"
+          onClose={vi.fn()}
+          onCreated={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText(/Settings and 1 device\(s\) copied from Shop 1.1/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByLabelText("Device port 1")).toHaveValue("9090");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("checkbox", { name: "edge-01" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      artifact_id: "rel-1",
+      overrides: { ports: ["9090:80"] },
+      target: { device_ids: ["dev-1"] },
+    });
+  });
+
+  it("updates one device from its current Deploy: the new version on that device only", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listDevices).mockResolvedValue({
+      items: [
+        { id: "dev-1", name: "edge-01", metadata: {} },
+        { id: "dev-2", name: "edge-02", metadata: {} },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    } as never);
+    vi.mocked(getDeployment).mockResolvedValue({
+      id: "dep-0",
+      name: "Shop fleet",
+      artifact_id: "rel-0",
+      artifact: null,
+      overrides: { command: "serve" },
+      secret_names: [],
+      target: { device_ids: ["dev-1", "dev-2"], group_ids: ["grp-1"] },
+      rollout: { strategy: "immediate" },
+    } as never);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard
+          token="t"
+          organizationId="org-1"
+          initialArtifactId="rel-1"
+          initialDeviceId="dev-2"
+          fromDeploymentId="dep-0"
+          onClose={vi.fn()}
+          onCreated={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    expect(screen.getByLabelText("Artifact version")).toHaveValue("rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("checkbox", { name: "edge-02" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "edge-01" })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      artifact_id: "rel-1",
+      overrides: { command: "serve" },
+      target: { device_ids: ["dev-2"], group_ids: [] },
+    });
   });
 });

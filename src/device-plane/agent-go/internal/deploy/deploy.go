@@ -36,6 +36,15 @@ const (
 	checkTimeout = 45 * time.Second
 )
 
+// A workload that comes up with its Docker health check still starting is
+// checked again every startingPoll, for at most startingWatch, instead of at
+// the next heartbeat: its app address opens only once the server knows it is
+// healthy.
+const (
+	startingPoll  = 3 * time.Second
+	startingWatch = 3 * time.Minute
+)
+
 // Module reconciles desired software.
 type Module struct {
 	// Helper replaces the root helper (tests). nil means Deps.Helper.
@@ -56,6 +65,12 @@ type Module struct {
 	osImage bool
 	// osImageErr: os-image.json exists but cannot be read.
 	osImageErr error
+	// health is the health last reported per workload: a change is sent at
+	// once, not with the next heartbeat.
+	health map[string]string
+	// starting holds, per workload installed while still starting, when
+	// checking it every startingPoll ends.
+	starting map[string]time.Time
 }
 
 // Name implements agent.Module.
@@ -72,12 +87,23 @@ func (m *Module) Run(ctx context.Context, d agent.Deps) error {
 	d.Health.Set(name, agent.StateRunning, nil)
 	for {
 		d.Health.Tick(name)
+		var recheck <-chan time.Time
+		var timer *time.Timer
+		if len(m.starting) > 0 {
+			timer = time.NewTimer(startingPoll)
+			recheck = timer.C
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-waiting.C():
 			waiting.Take()
 			m.reconcile(ctx)
+		case <-recheck:
+			m.reconcile(ctx)
+		}
+		if timer != nil {
+			timer.Stop()
 		}
 	}
 }
@@ -115,6 +141,8 @@ func (m *Module) setup(d agent.Deps) {
 		m.osImageErr = err
 		d.Log.Error("cannot read the A/B OS image file", "err", err)
 	}
+	m.health = map[string]string{}
+	m.starting = map[string]time.Time{}
 }
 
 // reconcile runs one cycle and keeps its reports in the outbox.
@@ -150,24 +178,37 @@ func (m *Module) reconcile(ctx context.Context) {
 		c.osManager().RefreshIfStale(ctx)
 	}
 	reports, attempts := c.run(ctx)
-	var outcomes []report
+	var now []report
 	var ids []string
+	changed := false
+	reported := map[string]bool{}
 	for _, r := range reports {
 		key, _ := r["workload_key"].(string)
+		reported[key] = true
 		kept, err := d.Outbox.Put(state.KindSoftwareReport, key, r)
 		if err != nil {
 			d.Log.Error("keep software report", "workload", key, "err", err)
 		}
 		if attempts[key] {
 			m.event(ctx, r)
-			outcomes = append(outcomes, r)
+			changed = true
+		}
+		if attempts[key] || m.healthChanged(key, r) {
+			now = append(now, r)
 			if err == nil {
 				ids = append(ids, kept.ID)
 			}
 		}
+		m.health[key] = r.health()
+		m.watchStarting(key, r, attempts[key])
 	}
-	m.sendNow(ctx, token, outcomes, ids)
-	if len(outcomes) > 0 {
+	for key := range m.starting {
+		if !reported[key] {
+			delete(m.starting, key)
+		}
+	}
+	m.sendNow(ctx, token, now, ids)
+	if changed {
 		d.Signals.Publish(agent.WorkloadsChanged{})
 	}
 	if c.reboot {
@@ -179,10 +220,33 @@ func (m *Module) reconcile(ctx context.Context) {
 	}
 }
 
-// sendNow sends the outcome of install attempts at once, in a heartbeat that
-// carries only software_report (as the Python agent reported in the same
-// cycle), instead of waiting up to a heartbeat interval. The outbox keeps them
-// until the server accepted them; health-only reports wait for the heartbeat.
+// healthChanged reports whether an installed workload's health differs from
+// the health last reported for it (unknown after an agent start: no change).
+func (m *Module) healthChanged(key string, r report) bool {
+	prev, ok := m.health[key]
+	return ok && r.status() == statusInSync && prev != r.health()
+}
+
+// watchStarting keeps checking a workload installed while its health check
+// was still starting, until it is healthy or unhealthy or startingWatch ends.
+func (m *Module) watchStarting(key string, r report, attempted bool) {
+	if r.status() != statusInSync || r.health() != runtime.Unknown {
+		delete(m.starting, key)
+		return
+	}
+	now := m.clock.Now()
+	if attempted {
+		m.starting[key] = now.Add(startingWatch)
+	} else if until, ok := m.starting[key]; ok && !now.Before(until) {
+		delete(m.starting, key)
+	}
+}
+
+// sendNow sends the outcome of install attempts and health changes at once,
+// in a heartbeat that carries only software_report (as the Python agent
+// reported in the same cycle), instead of waiting up to a heartbeat interval.
+// The outbox keeps them until the server accepted them; reports that only
+// repeat the state wait for the heartbeat.
 func (m *Module) sendNow(ctx context.Context, token string, outcomes []report, ids []string) {
 	if len(outcomes) == 0 {
 		return

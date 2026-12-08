@@ -30,6 +30,7 @@ from app.endpoints.validation import (
     HostnameRejected,
     assert_wireguard_upstream,
     custom_name_domain,
+    device_address_part,
     normalize_domain,
     normalize_hostname,
     suggested_hostname,
@@ -78,6 +79,11 @@ class EndpointService:
             device_name=device.name,
             reserved=self.settings.reserved_app_names,
             allow_short_names=self.settings.apps_allow_short_names,
+            device_part=device_address_part(
+                mac_addresses=list(device.mac_addresses or []),
+                serial_number=device.serial_number,
+                device_name=device.name,
+            ),
         )
 
     def check_hostname(
@@ -114,37 +120,70 @@ class EndpointService:
         return HostnameCheckResponse(hostname=value, available=True, reason="available", message="Available.")
 
     def suggest_hostname(
-        self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, app: str
+        self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID | None, app: str
     ) -> HostnameSuggestionResponse:
-        """``<app>.<device>.<org>.<domain>``; a number is added to the app part while that is taken."""
+        """``<app>.<device>.<org>.<domain>``; a number is added to the app part while that is taken.
+
+        Without a device only the domains are returned (``hostname`` empty).
+        """
         membership = self._require_membership(organization_id, actor.id)
-        device = self._device(organization_id, device_id)
-        self.authz.require(membership, "endpoint.read", device_group_id=device.device_group_id)
+        device = self._device(organization_id, device_id) if device_id is not None else None
+        self.authz.require(
+            membership, "endpoint.read", device_group_id=device.device_group_id if device is not None else None
+        )
         organization = self.session.get(Organization, organization_id)
         if organization is None:
             raise NotFoundError("organization_not_found", "Organization was not found.")
-        base = suggested_hostname(
-            app=app,
-            device_name=device.name,
-            org_slug=organization.slug,
-            apps_base_domain=self.settings.apps_base_domain,
-        )
         custom_domain = custom_name_domain(
             org_slug=organization.slug,
             apps_base_domain=self.settings.apps_base_domain,
             allow_short_names=self.settings.apps_allow_short_names,
         )
         apps_domain = normalize_domain(self.settings.apps_base_domain)
+        if device is None:
+            return HostnameSuggestionResponse(
+                apps_domain=apps_domain, custom_domain=custom_domain, hostname="", available=False
+            )
+        hostname = self.free_suggestion(organization=organization, device=device, app=app)
+        return HostnameSuggestionResponse(
+            apps_domain=apps_domain,
+            custom_domain=custom_domain,
+            hostname=hostname or self._suggestion_base(organization=organization, device=device, app=app),
+            available=hostname is not None,
+            device_part=device_address_part(
+                mac_addresses=list(device.mac_addresses or []),
+                serial_number=device.serial_number,
+                device_name=device.name,
+            ),
+        )
+
+    def _suggestion_base(self, *, organization: Organization, device, app: str) -> str:
+        return suggested_hostname(
+            app=app,
+            device_name=device.name,
+            org_slug=organization.slug,
+            apps_base_domain=self.settings.apps_base_domain,
+        )
+
+    def free_suggestion(
+        self, *, organization: Organization, device, app: str, also_taken: frozenset[str] = frozenset()
+    ) -> str | None:
+        """The first free ``<app>[-n].<device>.<org>.<domain>``, or None (no permission check)."""
+        base = self._suggestion_base(organization=organization, device=device, app=app)
         label, rest = base.split(".", 1)
         for attempt in range(1, MAX_SUGGESTION_ATTEMPTS + 1):
             candidate = base if attempt == 1 else f"{label[: 63 - len(str(attempt)) - 1]}-{attempt}.{rest}"
-            if self.endpoints.get_by_hostname(candidate) is None:
-                return HostnameSuggestionResponse(
-                    apps_domain=apps_domain, custom_domain=custom_domain, hostname=candidate, available=True
-                )
-        return HostnameSuggestionResponse(
-            apps_domain=apps_domain, custom_domain=custom_domain, hostname=base, available=False
-        )
+            if candidate not in also_taken and self.endpoints.get_by_hostname(candidate) is None:
+                return candidate
+        return None
+
+    def check_device_hostname(self, *, organization_id: uuid.UUID, device, hostname: str) -> str:
+        """Normalized ``hostname`` if this organization may use it for ``device`` (no permission check).
+
+        Raises HostnameRejected for an address it can never use. Whether it is taken is the caller's
+        check, since a redeploy keeps the address the app already has.
+        """
+        return self._validate_hostname(hostname, organization_id=organization_id, device=device)
 
     def _reject_reserved_port(self, port: int) -> None:
         # Public app routing must never front the device's SSH daemon.
@@ -190,9 +229,7 @@ class EndpointService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require_role_permission(membership, "endpoint.read")
         items: list[EndpointResponse] = []
-        for row in self.endpoints.list_for_organization(
-            organization_id=organization_id, device_id=device_id
-        ):
+        for row in self.endpoints.list_for_organization(organization_id=organization_id, device_id=device_id):
             device = self.devices.get(organization_id=organization_id, device_id=row.device_id)
             if device is None:
                 continue
@@ -201,9 +238,7 @@ class EndpointService:
             items.append(self._to_response(row))
         return items
 
-    def get_endpoint(
-        self, *, actor: User, organization_id: uuid.UUID, endpoint_id: uuid.UUID
-    ) -> EndpointResponse:
+    def get_endpoint(self, *, actor: User, organization_id: uuid.UUID, endpoint_id: uuid.UUID) -> EndpointResponse:
         membership = self._require_membership(organization_id, actor.id)
         row = self.endpoints.get(organization_id=organization_id, endpoint_id=endpoint_id)
         if row is None:
@@ -385,9 +420,7 @@ class EndpointService:
         self.session.flush()
         return self._to_response(row)
 
-    def delete_endpoint(
-        self, *, actor: User, organization_id: uuid.UUID, endpoint_id: uuid.UUID
-    ) -> None:
+    def delete_endpoint(self, *, actor: User, organization_id: uuid.UUID, endpoint_id: uuid.UUID) -> None:
         membership = self._require_membership(organization_id, actor.id)
         row = self.endpoints.get(organization_id=organization_id, endpoint_id=endpoint_id)
         if row is None:
@@ -445,26 +478,35 @@ class EndpointService:
             else:
                 row.availability = EndpointAvailability.UNKNOWN.value
 
-    def routable_upstreams(self) -> list[tuple[ApplicationEndpoint, str]]:
-        """Enabled + ready endpoints whose upstream is the device WireGuard address.
+    def routes(self) -> list[tuple[ApplicationEndpoint, str | None]]:
+        """Every app address with its upstream: the device WireGuard address, or None when unreachable.
 
+        An address is reachable when it is enabled and ready and its device is enabled and connected.
         The address comes from the device's connectivity record, never from the endpoint itself.
+        Unreachable addresses keep a route too, so their hostname shows "app not running", not the console.
         """
-        result: list[tuple[ApplicationEndpoint, str]] = []
+        result: list[tuple[ApplicationEndpoint, str | None]] = []
         cidr = self.settings.wireguard_client_cidr
-        for row in self.endpoints.list_enabled_ready():
+        for row in self.endpoints.list_all():
             if row.port == self.settings.shell_ssh_port:
                 continue
-            device = self.devices.get(organization_id=row.organization_id, device_id=row.device_id)
-            if device is None or not device.is_enabled or device.credential_hash is None:
-                continue
-            peer = self.connectivity.get(row.device_id)
-            if peer is None or peer.wg_address is None or peer.status != ConnectivityStatus.ACTIVE.value:
-                continue
-            host = str(peer.wg_address).split("/", 1)[0]
-            try:
-                assert_wireguard_upstream(host, client_cidr=cidr)
-            except ValidationAppError:
-                continue
-            result.append((row, f"{row.protocol}://{host}:{row.port}"))
+            result.append((row, self._upstream(row, cidr) if row.enabled and row.availability == "ready" else None))
         return result
+
+    def routable_upstreams(self) -> list[tuple[ApplicationEndpoint, str]]:
+        """Enabled + ready endpoints whose upstream is the device WireGuard address."""
+        return [(row, upstream) for row, upstream in self.routes() if upstream is not None]
+
+    def _upstream(self, row: ApplicationEndpoint, cidr: str) -> str | None:
+        device = self.devices.get(organization_id=row.organization_id, device_id=row.device_id)
+        if device is None or not device.is_enabled or device.credential_hash is None:
+            return None
+        peer = self.connectivity.get(row.device_id)
+        if peer is None or peer.wg_address is None or peer.status != ConnectivityStatus.ACTIVE.value:
+            return None
+        host = str(peer.wg_address).split("/", 1)[0]
+        try:
+            assert_wireguard_upstream(host, client_cidr=cidr)
+        except ValidationAppError:
+            return None
+        return f"{row.protocol}://{host}:{row.port}"

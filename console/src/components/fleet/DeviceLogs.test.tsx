@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DeviceLogs } from "@/components/fleet/DeviceLogs";
-import { groupSources } from "@/lib/logSources";
+import { groupSources, matchesWorkloadLogs } from "@/lib/logSources";
 
 vi.mock("@/api/fleet", async () => {
   const actual = await vi.importActual<typeof import("@/api/fleet")>("@/api/fleet");
@@ -53,6 +53,11 @@ describe("log source helpers", () => {
       ],
       ["systemd:app.service", "compose:shop"],
     );
+    expect(matchesWorkloadLogs("docker", "webapp")({ kind: "docker", name: "webapp" })).toBe(true);
+    expect(matchesWorkloadLogs("docker", "webapp")({ kind: "docker", name: "other" })).toBe(false);
+    expect(
+      matchesWorkloadLogs("docker_compose", "shop")({ kind: "docker", name: "shop-web-1", project: "shop" }),
+    ).toBe(true);
     expect(groups.map((g) => [g.title, g.sources.map((s) => s.name)])).toEqual([
       ["Deployed by MeteorCloud", ["app.service", "shop-web-1"]],
       ["Containers", ["other"]],

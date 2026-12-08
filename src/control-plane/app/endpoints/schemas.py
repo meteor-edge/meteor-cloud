@@ -76,6 +76,8 @@ class HostnameSuggestionResponse(BaseModel):
     custom_domain: str
     hostname: str
     available: bool
+    # What {mac} is for this device (last six hex digits of its MAC), for <app>-<mac>.<custom domain>.
+    device_part: str | None = None
 
 
 class EndpointResponse(BaseModel):

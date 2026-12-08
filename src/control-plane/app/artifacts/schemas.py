@@ -206,7 +206,10 @@ class ArtifactPackageResponse(BaseModel):
     name: str
     kind: ArtifactKind
     latest: ArtifactResponse
+    # Versions that match the list's filters (a device type filter counts only its versions).
     version_count: int
+    # Every version, whatever the filters: what deleting the artifact removes.
+    all_version_count: int = 0
     # Devices that have any version of it installed now.
     device_count: int = 0
 
@@ -304,3 +307,136 @@ class ArtifactPruneResponse(BaseModel):
     deleted: list[PrunedVersion]
     # Older than the newest ``keep`` but not deleted, with the reason.
     kept: list[KeptVersion]
+
+
+class StackFileIn(BaseModel):
+    """A file of a stack bundle in a save: its content, or ``keep`` to copy it from ``files_from``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=255)
+    content_base64: str | None = None
+    # The file of the same path in the stack version ``files_from`` (not sent again).
+    keep: bool = False
+
+    @model_validator(mode="after")
+    def _content_or_keep(self) -> StackFileIn:
+        if (self.content_base64 is None) == (not self.keep):
+            raise ValueError(f"{self.path}: give content_base64, or keep: true to copy it from files_from")
+        return self
+
+
+class StackSave(BaseModel):
+    """A stack version from the stack builder: services become a Compose file on save.
+
+    Saving under an existing name makes its next version. ``version`` defaults to the latest
+    numeric version plus one ("1" for a new stack). Images are pinned to digests on save.
+    """
+
+    name: str = Field(min_length=1, max_length=120)
+    version: str | None = Field(default=None, max_length=64)
+    # Compose project on the device; defaults to the name made safe.
+    project_name: str | None = Field(default=None, max_length=255)
+    services: list[dict[str, Any]] = Field(min_length=1, max_length=30)
+    # ${VAR} values of the Compose file, set for the whole stack.
+    env: dict[str, str] = Field(default_factory=dict)
+    # ${VAR}s whose values are secrets: given with each Deploy, never stored in the stack.
+    secret_env: list[str] = Field(default_factory=list, max_length=100)
+    health_check: dict[str, Any] | None = None
+    meteorcloud: dict[str, Any] | None = None
+    device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
+    description: str | None = Field(default=None, max_length=2000)
+    # Files shipped next to compose.yaml; services mount them with "./path:/in/container".
+    files: list[StackFileIn] = Field(default_factory=list, max_length=1000)
+    # A version of this stack to copy ``keep`` files from.
+    files_from: uuid.UUID | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Name must not be blank")
+        return cleaned
+
+    @field_validator("version")
+    @classmethod
+    def _validate_version(cls, value: str | None) -> str | None:
+        return None if value is None or not value.strip() else _clean_version(value)
+
+    @field_validator("description")
+    @classmethod
+    def _strip_description(cls, value: str | None) -> str | None:
+        return _clean_description(value)
+
+    @field_validator("device_type_ids")
+    @classmethod
+    def _distinct_device_types(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        return list(dict.fromkeys(value))
+
+
+class StackWarningResponse(BaseModel):
+    code: str
+    message: str
+    service: str | None = None
+    field: str | None = None
+
+
+class StackPreviewResponse(BaseModel):
+    """What a save would store, without saving or contacting a registry (images not pinned yet)."""
+
+    spec: dict[str, Any]
+    compose: str
+    warnings: list[StackWarningResponse] = Field(default_factory=list)
+
+
+class StackFileOut(BaseModel):
+    """A file of a stack bundle: ``text`` for small UTF-8 files, else only its size and hash."""
+
+    path: str
+    size_bytes: int
+    sha256: str
+    text: str | None = None
+    # Imports only: the content, to send back with the save.
+    content_base64: str | None = None
+
+
+class StackFilesResponse(BaseModel):
+    files: list[StackFileOut] = Field(default_factory=list)
+
+
+class StackEnvFile(BaseModel):
+    """A .env file found in an import, offered as stack env or secrets instead of a shipped file."""
+
+    path: str
+    values: dict[str, str]
+
+
+class StackImportResponse(BaseModel):
+    """An uploaded zip or tar.gz, read: the Compose text (parsed by the builder) and the files."""
+
+    compose_file: str
+    compose: str
+    files: list[StackFileOut] = Field(default_factory=list)
+    env_files: list[StackEnvFile] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class StackSaveResponse(BaseModel):
+    artifact: ArtifactResponse
+    compose: str
+    warnings: list[StackWarningResponse] = Field(default_factory=list)
+
+
+class StackUpdateOffer(BaseModel):
+    """A newer image pushed to the repository of one of a stack's services."""
+
+    service: str
+    current_image: str
+    current_digest: str | None = None
+    # host/namespace/repository:tag and its digest, ready for the stack's next version.
+    image: str
+    digest: str
+    pushed_at: datetime
+    # The service's own tag now points to another image.
+    tag_moved: bool = False
