@@ -1,6 +1,13 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 
-import { uploadArtifact, type Artifact, type ArtifactKind, type DeviceType } from "@/api/fleet";
+import {
+  inspectSystemdFile,
+  uploadArtifact,
+  type Artifact,
+  type ArtifactKind,
+  type DeviceType,
+  type SystemdInspection,
+} from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import {
   ARTIFACT_KIND_LABELS,
@@ -12,11 +19,12 @@ import {
   suggestNextVersion,
 } from "@/components/artifacts/artifactTypes";
 import { DeviceTypeChecklist } from "@/components/artifacts/DeviceTypeChecklist";
+import { SystemdLayoutGuide, SystemdReview } from "@/components/artifacts/SystemdBundle";
 import { UploadProgress, type UploadProgressState } from "@/components/artifacts/UploadProgress";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatBytes } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 
 type ArtifactUploadDialogProps = {
   token: string;
@@ -71,6 +79,9 @@ export function ArtifactUploadDialog({
   const [published, setPublished] = useState(false);
   const [progress, setProgress] = useState<UploadProgressState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // systemd: the file as the server read it; shown as a review step before the upload.
+  const [review, setReview] = useState<SystemdInspection | null>(null);
+  const [checking, setChecking] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const samplesRef = useRef<{ at: number; loaded: number }[]>([]);
 
@@ -102,11 +113,13 @@ export function ArtifactUploadDialog({
       elapsedMs >= MIN_SPEED_SAMPLE_MS ? ((loaded - oldest.loaded) * 1000) / elapsedMs : null;
     setProgress({ loaded, total, bytesPerSecond });
   }
-  const title = basedOn
-    ? `Upload new version of ${basedOn.name}`
-    : fixedDeviceType
-      ? `Upload ${ARTIFACT_KIND_LABELS[type]} for ${fixedDeviceType.name}`
-      : "Upload artifact";
+  const title = review
+    ? `Review ${file?.name ?? "the file"}`
+    : basedOn
+      ? `Upload new version of ${basedOn.name}`
+      : fixedDeviceType
+        ? `Upload ${ARTIFACT_KIND_LABELS[type]} for ${fixedDeviceType.name}`
+        : "Upload artifact";
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -121,6 +134,26 @@ export function ArtifactUploadDialog({
       return;
     }
     setError(null);
+    if (type === "systemd" && !review) {
+      // Read the file first: its tree, the unit the device gets, and what is wrong with it.
+      const unitName = parsed.spec?.unit_name;
+      setChecking(true);
+      try {
+        setReview(
+          await inspectSystemdFile(
+            token,
+            organizationId,
+            file,
+            typeof unitName === "string" ? unitName : null,
+          ),
+        );
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Checking the file failed.");
+      } finally {
+        setChecking(false);
+      }
+      return;
+    }
     samplesRef.current = [{ at: performance.now(), loaded: 0 }];
     setProgress({ loaded: 0, total: file.size, bytesPerSecond: null });
     abortRef.current = new AbortController();
@@ -166,153 +199,179 @@ export function ArtifactUploadDialog({
       aria-label={title}
     >
       <form
-        className="w-full max-w-lg space-y-4 rounded-lg border border-border bg-card p-6 shadow-glow"
+        className={cn(
+          "max-h-[calc(100vh-2rem)] w-full space-y-4 overflow-y-auto rounded-lg border border-border bg-card p-6 shadow-glow",
+          review ? "max-w-3xl" : "max-w-lg",
+        )}
         onSubmit={onSubmit}
       >
         <div>
           <h2 className="text-lg font-semibold">{title}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            {basedOn
-              ? `Latest is ${basedOn.version}. Settings are copied from it; change what you need.`
-              : "The file is stored in object storage. Size and SHA-256 checksum are computed on upload."}
+            {review
+              ? `${name} ${version}: check what devices will get, then upload.`
+              : basedOn
+                ? `Latest is ${basedOn.version}. Settings are copied from it; change what you need.`
+                : "The file is stored in object storage. Size and SHA-256 checksum are computed on upload."}
           </p>
         </div>
 
-        <div>
-          <Label htmlFor="artifact-file">File</Label>
-          <Input
-            id="artifact-file"
-            type="file"
-            disabled={uploading}
-            onChange={(event) => {
-              const selected = event.target.files?.[0] ?? null;
-              setFile(selected);
-              if (selected && !name) {
-                setName(selected.name.replace(/\.[^.]+$/, ""));
-              }
-            }}
-          />
-          {file && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              {file.name} · {formatBytes(file.size)}
-            </p>
-          )}
-          {type === "systemd" && (
-            <p className="mt-1 text-xs text-muted-foreground">
-              A .service file, or a .zip or .tar.gz with the unit and the files it runs (a script, a
-              Python app, a binary). The device unpacks them to{" "}
-              <code>/opt/meteor/apps/&lt;unit name&gt;/current/</code>: run them from there, e.g.{" "}
-              <code>ExecStart=/opt/meteor/apps/camera/current/bin/run.sh</code>.
-            </p>
-          )}
-        </div>
+        {review && <SystemdReview found={review} />}
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        {/* Kept while reviewing (hidden), so Back finds the form as it was. */}
+        <div className={review ? "hidden" : "space-y-4"}>
           <div>
-            <Label htmlFor="artifact-name">Name</Label>
+            <Label htmlFor="artifact-file">File</Label>
             <Input
-              id="artifact-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="e.g. MeteorCloud OS"
+              id="artifact-file"
+              type="file"
               disabled={uploading}
-              readOnly={Boolean(basedOn)}
-              required
-            />
-          </div>
-          <div>
-            <Label htmlFor="artifact-version">Version</Label>
-            <Input
-              id="artifact-version"
-              value={version}
-              onChange={(event) => setVersion(event.target.value)}
-              placeholder="e.g. 1.1.0"
-              disabled={uploading}
-              required
-            />
-          </div>
-          <div>
-            <Label htmlFor="artifact-type">Kind</Label>
-            <select
-              id="artifact-type"
-              className={SELECT_CLASS}
-              value={type}
               onChange={(event) => {
-                const next = event.target.value as ArtifactKind;
-                setType(next);
-                // Install defaults belong to one kind: start over instead of sending another kind's.
-                setSpecText(next === basedOn?.kind ? toSpecText(basedOn?.spec) : "");
+                const selected = event.target.files?.[0] ?? null;
+                setFile(selected);
+                if (selected && !name) {
+                  setName(selected.name.replace(/\.[^.]+$/, ""));
+                }
               }}
-              disabled={uploading || Boolean(basedOn)}
-            >
-              {/* A new version of a Docker image artifact keeps its kind; new uploads are files. */}
-              {(basedOn?.kind && !UPLOAD_KINDS.includes(basedOn.kind)
-                ? [basedOn.kind, ...UPLOAD_KINDS]
-                : UPLOAD_KINDS
-              ).map((value) => (
-                <option key={value} value={value}>
-                  {ARTIFACT_KIND_LABELS[value]}
-                </option>
-              ))}
-            </select>
+            />
+            {file && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {file.name} · {formatBytes(file.size)}
+              </p>
+            )}
+            {type === "systemd" && <SystemdLayoutGuide name={name} />}
           </div>
-        </div>
 
-        {!fixedDeviceType && (
-          <DeviceTypeChecklist
-            deviceTypes={deviceTypes}
-            selected={deviceTypeIds}
-            onChange={setDeviceTypeIds}
-            disabled={uploading}
-          />
-        )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="artifact-name">Name</Label>
+              <Input
+                id="artifact-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="e.g. MeteorCloud OS"
+                disabled={uploading}
+                readOnly={Boolean(basedOn)}
+                required
+              />
+            </div>
+            <div>
+              <Label htmlFor="artifact-version">Version</Label>
+              <Input
+                id="artifact-version"
+                value={version}
+                onChange={(event) => setVersion(event.target.value)}
+                placeholder="e.g. 1.1.0"
+                disabled={uploading}
+                required
+              />
+            </div>
+            <div>
+              <Label htmlFor="artifact-type">Kind</Label>
+              <select
+                id="artifact-type"
+                className={SELECT_CLASS}
+                value={type}
+                onChange={(event) => {
+                  const next = event.target.value as ArtifactKind;
+                  setType(next);
+                  // Install defaults belong to one kind: start over instead of sending another kind's.
+                  setSpecText(next === basedOn?.kind ? toSpecText(basedOn?.spec) : "");
+                }}
+                disabled={uploading || Boolean(basedOn)}
+              >
+                {/* A new version of a Docker image artifact keeps its kind; new uploads are files. */}
+                {(basedOn?.kind && !UPLOAD_KINDS.includes(basedOn.kind)
+                  ? [basedOn.kind, ...UPLOAD_KINDS]
+                  : UPLOAD_KINDS
+                ).map((value) => (
+                  <option key={value} value={value}>
+                    {ARTIFACT_KIND_LABELS[value]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
 
-        <div>
-          <Label htmlFor="artifact-description">Description</Label>
-          <Input
-            id="artifact-description"
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            placeholder="Optional release notes"
-            disabled={uploading}
-          />
-        </div>
+          {!fixedDeviceType && (
+            <DeviceTypeChecklist
+              deviceTypes={deviceTypes}
+              selected={deviceTypeIds}
+              onChange={setDeviceTypeIds}
+              disabled={uploading}
+            />
+          )}
 
-        {SPEC_EXAMPLES[type] && (
           <div>
-            <Label htmlFor="artifact-spec">Install defaults (JSON, optional)</Label>
-            <textarea
-              id="artifact-spec"
-              className="min-h-[96px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
-              value={specText}
-              onChange={(event) => setSpecText(event.target.value)}
-              placeholder={SPEC_EXAMPLES[type]}
-              spellCheck={false}
+            <Label htmlFor="artifact-description">Description</Label>
+            <Input
+              id="artifact-description"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              placeholder="Optional release notes"
               disabled={uploading}
             />
-            <p className="mt-1 text-xs text-muted-foreground">
-              Saved with this version and never changed afterwards: a change is a new version.
-            </p>
           </div>
-        )}
 
-        {canPublish && type === "os_image" && (
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={published}
-              onChange={(event) => setPublished(event.target.checked)}
-              disabled={uploading}
-            />
-            <span>
-              Show in Meteor Imager
-              <span className="block text-xs text-muted-foreground">
-                Anyone who can reach this server can list and download the image without signing in.
+          {SPEC_EXAMPLES[type] &&
+            (() => {
+              const field = (
+                <div>
+                  <Label htmlFor="artifact-spec">Install defaults (JSON, optional)</Label>
+                  <textarea
+                    id="artifact-spec"
+                    className="min-h-[96px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
+                    value={specText}
+                    onChange={(event) => setSpecText(event.target.value)}
+                    placeholder={SPEC_EXAMPLES[type]}
+                    spellCheck={false}
+                    disabled={uploading}
+                  />
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Saved with this version and never changed afterwards: a change is a new version.
+                  </p>
+                </div>
+              );
+              if (type !== "systemd") {
+                return field;
+              }
+              // Rarely needed for systemd: the unit name comes from the .service file.
+              return (
+                <details
+                  className="rounded-md border border-border px-3 py-2 text-sm"
+                  open={Boolean(specText.trim())}
+                >
+                  <summary className="cursor-pointer font-medium">Advanced settings</summary>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Not needed for most units. The unit name is the .service file&apos;s name, and
+                    the unit starts after install. Set <code>unit_name</code> to use another name,{" "}
+                    <code>&quot;start&quot;: false</code> to install it without starting, or a{" "}
+                    <code>health_check</code>.
+                  </p>
+                  <div className="mt-2">{field}</div>
+                </details>
+              );
+            })()}
+
+          {canPublish && type === "os_image" && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={published}
+                onChange={(event) => setPublished(event.target.checked)}
+                disabled={uploading}
+              />
+              <span>
+                Show in Meteor Imager
+                <span className="block text-xs text-muted-foreground">
+                  Anyone who can reach this server can list and download the image without signing
+                  in.
+                </span>
               </span>
-            </span>
-          </label>
-        )}
+            </label>
+          )}
+        </div>
 
         {progress && file && <UploadProgress fileName={file.name} state={progress} />}
 
@@ -324,9 +383,28 @@ export function ArtifactUploadDialog({
           <Button type="button" variant="ghost" onClick={onCancel}>
             {uploading ? "Cancel upload" : "Cancel"}
           </Button>
-          <Button type="submit" disabled={uploading}>
-            {uploading ? "Uploading…" : "Upload"}
-          </Button>
+          {review && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={uploading}
+              onClick={() => {
+                setReview(null);
+                setError(null);
+              }}
+            >
+              Back
+            </Button>
+          )}
+          {type === "systemd" && !review ? (
+            <Button type="submit" disabled={checking}>
+              {checking ? "Checking…" : "Next: review"}
+            </Button>
+          ) : (
+            <Button type="submit" disabled={uploading || Boolean(review?.problems.length)}>
+              {uploading ? "Uploading…" : "Upload"}
+            </Button>
+          )}
         </div>
       </form>
     </div>

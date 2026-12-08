@@ -13,13 +13,21 @@ its size, SHA-256 and whether it is executable; the spec is signed, and the devi
 every unpacked file against it.
 
 On the device the files are unpacked into ``/opt/meteor/apps/<unit name>/releases/<id>`` (root
-only) and ``/opt/meteor/apps/<unit name>/current`` points at the running version, so the unit
-refers to them at a path that stays the same between versions.
+only) and ``/opt/meteor/apps/<unit name>/current`` points at the running version. The unit names
+its files relative to the archive (``ExecStart=bin/run.sh``); the control plane rewrites them to
+that ``current`` path and adds what every bundle unit gets (see ``rewrite_unit``), so people never
+write a device path. A unit that already names ``/opt/meteor/apps/<name>/current/...`` works too.
+
+``inspect_systemd_upload`` reads an upload and reports every problem it finds, for the upload
+dialog's review step; ``read_systemd_upload`` is the same reading for an upload, refusing one with
+a problem.
 """
 
 from __future__ import annotations
 
 import io
+import json
+import posixpath
 import re
 import stat
 import zipfile
@@ -34,7 +42,51 @@ MAX_UNIT_BYTES = 256 * 1024
 BUNDLE_CONTENT_TYPE = "application/zip"
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 # The command of an Exec line: ExecStart=-/opt/meteor/apps/x/current/bin/run.sh --flag
-_EXEC_LINE = re.compile(r"^\s*Exec[A-Za-z]*\s*=\s*[-@:+!|]*(\S+)", re.MULTILINE)
+_EXEC_LINE = re.compile(r"^\s*Exec[A-Za-z]*\s*=\s*[-@:+!|]*(\"[^\"]*\"|'[^']*'|\S+)", re.MULTILINE)
+# The [Service] settings that run a command; the first word of the value is the program.
+EXEC_KEYS = frozenset(
+    {"ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost", "ExecReload", "ExecStop", "ExecStopPost"}
+)
+_EXEC_VALUE = re.compile(r"(\s*)([-@:+!|]*)(\"[^\"]*\"|'[^']*'|\S+)(.*)", re.DOTALL)
+# A word of a unit line: quoted (it may hold spaces) or not.
+_WORD = re.compile(r"\"([^\"]*)\"|'([^']*)'|([^\s\"']+)")
+# The spec's files go to the device's helper in one request of at most 512 KiB
+# (agent-go internal/localrpc DefaultMaxRequest); this leaves room for the rest of it.
+MAX_MANIFEST_BYTES = 400 * 1024
+ADDED_COMMENT = "# Added by MeteorCloud: the app's files, and a data folder kept between versions."
+
+
+@dataclass
+class UnitLine:
+    """A line of the unit the device installs; ``change`` says what the control plane did to it."""
+
+    text: str
+    change: str | None = None  # None, "rewritten" or "added"
+    was: str | None = None  # the uploaded line, for a rewritten one
+
+
+@dataclass
+class SystemdInspection:
+    """An uploaded systemd file, read: what it is, what the device gets, and what is wrong with it."""
+
+    kind: str  # "unit" or "bundle"
+    file_name: str
+    unit_path: str | None = None  # the unit's path in the archive
+    unit_name: str | None = None
+    app_dir: str | None = None
+    data_dir: str | None = None
+    unit: str | None = None  # as uploaded
+    lines: list[UnitLine] = field(default_factory=list)  # as installed
+    files: list[dict[str, object]] = field(default_factory=list)  # the spec's files
+    problems: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    # A bundle's content, for the upload.
+    contents: dict[str, bytes] = field(default_factory=dict, repr=False)
+    executable: set[str] = field(default_factory=set, repr=False)
+
+    @property
+    def installed_unit(self) -> str:
+        return "".join(line.text + "\n" for line in self.lines)
 
 
 @dataclass
@@ -80,52 +132,109 @@ def read_systemd_upload(
     ``unit_name`` is the spec's, if it has one. Raise ValidationAppError
     (``invalid_systemd_artifact``) for anything a device would refuse or could not run.
     """
-    if not is_archive(data, file_name):
-        check_unit(data, file_name or "The file")
+    found = inspect_systemd_upload(data, file_name, unit_name, limits)
+    if found.problems:
+        more = len(found.problems) - 1
+        raise _invalid(found.problems[0] + (f" ({more} more problem{'s' if more > 1 else ''})" if more else ""))
+    if found.kind == "unit":
+        if found.unit_path is None:
+            # Uploaded as a .service file: stored as it is.
+            return SystemdUpload(
+                content=data, file_name=found.file_name, content_type="text/plain", unit_name=unit_name
+            )
+        assert found.unit is not None and found.unit_name is not None
         return SystemdUpload(
-            content=data, file_name=file_name or "unit.service", content_type="text/plain", unit_name=unit_name
+            content=found.unit.encode(), file_name=found.unit_name, content_type="text/plain", unit_name=found.unit_name
         )
+    assert found.unit_name is not None
+    return SystemdUpload(
+        content=build_bundle(found.unit_name, found.installed_unit, found.contents, found.executable),
+        file_name=f"{found.unit_name.removesuffix('.service')}.zip",
+        content_type=BUNDLE_CONTENT_TYPE,
+        unit_name=found.unit_name,
+        files=found.files,
+    )
+
+
+def inspect_systemd_upload(
+    data: bytes, file_name: str | None, unit_name: str | None, limits: BundleLimits
+) -> SystemdInspection:
+    """Read an uploaded unit file or bundle; every problem a device would have is in ``problems``.
+
+    A problem that stops the reading (an archive that cannot be read, no unit) is the only one.
+    """
+    if not is_archive(data, file_name):
+        found = SystemdInspection(kind="unit", file_name=file_name or "unit.service", unit_name=unit_name)
+        try:
+            found.unit = check_unit(data, file_name or "The file")
+        except ValidationAppError as exc:
+            found.problems.append(exc.message)
+            return found
+        found.lines = [UnitLine(line) for line in found.unit.splitlines()]
+        found.warnings.append(
+            "A unit file on its own runs programs that are already on the device. To ship your script, Python "
+            "app or binary with it, upload a .zip or .tar.gz with the unit and those files."
+        )
+        return found
+
+    found = SystemdInspection(kind="bundle", file_name=file_name or "bundle.zip")
     try:
         entries = read_entries(data, file_name, limits, what="with a .service unit in it")
+        unit_path = _find_unit(entries.files)
     except ValidationAppError as exc:
-        raise _invalid(exc.message) from exc
-    files, executable = entries.files, entries.executable
-    unit_path = _find_unit(files)
+        found.problems.append(exc.message)
+        return found
+    files = dict(entries.files)
+    found.unit_path = unit_path
     name = unit_name or unit_path.rsplit("/", 1)[-1]
+    found.unit_name = name
     problem = unit_name_problem(name)
     if problem:
-        raise _invalid(f"{problem}. Name the unit file that way, or give unit_name in the spec.")
-    text = check_unit(files.pop(unit_path), unit_path)
+        found.problems.append(f"{problem}. Name the unit file that way, or give unit_name in the spec.")
+    unit_bytes = files.pop(unit_path)
+    try:
+        found.unit = check_unit(unit_bytes, unit_path)
+    except ValidationAppError as exc:
+        found.problems.append(exc.message)
+    found.contents = files
+    found.files = [
+        {"path": path, "size_bytes": len(content), "sha256": file_digest(content)}
+        for path, content in sorted(files.items())
+    ]
+    if found.unit is None or problem:
+        return found
     if not files:
         # Only the unit: it is a unit file.
-        return SystemdUpload(content=text.encode(), file_name=name, content_type="text/plain", unit_name=name)
+        found.kind = "unit"
+        found.lines = [UnitLine(line) for line in found.unit.splitlines()]
+        return found
 
-    _check_files(files, limits)
-    app_dir = systemd_app_dir(name)
-    _check_references(text, name, app_dir, files)
+    found.problems += _file_problems(files, limits)
+    found.app_dir = systemd_app_dir(name)
+    found.lines, unit_problems, found.warnings, found.data_dir = rewrite_unit(found.unit, name, files)
+    found.problems += unit_problems
     # Files the unit starts, scripts and binaries run even when the archive lost their mode
     # (a zip made on Windows).
+    app_dir = found.app_dir
     commands = {
-        match[1][len(app_dir) + 1 :] for match in _EXEC_LINE.finditer(text) if match[1].startswith(app_dir + "/")
+        program[len(app_dir) + 1 :]
+        for match in _EXEC_LINE.finditer(found.installed_unit)
+        if (program := _unquote(match[1])[1]).startswith(app_dir + "/")
     }
-    executable = {
+    found.executable = {
         path
         for path, content in files.items()
-        if path in executable or path in commands or content[:2] == b"#!" or content[:4] == b"\x7fELF"
+        if path in entries.executable or path in commands or content[:2] == b"#!" or content[:4] == b"\x7fELF"
     }
-    manifest: list[dict[str, object]] = []
-    for path, content in sorted(files.items()):
-        item: dict[str, object] = {"path": path, "size_bytes": len(content), "sha256": file_digest(content)}
-        if path in executable:
+    for item in found.files:
+        if item["path"] in found.executable:
             item["executable"] = True
-        manifest.append(item)
-    return SystemdUpload(
-        content=build_bundle(name, text, files, executable),
-        file_name=f"{name.removesuffix('.service')}.zip",
-        content_type=BUNDLE_CONTENT_TYPE,
-        unit_name=name,
-        files=manifest,
-    )
+    if len(json.dumps(found.files)) > MAX_MANIFEST_BYTES:
+        found.problems.append(
+            "The archive has too many files, or paths too long, for the device to check in one request. "
+            "Pack the app's files into fewer files (a Python wheel or a tar file the app unpacks, say)."
+        )
+    return found
 
 
 def _find_unit(files: dict[str, bytes]) -> str:
@@ -139,39 +248,204 @@ def _find_unit(files: dict[str, bytes]) -> str:
     return found[0]
 
 
-def _check_files(files: dict[str, bytes], limits: BundleLimits) -> None:
+def _folders(files: dict[str, bytes]) -> set[str]:
+    return {"/".join(path.split("/")[:end]) for path in files for end in range(1, path.count("/") + 1)}
+
+
+def _file_problems(files: dict[str, bytes], limits: BundleLimits) -> list[str]:
+    problems: list[str] = []
     if len(files) > limits.max_files:
-        raise _invalid(f"A bundle has at most {limits.max_files} files; this one has {len(files)}.")
+        problems.append(f"A bundle has at most {limits.max_files} files; this one has {len(files)}.")
     lowered: dict[str, str] = {}
     for path in files:
         problem = bundle_path_problem(path, frozenset())
         if problem:
-            raise _invalid(problem)
+            problems.append(problem)
         if "/" not in path and path.endswith(".service"):
-            raise _invalid(f"{path}: a bundle has one unit; put other .service files in a folder.")
+            problems.append(f"{path}: a bundle has one unit; put other .service files in a folder.")
         other = lowered.setdefault(path.lower(), path)
         if other != path:
-            raise _invalid(f"{other} and {path} differ only in upper and lower case.")
-    folders = {"/".join(path.split("/")[:end]) for path in files for end in range(1, path.count("/") + 1)}
-    clash = sorted(set(files) & folders)
-    if clash:
-        raise _invalid(f"{clash[0]} is a file and a folder.")
+            problems.append(f"{other} and {path} differ only in upper and lower case.")
+    problems += [f"{path} is a file and a folder." for path in sorted(set(files) & _folders(files))]
+    return problems
 
 
-def _check_references(text: str, name: str, app_dir: str, files: dict[str, bytes]) -> None:
-    """The unit runs something of the bundle, and every bundle path it names is there."""
-    folders = {"/".join(path.split("/")[:end]) for path in files for end in range(1, path.count("/") + 1)}
-    used = re.findall(re.escape(app_dir) + r"(/[^\s\"';]*)?", text)
-    if not used:
+def _relative(token: str) -> str | None:
+    """A path in the archive that ``token`` names relative to it (``bin/run.sh``, ``./run.sh``), or None."""
+    if not token or token.startswith(("/", "~", "%", "$", '"', "'")) or "://" in token:
+        return None
+    path = posixpath.normpath(token)
+    if path == ".":
+        return ""
+    if path.startswith("../") or path == "..":
+        return None
+    return path
+
+
+def rewrite_unit(text: str, name: str, files: dict[str, bytes]) -> tuple[list[UnitLine], list[str], list[str], str]:
+    """The unit a device installs for a bundle, its problems, its warnings and its data folder.
+
+    In [Service], a path relative to the archive becomes the path on the device:
+    - the program of an Exec line (``ExecStart=bin/run.sh``, or ``run.sh`` for a file at the root:
+      a bare name that is not in the archive is a command the device looks up, like ``python3``);
+    - an argument of an Exec line that is a file or folder of the archive (``app/main.py``);
+    - ``WorkingDirectory=`` and ``EnvironmentFile=``.
+    Then the [Service] section gets, after its header (so the unit's own settings win):
+    ``WorkingDirectory=`` the app's folder unless the unit sets one, ``StateDirectory=<name>``
+    unless it sets one, and ``Environment=METEOR_APP_DIR=... METEOR_DATA_DIR=...``.
+    Every path under the app's folder the unit names must be in the archive.
+    """
+    app_dir = systemd_app_dir(name)
+    app = name.removesuffix(".service")
+    folders = _folders(files)
+    problems: list[str] = []
+    warnings: list[str] = []
+    lines: list[UnitLine] = []
+    section = ""
+    service_at: int | None = None
+    has_workdir = False
+    state_dir: str | None = None
+    uses_bundle = False
+
+    def device_path(path: str) -> str:
+        return f"{app_dir}/{path}" if path else app_dir
+
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1]
+            lines.append(UnitLine(raw))
+            if section == "Service" and service_at is None:
+                service_at = len(lines)
+            continue
+        if section != "Service" or "=" not in raw or stripped.startswith(("#", ";")):
+            lines.append(UnitLine(raw))
+            continue
+        key, value = raw.split("=", 1)
+        key = key.strip()
+        new = value
+        if key in EXEC_KEYS:
+            new = _rewrite_exec(key, value, files, folders, app_dir, problems, warnings)
+        elif key == "WorkingDirectory" and value.strip():
+            has_workdir = True
+            prefix, path = _dash(value.strip())
+            relative = _relative(path)
+            if relative is not None:
+                if relative and relative not in folders:
+                    problems.append(f"WorkingDirectory={path}: the archive has no folder {relative}.")
+                else:
+                    new = prefix + device_path(relative)
+        elif key == "EnvironmentFile" and value.strip():
+            prefix, path = _dash(value.strip())
+            relative = _relative(path)
+            if relative is not None:
+                if relative not in files:
+                    problems.append(f"EnvironmentFile={path}: the archive has no file {relative}.")
+                else:
+                    new = prefix + device_path(relative)
+        elif key == "StateDirectory" and value.split() and state_dir is None:
+            state_dir = value.split()[0].split(":", 1)[0]
+        if new != value:
+            uses_bundle = True
+            lines.append(UnitLine(f"{key}={new}", change="rewritten", was=raw))
+        else:
+            lines.append(UnitLine(raw))
+
+    # Paths under the app's folder, written out or rewritten, are in the archive.
+    for line in lines:
+        if line.text.lstrip().startswith(("#", ";")):
+            continue  # systemd ignores comments, and so does this check
+        for path in _app_paths(line.text, app_dir):
+            uses_bundle = True
+            if path and path not in files and path not in folders:
+                problems.append(f"The unit uses {app_dir}/{path}, which is not in the archive.")
+    if not uses_bundle and warnings:
+        # It runs a path elsewhere that ends like one of the archive's files: that was meant.
+        problems += warnings
+        warnings = []
+    elif not uses_bundle and not problems:
         example = next((path for path in sorted(files) if files[path][:2] == b"#!"), sorted(files)[0])
-        raise _invalid(
-            f"{name} does not use the files next to it. On the device they are in {app_dir}/; "
-            f"run them from there, for example ExecStart={app_dir}/{example}"
+        problems.append(
+            f"{name} does not run anything from the archive. Name its files relative to the archive, "
+            f"for example ExecStart={example}"
         )
-    for suffix in used:
-        path = suffix.strip("/")
-        if path and path not in files and path not in folders:
-            raise _invalid(f"{name} uses {app_dir}/{path}, which is not in the archive.")
+
+    data_dir = f"/var/lib/{state_dir or app}"
+    if service_at is not None:
+        added = [ADDED_COMMENT]
+        if not has_workdir:
+            added.append(f"WorkingDirectory={app_dir}")
+        if state_dir is None:
+            added.append(f"StateDirectory={app}")
+        added.append(f"Environment=METEOR_APP_DIR={app_dir} METEOR_DATA_DIR={data_dir}")
+        lines[service_at:service_at] = [UnitLine(line, change="added") for line in added]
+    return lines, list(dict.fromkeys(problems)), list(dict.fromkeys(warnings)), data_dir
+
+
+def _app_paths(text: str, app_dir: str) -> list[str]:
+    """The paths under ``app_dir`` a unit line names (``""`` for the folder itself), quoted or not.
+
+    ``/opt/meteor/apps/x/current-old`` is not under ``/opt/meteor/apps/x/current``.
+    """
+    found = []
+    for match in _WORD.finditer(text):
+        word = next(group for group in match.groups() if group is not None)
+        for hit in re.finditer(re.escape(app_dir) + r"(?![^/;])", word):
+            found.append(word[hit.end() :].split(";", 1)[0].strip("/"))
+    return found
+
+
+def _unquote(word: str) -> tuple[str, str]:
+    """The quote around a word (or ``""``) and the word without it."""
+    if len(word) >= 2 and word[0] == word[-1] and word[0] in "\"'":
+        return word[0], word[1:-1]
+    return "", word
+
+
+def _dash(value: str) -> tuple[str, str]:
+    """A ``-`` prefix (ignore when missing) and the path after it."""
+    return ("-", value[1:]) if value.startswith("-") else ("", value)
+
+
+def _rewrite_exec(
+    key: str,
+    value: str,
+    files: dict[str, bytes],
+    folders: set[str],
+    app_dir: str,
+    problems: list[str],
+    warnings: list[str],
+) -> str:
+    """An Exec line's value with its archive paths on the device (see ``rewrite_unit``)."""
+    match = _EXEC_VALUE.fullmatch(value)
+    if not match:
+        return value
+    space, prefix, word, rest = match.groups()
+    quote, program = _unquote(word)
+    relative = _relative(program)
+    if relative is not None and ("/" in program or relative in files):
+        if relative in files:
+            word = f"{quote}{app_dir}/{relative}{quote}"
+        elif relative in folders or not relative:
+            problems.append(f"{key}={program}: {relative or 'the archive'} is a folder, not a program.")
+        else:
+            problems.append(f"{key}={program}: the archive has no file {relative}.")
+    elif program.startswith("/") and not program.startswith(app_dir + "/"):
+        shipped = next((path for path in sorted(files) if program.endswith("/" + path)), None)
+        if shipped:
+            warnings.append(
+                f"{key} runs {program}, which is not in the archive: the device runs that path as "
+                f"written. To run the archive's {shipped}, write {key}={shipped}"
+            )
+    out = []
+    at = 0
+    for found in _WORD.finditer(rest):
+        quote, token = _unquote(found[0])
+        path = _relative(token)
+        if path and "/" in token and (path in files or path in folders):
+            out.append(rest[at : found.start()] + f"{quote}{app_dir}/{path}{quote}")
+            at = found.end()
+    return space + prefix + word + "".join(out) + rest[at:]
 
 
 def build_bundle(unit_name: str, unit: str, files: dict[str, bytes], executable: set[str]) -> bytes:

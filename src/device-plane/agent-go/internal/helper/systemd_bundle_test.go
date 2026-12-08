@@ -2,6 +2,8 @@ package helper
 
 import (
 	"archive/zip"
+	"context"
+	"errors"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -325,5 +327,39 @@ func TestBundleRemovedWithItsUnit(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("other app: %v", err)
+	}
+}
+
+// Uninstall with delete_data of a unit without StateDirectory= and the like:
+// systemctl clean fails with "nothing to clean", and the unit still goes.
+// Any other clean failure keeps it.
+func TestUninstallWithDataOfUnitWithoutData(t *testing.T) {
+	for _, tc := range []struct {
+		out     string
+		removed bool
+	}{
+		{"Failed to clean unit demo.service: No matching resources found.", true},
+		{"Failed to clean unit demo.service: Unit demo.service is busy.", false},
+	} {
+		h, _ := bundleHost(t)
+		run := h.Run
+		h.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			out, err := run(ctx, name, args...)
+			if slices.Contains(args, "clean") {
+				return nil, finish(ctx, errors.New("exit status 1"), name, args, tc.out)
+			}
+			return out, err
+		}
+		if _, err := call(t, h, "systemd.install_bundle", demoBundle(t, h, "1")); err != nil {
+			t.Fatal(err)
+		}
+		_, err := call(t, h, "workload.uninstall", uninstall("systemd", "demo.service", "demo.service", true))
+		_, statErr := os.Stat(filepath.Join(h.AppsDir, "demo"))
+		if tc.removed && (err != nil || !os.IsNotExist(statErr)) {
+			t.Errorf("%q: err %v, files %v; want removed", tc.out, err, statErr)
+		}
+		if !tc.removed && (err == nil || statErr != nil) {
+			t.Errorf("%q: err %v, files %v; want kept with an error", tc.out, err, statErr)
+		}
 	}
 }

@@ -473,3 +473,58 @@ export async function downloadArtifactText(
   }
   return response.text();
 }
+
+/** A line of the unit the device installs: rewritten from the uploaded ``was``, or added. */
+export type SystemdUnitLine = {
+  text: string;
+  change: "rewritten" | "added" | null;
+  was: string | null;
+};
+
+/** An uploaded systemd file, read as an upload would read it; nothing is saved. */
+export type SystemdInspection = {
+  kind: "unit" | "bundle";
+  file_name: string;
+  /** The unit's path in the archive. */
+  unit_path: string | null;
+  unit_name: string | null;
+  /** Where the files are on the device, and the data folder kept between versions. */
+  app_dir: string | null;
+  data_dir: string | null;
+  /** The unit as uploaded. */
+  unit: string | null;
+  lines: SystemdUnitLine[];
+  files: { path: string; size_bytes: number; executable: boolean }[];
+  /** Would refuse the upload. */
+  problems: string[];
+  warnings: string[];
+};
+
+/** Read a .service file or a systemd bundle for the upload dialog's review step. */
+export async function inspectSystemdFile(
+  token: string,
+  organizationId: string,
+  file: File,
+  unitName?: string | null,
+): Promise<SystemdInspection> {
+  const form = new FormData();
+  form.set("file", file, file.name);
+  if (unitName) {
+    form.set("unit_name", unitName);
+  }
+  const response = await fetch(
+    `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/artifacts/systemd/inspect`,
+    { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form },
+  );
+  const text = await response.text();
+  const data = text ? (JSON.parse(text) as unknown) : null;
+  if (!response.ok) {
+    const body = data as { error?: { code?: string; message?: string } } | null;
+    throw new ApiError(
+      response.status,
+      body?.error?.code ?? "inspect_failed",
+      body?.error?.message ?? `Checking the file failed with status ${response.status}`,
+    );
+  }
+  return data as SystemdInspection;
+}

@@ -32,6 +32,9 @@ from app.artifacts.schemas import (
     StackSave,
     StackSaveResponse,
     StackUpdateOffer,
+    SystemdFileOut,
+    SystemdInspectResponse,
+    SystemdUnitLine,
 )
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -222,6 +225,40 @@ def import_stack_archive(
     """Read a stack archive for the builder: its Compose text, files and .env values. Nothing is saved."""
     return service.import_stack_archive(
         actor=current_user, organization_id=organization_id, data=file.file, file_name=file.filename
+    )
+
+
+@router.post("/systemd/inspect", response_model=SystemdInspectResponse)
+def inspect_systemd_file(
+    organization_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+    file: Annotated[UploadFile, File(description="A .service file, or a .zip or .tar.gz with the unit and its files")],
+    unit_name: Annotated[str | None, Form(description="The spec's unit_name, if it has one")] = None,
+) -> SystemdInspectResponse:
+    """Read a systemd file as an upload would: its files, the unit the device installs, and its problems.
+
+    Nothing is saved; an upload of the same file is refused when ``problems`` is not empty.
+    """
+    found = service.inspect_systemd_file(
+        actor=current_user,
+        organization_id=organization_id,
+        data=file.file,
+        file_name=file.filename,
+        unit_name=unit_name,
+    )
+    return SystemdInspectResponse(
+        kind=found.kind,  # type: ignore[arg-type]  # "unit" or "bundle"
+        file_name=found.file_name,
+        unit_path=found.unit_path,
+        unit_name=found.unit_name,
+        app_dir=found.app_dir,
+        data_dir=found.data_dir,
+        unit=found.unit,
+        lines=[SystemdUnitLine.model_validate(vars(line)) for line in found.lines],
+        files=[SystemdFileOut.model_validate(item) for item in found.files],
+        problems=found.problems,
+        warnings=found.warnings,
     )
 
 

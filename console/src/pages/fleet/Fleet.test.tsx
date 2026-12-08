@@ -424,7 +424,32 @@ describe("Artifacts", () => {
       within(dialog).getByLabelText(/^file$/i),
       new File(["unit"], "camera.service", { type: "text/plain" }),
     );
-    await user.click(within(dialog).getByRole("button", { name: /^upload$/i }));
+    // A systemd file is reviewed first.
+    vi.mocked(fleetApi.inspectSystemdFile).mockResolvedValue({
+      kind: "unit",
+      file_name: "camera.service",
+      unit_path: null,
+      unit_name: "camera.service",
+      app_dir: null,
+      data_dir: null,
+      unit: "[Service]\nExecStart=/usr/bin/camera\n",
+      lines: [
+        { text: "[Service]", change: null, was: null },
+        { text: "ExecStart=/usr/bin/camera", change: null, was: null },
+      ],
+      files: [],
+      problems: [],
+      warnings: [],
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Next: review" }));
+    expect(fleetApi.inspectSystemdFile).toHaveBeenCalledWith(
+      "token-123",
+      "org-1",
+      expect.any(File),
+      "camera.service",
+    );
+    const review = await screen.findByRole("dialog", { name: "Review camera.service" });
+    await user.click(within(review).getByRole("button", { name: /^upload$/i }));
     await waitFor(() => {
       expect(fleetApi.uploadArtifact).toHaveBeenCalledWith(
         "token-123",

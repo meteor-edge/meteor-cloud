@@ -171,6 +171,10 @@ func (h Host) systemdControl(ctx context.Context, _ localrpc.Peer, raw json.RawM
 	return nil, localrpc.Errorf(localrpc.CodeBadRequest, "action must be is_active, restart or remove")
 }
 
+// nothingToClean is how systemctl clean reports a unit without directories
+// to clean (org.freedesktop.systemd1.NothingToClean).
+const nothingToClean = "No matching resources found"
+
 // removeUnit stops, disables and deletes a unit file and the files of its
 // bundle, and forgets it. deleteData also removes the directories systemd
 // keeps for the unit (StateDirectory=, CacheDirectory=, LogsDirectory=, ...).
@@ -187,7 +191,10 @@ func (h Host) removeUnit(ctx context.Context, unit string, deleteData bool) erro
 	if installed && deleteData {
 		// Only while the unit is still loaded: systemd reads the directories
 		// from it. It is stopped, as clean requires.
-		if _, err := h.Run(ctx, "systemctl", "clean", "--what=all", "--", unit); err != nil {
+		// A unit without such directories has nothing to clean: systemd
+		// says "No matching resources found." and fails, which is fine.
+		if _, err := h.Run(ctx, "systemctl", "clean", "--what=all", "--", unit); err != nil &&
+			!strings.Contains(err.Error(), nothingToClean) {
 			return err
 		}
 	}

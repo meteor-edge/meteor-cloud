@@ -79,7 +79,7 @@ from app.artifacts.stacks import (
     secret_warnings,
     unmounted_file_warnings,
 )
-from app.artifacts.systemd_bundles import read_systemd_upload
+from app.artifacts.systemd_bundles import SystemdInspection, inspect_systemd_upload, read_systemd_upload
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
@@ -658,13 +658,7 @@ class ArtifactService:
             raise ValidationAppError(
                 "invalid_artifact_spec", "files are read from the uploaded bundle; leave them out of the spec."
             )
-        limit = self.settings.systemd_bundle_max_bytes
-        raw = data.read(limit + 1)
-        if len(raw) > limit:
-            raise ArtifactTooLargeError(limit)
-        if not raw:
-            raise AppError("artifact_empty", "The uploaded file is empty.", status_code=422)
-        limits = BundleLimits(max_bytes=limit, max_file_bytes=limit, max_files=self.settings.systemd_bundle_max_files)
+        raw, limits = self._read_systemd_file(data)
         given = spec.get("unit_name")
         upload = read_systemd_upload(raw, file_name, given.strip() if isinstance(given, str) else None, limits)
         if upload.unit_name and not given:
@@ -673,6 +667,33 @@ class ArtifactService:
             spec["files"] = upload.files
         validated = validate_artifact_spec(ArtifactKind.SYSTEMD, spec) if spec or payload.spec is not None else None
         return io.BytesIO(upload.content), upload.file_name, upload.content_type, validated
+
+    def _read_systemd_file(self, data: BinaryIO) -> tuple[bytes, BundleLimits]:
+        """An uploaded systemd file, at most the bundle limit, and the limits to read it with."""
+        limit = self.settings.systemd_bundle_max_bytes
+        raw = data.read(limit + 1)
+        if len(raw) > limit:
+            raise ArtifactTooLargeError(limit)
+        if not raw:
+            raise AppError("artifact_empty", "The uploaded file is empty.", status_code=422)
+        return raw, BundleLimits(
+            max_bytes=limit, max_file_bytes=limit, max_files=self.settings.systemd_bundle_max_files
+        )
+
+    def inspect_systemd_file(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        data: BinaryIO,
+        file_name: str | None,
+        unit_name: str | None,
+    ) -> SystemdInspection:
+        """Read a unit file or bundle as an upload would, for the upload dialog's review; nothing is saved."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        raw, limits = self._read_systemd_file(data)
+        return inspect_systemd_upload(raw, file_name, (unit_name or "").strip() or None, limits)
 
     @staticmethod
     def _version_spec(source: Artifact, given: dict[str, Any] | None) -> dict[str, Any] | None:

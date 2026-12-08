@@ -201,6 +201,10 @@ expect 0 '"containers":0' "meteor uninstalls the bundle with its data" -- as met
 	'{"kind":"systemd","key":"demo-bundle.service","name":"demo-bundle.service","delete_data":true}'
 expect 0 "" "the unit, its files and its data are gone" -- ctr sh -c \
 	"! test -e /etc/systemd/system/demo-bundle.service && ! test -e $app && ! test -e /var/lib/demo-bundle && ! systemctl is-active -q demo-bundle.service"
+# demo-app has no StateDirectory= or the like: systemctl clean finds nothing to clean.
+expect 0 '"containers":0' "a unit without data uninstalls with delete_data" -- as meteor helper call workload.uninstall \
+	'{"kind":"systemd","key":"demo-app.service","name":"demo-app.service","delete_data":true}'
+expect 0 "" "that unit is gone" -- ctr sh -c "! test -e /etc/systemd/system/demo-app.service"
 
 # Users (the console's add_user and set_password actions), under the helper's sandbox.
 key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR72aezhaCVWi/bpEuEaWtIh9MnmvRaBbdD7eAyFDAK ops'

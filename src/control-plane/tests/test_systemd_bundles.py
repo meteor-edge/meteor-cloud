@@ -22,7 +22,18 @@ from tests.deploy_helpers import deploy, desired
 from tests.storage import InMemoryObjectStorage
 
 APP = "/opt/meteor/apps/firstsystemd/current"
+# A unit that names the device path itself (still accepted as it is).
 UNIT = f"[Unit]\nDescription=Heartbeat\n\n[Service]\nExecStart={APP}/bin/firstsystemd.sh\nRestart=on-failure\n"
+# The way people write it: paths relative to the archive.
+RELATIVE_UNIT = "[Unit]\nDescription=Heartbeat\n\n[Service]\nExecStart=bin/firstsystemd.sh\nRestart=on-failure\n"
+# What the device installs for either.
+INSTALLED = (
+    "[Unit]\nDescription=Heartbeat\n\n[Service]\n"
+    "# Added by MeteorCloud: the app's files, and a data folder kept between versions.\n"
+    f"WorkingDirectory={APP}\nStateDirectory=firstsystemd\n"
+    f"Environment=METEOR_APP_DIR={APP} METEOR_DATA_DIR=/var/lib/firstsystemd\n"
+    f"ExecStart={APP}/bin/firstsystemd.sh\nRestart=on-failure\n"
+)
 SCRIPT = b"#!/usr/bin/env bash\necho hello\n"
 
 
@@ -56,7 +67,9 @@ def _tgz(entries: dict[str, tuple[bytes, int]]) -> bytes:
 
 
 # The layout people zip up: the unit in a folder of its own, the script without its mode bits.
-FIRST = _zip({"bin/firstsystemd.sh": SCRIPT, "systemd/firstsystemd.service": UNIT.encode(), "README.md": b"hi"})
+FIRST = _zip(
+    {"bin/firstsystemd.sh": SCRIPT, "systemd/firstsystemd.service": RELATIVE_UNIT.encode(), "README.md": b"hi"}
+)
 
 
 @pytest.fixture
@@ -118,13 +131,16 @@ def test_bundle_upload_is_checked_and_rewritten(
         entries = {info.filename: (archive.read(info), info.external_attr >> 16) for info in archive.infolist()}
     # The unit at the root under its unit name, then the files; modes the device can trust.
     assert list(entries) == ["firstsystemd.service", "README.md", "bin/firstsystemd.sh"]
-    assert entries["firstsystemd.service"] == (UNIT.encode(), stat.S_IFREG | 0o644)
+    # Its paths are the device's, and it gets the app and data folders.
+    assert entries["firstsystemd.service"] == (INSTALLED.encode(), stat.S_IFREG | 0o644)
     assert entries["bin/firstsystemd.sh"] == (SCRIPT, stat.S_IFREG | 0o755)
     assert entries["README.md"][1] == stat.S_IFREG | 0o644
 
-    # The same bundle uploaded again is the same zip, byte for byte.
+    # The same bundle uploaded again is the same zip, byte for byte; so is one written with device paths.
     again = _upload(client, org, FIRST, version="1.1").json()
     assert again["checksum_sha256"] == artifact["checksum_sha256"]
+    absolute = _zip({"bin/firstsystemd.sh": SCRIPT, "systemd/firstsystemd.service": UNIT.encode(), "README.md": b"hi"})
+    assert _upload(client, org, absolute, version="1.2").json()["checksum_sha256"] == artifact["checksum_sha256"]
 
 
 def test_tar_gz_bundle_keeps_executable_bits_and_drops_a_top_folder(client: TestClient, org: tuple[Any, dict]) -> None:
@@ -155,7 +171,22 @@ def test_tar_gz_bundle_keeps_executable_bits_and_drops_a_top_folder(client: Test
         (
             _zip({"firstsystemd.service": b"[Service]\nExecStart=/bin/true\n", "bin/run.sh": SCRIPT}),
             "x.zip",
-            "does not use",
+            "does not run anything from the archive",
+        ),
+        (
+            _zip({"firstsystemd.service": b"[Service]\nExecStart=/home/me/app/bin/run.sh\n", "bin/run.sh": SCRIPT}),
+            "x.zip",
+            "write ExecStart=bin/run.sh",
+        ),
+        (
+            _zip({"firstsystemd.service": f"[Service]\nExecStart={APP}-old/run.sh\n".encode(), "run.sh": SCRIPT}),
+            "x.zip",
+            "write ExecStart=run.sh",
+        ),
+        (
+            _zip({"firstsystemd.service": b"[Service]\nExecStart=bin/nope.sh\n", "bin/run.sh": SCRIPT}),
+            "x.zip",
+            "the archive has no file bin/nope.sh",
         ),
         (_zip({"firstsystemd.service": UNIT.encode(), "bin/other.sh": SCRIPT}), "x.zip", "not in the archive"),
         (
@@ -195,9 +226,14 @@ def test_spec_unit_name_names_the_bundle_unit(client: TestClient, org: tuple[Any
     assert response.status_code == 201, response.text
     assert response.json()["spec"]["unit_name"] == "heartbeat.service"
     assert response.json()["spec"]["start"] is False
-    # The file name says nothing then: the unit refers to the heartbeat directory.
-    wrong = _upload(client, org, FIRST, version="2", spec={"unit_name": "heartbeat.service"})
-    assert wrong.status_code == 422 and "does not use" in wrong.json()["error"]["message"]
+    # A unit written with relative paths takes any name.
+    renamed = _upload(client, org, FIRST, version="2", spec={"unit_name": "heartbeat.service"})
+    assert renamed.status_code == 201, renamed.text
+    # One written with another name's device paths is refused.
+    absolute = _zip({"firstsystemd.service": UNIT.encode(), "bin/firstsystemd.sh": SCRIPT})
+    wrong = _upload(client, org, absolute, version="3", spec={"unit_name": "heartbeat.service"})
+    assert wrong.status_code == 422
+    assert "write ExecStart=bin/firstsystemd.sh" in wrong.json()["error"]["message"]
 
 
 def test_archive_with_only_a_unit_is_a_unit_file(
@@ -249,10 +285,15 @@ def test_deploy_signs_the_files_and_skips_agents_without_bundles(
     artifact = _upload(client, org, FIRST).json()
     new = _register(client, org, "aa:bb:cc:dd:ee:01", "new-agent")
     old = _register(client, org, "aa:bb:cc:dd:ee:02", "old-agent")
+    silent = _register(client, org, "aa:bb:cc:dd:ee:03", "silent-agent")
     for device_id, features in ((new["device_id"], ["systemd_bundle"]), (old["device_id"], ["host_access"])):
         row = db_session.get(Device, uuid.UUID(device_id))
         assert row is not None
         row.metadata_ = {"capabilities": {"systemd": True, "deploy_kinds": ["systemd"], "deploy_features": features}}
+    # silent-agent never said what it supports.
+    row = db_session.get(Device, uuid.UUID(silent["device_id"]))
+    assert row is not None
+    row.metadata_ = {}
     db_session.commit()
 
     refused = client.post(
@@ -267,10 +308,160 @@ def test_deploy_signs_the_files_and_skips_agents_without_bundles(
     assert refused.status_code == 422, refused.text
     assert refused.json()["error"]["code"] == "override_not_allowed"
 
-    created = deploy(client, org_obj.id, headers, artifact, [new["device_id"], old["device_id"]])
+    created = deploy(client, org_obj.id, headers, artifact, [new["device_id"], old["device_id"], silent["device_id"]])
     rows = {row["device_id"]: row for row in created["devices"]}
     assert rows[old["device_id"]]["status"] == "skipped"
     assert "too old" in rows[old["device_id"]]["last_error"]
+    assert rows[silent["device_id"]]["status"] == "skipped"
+    assert "has not reported" in rows[silent["device_id"]]["last_error"]
     item = desired(client, {"Authorization": f"Bearer {new['device_token']}"})
     assert item["spec"]["files"] == artifact["spec"]["files"]
     assert item["artifact_sha256"] == artifact["checksum_sha256"]
+
+
+def _inspect(client: TestClient, org: tuple[Any, dict], content: bytes, file_name: str = "firstsystemd.zip", **form):
+    org_obj, headers = org
+    return client.post(
+        f"/api/v1/organizations/{org_obj.id}/artifacts/systemd/inspect",
+        headers=headers,
+        data=form,
+        files={"file": (file_name, content, "application/octet-stream")},
+    )
+
+
+def test_inspect_shows_the_files_and_the_unit_the_device_installs(
+    client: TestClient, org: tuple[Any, dict], db_session: Session
+) -> None:
+    response = _inspect(client, org, FIRST)
+    assert response.status_code == 200, response.text
+    found = response.json()
+    assert found["kind"] == "bundle"
+    assert found["unit_path"] == "systemd/firstsystemd.service"
+    assert found["unit_name"] == "firstsystemd.service"
+    assert found["app_dir"] == APP
+    assert found["data_dir"] == "/var/lib/firstsystemd"
+    assert found["unit"] == RELATIVE_UNIT
+    assert found["files"] == [
+        {"path": "README.md", "size_bytes": 2, "executable": False},
+        {"path": "bin/firstsystemd.sh", "size_bytes": len(SCRIPT), "executable": True},
+    ]
+    assert "".join(line["text"] + "\n" for line in found["lines"]) == INSTALLED
+    rewritten = [line for line in found["lines"] if line["change"] == "rewritten"]
+    assert rewritten == [
+        {"text": f"ExecStart={APP}/bin/firstsystemd.sh", "change": "rewritten", "was": "ExecStart=bin/firstsystemd.sh"}
+    ]
+    assert [line["text"] for line in found["lines"] if line["change"] == "added"][1:] == [
+        f"WorkingDirectory={APP}",
+        "StateDirectory=firstsystemd",
+        f"Environment=METEOR_APP_DIR={APP} METEOR_DATA_DIR=/var/lib/firstsystemd",
+    ]
+    assert found["problems"] == [] and found["warnings"] == []
+    # Nothing was saved.
+    assert db_session.query(Artifact).count() == 0
+
+
+def test_inspect_lists_every_problem_instead_of_refusing(client: TestClient, org: tuple[Any, dict]) -> None:
+    unit = b"[Service]\nExecStart=/home/me/Firstsystemd/bin/firstsystemd.sh\nEnvironmentFile=conf/missing.env\n"
+    archive = _zip({"systemd/firstsystemd.service": unit, "bin/firstsystemd.sh": SCRIPT, "Bin/x": b"", "bin/X": b""})
+    found = _inspect(client, org, archive).json()
+    assert [path["path"] for path in found["files"]] == ["Bin/x", "bin/X", "bin/firstsystemd.sh"]
+    problems = "\n".join(found["problems"])
+    assert "EnvironmentFile=conf/missing.env: the archive has no file conf/missing.env." in problems
+    # The unit uses the env file path, so the program is a warning, not the only problem.
+    assert any("write ExecStart=bin/firstsystemd.sh" in text for text in found["problems"] + found["warnings"])
+    # The same file is refused at upload with the first problem.
+    assert _upload(client, org, archive).status_code == 422
+
+    # A file that is not a bundle at all: the one problem that stops the reading.
+    broken = _inspect(client, org, b"PK\x03\x04 not really", file_name="x.zip").json()
+    assert broken["kind"] == "bundle" and len(broken["problems"]) == 1 and broken["files"] == []
+
+
+def test_inspect_a_unit_file(client: TestClient, org: tuple[Any, dict]) -> None:
+    found = _inspect(client, org, UNIT.encode(), file_name="firstsystemd.service").json()
+    assert found["kind"] == "unit" and found["problems"] == [] and found["files"] == []
+    assert [line["text"] for line in found["lines"]] == UNIT.splitlines()
+    assert "already on the device" in found["warnings"][0]
+    bad = _inspect(client, org, b"[Unit]\n", file_name="x.service").json()
+    assert "[Service]" in bad["problems"][0]
+
+
+def test_inspect_needs_upload_rights(client: TestClient, org: tuple[Any, dict], db_session: Session) -> None:
+    org_obj, _ = org
+    response = client.post(
+        f"/api/v1/organizations/{org_obj.id}/artifacts/systemd/inspect",
+        files={"file": ("x.zip", FIRST, "application/octet-stream")},
+    )
+    assert response.status_code == 401
+    create_user(db_session, email="stranger@example.com")
+    stranger = auth_header(client, "stranger@example.com")
+    response = client.post(
+        f"/api/v1/organizations/{org_obj.id}/artifacts/systemd/inspect",
+        headers=stranger,
+        files={"file": ("x.zip", FIRST, "application/octet-stream")},
+    )
+    assert response.status_code in (403, 404)
+
+
+@pytest.mark.parametrize(
+    ("line", "installed"),
+    [
+        ("ExecStart=bin/run.sh --flag", f"ExecStart={APP}/bin/run.sh --flag"),
+        ("ExecStart=./bin/run.sh", f"ExecStart={APP}/bin/run.sh"),
+        ("ExecStart=-run.sh", f"ExecStart=-{APP}/run.sh"),
+        ("ExecStartPre=+bin/run.sh", f"ExecStartPre=+{APP}/bin/run.sh"),
+        ("ExecStart=/usr/bin/python3 app/main.py", f"ExecStart=/usr/bin/python3 {APP}/app/main.py"),
+        ('ExecStart="bin/my tool" "app/my file.py"', f'ExecStart="{APP}/bin/my tool" "{APP}/app/my file.py"'),
+        # A bare name not in the archive is a command the device looks up; main.py runs from the app folder.
+        ("ExecStart=python3 main.py", "ExecStart=python3 main.py"),
+        ("ExecStart=/usr/bin/env FOO=bar/baz bin/run.sh", f"ExecStart=/usr/bin/env FOO=bar/baz {APP}/bin/run.sh"),
+        ("WorkingDirectory=app", f"WorkingDirectory={APP}/app"),
+        ("WorkingDirectory=.", f"WorkingDirectory={APP}"),
+        ("EnvironmentFile=-conf/app.env", f"EnvironmentFile=-{APP}/conf/app.env"),
+    ],
+)
+def test_rewrite_names_archive_paths_on_the_device(line: str, installed: str) -> None:
+    from app.artifacts.systemd_bundles import rewrite_unit
+
+    files = {
+        "run.sh": SCRIPT,
+        "main.py": b"",
+        "bin/run.sh": SCRIPT,
+        "bin/my tool": SCRIPT,
+        "app/main.py": b"",
+        "app/my file.py": b"",
+        "conf/app.env": b"",
+    }
+    unit = f"[Service]\n{line}\nExecStartPost={APP}/run.sh\n"
+    lines, problems, _, _ = rewrite_unit(unit, "firstsystemd.service", files)
+    assert problems == []
+    assert installed in [item.text for item in lines]
+
+
+def test_rewrite_leaves_other_sections_and_the_units_own_settings() -> None:
+    from app.artifacts.systemd_bundles import rewrite_unit
+
+    unit = (
+        "[Unit]\nDescription=bin/run.sh\n\n[Service]\nWorkingDirectory=/srv\nStateDirectory=other extra\n"
+        "# ExecStart=bin/old.sh\n; see /opt/meteor/apps/x/current/...\nExecStart=bin/run.sh\n\n"
+        "[Install]\nWantedBy=multi-user.target\n"
+    )
+    lines, problems, _, data_dir = rewrite_unit(unit, "x.service", {"bin/run.sh": SCRIPT})
+    texts = [item.text for item in lines]
+    assert problems == [] and data_dir == "/var/lib/other"
+    # Comments and other sections are kept as they are, and a path in a comment is not checked.
+    assert "Description=bin/run.sh" in texts and "# ExecStart=bin/old.sh" in texts
+    added = [item.text for item in lines if item.change == "added"]
+    assert added[1:] == [
+        f"Environment=METEOR_APP_DIR={APP.replace('firstsystemd', 'x')} METEOR_DATA_DIR=/var/lib/other"
+    ]
+
+
+def test_a_manifest_too_large_for_the_device_is_refused() -> None:
+    from app.artifacts.stack_bundles import BundleLimits
+    from app.artifacts.systemd_bundles import inspect_systemd_upload
+
+    files = {f"lib/{'d' * 200}/{index:04}.py": b"" for index in range(1800)}
+    archive = _zip({"x.service": b"[Service]\nExecStart=/usr/bin/python3 lib\n", **files})
+    found = inspect_systemd_upload(archive, "x.zip", None, BundleLimits(10**8, 10**8, 2000))
+    assert any("too many files" in problem for problem in found.problems)

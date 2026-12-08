@@ -305,10 +305,21 @@ class DeploymentService:
 
     @staticmethod
     def missing_feature(device: Device, spec: dict[str, Any]) -> str | None:
-        """Why the device's agent would ignore a setting of the Deploy, or None (also when it never said)."""
+        """Why the device's agent would ignore a setting of the Deploy, or None.
+
+        None also when the agent never said what it supports, except for a systemd bundle.
+        """
         caps = (device.metadata_ or {}).get("capabilities")
+        bundle = bool(spec.get("unit_name") and spec.get("files"))
         if not isinstance(caps, dict) or not isinstance(caps.get("deploy_kinds"), list):
-            return None
+            # Nothing reported: assume it can, except a systemd bundle, which an agent that does
+            # not say so would install as the unit file.
+            return (
+                f"The agent on {device.name} has not reported what it supports, so it may be too old for a "
+                "systemd bundle. Update meteorcli on the device."
+                if bundle
+                else None
+            )
         needed = set()
         if spec.get("registry"):
             needed.add("registry")
@@ -318,7 +329,7 @@ class DeploymentService:
             needed.add("compose_secrets")
         elif any(spec.get(key) for key in ("volumes", "resources", "secret_env")):
             needed.add("run_options")
-        if spec.get("unit_name") and spec.get("files"):
+        if bundle:
             # An older agent would install the bundle's zip as the unit file.
             needed.add("systemd_bundle")
         if not spec.get("project_name") and any(spec.get(key) for key in ("devices", "binds", "privileged")):

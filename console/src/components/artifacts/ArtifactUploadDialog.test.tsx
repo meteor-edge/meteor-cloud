@@ -1,17 +1,46 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { uploadArtifact, type Artifact, type DeviceType } from "@/api/fleet";
+import {
+  inspectSystemdFile,
+  uploadArtifact,
+  type Artifact,
+  type DeviceType,
+  type SystemdInspection,
+} from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
 
-vi.mock("@/api/fleet", () => ({ uploadArtifact: vi.fn() }));
+vi.mock("@/api/fleet", () => ({ uploadArtifact: vi.fn(), inspectSystemdFile: vi.fn() }));
 
 // Braces matter: a function returned from beforeEach (the mock) is run as its cleanup.
 beforeEach(() => {
   vi.mocked(uploadArtifact).mockReset();
+  vi.mocked(inspectSystemdFile).mockReset();
 });
+
+const APP = "/opt/meteor/apps/camera/current";
+const inspection: SystemdInspection = {
+  kind: "bundle",
+  file_name: "camera.zip",
+  unit_path: "systemd/camera.service",
+  unit_name: "camera.service",
+  app_dir: APP,
+  data_dir: "/var/lib/camera",
+  unit: "[Service]\nExecStart=bin/run.sh\n",
+  lines: [
+    { text: "[Service]", change: null, was: null },
+    { text: `WorkingDirectory=${APP}`, change: "added", was: null },
+    { text: `ExecStart=${APP}/bin/run.sh`, change: "rewritten", was: "ExecStart=bin/run.sh" },
+  ],
+  files: [
+    { path: "bin/run.sh", size_bytes: 20, executable: true },
+    { path: "app/main.py", size_bytes: 10, executable: false },
+  ],
+  problems: [],
+  warnings: [],
+};
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -76,17 +105,32 @@ describe("ArtifactUploadDialog", () => {
     const { user } = setup();
     expect(screen.queryByLabelText(/Install defaults/)).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
-    // A unit file or a bundle: the hint says where a bundle's files end up.
-    expect(screen.getByText("/opt/meteor/apps/<unit name>/current/")).toBeInTheDocument();
+    // A unit file or a bundle: the guide shows how to lay out the zip.
+    const guide = screen.getByLabelText("How to lay out a systemd zip");
+    expect(guide).toHaveTextContent("ExecStart=bin/run.sh");
+    // Example zips to start from, made in the browser.
+    const createObjectURL = vi.fn(() => "blob:example");
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await user.click(within(guide).getByRole("button", { name: "Bash example" }));
+    expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+    expect(click).toHaveBeenCalledOnce();
     const spec = screen.getByLabelText(/Install defaults/);
 
     fireEvent.change(spec, { target: { value: "[1]" } });
-    await beginUpload(user);
+    await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
+    await user.type(screen.getByLabelText("Version"), "1.0");
+    await user.click(screen.getByRole("button", { name: "Next: review" }));
     expect(await screen.findByText("Install defaults must be a JSON object.")).toBeInTheDocument();
+    expect(inspectSystemdFile).not.toHaveBeenCalled();
     expect(uploadArtifact).not.toHaveBeenCalled();
 
     fireEvent.change(spec, { target: { value: '{"unit_name": "camera.service"}' } });
-    await user.click(screen.getByRole("button", { name: "Upload" }));
+    vi.mocked(inspectSystemdFile).mockResolvedValue(inspection);
+    await user.click(screen.getByRole("button", { name: "Next: review" }));
+    expect(vi.mocked(inspectSystemdFile).mock.calls[0][3]).toBe("camera.service");
+    await user.click(await screen.findByRole("button", { name: "Upload" }));
     await waitFor(() => expect(uploadArtifact).toHaveBeenCalled());
     expect(vi.mocked(uploadArtifact).mock.calls[0][2]).toMatchObject({
       kind: "systemd",
@@ -192,5 +236,68 @@ describe("ArtifactUploadDialog", () => {
     const event = new Event("beforeunload", { cancelable: true });
     fireEvent(window, event);
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("reviews a systemd zip before uploading it: its tree and the unit the device installs", async () => {
+    vi.mocked(inspectSystemdFile).mockResolvedValue(inspection);
+    vi.mocked(uploadArtifact).mockResolvedValue({ id: "a" } as Artifact);
+    const { user, onUploaded } = setup();
+    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
+    await user.type(screen.getByLabelText("Version"), "1.0");
+    await user.click(screen.getByRole("button", { name: "Next: review" }));
+    expect(await screen.findByText(/Ready: 2 files and camera.service/)).toBeInTheDocument();
+    const tree = screen.getByRole("tree", { name: "Files in the archive" });
+    for (const text of ["systemd/", "camera.service", "bin/", "run.sh", "app/", "main.py"]) {
+      expect(tree).toHaveTextContent(text);
+    }
+    expect(screen.getByText("executable")).toBeInTheDocument();
+    // The uploaded line and the one the device gets.
+    const unit = within(screen.getByRole("region", { name: "Unit on the device" }));
+    expect(unit.getByText("ExecStart=bin/run.sh")).toBeInTheDocument();
+    expect(unit.getByText(`ExecStart=${APP}/bin/run.sh`)).toBeInTheDocument();
+    expect(screen.getByText(/1 path written for the device, 1 line added/)).toBeInTheDocument();
+    expect(uploadArtifact).not.toHaveBeenCalled();
+    // Back keeps the form; reviewing again reads the file again.
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByLabelText("Version")).toHaveValue("1.0");
+    await user.click(screen.getByRole("button", { name: "Next: review" }));
+    await user.click(await screen.findByRole("button", { name: "Upload" }));
+    await waitFor(() => expect(onUploaded).toHaveBeenCalled());
+    expect(inspectSystemdFile).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(uploadArtifact).mock.calls[0][2]).toMatchObject({ kind: "systemd" });
+  });
+
+  it("does not upload a systemd file with problems", async () => {
+    vi.mocked(inspectSystemdFile).mockResolvedValue({
+      ...inspection,
+      problems: ["ExecStart runs /home/me/run.sh, which is not in the archive."],
+      warnings: ["Something to know."],
+    });
+    const { user } = setup();
+    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
+    await user.type(screen.getByLabelText("Version"), "1.0");
+    await user.click(screen.getByRole("button", { name: "Next: review" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "ExecStart runs /home/me/run.sh, which is not in the archive.",
+    );
+    expect(screen.getByText("Something to know.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
+  });
+
+  it("reports a file the server could not check and stays on the form", async () => {
+    vi.mocked(inspectSystemdFile).mockRejectedValue(
+      new ApiError(413, "artifact_too_large", "The file exceeds the maximum artifact size."),
+    );
+    const { user } = setup();
+    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
+    await user.type(screen.getByLabelText("Version"), "1.0");
+    await user.click(screen.getByRole("button", { name: "Next: review" }));
+    expect(
+      await screen.findByText("The file exceeds the maximum artifact size."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next: review" })).toBeEnabled();
   });
 });
