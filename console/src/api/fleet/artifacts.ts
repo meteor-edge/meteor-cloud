@@ -512,9 +512,13 @@ export async function inspectSystemdFile(
   file: File,
   unitName?: string | null,
   keepLogs = true,
+  artifactName?: string,
 ): Promise<SystemdInspection> {
   const form = new FormData();
   form.set("file", file, file.name);
+  if (artifactName) {
+    form.set("name", artifactName);
+  }
   if (!keepLogs) {
     form.set("keep_logs", "false");
   }

@@ -240,6 +240,7 @@ def inspect_systemd_file(
     file: Annotated[UploadFile, File(description="A .service file, or a .zip or .tar.gz with the unit and its files")],
     unit_name: Annotated[str | None, Form(description="The spec's unit_name, if it has one")] = None,
     keep_logs: Annotated[bool, Form(description="As for an upload")] = True,
+    name: Annotated[str | None, Form(description="The artifact's name: names a unit file's unit")] = None,
 ) -> SystemdInspectResponse:
     """Read a systemd file as an upload would: its files, the unit the device installs, and its problems.
 
@@ -252,6 +253,7 @@ def inspect_systemd_file(
         file_name=file.filename,
         unit_name=unit_name,
         keep_logs=keep_logs,
+        artifact_name=name,
     )
     return SystemdInspectResponse(
         kind=found.kind,  # type: ignore[arg-type]  # "unit" or "bundle"

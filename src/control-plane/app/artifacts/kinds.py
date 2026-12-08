@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import enum
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -290,6 +291,23 @@ def unit_name_problem(name: str) -> str | None:
     if name.startswith("meteorcli"):
         return "meteorcli units belong to the device agent"
     return None
+
+
+def default_unit_name(file_name: str | None, artifact_name: str) -> str:
+    """The unit name of a systemd artifact that does not give one.
+
+    The uploaded file's name when it is a unit name (``camera.service``), else one made from the
+    artifact's name (``My Camera`` → ``my-camera.service``).
+    """
+    base = (file_name or "").rsplit("/", 1)[-1]
+    if base.endswith(".service") and not unit_name_problem(base):
+        return base
+    plain = unicodedata.normalize("NFKD", artifact_name.rsplit("/", 1)[-1]).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9._-]+", "-", plain.lower())
+    slug = re.sub(r"^[^a-z0-9]+", "", slug.removesuffix(".service"))[:54].rstrip("-._")
+    if not slug or slug.startswith("meteorcli"):
+        slug = f"app-{slug}".rstrip("-")[:54].rstrip("-._")
+    return f"{slug}.service"
 
 
 def systemd_app_dir(unit_name: str) -> str:

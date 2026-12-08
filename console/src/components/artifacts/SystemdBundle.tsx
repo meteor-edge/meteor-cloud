@@ -240,7 +240,7 @@ export function SystemdReview({ found }: { found: SystemdInspection }) {
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" aria-hidden />
           {found.kind === "bundle"
             ? `Ready: ${found.files.length} file${found.files.length === 1 ? "" : "s"} and ${found.unit_name}.`
-            : "Ready: a unit file."}
+            : `Ready: a unit file, installed as ${found.unit_name ?? "its file name"}.`}
         </p>
       )}
       {found.warnings.length > 0 && (

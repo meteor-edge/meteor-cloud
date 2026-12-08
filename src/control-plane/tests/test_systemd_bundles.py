@@ -380,6 +380,9 @@ def test_inspect_lists_every_problem_instead_of_refusing(client: TestClient, org
 def test_inspect_a_unit_file(client: TestClient, org: tuple[Any, dict]) -> None:
     found = _inspect(client, org, UNIT.encode(), file_name="firstsystemd.service").json()
     assert found["kind"] == "unit" and found["problems"] == [] and found["files"] == []
+    assert found["unit_name"] == "firstsystemd.service"
+    named = _inspect(client, org, UNIT.encode(), file_name="Unit (1).service", name="My Camera").json()
+    assert named["unit_name"] == "my-camera.service"
     assert [line["text"] for line in found["lines"]] == UNIT.splitlines()
     assert "already on the device" in found["warnings"][0]
     bad = _inspect(client, org, b"[Unit]\n", file_name="x.service").json()
@@ -504,3 +507,43 @@ def test_without_logs_the_output_is_dropped_and_errors_kept(
     # A unit file is stored as it is.
     plain = _inspect(client, org, UNIT.encode(), file_name="firstsystemd.service", keep_logs="false").json()
     assert any("applies to a zip only" in warning for warning in plain["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("file_name", "name", "unit_name"),
+    [
+        ("firstsystemd.service", "Heartbeat", "firstsystemd.service"),
+        # A name the device would refuse (a browser's "(1)", upper case): the artifact's name.
+        ("Camera (1).service", "My Camera", "my-camera.service"),
+        ("unit.txt", "Ünïcode App", "unicode-app.service"),
+    ],
+)
+def test_a_unit_file_gets_its_unit_name_without_asking(
+    client: TestClient, org: tuple[Any, dict], file_name: str, name: str, unit_name: str
+) -> None:
+    org_obj, headers = org
+    response = client.post(
+        f"/api/v1/organizations/{org_obj.id}/artifacts",
+        headers=headers,
+        data={"name": name, "version": "1.0", "kind": "systemd"},
+        files={"file": (file_name, UNIT.encode(), "application/octet-stream")},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["spec"] == {"unit_name": unit_name, "start": True}
+
+
+def test_deploying_a_unit_uploaded_without_a_unit_name(
+    client: TestClient, org: tuple[Any, dict], db_session: Session
+) -> None:
+    org_obj, headers = org
+    artifact = _upload(client, org, UNIT.encode(), file_name="firstsystemd.service").json()
+    # As uploaded before unit names were set at upload.
+    row = db_session.get(Artifact, uuid.UUID(artifact["id"]))
+    assert row is not None
+    row.spec = None
+    db_session.commit()
+    device = _register(client, org, "aa:bb:cc:dd:ee:09", "pi")
+    created = deploy(client, org_obj.id, headers, artifact, [device["device_id"]])
+    assert created["devices"][0]["status"] != "skipped", created
+    item = desired(client, {"Authorization": f"Bearer {device['device_token']}"})
+    assert item["spec"]["unit_name"] == "firstsystemd.service"

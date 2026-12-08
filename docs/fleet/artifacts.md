@@ -267,7 +267,9 @@ once there are none. The upload checks again.
 
 What the upload checks and does:
 
-- The unit name is the unit file's name, or `unit_name` in the install defaults. It is lowercase
+- The unit name is `unit_name` in the install defaults if given, else the unit file's name, else
+  one made from the artifact's name (`My Camera` → `my-camera.service`); nobody has to type it.
+  A systemd artifact uploaded before this without a unit name gets one the same way at Deploy. It is lowercase
   letters, digits, `.`, `_` and `-`, ends in `.service`, at most 63 characters, never
   `meteorcli*`. It names the bundle's directory, so a Deploy or a new version cannot change it.
 - The unit must run something of the bundle, and every path it names in the bundle must be

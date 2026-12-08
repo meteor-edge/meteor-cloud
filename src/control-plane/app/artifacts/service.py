@@ -25,6 +25,7 @@ from app.artifacts.image_digest import DigestResolutionError, parse_reference, r
 from app.artifacts.kinds import (
     ArtifactKind,
     ArtifactSource,
+    default_unit_name,
     host_access_problem,
     stack_host_access,
     stack_host_needs,
@@ -666,8 +667,10 @@ class ArtifactService:
         upload = read_systemd_upload(
             raw, file_name, given.strip() if isinstance(given, str) else None, limits, keep_logs=keep_logs
         )
-        if upload.unit_name and not given:
-            spec["unit_name"] = upload.unit_name
+        if not given:
+            # Nothing to ask for: the bundle's unit file, the uploaded .service file or the
+            # artifact's name names the unit.
+            spec["unit_name"] = upload.unit_name or default_unit_name(file_name, payload.name)
         if upload.files:
             spec["files"] = upload.files
         validated = validate_artifact_spec(ArtifactKind.SYSTEMD, spec) if spec or payload.spec is not None else None
@@ -694,12 +697,17 @@ class ArtifactService:
         file_name: str | None,
         unit_name: str | None,
         keep_logs: bool = True,
+        artifact_name: str | None = None,
     ) -> SystemdInspection:
         """Read a unit file or bundle as an upload would, for the upload dialog's review; nothing is saved."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.create")
         raw, limits = self._read_systemd_file(data)
-        return inspect_systemd_upload(raw, file_name, (unit_name or "").strip() or None, limits, keep_logs=keep_logs)
+        found = inspect_systemd_upload(raw, file_name, (unit_name or "").strip() or None, limits, keep_logs=keep_logs)
+        if found.kind == "unit" and not found.unit_name and not found.problems:
+            # As the upload names it.
+            found.unit_name = default_unit_name(file_name, artifact_name or "")
+        return found
 
     @staticmethod
     def _version_spec(source: Artifact, given: dict[str, Any] | None) -> dict[str, Any] | None:

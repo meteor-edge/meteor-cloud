@@ -148,6 +148,7 @@ export function ArtifactUploadDialog({
             file,
             typeof unitName === "string" ? unitName : null,
             keepLogs,
+            name,
           ),
         );
       } catch (err) {
@@ -367,10 +368,10 @@ export function ArtifactUploadDialog({
                 >
                   <summary className="cursor-pointer font-medium">Advanced settings</summary>
                   <p className="mt-2 text-xs text-muted-foreground">
-                    Not needed for most units. The unit name is the .service file&apos;s name, and
-                    the unit starts after install. Set <code>unit_name</code> to use another name,{" "}
-                    <code>&quot;start&quot;: false</code> to install it without starting, or a{" "}
-                    <code>health_check</code>.
+                    Not needed for most units. The unit is named after the .service file (or the
+                    Name above), and the unit starts after install. Set <code>unit_name</code> to
+                    use another name, <code>&quot;start&quot;: false</code> to install it without
+                    starting, or a <code>health_check</code>.
                   </p>
                   <div className="mt-2">{field}</div>
                 </details>

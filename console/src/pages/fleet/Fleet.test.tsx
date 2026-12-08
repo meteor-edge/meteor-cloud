@@ -448,6 +448,7 @@ describe("Artifacts", () => {
       expect.any(File),
       "camera.service",
       true,
+      "camera",
     );
     const review = await screen.findByRole("dialog", { name: "Review camera.service" });
     await user.click(within(review).getByRole("button", { name: /^upload$/i }));

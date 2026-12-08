@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.artifacts.kinds import ArtifactSource
+from app.artifacts.kinds import ArtifactSource, default_unit_name
 from app.artifacts.models import Artifact
 from app.core.exceptions import ValidationAppError
 from app.deployments.kinds import (
@@ -91,6 +91,9 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
                 spec["image_digest"] = artifact.image_digest
             if artifact.source == ArtifactSource.REGISTRY_IMAGE:
                 spec["registry"] = "meteorcloud"
+    elif kind == WorkloadKind.SYSTEMD and not spec.get("unit_name"):
+        # Uploaded before unit names were set at upload.
+        spec["unit_name"] = default_unit_name(artifact.file_name, artifact.name)
     elif kind == WorkloadKind.DOCKER_COMPOSE:
         spec.setdefault("project_name", default_workload_name(artifact.name))
         # A stack's services are already in its rendered Compose file (the artifact's content). Its
