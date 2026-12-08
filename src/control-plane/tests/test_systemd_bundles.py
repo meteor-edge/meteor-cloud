@@ -29,9 +29,9 @@ RELATIVE_UNIT = "[Unit]\nDescription=Heartbeat\n\n[Service]\nExecStart=bin/first
 # What the device installs for either.
 INSTALLED = (
     "[Unit]\nDescription=Heartbeat\n\n[Service]\n"
-    "# Added by MeteorCloud: the app's files, and a data folder kept between versions.\n"
+    "# Added by MeteorCloud: the app's files, a data folder kept between versions, logs.\n"
     f"WorkingDirectory={APP}\nStateDirectory=firstsystemd\n"
-    f"Environment=METEOR_APP_DIR={APP} METEOR_DATA_DIR=/var/lib/firstsystemd\n"
+    f"Environment=METEOR_APP_DIR={APP} METEOR_DATA_DIR=/var/lib/firstsystemd PYTHONUNBUFFERED=1\n"
     f"ExecStart={APP}/bin/firstsystemd.sh\nRestart=on-failure\n"
 )
 SCRIPT = b"#!/usr/bin/env bash\necho hello\n"
@@ -353,7 +353,7 @@ def test_inspect_shows_the_files_and_the_unit_the_device_installs(
     assert [line["text"] for line in found["lines"] if line["change"] == "added"][1:] == [
         f"WorkingDirectory={APP}",
         "StateDirectory=firstsystemd",
-        f"Environment=METEOR_APP_DIR={APP} METEOR_DATA_DIR=/var/lib/firstsystemd",
+        f"Environment=METEOR_APP_DIR={APP} METEOR_DATA_DIR=/var/lib/firstsystemd PYTHONUNBUFFERED=1",
     ]
     assert found["problems"] == [] and found["warnings"] == []
     # Nothing was saved.
@@ -453,7 +453,8 @@ def test_rewrite_leaves_other_sections_and_the_units_own_settings() -> None:
     assert "Description=bin/run.sh" in texts and "# ExecStart=bin/old.sh" in texts
     added = [item.text for item in lines if item.change == "added"]
     assert added[1:] == [
-        f"Environment=METEOR_APP_DIR={APP.replace('firstsystemd', 'x')} METEOR_DATA_DIR=/var/lib/other"
+        f"Environment=METEOR_APP_DIR={APP.replace('firstsystemd', 'x')} METEOR_DATA_DIR=/var/lib/other "
+        "PYTHONUNBUFFERED=1"
     ]
 
 
@@ -465,3 +466,41 @@ def test_a_manifest_too_large_for_the_device_is_refused() -> None:
     archive = _zip({"x.service": b"[Service]\nExecStart=/usr/bin/python3 lib\n", **files})
     found = inspect_systemd_upload(archive, "x.zip", None, BundleLimits(10**8, 10**8, 2000))
     assert any("too many files" in problem for problem in found.problems)
+
+
+def test_without_logs_the_output_is_dropped_and_errors_kept(
+    client: TestClient, org: tuple[Any, dict], db_session: Session, object_storage: InMemoryObjectStorage
+) -> None:
+    org_obj, headers = org
+    found = _inspect(client, org, FIRST, keep_logs="false").json()
+    added = [line["text"] for line in found["lines"] if line["change"] == "added"]
+    assert added[-3:] == [
+        f"Environment=METEOR_APP_DIR={APP} METEOR_DATA_DIR=/var/lib/firstsystemd",
+        "StandardOutput=null",
+        "StandardError=journal",
+    ]
+    response = client.post(
+        f"/api/v1/organizations/{org_obj.id}/artifacts",
+        headers=headers,
+        data={"name": "firstsystemd", "version": "1.0", "kind": "systemd", "keep_logs": "false"},
+        files={"file": ("firstsystemd.zip", FIRST, "application/octet-stream")},
+    )
+    assert response.status_code == 201, response.text
+    stored = _stored(object_storage, db_session, response.json()["id"])
+    with zipfile.ZipFile(io.BytesIO(stored)) as archive:
+        unit = archive.read("firstsystemd.service").decode()
+    assert "StandardOutput=null\nStandardError=journal\n" in unit and "PYTHONUNBUFFERED" not in unit
+
+    # The unit's own settings win.
+    own = _zip(
+        {
+            "firstsystemd.service": b"[Service]\nExecStart=bin/run.sh\nStandardOutput=append:/var/log/x.log\n",
+            "bin/run.sh": SCRIPT,
+        }
+    )
+    found = _inspect(client, org, own, keep_logs="false").json()
+    added = [line["text"] for line in found["lines"] if line["change"] == "added"]
+    assert "StandardOutput=null" not in added and "StandardError=journal" in added
+    # A unit file is stored as it is.
+    plain = _inspect(client, org, UNIT.encode(), file_name="firstsystemd.service", keep_logs="false").json()
+    assert any("applies to a zip only" in warning for warning in plain["warnings"])

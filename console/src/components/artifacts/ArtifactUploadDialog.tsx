@@ -82,6 +82,8 @@ export function ArtifactUploadDialog({
   // systemd: the file as the server read it; shown as a review step before the upload.
   const [review, setReview] = useState<SystemdInspection | null>(null);
   const [checking, setChecking] = useState(false);
+  // systemd bundles: what the program prints is its log (the journal; the device's Logs tab).
+  const [keepLogs, setKeepLogs] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const samplesRef = useRef<{ at: number; loaded: number }[]>([]);
 
@@ -145,6 +147,7 @@ export function ArtifactUploadDialog({
             organizationId,
             file,
             typeof unitName === "string" ? unitName : null,
+            keepLogs,
           ),
         );
       } catch (err) {
@@ -170,6 +173,7 @@ export function ArtifactUploadDialog({
           device_type_ids: deviceTypeIds,
           description: description || null,
           published: canPublish && type === "os_image" && published,
+          ...(type === "systemd" && !keepLogs ? { keep_logs: false } : {}),
         },
         { onProgress, signal: abortRef.current.signal },
       );
@@ -312,6 +316,26 @@ export function ArtifactUploadDialog({
               disabled={uploading}
             />
           </div>
+
+          {type === "systemd" && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={keepLogs}
+                onChange={(event) => setKeepLogs(event.target.checked)}
+                disabled={uploading}
+              />
+              <span>
+                Keep what it prints as logs
+                <span className="block text-xs text-muted-foreground">
+                  The program just prints (echo, print); MeteorCloud keeps it and shows it in the
+                  device&apos;s Logs tab, rotated automatically. No log files or paths to set up.
+                  Unticked, only errors are kept.
+                </span>
+              </span>
+            </label>
+          )}
 
           {SPEC_EXAMPLES[type] &&
             (() => {

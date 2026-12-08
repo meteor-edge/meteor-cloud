@@ -300,4 +300,21 @@ describe("ArtifactUploadDialog", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next: review" })).toBeEnabled();
   });
+
+  it("keeps what a systemd program prints as logs unless unticked", async () => {
+    vi.mocked(inspectSystemdFile).mockResolvedValue(inspection);
+    vi.mocked(uploadArtifact).mockResolvedValue({ id: "a" } as Artifact);
+    const { user } = setup();
+    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    const logs = screen.getByRole("checkbox", { name: /Keep what it prints as logs/ });
+    expect(logs).toBeChecked();
+    await user.click(logs);
+    await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
+    await user.type(screen.getByLabelText("Version"), "1.0");
+    await user.click(screen.getByRole("button", { name: "Next: review" }));
+    expect(vi.mocked(inspectSystemdFile).mock.calls[0][4]).toBe(false);
+    await user.click(await screen.findByRole("button", { name: "Upload" }));
+    await waitFor(() => expect(uploadArtifact).toHaveBeenCalled());
+    expect(vi.mocked(uploadArtifact).mock.calls[0][2]).toMatchObject({ keep_logs: false });
+  });
 });

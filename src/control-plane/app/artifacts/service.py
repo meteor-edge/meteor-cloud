@@ -363,8 +363,11 @@ class ArtifactService:
         file_name: str | None,
         content_type: str | None,
         declared_size: int | None = None,
+        keep_logs: bool = True,
     ) -> ArtifactResponse:
         """Store content, commit metadata and an audit event, and return metadata.
+
+        ``keep_logs`` is for a systemd bundle: False drops what its program prints (errors stay).
 
         Read data from its current position while computing byte size and
         SHA-256. declared_size is only an early size check; the configured
@@ -397,7 +400,7 @@ class ArtifactService:
             )
         if payload.kind == ArtifactKind.SYSTEMD:
             # Checked (and a bundle rewritten) before anything is stored.
-            data, file_name, content_type, spec = self._systemd_upload(payload, data, file_name)
+            data, file_name, content_type, spec = self._systemd_upload(payload, data, file_name, keep_logs)
         else:
             spec = payload.validated_spec()
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
@@ -646,7 +649,7 @@ class ArtifactService:
         return self._to_responses([artifact])[0]
 
     def _systemd_upload(
-        self, payload: ArtifactCreate, data: BinaryIO, file_name: str | None
+        self, payload: ArtifactCreate, data: BinaryIO, file_name: str | None, keep_logs: bool = True
     ) -> tuple[BinaryIO, str | None, str, dict[str, Any] | None]:
         """A checked unit file or bundle (app/artifacts/systemd_bundles.py): content, name, type and spec.
 
@@ -660,7 +663,9 @@ class ArtifactService:
             )
         raw, limits = self._read_systemd_file(data)
         given = spec.get("unit_name")
-        upload = read_systemd_upload(raw, file_name, given.strip() if isinstance(given, str) else None, limits)
+        upload = read_systemd_upload(
+            raw, file_name, given.strip() if isinstance(given, str) else None, limits, keep_logs=keep_logs
+        )
         if upload.unit_name and not given:
             spec["unit_name"] = upload.unit_name
         if upload.files:
@@ -688,12 +693,13 @@ class ArtifactService:
         data: BinaryIO,
         file_name: str | None,
         unit_name: str | None,
+        keep_logs: bool = True,
     ) -> SystemdInspection:
         """Read a unit file or bundle as an upload would, for the upload dialog's review; nothing is saved."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.create")
         raw, limits = self._read_systemd_file(data)
-        return inspect_systemd_upload(raw, file_name, (unit_name or "").strip() or None, limits)
+        return inspect_systemd_upload(raw, file_name, (unit_name or "").strip() or None, limits, keep_logs=keep_logs)
 
     @staticmethod
     def _version_spec(source: Artifact, given: dict[str, Any] | None) -> dict[str, Any] | None:

@@ -187,7 +187,6 @@ After=network-online.target
 
 [Service]
 ExecStart=bin/firstsystemd.sh
-Environment=FIRSTSYSTEMD_LOG_DIR=/var/lib/firstsystemd
 Restart=on-failure
 
 [Install]
@@ -208,12 +207,11 @@ so the device installs:
 
 ```ini
 [Service]
-# Added by MeteorCloud: the app's files, and a data folder kept between versions.
+# Added by MeteorCloud: the app's files, a data folder kept between versions, logs.
 WorkingDirectory=/opt/meteor/apps/firstsystemd/current
 StateDirectory=firstsystemd
-Environment=METEOR_APP_DIR=/opt/meteor/apps/firstsystemd/current METEOR_DATA_DIR=/var/lib/firstsystemd
+Environment=METEOR_APP_DIR=/opt/meteor/apps/firstsystemd/current METEOR_DATA_DIR=/var/lib/firstsystemd PYTHONUNBUFFERED=1
 ExecStart=/opt/meteor/apps/firstsystemd/current/bin/firstsystemd.sh
-Environment=FIRSTSYSTEMD_LOG_DIR=/var/lib/firstsystemd
 Restart=on-failure
 ```
 
@@ -228,11 +226,22 @@ What is rewritten, in `[Service]` only:
 
 And added after the `[Service]` header, so the unit's own settings win: `WorkingDirectory=` the
 app's folder (unless the unit sets one, so `main.py` alone works too), `StateDirectory=<name>`
-(unless the unit sets one), and `METEOR_APP_DIR` / `METEOR_DATA_DIR`. Keep logs and state in
-`$METEOR_DATA_DIR` (read it in the program; systemd does not expand it inside another
-`Environment=` value): the app's folder is replaced with each version, the data folder is kept until
-an Uninstall with **Also delete its data**. A unit that already names
+(unless the unit sets one), and `METEOR_APP_DIR` / `METEOR_DATA_DIR`. A unit that already names
 `/opt/meteor/apps/<name>/current/...` is kept as it is and gets the same additions.
+
+**Logs: just print.** What the program prints (`echo`, `print`, stdout and stderr) is its log:
+the journal keeps and rotates it, and the device's **Logs** tab shows it (`journalctl -u
+<name>.service` on the device). There is no log file or path to set up. The upload option **Keep
+what it prints as logs** (on by default; `keep_logs` form field) adds `PYTHONUNBUFFERED=1` so a
+Python program's lines show at once; turned off it adds `StandardOutput=null` and
+`StandardError=journal` (unless the unit sets them), so only errors are kept. It applies to a zip;
+a unit file is stored as it is.
+
+**State: `$METEOR_DATA_DIR`.** Whatever must survive an update (a counter, a database, downloads)
+goes in `$METEOR_DATA_DIR` (`/var/lib/<name>`), which the program reads from its environment
+(systemd does not expand it inside another `Environment=` value). The app's own folder is
+replaced with each version; the data folder is kept until an Uninstall with **Also delete its
+data**.
 
 A Python app ships its packages in the bundle (`pip install --target lib -r requirements.txt`,
 built for the device's CPU and Python version when a package has compiled parts), so the device

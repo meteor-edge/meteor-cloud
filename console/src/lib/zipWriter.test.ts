@@ -56,7 +56,7 @@ describe("systemd examples", () => {
 
   it.each([
     ["bash", "ExecStart=bin/run.sh", "bin/run.sh"],
-    ["python", "ExecStart=/usr/bin/python3 -u app/main.py", "app/main.py"],
+    ["python", "ExecStart=/usr/bin/python3 app/main.py", "app/main.py"],
   ] as const)(
     "%s: a unit with paths relative to the zip, and its program",
     (kind, exec, program) => {

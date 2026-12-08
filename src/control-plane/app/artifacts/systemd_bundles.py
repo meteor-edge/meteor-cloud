@@ -53,7 +53,7 @@ _WORD = re.compile(r"\"([^\"]*)\"|'([^']*)'|([^\s\"']+)")
 # The spec's files go to the device's helper in one request of at most 512 KiB
 # (agent-go internal/localrpc DefaultMaxRequest); this leaves room for the rest of it.
 MAX_MANIFEST_BYTES = 400 * 1024
-ADDED_COMMENT = "# Added by MeteorCloud: the app's files, and a data folder kept between versions."
+ADDED_COMMENT = "# Added by MeteorCloud: the app's files, a data folder kept between versions, logs."
 
 
 @dataclass
@@ -125,14 +125,14 @@ def check_unit(data: bytes, name: str) -> str:
 
 
 def read_systemd_upload(
-    data: bytes, file_name: str | None, unit_name: str | None, limits: BundleLimits
+    data: bytes, file_name: str | None, unit_name: str | None, limits: BundleLimits, *, keep_logs: bool = True
 ) -> SystemdUpload:
     """Check an uploaded unit file or bundle and return what to store.
 
     ``unit_name`` is the spec's, if it has one. Raise ValidationAppError
     (``invalid_systemd_artifact``) for anything a device would refuse or could not run.
     """
-    found = inspect_systemd_upload(data, file_name, unit_name, limits)
+    found = inspect_systemd_upload(data, file_name, unit_name, limits, keep_logs=keep_logs)
     if found.problems:
         more = len(found.problems) - 1
         raise _invalid(found.problems[0] + (f" ({more} more problem{'s' if more > 1 else ''})" if more else ""))
@@ -157,9 +157,11 @@ def read_systemd_upload(
 
 
 def inspect_systemd_upload(
-    data: bytes, file_name: str | None, unit_name: str | None, limits: BundleLimits
+    data: bytes, file_name: str | None, unit_name: str | None, limits: BundleLimits, *, keep_logs: bool = True
 ) -> SystemdInspection:
     """Read an uploaded unit file or bundle; every problem a device would have is in ``problems``.
+
+    ``keep_logs`` False discards what a bundle's program prints, keeping its errors (``rewrite_unit``).
 
     A problem that stops the reading (an archive that cannot be read, no unit) is the only one.
     """
@@ -175,6 +177,8 @@ def inspect_systemd_upload(
             "A unit file on its own runs programs that are already on the device. To ship your script, Python "
             "app or binary with it, upload a .zip or .tar.gz with the unit and those files."
         )
+        if not keep_logs:
+            found.warnings.append("A unit file is stored as it is: the logs setting applies to a zip only.")
         return found
 
     found = SystemdInspection(kind="bundle", file_name=file_name or "bundle.zip")
@@ -211,7 +215,9 @@ def inspect_systemd_upload(
 
     found.problems += _file_problems(files, limits)
     found.app_dir = systemd_app_dir(name)
-    found.lines, unit_problems, found.warnings, found.data_dir = rewrite_unit(found.unit, name, files)
+    found.lines, unit_problems, found.warnings, found.data_dir = rewrite_unit(
+        found.unit, name, files, keep_logs=keep_logs
+    )
     found.problems += unit_problems
     # Files the unit starts, scripts and binaries run even when the archive lost their mode
     # (a zip made on Windows).
@@ -282,7 +288,9 @@ def _relative(token: str) -> str | None:
     return path
 
 
-def rewrite_unit(text: str, name: str, files: dict[str, bytes]) -> tuple[list[UnitLine], list[str], list[str], str]:
+def rewrite_unit(
+    text: str, name: str, files: dict[str, bytes], *, keep_logs: bool = True
+) -> tuple[list[UnitLine], list[str], list[str], str]:
     """The unit a device installs for a bundle, its problems, its warnings and its data folder.
 
     In [Service], a path relative to the archive becomes the path on the device:
@@ -293,6 +301,10 @@ def rewrite_unit(text: str, name: str, files: dict[str, bytes]) -> tuple[list[Un
     Then the [Service] section gets, after its header (so the unit's own settings win):
     ``WorkingDirectory=`` the app's folder unless the unit sets one, ``StateDirectory=<name>``
     unless it sets one, and ``Environment=METEOR_APP_DIR=... METEOR_DATA_DIR=...``.
+    Logs are what the program prints: the journal keeps and rotates them, and the console shows
+    them. With ``keep_logs`` the environment also has ``PYTHONUNBUFFERED=1`` (Python's output
+    shows at once); without, ``StandardOutput=null`` and ``StandardError=journal`` (unless the
+    unit sets them) drop the output but keep the errors.
     Every path under the app's folder the unit names must be in the archive.
     """
     app_dir = systemd_app_dir(name)
@@ -304,6 +316,7 @@ def rewrite_unit(text: str, name: str, files: dict[str, bytes]) -> tuple[list[Un
     section = ""
     service_at: int | None = None
     has_workdir = False
+    has_stdout = has_stderr = False
     state_dir: str | None = None
     uses_bundle = False
 
@@ -343,6 +356,10 @@ def rewrite_unit(text: str, name: str, files: dict[str, bytes]) -> tuple[list[Un
                     problems.append(f"EnvironmentFile={path}: the archive has no file {relative}.")
                 else:
                     new = prefix + device_path(relative)
+        elif key == "StandardOutput":
+            has_stdout = True
+        elif key == "StandardError":
+            has_stderr = True
         elif key == "StateDirectory" and value.split() and state_dir is None:
             state_dir = value.split()[0].split(":", 1)[0]
         if new != value:
@@ -377,7 +394,15 @@ def rewrite_unit(text: str, name: str, files: dict[str, bytes]) -> tuple[list[Un
             added.append(f"WorkingDirectory={app_dir}")
         if state_dir is None:
             added.append(f"StateDirectory={app}")
-        added.append(f"Environment=METEOR_APP_DIR={app_dir} METEOR_DATA_DIR={data_dir}")
+        environment = f"Environment=METEOR_APP_DIR={app_dir} METEOR_DATA_DIR={data_dir}"
+        added.append(environment + (" PYTHONUNBUFFERED=1" if keep_logs else ""))
+        if not keep_logs:
+            # What it prints is dropped; errors stay in the journal (StandardError would
+            # follow StandardOutput).
+            if not has_stdout:
+                added.append("StandardOutput=null")
+            if not has_stderr:
+                added.append("StandardError=journal")
         lines[service_at:service_at] = [UnitLine(line, change="added") for line in added]
     return lines, list(dict.fromkeys(problems)), list(dict.fromkeys(warnings)), data_dir
 

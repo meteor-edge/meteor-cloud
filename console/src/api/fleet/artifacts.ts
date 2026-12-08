@@ -22,6 +22,8 @@ export type ArtifactUploadPayload = {
   description?: string | null;
   /** OS images only: list it in Meteor Imager (public, no login). */
   published?: boolean;
+  /** systemd bundles: false drops what the program prints (errors are kept). Default true. */
+  keep_logs?: boolean;
 };
 
 /** Encode filters, omitting null, undefined, and empty strings; include '?' only when needed. */
@@ -183,6 +185,9 @@ export function uploadArtifact(
   }
   if (payload.description) {
     form.set("description", payload.description);
+  }
+  if (payload.keep_logs === false) {
+    form.set("keep_logs", "false");
   }
   if (payload.published) {
     form.set("published", "true");
@@ -506,9 +511,13 @@ export async function inspectSystemdFile(
   organizationId: string,
   file: File,
   unitName?: string | null,
+  keepLogs = true,
 ): Promise<SystemdInspection> {
   const form = new FormData();
   form.set("file", file, file.name);
+  if (!keepLogs) {
+    form.set("keep_logs", "false");
+  }
   if (unitName) {
     form.set("unit_name", unitName);
   }

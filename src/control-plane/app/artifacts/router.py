@@ -130,6 +130,9 @@ def upload_artifact(
     description: Annotated[str | None, Form()] = None,
     metadata: Annotated[str | None, Form(description="JSON object")] = None,
     published: Annotated[bool, Form(description="OS images only: list it in Meteor Imager")] = False,
+    keep_logs: Annotated[
+        bool, Form(description="systemd bundles: keep what the program prints as logs (errors are always kept)")
+    ] = True,
     type: Annotated[str | None, Form(description="Removed: use kind", include_in_schema=False)] = None,
 ) -> ArtifactResponse:
     """Validate multipart metadata and upload the file for an owner or admin.
@@ -175,6 +178,7 @@ def upload_artifact(
         file_name=file.filename,
         content_type=file.content_type,
         declared_size=file.size,
+        keep_logs=keep_logs,
     )
 
 
@@ -235,6 +239,7 @@ def inspect_systemd_file(
     service: ArtifactSvc,
     file: Annotated[UploadFile, File(description="A .service file, or a .zip or .tar.gz with the unit and its files")],
     unit_name: Annotated[str | None, Form(description="The spec's unit_name, if it has one")] = None,
+    keep_logs: Annotated[bool, Form(description="As for an upload")] = True,
 ) -> SystemdInspectResponse:
     """Read a systemd file as an upload would: its files, the unit the device installs, and its problems.
 
@@ -246,6 +251,7 @@ def inspect_systemd_file(
         data=file.file,
         file_name=file.filename,
         unit_name=unit_name,
+        keep_logs=keep_logs,
     )
     return SystemdInspectResponse(
         kind=found.kind,  # type: ignore[arg-type]  # "unit" or "bundle"

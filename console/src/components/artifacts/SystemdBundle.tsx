@@ -74,8 +74,10 @@ export function SystemdLayoutGuide({ name }: { name: string }) {
             <code>/opt/meteor/apps/{app}/current/</code> and the paths are written for you.
           </li>
           <li>
-            Keep logs and state in <code>$METEOR_DATA_DIR</code> (<code>/var/lib/{app}</code>): it
-            stays across updates and rollbacks. The app&apos;s own folder is replaced each version.
+            Logs: just print (<code>echo</code>, <code>print</code>); the device&apos;s Logs tab
+            shows it. State that must survive updates goes in <code>$METEOR_DATA_DIR</code> (
+            <code>/var/lib/{app}</code>), set for you; the app&apos;s own folder is replaced each
+            version.
           </li>
           <li>
             A compiled program must be built for the device&apos;s CPU; Python packages go in the
