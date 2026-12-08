@@ -59,6 +59,8 @@
   --accent-foreground: var(--cloud-white);
   --link: var(--sky-blue);
   --overlay: color-mix(in srgb, var(--night-sky) 72%, transparent);
+  /* Dialogs are solid: the page behind must not show through a form. */
+  --dialog: var(--panel);
   --sent: color-mix(in srgb, var(--sky-blue) 18%, transparent);
   --sent-border: color-mix(in srgb, var(--sky-blue) 55%, transparent);
 }
@@ -71,6 +73,7 @@
   --section: color-mix(in srgb, #e7f1ff 78%, transparent);
   --card: color-mix(in srgb, var(--paper) 72%, transparent);
   --card-foreground: var(--midnight);
+  --dialog: var(--paper);
   --muted: color-mix(in srgb, var(--mist) 70%, transparent);
   --muted-foreground: var(--slate);
   /* Slate on Mist is below AA, so chrome on Mist uses Midnight. */

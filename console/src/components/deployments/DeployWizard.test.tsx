@@ -392,14 +392,31 @@ describe("DeployWizard", () => {
       { workload_key: "web", hostname: "web.example.com", port: 8080, enabled: true },
     ] as never);
     const user = await openReview();
-    await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
+    // An update of a published app starts published, on the port it has.
     expect(await screen.findByText("web.example.com")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Publish on the internet" })).toBeChecked();
+    expect(screen.getByLabelText("Port the app listens on")).toHaveValue(8080);
     await user.click(screen.getByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2].endpoint).toEqual({
       hostname: "web.example.com",
       port: 8080,
       protocol: "http",
     });
+  });
+
+  it("says an unticked published app stays published", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listEndpoints).mockResolvedValue([
+      { workload_key: "web", hostname: "web.example.com", port: 8080, enabled: true },
+    ] as never);
+    const user = await openReview();
+    const publish = await screen.findByRole("checkbox", { name: "Publish on the internet" });
+    await waitFor(() => expect(publish).toBeChecked());
+    await user.click(publish);
+    expect(publish).not.toBeChecked();
+    expect(screen.getByText(/a Deploy does not unpublish an app/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2].endpoint).toBeNull();
   });
 
   it("publishes on several devices with one address per device MAC", async () => {
