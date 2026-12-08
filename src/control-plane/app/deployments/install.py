@@ -73,6 +73,17 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
         )
     if "secret_env" in overrides:
         raise ValidationAppError("override_not_allowed", "Give secret values in secrets, not secret_env.")
+    if (
+        kind == WorkloadKind.SYSTEMD
+        and not (artifact.spec or {}).get("files")
+        and (artifact.file_name or "").lower().endswith(".zip")
+    ):
+        # Stored before the server read bundles: the device would get the zip as the unit file.
+        raise ValidationAppError(
+            "artifact_not_a_bundle",
+            f"{artifact.name} {artifact.version} was uploaded before this server could read zip bundles, so it "
+            "holds the zip as the unit file. Upload the zip again as a new version and deploy that.",
+        )
     if kind == WorkloadKind.SYSTEMD and (artifact.spec or {}).get("files"):
         unit = (artifact.spec or {}).get("unit_name")
         if overrides.get("unit_name", unit) != unit:

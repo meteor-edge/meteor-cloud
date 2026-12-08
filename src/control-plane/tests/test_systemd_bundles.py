@@ -547,3 +547,23 @@ def test_deploying_a_unit_uploaded_without_a_unit_name(
     assert created["devices"][0]["status"] != "skipped", created
     item = desired(client, {"Authorization": f"Bearer {device['device_token']}"})
     assert item["spec"]["unit_name"] == "firstsystemd.service"
+
+
+def test_a_zip_stored_as_a_unit_file_is_not_deployed(
+    client: TestClient, org: tuple[Any, dict], db_session: Session
+) -> None:
+    org_obj, headers = org
+    artifact = _upload(client, org, UNIT.encode(), file_name="firstsystemd.service").json()
+    # As a server stored a zip before it read bundles: the zip, no file list.
+    row = db_session.get(Artifact, uuid.UUID(artifact["id"]))
+    assert row is not None
+    row.file_name = "firstsystemd-v2.zip"
+    db_session.commit()
+    device = _register(client, org, "aa:bb:cc:dd:ee:0a", "pi")
+    response = client.post(
+        f"/api/v1/organizations/{org_obj.id}/deployments",
+        headers=headers,
+        json={"artifact_id": artifact["id"], "target": {"device_ids": [device["device_id"]]}},
+    )
+    assert response.status_code == 422, response.text
+    assert "Upload the zip again" in response.text
