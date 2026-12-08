@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.artifacts.kinds import ArtifactSource
@@ -25,6 +26,7 @@ from app.deployments.software_schemas import (
     NewerVersion,
     SoftwareReportItem,
 )
+from app.device_actions.models import KIND_WORKLOAD_UNINSTALL, DeviceAction
 from app.devices.models import Device
 from app.devices.repository import DeviceRepository
 from app.identity.models import User
@@ -175,6 +177,22 @@ class DeviceSoftwareService:
         self.session.commit()
         return True
 
+    def _next_revision(self, row: DeviceSoftware) -> int:
+        """The desired revision a write gives the row: newer than any revision the device has seen.
+
+        The row is deleted when an uninstall is done, but the device keeps the revision that
+        uninstall ended and ignores that revision and older ones of the workload. A new row would
+        start again at 1, so it is counted on from the uninstall orders too (they are kept).
+        """
+        ended = self.session.scalar(
+            select(func.max(DeviceAction.revision)).where(
+                DeviceAction.device_id == row.device_id,
+                DeviceAction.workload_key == row.workload_key,
+                DeviceAction.kind == KIND_WORKLOAD_UNINSTALL,
+            )
+        )
+        return max(int(row.desired_revision or 0), int(ended or 0)) + 1
+
     def set_desired_software(
         self,
         *,
@@ -203,7 +221,7 @@ class DeviceSoftwareService:
 
         row.kind = deployment.kind
         row.desired_deployment_id = deployment.id
-        row.desired_revision = int(row.desired_revision or 0) + 1
+        row.desired_revision = self._next_revision(row)
         row.desired_spec = dict(deployment.spec)
         row.sync_status = SoftwareSyncStatus.PENDING.value
         row.progress_percent = 0
@@ -228,7 +246,7 @@ class DeviceSoftwareService:
         if row is None or row.organization_id != organization_id:
             return None
         row.desired_deployment_id = None
-        row.desired_revision = int(row.desired_revision or 0) + 1
+        row.desired_revision = self._next_revision(row)
         row.desired_spec = {}
         row.sync_status = SoftwareSyncStatus.CANCELLED.value
         row.progress_percent = 0

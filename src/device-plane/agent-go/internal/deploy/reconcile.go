@@ -80,7 +80,11 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 			continue
 		}
 		if c.uninstalled(it) {
-			// From a list fetched before an uninstall: nothing to install or report.
+			// Nothing to install. Usually the list was fetched before the uninstall
+			// and the server already moved past this revision, so it drops the
+			// report; if the server still wants it, it shows why it waits.
+			_, revision, _ := it.identity()
+			reports = append(reports, endedByUninstall(key, revision))
 			continue
 		}
 		accepted = append(accepted, it)

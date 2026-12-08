@@ -462,8 +462,10 @@ credentials are deleted only when verified desired software no longer binds the 
 
 Each report is kept in the outbox (kind `software_report`, one per workload, latest wins). The
 outcome of an install attempt is also sent at once in a heartbeat with only `software_report` and
-removed from the outbox when the server accepted it; health-only reports go with the next regular
-heartbeat. Install outcomes are also announced on `devices/{id}/events` as `deploy.in_sync`,
+removed from the outbox when the server accepted it, and so is a report whose health changed (an
+app address opens only once the server knows the workload is healthy); reports that only repeat the
+state go with the next regular heartbeat. A workload installed while its Docker health check is still
+starting is checked again every 3 seconds, for up to 3 minutes, instead of at the next heartbeat. Install outcomes are also announced on `devices/{id}/events` as `deploy.in_sync`,
 `deploy.failed` or `deploy.rolled_back` (with `workload_key`, `artifact_version`, `health`,
 `error`), once per change. A runtime is a package under `internal/deploy/runtime/` plus one line in
 `internal/deploy/runtimes.go`.
@@ -486,7 +488,8 @@ and the `workload_*` actions (`internal/actions/workload.go`) restart, stop and 
   and the sizes of the volumes it was asked for.
 - **Uninstall.** `workload_uninstall` (a deployment's Uninstall) takes the lock, records the desired
   revision it ended in `uninstalled-software.json` (a desired item of that workload with this revision or
-  an older one is then ignored, so a list fetched before the uninstall cannot reinstall it), and calls the
+  an older one is then not installed but reported `failed` with its revision, so a list fetched before the
+  uninstall cannot reinstall it and a server that still wants that revision shows why), and calls the
   helper's `workload.uninstall`. That checks ownership as `workload.control` does, removes the
   containers (`docker rm -f`, or `compose down --remove-orphans`) or the unit, then each image those
   containers ran that no other container uses, and with `delete_data` their volumes that no other
@@ -579,8 +582,9 @@ Without `wg` and `wg-quick` the module waits and looks again every 10 minutes.
   credentials in `/etc/meteorcli/docker` (Python used the agent user's `~/.docker`).
 - Failure texts from Docker read `docker run <name> failed: <docker output>` (Python printed the
   whole command line, which held the environment).
-- Install outcomes are sent at once and kept in the outbox until accepted; health-only reports go
-  with the next heartbeat instead of the same one. Deploy results are also published as
+- Install outcomes and health changes are sent at once and kept in the outbox until accepted; reports
+  that only repeat the state go with the next heartbeat instead of the same one. A workload that is
+  still starting after its install is checked every 3 seconds (up to 3 minutes). Deploy results are also published as
   `deploy.*` events (new, additive).
 - A compose bundle may not contain entries outside the bundle (Python silently stripped `..`), is
   limited to 2000 files and 1 GiB unpacked, and its symlinks are not created. Bundle directories

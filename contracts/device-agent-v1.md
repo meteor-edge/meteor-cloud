@@ -214,8 +214,10 @@ one installed workload, `workload_key`; the first three may name one `service` o
 no other container uses, its compose project and directory, or its systemd unit; with `delete_data` also
 its volumes. The server stops listing the workload as desired before it hands the action out, and
 `revision` is the desired revision the uninstall ended: afterwards the agent ignores a desired item of
-that workload with this revision or older (a list fetched before the uninstall). A workload the device
-does not have is reported `done`. An uninstall waits for a device that is offline (days, not an hour).
+that workload with this revision or older (a list fetched before the uninstall) and reports it `failed`
+with that `revision` and `health` `unknown`, so the server drops the report when it has moved past that
+revision. The server therefore never gives a workload a revision at or below one an uninstall ended, also
+after it deleted the workload's row. A workload the device does not have is reported `done`. An uninstall waits for a device that is offline (days, not an hour).
 The device changes only what it can prove MeteorCloud deployed (docker: the label
 `meteorcloud.workload`; compose: the project's directory in Compose's own labels; systemd: a record the
 root helper keeps) and fails the action otherwise, or while a deploy runs.

@@ -71,17 +71,19 @@ func TestWorkloadControlDocker(t *testing.T) {
 func TestWorkloadControlCompose(t *testing.T) {
 	h, calls, answers := manageHost(t)
 	real, _ := filepath.EvalSymlinks(h.ComposeDir)
-	ours := "label=com.docker.compose.project.working_dir=" + filepath.Join(real, "shop")
+	// containerIDs lists the project with each container's directory.
+	ours := "--no-trunc --filter label=com.docker.compose.project=shop --format"
+	dir, release := filepath.Join(real, "shop"), filepath.Join(real, "shop", "releases", "0123abcd")
 	project := "--no-trunc --filter label=com.docker.compose.project=shop"
 
 	// The customer's own project of that name, from another directory.
 	answers[project] = "foreign\n"
-	answers[ours] = ""
+	answers[ours] = "foreign\t/srv/shop\n"
 	if _, err := call(t, h, "workload.control", control("docker_compose", "shop", "shop", "stop", "")); localrpc.CodeOf(err) != localrpc.CodeBadRequest {
 		t.Fatalf("foreign project: err = %v", err)
 	}
 	// Ours and foreign containers mixed.
-	answers[ours] = "a1\n"
+	answers[ours] = "a1\t" + dir + "\nforeign\t/srv/shop\n"
 	answers[project] = "a1\nforeign\n"
 	if _, err := call(t, h, "workload.control", control("docker_compose", "shop", "shop", "stop", "")); err == nil || !strings.Contains(err.Error(), "did not deploy") {
 		t.Fatalf("mixed project: err = %v", err)
@@ -91,7 +93,8 @@ func TestWorkloadControlCompose(t *testing.T) {
 			t.Fatalf("compose ran for a refused project: %v", c)
 		}
 	}
-	answers[ours] = "a1\na2\na3\n"
+	// A stack bundle runs from a release directory of the project (a2).
+	answers[ours] = "a1\t" + dir + "\na2\t" + release + "\na3\t" + dir + "\n"
 	answers[project] = "a1\na2\na3\n"
 	answers["container inspect"] = `{"name":"/shop-web-1","service":"web","running":true}` + "\n" +
 		`{"name":"/shop-db-1","service":"db","running":true}` + "\n" + `{"name":"/shop-migrate-1","service":"migrate","running":false}`
@@ -259,5 +262,23 @@ func TestDockerDiskRefusesOtherFilters(t *testing.T) {
 	h, calls, _ := manageHost(t)
 	if _, err := call(t, h, "docker.disk", DockerDiskRequest{Containers: []string{"--all"}}); localrpc.CodeOf(err) != localrpc.CodeBadRequest || len(*calls) != 0 {
 		t.Errorf("err = %v, ran %v", err, *calls)
+	}
+}
+
+func TestOwnComposeDir(t *testing.T) {
+	const project = "/var/lib/meteorcli/compose/shop"
+	for dir, want := range map[string]bool{
+		project:                                true,
+		project + "/releases/a998e124a2fe0c2d": true,
+		project + "/releases":                  false,
+		project + "/releases/a/b":              false,
+		project + "/other/a998e124a2fe0c2d":    false,
+		project + "x/releases/a998e124":        false,
+		"/srv/shop":                            false,
+		"":                                     false,
+	} {
+		if got := ownComposeDir(project, dir); got != want {
+			t.Errorf("ownComposeDir(%q) = %v, want %v", dir, got, want)
+		}
 	}
 }

@@ -154,6 +154,8 @@ export function DeployWizard({
   const [pendingTimeout, setPendingTimeout] = useState("86400");
   const [force, setForce] = useState(false);
   const [publish, setPublish] = useState(false);
+  // The workload whose existing address already ticked Publish (once, so a user's untick stays).
+  const [publishFollowed, setPublishFollowed] = useState<string | null>(null);
   const [endpointHostname, setEndpointHostname] = useState<string | null>(null);
   const [endpointPort, setEndpointPort] = useState("");
   const [groupAddress, setGroupAddress] = useState<GroupAddress>({ ready: false, hostname: null });
@@ -476,11 +478,20 @@ export function DeployWizard({
   const endpointsQuery = useQuery({
     queryKey: ["endpoints", organizationId, deviceIds[0], token],
     queryFn: () => listEndpoints(token, organizationId, deviceIds[0]),
-    enabled: publish && canPublish && singleDevice,
+    // Also before Publish is ticked: an app that is already public starts ticked.
+    enabled: canPublish && singleDevice,
   });
   const deviceEndpoints = singleDevice ? (endpointsQuery.data ?? []) : [];
   // Redeploying an app that is already public keeps its address (the API reuses it too).
   const currentEndpoint = existingEndpointFor(installWorkload, deviceEndpoints);
+  const currentKey = currentEndpoint?.workload_key ?? null;
+  useEffect(() => {
+    // An update of a published app: keep it published on the port it has, unless changed here.
+    if (!currentEndpoint || !currentKey || publishFollowed === currentKey) return;
+    setPublishFollowed(currentKey);
+    setPublish(true);
+    setEndpointPort(String(currentEndpoint.port));
+  }, [currentEndpoint, currentKey, publishFollowed]);
   const effectiveHostname = currentEndpoint?.hostname ?? endpointHostname;
   const portCheck = endpointPort.trim()
     ? checkEndpointPort(installWorkload, Number(endpointPort), deviceEndpoints)
@@ -710,12 +721,12 @@ export function DeployWizard({
   const preview = previewQuery.data;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="deploy-wizard-title"
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-border bg-card p-6 shadow-lg"
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-border bg-dialog p-6 shadow-lg"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -1298,6 +1309,7 @@ export function DeployWizard({
                         type="checkbox"
                         checked={publish}
                         onChange={(event) => {
+                          if (currentKey) setPublishFollowed(currentKey);
                           setPublish(event.target.checked);
                           if (event.target.checked && !endpointPort.trim()) {
                             setEndpointPort(suggestedEndpointPort(installWorkload));
@@ -1306,6 +1318,13 @@ export function DeployWizard({
                       />
                       Publish on the internet
                     </label>
+                    {!publish && currentEndpoint && (
+                      <p className="text-xs text-muted-foreground">
+                        It stays published at <strong>{currentEndpoint.hostname}</strong> (port{" "}
+                        {currentEndpoint.port}): a Deploy does not unpublish an app. To stop
+                        publishing it, Disable its address on the device page.
+                      </p>
+                    )}
                     {publish && (
                       <>
                         <p className="text-sm font-medium">Port on the device</p>
