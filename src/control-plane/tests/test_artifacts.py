@@ -100,8 +100,9 @@ def test_duplicate_version_rejected_but_other_device_type_allowed(client: TestCl
     assert _upload(client, org.id, headers, device_type_id=rpi4["id"], version="1.2").status_code == 201
 
     # Organization-wide artifacts (no device type) are unique as well.
-    assert _upload(client, org.id, headers, kind="systemd").status_code == 201
-    assert _upload(client, org.id, headers, kind="systemd").status_code == 409
+    unit = b"[Service]\nExecStart=/bin/true\n"
+    assert _upload(client, org.id, headers, kind="systemd", content=unit).status_code == 201
+    assert _upload(client, org.id, headers, kind="systemd", content=unit).status_code == 409
 
     # Name and version uniqueness ignore case (DB unique index uses lower()).
     assert _upload(client, org.id, headers, name="Case OS", version="2.0").status_code == 201

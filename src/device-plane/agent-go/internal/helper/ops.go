@@ -53,6 +53,8 @@ type Host struct {
 	Lstat func(path string) (os.FileInfo, error)
 	// UnitDir is where systemd.install_unit writes units.
 	UnitDir string
+	// AppsDir is where systemd.install_bundle unpacks bundles ("" refuses them).
+	AppsDir string
 	// SudoersDir is where users.add writes a sudo rule.
 	SudoersDir string
 	// ArtifactsDir, ComposeDir and AppCredentialsDir are the agent's directories
@@ -91,7 +93,7 @@ func SystemHost() Host {
 	p := config.DefaultPaths("")
 	return Host{
 		Run: runTool, Stream: streamTool, StreamAll: streamToolAll, RunInput: runToolInput, LookupUser: lookupUser,
-		UnitDir: "/etc/systemd/system", SudoersDir: "/etc/sudoers.d",
+		UnitDir: "/etc/systemd/system", AppsDir: DefaultAppsDir, SudoersDir: "/etc/sudoers.d",
 		StateDir: "/var/lib/meteorcli-helper", NMConnectionsDir: "/etc/NetworkManager/system-connections",
 		ArtifactsDir: p.ArtifactsDir, ComposeDir: p.ComposeDir(), AppCredentialsDir: p.AppCredentialsDir(),
 	}
@@ -198,17 +200,18 @@ func (c *capped) Write(p []byte) (int, error) {
 func Ops(h Host) map[string]localrpc.Handler {
 	return map[string]localrpc.Handler{
 		// `meteorcli doctor`: the helper is reachable and accepts the agent.
-		"ping":                 {Timeout: 5 * time.Second, Run: h.ping},
-		"power.reboot":         {Timeout: 30 * time.Second, Run: h.powerReboot},
-		"power.shutdown":       {Timeout: 30 * time.Second, Run: h.powerShutdown},
-		"logs.read":            {Timeout: 30 * time.Second, Run: h.logsRead, Audit: auditLogs},
-		"systemd.install_unit": {Timeout: 2 * time.Minute, Run: h.installUnit, Audit: auditInstallUnit},
-		"users.add":            {Timeout: time.Minute, Run: h.addUser, Audit: auditUser},
-		"users.set_password":   {Timeout: 30 * time.Second, Run: h.setPassword, Audit: auditUser},
-		"docker.ps":            {Timeout: 30 * time.Second, Run: h.dockerPS},
-		"docker.inspect":       {Timeout: 30 * time.Second, Run: h.dockerInspect},
-		"docker.stats":         {Timeout: 30 * time.Second, Run: h.dockerStats},
-		"logs.warnings":        {Timeout: 30 * time.Second, Run: h.logsWarnings},
+		"ping":                   {Timeout: 5 * time.Second, Run: h.ping},
+		"power.reboot":           {Timeout: 30 * time.Second, Run: h.powerReboot},
+		"power.shutdown":         {Timeout: 30 * time.Second, Run: h.powerShutdown},
+		"logs.read":              {Timeout: 30 * time.Second, Run: h.logsRead, Audit: auditLogs},
+		"systemd.install_unit":   {Timeout: 2 * time.Minute, Run: h.installUnit, Audit: auditInstallUnit},
+		"systemd.install_bundle": {Timeout: 10 * time.Minute, Run: h.installBundle, Audit: auditInstallBundle},
+		"users.add":              {Timeout: time.Minute, Run: h.addUser, Audit: auditUser},
+		"users.set_password":     {Timeout: 30 * time.Second, Run: h.setPassword, Audit: auditUser},
+		"docker.ps":              {Timeout: 30 * time.Second, Run: h.dockerPS},
+		"docker.inspect":         {Timeout: 30 * time.Second, Run: h.dockerInspect},
+		"docker.stats":           {Timeout: 30 * time.Second, Run: h.dockerStats},
+		"logs.warnings":          {Timeout: 30 * time.Second, Run: h.logsWarnings},
 		// Deploys (internal/deploy). docker.run and compose.up may pull images.
 		"systemd.control":  {Timeout: 2 * time.Minute, Run: h.systemdControl, Audit: auditSystemdControl},
 		"docker.load":      {Timeout: deployTimeout, Run: h.dockerLoad},

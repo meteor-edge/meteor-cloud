@@ -141,6 +141,67 @@ expect 0 '"installed":"demo-app.service"' "meteor installs a unit through the he
 	as meteor helper call systemd.install_unit '{"name":"demo-app.service","content":"[Unit]\nDescription=demo\n[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=multi-user.target\n"}'
 expect 0 "active" "the installed unit runs" -- ctr systemctl is-active demo-app.service
 
+# systemd bundles: a unit and the files it runs, unpacked by the helper into /opt/meteor/apps.
+# bundle <version> [tamper]: writes $ctx/bundle-<version> and prints its signed files list;
+# with tamper the zip holds a changed file the list does not match.
+bundle() {
+	python3 - "$ctx/bundle-$1" "$1" "${2:-}" <<'PY'
+import hashlib, json, sys, zipfile
+out, version, tamper = sys.argv[1:]
+unit = (b"[Unit]\nDescription=demo bundle\n[Service]\n"
+        b"ExecStart=/opt/meteor/apps/demo-bundle/current/bin/run.sh\nStateDirectory=demo-bundle\n"
+        b"[Install]\nWantedBy=multi-user.target\n")
+script = b'#!/bin/sh\ncat "$(dirname "$0")/../etc/version" > /var/lib/demo-bundle/version\nexec sleep infinity\n'
+files = {"bin/run.sh": (script, 0o755), "etc/version": (version.encode() + b"\n", 0o644)}
+listed = [{"path": p, "size_bytes": len(d), "sha256": hashlib.sha256(d).hexdigest(), **({"executable": True} if m & 0o111 else {})}
+          for p, (d, m) in files.items()]
+if tamper:
+    files["etc/version"] = (b"evil\n", 0o644)
+with zipfile.ZipFile(out, "w") as archive:
+    for path, data, mode in [("demo-bundle.service", unit, 0o644)] + [(p, d, m) for p, (d, m) in files.items()]:
+        info = zipfile.ZipInfo(path)
+        info.create_system = 3
+        info.external_attr = (0o100000 | mode) << 16
+        archive.writestr(info, data)
+print(json.dumps(listed))
+PY
+}
+install_bundle() { # install_bundle <version> [tamper]
+	local files artifact="/var/lib/meteorcli/artifacts/bundle-$1"
+	files="$(bundle "$@")"
+	docker cp -q "$ctx/bundle-$1" "$name:$artifact"
+	ctr chown meteor:meteor "$artifact"
+	as meteor helper call systemd.install_bundle \
+		"{\"name\":\"demo-bundle.service\",\"artifact\":\"$artifact\",\"files\":$files}"
+}
+bundle_version() { # the version the running unit wrote, once it has
+	for _ in $(seq 20); do
+		[[ "$(ctr cat /var/lib/demo-bundle/version 2>/dev/null)" == "$1" ]] && break
+		sleep 0.5
+	done
+	ctr cat /var/lib/demo-bundle/version
+}
+app=/opt/meteor/apps/demo-bundle
+expect 0 '"installed":"demo-bundle.service"' "meteor installs a systemd bundle through the helper" -- install_bundle 1
+expect 0 "active" "the bundle's unit runs" -- ctr systemctl is-active demo-bundle.service
+expect 0 "1" "the unit runs the bundle's script" -- bundle_version 1
+expect 0 "root 755" "the script is root's and executable" -- ctr stat -L -c '%U %a' "$app/current/bin/run.sh"
+expect 0 "root 644" "other files are root's and not executable" -- ctr stat -L -c '%U %a' "$app/current/etc/version"
+expect 2 "Permission denied" "meteor cannot change what the root unit runs" -- \
+	ctr setpriv --reuid=meteor --regid=meteor --init-groups sh -c "echo x >> $app/current/bin/run.sh"
+expect 0 '"installed":"demo-bundle.service"' "version 2 installs" -- install_bundle 2
+expect 0 "2" "the unit runs version 2" -- bundle_version 2
+expect 0 "2" "two releases are kept" -- ctr sh -c "ls $app/releases | wc -l"
+expect 0 '"installed":"demo-bundle.service"' "a rollback installs version 1 again" -- install_bundle 1
+expect 0 "1" "the unit runs version 1 again" -- bundle_version 1
+expect 1 "does not match its signed checksum" "a bundle that differs from its signed list is refused" -- install_bundle 3 tamper
+expect 0 "1" "the refused version changed nothing" -- ctr cat "$app/current/etc/version"
+expect 0 "active" "the unit still runs" -- ctr systemctl is-active demo-bundle.service
+expect 0 '"containers":0' "meteor uninstalls the bundle with its data" -- as meteor helper call workload.uninstall \
+	'{"kind":"systemd","key":"demo-bundle.service","name":"demo-bundle.service","delete_data":true}'
+expect 0 "" "the unit, its files and its data are gone" -- ctr sh -c \
+	"! test -e /etc/systemd/system/demo-bundle.service && ! test -e $app && ! test -e /var/lib/demo-bundle && ! systemctl is-active -q demo-bundle.service"
+
 # Users (the console's add_user and set_password actions), under the helper's sandbox.
 key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR72aezhaCVWi/bpEuEaWtIh9MnmvRaBbdD7eAyFDAK ops'
 expect 0 '"created":true' "meteor adds a user with sudo and an SSH key through the helper" -- \

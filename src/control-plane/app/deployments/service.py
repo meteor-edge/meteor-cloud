@@ -318,6 +318,9 @@ class DeploymentService:
             needed.add("compose_secrets")
         elif any(spec.get(key) for key in ("volumes", "resources", "secret_env")):
             needed.add("run_options")
+        if spec.get("unit_name") and spec.get("files"):
+            # An older agent would install the bundle's zip as the unit file.
+            needed.add("systemd_bundle")
         if not spec.get("project_name") and any(spec.get(key) for key in ("devices", "binds", "privileged")):
             # An older agent would start the container without them.
             needed.add("host_access")

@@ -73,6 +73,14 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
         )
     if "secret_env" in overrides:
         raise ValidationAppError("override_not_allowed", "Give secret values in secrets, not secret_env.")
+    if kind == WorkloadKind.SYSTEMD and (artifact.spec or {}).get("files"):
+        unit = (artifact.spec or {}).get("unit_name")
+        if overrides.get("unit_name", unit) != unit:
+            # The bundle's unit is in its zip under this name, and its files under /opt/meteor/apps/<name>.
+            raise ValidationAppError(
+                "override_not_allowed",
+                f"unit_name comes from this bundle ({unit}). Upload it again to name the unit otherwise.",
+            )
     spec: dict[str, Any] = {**(artifact.spec or {}), **overrides}
     if kind == WorkloadKind.DOCKER:
         spec.setdefault("container_name", default_workload_name(artifact.name))

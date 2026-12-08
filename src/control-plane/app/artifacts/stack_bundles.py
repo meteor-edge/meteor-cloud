@@ -67,6 +67,14 @@ def _invalid(message: str) -> ValidationAppError:
     return ValidationAppError("invalid_stack_bundle", message)
 
 
+@dataclass
+class ArchiveEntries:
+    """The regular files of an uploaded archive by cleaned path, and which of them are executable."""
+
+    files: dict[str, bytes]
+    executable: set[str] = field(default_factory=set)
+
+
 def file_digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -232,12 +240,13 @@ def _entry_path(name: str) -> str | None:
     return "/".join(parts)
 
 
-def _read_zip(data: bytes, budget: _Budget) -> dict[str, bytes]:
+def _read_zip(data: bytes, budget: _Budget) -> ArchiveEntries:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
         raise _invalid("The file is not a zip or tar.gz archive.") from exc
     out: dict[str, bytes] = {}
+    executable: set[str] = set()
     with archive:
         for info in archive.infolist():
             path = _entry_path(info.filename)
@@ -247,7 +256,7 @@ def _read_zip(data: bytes, budget: _Budget) -> dict[str, bytes]:
             budget.entry(info.filename)
             if info.create_system == 3 and stat.S_IFMT(mode) and not stat.S_ISREG(mode):
                 kind = "a link" if stat.S_ISLNK(mode) else "not a regular file"
-                raise _invalid(f"{info.filename} is {kind}; a stack ships regular files only.")
+                raise _invalid(f"{info.filename} is {kind}; an archive may hold regular files only.")
             if info.flag_bits & 0x1:
                 raise _invalid(f"{info.filename} is encrypted.")
             try:
@@ -258,7 +267,10 @@ def _read_zip(data: bytes, budget: _Budget) -> dict[str, bytes]:
             if path in out:
                 raise _invalid(f"{path} is in the archive twice.")
             out[path] = content
-    return out
+            # Only a zip written on Unix keeps the mode bits.
+            if info.create_system == 3 and mode & 0o111:
+                executable.add(path)
+    return ArchiveEntries(out, executable)
 
 
 class _CappedReader(io.RawIOBase):
@@ -281,7 +293,7 @@ class _CappedReader(io.RawIOBase):
         return len(data)
 
 
-def _read_tar(data: bytes, budget: _Budget) -> dict[str, bytes]:
+def _read_tar(data: bytes, budget: _Budget) -> ArchiveEntries:
     # Headers and padding come on top of the files: 1 KiB per entry is plenty.
     cap = budget.limits.max_bytes + (budget.limits.max_files + 10) * 1024 + 10240
     if len(data) > _RATIO_GRACE_BYTES and cap > len(data) * MAX_COMPRESSION_RATIO:
@@ -290,6 +302,7 @@ def _read_tar(data: bytes, budget: _Budget) -> dict[str, bytes]:
     if data[:2] == b"\x1f\x8b":
         raw = io.BufferedReader(_CappedReader(gzip.GzipFile(fileobj=io.BytesIO(data)), cap))  # type: ignore[arg-type]
     out: dict[str, bytes] = {}
+    executable: set[str] = set()
     try:
         with tarfile.open(fileobj=raw, mode="r|") as archive:
             for member in archive:
@@ -299,7 +312,7 @@ def _read_tar(data: bytes, budget: _Budget) -> dict[str, bytes]:
                 budget.entry(member.name)
                 if not member.isreg():
                     kind = "a link" if member.issym() or member.islnk() else "not a regular file"
-                    raise _invalid(f"{member.name} is {kind}; a stack ships regular files only.")
+                    raise _invalid(f"{member.name} is {kind}; an archive may hold regular files only.")
                 stream = archive.extractfile(member)
                 if stream is None or path is None:
                     continue
@@ -307,30 +320,55 @@ def _read_tar(data: bytes, budget: _Budget) -> dict[str, bytes]:
                 if path in out:
                     raise _invalid(f"{path} is in the archive twice.")
                 out[path] = content
+                if member.mode & 0o111:
+                    executable.add(path)
     except (tarfile.TarError, EOFError, OSError, gzip.BadGzipFile) as exc:
         raise _invalid(f"The tar archive could not be read: {exc}") from exc
-    return out
+    return ArchiveEntries(out, executable)
 
 
-def read_archive(data: bytes, file_name: str | None, limits: BundleLimits) -> ImportedBundle:
-    """The stack in an uploaded zip or tar.gz: exactly one Compose file at the root or in one top folder."""
+def is_archive(data: bytes, file_name: str | None) -> bool:
+    """Whether an upload looks like a zip or tar(.gz) rather than a single file."""
+    name = (file_name or "").lower()
+    return (
+        data[:4] in (b"PK\x03\x04", b"PK\x05\x06")
+        or data[:2] == b"\x1f\x8b"
+        or data[257:262] == b"ustar"
+        or name.endswith((".zip", ".tar", ".tar.gz", ".tgz"))
+    )
+
+
+def read_entries(data: bytes, file_name: str | None, limits: BundleLimits, *, what: str) -> ArchiveEntries:
+    """The files of an uploaded zip or tar(.gz), with one top folder around everything taken off.
+
+    ``what`` ends the message for an upload that is neither ("with a compose.yaml in it").
+    """
     if len(data) > limits.max_bytes:
         raise _invalid(f"The archive is larger than {limits.max_bytes} bytes.")
     budget = _Budget(limits)
     name = (file_name or "").lower()
     if data[:4] == b"PK\x03\x04" or data[:4] == b"PK\x05\x06" or name.endswith(".zip"):
-        entries = _read_zip(data, budget)
-    elif data[:2] == b"\x1f\x8b" or name.endswith((".tar", ".tar.gz", ".tgz")):
-        entries = _read_tar(data, budget)
+        read = _read_zip(data, budget)
+    elif data[:2] == b"\x1f\x8b" or data[257:262] == b"ustar" or name.endswith((".tar", ".tar.gz", ".tgz")):
+        read = _read_tar(data, budget)
     else:
-        raise _invalid("Upload a .zip or .tar.gz archive with a compose.yaml in it.")
-    if not entries:
+        raise _invalid(f"Upload a .zip or .tar.gz archive {what}.")
+    if not read.files:
         raise _invalid("The archive is empty.")
-    # One top folder around everything ("my-stack/compose.yaml"): it is the stack root.
-    tops = {path.split("/", 1)[0] for path in entries}
-    if len(tops) == 1 and all("/" in path for path in entries):
+    # One top folder around everything ("my-stack/compose.yaml"): it is the root.
+    tops = {path.split("/", 1)[0] for path in read.files}
+    if len(tops) == 1 and all("/" in path for path in read.files):
         top = tops.pop() + "/"
-        entries = {path[len(top) :]: content for path, content in entries.items()}
+        read = ArchiveEntries(
+            {path[len(top) :]: content for path, content in read.files.items()},
+            {path[len(top) :] for path in read.executable},
+        )
+    return read
+
+
+def read_archive(data: bytes, file_name: str | None, limits: BundleLimits) -> ImportedBundle:
+    """The stack in an uploaded zip or tar.gz: exactly one Compose file at the root or in one top folder."""
+    entries = read_entries(data, file_name, limits, what="with a compose.yaml in it").files
     found = [path for path in entries if path in COMPOSE_NAMES]
     if not found:
         raise _invalid("The archive has no compose.yaml or docker-compose.yml at its root.")

@@ -197,6 +197,14 @@ export function ArtifactUploadDialog({
               {file.name} · {formatBytes(file.size)}
             </p>
           )}
+          {type === "systemd" && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              A .service file, or a .zip or .tar.gz with the unit and the files it runs (a script, a
+              Python app, a binary). The device unpacks them to{" "}
+              <code>/opt/meteor/apps/&lt;unit name&gt;/current/</code>: run them from there, e.g.{" "}
+              <code>ExecStart=/opt/meteor/apps/camera/current/bin/run.sh</code>.
+            </p>
+          )}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">

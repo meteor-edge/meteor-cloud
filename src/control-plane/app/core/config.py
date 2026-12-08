@@ -335,6 +335,12 @@ class Settings(BaseSettings):
     stack_bundle_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, alias="STACK_BUNDLE_MAX_BYTES")
     stack_bundle_max_file_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, alias="STACK_BUNDLE_MAX_FILE_BYTES")
     stack_bundle_max_files: int = Field(default=200, ge=1, le=1000, alias="STACK_BUNDLE_MAX_FILES")
+    # systemd bundles: a unit and the files it runs, uploaded as a zip or tar.gz (docs/fleet/artifacts.md).
+    # Read into memory while checked, like stack bundles.
+    systemd_bundle_max_bytes: int = Field(
+        default=128 * 1024 * 1024, ge=1024, le=1024 * 1024 * 1024, alias="SYSTEMD_BUNDLE_MAX_BYTES"
+    )
+    systemd_bundle_max_files: int = Field(default=1000, ge=1, le=2000, alias="SYSTEMD_BUNDLE_MAX_FILES")
     artifact_download_link_ttl_seconds: int = Field(
         default=300,
         alias="ARTIFACT_DOWNLOAD_LINK_TTL_SECONDS",

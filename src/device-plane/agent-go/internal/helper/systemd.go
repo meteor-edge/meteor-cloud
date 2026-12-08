@@ -41,11 +41,8 @@ func (r *InstallUnitRequest) validate() error {
 	bad := func(format string, args ...any) error {
 		return localrpc.Errorf(localrpc.CodeBadRequest, format, args...)
 	}
-	if !validName.MatchString(r.Name) || !strings.HasSuffix(r.Name, ".service") || r.Name == ".service" {
-		return bad("name must be a .service file name of a-z, 0-9, '.', '_' or '-'")
-	}
-	if strings.HasPrefix(r.Name, "meteorcli") {
-		return bad("meteorcli units cannot be changed through the helper")
+	if err := checkUnitName(r.Name); err != nil {
+		return err
 	}
 	switch {
 	case len(r.Content) > maxUnitBytes:
@@ -54,6 +51,17 @@ func (r *InstallUnitRequest) validate() error {
 		return bad("unit file must be UTF-8 text")
 	case !strings.Contains(r.Content, "[Service]"):
 		return bad("unit file must contain a [Service] section")
+	}
+	return nil
+}
+
+// checkUnitName accepts a .service name the deploy module may install.
+func checkUnitName(name string) error {
+	if !validName.MatchString(name) || !strings.HasSuffix(name, ".service") || name == ".service" {
+		return badRequest("name must be a .service file name of a-z, 0-9, '.', '_' or '-'")
+	}
+	if strings.HasPrefix(name, "meteorcli") {
+		return badRequest("meteorcli units cannot be changed through the helper")
 	}
 	return nil
 }
@@ -73,21 +81,36 @@ func (h Host) installUnit(ctx context.Context, _ localrpc.Peer, raw json.RawMess
 	if err := req.validate(); err != nil {
 		return nil, err
 	}
-	dest := filepath.Join(h.UnitDir, req.Name)
-	if st, err := os.Lstat(dest); err == nil && st.Mode()&fs.ModeSymlink != 0 {
-		return nil, localrpc.Errorf(localrpc.CodeBadRequest, "%s is a symlink", dest)
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	reply, err := h.applyUnit(ctx, req)
+	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(h.UnitDir, 0o755); err != nil {
+	// A plain unit runs nothing from a bundle: the files of an earlier bundle
+	// version go (a rollback to it unpacks them again).
+	if err := h.removeAppDir(req.Name); err != nil {
 		return nil, err
+	}
+	return reply, nil
+}
+
+// applyUnit writes a checked unit, records it, and enables and (unless
+// NoStart) restarts it.
+func (h Host) applyUnit(ctx context.Context, req InstallUnitRequest) (InstallUnitReply, error) {
+	dest := filepath.Join(h.UnitDir, req.Name)
+	if st, err := os.Lstat(dest); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+		return InstallUnitReply{}, localrpc.Errorf(localrpc.CodeBadRequest, "%s is a symlink", dest)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return InstallUnitReply{}, err
+	}
+	if err := os.MkdirAll(h.UnitDir, 0o755); err != nil {
+		return InstallUnitReply{}, err
 	}
 	// The temp file does not end in .service, so systemd ignores a leftover.
 	if err := config.WriteFileAtomic(dest, bytes.Clone([]byte(req.Content)), 0o644); err != nil {
-		return nil, err
+		return InstallUnitReply{}, err
 	}
 	if err := h.recordUnit(req.Name); err != nil {
-		return nil, err
+		return InstallUnitReply{}, err
 	}
 	steps := [][]string{{"daemon-reload"}, {"enable", "--", req.Name}}
 	if !req.NoStart {
@@ -95,7 +118,7 @@ func (h Host) installUnit(ctx context.Context, _ localrpc.Peer, raw json.RawMess
 	}
 	for _, args := range steps {
 		if _, err := h.Run(ctx, "systemctl", args...); err != nil {
-			return nil, err
+			return InstallUnitReply{}, err
 		}
 	}
 	return InstallUnitReply{Installed: req.Name, Started: !req.NoStart}, nil
@@ -143,13 +166,15 @@ func (h Host) systemdControl(ctx context.Context, _ localrpc.Peer, raw json.RawM
 		_, err := h.Run(ctx, "systemctl", "restart", "--", req.Unit)
 		return SystemdControlReply{}, err
 	case "remove":
-		return SystemdControlReply{}, h.removeUnit(ctx, req.Unit)
+		return SystemdControlReply{}, h.removeUnit(ctx, req.Unit, false)
 	}
 	return nil, localrpc.Errorf(localrpc.CodeBadRequest, "action must be is_active, restart or remove")
 }
 
-// removeUnit stops, disables and deletes a unit file and forgets it.
-func (h Host) removeUnit(ctx context.Context, unit string) error {
+// removeUnit stops, disables and deletes a unit file and the files of its
+// bundle, and forgets it. deleteData also removes the directories systemd
+// keeps for the unit (StateDirectory=, CacheDirectory=, LogsDirectory=, ...).
+func (h Host) removeUnit(ctx context.Context, unit string, deleteData bool) error {
 	dest := filepath.Join(h.UnitDir, unit)
 	st, statErr := os.Lstat(dest)
 	installed := statErr == nil && st.Mode().IsRegular()
@@ -157,6 +182,16 @@ func (h Host) removeUnit(ctx context.Context, unit string) error {
 		// The unit may still run (RefuseManualStop=, say): keep its file
 		// so it can be stopped and removed later. A unit we never
 		// installed failing to disable is fine.
+		return err
+	}
+	if installed && deleteData {
+		// Only while the unit is still loaded: systemd reads the directories
+		// from it. It is stopped, as clean requires.
+		if _, err := h.Run(ctx, "systemctl", "clean", "--what=all", "--", unit); err != nil {
+			return err
+		}
+	}
+	if err := h.removeAppDir(unit); err != nil {
 		return err
 	}
 	if installed {

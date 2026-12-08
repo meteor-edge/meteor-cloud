@@ -76,6 +76,8 @@ describe("ArtifactUploadDialog", () => {
     const { user } = setup();
     expect(screen.queryByLabelText(/Install defaults/)).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    // A unit file or a bundle: the hint says where a bundle's files end up.
+    expect(screen.getByText("/opt/meteor/apps/<unit name>/current/")).toBeInTheDocument();
     const spec = screen.getByLabelText(/Install defaults/);
 
     fireEvent.change(spec, { target: { value: "[1]" } });
