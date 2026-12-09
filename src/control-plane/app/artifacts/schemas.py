@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -440,3 +440,36 @@ class StackUpdateOffer(BaseModel):
     pushed_at: datetime
     # The service's own tag now points to another image.
     tag_moved: bool = False
+
+
+class SystemdUnitLine(BaseModel):
+    """A line of the unit the device installs: ``rewritten`` (``was`` is the uploaded line) or ``added``."""
+
+    text: str
+    change: Literal["rewritten", "added"] | None = None
+    was: str | None = None
+
+
+class SystemdFileOut(BaseModel):
+    path: str
+    size_bytes: int
+    executable: bool = False
+
+
+class SystemdInspectResponse(BaseModel):
+    """An uploaded systemd file, read as an upload would read it; nothing is saved.
+
+    ``problems`` would refuse the upload; ``warnings`` would not.
+    """
+
+    kind: Literal["unit", "bundle"]
+    file_name: str
+    unit_path: str | None = None
+    unit_name: str | None = None
+    app_dir: str | None = None
+    data_dir: str | None = None
+    unit: str | None = None
+    lines: list[SystemdUnitLine] = Field(default_factory=list)
+    files: list[SystemdFileOut] = Field(default_factory=list)
+    problems: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)

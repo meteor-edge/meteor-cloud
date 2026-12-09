@@ -88,16 +88,21 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 				continue
 			}
 		}
-		if why := c.stale(it); why != "" {
-			refuse(key, why)
+		if rep := c.stale(it); rep != nil {
+			d.Log.Warn("refusing desired software", "workload", key, "reason", rep.lastError())
+			reports = append(reports, rep)
+			attempts[key] = true
+			keep[key] = true
 			continue
 		}
 		if c.uninstalled(it) {
 			// Nothing to install. Usually the list was fetched before the uninstall
 			// and the server already moved past this revision, so it drops the
-			// report; if the server still wants it, it shows why it waits.
+			// report; if the server is behind (the device was enrolled again), the
+			// uninstall's revision lets it count on past it.
 			_, revision, _ := it.identity()
-			reports = append(reports, endedByUninstall(key, revision))
+			ended, _ := (uninstalled{c.r.d.State}).revision(key)
+			reports = append(reports, endedByUninstall(key, revision, ended))
 			continue
 		}
 		accepted = append(accepted, it)
@@ -183,14 +188,19 @@ func (c *cycle) uninstalled(it item) bool {
 	return covered
 }
 
-// stale refuses an older revision than the one applied (a replayed signed item).
-func (c *cycle) stale(it item) string {
+// stale refuses an older revision than the one applied (a replayed signed
+// item), or returns nil. The report says which revision is applied, so a
+// server whose count is behind (the device was enrolled again, its database
+// restored) can sign the Deploy again with a newer one.
+func (c *cycle) stale(it item) report {
 	_, revision, ok := it.identity()
 	rec, had := c.applied[it.key()]
 	if !ok || !had || revision >= rec.Revision {
-		return ""
+		return nil
 	}
-	return fmt.Sprintf("Desired revision %d is older than applied revision %d; refusing rollback.", revision, rec.Revision)
+	rep := failed(it.key(), fmt.Sprintf("Desired revision %d is older than applied revision %d; refusing rollback.", revision, rec.Revision))
+	rep["revision"], rep["applied_revision"] = revision, rec.Revision
+	return rep
 }
 
 // reconcile handles one accepted item. attempted is false for a report that

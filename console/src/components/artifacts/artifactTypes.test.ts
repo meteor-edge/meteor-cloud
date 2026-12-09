@@ -4,6 +4,7 @@ import {
   artifactVersionsPath,
   hasVersionNumber,
   nextFreeVersion,
+  specText,
   suggestNextVersion,
   versionTaken,
 } from "@/components/artifacts/artifactTypes";
@@ -54,5 +55,13 @@ describe("next free version", () => {
     expect(versionTaken("3", ["2"])).toBe(false);
     expect(hasVersionNumber("latest")).toBe(false);
     expect(hasVersionNumber("v2")).toBe(true);
+  });
+});
+
+describe("specText", () => {
+  it("leaves a bundle's files out of the editable settings", () => {
+    const spec = { unit_name: "camera.service", start: true, files: [{ path: "bin/run.sh" }] };
+    expect(JSON.parse(specText(spec))).toEqual({ unit_name: "camera.service", start: true });
+    expect(specText(null)).toBe("");
   });
 });

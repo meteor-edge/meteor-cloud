@@ -25,7 +25,9 @@ import (
 //     images and volumes as for docker, then the project's directory. With no
 //     container left, DeleteData finds the volumes by the project's label while
 //     its directory is still there.
-//   - systemd: stop, disable and delete the unit file.
+//   - systemd: stop, disable and delete the unit file and its bundle's files
+//     (AppsDir/<unit>); with DeleteData also what `systemctl clean --what=all`
+//     removes (StateDirectory= and the like), first.
 //
 // A workload that is already gone is not an error: nothing is left to remove.
 
@@ -61,14 +63,14 @@ func (h Host) workloadUninstall(ctx context.Context, _ localrpc.Peer, raw json.R
 	}
 	reply := WorkloadUninstallReply{Images: []string{}, Volumes: []string{}, Kept: []string{}}
 	if r.Kind == "systemd" {
-		return reply, h.uninstallUnit(ctx, r.Name)
+		return reply, h.uninstallUnit(ctx, r.Name, r.DeleteData)
 	}
 	return h.uninstallContainers(ctx, r, reply)
 }
 
 // uninstallUnit removes a unit install_unit wrote. A unit file the helper did
 // not write is refused; a unit that is gone already is done.
-func (h Host) uninstallUnit(ctx context.Context, name string) error {
+func (h Host) uninstallUnit(ctx context.Context, name string, deleteData bool) error {
 	// Only "no such file" means absent: an unreadable unit may still be running.
 	st, err := os.Lstat(filepath.Join(h.UnitDir, name))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -87,9 +89,10 @@ func (h Host) uninstallUnit(ctx context.Context, name string) error {
 	case present && !recorded:
 		return notManaged("unit " + name)
 	case !present && !recorded:
-		return nil
+		// A bundle whose unit never got written: its files are ours (AppsDir).
+		return h.removeAppDir(name)
 	}
-	return h.removeUnit(ctx, name)
+	return h.removeUnit(ctx, name, deleteData)
 }
 
 func (h Host) uninstallContainers(ctx context.Context, r WorkloadUninstallRequest, reply WorkloadUninstallReply) (any, error) {

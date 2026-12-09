@@ -166,12 +166,13 @@ from the agent, which follows at most 8 logs at once.
 | `ping` | none | Answers `{"ok": true}`; `meteorcli doctor` checks that the helper runs and accepts the agent |
 | `power.reboot`, `power.shutdown` | none | `systemctl --no-block reboot` / `poweroff` (answers first) |
 | `logs.read` | `source` (`journal` or `systemd`), `unit`, `lines` (1-10000, default 200), `since` (`15m`, `1h`, `7d`), `grep` (up to 200 printable characters) | `journalctl` with fixed options; returns `lines` |
-| `systemd.install_unit` | `name` (`^[a-z0-9][a-z0-9._-]{0,62}$`, ending `.service`, never `meteorcli*`), `content` (needs `[Service]`, at most 256 KiB), `no_start` | Atomic write to `/etc/systemd/system`, `daemon-reload`, `enable`, `restart` |
+| `systemd.install_unit` | `name` (`^[a-z0-9][a-z0-9._-]{0,62}$`, ending `.service`, never `meteorcli*`), `content` (needs `[Service]`, at most 256 KiB), `no_start` | Atomic write to `/etc/systemd/system`, `daemon-reload`, `enable`, `restart`; removes `/opt/meteor/apps/<name>` (the files of a bundle version before) |
+| `systemd.install_bundle` | `name` (as `systemd.install_unit`), `artifact` (a zip directly in `/var/lib/meteorcli/artifacts`), `files` (1-2000 `{path, size_bytes, sha256, executable}` from the signed spec: relative paths, no `.`/`..`, no `:` or `\`), `no_start` | Unpacks the listed files into a new `/opt/meteor/apps/<name>/releases/<id>` (root, 0644/0755, `O_EXCL`/`O_NOFOLLOW`), checking size and SHA-256 while writing; an extra, missing, changed, linked or duplicate entry fails it before anything changes. A release still there and still matching is reused (a rollback). Then swaps the `current` symlink, keeps that release and the one before, and installs the zip's root entry `name` as `systemd.install_unit` does (10 min) |
 | `users.set_password` | `username` (`^[a-z_][a-z0-9_-]{0,31}$`, not `root`, `meteor` or another system account), `password` (8-128 characters, no control characters) | `chpasswd` with the password on stdin; the user must exist |
 | `users.add` | `username`, `password` (as above), `sudo`, `authorized_key` (one SSH public key line) | `useradd -m -s /bin/bash`, `chpasswd`, optional `/etc/sudoers.d/90-meteorcli-<user>` (0440, `NOPASSWD:ALL`) and `~/.ssh/authorized_keys`; a failure half way removes the user again |
 | `docker.ps`, `docker.inspect`, `docker.stats` | `inspect`: `names` (1-20 container names) | The Python observer's fixed `docker ps -a`, `docker inspect -f <template>` and `docker stats --no-stream` commands; returns their output, which the agent parses |
 | `logs.warnings` | `after_cursor` (optional journal cursor) | `journalctl --priority=warning --output=json`, at most 200 entries (the last 10 minutes without a cursor); returns message (cut to 1000 characters), priority, unit, source, time and cursor |
-| `systemd.control` | `unit` (as `systemd.install_unit`, never `meteorcli*`), `action` (`is_active`, `restart`, `remove`) | `systemctl is-active --quiet` (answers `active`), `restart`, or `disable --now` plus deleting the unit file |
+| `systemd.control` | `unit` (as `systemd.install_unit`, never `meteorcli*`), `action` (`is_active`, `restart`, `remove`) | `systemctl is-active --quiet` (answers `active`), `restart`, or `disable --now` plus deleting the unit file and `/opt/meteor/apps/<name>` |
 | `docker.load` | `path` (a file directly in `/var/lib/meteorcli/artifacts`, symlinks resolved and checked) | `docker load -i` (15 min) |
 | `docker.run` | `name`, `image` (no leading `-`), `restart` (`no`, `always`, `unless-stopped`, `on-failure[:N]`), `ports` (`-p` values), `env` (names `^[A-Za-z_][A-Za-z0-9_.-]*$`, values without line breaks), `token_file` (a `token` under `/var/lib/meteorcli/app-credentials/<dir>/`), `command` (container arguments), `pull_never` | Prepares the environment in a 0600 `--env-file` in the helper's private `/tmp` (never on the command line), then `docker rm -f` and `docker run -d [--pull never]` (15 min, for the pull) |
 | `docker.health`, `docker.remove` | `name` | `docker inspect -f '{{.State.Running}}\|{{.State.Status}}\|{{.State.ExitCode}}\|<health>'` (never env or labels) / `docker rm -f` |
@@ -188,8 +189,10 @@ from the agent, which follows at most 8 logs at once.
 | `ssh.authorized_keys` | `gateway_key`, `gateway_key_retired`, `ca_key`, `principal` | Keeps the managed lines in the `ssh_user`'s `~/.ssh/authorized_keys` (the gateway key, `cert-authority,principals="…" <ca> meteorcloud-ca`); the user comes from `config.json`, never the request, and is never root or a system account. Answers the CA the user trusts. An empty request changes nothing |
 | `compose.services`, `compose.up`, `compose.ps`, `compose.down` | `project` (`^[a-z0-9][a-z0-9_-]{0,62}$`), `file`, `env_file`, `override_file` (each directly in `/var/lib/meteorcli/compose/<project>/`), `force_recreate` | `docker compose -p <project> -f <file> [--env-file] config --services` / `[-f override] up -d --remove-orphans [--force-recreate]` (15 min) / `ps -a --format json` / `down --remove-orphans`; `services` and `ps` answer stdout only (warnings stay out of the parsed output) |
 
-**Trust boundary.** `systemd.install_unit` checks the unit's name and shape, not what `ExecStart`
-runs, and `docker.run` / `compose.up` start whatever image or compose file they are given, so
+**Trust boundary.** `systemd.install_unit` and `systemd.install_bundle` check the unit's name and
+shape, not what `ExecStart` runs (a bundle's files are checked against the list the agent sends,
+which comes from the signed spec; they land in a directory only root can write, so no other local
+user can change what a root unit runs), and `docker.run` / `compose.up` start whatever image or compose file they are given, so
 whoever controls the `meteor` user can run commands as root through them (as with Docker on a
 device). The helper builds every docker command itself from typed fields (there is no field for
 `--privileged` or a host mount in `docker.run`) and reads files only from the agent's artifact,
@@ -433,7 +436,8 @@ own goroutine, so a slow image pull never delays a heartbeat. One cycle is the P
    `artifact_sha256`, and reused while `<id>.sha256` matches. A download may take 30 minutes but is
    cut after 5 minutes without data. Progress goes out as `updating` reports (0, every 10 %, 100)
    in heartbeats that carry only `software_report`.
-5. The runtime applies it through the helper (`systemd.install_unit`, `docker.load` and
+5. The runtime applies it through the helper (`systemd.install_unit`, or `systemd.install_bundle` for
+   a systemd item with `spec.files`, `docker.load` and
    `docker.run`, `compose.up`) and checks it right after; a container or unit that is not up fails
    the install. An image from an artifact runs with `--pull never`, so a tag missing from the
    tarball fails instead of being pulled. A compose Deploy replaces the compose file of the one

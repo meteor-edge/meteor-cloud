@@ -250,6 +250,22 @@ func TestOlderRevisionIsRefused(t *testing.T) {
 	if got.lastError() != "Desired revision 4 is older than applied revision 5; refusing rollback." {
 		t.Fatalf("report %v", got)
 	}
+	// What the server needs to sign the Deploy again past it (its count can be behind).
+	if got["revision"] != float64(4) || got["applied_revision"] != float64(5) {
+		t.Errorf("revisions %v / %v", got["revision"], got["applied_revision"])
+	}
+}
+
+func TestAnUninstalledRevisionIsReportedWithTheUninstalls(t *testing.T) {
+	e := newEnv(t)
+	if err := (uninstalled{e.d.State}).record("demo-app", 7); err != nil {
+		t.Fatal(err)
+	}
+	e.desire(dockerItem(rel1, "1.0", 3, map[string]any{"image": "nginx:1"}))
+	got := e.cycle()["demo-app"]
+	if got["revision"] != float64(3) || got["applied_revision"] != float64(7) || len(e.host.containers) != 0 {
+		t.Fatalf("report %v, containers %v", got, e.host.containers)
+	}
 }
 
 func TestBrokenReleaseRollsBack(t *testing.T) {

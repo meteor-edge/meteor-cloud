@@ -57,9 +57,14 @@ export function parseSpecText(
   return { error: "Install defaults must be a JSON object." };
 }
 
-/** A spec as editable, indented JSON text; empty when there is none. */
+/**
+ * A spec as editable, indented JSON text; empty when there is none. A bundle's `files` are left
+ * out: they describe the content (written by the server from the upload), not a setting.
+ */
 export function specText(spec: Record<string, unknown> | null | undefined): string {
-  return spec ? JSON.stringify(spec, null, 2) : "";
+  if (!spec) return "";
+  const settings = Object.fromEntries(Object.entries(spec).filter(([key]) => key !== "files"));
+  return JSON.stringify(settings, null, 2);
 }
 
 /**
