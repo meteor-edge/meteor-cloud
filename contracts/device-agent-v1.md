@@ -88,7 +88,7 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
 - `os_updates` (new in v1, additive): `true` when the device runs an A/B OS image and can take
   full OS updates (`os_update` deploys), `false` on a stock image. Older agents omit it (unknown).
 - `os` (new in v1, additive, optional): sent only by a device running an A/B OS image
-  (`/usr/lib/meteorcli/os-image.json`): `engine` (`mender` or `kairos`), `engine_version`,
+  (`/usr/lib/meteorcli/os-image.json`, or a stock Kairos install: `/etc/kairos-release`): `engine` (`mender` or `kairos`), `engine_version`,
   `device_type`, `booted` (the running OS's `artifact_name`), `version`, `active_slot`, `pending`,
   `explicit_commit`, `data_free_bytes`, `root_mode` (`ro-overlay`, `ro`, `rw`) and `phase`. Such an
   agent also lists `os_update` in `deploy_kinds`. The server sends `os_update` items only to devices

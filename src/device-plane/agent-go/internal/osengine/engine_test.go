@@ -67,6 +67,41 @@ func TestLoadImage(t *testing.T) {
 	}
 }
 
+func TestLoadImageReadsAStockKairos(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "/etc/os-release"), "ID=debian\nVERSION_ID=12\n")
+	if _, err := LoadImage(root); !errors.Is(err, ErrNoImage) {
+		t.Fatalf("plain Debian: %v", err)
+	}
+	writeFile(t, filepath.Join(root, "/etc/kairos-release"), `KAIROS_ID="kairos"
+KAIROS_VERSION="v3.2.1"
+KAIROS_FLAVOR="debian"
+KAIROS_MODEL="rpi4"
+KAIROS_TARGETARCH="arm64"
+KAIROS_ARTIFACT="kairos-debian-bookworm-core-arm64-rpi4-v3.2.1"
+`)
+	img, err := LoadImage(root)
+	want := Image{Engine: Kairos, ArtifactName: "kairos-debian-bookworm-core-arm64-rpi4-v3.2.1", Version: "3.2.1", Board: "raspberrypi4_64"}
+	if err != nil || img != want {
+		t.Fatalf("LoadImage = %+v, %v; want %+v", img, err, want)
+	}
+
+	// An older Kairos: the keys are in os-release, and no artifact key.
+	old := t.TempDir()
+	writeFile(t, filepath.Join(old, "/etc/os-release"), "NAME=\"kairos-core-ubuntu\"\nKAIROS_FLAVOR=ubuntu\nKAIROS_VERSION=v2.4.3\nKAIROS_MODEL=generic\nKAIROS_TARGETARCH=amd64\n")
+	img, err = LoadImage(old)
+	want = Image{Engine: Kairos, ArtifactName: "kairos-ubuntu-v2.4.3", Version: "2.4.3", Board: "amd64"}
+	if err != nil || img != want {
+		t.Fatalf("old Kairos: LoadImage = %+v, %v; want %+v", img, err, want)
+	}
+
+	// os-image.json, when there, wins: our Kairos builds write it.
+	writeFile(t, filepath.Join(root, ImageFile), `{"engine":"kairos","artifact_name":"meteor-os-2.0","board":"raspberrypi4_64"}`)
+	if img, err := LoadImage(root); err != nil || img.ArtifactName != "meteor-os-2.0" {
+		t.Fatalf("with os-image.json: %+v, %v", img, err)
+	}
+}
+
 func TestNewAndNames(t *testing.T) {
 	if !slices.Equal(Names(), []string{Kairos, Mender}) {
 		t.Errorf("Names = %v", Names())

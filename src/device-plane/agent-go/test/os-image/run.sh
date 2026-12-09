@@ -60,7 +60,7 @@ while read -r path dir _; do
   check "$name binds /data/meteorcli/$dir" 'grep -qx "What=/data/meteorcli/$dir" "$unit" && grep -qx "Where=$path" "$unit"'
 done <"$pkg/common/persistent-paths"
 check "one mount unit per persistent path" '[[ $(ls "$pkg"/common/systemd/*.mount | wc -l) -eq $units ]]'
-check "the guard only runs on A/B images" 'grep -q "^ConditionPathExists=/usr/lib/meteorcli/os-image.json" "$here/../../packaging/meteorcli-os-guard.service"'
+check "the guard only runs on A/B images" 'grep -q "^ConditionPathExists=|/usr/lib/meteorcli/os-image.json" "$here/../../packaging/meteorcli-os-guard.service" && grep -q "^ConditionPathExists=|/etc/kairos-release" "$here/../../packaging/meteorcli-os-guard.service"'
 check "os-image.json template is valid JSON" 'sed "s/@[A-Z_]*@/x/g" "$pkg/common/os-image.json.in" | python3 -m json.tool >/dev/null'
 
 # A missing path list fails loudly (it would otherwise mount empty directories).

@@ -178,7 +178,7 @@ curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 | Setting | Meaning |
 | --- | --- |
 | `engine` | `mender` (default) or `kairos`. Must be the engine of the devices' image |
-| `artifact_name` | The name the new OS reports once it runs (Mender: read from the `.mender` file; Kairos: the image's `os-image.json`). The device keeps the update only when it booted this name |
+| `artifact_name` | The name the new OS reports once it runs (Mender: read from the `.mender` file; Kairos: the image's `os-image.json`, or `KAIROS_ARTIFACT` on a stock Kairos image). The device keeps the update only when it booted this name |
 | `compatible_device_types` | Board names (`capabilities.os.device_type`, Mender's `device_type`; read from a `.mender` file unless given). Empty: any board with the engine |
 | `min_agent_version` | Devices with an older `meteorcli` are skipped |
 | `commit_timeout_seconds` | 60–3600 (default 600). Time the new OS has to pass its checks |
@@ -293,6 +293,16 @@ The Dockerfile (`packaging/os-image/kairos/Dockerfile`) adds Docker, `meteorcli`
 and `os-image.json`; `oem/90_meteor.yaml` keeps the agent's state across updates. Install a
 first device with Kairos' own tools (an installer ISO or AuroraBoot image built from the
 same OCI image); later versions go out as `os_update` artifacts with `engine: kairos`.
+
+**A stock Kairos install** (an official Kairos image, `meteorcli` added afterwards with the
+install script) takes OS updates too. Without `os-image.json` the agent reads Kairos' own
+`/etc/kairos-release` (older releases: the `KAIROS_*` keys in `/etc/os-release`). The running
+OS is named by `KAIROS_ARTIFACT`, or `KAIROS_IMAGE_LABEL`, or `kairos-<flavor>-<version>`.
+The board comes from `KAIROS_MODEL` (`rpi4` → `raspberrypi4_64`, `rpi3` →
+`raspberrypi3_64`), or from `KAIROS_TARGETARCH` on generic images. The device overview shows
+**Supported: A/B (Kairos)**. An OS update's `artifact_name` must be the name the new image
+reports: our build's `--artifact-name`, or the new image's `KAIROS_ARTIFACT` for another
+stock image.
 
 ## Persistence
 
