@@ -52,6 +52,16 @@ func (m *mender) State(ctx context.Context) (State, error) {
 		return st, errors.New("cannot read upgrade_available from the boot environment (fw_printenv, grub-mender-grubenv-print)")
 	}
 	st.ActiveSlot = vars["mender_boot_part"]
+	if st.Pending && m.env.Image.ArtifactName != "" {
+		// Mender writes an update's name to its database only at commit: in a
+		// trial boot show-artifact (and show-provides) still name the previous
+		// OS, which would read as a rollback. Each slot carries its own
+		// os-image.json, written with the artifact name (build-mender-ab.sh), so
+		// the running slot's file names what booted: the new OS in a trial boot,
+		// the old one between install and reboot. After a failed boot U-Boot
+		// clears upgrade_available, so a rollback is never Pending.
+		st.Booted = m.env.Image.ArtifactName
+	}
 	return st, nil
 }
 

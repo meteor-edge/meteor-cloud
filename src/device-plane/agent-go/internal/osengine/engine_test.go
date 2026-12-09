@@ -99,6 +99,27 @@ func TestMenderState(t *testing.T) {
 	}
 }
 
+func TestMenderStateTrialBootReadsTheRunningSlot(t *testing.T) {
+	// The Pi 4 lab: the new OS runs uncommitted from slot 3, and Mender still
+	// names the previous OS until commit.
+	f := &fakeRun{answer: map[string]string{
+		"mender-update show-artifact":                    "meteor-pios-trixie-0.5.7-pi4\n",
+		"fw_printenv upgrade_available mender_boot_part": "upgrade_available=1\nmender_boot_part=3\n",
+	}}
+	image := Image{Engine: Mender, ArtifactName: "meteor-pios-trixie-second"}
+	eng, _ := New(Env{Root: t.TempDir(), Run: f.run, Image: image})
+	st, err := eng.State(context.Background())
+	if err != nil || st.Booted != "meteor-pios-trixie-second" || !st.Pending {
+		t.Errorf("trial boot State = %+v, %v; want the running slot's os-image.json name", st, err)
+	}
+	// Committed (or rolled back by U-Boot): Mender's name is the truth.
+	f.answer["fw_printenv upgrade_available mender_boot_part"] = "upgrade_available=0\nmender_boot_part=2\n"
+	st, err = eng.State(context.Background())
+	if err != nil || st.Booted != "meteor-pios-trixie-0.5.7-pi4" || st.Pending {
+		t.Errorf("committed State = %+v, %v; want show-artifact's name", st, err)
+	}
+}
+
 func TestMenderStateFallbacks(t *testing.T) {
 	// No U-Boot tools (x86 with GRUB), no device_type file, unknown artifact.
 	f := &fakeRun{
