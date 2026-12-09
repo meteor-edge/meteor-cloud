@@ -99,8 +99,13 @@ sudo losetup -d "$loop"
 
 mkdir -p "$convert/input/meteor"
 cp "$image" "$convert/input/meteor/golden.img"
-rm -rf "$convert/input/meteor/overlay"
+sudo rm -rf "$convert/input/meteor/overlay"
 cp -a "$overlay" "$convert/input/meteor/overlay"
+# mender-convert copies the overlay with its owners: made by this user, it would
+# give /, /etc, /usr and /usr/lib to uid 1000 (pi on the device). systemd-tmpfiles
+# then refuses the "unsafe path transition" from a root not owned by root, so
+# /run/meteorcli is never made and the agent cannot open agent.sock.
+sudo chown -R 0:0 "$convert/input/meteor/overlay"
 # The converter runs in Docker and sees only its config files: the resolved
 # sizes and names go into the staged config, not the environment.
 # IMAGE_ROOTFS_SIZE=-1 makes each root slot fill its partition; the partitions
