@@ -98,15 +98,15 @@ export function ArtifactPackageTable({
                 </td>
                 {showActions && (
                   <td className="px-3 py-3">
-                    <div className="flex justify-end gap-2">
+                    <div className="flex items-center justify-end gap-2">
                       {canDeploy && pkg.kind === "os_update" && (
-                        <Button size="sm" asChild>
+                        <Button variant="outline" size="sm" className="h-8 w-8 p-0" asChild>
                           <Link
                             to={deployArtifactPath(organizationId, pkg.latest.id)}
                             aria-label={`Deploy OS update ${pkg.name} ${pkg.latest.version}`}
+                            title={`Deploy OS update ${pkg.latest.version}`}
                           >
-                            <Rocket className="mr-1.5 h-4 w-4" aria-hidden />
-                            Deploy OS update
+                            <Rocket className="h-4 w-4" aria-hidden />
                           </Link>
                         </Button>
                       )}
