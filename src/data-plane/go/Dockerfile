@@ -13,7 +13,7 @@ RUN for c in dataplane mqtt-forwarder device-ingest rule-processor clickhouse-wr
       CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/$c ./cmd/$c || exit 1; \
     done
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN adduser -D -H -u 10001 dataplane
 COPY --from=build /out/ /usr/local/bin/
 USER 10001
