@@ -1080,6 +1080,33 @@ func TestANewDeployAdoptsTheImageAFailedAttemptStaged(t *testing.T) {
 	}
 }
 
+func TestARetryAdoptsTheNewOSAnEarlierAttemptLeftUncommitted(t *testing.T) {
+	// The Pi 4 lab: the new OS booted, an older agent misread the boot as a
+	// rollback and stopped without committing. A retry of the same image
+	// verifies and commits the running OS instead of refusing it.
+	ctx := context.Background()
+	d := &device{engine: osengine.Mender, booted: "os-2", pending: true, bootID: "boot-1",
+		health: map[string]string{"web": "healthy"}}
+	m := newManager(t, d)
+	t0 := menderTarget()
+	_ = SaveRecord(m.Store, Record{ReleaseID: t0.ReleaseID, Revision: t0.Revision, Engine: osengine.Mender,
+		Target: "os-2", From: "os-1", ArtifactID: t0.ArtifactID, SHA256: t0.SHA256, BootID: "boot-0",
+		Phase: PhaseRolledBack, LastError: "os-2 did not boot; the device returned to os-1."})
+	retry := menderTarget()
+	retry.Revision++
+	res := m.Handle(ctx, retry)
+	if countCalls(d, "os.install") != 0 || res.Reboot {
+		t.Fatalf("retry = %+v, calls %v: installed or rebooted again", res, d.calls)
+	}
+	if res.Status != StatusInSync || !slices.Contains(d.calls, "os.commit") {
+		t.Fatalf("retry = %+v, calls %v; want the running OS committed", res, d.calls)
+	}
+	rec, _ := LoadRecord(m.Store)
+	if rec.Phase != PhaseCommitted || rec.From != "os-1" || rec.Target != "os-2" {
+		t.Errorf("record = %+v", rec)
+	}
+}
+
 func TestARefusedDeployKeepsTheRecordOfTheStagedImage(t *testing.T) {
 	ctx := context.Background()
 	d := &device{engine: osengine.Mender, booted: "os-1",

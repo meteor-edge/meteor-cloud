@@ -320,8 +320,13 @@ func (m *Manager) start(ctx context.Context, t Target, st osengine.State, prev R
 // OS that attempt started from. The image is not installed again.
 func (m *Manager) adoptStaged(ctx context.Context, t Target, st osengine.State, prev Record) (Result, bool) {
 	spec := t.Spec
+	// Staged (the reboot is still to come), or already booted in its trial
+	// (an attempt that ended without committing it, such as one that misread
+	// the boot): either way the image is this release's, so it is not
+	// installed again.
+	trial := prev.Target != prev.From && st.Booted == prev.Target
 	if !st.Caps.ExplicitCommit || prev.Phase.Active() || prev.Engine != st.Engine ||
-		prev.Target != spec.ArtifactName || prev.From == "" || st.Booted != prev.From ||
+		prev.Target != spec.ArtifactName || prev.From == "" || (st.Booted != prev.From && !trial) ||
 		prev.ArtifactID == "" || prev.ArtifactID != t.ArtifactID ||
 		len(prev.SHA256) != 64 || !strings.EqualFold(prev.SHA256, t.SHA256) {
 		return Result{}, false
@@ -330,6 +335,11 @@ func (m *Manager) adoptStaged(ctx context.Context, t Target, st osengine.State, 
 		Target: spec.ArtifactName, From: prev.From, CommitTimeout: spec.CommitTimeout,
 		ArtifactID: t.ArtifactID, SHA256: strings.ToLower(t.SHA256),
 		Baseline: prev.Baseline, PreHealth: prev.PreHealth}
+	if trial {
+		// The boot the swap began in: the guard still rolls back a new OS that
+		// this attempt does not confirm in time.
+		rec.BootID = prev.BootID
+	}
 	waiting, err := m.enterInstall(&rec)
 	switch {
 	case err != nil:
