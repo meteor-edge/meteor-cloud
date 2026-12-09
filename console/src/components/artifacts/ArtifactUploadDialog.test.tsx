@@ -6,6 +6,7 @@ import {
   inspectSystemdFile,
   uploadArtifact,
   type Artifact,
+  type ArtifactKind,
   type DeviceType,
   type SystemdInspection,
 } from "@/api/fleet";
@@ -49,7 +50,10 @@ const deviceTypes = ["Raspberry Pi 3", "Raspberry Pi 4", "Raspberry Pi 5"].map(
   (name, index) => ({ id: `type-${index + 3}`, name }) as DeviceType,
 );
 
-function setup({ canPublish = false } = {}) {
+function setup({
+  canPublish = false,
+  type = "os_image",
+}: { canPublish?: boolean; type?: ArtifactKind } = {}) {
   const onClose = vi.fn();
   const onUploaded = vi.fn();
   const view = render(
@@ -58,11 +62,13 @@ function setup({ canPublish = false } = {}) {
       organizationId="org-1"
       deviceTypes={deviceTypes}
       canPublish={canPublish}
+      defaultType={type}
       onClose={onClose}
       onUploaded={onUploaded}
     />,
   );
-  return { ...view, onClose, onUploaded, user: userEvent.setup() };
+  // applyAccept off: a browser's "All files" choice gets past the picker's filter too.
+  return { ...view, onClose, onUploaded, user: userEvent.setup({ applyAccept: false }) };
 }
 
 async function beginUpload(user: ReturnType<typeof userEvent.setup>) {
@@ -102,9 +108,7 @@ describe("ArtifactUploadDialog", () => {
 
   it("sends install defaults for kinds that take them, and refuses text that is not a JSON object", async () => {
     vi.mocked(uploadArtifact).mockResolvedValue({ id: "a" } as Artifact);
-    const { user } = setup();
-    expect(screen.queryByLabelText(/Install defaults/)).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    const { user } = setup({ type: "systemd" });
     // A unit file or a bundle: the guide shows how to lay out the zip.
     const guide = screen.getByLabelText("How to lay out a systemd zip");
     expect(guide).toHaveTextContent("ExecStart=bin/run.sh");
@@ -138,18 +142,39 @@ describe("ArtifactUploadDialog", () => {
     });
   });
 
-  it("starts the install defaults over when the kind changes", async () => {
+  it("uploads the kind it was opened for, with no kind to pick", () => {
+    setup();
+    expect(screen.getByRole("dialog", { name: "Upload OS Image" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Kind")).not.toBeInTheDocument();
+    // An OS image takes no install defaults.
+    expect(screen.queryByLabelText(/Install defaults/)).not.toBeInTheDocument();
+  });
+
+  it("refuses a .mender file as an OS image: it is an OS update", async () => {
     const { user } = setup();
-    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
-    fireEvent.change(screen.getByLabelText(/Install defaults/), {
-      target: { value: '{"unit_name": "camera.service"}' },
+    await user.upload(screen.getByLabelText("File"), new File(["m"], "meteor-os.mender"));
+    expect(screen.getByText(/Upload it under OS updates/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Version"), "1.0");
+    await user.click(screen.getByRole("button", { name: "Upload" }));
+    expect(uploadArtifact).not.toHaveBeenCalled();
+  });
+
+  it("uploads a .mender file as an OS update, its name read from the file", async () => {
+    vi.mocked(uploadArtifact).mockResolvedValue({ id: "a" } as Artifact);
+    const { user } = setup({ type: "os_update" });
+    expect(screen.getByLabelText("File")).toHaveAttribute("accept", ".mender");
+    expect(screen.getByText(/read from the file/)).toBeInTheDocument();
+    await user.upload(screen.getByLabelText("File"), new File(["img"], "disk.img"));
+    expect(screen.getByText(/the .mender file that mender-convert made/)).toBeInTheDocument();
+    await user.upload(screen.getByLabelText("File"), new File(["m"], "meteor-os.mender"));
+    expect(screen.getByLabelText("Name")).toHaveValue("disk");
+    await user.type(screen.getByLabelText("Version"), "2.0");
+    await user.click(screen.getByRole("button", { name: "Upload" }));
+    await waitFor(() => expect(uploadArtifact).toHaveBeenCalled());
+    expect(vi.mocked(uploadArtifact).mock.calls[0][2]).toMatchObject({
+      kind: "os_update",
+      spec: null,
     });
-    await user.selectOptions(screen.getByLabelText("Kind"), "os_image");
-    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
-    expect(screen.getByLabelText(/Install defaults/)).toHaveValue("");
-    // Docker images come from registry pushes, stacks from the stack builder: neither is uploaded.
-    expect(screen.queryByRole("option", { name: "Docker image" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Stack" })).not.toBeInTheDocument();
   });
 
   it("does not offer Meteor Imager to members who cannot publish", () => {
@@ -241,8 +266,7 @@ describe("ArtifactUploadDialog", () => {
   it("reviews a systemd zip before uploading it: its tree and the unit the device installs", async () => {
     vi.mocked(inspectSystemdFile).mockResolvedValue(inspection);
     vi.mocked(uploadArtifact).mockResolvedValue({ id: "a" } as Artifact);
-    const { user, onUploaded } = setup();
-    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    const { user, onUploaded } = setup({ type: "systemd" });
     await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
     await user.type(screen.getByLabelText("Version"), "1.0");
     await user.click(screen.getByRole("button", { name: "Next: review" }));
@@ -274,8 +298,7 @@ describe("ArtifactUploadDialog", () => {
       problems: ["ExecStart runs /home/me/run.sh, which is not in the archive."],
       warnings: ["Something to know."],
     });
-    const { user } = setup();
-    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    const { user } = setup({ type: "systemd" });
     await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
     await user.type(screen.getByLabelText("Version"), "1.0");
     await user.click(screen.getByRole("button", { name: "Next: review" }));
@@ -290,8 +313,7 @@ describe("ArtifactUploadDialog", () => {
     vi.mocked(inspectSystemdFile).mockRejectedValue(
       new ApiError(413, "artifact_too_large", "The file exceeds the maximum artifact size."),
     );
-    const { user } = setup();
-    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    const { user } = setup({ type: "systemd" });
     await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
     await user.type(screen.getByLabelText("Version"), "1.0");
     await user.click(screen.getByRole("button", { name: "Next: review" }));
@@ -304,8 +326,7 @@ describe("ArtifactUploadDialog", () => {
   it("keeps what a systemd program prints as logs unless unticked", async () => {
     vi.mocked(inspectSystemdFile).mockResolvedValue(inspection);
     vi.mocked(uploadArtifact).mockResolvedValue({ id: "a" } as Artifact);
-    const { user } = setup();
-    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    const { user } = setup({ type: "systemd" });
     const logs = screen.getByRole("checkbox", { name: /Keep what it prints as logs/ });
     expect(logs).toBeChecked();
     await user.click(logs);
@@ -323,8 +344,7 @@ describe("ArtifactUploadDialog", () => {
     vi.mocked(inspectSystemdFile).mockImplementationOnce(
       () => new Promise((resolve) => (answer = resolve)),
     );
-    const { user } = setup();
-    await user.selectOptions(screen.getByLabelText("Kind"), "systemd");
+    const { user } = setup({ type: "systemd" });
     await user.upload(screen.getByLabelText("File"), new File(["zip"], "camera.zip"));
     await user.type(screen.getByLabelText("Version"), "1.0");
     await user.click(screen.getByRole("button", { name: "Next: review" }));

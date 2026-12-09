@@ -1,9 +1,10 @@
-import { Trash2, Upload } from "lucide-react";
+import { Rocket, Trash2, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import type { ArtifactPackage } from "@/api/fleet";
 import { devicesLabel } from "@/components/artifacts/ArtifactTable";
 import { ARTIFACT_KIND_LABELS, artifactVersionsPath } from "@/components/artifacts/artifactTypes";
+import { deployArtifactPath } from "@/components/deployments/deployLinks";
 import { Button } from "@/components/ui/button";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils";
 
@@ -11,6 +12,8 @@ type ArtifactPackageTableProps = {
   organizationId: string;
   packages: ArtifactPackage[];
   canManage: boolean;
+  /** Who may start a Deploy: offers "Deploy OS update" (the latest version) on OS updates. */
+  canDeploy?: boolean;
   /** Omit the kind column on a page already scoped to one kind. */
   showKind?: boolean;
   onUploadVersion: (pkg: ArtifactPackage) => void;
@@ -24,12 +27,14 @@ export function ArtifactPackageTable({
   organizationId,
   packages,
   canManage,
+  canDeploy = false,
   showKind = true,
   onUploadVersion,
   onDelete,
   emptyMessage = "No artifacts yet.",
 }: ArtifactPackageTableProps) {
-  const columnCount = 5 + (showKind ? 1 : 0) + (canManage ? 1 : 0);
+  const showActions = canManage || (canDeploy && packages.some((pkg) => pkg.kind === "os_update"));
+  const columnCount = 5 + (showKind ? 1 : 0) + (showActions ? 1 : 0);
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-card shadow-glow">
       <table className="min-w-full text-left text-sm">
@@ -41,7 +46,7 @@ export function ArtifactPackageTable({
             <th className="px-3 py-3 font-semibold">Versions</th>
             <th className="px-3 py-3 font-semibold">Running on</th>
             <th className="px-3 py-3 font-semibold">Updated</th>
-            {canManage && <th className="px-3 py-3 text-right font-semibold">Actions</th>}
+            {showActions && <th className="px-3 py-3 text-right font-semibold">Actions</th>}
           </tr>
         </thead>
         <tbody>
@@ -91,11 +96,21 @@ export function ArtifactPackageTable({
                 >
                   {formatRelativeTime(pkg.latest.created_at)}
                 </td>
-                {canManage && (
+                {showActions && (
                   <td className="px-3 py-3">
                     <div className="flex justify-end gap-2">
-                      {/* A stack's next version is made in the stack builder: the server refuses uploads. */}
-                      {pkg.kind === "docker_compose" ? (
+                      {canDeploy && pkg.kind === "os_update" && (
+                        <Button size="sm" asChild>
+                          <Link
+                            to={deployArtifactPath(organizationId, pkg.latest.id)}
+                            aria-label={`Deploy OS update ${pkg.name} ${pkg.latest.version}`}
+                          >
+                            <Rocket className="mr-1.5 h-4 w-4" aria-hidden />
+                            Deploy OS update
+                          </Link>
+                        </Button>
+                      )}
+                      {!canManage ? null : pkg.kind === "docker_compose" ? (
                         <Button variant="outline" size="sm" asChild>
                           <Link
                             aria-label={`New version of ${pkg.name} in the stack builder`}

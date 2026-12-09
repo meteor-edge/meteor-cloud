@@ -248,17 +248,31 @@ export function ArtifactTable({
                 <td className="px-3 py-3">
                   {/* Icon buttons stay right-aligned so they line up across rows. */}
                   <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
-                    {(canDeploy ?? canManage) && organizationId && workloadKind && (
-                      <Button variant="outline" size="sm" className="h-8 w-8 p-0" asChild>
+                    {(canDeploy ?? canManage) && organizationId && workloadKind === "os_update" && (
+                      <Button size="sm" asChild>
                         <Link
                           to={deployArtifactPath(organizationId, artifact.id)}
-                          aria-label={`Deploy ${artifact.name} ${artifact.version}`}
-                          title="Deploy"
+                          aria-label={`Deploy OS update ${artifact.name} ${artifact.version}`}
                         >
-                          <Rocket className="h-4 w-4" aria-hidden />
+                          <Rocket className="mr-1.5 h-4 w-4" aria-hidden />
+                          Deploy OS update
                         </Link>
                       </Button>
                     )}
+                    {(canDeploy ?? canManage) &&
+                      organizationId &&
+                      workloadKind &&
+                      workloadKind !== "os_update" && (
+                        <Button variant="outline" size="sm" className="h-8 w-8 p-0" asChild>
+                          <Link
+                            to={deployArtifactPath(organizationId, artifact.id)}
+                            aria-label={`Deploy ${artifact.name} ${artifact.version}`}
+                            title="Deploy"
+                          >
+                            <Rocket className="h-4 w-4" aria-hidden />
+                          </Link>
+                        </Button>
+                      )}
                     {canManage && onNewVersion && (
                       <Button
                         variant="outline"

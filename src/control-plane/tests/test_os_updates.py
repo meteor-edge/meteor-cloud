@@ -18,8 +18,7 @@ from app.deployments.kinds import WorkloadKind, validate_workload_spec
 from app.devices.capabilities import normalize_capabilities
 from app.devices.models import Device
 from tests.conftest import auth_header, create_org_with_owner, create_user
-
-MENDER = b"MENDER artifact (simulated tar)"
+from tests.mender_files import mender_artifact
 
 
 def _setup(client: TestClient, db_session: Session):
@@ -33,7 +32,8 @@ def _setup(client: TestClient, db_session: Session):
 
 
 def _upload(client: TestClient, org_id, headers, *, version: str = "2.0", **spec):
-    """A Mender OS update: a .mender file with its os_update settings."""
+    """A Mender OS update: a .mender file (named ``artifact_name``) with its os_update settings."""
+    spec = {"engine": "mender", "artifact_name": "meteor-os-2", **spec}
     return client.post(
         f"/api/v1/organizations/{org_id}/artifacts",
         headers=headers,
@@ -41,9 +41,9 @@ def _upload(client: TestClient, org_id, headers, *, version: str = "2.0", **spec
             "name": "meteor-os",
             "version": version,
             "kind": "os_update",
-            "spec": json.dumps({"engine": "mender", "artifact_name": "meteor-os-2", **spec}),
+            "spec": json.dumps(spec),
         },
-        files={"file": ("meteor-os-2.mender", MENDER, "application/octet-stream")},
+        files={"file": ("meteor-os.mender", mender_artifact(spec["artifact_name"]), "application/octet-stream")},
     )
 
 
@@ -97,12 +97,68 @@ def test_mender_update_is_an_uploaded_file_with_settings(client: TestClient, db_
 
 
 def test_kairos_update_must_be_a_registry_image(client: TestClient, db_session: Session) -> None:
-    org, headers, token = _setup(client, db_session)
-    uploaded = _update(client, org.id, headers, engine="kairos")
-    device = _device(client, db_session, token, "pi", "aa:bb:cc:00:09:01", _ab(engine="kairos"))
-    refused = _deploy(client, org.id, headers, uploaded["id"], device)
+    org, headers, _ = _setup(client, db_session)
+    refused = _upload(client, org.id, headers, engine="kairos")
     assert refused.status_code == 422
-    assert "registry" in refused.json()["error"]["message"]
+    assert refused.json()["error"]["code"] == "kairos_is_a_registry_image"
+
+
+def _upload_file(client: TestClient, org_id, headers, content: bytes, *, kind: str, spec: dict | None = None):
+    data = {"name": "meteor-os", "version": "3.0", "kind": kind}
+    if spec is not None:
+        data["spec"] = json.dumps(spec)
+    return client.post(
+        f"/api/v1/organizations/{org_id}/artifacts",
+        headers=headers,
+        data=data,
+        files={"file": ("upload.bin", content, "application/octet-stream")},
+    )
+
+
+@pytest.mark.parametrize(("version", "compression"), [(3, "gz"), (3, "xz"), (2, "gz")])
+def test_mender_settings_are_read_from_the_file(
+    client: TestClient, db_session: Session, version: int, compression: str
+) -> None:
+    org, headers, _ = _setup(client, db_session)
+    content = mender_artifact(
+        "meteor-os-3", ("raspberrypi5", "raspberrypi4_64"), version=version, compression=compression
+    )
+    created = _upload_file(client, org.id, headers, content, kind="os_update")
+    assert created.status_code == 201, created.text
+    assert created.json()["spec"] == {
+        "engine": "mender",
+        "artifact_name": "meteor-os-3",
+        "compatible_device_types": ["raspberrypi4_64", "raspberrypi5"],
+        "commit_timeout_seconds": 600,
+    }
+    assert created.json()["size_bytes"] == len(content)
+
+
+def test_settings_given_with_a_mender_upload_are_kept(client: TestClient, db_session: Session) -> None:
+    org, headers, _ = _setup(client, db_session)
+    content = mender_artifact("meteor-os-3", ("raspberrypi5", "raspberrypi4_64"))
+    spec = {"compatible_device_types": ["raspberrypi5"], "commit_timeout_seconds": 900}
+    created = _upload_file(client, org.id, headers, content, kind="os_update", spec=spec)
+    assert created.status_code == 201, created.text
+    assert created.json()["spec"]["compatible_device_types"] == ["raspberrypi5"]
+    assert created.json()["spec"]["commit_timeout_seconds"] == 900
+    other = _upload_file(client, org.id, headers, content, kind="os_update", spec={"artifact_name": "meteor-os-9"})
+    assert other.status_code == 422 and other.json()["error"]["code"] == "artifact_name_mismatch"
+
+
+def test_an_os_update_must_be_a_mender_file(client: TestClient, db_session: Session) -> None:
+    org, headers, _ = _setup(client, db_session)
+    refused = _upload_file(client, org.id, headers, b"\x00" * 4096, kind="os_update")
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "not_a_mender_artifact"
+    assert "OS images" in refused.json()["error"]["message"]
+
+
+def test_a_mender_file_is_not_an_os_image(client: TestClient, db_session: Session) -> None:
+    org, headers, _ = _setup(client, db_session)
+    refused = _upload_file(client, org.id, headers, mender_artifact(), kind="os_image")
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "mender_artifact_is_os_update"
+    image = _upload_file(client, org.id, headers, b"\x00" * 4096, kind="os_image")
+    assert image.status_code == 201, image.text
 
 
 def test_deploy_cannot_change_what_the_os_is(client: TestClient, db_session: Session) -> None:

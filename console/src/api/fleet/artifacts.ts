@@ -67,6 +67,8 @@ export function listArtifactPackages(
 
 export type ArtifactVersionPayload = {
   version: string;
+  /** Only between docker and os_update, for an image in the registry (a Kairos OS). */
+  kind?: ArtifactKind;
   /** Omit to copy the source version's install defaults; null clears them. */
   spec?: Record<string, unknown> | null;
   /** Omit to copy the source version's device types. */

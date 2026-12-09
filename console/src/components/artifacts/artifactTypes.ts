@@ -38,8 +38,30 @@ export const SPEC_EXAMPLES: Partial<Record<ArtifactKind, string>> = {
   systemd: '{ "unit_name": "camera.service" }',
   docker: '{ "container_name": "web", "image": "web:1.0", "ports": ["8080:80"] }',
   docker_compose: '{ "project_name": "stack" }',
-  os_update: '{ "engine": "mender", "artifact_name": "meteor-os-2.0" }',
+  // artifact_name and the boards are read from the .mender file; these are the optional rest.
+  os_update: '{ "commit_timeout_seconds": 600, "min_agent_version": "0.6.0" }',
 };
+
+/** Files each upload kind takes: the file picker's filter (`accept`). */
+export const UPLOAD_ACCEPT: Partial<Record<ArtifactKind, string>> = {
+  os_update: ".mender",
+  os_image: ".img,.xz,.gz,.zip,.zst,.bz2,.wic,.iso,.raw",
+};
+
+/**
+ * Why `fileName` does not fit an upload of `kind`, or null. A .mender file is an OS update
+ * (deployed over the air); a disk image is an OS image (flashed): each has its own tab.
+ */
+export function uploadKindProblem(kind: ArtifactKind, fileName: string): string | null {
+  const mender = fileName.toLowerCase().endsWith(".mender");
+  if (kind === "os_image" && mender) {
+    return "A .mender file is an OS update, not an image to flash. Upload it under OS updates, where it can be deployed.";
+  }
+  if (kind === "os_update" && !mender) {
+    return "An OS update is the .mender file that mender-convert made. An image to flash belongs under OS images; a Kairos image comes from the registry.";
+  }
+  return null;
+}
 
 /** The spec text as a JSON object, null when blank, or an error message. */
 export function parseSpecText(

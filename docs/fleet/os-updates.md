@@ -142,20 +142,31 @@ keeps the Raspberry Pi OS your devices run today.
 ## OS update artifacts
 
 An OS update is an artifact of kind `os_update` whose settings (install defaults) describe
-the OS. **Mender**: upload the `.mender` file in the console (**Artifacts → Upload → OS
-update**) or with the API:
+the OS. In the console they live under **Artifacts → OS updates**, which has both ways to add
+one and a **Deploy OS update** button on each. (OS images, the next tab, are only flashed.)
+
+**Mender**: **Upload .mender** with the file that `mender-convert` made. The server reads the
+file's header as it arrives: `artifact_name` and the boards (`device_type`) come from the file,
+so there is nothing to type. Give the other settings only to change them; an `artifact_name`
+that is not the file's is refused (`artifact_name_mismatch`). A file that is not a Mender
+artifact is refused as an OS update (`not_a_mender_artifact`), and a `.mender` file is refused
+as an OS image (`mender_artifact_is_os_update`). With the API:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
   -F kind=os_update -F name=meteor-os -F version=2.0 \
-  -F 'spec={"engine": "mender", "artifact_name": "meteor-os-2.0",
-           "compatible_device_types": ["raspberrypi4_64"], "min_agent_version": "0.6.0"}' \
+  -F 'spec={"min_agent_version": "0.6.0"}' \
   -F file=@meteor-os-2.0.mender \
   "$API/api/v1/organizations/$ORG/artifacts"
 ```
 
+The header must be in the first 4 MiB of the file (it always is: the payload comes last) and
+compressed with gzip or xz (`mender-artifact`'s default is gzip). Servers on Python 3.14 or
+later also read zstd.
+
 **Kairos**: push the image to the organization's registry. The push makes a `docker`
-artifact (`meteor-os` `2.0`); add a version of it as an OS update:
+artifact (`meteor-os` `2.0`); in **OS updates**, **From registry image (Kairos)** picks it and
+the name it boots as. With the API, add a version of it as an OS update:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -167,8 +178,8 @@ curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 | Setting | Meaning |
 | --- | --- |
 | `engine` | `mender` (default) or `kairos`. Must be the engine of the devices' image |
-| `artifact_name` | The name the new OS reports once it runs (Mender's `artifact_name`; for Kairos, the image's `os-image.json`). The device keeps the update only when it booted this name |
-| `compatible_device_types` | Board names (`capabilities.os.device_type`, Mender's `device_type`). Empty: any board with the engine |
+| `artifact_name` | The name the new OS reports once it runs (Mender: read from the `.mender` file; Kairos: the image's `os-image.json`). The device keeps the update only when it booted this name |
+| `compatible_device_types` | Board names (`capabilities.os.device_type`, Mender's `device_type`; read from a `.mender` file unless given). Empty: any board with the engine |
 | `min_agent_version` | Devices with an older `meteorcli` are skipped |
 | `commit_timeout_seconds` | 60–3600 (default 600). Time the new OS has to pass its checks |
 

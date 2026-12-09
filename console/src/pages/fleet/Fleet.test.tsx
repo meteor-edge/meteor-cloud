@@ -414,7 +414,8 @@ describe("Artifacts", () => {
     await user.click(await screen.findByRole("button", { name: "Upload new version of camera" }));
     const dialog = await screen.findByRole("dialog", { name: "Upload new version of camera" });
     expect(within(dialog).getByLabelText(/^name$/i)).toHaveValue("camera");
-    expect(within(dialog).getByLabelText(/^kind$/i)).toBeDisabled();
+    // The kind is the artifact's: there is nothing to pick.
+    expect(within(dialog).queryByLabelText(/^kind$/i)).not.toBeInTheDocument();
     expect(within(dialog).getByLabelText(/^version$/i)).toHaveValue("1.4.1");
     expect(
       JSON.parse((within(dialog).getByLabelText(/install defaults/i) as HTMLTextAreaElement).value),
