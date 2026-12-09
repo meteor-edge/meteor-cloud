@@ -123,6 +123,7 @@ export function ArtifactTable({
           {artifacts.map((artifact) => {
             const deployCount = artifact.deployment_count ?? 0;
             const workloadKind = workloadKindForArtifactKind(artifact.kind);
+            const deployLabel = workloadKind === "os_update" ? "Deploy OS update" : "Deploy";
             return (
               <tr key={artifact.id} className="border-b border-border align-top">
                 <td className="min-w-[11rem] max-w-[15rem] px-3 py-3">
@@ -248,31 +249,17 @@ export function ArtifactTable({
                 <td className="px-3 py-3">
                   {/* Icon buttons stay right-aligned so they line up across rows. */}
                   <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
-                    {(canDeploy ?? canManage) && organizationId && workloadKind === "os_update" && (
-                      <Button size="sm" asChild>
+                    {(canDeploy ?? canManage) && organizationId && workloadKind && (
+                      <Button variant="outline" size="sm" className="h-8 w-8 p-0" asChild>
                         <Link
                           to={deployArtifactPath(organizationId, artifact.id)}
-                          aria-label={`Deploy OS update ${artifact.name} ${artifact.version}`}
+                          aria-label={`${deployLabel} ${artifact.name} ${artifact.version}`}
+                          title={deployLabel}
                         >
-                          <Rocket className="mr-1.5 h-4 w-4" aria-hidden />
-                          Deploy OS update
+                          <Rocket className="h-4 w-4" aria-hidden />
                         </Link>
                       </Button>
                     )}
-                    {(canDeploy ?? canManage) &&
-                      organizationId &&
-                      workloadKind &&
-                      workloadKind !== "os_update" && (
-                        <Button variant="outline" size="sm" className="h-8 w-8 p-0" asChild>
-                          <Link
-                            to={deployArtifactPath(organizationId, artifact.id)}
-                            aria-label={`Deploy ${artifact.name} ${artifact.version}`}
-                            title="Deploy"
-                          >
-                            <Rocket className="h-4 w-4" aria-hidden />
-                          </Link>
-                        </Button>
-                      )}
                     {canManage && onNewVersion && (
                       <Button
                         variant="outline"
