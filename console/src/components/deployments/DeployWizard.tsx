@@ -452,13 +452,13 @@ export function DeployWizard({
       if (!deviceIds.includes(device.id)) {
         return false;
       }
-      // OS updates: the same checks as the API (engine, board, agent version, an update in progress).
-      if (selected.kind === "os_update") {
-        return skipsOsUpdate(device, selected.spec);
-      }
       // The agent's code cannot install this kind (the API skips it too).
       if (!supportsDeployKind(agentCapabilities(device), selected.kind)) {
         return true;
+      }
+      // OS updates: the same checks as the API (engine, board, agent version, an update in progress).
+      if (selected.kind === "os_update") {
+        return skipsOsUpdate(device, selected.spec);
       }
       if (!capKey) {
         return false;

@@ -445,6 +445,12 @@ class DeviceActionService:
         device, software = self._require_software(
             actor, organization_id, device_id, software_id, SOFTWARE_PERMISSION if manage else "device.read"
         )
+        if software.kind == "os_update":
+            raise ConflictError(
+                "action_unsupported",
+                "The OS is not an app: it cannot be restarted, stopped or inspected here. "
+                "Deploy another OS release or roll back.",
+            )
         # Unlike the older kinds, an agent that never said what it can do cannot do this.
         if payload.kind not in (advertised_actions(device) or []):
             raise ConflictError(

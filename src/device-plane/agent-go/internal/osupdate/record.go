@@ -145,32 +145,67 @@ type Status struct {
 // read as idle while a swap may be unresolved. The damaged bytes are kept in
 // os-update.json.damaged. When even that cannot be written, the damaged file
 // stays and the error makes Busy true.
-func LoadRecord(st *state.Store) (Record, error) {
-	var r Record
+//
+// The repair takes the admission lock and reads the file again inside it, so
+// it never replaces a record that another step repaired or saved meanwhile.
+// A caller that already holds the lock uses LoadRecordLocked.
+func LoadRecord(st *state.Store) (Record, error) { return loadRecord(st, false, nil) }
+
+// LoadRecordLocked is LoadRecord for a caller inside Admit.
+func LoadRecordLocked(st *state.Store) (Record, error) { return loadRecord(st, true, nil) }
+
+// loadRecord reads the record; own (the root guard's) gives a repaired file
+// to the agent before it is published.
+func loadRecord(st *state.Store, locked bool, own func(string) error) (Record, error) {
 	if st == nil {
-		return r, nil
+		return Record{}, nil
 	}
 	path := filepath.Join(st.Dir(), recordFile)
-	raw, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return Record{}, nil
-	case err != nil:
-		return Record{}, fmt.Errorf("state %s: %w", recordFile, err)
-	case !recordParses(raw):
-		_ = os.WriteFile(path+".damaged", raw, 0o600)
+	read := func() (Record, bool, error) {
+		raw, err := os.ReadFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return Record{}, true, nil
+		case err != nil:
+			return Record{}, true, fmt.Errorf("state %s: %w", recordFile, err)
+		case !recordParses(raw):
+			return Record{}, false, nil
+		}
+		// Decode the bytes just checked: reading the file again could see
+		// another state (the store also moves a file it cannot read aside,
+		// which would read as idle next time).
+		var r Record
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return Record{}, true, fmt.Errorf("state %s: %w", recordFile, err)
+		}
+		return r, true, nil
+	}
+	r, ok, err := read()
+	if ok {
+		return r, err
+	}
+	repair := func() error {
+		if r, ok, err = read(); ok {
+			return err
+		}
+		if raw, rerr := os.ReadFile(path); rerr == nil {
+			_ = os.WriteFile(path+".damaged", raw, 0o600)
+		}
 		lost := Record{Phase: PhaseVerifying, Since: time.Now().UTC(), Lost: true,
 			LastError: "The OS update state file was damaged; recovering from the OS engine's state."}
-		if werr := SaveRecord(st, lost); werr != nil {
-			return Record{}, fmt.Errorf("state %s is damaged (and could not keep a recovery record: %v): %w", recordFile, werr, state.ErrCorrupt)
+		if werr := saveRecord(st, lost, own); werr != nil {
+			return fmt.Errorf("state %s is damaged (and could not keep a recovery record: %v): %w", recordFile, werr, state.ErrCorrupt)
 		}
-		return lost, nil
+		r = lost
+		return nil
 	}
-	// Decode the bytes just checked: reading the file again could see another
-	// state (the store also moves a file it cannot read aside, which would
-	// read as idle next time).
-	if err := json.Unmarshal(raw, &r); err != nil {
-		return Record{}, fmt.Errorf("state %s: %w", recordFile, err)
+	if locked {
+		err = repair()
+	} else {
+		err = Admit(st, repair)
+	}
+	if err != nil {
+		return Record{}, err
 	}
 	return r, nil
 }
@@ -197,11 +232,15 @@ func recordParses(raw []byte) bool {
 }
 
 // SaveRecord writes os-update.json.
-func SaveRecord(st *state.Store, r Record) error {
+func SaveRecord(st *state.Store, r Record) error { return saveRecord(st, r, nil) }
+
+// saveRecord writes os-update.json; own runs on the new file before it is
+// published.
+func saveRecord(st *state.Store, r Record, own func(string) error) error {
 	if r.PreHealth == nil {
 		r.PreHealth = map[string]string{}
 	}
-	return st.Write(recordFile, recordVersion, r)
+	return st.WriteAs(recordFile, recordVersion, r, own)
 }
 
 // LoadStatus reads os-status.json.
@@ -222,6 +261,12 @@ func saveStatus(st *state.Store, s Status) error { return st.Write(statusFile, s
 // An unreadable record counts as busy: better wait than swap under an install.
 func Busy(st *state.Store) bool {
 	r, err := LoadRecord(st)
+	return err != nil || r.Phase.Busy()
+}
+
+// BusyLocked is Busy for a caller inside Admit.
+func BusyLocked(st *state.Store) bool {
+	r, err := LoadRecordLocked(st)
 	return err != nil || r.Phase.Busy()
 }
 

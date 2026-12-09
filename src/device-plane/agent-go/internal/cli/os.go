@@ -199,7 +199,7 @@ func runOSTool(log io.Writer) osengine.Runner {
 			return got.buf.Bytes(), fmt.Errorf("%s: %w: %s", name, err, excerpt(lastLines(string(got.tail), 3), osErrorExcerpt))
 		}
 		if got.overflow {
-			return got.buf.Bytes(), fmt.Errorf("%s printed more than %d KiB; its output was not read", name, osCaptureLimit>>10)
+			return got.buf.Bytes(), fmt.Errorf("%s printed more than %d KiB; its output was not read: %w", name, osCaptureLimit>>10, osengine.ErrTruncated)
 		}
 		return got.buf.Bytes(), nil
 	}
@@ -274,6 +274,7 @@ func osGuard(ctx context.Context, env *Env, args []string) int {
 	}
 	g := osupdate.Guard{Paths: env.Paths, Store: st, Owner: env.Owner, Engine: eng, Bin: bin, Log: log,
 		BootID: func() string { return osupdate.BootID(env.Paths.Root) },
+		Uptime: func() float64 { return osupdate.Uptime(env.Paths.Root) },
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return runOSTool(env.Stderr)(ctx, nil, name, args...)
 		}}

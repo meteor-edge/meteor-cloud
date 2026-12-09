@@ -51,7 +51,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DELETE FROM artifacts WHERE kind = 'os_update' AND source <> 'file'")
+    # The application before this revision has no os_update kind: reading any such row would
+    # fail. Remove OS updates and what refers to them, uploaded files too (their stored
+    # objects stay in object storage, unreferenced).
+    op.execute("DELETE FROM device_software WHERE kind = 'os_update'")
+    op.execute("DELETE FROM deployments WHERE kind = 'os_update'")
+    op.execute("DELETE FROM artifacts WHERE kind = 'os_update'")
     _image_source_check("'docker'")
     op.drop_index("uq_artifacts_registry_image", table_name="artifacts")
     _registry_index()

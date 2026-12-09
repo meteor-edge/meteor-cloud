@@ -77,6 +77,12 @@ func (s *Store) Read(name string, v any) (int, error) {
 // Write saves v (a struct without omitempty fields, see config.WriteJSON) as name
 // with the given version, keeping unknown keys already in the file.
 func (s *Store) Write(name string, version int, v any) error {
+	return s.WriteAs(name, version, v, nil)
+}
+
+// WriteAs is Write, with own run on the new file before it replaces name (see
+// config.WriteFileAtomicAs).
+func (s *Store) WriteAs(name string, version int, v any, own func(path string) error) error {
 	path, err := s.path(name)
 	if err != nil {
 		return err
@@ -101,7 +107,11 @@ func (s *Store) Write(name string, version int, v any) error {
 	}
 	// The version argument wins over any "version" field in v.
 	out["version"] = json.RawMessage(fmt.Sprint(version))
-	if err := config.WriteJSON(path, struct{}{}, out, 0o600); err != nil {
+	data, err := config.MergeJSON(struct{}{}, out)
+	if err != nil {
+		return fmt.Errorf("state %s: %w", name, err)
+	}
+	if err := config.WriteFileAtomicAs(path, data, 0o600, own); err != nil {
 		return fmt.Errorf("state %s: %w", name, err)
 	}
 	return nil

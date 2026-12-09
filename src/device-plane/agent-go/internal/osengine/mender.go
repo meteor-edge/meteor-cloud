@@ -99,21 +99,21 @@ func (m *mender) Install(ctx context.Context, src Source) error {
 	if src.Kind() != SourceFile || src.File == "" {
 		return errors.New("mender installs from a local .mender file")
 	}
-	if _, err := m.env.Run(ctx, nil, "mender-update", "install", src.File); err != nil {
+	if err := m.env.act(ctx, nil, "mender-update", "install", src.File); err != nil {
 		return fmt.Errorf("mender-update install: %w", err)
 	}
 	return nil
 }
 
 func (m *mender) Commit(ctx context.Context) error {
-	if _, err := m.env.Run(ctx, nil, "mender-update", "commit"); err != nil {
+	if err := m.env.act(ctx, nil, "mender-update", "commit"); err != nil {
 		return fmt.Errorf("mender-update commit: %w", err)
 	}
 	return nil
 }
 
 func (m *mender) Rollback(ctx context.Context) error {
-	if _, err := m.env.Run(ctx, nil, "mender-update", "rollback"); err != nil {
+	if err := m.env.act(ctx, nil, "mender-update", "rollback"); err != nil {
 		return fmt.Errorf("mender-update rollback: %w", err)
 	}
 	return nil

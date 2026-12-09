@@ -58,6 +58,12 @@ describe("log source helpers", () => {
     expect(
       matchesWorkloadLogs("docker_compose", "shop")({ kind: "docker", name: "shop-web-1", project: "shop" }),
     ).toBe(true);
+    const os = matchesWorkloadLogs("os_update", "os");
+    expect(os({ kind: "systemd", name: "meteorcli.service" })).toBe(true);
+    expect(os({ kind: "systemd", name: "meteorcli-os-install-1.service" })).toBe(true);
+    expect(os({ kind: "journal", name: "" })).toBe(true);
+    expect(os({ kind: "docker", name: "os" })).toBe(false);
+    expect(os({ kind: "systemd", name: "nginx.service" })).toBe(false);
     expect(groups.map((g) => [g.title, g.sources.map((s) => s.name)])).toEqual([
       ["Deployed by MeteorCloud", ["app.service", "shop-web-1"]],
       ["Containers", ["other"]],

@@ -83,7 +83,7 @@ func (k *kairos) Install(ctx context.Context, src Source) error {
 	}
 	staged := filepath.Join(k.env.Root, kairosStagedFile)
 	_ = os.Remove(staged)
-	if _, err := k.env.Run(ctx, env, "kairos-agent", "upgrade", "--source", "oci:"+src.OCIRef); err != nil {
+	if err := k.env.act(ctx, env, "kairos-agent", "upgrade", "--source", "oci:"+src.OCIRef); err != nil {
 		return fmt.Errorf("kairos-agent upgrade: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(staged), 0o700); err == nil {
@@ -112,7 +112,7 @@ func (k *kairos) dockerConfig(src Source) (string, error) {
 func (k *kairos) Commit(context.Context) error { return ErrAutoCommit }
 
 func (k *kairos) Rollback(ctx context.Context) error {
-	if _, err := k.env.Run(ctx, nil, "kairos-agent", "bootentry", "--select", "fallback"); err != nil {
+	if err := k.env.act(ctx, nil, "kairos-agent", "bootentry", "--select", "fallback"); err != nil {
 		return fmt.Errorf("kairos-agent bootentry: %w", err)
 	}
 	return nil

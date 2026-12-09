@@ -181,7 +181,10 @@ class DeviceSoftwareService:
             **self._to_response(row).model_dump(),
             snapshot=WorkloadSnapshot.model_validate(row.snapshot) if row.snapshot else None,
             snapshot_at=row.snapshot_at,
-            supported_actions=sorted(WORKLOAD_KINDS.intersection(advertised_actions(device) or [])),
+            # The OS is not an app workload: the agent has nothing to restart, stop or snapshot.
+            supported_actions=(
+                [] if row.kind == "os_update" else sorted(WORKLOAD_KINDS.intersection(advertised_actions(device) or []))
+            ),
             can_manage=self.authz.check(membership, "software.manage", device_group_id=device.device_group_id),
         )
 

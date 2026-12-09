@@ -6,8 +6,25 @@ export function isWorkloadKind(value: string | null): value is WorkloadKind {
   return value !== null && WORKLOAD_KINDS.has(value);
 }
 
-/** Log sources for one installed workload: its unit, its container, or its compose project. */
+/** The agent's own units, which run an OS update: the agent, its root helper, and the engine and guard units. */
+function isOsUpdateSource(source: LogSource): boolean {
+  if (source.kind === "journal") {
+    return true;
+  }
+  return (
+    source.kind === "systemd" &&
+    (source.name === "meteorcli.service" ||
+      source.name === "meteorcli-helper.service" ||
+      source.name.startsWith("meteorcli-os-"))
+  );
+}
+
+/** Log sources for one installed workload: its unit, its container, or its compose project.
+ * An OS update has none of those: its output is in the agent's units and the journal. */
 export function matchesWorkloadLogs(kind: WorkloadKind, workloadKey: string) {
+  if (kind === "os_update") {
+    return isOsUpdateSource;
+  }
   return (source: LogSource) =>
     kind === "systemd"
       ? source.kind === "systemd" && source.name === workloadKey

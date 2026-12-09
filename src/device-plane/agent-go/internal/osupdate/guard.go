@@ -36,33 +36,44 @@ type Guard struct {
 	Bin    string
 	Log    *slog.Logger
 	BootID func() string
+	// Uptime is this boot's uptime in seconds (nil: the verification window
+	// is not checked).
+	Uptime func() float64
 }
 
 // guardRetry is how long the expiry waits before trying again when it could
 // not select the previous OS.
 const guardRetry = 60 * time.Second
 
-// waiting reports whether r waits for confirmation in this boot. An unknown
-// boot id is an error, never taken for a reboot.
-func (g Guard) waiting(r Record) (bool, error) {
-	if (r.Phase != PhaseRebooting && r.Phase != PhaseVerifying) || r.BootID == "" || r.Lost {
-		return false, nil
+// waiting reports whether r waits for confirmation in this boot, and this
+// boot's id. An unknown boot id is an error, never taken for a reboot.
+//
+// An installing record counts too: its BootID is the boot the install began
+// in, so a power cut after the engine staged the image but before rebooting
+// was saved still leaves a record the guard can see from the next boot.
+// Expire acts on one only when the new OS is what booted.
+func (g Guard) waiting(r Record) (bool, string, error) {
+	switch {
+	case r.Phase != PhaseInstalling && r.Phase != PhaseRebooting && r.Phase != PhaseVerifying:
+		return false, "", nil
+	case r.BootID == "" || r.Lost:
+		return false, "", nil
 	}
 	cur := g.BootID()
 	if cur == "" {
-		return false, errors.New("cannot read this boot's id")
+		return false, "", errors.New("cannot read this boot's id")
 	}
-	return r.BootID != cur, nil
+	return r.BootID != cur, cur, nil
 }
 
 // Arm runs at boot: it starts the expiry timer when an update waits.
 func (g Guard) Arm(ctx context.Context) error {
-	r, err := LoadRecord(g.Store)
+	r, err := loadRecord(g.Store, false, g.Owner.Agent)
 	if err != nil {
 		return err
 	}
 	g.handBack()
-	wait, err := g.waiting(r)
+	wait, _, err := g.waiting(r)
 	if err != nil {
 		return err
 	}
@@ -101,7 +112,7 @@ func (g Guard) Arm(ctx context.Context) error {
 func (g Guard) Expire(ctx context.Context, release string) error {
 	reboot := false
 	err := Admit(g.Store, func() error {
-		r, err := LoadRecord(g.Store)
+		r, err := loadRecord(g.Store, true, g.Owner.Agent)
 		if err != nil {
 			return err
 		}
@@ -127,13 +138,18 @@ func (g Guard) Expire(ctx context.Context, release string) error {
 			reboot = true
 			return nil
 		}
-		wait, err := g.waiting(r)
+		wait, boot, err := g.waiting(r)
 		if err != nil {
 			return err
 		}
 		if !wait || r.ReleaseID != release {
 			g.Log.Info("the OS update was confirmed or finished; nothing to do", "phase", r.Phase)
 			return nil
+		}
+		if open := g.windowLeft(r, boot); open > 0 {
+			// The agent's own commit window in this boot is still open: it decides
+			// first. The unit tries again once that window has closed.
+			return fmt.Errorf("the agent's verification window is open for %ds more; checking again then", int(open.Seconds())+1)
 		}
 		st, err := g.Engine.State(ctx)
 		if err != nil {
@@ -145,6 +161,12 @@ func (g Guard) Expire(ctx context.Context, release string) error {
 			g.Log.Info("the new OS is already committed")
 			return nil
 		}
+		if r.Phase == PhaseInstalling && st.Booted != r.Target {
+			// The install began in another boot and the new OS is not what runs:
+			// it may still be installing on the old OS. The agent handles it.
+			g.Log.Info("the OS update was not booted yet; nothing to do", "os", st.Booted)
+			return nil
+		}
 		if r.From != "" && st.Booted == r.From && !st.Pending {
 			// The bootloader already returned to the previous OS; the agent
 			// records that when it runs.
@@ -153,7 +175,7 @@ func (g Guard) Expire(ctx context.Context, release string) error {
 		}
 		g.Log.Warn("the agent did not confirm the new OS in time; rolling back", "os", r.Target)
 		r.LastError = "The agent did not confirm the new OS in time; the guard rolled it back."
-		r.BootID, r.Fallback = g.BootID(), false
+		r.BootID, r.Fallback = boot, false
 		r.Phase, r.Since = PhaseRollingBack, time.Now().UTC()
 		if err := g.save(r); err != nil {
 			return fmt.Errorf("save the OS rollback: %w", err)
@@ -179,6 +201,23 @@ func (g Guard) Expire(ctx context.Context, release string) error {
 	return nil
 }
 
+// windowLeft is how long the agent's verification window in this boot (boot)
+// stays open; 0 when it is closed, or when verification has not begun in it.
+func (g Guard) windowLeft(r Record, boot string) time.Duration {
+	if g.Uptime == nil || r.Phase != PhaseVerifying || r.VerifyBootID != boot {
+		return 0
+	}
+	timeout := r.CommitTimeout
+	if timeout <= 0 {
+		timeout = DefaultCommitTimeout
+	}
+	left := r.VerifyStart + float64(timeout) - g.Uptime()
+	if left <= 0 {
+		return 0
+	}
+	return time.Duration(left * float64(time.Second))
+}
+
 // selectFallback makes the previous OS the next boot's.
 func (g Guard) selectFallback(ctx context.Context) error {
 	if err := g.Engine.Rollback(ctx); err != nil {
@@ -202,11 +241,6 @@ func (g Guard) handBack() {
 	}
 }
 
-// save writes r (as root) and gives the file back to the agent.
-func (g Guard) save(r Record) error {
-	if err := SaveRecord(g.Store, r); err != nil {
-		return err
-	}
-	_ = g.Owner.Agent(g.Store.Dir() + "/" + recordFile)
-	return nil
-}
+// save writes r (as root), owned by the agent before it is published: the
+// agent must always be able to read the record to resume the swap.
+func (g Guard) save(r Record) error { return saveRecord(g.Store, r, g.Owner.Agent) }

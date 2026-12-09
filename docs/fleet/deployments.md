@@ -24,7 +24,9 @@ Devices that reported they lack the runtime for the kind (e.g.
 [Rollout strategies](#rollout-strategies)). Use **Retry failed**,
 **Rollback** and [**Uninstall**](#uninstall) on the Deploy detail page when needed. OS updates go through the
 same native provider: the Mender (standalone) or Kairos client on the device
-does the A/B swap; there is no Mender server.
+does the A/B swap; there is no Mender server. An OS update cannot be uninstalled
+(`409 deployment_not_uninstallable`): to leave an OS, **Rollback** the Deploy or deploy
+another OS update.
 
 Agents download file artifacts with their device token
 (`GET /api/v1/agent/artifacts/{id}/download`) only when that artifact is on the

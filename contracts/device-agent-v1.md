@@ -204,7 +204,9 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
     `spec.image_digest`, pulled with the pull token for workload `os`. Reports carry `phase`
     (`downloading`, `installing`, `rebooting`, `verifying`, `rolling_back`) while the update runs; the
     device reboots once (twice on a rollback) and then reports `in_sync` (committed) or `rolled_back` /
-    `failed`. While the OS is swapped, other items wait and are reported `pending`.
+    `failed`. While the OS is swapped, other items wait: one whose revision is not applied
+    yet is reported `pending` (with its revision); one already applied gets no report and
+    keeps its last status.
 
 11. A `systemd` item with `spec.files` (additive, feature `systemd_bundle`; a list of `{path, size_bytes,
     sha256, executable}`, `executable` only when true) is a systemd bundle: the artifact is a zip with the

@@ -133,21 +133,28 @@ func (m *Module) setup(d agent.Deps) {
 		m.clock = realClock{}
 	}
 	m.events = map[string]string{}
-	_, err := osengine.LoadImage(d.Paths.Root)
-	m.osImage = err == nil
-	if err != nil && !errors.Is(err, osengine.ErrNoImage) {
-		// The image file is there but unreadable: no OS release can start,
-		// but a swap already in progress still holds app deploys back.
-		m.osImageErr = err
-		d.Log.Error("cannot read the A/B OS image file", "err", err)
-	}
+	m.detectOSImage()
 	m.health = map[string]string{}
 	m.starting = map[string]time.Time{}
+}
+
+// detectOSImage reads os-image.json. An unreadable file (osImageErr) means no
+// OS release can start; it is read again each cycle until it can be.
+func (m *Module) detectOSImage() {
+	_, err := osengine.LoadImage(m.d.Paths.Root)
+	m.osImage, m.osImageErr = err == nil, nil
+	if err != nil && !errors.Is(err, osengine.ErrNoImage) {
+		m.osImageErr = err
+		m.d.Log.Error("cannot read the A/B OS image file", "err", err)
+	}
 }
 
 // reconcile runs one cycle and keeps its reports in the outbox.
 func (m *Module) reconcile(ctx context.Context) {
 	d := m.d
+	if m.osImageErr != nil {
+		m.detectOSImage()
+	}
 	token, err := d.Identity.Token()
 	if err != nil {
 		return // not enrolled or refused: identity deals with it

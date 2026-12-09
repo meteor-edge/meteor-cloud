@@ -235,8 +235,10 @@ in `src/device-plane/agent-go/scripts/os-image/`.
    units, the guard unit and a seed copy of `meteorcli`, masks the Mender daemon, and runs
    `mender-convert` with `packaging/os-image/mender/meteor_config`. Out come
    `meteor-os-1.0.img` and `meteor-os-1.0.mender`.
-3. Upload the `.img` as an `os_image` artifact (Meteor Imager flashes it on new devices),
-   and each later `.mender` as an `os_update` artifact to deploy.
+3. Upload the `.img` as an `os_image` artifact and **publish** it (at upload, or with
+   `PATCH … {"published": true}`; needs `artifact.publish`, owner or admin): only published
+   images appear in Meteor Imager, which flashes them on new devices. Upload each later
+   `.mender` as an `os_update` artifact to deploy.
 
 Mender runs **standalone**: the agent calls `mender-update install`, `commit` and
 `rollback`. No Mender server or account is involved, and the Mender daemon is masked.
@@ -291,9 +293,13 @@ at **every reboot**, not only after an OS update.
 
 **The device's identity files are not kept yet:** `/etc/ssh/ssh_host_*` (the SSH host keys),
 `/etc/machine-id` and the hostname come from the new slot. After an OS update, SSH warns
-that the host key changed: check the new key (on the console, or with
-`ssh-keyscan` over the device's WireGuard address) before you accept it, and never turn the
-warning off for a whole fleet. Tools keyed on `machine-id` see a new machine.
+that the host key changed, and the console's browser SSH refuses the device: the console
+keeps the pinned (old) key and shows the mismatch. Neither that pin nor `ssh-keyscan` (which
+fetches a key without checking it) proves the new key is the device's. Check the newly
+reported fingerprint through a channel you trust (the device's local console, for
+example), then **Re-enroll** the device as described in
+[SSH host keys](connectivity.md#ssh-host-keys). Never turn the warning off for a whole
+fleet. Tools keyed on `machine-id` see a new machine.
 
 Storage formats on `/data` must stay readable by the previous OS, because a rollback runs
 the old OS on the new data: do not change Docker's storage driver or make other one-way data
@@ -304,13 +310,16 @@ migrations in an OS update.
 | Level | What | Mender | Kairos |
 | --- | --- | --- | --- |
 | Update integrity | Org-signed SHA-256 of every OS image, re-checked by the root helper | Yes | Yes (OCI digest) |
-| Tampering does not last | Each update rewrites the whole slot | Yes | Yes |
+| Tampering does not last | Each update rewrites the whole slot, which removes changes made to that slot only; persistent paths (`/data`, `/usr/local`, `/var/lib/meteorcli`, the agent itself) are not rewritten, so a change there survives an update | Yes | Yes |
 | Read-only OS between updates | Root mounted read-only with a RAM overlay | Hardening step: enable overlayroot in the golden image | Built in |
 | Provable integrity | Secure boot + dm-verity, encrypted data | Custom work, on request | Trusted Boot (not on Raspberry Pi) |
 
 Devices report how the root is mounted in `capabilities.os.root_mode` (`ro-overlay`, `ro`,
-`rw`). The agent never needs a writable root: it writes only to `/var/lib/meteorcli` and
-`/run/meteorcli`, and the root helper runs only its allowlisted operations.
+`rw`). The agent itself never needs a writable root: it writes only to `/var/lib/meteorcli`
+and `/run/meteorcli`. The root helper does write under `/etc` (systemd units of deployed
+apps, sudoers and network settings): that works on `ro-overlay`, where the overlay makes `/etc` writable
+(until the next reboot), but fails on a truly read-only root (`ro`) unless `/etc` is on a
+writable mount. Systemd app deploys and those settings need that on `ro` devices.
 
 ## On the device
 
@@ -338,7 +347,9 @@ not run them by hand.
   the engine the same open file (`/proc/<pid>/fd/<n>`): renaming another file into place
   after the check changes nothing, and the file can no longer be opened for writing. A file
   that a process still has open for writing from before is refused (the kernel grants a read
-  lease only when there is no writer). No copy is made, so the update needs the image's size
+  lease only when there is no writer). This check relies on file leases: on a filesystem
+  that does not support them, the open-writer check is skipped (other lease errors are not
+  treated as a writer), and only the other checks apply. No copy is made, so the update needs the image's size
   plus the 512 MiB reserve on the data partition, not twice the image. Mender artifact
   signing adds a check that does not trust the `meteor` account at all.
 

@@ -94,6 +94,19 @@ func (s Source) Kind() string {
 // environment, and returns its combined output.
 type Runner func(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
 
+// ErrTruncated wraps a Runner error for a tool that succeeded but printed more
+// than the runner keeps: its output cannot be parsed, but what it did stands.
+var ErrTruncated = errors.New("tool output truncated")
+
+// act runs a tool for what it does, not for what it prints: a successful run
+// whose output was cut short still succeeded.
+func (e Env) act(ctx context.Context, env []string, name string, args ...string) error {
+	if _, err := e.Run(ctx, env, name, args...); err != nil && !errors.Is(err, ErrTruncated) {
+		return err
+	}
+	return nil
+}
+
 // Env is what an engine adapter works with.
 type Env struct {
 	// Root prefixes every file read ("" on a device; a scratch tree in tests).

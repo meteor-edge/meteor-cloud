@@ -24,6 +24,13 @@ type Object map[string]json.RawMessage
 // WriteFileAtomic replaces path with data so readers see the old or the new file,
 // never half of one, even after a power cut: temp file, fsync, rename, fsync dir.
 func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
+	return WriteFileAtomicAs(path, data, perm, nil)
+}
+
+// WriteFileAtomicAs is WriteFileAtomic, with own (when not nil) run on the
+// temporary file before it is renamed into place: a file written as root for
+// another user is never visible with the wrong owner.
+func WriteFileAtomicAs(path string, data []byte, perm fs.FileMode, own func(name string) error) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-")
 	if err != nil {
@@ -39,6 +46,11 @@ func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
 	}()
 	if err := tmp.Chmod(perm); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if own != nil {
+		if err := own(name); err != nil {
+			return fmt.Errorf("write %s: %w", path, err)
+		}
 	}
 	if _, err := tmp.Write(data); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)

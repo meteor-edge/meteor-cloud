@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -369,4 +370,24 @@ func TestLockVerifiedRefusesAnOpenWriter(t *testing.T) {
 		t.Fatalf("no writer: %v", err)
 	}
 	f.Close()
+}
+
+func TestAnActionWhoseOutputWasCutStillSucceeds(t *testing.T) {
+	run := func(_ context.Context, _ []string, name string, _ ...string) ([]byte, error) {
+		return nil, fmt.Errorf("%s printed too much: %w", name, ErrTruncated)
+	}
+	eng, _ := New(Env{Run: run, Image: Image{Engine: Mender}})
+	if err := eng.Install(context.Background(), Source{File: "/data/os.mender"}); err != nil {
+		t.Errorf("install = %v", err)
+	}
+	if err := eng.Commit(context.Background()); err != nil {
+		t.Errorf("commit = %v", err)
+	}
+	failing := func(context.Context, []string, string, ...string) ([]byte, error) {
+		return nil, errors.New("exit status 1")
+	}
+	eng, _ = New(Env{Run: failing, Image: Image{Engine: Mender}})
+	if err := eng.Install(context.Background(), Source{File: "/data/os.mender"}); err == nil {
+		t.Error("a failed install passed")
+	}
 }

@@ -286,3 +286,42 @@ func TestHeldBackReportsCarryTheRevision(t *testing.T) {
 		t.Errorf("held-back report %v", got)
 	}
 }
+
+func TestAnOSReleaseFinishedAfterANewerDeployIsTheInstalledOS(t *testing.T) {
+	e, o := newOSEnv(t)
+	e.desire(osItem(5))
+	e.artifact(artOS, osImage)
+	e.cycle()
+	if o.reboots != 1 {
+		t.Fatalf("not swapping: reboots %d", o.reboots)
+	}
+	// A newer OS deploy arrives while the device reboots into meteor-os-2.
+	newer := osItem(6)
+	newer["deployment_id"] = "c5f6a7b8-0000-4000-8000-000000000006"
+	newer["spec"] = map[string]any{"engine": "mender", "artifact_name": "meteor-os-3", "commit_timeout_seconds": float64(600)}
+	e.desire(newer)
+	o.rebootInto(t, e.d.Paths.Root)
+	e.cycle()
+	if e.host.count("os.commit") != 1 {
+		t.Fatalf("meteor-os-2 not committed: %v", e.host.calls)
+	}
+	var got report
+	for _, c := range e.cp.Calls("POST", "/api/v1/agent/heartbeat") {
+		list, _ := c.Body["software_report"].([]any)
+		for _, r := range list {
+			if m, ok := r.(map[string]any); ok && m["workload_key"] == "os" && m["revision"] == float64(6) {
+				got = report(m)
+			}
+		}
+	}
+	if r, ok := e.pending()["os"]; ok {
+		got = r
+	}
+	if got.status() == statusInSync || got["installed_deployment_id"] != relOS1 {
+		t.Errorf("report for the newer deploy = %v", got)
+	}
+	applied, err := e.m.applied.load()
+	if err != nil || applied["os"].ReleaseID != relOS1 || applied["os"].Item.spec()["artifact_name"] != "meteor-os-2" {
+		t.Errorf("applied OS = %+v (%v)", applied["os"], err)
+	}
+}

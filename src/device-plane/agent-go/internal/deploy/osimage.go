@@ -75,6 +75,8 @@ func (c *cycle) handleOS(ctx context.Context, it item) (report, bool) {
 	if c.refused {
 		return nil, false
 	}
+	c.recordCommitted(res.Committed)
+	rec, had = c.applied[osupdate.WorkloadKey]
 	steady := res.Applied && had && c.alreadyApplied(it, rec)
 	if res.Applied && !steady {
 		if err := c.r.applied.save(record{key: osupdate.WorkloadKey, release: release, revision: revision, item: it}); err != nil {
@@ -84,7 +86,39 @@ func (c *cycle) handleOS(ctx context.Context, it item) (report, bool) {
 	if res.Reboot {
 		c.reboot = true
 	}
-	return osReport(it, res), !steady
+	rep := osReport(it, res)
+	if res.Status != osupdate.StatusInSync && had && rec.ReleaseID != "" && rec.ReleaseID != release && rec.Item != nil {
+		// The OS the device runs is another release than the one desired: say
+		// which, so the server knows it (and keeps its image pullable for a
+		// Kairos rollback) even when that release's own report was lost.
+		rep["installed_deployment_id"], rep["installed_version"] = rec.ReleaseID, rec.Item.version()
+	}
+	return rep, !steady
+}
+
+// recordCommitted keeps an earlier OS release that was committed while
+// another one is desired as the applied OS: it is what runs, and what the
+// next update rolls back to.
+func (c *cycle) recordCommitted(r *osupdate.Record) {
+	if r == nil || r.ReleaseID == "" {
+		return
+	}
+	spec := map[string]any{"engine": r.Engine, "artifact_name": r.Target}
+	if repo, digest, ok := strings.Cut(r.OCIRef, "@"); ok {
+		spec["image"], spec["image_digest"] = repo, digest
+	}
+	it := item{"workload_key": osupdate.WorkloadKey, "kind": osupdate.Kind, "deployment_id": r.ReleaseID,
+		"revision": float64(r.Revision), "artifact_version": r.Version, "spec": spec}
+	if r.ArtifactID != "" {
+		it["artifact_id"], it["artifact_sha256"] = r.ArtifactID, r.SHA256
+	}
+	if err := c.r.applied.save(record{key: osupdate.WorkloadKey, release: r.ReleaseID, revision: r.Revision, item: it}); err != nil {
+		c.r.d.Log.Error("record the committed OS release", "err", err)
+		return
+	}
+	if all, err := c.r.applied.load(); err == nil {
+		c.applied = all
+	}
 }
 
 // osReport turns a state machine result into a software report.

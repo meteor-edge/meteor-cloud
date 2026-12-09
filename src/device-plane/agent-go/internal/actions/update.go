@@ -36,7 +36,7 @@ func startUpdate(ctx context.Context, e env, a api.Action) error {
 		if err := update.CheckNoPending(e.state); err != nil {
 			return fmt.Errorf("another meteorcli update is running: %w", err)
 		}
-		if osupdate.Busy(e.state) {
+		if osupdate.BusyLocked(e.state) {
 			// The agent must not restart under an OS swap (it confirms the new OS).
 			return errors.New("an OS update is in progress; update meteorcli after it finishes")
 		}

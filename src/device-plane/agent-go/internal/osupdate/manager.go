@@ -60,6 +60,10 @@ type Result struct {
 	Reboot bool
 	// Applied: the target release now runs and is committed.
 	Applied bool
+	// Committed is an earlier release this call finished and committed while
+	// another one is desired (nil otherwise): the device runs it now, so it is
+	// the installed OS and the rollback target of the next update.
+	Committed *Record
 }
 
 // Deps is what the manager works with; tests replace each piece.
@@ -185,7 +189,7 @@ func (m *Manager) Handle(ctx context.Context, t Target) Result {
 			// is not this release's: t stays "updating" until its own update.
 			prev := m.step(ctx, rec, st)
 			res := Result{Status: StatusUpdating, Phase: prev.Phase, Percent: 0, Reboot: prev.Reboot,
-				Error: "Finishing an earlier OS update first."}
+				Error: "Finishing an earlier OS update first.", Committed: m.committed(prev)}
 			if rec.Target != "" {
 				res.Error = fmt.Sprintf("Finishing the OS update to %s first.", rec.Target)
 			}
@@ -231,7 +235,22 @@ func (m *Manager) Resume(ctx context.Context) (Result, bool) {
 	if err != nil {
 		return m.engineDown(rec, err), true
 	}
-	return m.step(ctx, rec, st), true
+	res := m.step(ctx, rec, st)
+	res.Committed = m.committed(res)
+	return res, true
+}
+
+// committed is the saved record of the release res committed, nil when res
+// committed nothing.
+func (m *Manager) committed(res Result) *Record {
+	if !res.Applied {
+		return nil
+	}
+	r, err := LoadRecord(m.Store)
+	if err != nil || r.Phase != PhaseCommitted {
+		return nil
+	}
+	return &r
 }
 
 // engineDown is the result for an active record while the engine's state
@@ -350,7 +369,9 @@ func (m *Manager) enterInstall(rec *Record) (waiting bool, err error) {
 			waiting = true
 			return nil
 		}
-		rec.Attempts = 0
+		// The boot the install begins in: if the new OS boots before rebooting
+		// is saved (a power cut), the guard still sees an unconfirmed swap.
+		rec.Attempts, rec.BootID = 0, m.BootID()
 		return m.save(rec, PhaseInstalling)
 	})
 	return waiting, err
@@ -408,10 +429,14 @@ func (m *Manager) step(ctx context.Context, rec Record, st osengine.State) Resul
 			if st.Booted != rec.Target {
 				return m.bootedOther(ctx, rec, st)
 			}
-			rec.VerifyStart, rec.VerifyBootID = m.Uptime(), m.BootID()
-			if err := m.save(&rec, PhaseVerifying); err != nil {
+			next, changed, err := m.beginVerify(rec)
+			if changed {
+				return m.progress(next, "The OS update changed while it was being checked.")
+			}
+			if err != nil {
 				return m.failed(&rec, err.Error())
 			}
+			rec = next
 		case PhaseVerifying:
 			return m.verify(ctx, rec, st)
 		case PhaseRollingBack:
@@ -448,11 +473,14 @@ func (m *Manager) install(ctx context.Context, rec Record, st osengine.State) Re
 	switch {
 	case rec.Target != rec.From && st.Booted == rec.Target:
 		m.Log.Info("the new OS already runs; verifying it", "os", rec.Target)
-		rec.VerifyStart, rec.VerifyBootID = m.Uptime(), m.BootID()
-		if err := m.save(&rec, PhaseVerifying); err != nil {
+		next, changed, err := m.beginVerify(rec)
+		if changed {
+			return m.progress(next, "The OS update changed while it was being checked.")
+		}
+		if err != nil {
 			return m.failed(&rec, err.Error())
 		}
-		return m.verify(ctx, rec, st)
+		return m.verify(ctx, next, st)
 	case st.Booted == rec.From && (st.Pending || (rec.OCIRef != "" && st.Staged == rec.OCIRef)):
 		m.Log.Info("the OS image is already installed; rebooting into it", "to", rec.Target)
 		return m.staged(rec)
@@ -501,6 +529,31 @@ func (m *Manager) install(ctx context.Context, rec Record, st osengine.State) Re
 	}
 	m.Log.Info("OS image installed; rebooting into it", "to", rec.Target)
 	return m.staged(rec)
+}
+
+// beginVerify moves rec into verifying, with this boot's commit window. It
+// happens under the admission lock, and only while the saved record is still
+// rec's update in rec's phase: the guard may have started a rollback
+// meanwhile, and its record must stay. changed returns the saved record then.
+func (m *Manager) beginVerify(rec Record) (next Record, changed bool, err error) {
+	boot := m.BootID()
+	if boot == "" {
+		return rec, false, errors.New("cannot read this boot's id")
+	}
+	next = rec
+	err = Admit(m.Store, func() error {
+		disk, err := LoadRecordLocked(m.Store)
+		if err != nil {
+			return err
+		}
+		if disk.Phase != rec.Phase || !disk.same(rec.ReleaseID, rec.Revision) || disk.BootID != rec.BootID {
+			next, changed = disk, true
+			return nil
+		}
+		next.VerifyStart, next.VerifyBootID = m.Uptime(), boot
+		return m.save(&next, PhaseVerifying)
+	})
+	return next, changed, err
 }
 
 // stillInstalling reports an install that is still running, or whose answer
@@ -572,13 +625,18 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 	if st.Booted != rec.Target {
 		return m.bootedOther(ctx, rec, st)
 	}
-	if cur := m.BootID(); cur != "" && rec.VerifyBootID != cur {
+	cur := m.BootID()
+	if cur == "" {
+		// Which boot this is decides the commit window: never guess it.
+		return m.progress(rec, "Waiting to read this boot's id.")
+	}
+	if rec.VerifyBootID != cur {
 		// Verification began in an earlier boot: this boot gets a full window.
 		// Under the admission lock, and only while the record is still this
 		// attempt: the guard may have started a rollback meanwhile.
 		earlier, changed := rec.VerifyBootID, false
 		err := Admit(m.Store, func() error {
-			disk, err := LoadRecord(m.Store)
+			disk, err := LoadRecordLocked(m.Store)
 			if err != nil {
 				return err
 			}
@@ -602,6 +660,12 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 	// without asking the gate again.
 	if !(st.Caps.ExplicitCommit && !st.Pending) {
 		problem = m.gate(ctx, rec)
+		if problem == "" && m.windowClosed(rec) {
+			// A check that passed late (or a slow one that returned after the
+			// deadline) does not commit: the window is the rule, and the guard
+			// may be about to roll back.
+			problem = "the checks passed only after the commit window had closed"
+		}
 	}
 	if problem == "" {
 		// The commit and its record are one step under the admission lock, so
@@ -609,7 +673,7 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 		var saveErr error
 		var changed *Record
 		lockErr := Admit(m.Store, func() error {
-			cur, err := LoadRecord(m.Store)
+			cur, err := LoadRecordLocked(m.Store)
 			if err != nil {
 				return err
 			}
@@ -651,17 +715,21 @@ func (m *Manager) verify(ctx context.Context, rec Record, st osengine.State) Res
 		m.Log.Info("OS update committed", "os", rec.Target)
 		return Result{Status: StatusInSync, Percent: 100, Phase: PhaseCommitted, Healthy: true, Applied: true}
 	}
-	now := m.Uptime()
-	timeout := rec.CommitTimeout
-	if timeout <= 0 {
-		timeout = DefaultCommitTimeout
-	}
-	if now-rec.VerifyStart < float64(timeout) {
+	if !m.windowClosed(rec) {
 		return m.progress(rec, "Checking the new OS: "+problem)
 	}
 	m.Log.Warn("the new OS failed its checks; rolling back", "os", rec.Target, "problem", problem)
 	rec.LastError = "The new OS failed its checks: " + problem
 	return m.rollBack(ctx, rec, st)
+}
+
+// windowClosed reports whether rec's commit window in this boot has passed.
+func (m *Manager) windowClosed(rec Record) bool {
+	timeout := rec.CommitTimeout
+	if timeout <= 0 {
+		timeout = DefaultCommitTimeout
+	}
+	return m.Uptime()-rec.VerifyStart >= float64(timeout)
 }
 
 // rollBack returns from a verifying record to the previous OS. The intent
@@ -678,7 +746,7 @@ func (m *Manager) rollBack(ctx context.Context, rec Record, st osengine.State) R
 	if rec.Phase != PhaseRollingBack || rec.BootID != boot {
 		next, changed := rec, false
 		err := Admit(m.Store, func() error {
-			disk, err := LoadRecord(m.Store)
+			disk, err := LoadRecordLocked(m.Store)
 			if err != nil {
 				return err
 			}

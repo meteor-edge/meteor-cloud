@@ -40,6 +40,8 @@ type device struct {
 	removed   []string
 	// staged is the image a Kairos install staged in this boot (State.Staged).
 	staged string
+	// onHealth runs when the new OS's health is read (after the swap).
+	onHealth func()
 }
 
 func (d *device) caps() osengine.Caps {
@@ -115,7 +117,10 @@ func newManager(t *testing.T, d *device) *Manager {
 		},
 		RemoveArtifact: func(id string) { d.removed = append(d.removed, id) },
 		PullCredential: func(context.Context) (string, string, error) { return "device", "pw", nil },
-		Health: func(context.Context, bool) map[string]string {
+		Health: func(_ context.Context, after bool) map[string]string {
+			if after && d.onHealth != nil {
+				d.onHealth()
+			}
 			out := map[string]string{}
 			for k, v := range d.health {
 				out[k] = v
@@ -1195,13 +1200,123 @@ func TestAGuardRollbackIsNotCommittedOver(t *testing.T) {
 	d.reboot()
 	d.health["web"] = "unhealthy"
 	m.Handle(ctx, kairosTarget()) // verifying
-	// The guard rolls back meanwhile; the workload then recovers.
-	rec, _ := LoadRecord(m.Store)
-	rec.Phase, rec.BootID, rec.Fallback = PhaseRollingBack, d.bootID, true
-	_ = SaveRecord(m.Store, rec)
+	// The workload recovers, but while its health is read (after Handle loaded
+	// the verifying record) the guard rolls back.
 	d.health["web"] = "healthy"
+	d.onHealth = func() {
+		d.onHealth = nil
+		rec, _ := LoadRecord(m.Store)
+		rec.Phase, rec.BootID, rec.Fallback = PhaseRollingBack, d.bootID, true
+		_ = SaveRecord(m.Store, rec)
+	}
 	res := m.Handle(ctx, kairosTarget())
-	if res.Status == StatusInSync || res.Phase != PhaseRollingBack {
+	if res.Status == StatusInSync || res.Applied || res.Phase != PhaseRollingBack {
 		t.Fatalf("committed over the guard's rollback: %+v", res)
+	}
+	if rec, _ := LoadRecord(m.Store); rec.Phase != PhaseRollingBack || !rec.Fallback {
+		t.Errorf("the guard's record was replaced: %+v", rec)
+	}
+}
+
+func TestAPassAfterTheCommitWindowDoesNotCommit(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1", health: map[string]string{"web": "healthy"}}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, menderTarget())
+	d.reboot()
+	d.health["web"] = "unhealthy"
+	m.Handle(ctx, menderTarget()) // verification starts at uptime 30
+	d.health["web"], d.uptime = "healthy", 640
+	res := m.Handle(ctx, menderTarget())
+	if res.Applied || slices.Contains(d.calls, "os.commit") || !res.Reboot || res.Phase != PhaseRollingBack {
+		t.Fatalf("a check that passed after the window committed: %+v, calls %v", res, d.calls)
+	}
+}
+
+func TestAnUnknownBootIDDoesNotEndTheCommitWindow(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1", health: map[string]string{"web": "healthy"}}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, menderTarget())
+	d.reboot()
+	d.health["web"] = "unhealthy"
+	m.Handle(ctx, menderTarget()) // verification starts at uptime 30
+	// Another boot, whose id cannot be read yet, past the old boot's window.
+	d.bootID, d.uptime = "", 700
+	if res := m.Handle(ctx, menderTarget()); res.Phase != PhaseVerifying || slices.Contains(d.calls, "os.rollback") {
+		t.Errorf("rolled back without knowing the boot: %+v", res)
+	}
+}
+
+func TestAnEarlierReleaseFinishedLaterIsReturnedAsCommitted(t *testing.T) {
+	d := &device{engine: osengine.Mender, booted: "os-1"}
+	m := newManager(t, d)
+	ctx := context.Background()
+	m.Handle(ctx, menderTarget())
+	d.reboot()
+	next := Target{ReleaseID: "rel-3", Version: "3.0", Revision: 8, ArtifactID: "art-3", SHA256: strings.Repeat("b", 64),
+		Spec: Spec{Engine: osengine.Mender, ArtifactName: "os-3", CommitTimeout: 600}}
+	res := m.Handle(ctx, next)
+	if res.Applied || res.Committed == nil || res.Committed.ReleaseID != "rel-2" || res.Committed.Target != "os-2" {
+		t.Fatalf("finishing rel-2 = %+v (committed %+v)", res, res.Committed)
+	}
+}
+
+func TestAnInstallRecordsTheBootItBeganIn(t *testing.T) {
+	d := &device{engine: osengine.Kairos, booted: "os-1", failOp: map[string]error{"os.install": errors.New("registry down")}}
+	m := newManager(t, d)
+	m.Handle(context.Background(), kairosTarget())
+	if rec, _ := LoadRecord(m.Store); rec.BootID != "boot-0" {
+		t.Errorf("installing record = %+v", rec)
+	}
+}
+
+func TestGuardSeesAnInstallThatBootedBeforeItsRecord(t *testing.T) {
+	st, _ := state.NewStore(t.TempDir())
+	var ran [][]string
+	eng := &fakeEngine{st: osengine.State{Engine: "mender", Booted: "os-1", Pending: true, Caps: osengine.Caps{ExplicitCommit: true}}}
+	g := Guard{Store: st, Engine: eng, Bin: "/usr/local/bin/meteorcli", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		BootID: func() string { return "boot-2" },
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			ran = append(ran, append([]string{name}, args...))
+			return nil, nil
+		}}
+	ctx := context.Background()
+	// Power was cut after the engine staged os-2, before "rebooting" was saved.
+	_ = SaveRecord(st, Record{ReleaseID: "rel-2", Target: "os-2", From: "os-1", Phase: PhaseInstalling, BootID: "boot-1", CommitTimeout: 600})
+	if err := g.Arm(ctx); err != nil || len(ran) != 1 {
+		t.Fatalf("arm: %v %v", err, ran)
+	}
+	// Still on os-1 (installing again, pending): not the guard's to undo.
+	if err := g.Expire(ctx, "rel-2"); err != nil || eng.rolledBack {
+		t.Fatalf("expired an install on the old OS: %v", err)
+	}
+	eng.st.Booted = "os-2"
+	if err := g.Expire(ctx, "rel-2"); err != nil || !eng.rolledBack {
+		t.Fatalf("expire on the unconfirmed new OS: %v", err)
+	}
+	if rec, _ := LoadRecord(st); rec.Phase != PhaseRollingBack || rec.BootID != "boot-2" || !rec.Fallback {
+		t.Errorf("record = %+v", rec)
+	}
+}
+
+func TestGuardWaitsForTheAgentsCommitWindow(t *testing.T) {
+	st, _ := state.NewStore(t.TempDir())
+	eng := &fakeEngine{st: osengine.State{Engine: "mender", Booted: "os-2", Pending: true, Caps: osengine.Caps{ExplicitCommit: true}}}
+	uptime := 905.0
+	g := Guard{Store: st, Engine: eng, Bin: "/usr/local/bin/meteorcli", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		BootID: func() string { return "boot-2" },
+		Uptime: func() float64 { return uptime },
+		Run:    func(context.Context, string, ...string) ([]byte, error) { return nil, nil }}
+	ctx := context.Background()
+	// The timer fired at uptime 905; the agent's window began at 370 and closes at 970.
+	_ = SaveRecord(st, Record{ReleaseID: "rel-2", Target: "os-2", From: "os-1", Phase: PhaseVerifying, BootID: "boot-1",
+		VerifyStart: 370, VerifyBootID: "boot-2", CommitTimeout: 600})
+	if err := g.Expire(ctx, "rel-2"); err == nil || eng.rolledBack {
+		t.Fatalf("rolled back inside the agent's window: %v", err)
+	}
+	uptime = 975
+	if err := g.Expire(ctx, "rel-2"); err != nil || !eng.rolledBack {
+		t.Fatalf("after the window: %v", err)
 	}
 }

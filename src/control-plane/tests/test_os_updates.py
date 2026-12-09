@@ -292,3 +292,19 @@ def test_heartbeat_reports_the_os_phase(client: TestClient, db_session: Session)
     # A malformed report is dropped, never fails the heartbeat (that would take the device offline).
     assert bad.status_code == 200
     assert software()["phase"] is None
+
+
+def test_os_workload_offers_no_app_actions(client: TestClient, db_session: Session) -> None:
+    org, headers, token = _setup(client, db_session)
+    update = _update(client, org.id, headers)
+    actions = ["workload_restart", "workload_stop", "workload_start", "workload_snapshot"]
+    device = _device(client, db_session, token, "pi", "aa:bb:cc:00:03:09", {**_ab(), "actions": actions})
+    created = _deploy(client, org.id, headers, update["id"], device)
+    assert created.status_code == 201, created.text
+    base = f"/api/v1/organizations/{org.id}/devices/{device}/software"
+    software_id = client.get(base, headers=headers).json()[0]["id"]
+    detail = client.get(f"{base}/{software_id}", headers=headers).json()
+    assert detail["supported_actions"] == []
+    response = client.post(f"{base}/{software_id}/actions", headers=headers, json={"kind": "workload_restart"})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "action_unsupported"

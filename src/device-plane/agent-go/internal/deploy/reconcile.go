@@ -65,7 +65,12 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 			if c.r.osImageErr != nil {
 				why = "This device's A/B OS image file cannot be read: " + c.r.osImageErr.Error()
 			}
-			reports = append(reports, failed(key, why))
+			rep := failed(key, why)
+			if _, revision, ok := it.identity(); ok {
+				// A refusal of an older revision must not fail a newer deploy.
+				rep["revision"] = revision
+			}
+			reports = append(reports, rep)
 			attempts[key] = true
 			keep[key] = true
 			continue
@@ -138,12 +143,17 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 	if !wantOS && c.r.osImage {
 		// The OS release was cancelled or removed mid-update: finish the swap
 		// (commit or roll back) so the device ends on a committed OS.
-		if res, ok := c.osManager().Resume(ctx); ok && res.Reboot {
-			c.reboot = true
+		if res, ok := c.osManager().Resume(ctx); ok {
+			c.recordCommitted(res.Committed)
+			if res.Reboot {
+				c.reboot = true
+			}
 		}
 	}
-	// An unreadable image file does not end a swap that is in progress.
-	osBusy := (c.r.osImage || c.r.osImageErr != nil) && osupdate.Busy(c.r.d.State)
+	// The saved swap decides, not the image file: an unreadable file, or a new
+	// OS booted without one, does not end a swap that is in progress. A stock
+	// device has no record, which is idle.
+	osBusy := osupdate.Busy(c.r.d.State)
 	for _, it := range accepted {
 		if it.kind() == osupdate.Kind {
 			continue
