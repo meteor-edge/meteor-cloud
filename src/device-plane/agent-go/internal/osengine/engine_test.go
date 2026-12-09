@@ -95,6 +95,26 @@ KAIROS_ARTIFACT="kairos-debian-bookworm-core-arm64-rpi4-v3.2.1"
 		t.Fatalf("old Kairos: LoadImage = %+v, %v; want %+v", img, err, want)
 	}
 
+	// A stock Kairos hadron on a Pi 4 (kairos-release as shipped: no artifact key).
+	hadron := t.TempDir()
+	writeFile(t, filepath.Join(hadron, "/etc/kairos-release"), `KAIROS_ARCH="arm64"
+KAIROS_FAMILY="hadron"
+KAIROS_FLAVOR="hadron"
+KAIROS_FLAVOR_RELEASE="v0.6.3"
+KAIROS_ID="kairos"
+KAIROS_MODEL="rpi4"
+KAIROS_NAME="kairos-standard-hadron-v0.6.3"
+KAIROS_RELEASE="v4.8.0"
+KAIROS_TARGETARCH="arm64"
+KAIROS_VARIANT="standard"
+KAIROS_VERSION="v4.8.0"
+`)
+	img, err = LoadImage(hadron)
+	want = Image{Engine: Kairos, ArtifactName: "kairos-hadron-v4.8.0", Version: "4.8.0", Board: "raspberrypi4_64"}
+	if err != nil || img != want {
+		t.Fatalf("hadron: LoadImage = %+v, %v; want %+v", img, err, want)
+	}
+
 	// os-image.json, when there, wins: our Kairos builds write it.
 	writeFile(t, filepath.Join(root, ImageFile), `{"engine":"kairos","artifact_name":"meteor-os-2.0","board":"raspberrypi4_64"}`)
 	if img, err := LoadImage(root); err != nil || img.ArtifactName != "meteor-os-2.0" {
