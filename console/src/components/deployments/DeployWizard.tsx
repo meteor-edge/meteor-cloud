@@ -46,12 +46,14 @@ import {
   suggestedEndpointPort,
 } from "@/components/deployments/ports";
 import { agentCapabilities, supportsDeployKind } from "@/lib/agentCapabilities";
+import { skipsOsUpdate } from "@/lib/osUpdate";
 import { parseYamlObject, toYaml } from "@/lib/yaml";
 
 const KIND_LABELS: Record<string, string> = {
   systemd: "systemd service",
   docker: "Single container",
   docker_compose: "Stack",
+  os_update: "OS update",
 };
 
 const KIND_CAPABILITY: Record<string, string> = {
@@ -194,7 +196,7 @@ export function DeployWizard({
     // Only kinds a device installs as a workload can be deployed.
     queryFn: async () => {
       const pages = await Promise.all(
-        (["docker", "docker_compose", "systemd"] as const).map((kind) =>
+        (["docker", "docker_compose", "systemd", "os_update"] as const).map((kind) =>
           listArtifacts(token, organizationId, { kind, page_size: 100 }),
         ),
       );
@@ -450,6 +452,10 @@ export function DeployWizard({
       if (!deviceIds.includes(device.id)) {
         return false;
       }
+      // OS updates: the same checks as the API (engine, board, agent version, an update in progress).
+      if (selected.kind === "os_update") {
+        return skipsOsUpdate(device, selected.spec);
+      }
       // The agent's code cannot install this kind (the API skips it too).
       if (!supportsDeployKind(agentCapabilities(device), selected.kind)) {
         return true;
@@ -470,8 +476,8 @@ export function DeployWizard({
   }, [selected, deviceIds, devices]);
 
   const singleDevice = deviceIds.length === 1 && groupIds.length === 0;
-  // A systemd unit declares no port to route to; only containers can be published.
-  const publishableKind = selected?.kind !== "systemd";
+  // Only containers declare a port to route to: systemd units and OS updates are never published.
+  const publishableKind = selected?.kind === "docker" || selected?.kind === "docker_compose";
   const hasTargets = deviceIds.length + groupIds.length + deviceTypeIds.length > 0;
   // One device: pick its address. Several (or a group): one name, and each device adds its MAC.
   const canPublish = hasTargets && publishableKind;
@@ -1441,10 +1447,11 @@ export function DeployWizard({
                 {!preview && skippedDevices.length > 0 && (
                   <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
                     {skippedDevices.length} selected device
-                    {skippedDevices.length === 1 ? "" : "s"} cannot install{" "}
-                    {selected?.kind ?? "this"} workloads (no runtime, or an agent without that
-                    deploy kind) and will be skipped: {skippedDevices.map((d) => d.name).join(", ")}
-                    .
+                    {skippedDevices.length === 1 ? "" : "s"}{" "}
+                    {selected?.kind === "os_update"
+                      ? "cannot take this OS update (no A/B image, another engine or board, an agent too old, or an OS update in progress)"
+                      : `cannot install ${selected?.kind ?? "this"} workloads (no runtime, or an agent without that deploy kind)`}{" "}
+                    and will be skipped: {skippedDevices.map((d) => d.name).join(", ")}.
                   </p>
                 )}
                 {error && <p className="text-sm text-destructive">{error}</p>}

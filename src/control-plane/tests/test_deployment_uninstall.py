@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit.models import AuditEvent
+from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.device_actions.models import DeviceAction
 from app.tenancy.models import OrganizationRole
@@ -196,6 +197,18 @@ def test_an_in_progress_deployment_must_be_cancelled_first(client: TestClient, d
     running = _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
     refused = _uninstall(d, deployment_id=running["id"])
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "deployment_still_in_progress"
+
+
+def test_an_os_update_cannot_be_uninstalled(client: TestClient, db_session: Session) -> None:
+    d = _device(client, db_session)
+    deployment = db_session.get(Deployment, d.deployment["id"])
+    assert deployment is not None
+    deployment.kind = "os_update"
+    db_session.commit()
+    preview = client.get(f"{_url(d)}/uninstall-preview", headers=d.headers).json()
+    assert preview["blocked_code"] == "deployment_not_uninstallable"
+    refused = _uninstall(d)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "deployment_not_uninstallable"
 
 
 def test_another_deployments_uninstall_keeps_its_order(client: TestClient, db_session: Session) -> None:

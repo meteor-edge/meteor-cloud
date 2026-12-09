@@ -142,6 +142,9 @@ class ArtifactVersionCreate(BaseModel):
     spec: dict[str, Any] | None = None
     device_type_ids: list[uuid.UUID] | None = Field(default=None, max_length=_MAX_DEVICE_TYPES)
     description: str | None = Field(default=None, max_length=2000)
+    # Only between docker and os_update, for an image in the registry: a pushed Kairos OS image
+    # becomes an OS update this way (docs/fleet/os-updates.md). Needs a spec for the new kind.
+    kind: ArtifactKind | None = None
 
     @field_validator("version")
     @classmethod

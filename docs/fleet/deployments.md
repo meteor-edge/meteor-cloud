@@ -12,8 +12,9 @@ the Deploy when it is created (`spec` in the response) and never change afterwar
 rollback goes back to the previous Deploy, with its version, settings and secrets.
 
 With the default **native** provider, MeteorCloud writes **desired** software on
-each target and agents apply it (`systemd`, `docker`, `docker_compose` — see
-[installing on devices](artifacts.md#installing-on-devices)). Optional MQTT `sync_desired` wakes them to poll sooner.
+each target and agents apply it (`systemd`, `docker`, `docker_compose`, and
+`os_update` for A/B OS updates — see [installing on devices](artifacts.md#installing-on-devices) and
+[OS updates](os-updates.md)). Optional MQTT `sync_desired` wakes them to poll sooner.
 Desired software is signed per organization and verified on the device ([Signed updates](signed-updates.md)).
 Devices that reported they lack the runtime for the kind (e.g.
 `capabilities.systemd: false`) are marked **skipped**, and so are devices that
@@ -21,10 +22,9 @@ Devices that reported they lack the runtime for the kind (e.g.
 `immediate`, `batched` (`batch_size`, optional `delay_seconds`) or `phased`
 (canary and percentage phases with a soak time and a failure budget, see
 [Rollout strategies](#rollout-strategies)). Use **Retry failed**,
-**Rollback** and [**Uninstall**](#uninstall) on the Deploy detail page when needed. A
-future **mender** provider would create the equivalent deployment in Mender and
-store Mender’s id as `provider_ref`, while operators still use the same Artifacts
-and Deployments UI/API.
+**Rollback** and [**Uninstall**](#uninstall) on the Deploy detail page when needed. OS updates
+go through the same native provider: the Mender (standalone) or Kairos client on the device
+does the A/B swap; there is no Mender server.
 
 Agents download file artifacts with their device token
 (`GET /api/v1/agent/artifacts/{id}/download`) only when that artifact is on the
@@ -262,6 +262,9 @@ timed out (or failed) ends as **failed**.
   earlier working Deploy (a first install, or only failed attempts before) are
   left as is and listed in `skipped`. If no device has one the call returns
   `422 no_previous_deployment` (use [Uninstall](#uninstall) to remove it instead).
+- OS updates roll back the same way: each device installs its previous OS and reboots
+  into it. For a device's first OS deploy, the previous Deploy is the newest Deploy of the
+  OS it was flashed with, when one exists ([OS updates](os-updates.md#rolling-back-a-deploy)).
 - Each group's Deploy is created on its own. If the first one fails, the call
   returns that error and nothing changed. If a later one fails, the call still
   returns `201` with the Deploys that were created, and lists the group that
@@ -285,6 +288,8 @@ not uninstall) removes a Deploy's software from its devices for good.
 - An in-progress or paused Deploy must be cancelled (or finish) first:
   `409 deployment_still_in_progress`. Only Deploys MeteorCloud's agent installs (provider `native`)
   can be uninstalled.
+- An OS update cannot be uninstalled (`409 deployment_not_uninstallable`): a device always runs an
+  OS. Roll it back, or deploy another OS version.
 - Each device's desired software is cleared and a `workload_uninstall` action is queued in the same
   transaction, so the device never sees the workload as desired again. The device stops it and
   removes what MeteorCloud deployed: the container (label `meteorcloud.workload`) or the Compose
@@ -314,10 +319,10 @@ phases, and offline devices pick up the new version when they return. Where Mend
 schedules phases by start time, MeteorCloud phases advance on results: every
 activated device finished, the soak delay passed and the failure rate is under
 budget. **Balena** moves a whole fleet to a release (with per-device pinning)
-rather than running phased campaigns. Image-based A/B partition OTA (Mender's
-root filesystem updates, balenaOS host updates) is out of scope here:
-MeteorCloud Deploys update systemd services, containers and compose
-applications.
+rather than running phased campaigns. Image-based A/B root filesystem updates
+are `os_update` artifacts ([OS updates](os-updates.md)): the Mender client runs
+on the device in standalone mode, and MeteorCloud plays the server's role
+(rollout, health gate, history).
 
 ## Provider
 
@@ -325,15 +330,11 @@ applications.
 |-------|---------|
 | `native` (default) | MeteorCloud writes desired software; agents download/apply |
 | `none` | Deploy routes return 404 |
-| `mender` | Stub: Deploy execute/cancel return 501 until a Mender adapter exists. Artifacts and Deploy history/UI still work when you implement the adapter — same APIs, execution goes to Mender |
 
-The port is `DeploymentProvider` in `app/ports/deployment.py`. Adapters live under
-`app/adapters/` (`native_deployment`, `mender_deployment`). Domain services must
-not import Mender (or other vendor) clients directly.
-
-Planned OS A/B path (Mender-friendly Pi images, kind-based routing, BYO Mender):
-[Future: Mender-friendly OS A/B](../future/mender-friendly-os-ab.md) ·
-[Future plans](../future-plans.md).
+The port is `DeploymentProvider` in `app/ports/deployment.py`; the adapter is
+`app/adapters/native_deployment.py`. Domain services must not import vendor
+clients directly. The earlier `mender` provider stub is gone: A/B OS updates are
+the `os_update` artifact kind on the native provider ([OS updates](os-updates.md)).
 
 ## UI
 

@@ -230,7 +230,7 @@ agent-test: agent-go-test ## Same as agent-go-test (the device agent is the Go m
 # and 32-bit ARM cannot run it. There: make agent-go-test GO_RACE=
 GO_RACE ?= -race
 agent-go-test: ## Go meteorcli: gofmt, vet, go test -race (src/device-plane/agent-go; on a Pi: GO_RACE=)
-	cd src/device-plane/agent-go && test -z "$$(gofmt -l .)" && go vet ./... && go test $(GO_RACE) -cover ./...
+	cd src/device-plane/agent-go && test -z "$$(gofmt -l .)" && go vet ./... && go test $(GO_RACE) -cover ./... && ./test/os-image/run.sh
 
 agent-go-build: ## Go meteorcli: static binaries for linux arm64, arm v6, amd64 into src/device-plane/agent-go/bin
 	cd src/device-plane/agent-go && ./scripts/build.sh bin

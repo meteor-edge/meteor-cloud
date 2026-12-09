@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fleet";
 import { AppActions } from "@/components/apps/AppActions";
 import { useDeployedApps } from "@/components/apps/useDeployedApps";
+import { osPhaseLabel } from "@/lib/osUpdate";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { deviceLogsHref } from "@/lib/logSources";
@@ -280,6 +281,9 @@ export function DeviceSoftwarePanel({
                   <td className="whitespace-nowrap px-4 py-3">
                     {SYNC_LABELS[row.sync_status] ?? row.sync_status}
                     {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
+                    {osPhaseLabel(row.phase) && (
+                      <span className="block text-xs text-muted-foreground">{osPhaseLabel(row.phase)}</span>
+                    )}
                   </td>
                   <td className="max-w-[16rem] px-4 py-3">
                     {row.stopped_by_user ? (

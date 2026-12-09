@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from app.core.exceptions import ConflictError
+from app.deployments.kinds import WorkloadKind
 from app.deployments.models import Deployment, DeploymentDevice, DeploymentStatus
 from app.deployments.schemas import UninstallDevice, UninstallPreview, UninstallResponse
 from app.deployments.software_models import DeviceSoftware, SoftwareSyncStatus
@@ -48,6 +49,7 @@ _NOT_INSTALLED = "This deployment is not installed on it."
 _OLD_AGENT = "Its meteorcli cannot uninstall software. Update meteorcli on it first."
 _NOT_NATIVE = "Only deployments that MeteorCloud's agent installs can be uninstalled."
 _IN_PROGRESS = "Cancel the deployment, or wait for it to finish, before uninstalling it."
+_OS_UPDATE = "A device always runs an OS: roll this OS update back, or deploy another OS version, instead."
 
 
 def _agent_can_uninstall(device: Device) -> bool:
@@ -109,6 +111,8 @@ def _skip_reason(
 def _blocked(deployment: Deployment) -> tuple[str, str] | None:
     if deployment.provider != "native":
         return "deployment_not_uninstallable", _NOT_NATIVE
+    if deployment.kind == WorkloadKind.OS_UPDATE.value:
+        return "deployment_not_uninstallable", _OS_UPDATE
     if deployment.status in {DeploymentStatus.IN_PROGRESS.value, DeploymentStatus.PAUSED.value}:
         return "deployment_still_in_progress", _IN_PROGRESS
     return None

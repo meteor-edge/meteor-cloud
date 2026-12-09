@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Rocket } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import {
@@ -22,6 +23,7 @@ import {
   suggestNextVersion,
 } from "@/components/artifacts/artifactTypes";
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
+import { deployArtifactPath } from "@/components/deployments/deployLinks";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { StackUpdateOffers } from "@/components/stacks/StackUpdateOffers";
 import { Button } from "@/components/ui/button";
@@ -164,39 +166,49 @@ export function ArtifactVersionsPage() {
             )}
           </p>
         </div>
-        {canManage && latest && (
-          <div className="flex flex-wrap gap-2">
-            {totalVersions > 1 && (
-              <Button variant="outline" onClick={() => setCleanup(true)}>
-                Clean up old versions
-              </Button>
-            )}
-            {isStack ? (
-              <Button asChild>
-                <Link
-                  to={`/organizations/${organizationId}/artifacts/stacks/new?from=${latest.id}`}
-                >
-                  Edit stack (new version)
-                </Link>
-              </Button>
-            ) : latest.kind === "docker_compose" ? (
-              // Uploaded before stacks: it keeps deploying; a new version is made as a stack.
-              <Button asChild>
-                <Link
-                  to={`/organizations/${organizationId}/artifacts/stacks/new?import=${latest.id}`}
-                >
-                  Open in stack builder
-                </Link>
-              </Button>
-            ) : isImage ? (
-              <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
-                New version with changed settings
-              </Button>
-            ) : (
-              <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {canDeploy && latest && kind === "os_update" && (
+            <Button asChild>
+              <Link to={deployArtifactPath(organizationId, latest.id)}>
+                <Rocket className="mr-1.5 h-4 w-4" aria-hidden />
+                Deploy OS update {latest.version}
+              </Link>
+            </Button>
+          )}
+          {canManage && latest && (
+            <>
+              {totalVersions > 1 && (
+                <Button variant="outline" onClick={() => setCleanup(true)}>
+                  Clean up old versions
+                </Button>
+              )}
+              {isStack ? (
+                <Button asChild>
+                  <Link
+                    to={`/organizations/${organizationId}/artifacts/stacks/new?from=${latest.id}`}
+                  >
+                    Edit stack (new version)
+                  </Link>
+                </Button>
+              ) : latest.kind === "docker_compose" ? (
+                // Uploaded before stacks: it keeps deploying; a new version is made as a stack.
+                <Button asChild>
+                  <Link
+                    to={`/organizations/${organizationId}/artifacts/stacks/new?import=${latest.id}`}
+                  >
+                    Open in stack builder
+                  </Link>
+                </Button>
+              ) : isImage ? (
+                <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
+                  New version with changed settings
+                </Button>
+              ) : (
+                <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {version && (

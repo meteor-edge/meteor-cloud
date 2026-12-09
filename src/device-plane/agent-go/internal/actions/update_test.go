@@ -13,6 +13,7 @@ import (
 	"meteorcloud/meteorcli/internal/agenttest"
 	"meteorcloud/meteorcli/internal/api"
 	"meteorcloud/meteorcli/internal/fakecp"
+	"meteorcloud/meteorcli/internal/osupdate"
 	"meteorcloud/meteorcli/internal/update"
 )
 
@@ -166,5 +167,21 @@ func TestSettleKeepsPollingAfterAReadError(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 	if !r.settle(ctx) {
 		t.Fatal("settle stopped polling after a read error")
+	}
+}
+
+func TestUpdateAgentWaitsForAnOSUpdate(t *testing.T) {
+	h := &fakeHelper{}
+	r, cp := updateRunner(t, h)
+	must(t, osupdate.SaveRecord(r.d.State, osupdate.Record{Phase: osupdate.PhaseVerifying}))
+	ctx := context.Background()
+	r.collect(ctx)
+	r.flush(ctx)
+	got := reported(t, cp)
+	if len(got) != 1 || got[0].State != "failed" || !strings.Contains(got[0].Error, "OS update") {
+		t.Fatalf("report = %+v", got)
+	}
+	if slices.Contains(h.ops, "update.start") {
+		t.Error("updater started during an OS swap")
 	}
 }

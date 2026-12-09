@@ -1,0 +1,29 @@
+# mender-convert configuration for MeteorCloud A/B images (Mender is the default
+# OS engine). Passed after the board config, e.g.:
+#   --config configs/raspberrypi/uboot/debian/raspberrypi4_bookworm_64bit_config --config meteor_config
+# by scripts/os-image/build-mender-ab.sh. docs/fleet/os-updates.md.
+#
+# Mender runs standalone: MeteorCloud is the server. The agent drives
+# `mender-update install/commit/rollback`; no Mender server, no daemon.
+
+# The client only, no add-ons (they need a Mender server).
+MENDER_CLIENT_INSTALL="y"
+MENDER_ADDON_CONNECT_INSTALL="n"
+MENDER_ADDON_CONFIGURE_INSTALL="n"
+MENDER_INSTALL_INVENTORY_SCRIPTS="n"
+
+# The data partition holds /data/meteorcli (agent, identity, state), Docker's
+# data and the downloaded OS images: grow it to the end of the card on first boot.
+MENDER_DATA_PART_GROWFS="y"
+
+# Root slot sizes, the artifact compression and the output name are appended
+# by build-mender-ab.sh from METEOR_ROOTFS_MB (MiB per slot, default 4096) and
+# METEOR_ARTIFACT_COMPRESSION (default gzip): the converter runs in Docker and
+# reads only its config files, so the values must be resolved before.
+# An OS image download needs free space on /data too, about one slot.
+IMAGE_ROOTFS_EXTRA_SPACE="0"
+IMAGE_OVERHEAD_FACTOR="1.2"
+
+# The disk image stays uncompressed; the .mender is what MeteorCloud deploys
+# (artifact type os_update).
+MENDER_COMPRESS_DISK_IMAGE="none"

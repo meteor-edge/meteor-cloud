@@ -29,6 +29,8 @@ export function availableActions(deployment: Deployment): Set<Action> {
   if (
     !LIVE_STATUSES.has(deployment.status) &&
     deployment.provider === "native" &&
+    // A device always runs an OS: an OS update is rolled back or replaced, never uninstalled.
+    deployment.kind !== "os_update" &&
     deployment.counts.total > 0
   ) {
     actions.add("uninstall");

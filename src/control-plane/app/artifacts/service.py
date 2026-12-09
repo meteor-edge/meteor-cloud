@@ -21,6 +21,7 @@ from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.artifacts import mender
 from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
 from app.artifacts.kinds import (
     ArtifactKind,
@@ -402,7 +403,17 @@ class ArtifactService:
         if payload.kind == ArtifactKind.SYSTEMD:
             # Checked (and a bundle rewritten) before anything is stored.
             data, file_name, content_type, spec = self._systemd_upload(payload, data, file_name, keep_logs)
+        elif payload.kind == ArtifactKind.OS_UPDATE:
+            data, spec = self._os_update_upload(payload, data)
         else:
+            if payload.kind == ArtifactKind.OS_IMAGE:
+                prefix, data = mender.peek(data)
+                if mender.is_mender_artifact(prefix):
+                    raise ValidationAppError(
+                        "mender_artifact_is_os_update",
+                        "This is a .mender OS update, not an image to flash. Upload it as an OS update "
+                        "(Artifacts → OS updates), where it can be deployed.",
+                    )
             spec = payload.validated_spec()
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
         # Checked before the (possibly long) upload, and again under a lock when the row is written.
@@ -581,6 +592,17 @@ class ArtifactService:
         # Held until commit: a delete of the source cannot remove the shared object meanwhile.
         self.artifacts.lock_names(organization_id=organization_id)
         source = self._require_artifact(organization_id, artifact_id)
+        kind = payload.kind or source.kind
+        if kind != source.kind:
+            if {kind, source.kind} != {ArtifactKind.DOCKER, ArtifactKind.OS_UPDATE} or (
+                source.source != ArtifactSource.REGISTRY_IMAGE
+            ):
+                raise ValidationAppError(
+                    "kind_change_not_allowed",
+                    "Only an image in the registry can change kind, between docker and os_update.",
+                )
+            if "spec" not in payload.model_fields_set:
+                raise ValidationAppError("invalid_artifact_spec", f"Give the {kind.value} settings in spec.")
         if "spec" in payload.model_fields_set and (
             (source.spec or {}).get("services") or (payload.spec or {}).get("services")
         ):
@@ -590,7 +612,7 @@ class ArtifactService:
                 "Change a stack in the stack builder (POST …/artifacts/stacks), which renders a new Compose file.",
             )
         spec = (
-            validate_artifact_spec(source.kind, self._version_spec(source, payload.spec))
+            validate_artifact_spec(kind, self._version_spec(source, payload.spec))
             if "spec" in payload.model_fields_set
             else source.spec
         )
@@ -602,7 +624,7 @@ class ArtifactService:
             device_types=device_types,
             name=source.name,
             version=payload.version,
-            kind=source.kind,
+            kind=kind,
             source=source.source,
             spec=spec,
             description=payload.description,
@@ -622,7 +644,7 @@ class ArtifactService:
             published=False,
         )
         try:
-            self._refuse_duplicate(organization_id, type_ids, source.kind, source.name, payload.version)
+            self._refuse_duplicate(organization_id, type_ids, kind, source.name, payload.version)
             self.artifacts.create(artifact)
             self.audit.record(
                 actor=actor,
@@ -648,6 +670,40 @@ class ArtifactService:
             ) from exc
         self.session.refresh(artifact)
         return self._to_responses([artifact])[0]
+
+    @staticmethod
+    def _os_update_upload(payload: ArtifactCreate, data: BinaryIO) -> tuple[BinaryIO, dict[str, Any] | None]:
+        """Read a .mender file's header: its artifact_name and board names become the spec.
+
+        Settings given with the upload are kept (commit timeout, minimum agent version, a
+        narrower board list); an artifact_name that is not the file's is refused.
+        """
+        given = dict(payload.spec or {})
+        if given.get("engine", "mender") != "mender":
+            raise ValidationAppError(
+                "kairos_is_a_registry_image",
+                "A Kairos OS update is an image in the registry, not an uploaded file: push it, then add "
+                "it as an OS update (Artifacts → OS updates → From registry image).",
+            )
+        prefix, data = mender.peek(data)
+        try:
+            header = mender.read_header(prefix)
+        except mender.MenderError as exc:
+            raise ValidationAppError(
+                "not_a_mender_artifact",
+                f"This file cannot be an OS update: {exc}. Upload the .mender file that mender-convert "
+                "made; an image to flash belongs under OS images.",
+            ) from exc
+        named = given.get("artifact_name")
+        if named is not None and named != header.artifact_name:
+            raise ValidationAppError(
+                "artifact_name_mismatch",
+                f"The file is {header.artifact_name}, not {named}. Leave artifact_name out: it is read from the file.",
+            )
+        given.update(engine="mender", artifact_name=header.artifact_name)
+        if not given.get("compatible_device_types") and header.device_types:
+            given["compatible_device_types"] = header.device_types
+        return data, validate_artifact_spec(ArtifactKind.OS_UPDATE, given)
 
     def _systemd_upload(
         self, payload: ArtifactCreate, data: BinaryIO, file_name: str | None, keep_logs: bool = True

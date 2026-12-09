@@ -61,6 +61,21 @@ describe("ArtifactTable deploy links", () => {
     );
     expect(screen.getAllByRole("button", { name: /^Delete/ })[0]).toBeEnabled();
   });
+
+  it("offers Deploy OS update for OS updates, none for OS images", () => {
+    renderTable([
+      artifact({ id: "art-3", kind: "os_update", name: "meteor-os", file_name: "os.mender" }),
+      artifact({ id: "art-4", kind: "os_image", name: "rpi-os" }),
+    ]);
+    const deploy = screen.getByRole("link", { name: "Deploy OS update meteor-os 1.0" });
+    // The same narrow icon button as other kinds: the name is its tooltip.
+    expect(deploy).toHaveAttribute("title", "Deploy OS update");
+    expect(deploy).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments?deploy=1&artifact_id=art-3",
+    );
+    expect(screen.queryByRole("link", { name: /rpi-os/ })).not.toBeInTheDocument();
+  });
 });
 
 describe("ArtifactTable Meteor Imager column", () => {

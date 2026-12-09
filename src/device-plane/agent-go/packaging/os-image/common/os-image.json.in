@@ -1,0 +1,6 @@
+{
+  "engine": "@ENGINE@",
+  "artifact_name": "@ARTIFACT_NAME@",
+  "version": "@VERSION@",
+  "board": "@BOARD@"
+}

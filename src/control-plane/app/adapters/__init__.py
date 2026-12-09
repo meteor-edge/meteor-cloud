@@ -97,7 +97,8 @@ def deployment_provider(settings: Settings, session: Session) -> DeploymentProvi
     """Return the configured deployment *execution* engine, or None when disabled.
 
     Releases and Deploy history/UI always stay in MeteorCloud. The provider only
-    carries out (or cancels) a Deploy — native agents today, Mender later.
+    carries out (or cancels) a Deploy. OS updates also run through the native provider:
+    the Mender or Kairos client on the device does the A/B swap (docs/fleet/os-updates.md).
     """
     if settings.deployment_provider == "none":
         return None
@@ -105,13 +106,8 @@ def deployment_provider(settings: Settings, session: Session) -> DeploymentProvi
         from app.adapters.native_deployment import NativeDeploymentProvider
 
         return NativeDeploymentProvider(session)
-    if settings.deployment_provider == "mender":
-        from app.adapters.mender_deployment import MenderDeploymentProvider
-
-        return MenderDeploymentProvider(session)
     raise RuntimeError(
-        f"Unsupported deployment.provider={settings.deployment_provider!r}; "
-        "only 'native', 'none', and 'mender' (stub) are known"
+        f"Unsupported deployment.provider={settings.deployment_provider!r}; only 'native' and 'none' are known"
     )
 
 

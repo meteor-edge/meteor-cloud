@@ -1,0 +1,12 @@
+# Paths an A/B OS image keeps on the data partition (docs/fleet/os-updates.md,
+# "Persistence"): <path on the device> <directory under /data/meteorcli> <units it must precede>
+# Each line is a bind mount unit in systemd/ (made by make-units.sh) and a
+# directory meteorcli-ab-persist seeds from the image on first boot.
+/usr/local                              usr-local       meteorcli.service meteorcli-helper.socket
+/etc/meteorcli                          etc             meteorcli-settings.service meteorcli.service
+/var/lib/meteorcli                      var-lib         meteorcli.service
+/var/lib/meteorcli-helper               helper          meteorcli-helper.socket
+/var/lib/docker                         docker          docker.service
+/var/lib/containerd                     containerd      containerd.service
+/etc/NetworkManager/system-connections  nm-connections  NetworkManager.service meteorcli-settings.service
+/home                                   home            systemd-user-sessions.service

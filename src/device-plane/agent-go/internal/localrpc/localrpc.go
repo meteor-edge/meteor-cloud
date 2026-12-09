@@ -25,6 +25,7 @@ const (
 	CodeFailed        = "failed"
 	CodeUnavailable   = "unavailable" // the socket is missing or nobody listens
 	CodeBusy          = "busy"        // the server closed the connection unanswered (at its limit)
+	CodeRunning       = "running"     // the same work is already running; ask again later
 )
 
 // Limits that keep a local caller from exhausting the server's memory.

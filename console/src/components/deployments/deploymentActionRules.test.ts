@@ -65,6 +65,8 @@ describe("availableActions", () => {
       "rollback",
     ]);
     expect(actions({ provider: "mender" })).toEqual(["rollback"]);
+    // A device always runs an OS: an OS update is rolled back, never uninstalled.
+    expect(actions({ provider: "native", kind: "os_update" })).toEqual(["rollback"]);
     const failed = { ...deployment({}).counts, failed: 1 };
     // Uninstall again for devices whose uninstall failed; no rollback or retry.
     expect(

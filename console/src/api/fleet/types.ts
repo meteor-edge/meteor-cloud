@@ -33,13 +33,15 @@ export type DeviceGroup = {
 };
 
 /** How a device applies an artifact. docker, docker_compose and systemd take an install spec. */
-export type ArtifactKind = "os_image" | "docker" | "docker_compose" | "systemd";
+export type ArtifactKind =
+  "os_image" | "os_update" | "docker" | "docker_compose" | "systemd";
 
 /** Where an artifact's content is: an uploaded file, or a container image pinned by digest. */
 export type ArtifactSource = "file" | "registry_image" | "external_image";
 
 /** Artifact kinds a device installs as a workload: what a Deploy can install. */
-export type WorkloadKind = "systemd" | "docker" | "docker_compose";
+/** os_update: an A/B OS update (docs/fleet/os-updates.md), always workload "os". */
+export type WorkloadKind = "systemd" | "docker" | "docker_compose" | "os_update";
 
 /** The artifact version a Deploy installs. */
 export type DeploymentArtifactBrief = {
@@ -388,6 +390,8 @@ export type DeviceSoftware = {
   health: string;
   sync_status: string;
   progress_percent: number;
+  /** OS updates: downloading, installing, rebooting, verifying or rolling_back while the update runs. */
+  phase?: string | null;
   attempt_count: number;
   last_error: string | null;
   /** A user stopped it from the console; absent from older servers. */

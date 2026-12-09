@@ -11,12 +11,13 @@ import {
 import { ApiError } from "@/api/http";
 import {
   ARTIFACT_KIND_LABELS,
-  UPLOAD_KINDS,
   artifactDeviceTypeIds,
   parseSpecText,
   SPEC_EXAMPLES,
   specText as toSpecText,
   suggestNextVersion,
+  UPLOAD_ACCEPT,
+  uploadKindProblem,
 } from "@/components/artifacts/artifactTypes";
 import { DeviceTypeChecklist } from "@/components/artifacts/DeviceTypeChecklist";
 import { SystemdLayoutGuide, SystemdReview } from "@/components/artifacts/SystemdBundle";
@@ -30,6 +31,7 @@ type ArtifactUploadDialogProps = {
   token: string;
   organizationId: string;
   deviceTypes: DeviceType[];
+  /** The kind to upload: fixed by where the dialog was opened (a kind tab, a device type). */
   defaultType?: ArtifactKind;
   /** When set, the artifact is bound to this device type and the picker is hidden. */
   fixedDeviceType?: DeviceType;
@@ -48,8 +50,20 @@ type ArtifactUploadDialogProps = {
 const SPEED_WINDOW_MS = 5000;
 const MIN_SPEED_SAMPLE_MS = 1000;
 
-const SELECT_CLASS =
-  "flex h-10 w-full rounded-md border border-input bg-field text-foreground px-3 text-sm";
+/**
+ * The settings a new OS update version keeps from the last one. What the OS is (its
+ * artifact_name and boards) is read from the new .mender file instead.
+ */
+function initialSpec(basedOn: Artifact | undefined): Record<string, unknown> | null | undefined {
+  if (basedOn?.kind !== "os_update" || !basedOn.spec) return basedOn?.spec;
+  const { commit_timeout_seconds, min_agent_version } = basedOn.spec;
+  const kept = Object.fromEntries(
+    Object.entries({ commit_timeout_seconds, min_agent_version }).filter(
+      ([, value]) => value !== undefined && value !== null,
+    ),
+  );
+  return Object.keys(kept).length ? kept : null;
+}
 
 /**
  * Collect metadata and upload a file with progress and optional fixed device type assignment.
@@ -70,12 +84,12 @@ export function ArtifactUploadDialog({
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState(basedOn?.name ?? "");
   const [version, setVersion] = useState(suggestNextVersion(basedOn?.version));
-  const [type, setType] = useState<ArtifactKind>(basedOn?.kind ?? defaultType);
+  const type: ArtifactKind = basedOn?.kind ?? defaultType;
   const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>(
     fixedDeviceType ? [fixedDeviceType.id] : basedOn ? artifactDeviceTypeIds(basedOn) : [],
   );
   const [description, setDescription] = useState("");
-  const [specText, setSpecText] = useState(toSpecText(basedOn?.spec));
+  const [specText, setSpecText] = useState(toSpecText(initialSpec(basedOn)));
   const [published, setPublished] = useState(false);
   const [progress, setProgress] = useState<UploadProgressState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -127,12 +141,17 @@ export function ArtifactUploadDialog({
       ? `Upload new version of ${basedOn.name}`
       : fixedDeviceType
         ? `Upload ${ARTIFACT_KIND_LABELS[type]} for ${fixedDeviceType.name}`
-        : "Upload artifact";
+        : `Upload ${ARTIFACT_KIND_LABELS[type]}`;
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (!file) {
       setError("Choose a file to upload.");
+      return;
+    }
+    const wrongKind = uploadKindProblem(type, file.name);
+    if (wrongKind) {
+      setError(wrongKind);
       return;
     }
     const takesSpec = type in SPEC_EXAMPLES;
@@ -238,10 +257,12 @@ export function ArtifactUploadDialog({
             <Input
               id="artifact-file"
               type="file"
+              accept={UPLOAD_ACCEPT[type]}
               disabled={uploading}
               onChange={(event) => {
                 const selected = event.target.files?.[0] ?? null;
                 setFile(selected);
+                setError(selected ? uploadKindProblem(type, selected.name) : null);
                 if (selected && !name) {
                   setName(selected.name.replace(/\.[^.]+$/, ""));
                 }
@@ -253,6 +274,12 @@ export function ArtifactUploadDialog({
               </p>
             )}
             {type === "systemd" && <SystemdLayoutGuide name={name} />}
+            {type === "os_update" && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                The .mender file from mender-convert. The name the new OS boots as (artifact_name)
+                and the boards it is for are read from the file.
+              </p>
+            )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -278,31 +305,6 @@ export function ArtifactUploadDialog({
                 disabled={uploading}
                 required
               />
-            </div>
-            <div>
-              <Label htmlFor="artifact-type">Kind</Label>
-              <select
-                id="artifact-type"
-                className={SELECT_CLASS}
-                value={type}
-                onChange={(event) => {
-                  const next = event.target.value as ArtifactKind;
-                  setType(next);
-                  // Install defaults belong to one kind: start over instead of sending another kind's.
-                  setSpecText(next === basedOn?.kind ? toSpecText(basedOn?.spec) : "");
-                }}
-                disabled={uploading || Boolean(basedOn)}
-              >
-                {/* A new version of a Docker image artifact keeps its kind; new uploads are files. */}
-                {(basedOn?.kind && !UPLOAD_KINDS.includes(basedOn.kind)
-                  ? [basedOn.kind, ...UPLOAD_KINDS]
-                  : UPLOAD_KINDS
-                ).map((value) => (
-                  <option key={value} value={value}>
-                    {ARTIFACT_KIND_LABELS[value]}
-                  </option>
-                ))}
-              </select>
             </div>
           </div>
 
@@ -365,6 +367,23 @@ export function ArtifactUploadDialog({
                   </p>
                 </div>
               );
+              if (type === "os_update") {
+                return (
+                  <details
+                    className="rounded-md border border-border px-3 py-2 text-sm"
+                    open={Boolean(specText.trim())}
+                  >
+                    <summary className="cursor-pointer font-medium">Advanced settings</summary>
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Optional. <code>commit_timeout_seconds</code> is how long the new OS has to
+                      pass its checks (60–3600, default 600); devices with a meteorcli older than{" "}
+                      <code>min_agent_version</code> are skipped;{" "}
+                      <code>compatible_device_types</code> narrows the boards the file names.
+                    </p>
+                    <div className="mt-2">{field}</div>
+                  </details>
+                );
+              }
               if (type !== "systemd") {
                 return field;
               }

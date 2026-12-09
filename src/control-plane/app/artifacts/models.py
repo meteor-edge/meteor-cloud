@@ -128,7 +128,7 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             name="ck_artifacts_file_source",
         ),
         CheckConstraint(
-            "source = 'file' OR (image_ref IS NOT NULL AND storage_key IS NULL AND kind = 'docker')",
+            "source = 'file' OR (image_ref IS NOT NULL AND storage_key IS NULL AND kind IN ('docker', 'os_update'))",
             name="ck_artifacts_image_source",
         ),
         # Images in our own registry are always pinned; another registry may not tell us the digest.
@@ -145,10 +145,12 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             func.lower(name),
             func.lower(version),
         ),
-        # One artifact per pushed tag and digest in the organization's registry.
+        # One artifact per pushed tag and digest in the organization's registry, per kind: a
+        # Kairos OS image can also be an os_update version with the same tag.
         Index(
             "uq_artifacts_registry_image",
             "organization_id",
+            "kind",
             func.lower(name),
             func.lower(version),
             "image_digest",

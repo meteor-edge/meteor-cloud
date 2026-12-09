@@ -352,29 +352,6 @@ def test_empty_target_rejected(client: TestClient, db_session: Session) -> None:
     assert response.status_code == 422
 
 
-def test_mender_provider_returns_501_on_deploy(client: TestClient, db_session: Session) -> None:
-    """Artifacts stay available; execute path is stubbed until a Mender adapter exists."""
-    org, headers, token, release = _setup_release(client, db_session)
-    reg = _register_device(client, token, name="edge-01", mac="aa:bb:cc:dd:ee:01")
-    mender = get_settings().model_copy(update={"deployment_provider": "mender"})
-    client.app.dependency_overrides[get_settings] = lambda: mender
-    try:
-        # The artifact catalog is independent of the execution provider.
-        listed = client.get(f"/api/v1/organizations/{org.id}/artifacts", headers=headers)
-        assert listed.status_code == 200
-        assert listed.json()["total"] >= 1
-
-        response = client.post(
-            f"/api/v1/organizations/{org.id}/deployments",
-            headers=headers,
-            json={"artifact_id": release["id"], "target": {"device_ids": [reg["device_id"]]}},
-        )
-        assert response.status_code == 501
-        assert response.json()["error"]["code"] == "mender_not_implemented"
-    finally:
-        client.app.dependency_overrides.pop(get_settings, None)
-
-
 def test_deploy_records_provider_native(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     reg = _register_device(client, token, name="edge-01", mac="aa:bb:cc:dd:ee:01")

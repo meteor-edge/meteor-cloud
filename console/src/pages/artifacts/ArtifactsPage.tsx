@@ -16,6 +16,7 @@ import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { ArtifactPackageTable } from "@/components/artifacts/ArtifactPackageTable";
 import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
+import { KairosOsUpdateDialog } from "@/components/artifacts/KairosOsUpdateDialog";
 import {
   ARTIFACT_KIND_SECTION_LABELS,
   UPLOAD_KINDS,
@@ -26,7 +27,7 @@ import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs } from "@/components/ui/tabs";
-import { canManageArtifacts, canPublishOsImages } from "@/lib/permissions";
+import { canManageArtifacts, canManageDeployments, canPublishOsImages } from "@/lib/permissions";
 
 const PAGE_SIZE = 20;
 
@@ -54,6 +55,7 @@ export function ArtifactsPage() {
   const [page, setPage] = useState(1);
   // null: closed; "new": a new artifact; an artifact: the next version of it.
   const [upload, setUpload] = useState<"new" | Artifact | null>(null);
+  const [kairos, setKairos] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const orgQuery = useQuery({
@@ -82,6 +84,7 @@ export function ArtifactsPage() {
 
   const canManage = canManageArtifacts(orgQuery.data?.current_user_role);
   const canPublish = canPublishOsImages(orgQuery.data?.current_user_role);
+  const canDeploy = canManageDeployments(orgQuery.data?.current_user_role);
   const { refresh } = useArtifactActions(token, organizationId, setError);
 
   async function onDeletePackage(pkg: ArtifactPackage) {
@@ -127,8 +130,9 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            What you install on devices: Docker images, stacks, systemd units and OS images. Each
-            artifact keeps all its versions; all but OS images can be deployed.
+            What you install on devices: Docker images, stacks, systemd units, OS updates and OS
+            images. Each artifact keeps all its versions; all but OS images can be deployed (OS
+            images are flashed).
           </p>
         </div>
         {/* Each kind tab offers the one way to add that kind; the All tab offers none. */}
@@ -148,10 +152,31 @@ export function ArtifactsPage() {
               {type === "os_image" ? "Upload OS image" : "Upload systemd unit"}
             </Button>
           )}
+          {canManage && type === "os_update" && (
+            <>
+              <Button variant="secondary" onClick={() => setKairos(true)}>
+                From registry image (Kairos)
+              </Button>
+              <Button onClick={() => setUpload("new")}>Upload .mender</Button>
+            </>
+          )}
         </div>
       </div>
 
       <Tabs tabs={TYPE_TABS} active={type ?? "all"} onChange={onTypeChange} label="Artifact kind" />
+      {type === "os_update" && (
+        <p className="text-sm text-muted-foreground">
+          A/B updates of the whole OS: a Mender <code>.mender</code> file, or a Kairos image from
+          the registry. Deploy one to A/B devices; each reboots into the new OS and goes back by
+          itself if it does not come up. Images to flash a card belong under OS images.
+        </p>
+      )}
+      {type === "os_image" && (
+        <p className="text-sm text-muted-foreground">
+          Disk images to flash a card with Meteor Imager. They are not deployed; to update the OS of
+          running devices, use OS updates.
+        </p>
+      )}
       {type === "docker" && (
         <p className="text-sm text-muted-foreground">
           Each push to the registry makes a version (<code>docker push</code>, see Registry images).
@@ -189,6 +214,7 @@ export function ArtifactsPage() {
         organizationId={organizationId}
         packages={packagesQuery.data?.items ?? []}
         canManage={canManage}
+        canDeploy={canDeploy}
         showKind={!type}
         onUploadVersion={(pkg) => setUpload(pkg.latest)}
         onDelete={canManage ? onDeletePackage : undefined}
@@ -229,6 +255,21 @@ export function ArtifactsPage() {
           </Button>
         </div>
       </div>
+
+      {kairos && token && (
+        <KairosOsUpdateDialog
+          token={token}
+          organizationId={organizationId}
+          onClose={() => setKairos(false)}
+          onCreated={async (artifact) => {
+            setKairos(false);
+            await refresh();
+            navigate(
+              artifactVersionsPath(organizationId, { kind: artifact.kind, name: artifact.name }),
+            );
+          }}
+        />
+      )}
 
       {upload && token && (
         <ArtifactUploadDialog

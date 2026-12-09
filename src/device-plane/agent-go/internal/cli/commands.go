@@ -63,6 +63,7 @@ var commands = []command{
 	{name: "login", summary: "Sign in to the container registry (developers and CI).", run: runLogin},
 	{name: "logout", summary: "Forget a container registry sign-in.", run: runLogout},
 	{name: "logs", summary: "List or print this device's logs (journal, systemd, Docker, /var/log).", run: runLogs},
+	{name: "os", summary: "A/B OS updates: 'os status' (and exec/guard, which root and the helper run).", run: runOS},
 	{name: "mqtt-listen", summary: "Print the MQTT commands this device receives (default: devices/{id}/commands).", run: runMQTTListen},
 	{name: "mqtt-test", summary: "Publish one MQTT test message through the agent (default: devices/{id}/status).", run: runMQTTTest},
 	{name: "module", summary: "Restart a module of the running agent ('module restart <name>').", run: runModule},
