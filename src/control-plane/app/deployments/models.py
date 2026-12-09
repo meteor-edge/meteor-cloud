@@ -95,6 +95,8 @@ class Deployment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         ForeignKey("deployments.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # When an Uninstall removed this Deploy from its devices; rollback and retry are refused after.
+    uninstalled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_deployments_organization_id", "organization_id"),

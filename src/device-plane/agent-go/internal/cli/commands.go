@@ -71,6 +71,7 @@ var commands = []command{
 	{name: "push", summary: "Push a local image to the container registry.", run: runPush},
 	{name: "register", summary: "Enroll this device with a one-time registration token.", run: runRegister},
 	{name: "request-token", aliases: []string{"request"}, summary: "Ask an administrator to approve this device (the agent waits for it).", run: runRequest},
+	{name: "stack", summary: "Save a stack from a Compose file: build, push and pin its images ('stack build|push|ls|get'; builds for Raspberry Pi and PCs).", run: runStack},
 	{name: "status", summary: "Show this device's configuration and enrollment (never secrets).", run: runStatus},
 	{name: "test", summary: "Check that the server answers and the API key is valid.", run: runTest},
 	{name: "update", summary: "Update meteorcli to the newest signed release (rolls back if it does not come up).", run: runUpdate},

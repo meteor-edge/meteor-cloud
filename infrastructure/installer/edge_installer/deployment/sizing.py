@@ -23,6 +23,14 @@ _CONTAINER_MIB: dict[str, int] = {
     "redis": 50,
     "minio": 200,
     "data_plane": 150,
+    "mosquitto": 80,
+    "registry": 80,
+    # Device history: data API queries ClickHouse; NATS carries metrics from MQTT.
+    "clickhouse": 1024,
+    "nats": 80,
+    "device_ingest": 64,
+    "rule_processor": 64,
+    "clickhouse_writer": 64,
     "emqx": 400,
     # Observability, per component (prometheus+node-exporter, loki+alloy, alertmanager, grafana).
     "observability_metrics": 400,
@@ -76,6 +84,13 @@ def workload_units(config: InstallationConfig) -> list[str]:
         units.append("postgres")
     if config.components.redis.enabled:
         units.append("redis")
+    if config.services.registry.enabled:
+        units.append("registry")
+    if config.services.mqtt.enabled and config.services.mqtt.broker == "bundled":
+        units.extend(["data_plane", "mosquitto"])
+    # Same condition as the Ansible extra vars: history runs whenever devices can publish.
+    if config.services.cloud_app.enabled and config.services.mqtt.enabled:
+        units.extend(["clickhouse", "nats", "device_ingest", "rule_processor", "clickhouse_writer"])
     if config.observability.enabled:
         units.extend(f"observability_{name}" for name in config.observability.components.enabled_names())
     if config.deployment.image_source == "git":
@@ -95,6 +110,10 @@ def estimate_disk_gb(config: InstallationConfig) -> int:
         disk += 10
     if config.deployment.image_source == "git":
         disk += 10
+    if config.services.registry.enabled:
+        disk += 10
+    if config.services.cloud_app.enabled and config.services.mqtt.enabled:
+        disk += 15  # ClickHouse data and the JetStream file store
     if config.observability.enabled:
         components = config.observability.components
         if components.metrics:

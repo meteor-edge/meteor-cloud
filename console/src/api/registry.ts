@@ -13,7 +13,8 @@ export type RegistryToken = {
   id: string;
   name: string;
   kind: "personal" | "robot";
-  access: "pull" | "push";
+  /** stack: push, and save stack versions with `meteorcli stack push`. */
+  access: "pull" | "push" | "stack";
   token_prefix: string;
   repository_prefix: string | null;
   user_id: string | null;
@@ -103,7 +104,11 @@ export function listImageTags(
   page = 1,
   pageSize = 20,
 ): Promise<ImagePage<ImageTag>> {
-  const query = new URLSearchParams({ repository, page: String(page), page_size: String(pageSize) });
+  const query = new URLSearchParams({
+    repository,
+    page: String(page),
+    page_size: String(pageSize),
+  });
   return apiRequest(`${base(organizationId)}/images/tags?${query}`, { token });
 }
 

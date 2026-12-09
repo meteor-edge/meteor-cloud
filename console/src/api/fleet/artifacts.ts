@@ -8,6 +8,7 @@ import type {
   Page,
 } from "@/api/fleet/types";
 import { resolveApiBaseUrl } from "@/lib/apiBase";
+import type { StackService } from "@/lib/stackCompose";
 
 export type ArtifactUploadPayload = {
   file: File;
@@ -21,6 +22,8 @@ export type ArtifactUploadPayload = {
   description?: string | null;
   /** OS images only: list it in Meteor Imager (public, no login). */
   published?: boolean;
+  /** systemd bundles: false drops what the program prints (errors are kept). Default true. */
+  keep_logs?: boolean;
 };
 
 /** Encode filters, omitting null, undefined, and empty strings; include '?' only when needed. */
@@ -136,6 +139,22 @@ export function deleteArtifact(
 }
 
 /**
+ * Every version of the artifact (kind and name) of this version, or none when one was deployed,
+ * or when there are no longer `expectedCount` versions (the number the user confirmed).
+ */
+export function deleteArtifactAllVersions(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+  expectedCount: number,
+): Promise<void> {
+  return apiRequest<void>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}?all_versions=true&expected_count=${expectedCount}`,
+    { method: "DELETE", token },
+  );
+}
+
+/**
  * Uploads with XMLHttpRequest because fetch cannot report upload progress,
  * which matters for multi-gigabyte OS images.
  *
@@ -166,6 +185,9 @@ export function uploadArtifact(
   }
   if (payload.description) {
     form.set("description", payload.description);
+  }
+  if (payload.keep_logs === false) {
+    form.set("keep_logs", "false");
   }
   if (payload.published) {
     form.set("published", "true");
@@ -291,4 +313,231 @@ export function pruneArtifactVersions(
       body: { keep, dry_run: dryRun, ...(expectedIds ? { expected_ids: expectedIds } : {}) },
     },
   );
+}
+
+/** A stack version from the stack builder (POST …/artifacts/stacks). */
+export type StackSavePayload = {
+  name: string;
+  /** Omit for the next whole number. */
+  version?: string;
+  project_name?: string;
+  services: StackService[];
+  env?: Record<string, string>;
+  /** ${NAME}s whose values are given, encrypted, with each deploy. */
+  secret_env?: string[];
+  /** The stack's health check and MeteorCloud settings, kept from the version it is based on. */
+  health_check?: Record<string, unknown>;
+  meteorcloud?: Record<string, unknown>;
+  device_type_ids?: string[];
+  description?: string | null;
+  /** Files shipped next to compose.yaml; services mount them with "./path:/in/container". */
+  files?: StackFilePayload[];
+  /** The version whose files `keep` entries copy. */
+  files_from?: string;
+};
+
+/** A file of a stack in a save: its content, or keep to copy it from files_from. */
+export type StackFilePayload = { path: string; content_base64?: string; keep?: boolean };
+
+/** A file of a stack version or an imported archive. */
+export type StackFileInfo = {
+  path: string;
+  size_bytes: number;
+  sha256: string;
+  /** Small UTF-8 files only; others are shown by size and hash. */
+  text: string | null;
+  /** Imports only. */
+  content_base64?: string | null;
+};
+
+export type StackImportResult = {
+  compose_file: string;
+  compose: string;
+  files: StackFileInfo[];
+  env_files: { path: string; values: Record<string, string> }[];
+  warnings: string[];
+};
+
+/** The files a stack version ships next to compose.yaml. */
+export async function getStackFiles(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<StackFileInfo[]> {
+  const result = await apiRequest<{ files: StackFileInfo[] }>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/stack-files`,
+    { token },
+  );
+  return result.files;
+}
+
+/** Read a .zip or .tar.gz (compose.yaml and files) for the builder; nothing is saved. */
+export async function importStackArchive(
+  token: string,
+  organizationId: string,
+  file: File,
+): Promise<StackImportResult> {
+  const form = new FormData();
+  form.set("file", file, file.name);
+  const response = await fetch(
+    `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/artifacts/stacks/import`,
+    { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form },
+  );
+  const text = await response.text();
+  const data = text ? (JSON.parse(text) as unknown) : null;
+  if (!response.ok) {
+    const body = data as { error?: { code?: string; message?: string } } | null;
+    throw new ApiError(
+      response.status,
+      body?.error?.code ?? "import_failed",
+      body?.error?.message ?? `Import failed with status ${response.status}`,
+    );
+  }
+  return data as StackImportResult;
+}
+
+export type StackWarning = {
+  code: string;
+  message: string;
+  service?: string | null;
+  field?: string | null;
+};
+
+export type StackSaveResult = { artifact: Artifact; compose: string; warnings: StackWarning[] };
+export type StackPreviewResult = {
+  spec: Record<string, unknown>;
+  compose: string;
+  warnings: StackWarning[];
+};
+
+/** Save a stack version: images pinned to digests, Compose file rendered and stored. */
+export function saveStack(
+  token: string,
+  organizationId: string,
+  payload: StackSavePayload,
+): Promise<StackSaveResult> {
+  return apiRequest<StackSaveResult>(`/api/v1/organizations/${organizationId}/artifacts/stacks`, {
+    method: "POST",
+    token,
+    body: payload,
+  });
+}
+
+/** A newer image pushed for one of a stack's services. */
+export type StackUpdateOffer = {
+  service: string;
+  current_image: string;
+  current_digest: string | null;
+  image: string;
+  digest: string;
+  pushed_at: string;
+  /** The service's own tag now points to another image. */
+  tag_moved: boolean;
+};
+
+/** Newer images pushed for a stack version's services ("Update stack to web:1.5?"). */
+export function getStackUpdates(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<StackUpdateOffer[]> {
+  return apiRequest<StackUpdateOffer[]>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/stack-updates`,
+    { token },
+  );
+}
+
+/** Validate a stack and render its Compose file without saving it. */
+export function previewStack(
+  token: string,
+  organizationId: string,
+  payload: StackSavePayload,
+): Promise<StackPreviewResult> {
+  return apiRequest<StackPreviewResult>(
+    `/api/v1/organizations/${organizationId}/artifacts/stacks/preview`,
+    { method: "POST", token, body: payload },
+  );
+}
+
+/** The text of a file artifact (a Compose file the stack builder opens). */
+export async function downloadArtifactText(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<string> {
+  const response = await fetch(
+    `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/artifacts/${artifactId}/download`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      "download_failed",
+      `Download failed with status ${response.status}`,
+    );
+  }
+  return response.text();
+}
+
+/** A line of the unit the device installs: rewritten from the uploaded ``was``, or added. */
+export type SystemdUnitLine = {
+  text: string;
+  change: "rewritten" | "added" | null;
+  was: string | null;
+};
+
+/** An uploaded systemd file, read as an upload would read it; nothing is saved. */
+export type SystemdInspection = {
+  kind: "unit" | "bundle";
+  file_name: string;
+  /** The unit's path in the archive. */
+  unit_path: string | null;
+  unit_name: string | null;
+  /** Where the files are on the device, and the data folder kept between versions. */
+  app_dir: string | null;
+  data_dir: string | null;
+  /** The unit as uploaded. */
+  unit: string | null;
+  lines: SystemdUnitLine[];
+  files: { path: string; size_bytes: number; executable: boolean }[];
+  /** Would refuse the upload. */
+  problems: string[];
+  warnings: string[];
+};
+
+/** Read a .service file or a systemd bundle for the upload dialog's review step. */
+export async function inspectSystemdFile(
+  token: string,
+  organizationId: string,
+  file: File,
+  unitName?: string | null,
+  keepLogs = true,
+  artifactName?: string,
+): Promise<SystemdInspection> {
+  const form = new FormData();
+  form.set("file", file, file.name);
+  if (artifactName) {
+    form.set("name", artifactName);
+  }
+  if (!keepLogs) {
+    form.set("keep_logs", "false");
+  }
+  if (unitName) {
+    form.set("unit_name", unitName);
+  }
+  const response = await fetch(
+    `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/artifacts/systemd/inspect`,
+    { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form },
+  );
+  const text = await response.text();
+  const data = text ? (JSON.parse(text) as unknown) : null;
+  if (!response.ok) {
+    const body = data as { error?: { code?: string; message?: string } } | null;
+    throw new ApiError(
+      response.status,
+      body?.error?.code ?? "inspect_failed",
+      body?.error?.message ?? `Checking the file failed with status ${response.status}`,
+    );
+  }
+  return data as SystemdInspection;
 }

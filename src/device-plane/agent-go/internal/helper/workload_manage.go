@@ -211,15 +211,25 @@ type WorkloadState struct {
 	Unit       *WorkloadUnit       `json:"unit"`
 }
 
-// composeFilters selects the containers Compose made from the project's own
-// directory under the agent's compose directory.
-func (h Host) composeFilters(project string) ([]string, error) {
+// composeDir is the project's own directory under the agent's compose
+// directory, symlinks resolved as Compose records them.
+func (h Host) composeDir(project string) (string, error) {
 	dir, err := filepath.EvalSymlinks(h.ComposeDir)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return []string{"--filter", "label=" + labelComposeProject + "=" + project,
-		"--filter", "label=" + labelComposeDir + "=" + filepath.Join(dir, project)}, nil
+	return filepath.Join(dir, project), nil
+}
+
+// ownComposeDir reports whether Compose ran a container of the project from
+// dir: the project directory, or one release of a stack bundle in it
+// (releases/<id>, where compose.yaml points; see deploy/runtime/compose).
+func ownComposeDir(projectDir, dir string) bool {
+	if dir == projectDir {
+		return true
+	}
+	parent, id := filepath.Split(dir)
+	return filepath.Clean(parent) == filepath.Join(projectDir, "releases") && labelRe.MatchString(id)
 }
 
 // dockerLines runs docker and returns its stdout's lines.
@@ -240,17 +250,28 @@ func (h Host) dockerLines(ctx context.Context, args ...string) ([]string, error)
 // containerIDs returns the containers of a docker or compose workload, all
 // states, newest first.
 func (h Host) containerIDs(ctx context.Context, r WorkloadRequest) ([]string, error) {
-	args := []string{"ps", "-a", "-q", "--no-trunc"}
 	if r.Kind == "docker" {
-		args = append(args, "--filter", "label="+LabelWorkload+"="+r.Key)
-	} else {
-		filters, err := h.composeFilters(r.Name)
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, filters...)
+		return h.dockerLines(ctx, "ps", "-a", "-q", "--no-trunc", "--filter", "label="+LabelWorkload+"="+r.Key)
 	}
-	return h.dockerLines(ctx, args...)
+	// A label filter matches only one exact directory, and a stack bundle runs
+	// from a release directory: the directory is checked here.
+	projectDir, err := h.composeDir(r.Name)
+	if err != nil {
+		return nil, err
+	}
+	lines, err := h.dockerLines(ctx, "ps", "-a", "--no-trunc", "--filter", "label="+labelComposeProject+"="+r.Name,
+		"--format", "{{.ID}}\t{{.Label \""+labelComposeDir+"\"}}")
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, l := range lines {
+		id, dir, _ := strings.Cut(l, "\t")
+		if ownComposeDir(projectDir, dir) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // inspectLines decodes `docker <what> inspect` output, one JSON object per

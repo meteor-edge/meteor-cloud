@@ -1,0 +1,792 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+
+import {
+  downloadArtifactText,
+  getArtifact,
+  getStackFiles,
+  importStackArchive,
+  listArtifacts,
+  listDeviceTypes,
+  previewStack,
+  saveStack,
+  type StackImportResult,
+  type StackSavePayload,
+  type StackWarning,
+} from "@/api/fleet";
+import { ApiError } from "@/api/http";
+import { useAuth } from "@/auth/AuthContext";
+import { DeviceTypeChecklist } from "@/components/artifacts/DeviceTypeChecklist";
+import {
+  artifactVersionsPath,
+  nextFreeVersion,
+  versionTaken,
+} from "@/components/artifacts/artifactTypes";
+import { StackFilesEditor } from "@/components/stacks/StackFilesEditor";
+import { StackServiceForm } from "@/components/stacks/StackServiceForm";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs } from "@/components/ui/tabs";
+import {
+  composeToStack,
+  moveToSecret,
+  SECRET_ENV_NAME,
+  secretCandidates,
+  stackToCompose,
+  unknownServiceReferences,
+  type StackService,
+} from "@/lib/stackCompose";
+import {
+  bundleChoices,
+  checkBundle,
+  filesFromImport,
+  filesFromVersion,
+  filesPayload,
+  type BundleFile,
+} from "@/lib/stackFiles";
+import { keptStackSettings } from "@/lib/stackUpdates";
+
+type Tab = "form" | "yaml" | "files";
+
+const NEW_SERVICE: StackService = { name: "", image: "" };
+
+function nextServiceName(services: StackService[]): string {
+  const names = new Set(services.map((service) => service.name));
+  let index = services.length + 1;
+  while (names.has(`service-${index}`)) index += 1;
+  return `service-${index}`;
+}
+
+/** Services from a saved stack spec, without the digests the server pinned (it pins again on save). */
+function servicesFromSpec(spec: Record<string, unknown> | null | undefined): StackService[] {
+  const services = (spec?.services as StackService[] | undefined) ?? [];
+  return services.map((service) => {
+    const copy = { ...service };
+    delete copy.image_digest;
+    return copy;
+  });
+}
+
+export function StackBuilderPage() {
+  const { organizationId = "" } = useParams();
+  const [searchParams] = useSearchParams();
+  // from: a stack's version to edit; import: a Compose file uploaded before stacks.
+  const importId = searchParams.get("import");
+  const fromId = searchParams.get("from") ?? importId;
+  const { token } = useAuth();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  // A new stack opens on Upload stack, the first tab; a new version of one on its Form.
+  const [tab, setTab] = useState<Tab>(fromId ? "form" : "files");
+  const [name, setName] = useState("");
+  // null: the suggested next version (the newest number plus one), until the user types one.
+  const [typedVersion, setVersion] = useState<string | null>(null);
+  // Kept from the source version: the devices' workload stays the same one.
+  const [projectName, setProjectName] = useState<string | undefined>(undefined);
+  // Settings the builder does not edit, kept from the source version: stack env, health check, MeteorCloud.
+  const [kept, setKept] = useState<Pick<StackSavePayload, "env" | "health_check" | "meteorcloud">>(
+    {},
+  );
+  const [description, setDescription] = useState("");
+  const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>([]);
+  const [secretEnv, setSecretEnv] = useState<string[]>([]);
+  const [newSecret, setNewSecret] = useState("");
+  const [services, setServicesState] = useState<StackService[]>([{ ...NEW_SERVICE, name: "app" }]);
+  const [yamlText, setYamlText] = useState(() => stackToCompose([{ ...NEW_SERVICE, name: "app" }]));
+  const [yamlError, setYamlError] = useState<string | null>(null);
+  const [yamlWarnings, setYamlWarnings] = useState<string[]>([]);
+  const [serverWarnings, setServerWarnings] = useState<StackWarning[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [checked, setChecked] = useState<string | null>(null);
+  const [files, setFilesState] = useState<BundleFile[]>([]);
+  // .env files of an imported archive, offered as stack variables or secrets.
+  const [envFiles, setEnvFiles] = useState<StackImportResult["env_files"]>([]);
+  const [importing, setImporting] = useState(false);
+  const archiveInput = useRef<HTMLInputElement>(null);
+  const parseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const typesQuery = useQuery({
+    queryKey: ["device-types", organizationId, token],
+    queryFn: () => listDeviceTypes(token!, organizationId),
+    enabled: Boolean(token && organizationId),
+  });
+  const imagesQuery = useQuery({
+    queryKey: ["artifacts", organizationId, { source: "registry_image", page_size: 100 }, token],
+    queryFn: () =>
+      listArtifacts(token!, organizationId, { source: "registry_image", page_size: 100 }),
+    enabled: Boolean(token && organizationId),
+  });
+  // The stack's versions so far: the next number is suggested from them and a duplicate is refused.
+  const stackName = name.trim();
+  const versionsQuery = useQuery({
+    queryKey: ["artifacts", organizationId, { kind: "docker_compose", name: stackName }, token],
+    queryFn: () =>
+      listArtifacts(token!, organizationId, {
+        kind: "docker_compose",
+        name: stackName,
+        page_size: 100,
+      }),
+    enabled: Boolean(token && organizationId && stackName),
+  });
+  const existingVersions = useMemo(
+    () => (versionsQuery.data?.items ?? []).map((item) => item.version),
+    [versionsQuery.data],
+  );
+  const version = typedVersion ?? (stackName ? nextFreeVersion(existingVersions) : "");
+  const versionProblem = !version.trim()
+    ? stackName
+      ? "Enter a version."
+      : null
+    : versionTaken(version, existingVersions)
+      ? `${stackName} ${version.trim()} already exists. Choose another version.`
+      : null;
+  const fromQuery = useQuery({
+    queryKey: ["artifact", organizationId, fromId, token],
+    queryFn: () => getArtifact(token!, organizationId, fromId!),
+    enabled: Boolean(token && organizationId && fromId),
+  });
+
+  /** Form edits: the YAML follows. */
+  function setServices(next: StackService[]) {
+    setServicesState(next);
+    setYamlText(stackToCompose(next));
+    setYamlError(null);
+    setYamlWarnings([]);
+    setChecked(null);
+  }
+
+  const filesQuery = useQuery({
+    queryKey: ["stack-files", organizationId, fromId, token],
+    queryFn: () => getStackFiles(token!, organizationId, fromId!),
+    enabled: Boolean(token && organizationId && fromId && !importId),
+  });
+
+  // The source version's files fill the Upload stack tab until the user changes them or imports.
+  const filesTouched = useRef(false);
+  useEffect(() => {
+    if (filesQuery.data && !filesTouched.current) setFilesState(filesFromVersion(filesQuery.data));
+  }, [filesQuery.data]);
+
+  // Until they load, the Upload stack tab cannot be edited: an edit would hide them from the new version.
+  const filesLoading =
+    Boolean(fromId) && !importId && !filesQuery.isSuccess && !filesTouched.current;
+
+  function setFiles(next: BundleFile[]) {
+    filesTouched.current = true;
+    setFilesState(next);
+    setChecked(null);
+  }
+
+  /** A zip or tar.gz: its Compose file fills the form and YAML, its files the Upload stack tab. */
+  async function onImportArchive(file: File | undefined) {
+    if (!token || !file) return;
+    setError(null);
+    setImporting(true);
+    try {
+      const result = await importStackArchive(token, organizationId, file);
+      const parsed = composeToStack(result.compose);
+      setServices(parsed.services);
+      setYamlWarnings([...result.warnings, ...parsed.warnings]);
+      setFiles(filesFromImport(result.files));
+      setEnvFiles(result.env_files);
+      if (!name.trim()) setName(file.name.replace(/\.(zip|tar\.gz|tgz)$/i, ""));
+    } catch (err) {
+      setError(
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : "Could not read the archive.",
+      );
+    } finally {
+      setImporting(false);
+      if (archiveInput.current) archiveInput.current.value = "";
+    }
+  }
+
+  function applyEnvFile(index: number, as: "env" | "secrets" | "file" | "drop") {
+    const entry = envFiles[index];
+    if (as === "env")
+      setKept((current) => ({ ...current, env: { ...current.env, ...entry.values } }));
+    if (as === "secrets") {
+      for (const key of Object.keys(entry.values)) addSecret(key);
+    }
+    if (as === "file") {
+      const text = Object.entries(entry.values)
+        .map(([key, value]) => `${key}=${value}`)
+        .join("\n");
+      setFiles([...files, { path: entry.path, size_bytes: text.length, text: `${text}\n` }]);
+    }
+    setEnvFiles(envFiles.filter((_, at) => at !== index));
+  }
+
+  const importQuery = useQuery({
+    queryKey: ["artifact-text", organizationId, importId, token],
+    queryFn: () => downloadArtifactText(token!, organizationId, importId!),
+    enabled: Boolean(token && organizationId && importId),
+  });
+
+  useEffect(() => {
+    const source = fromQuery.data;
+    if (!source) return;
+    setName(source.name);
+    setDeviceTypeIds(
+      source.device_type_ids ?? (source.device_type_id ? [source.device_type_id] : []),
+    );
+    const project = source.spec?.project_name;
+    setProjectName(typeof project === "string" ? project : undefined);
+    const env = source.spec?.env;
+    setKept({
+      env:
+        env && typeof env === "object" && !Array.isArray(env)
+          ? (env as Record<string, string>)
+          : undefined,
+      ...keptStackSettings(source.spec ?? {}),
+    });
+    if (importId) return;
+    const secrets = source.spec?.secret_env;
+    setSecretEnv(Array.isArray(secrets) ? secrets.filter((item) => typeof item === "string") : []);
+    const loaded = servicesFromSpec(source.spec);
+    if (loaded.length) setServices(loaded);
+  }, [fromQuery.data]);
+
+  useEffect(() => {
+    if (importQuery.data === undefined) return;
+    try {
+      const parsed = composeToStack(importQuery.data);
+      setServices(parsed.services);
+      setYamlWarnings(parsed.warnings);
+    } catch {
+      setError(
+        "This stack is not a plain Compose file (a zip bundle?). It keeps deploying; build the stack from its images instead.",
+      );
+    }
+  }, [importQuery.data]);
+
+  useEffect(
+    () => () => {
+      if (parseTimer.current) clearTimeout(parseTimer.current);
+    },
+    [],
+  );
+
+  /** YAML edits and pastes: the form follows once the text parses. */
+  function onYamlChange(text: string) {
+    setYamlText(text);
+    setChecked(null);
+    if (parseTimer.current) clearTimeout(parseTimer.current);
+    parseTimer.current = setTimeout(() => applyYaml(text), 300);
+  }
+
+  /** The services the text holds (also put in the form), or null when it does not parse. */
+  function applyYaml(text: string): StackService[] | null {
+    try {
+      const parsed = composeToStack(text);
+      setServicesState(parsed.services);
+      setYamlWarnings(parsed.warnings);
+      setYamlError(null);
+      return parsed.services;
+    } catch (err) {
+      setYamlError(err instanceof Error ? err.message : "Not a Compose file.");
+      return null;
+    }
+  }
+
+  /** The services to send: on the YAML tab, the text as it is now (not a pending parse). */
+  function currentServices(): StackService[] | null {
+    if (tab !== "yaml") return services;
+    if (parseTimer.current) clearTimeout(parseTimer.current);
+    return applyYaml(yamlText);
+  }
+
+  function selectTab(next: Tab) {
+    // Leaving YAML that does not parse would save the services from before the edit.
+    if (tab === "yaml" && next !== "yaml" && !currentServices()) return;
+    setTab(next);
+  }
+
+  const imageOptions = useMemo(
+    () =>
+      [
+        ...new Set((imagesQuery.data?.items ?? []).map((item) => item.image_ref).filter(Boolean)),
+      ] as string[],
+    [imagesQuery.data],
+  );
+  const hints = useMemo(() => unknownServiceReferences(services), [services]);
+  const bundle = useMemo(() => checkBundle(services, files), [services, files]);
+  const choices = useMemo(() => bundleChoices(files), [files]);
+  const candidates = useMemo(() => secretCandidates(services), [services]);
+
+  function addSecret(secret: string) {
+    setSecretEnv((current) => (current.includes(secret) ? current : [...current, secret].sort()));
+    setChecked(null);
+  }
+
+  function payload(current: StackService[]): StackSavePayload {
+    return {
+      name: name.trim(),
+      version: version.trim() || undefined,
+      project_name: projectName,
+      services: current,
+      ...kept,
+      secret_env: secretEnv,
+      device_type_ids: deviceTypeIds,
+      description: description.trim() || null,
+      ...filesPayload(files, importId ? null : fromId),
+    };
+  }
+
+  // What the editor holds now; a Check whose answer comes after a change is dropped.
+  const editorState = useRef("");
+  editorState.current = JSON.stringify([payload(services), tab === "yaml" ? yamlText : null]);
+
+  async function onCheck() {
+    if (!token) return;
+    const current = currentServices();
+    if (!current) return;
+    setError(null);
+    const sent = JSON.stringify([payload(current), tab === "yaml" ? yamlText : null]);
+    try {
+      const result = await previewStack(token, organizationId, payload(current));
+      if (sent !== editorState.current) return;
+      setServerWarnings(result.warnings);
+      setChecked(result.compose);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not check the stack.");
+    }
+  }
+
+  async function onSave() {
+    if (!token) return;
+    if (versionProblem) {
+      setError(versionProblem);
+      return;
+    }
+    const current = currentServices();
+    if (!current) return;
+    setError(null);
+    setSaving(true);
+    try {
+      const result = await saveStack(token, organizationId, payload(current));
+      setServerWarnings(result.warnings);
+      await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
+      navigate(
+        artifactVersionsPath(organizationId, {
+          kind: result.artifact.kind,
+          name: result.artifact.name,
+          version: result.artifact.version,
+        }),
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save the stack.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // The tab's own text while typing; a payload built from it otherwise.
+  const parsedForSave = tab === "yaml" ? !yamlError : true;
+  const canSave =
+    Boolean(name.trim()) &&
+    services.length > 0 &&
+    parsedForSave &&
+    !saving &&
+    !importing &&
+    bundle.errors.length === 0 &&
+    // A new version of a stack waits for its files, so none is dropped.
+    (!fromId || Boolean(importId) || filesQuery.isSuccess);
+
+  return (
+    <section className="mx-auto max-w-6xl space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm text-muted-foreground">Artifacts</p>
+          <h1 className="text-3xl font-semibold tracking-tight">
+            {fromId ? `New version of ${fromQuery.data?.name ?? "stack"}` : "New stack"}
+          </h1>
+          <p className="mt-2 max-w-3xl text-muted-foreground">
+            Containers that run together on a device. Pick images, set ports and settings, or paste
+            a Compose file in the YAML tab. Services reach each other by name. Saving pins every
+            image and makes a version you deploy like any artifact.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            disabled={importing || saving}
+            onClick={() => archiveInput.current?.click()}
+          >
+            {importing ? "Reading…" : "Import .zip or .tar.gz"}
+          </Button>
+          <input
+            ref={archiveInput}
+            type="file"
+            hidden
+            accept=".zip,.tar.gz,.tgz,application/zip,application/gzip"
+            aria-label="Stack archive"
+            onChange={(event) => void onImportArchive(event.target.files?.[0])}
+          />
+          <Button variant="secondary" asChild>
+            <Link to={`/organizations/${organizationId}/artifacts?kind=docker_compose`}>
+              Back to stacks
+            </Link>
+          </Button>
+        </div>
+      </div>
+
+      {envFiles.length > 0 && (
+        <div
+          aria-label="Environment files"
+          className="space-y-2 rounded-lg border border-border bg-card p-4 text-sm"
+        >
+          {envFiles.map((entry, index) => (
+            <div key={entry.path} className="flex flex-wrap items-center gap-2">
+              <span>
+                <code>{entry.path}</code> sets {Object.keys(entry.values).join(", ") || "nothing"}.
+                Shipping it as a file would put these values on every device in plain text.
+              </span>
+              <Button size="sm" variant="secondary" onClick={() => applyEnvFile(index, "env")}>
+                Use as stack variables
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => applyEnvFile(index, "secrets")}>
+                Make them secrets
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => applyEnvFile(index, "file")}>
+                Ship as a file
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => applyEnvFile(index, "drop")}>
+                Leave out
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="grid gap-3 rounded-lg border border-border bg-card p-4 shadow-glow md:grid-cols-3">
+        <div>
+          <Label htmlFor="stack-name">Name</Label>
+          <Input
+            id="stack-name"
+            value={name}
+            disabled={Boolean(fromId)}
+            placeholder="camera-stack"
+            onChange={(event) => setName(event.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="stack-version">Version</Label>
+          <Input
+            id="stack-version"
+            value={version}
+            placeholder="1"
+            aria-invalid={Boolean(versionProblem)}
+            onChange={(event) => setVersion(event.target.value)}
+          />
+          {versionProblem ? (
+            <p role="alert" className="mt-1 text-xs text-destructive">
+              {versionProblem}
+            </p>
+          ) : (
+            existingVersions.length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Newest: {existingVersions[0]}. Change the number if you like; each version is used
+                once.
+              </p>
+            )
+          )}
+        </div>
+        <div>
+          <Label htmlFor="stack-description">Description</Label>
+          <Input
+            id="stack-description"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </div>
+        {(typesQuery.data ?? []).length > 0 && (
+          <div className="md:col-span-3">
+            <DeviceTypeChecklist
+              deviceTypes={typesQuery.data ?? []}
+              selected={deviceTypeIds}
+              onChange={setDeviceTypeIds}
+            />
+          </div>
+        )}
+      </div>
+
+      <Tabs
+        label="Stack editor"
+        active={tab}
+        onChange={selectTab}
+        tabs={[
+          { id: "files", label: "Upload stack" },
+          { id: "form", label: "Form" },
+          { id: "yaml", label: "Compose YAML" },
+        ]}
+      />
+
+      {tab === "files" && filesLoading && (
+        <p className="text-sm text-muted-foreground">Loading the stack's files…</p>
+      )}
+      {tab === "files" && !filesLoading && (
+        <StackFilesEditor
+          files={files}
+          compose={yamlText}
+          check={bundle}
+          importing={importing}
+          onChange={setFiles}
+          onImport={(archive) => void onImportArchive(archive)}
+        />
+      )}
+
+      {tab === "form" && (
+        <div className="space-y-4">
+          {services.map((service, index) => (
+            <StackServiceForm
+              key={index}
+              index={index}
+              service={service}
+              otherServices={services
+                .filter((other, at) => at !== index && other.name)
+                .map((other) => other.name)}
+              imageOptions={imageOptions}
+              fileChoices={choices}
+              onChange={(next) => {
+                const renamed = service.name && next.name !== service.name ? service.name : null;
+                setServices(
+                  services.map((item, at) => {
+                    if (at === index) return next;
+                    if (!renamed || !item.depends_on?.[renamed]) return item;
+                    // Keep "starts after" pointing at the renamed service.
+                    const dependsOn = { ...item.depends_on, [next.name]: item.depends_on[renamed] };
+                    delete dependsOn[renamed];
+                    return { ...item, depends_on: dependsOn };
+                  }),
+                );
+              }}
+              onRemove={() =>
+                setServices(
+                  services
+                    .filter((_, at) => at !== index)
+                    .map((item) => {
+                      if (!item.depends_on?.[service.name]) return item;
+                      const dependsOn = { ...item.depends_on };
+                      delete dependsOn[service.name];
+                      return { ...item, depends_on: dependsOn };
+                    }),
+                )
+              }
+            />
+          ))}
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() =>
+              setServices([...services, { ...NEW_SERVICE, name: nextServiceName(services) }])
+            }
+          >
+            Add service
+          </Button>
+        </div>
+      )}
+
+      {tab === "yaml" && (
+        <div className="space-y-2">
+          <Label htmlFor="stack-yaml">Compose file</Label>
+          <textarea
+            id="stack-yaml"
+            spellCheck={false}
+            className="h-[28rem] w-full rounded-md border border-input bg-field p-3 font-mono text-sm"
+            value={yamlText}
+            onChange={(event) => onYamlChange(event.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            Paste a Compose file or edit this one: the form follows. Images are pinned to digests
+            when you save.
+          </p>
+          {yamlError && (
+            <p
+              role="alert"
+              className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+            >
+              {yamlError}
+            </p>
+          )}
+        </div>
+      )}
+
+      <div
+        aria-label="Stack secrets"
+        className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-glow"
+      >
+        <div>
+          <h2 className="font-medium">Secrets</h2>
+          <p className="text-sm text-muted-foreground">
+            Values that are not stored in the stack. Services read them as <code>{"${NAME}"}</code>;
+            each deploy asks for them and keeps them encrypted.
+          </p>
+        </div>
+        {secretEnv.length > 0 && (
+          <ul className="flex flex-wrap gap-2">
+            {secretEnv.map((secret) => (
+              <li
+                key={secret}
+                className="flex items-center gap-1 rounded-md border border-border px-2 py-0.5 font-mono text-xs"
+              >
+                {secret}
+                <button
+                  type="button"
+                  aria-label={`Remove secret ${secret}`}
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => setSecretEnv(secretEnv.filter((item) => item !== secret))}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {candidates.length > 0 && (
+          <ul className="space-y-1 text-sm">
+            {candidates.map((candidate) => (
+              <li
+                key={`${candidate.service}/${candidate.name}`}
+                className="flex items-center gap-2"
+              >
+                <span>
+                  {candidate.service}: {candidate.name} is written in plain text.
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    // On the YAML tab, the text as it is now: a pending parse is not lost.
+                    const current = currentServices();
+                    if (!current) return;
+                    const moved = moveToSecret(current, candidate);
+                    setServices(moved.services);
+                    addSecret(moved.secret);
+                  }}
+                >
+                  Move {candidate.name} to secret
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const secret = newSecret.trim();
+            if (!SECRET_ENV_NAME.test(secret)) return;
+            addSecret(secret);
+            setNewSecret("");
+          }}
+        >
+          <Input
+            aria-label="New secret name"
+            className="max-w-xs font-mono"
+            placeholder="DB_PASSWORD"
+            value={newSecret}
+            onChange={(event) => setNewSecret(event.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={!SECRET_ENV_NAME.test(newSecret.trim())}
+          >
+            Add secret
+          </Button>
+        </form>
+      </div>
+
+      {/* The Upload stack tab lists them itself, next to the files. */}
+      {bundle.errors.length > 0 && tab !== "files" && (
+        <ul
+          aria-label="Stack file problems"
+          className="space-y-1 rounded-lg bg-ember p-4 text-sm font-medium text-midnight"
+        >
+          {bundle.errors.map((message) => (
+            <li key={message}>{message}</li>
+          ))}
+        </ul>
+      )}
+
+      {(yamlWarnings.length > 0 ||
+        hints.length > 0 ||
+        serverWarnings.length > 0 ||
+        bundle.warnings.length > 0) && (
+        <ul
+          aria-label="Stack warnings"
+          className="space-y-1 rounded-lg border border-border bg-card p-4 text-sm"
+        >
+          {[
+            ...new Set([
+              ...yamlWarnings,
+              ...hints,
+              ...bundle.warnings,
+              ...serverWarnings
+                .filter((warning) => warning.code !== "unused_file")
+                .map((warning) => warning.message),
+            ]),
+          ].map((message) => (
+            <li key={message}>⚠ {message}</li>
+          ))}
+        </ul>
+      )}
+
+      {filesQuery.isError && (
+        <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
+          The stack's files could not be loaded, so it cannot be saved yet.{" "}
+          <button type="button" className="underline" onClick={() => void filesQuery.refetch()}>
+            Try again
+          </button>
+        </p>
+      )}
+
+      {error && (
+        <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
+          {error}
+        </p>
+      )}
+
+      {checked && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium">
+            The stack checks out. This is the file devices get (images pinned on save):
+          </p>
+          <pre className="max-h-96 overflow-auto rounded-md border border-border bg-field p-3 text-xs">
+            {checked}
+          </pre>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={onSave} disabled={!canSave}>
+          {saving ? "Saving…" : "Save stack"}
+        </Button>
+        <Button variant="secondary" onClick={onCheck} disabled={!name.trim() || !services.length}>
+          Check
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            const blob = new Blob([yamlText], { type: "application/yaml" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "compose.yaml";
+            link.click();
+            URL.revokeObjectURL(url);
+          }}
+        >
+          Download compose.yaml
+        </Button>
+      </div>
+    </section>
+  );
+}

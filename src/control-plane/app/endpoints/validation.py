@@ -6,16 +6,45 @@ import ipaddress
 import re
 
 from app.core.exceptions import ValidationAppError
+from app.devices.naming import hardware_suffix
 
 _LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 # Names directly under the apps domain that would shadow platform or well-known hosts. Sites add
 # their own with APPS_RESERVED_NAMES (e.g. hosts that already exist under the apps domain).
 _RESERVED_HOSTS = frozenset(
     {
-        "admin", "api", "app", "apps", "auth", "backend", "console", "dashboard", "docs",
-        "ftp", "grafana", "help", "localhost", "login", "mail", "metadata", "mqtt", "mx", "ns",
-        "ns1", "ns2", "postgres", "redis", "registry", "smtp", "sso", "status", "support", "traefik", "vpn",
-        "wg", "www",
+        "admin",
+        "api",
+        "app",
+        "apps",
+        "auth",
+        "backend",
+        "console",
+        "dashboard",
+        "docs",
+        "ftp",
+        "grafana",
+        "help",
+        "localhost",
+        "login",
+        "mail",
+        "metadata",
+        "mqtt",
+        "mx",
+        "ns",
+        "ns1",
+        "ns2",
+        "postgres",
+        "redis",
+        "registry",
+        "smtp",
+        "sso",
+        "status",
+        "support",
+        "traefik",
+        "vpn",
+        "wg",
+        "www",
     }
 )
 _MAX_HOSTNAME_LENGTH = 253
@@ -61,6 +90,26 @@ def suggested_hostname(*, app: str, device_name: str, org_slug: str, apps_base_d
     )
 
 
+# A Deploy to several devices publishes one address pattern; each device fills it in.
+# {mac}: the last six hex digits of the device's MAC (as in default device names), {device}: its name.
+DEVICE_PLACEHOLDERS = ("{mac}", "{device}")
+
+
+def has_device_placeholder(hostname: str) -> bool:
+    return any(token in hostname for token in DEVICE_PLACEHOLDERS)
+
+
+def device_address_part(*, mac_addresses: list[str], serial_number: str | None, device_name: str) -> str:
+    """What ``{mac}`` becomes: the device's hardware suffix (``2b7e0b``), else its name as a label."""
+    suffix = hardware_suffix(serial_number=serial_number, mac_addresses=mac_addresses)
+    return dns_label(suffix, "") or dns_label(device_name, "device")
+
+
+def render_device_hostname(template: str, *, mac: str, device_name: str) -> str:
+    """``shop-{mac}.acme.example.com`` → ``shop-2b7e0b.acme.example.com`` for one device."""
+    return normalize_hostname(template.replace("{mac}", mac).replace("{device}", dns_label(device_name, "device")))
+
+
 def custom_name_domain(*, org_slug: str, apps_base_domain: str, allow_short_names: bool = False) -> str:
     """The domain a custom name goes under: ``<org>.<apps domain>``, or the apps domain if short names are on."""
     domain = normalize_domain(apps_base_domain)
@@ -98,11 +147,18 @@ def validate_hostname(
     device_name: str,
     reserved: frozenset[str] = frozenset(),
     allow_short_names: bool = False,
+    device_part: str = "",
 ) -> str:
-    """Normalized hostname, or HostnameRejected. An address must name this organization (and device, if it has one)."""
+    """Normalized hostname, or HostnameRejected.
+
+    An address must name this organization and this device: ``app.<device>.<org>`` or, for a name
+    of its own, one ending in the device's MAC suffix or name (``shop-2b7e0b.<org>``), so two
+    devices never compete for one address. ``device_part`` is the MAC suffix (``device_address_part``).
+    """
     labels = parse_hostname(hostname, apps_base_domain=apps_base_domain, reserved=reserved)
     domain = normalize_domain(apps_base_domain)
     org = dns_label(org_slug, "org")
+    device = dns_label(device_name, "device")
     if len(labels) == 1:
         if not allow_short_names:
             raise HostnameRejected("invalid", f"Add your organization: {labels[0]}.{org}.{domain}.")
@@ -115,12 +171,22 @@ def validate_hostname(
                 "reserved", f"The organization name '{org}' is reserved, so use the suggested address instead."
             )
     else:
-        device = dns_label(device_name, "device")
         if labels[2] != org or labels[1] != device:
             raise HostnameRejected(
                 "not_yours", f"An app.device.organization address must end in .{device}.{org}.{domain}."
             )
+    if len(labels) < 3:
+        _require_device_in_name(labels, device_parts=(device_part or device, device), rest=labels[1:] + [domain])
     return normalize_hostname(hostname)
+
+
+def _require_device_in_name(labels: list[str], *, device_parts: tuple[str, ...], rest: list[str]) -> None:
+    """A name of its own must end in ``-<MAC suffix>`` (or ``-<device name>``), e.g. ``shop-2b7e0b``."""
+    name = labels[0]
+    if any(name == part or name.endswith(f"-{part}") for part in device_parts if part):
+        return
+    example = ".".join([f"{name[: 62 - len(device_parts[0])]}-{device_parts[0]}", *rest])
+    raise HostnameRejected("no_device", f"The address must name this device, e.g. {example}.")
 
 
 def tls_domain(hostname: str, *, apps_base_domain: str) -> str:

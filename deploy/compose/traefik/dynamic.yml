@@ -4,6 +4,8 @@
 # Only /api and /health reach the API; /internal and /metrics stay private.
 # /v1 reaches the application data API (profile data-api): its public listener only.
 # REGISTRY_PUBLIC_HOST set: that host goes to the container registry (profile registry).
+# App addresses (<app>.<device>.<org>.<domain>) come from the backend's HTTP provider. A subdomain
+# of PLATFORM_DOMAIN with no app address shows the "app not running" page, not the console.
 {{ $domain := env "PLATFORM_DOMAIN" }}
 {{ $registry := regexReplaceAll ":[0-9]+$" (env "REGISTRY_PUBLIC_HOST") "" }}
 http:
@@ -49,6 +51,16 @@ http:
       entryPoints: [web]
 {{- end }}
 {{- end }}
+{{- if $domain }}
+    apps-unknown:
+      # Above the API and console (10, 1), below app addresses (20) and the registry (50).
+      rule: 'HostRegexp(`^.+\.{{ $domain | replace "." "\\." }}$`)'
+      service: app-unavailable
+      middlewares: [app-unavailable-page]
+      priority: 15
+      entryPoints: [websecure]
+      tls: {}
+{{- end }}
     console:
       rule: "PathPrefix(`/`)"
       service: console
@@ -71,11 +83,22 @@ http:
       redirectScheme:
         scheme: https
         permanent: true
+    app-unavailable-page:
+      errors:
+        status: ["502-504"]
+        service: console
+        query: "/app-unavailable.html"
 {{- else }}
       entryPoints: [web]
 {{- end }}
 
   services:
+{{- if $domain }}
+    # No servers: Traefik answers 503, which app-unavailable-page turns into the page.
+    app-unavailable:
+      loadBalancer:
+        servers: []
+{{- end }}
     backend:
       loadBalancer:
         servers:

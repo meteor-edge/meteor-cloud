@@ -22,6 +22,15 @@ class DeploySummary(BaseModel):
     name: str
     version: str
     kind: WorkloadKind
+    # When that Deploy was made: the device page lists its software newest Deploy first.
+    deployed_at: datetime | None = None
+
+
+class NewerVersion(BaseModel):
+    """A newer upload of the artifact a workload runs, for this device's type."""
+
+    artifact_id: uuid.UUID
+    version: str
 
 
 class DeviceSoftwareResponse(BaseModel):
@@ -39,6 +48,8 @@ class DeviceSoftwareResponse(BaseModel):
     installed_deployment_id: uuid.UUID | None
     installed_version: str | None
     installed: DeploySummary | None = None
+    # The newest version of the desired artifact when it is not the one deployed; None otherwise.
+    newer: NewerVersion | None = None
     health: str
     sync_status: str
     progress_percent: int
@@ -97,6 +108,9 @@ class SoftwareReportItem(BaseModel):
     revision: int | None = Field(default=None, ge=0)
     # Added in v1 (additive): OS updates, the A/B update phase (absent when none runs).
     phase: Literal["downloading", "installing", "rebooting", "verifying", "rolling_back"] | None = None
+    # Added in v1 (additive): with a refusal of an older revision, the revision the device has
+    # applied (it was enrolled again, or the server's database was restored).
+    applied_revision: int | None = Field(default=None, ge=0, le=2**31 - 2)
 
     @field_validator("installed_version")
     @classmethod

@@ -13,7 +13,33 @@ Each type has:
 - `description`, `manufacturer`, `model`, `architecture` — optional text
 - `capabilities` and `metadata` — optional JSON objects
 
-Responses also include `device_count` and `artifact_count`. A device type owns
+Responses also include `device_count` and `artifact_count`.
+
+### Host access
+
+`capabilities.stack` says what [stacks](artifacts.md#stacks) and single containers
+([Run an app](../registry.md#run-an-app), or any `docker` Deploy with `devices`, `binds` or
+`privileged`) may use of a device of this type. Nothing is allowed until it is set (on the device
+type's **Overview** tab, **Host access**):
+
+```json
+{"stack": {"devices": ["/dev/video0", "/dev/ttyUSB*"], "host_paths": ["/opt/models"], "host_network": false, "privileged": false}}
+```
+
+- `devices`: exact paths, or a family ending in `*`.
+- `host_paths`: directories a stack may mount, with everything under them (`/opt/models` allows
+  `/opt/models/yolo`, not `/opt/models2`).
+- `host_network`: services may use `network_mode: host` (stacks only). `privileged`: privileged containers.
+
+Only owners and admins set it (permission `device_type.host_access`): a developer can edit a
+device type, but a create or change that would alter `capabilities.stack` gets `403`. Host
+paths must be written out; `${...}` in a stack's binds is refused, because Compose would fill it
+in on the device after this check.
+
+Saving a stack that uses any of these needs device types, and every chosen type must allow it
+(`422 host_access_not_allowed`). A Deploy skips devices whose type does not allow it (no type
+counts as nothing allowed), and is refused when that leaves no device. Other keys of
+`capabilities` stay free-form; `stack` is validated when a device type is created or changed. A device type owns
 its [artifacts](artifacts.md) (OS images, containers, …).
 
 ### API

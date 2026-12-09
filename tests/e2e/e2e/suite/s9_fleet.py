@@ -40,7 +40,11 @@ def onboard_second(ctx):
        needs=("device2.onboard", "app.image_artifact"))
 def deploy_second(ctx):
     release = create_release(ctx, index=1, version="1")
-    hostname = ctx.app_hostname("b")
+    # A custom <name>.<org> address must end in this device's name or MAC. The suggested
+    # address already names device 2, and it is a different host from device 1's.
+    hostname = ctx.suggested_hostname(1, f"e2e-{ctx.run_id}-b")
+    expect(hostname != ctx.data["host_a"] and hostname.split(".")[1] == ctx.data["devices"][1]["name"],
+           f"suggested address {hostname} does not name device 2")
     ctx.data["host_b"] = hostname
     result = deploy(ctx, artifact_id=release["id"], index=1, hostname=hostname)
     info = ctx.data["devices"][1]

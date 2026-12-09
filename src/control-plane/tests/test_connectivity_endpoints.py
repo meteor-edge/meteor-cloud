@@ -153,7 +153,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"nginx.{org.slug}.meteor-edge.com",
+            "hostname": f"nginx-dd0004.{org.slug}.meteor-edge.com",
             "port": 80,
         },
     )
@@ -163,7 +163,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"panel.{org.slug}.meteor-edge.com",
+            "hostname": f"panel-dd0004.{org.slug}.meteor-edge.com",
             "port": 8080,
         },
     )
@@ -173,7 +173,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"other.{org.slug}.meteor-edge.com",
+            "hostname": f"other-dd0004.{org.slug}.meteor-edge.com",
             "port": 80,
         },
     )
@@ -183,7 +183,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"nginx.{org.slug}.meteor-edge.com",
+            "hostname": f"nginx-dd0004.{org.slug}.meteor-edge.com",
             "port": 9000,
         },
     )
@@ -211,7 +211,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
     assert cross.status_code in {403, 404}
 
 
-def test_routing_document_omits_unready_and_requires_token(
+def test_routing_document_sends_unready_to_no_server_and_requires_token(
     client: TestClient, db_session: Session
 ) -> None:
     org, headers, token, _release = _setup_release(client, db_session)
@@ -226,7 +226,7 @@ def test_routing_document_omits_unready_and_requires_token(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"boiler.{org.slug}.meteor-edge.com",
+            "hostname": f"boiler-dd0005.{org.slug}.meteor-edge.com",
             "port": 80,
         },
     )
@@ -242,6 +242,8 @@ def test_routing_document_omits_unready_and_requires_token(
     assert ready.status_code == 200
     routers = ready.json()["http"]["routers"]
     assert len(routers) == 1
+    # No error page configured: no middleware.
+    assert "middlewares" not in next(iter(routers.values()))
     service = next(iter(ready.json()["http"]["services"].values()))
     url = service["loadBalancer"]["servers"][0]["url"]
     assert url.startswith("http://10.8.0.")
@@ -254,7 +256,7 @@ def test_routing_document_omits_unready_and_requires_token(
         headers=headers,
         json={
             "device_id": offline_reg["device_id"],
-            "hostname": f"offline.{org.slug}.meteor-edge.com",
+            "hostname": f"offline-dd0015.{org.slug}.meteor-edge.com",
             "port": 80,
         },
     )
@@ -264,7 +266,13 @@ def test_routing_document_omits_unready_and_requires_token(
         "/internal/routing/traefik",
         headers={"X-Routing-Internal-Token": "test-connectivity-internal"},
     ).json()
-    assert len(still["http"]["routers"]) == 1
+    # The offline device's address keeps a route, to a service with no servers (Traefik: 503),
+    # so its hostname does not fall through to the console.
+    assert len(still["http"]["routers"]) == 2
+    offline_router = still["http"]["routers"][f"app-{offline.json()['id'].replace('-', '')}"]
+    assert offline_router["rule"] == f"Host(`offline-dd0015.{org.slug}.meteor-edge.com`)"
+    assert offline_router["service"] == "app-unavailable"
+    assert still["http"]["services"]["app-unavailable"] == {"loadBalancer": {"servers": []}}
 
 
 def test_internal_peers_and_shell_ticket(client: TestClient, db_session: Session) -> None:
@@ -329,7 +337,7 @@ def test_deploy_optional_endpoint_single_device(client: TestClient, db_session: 
             "artifact_id": release["id"],
             "target": {"device_ids": [reg["device_id"]]},
             "endpoint": {
-                "hostname": f"camera.{org.slug}.meteor-edge.com",
+                "hostname": f"camera-dd0007.{org.slug}.meteor-edge.com",
                 "port": 80,
             },
         },
@@ -340,7 +348,7 @@ def test_deploy_optional_endpoint_single_device(client: TestClient, db_session: 
         headers=headers,
     )
     assert listed.status_code == 200
-    assert listed.json()[0]["hostname"] == f"camera.{org.slug}.meteor-edge.com"
+    assert listed.json()[0]["hostname"] == f"camera-dd0007.{org.slug}.meteor-edge.com"
     assert listed.json()[0]["availability"] == "unknown"
 
 
@@ -354,7 +362,7 @@ def test_sync_from_software_marks_manual_endpoints_ready(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"manual.{org.slug}.meteor-edge.com",
+            "hostname": f"manual-dd0010.{org.slug}.meteor-edge.com",
             "port": 80,
         },
     )
@@ -398,7 +406,7 @@ def test_create_endpoint_unknown_deployment_id_rejected(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"missing.{org.slug}.meteor-edge.com",
+            "hostname": f"missing-dd0008.{org.slug}.meteor-edge.com",
             "port": 80,
             "deployment_id": str(uuid.uuid4()),
         },

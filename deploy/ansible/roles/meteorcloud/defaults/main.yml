@@ -262,8 +262,9 @@ shell_gateway_key_retired: false
 # Extra login names that receive ~/.config/meteorcloud/shell/id_ed25519.
 # ansible_user, ubuntu, and debian are always included when those accounts exist.
 shell_ssh_operator_users: []
-# Region for Traefik's Route53 DNS-01 (wildcard app certificates). Credentials come from the
-# instance role (IMDSv2, hop limit 2) or, off AWS, a scoped IAM key from the controller env.
+# Region for Traefik's Route53 DNS-01 (wildcard app certificates). make aws-up sets this
+# from aws.region. Credentials come from the instance role (IMDSv2, hop limit 2) or, off
+# AWS, a scoped IAM key from the controller env. Empty: Route53 refuses the challenge.
 traefik_aws_region: ""
 traefik_aws_access_key_id: "{{ lookup('env', 'EDGE_PLATFORM_TRAEFIK_AWS_ACCESS_KEY_ID') }}"
 traefik_aws_secret_access_key: "{{ lookup('env', 'EDGE_PLATFORM_TRAEFIK_AWS_SECRET_ACCESS_KEY') }}"

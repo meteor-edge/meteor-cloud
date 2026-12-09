@@ -23,6 +23,7 @@ import {
 } from "@/components/artifacts/artifactTypes";
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
+import { StackUpdateOffers } from "@/components/stacks/StackUpdateOffers";
 import { Button } from "@/components/ui/button";
 import {
   canManageArtifacts,
@@ -115,6 +116,8 @@ export function ArtifactVersionsPage() {
     if (lastPage !== null && page > lastPage) setPage(lastPage);
   }, [lastPage, page]);
   const isImage = (latest?.source ?? "file") !== "file";
+  // Stacks are edited in the stack builder, which writes a new Compose file.
+  const isStack = Array.isArray(latest?.spec?.services);
   const displayName = latest?.name ?? name;
 
   if (!kind) {
@@ -168,7 +171,24 @@ export function ArtifactVersionsPage() {
                 Clean up old versions
               </Button>
             )}
-            {isImage ? (
+            {isStack ? (
+              <Button asChild>
+                <Link
+                  to={`/organizations/${organizationId}/artifacts/stacks/new?from=${latest.id}`}
+                >
+                  Edit stack (new version)
+                </Link>
+              </Button>
+            ) : latest.kind === "docker_compose" ? (
+              // Uploaded before stacks: it keeps deploying; a new version is made as a stack.
+              <Button asChild>
+                <Link
+                  to={`/organizations/${organizationId}/artifacts/stacks/new?import=${latest.id}`}
+                >
+                  Open in stack builder
+                </Link>
+              </Button>
+            ) : isImage ? (
               <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
                 New version with changed settings
               </Button>
@@ -188,6 +208,21 @@ export function ArtifactVersionsPage() {
             Show all versions
           </Button>
         </div>
+      )}
+
+      {isStack && latest && token && !version && (
+        <StackUpdateOffers
+          token={token}
+          organizationId={organizationId}
+          latest={latest}
+          canManage={canManage}
+          onSaved={async (saved) => {
+            setNotice(
+              `Saved version ${saved.version} with the new images. Deploy it to update devices.`,
+            );
+            await refresh();
+          }}
+        />
       )}
 
       {notice && <p className="rounded-md border border-border px-3 py-2 text-sm">{notice}</p>}

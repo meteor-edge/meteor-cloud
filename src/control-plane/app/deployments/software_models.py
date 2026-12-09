@@ -24,6 +24,8 @@ class SoftwareSyncStatus(enum.StrEnum):
     CANCELLED = "cancelled"
     # The new release failed its health check and the device runs the previous one again.
     ROLLED_BACK = "rolled_back"
+    # An Uninstall was ordered: the device removes the workload, then the row is deleted.
+    UNINSTALLING = "uninstalling"
 
 
 class SoftwareHealth(enum.StrEnum):

@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.artifacts.kinds import ArtifactSource
+from app.artifacts.kinds import ArtifactSource, default_unit_name
 from app.artifacts.models import Artifact
 from app.core.exceptions import ValidationAppError
 from app.deployments.kinds import (
@@ -21,7 +21,7 @@ from app.deployments.kinds import (
 )
 
 # What the software is: it comes from the artifact, and a Deploy cannot change it.
-CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images"})
+CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images", "services", "files"})
 # An OS update's engine and the name it boots as describe the image itself.
 OS_CONTENT_FIELDS = CONTENT_FIELDS | {"engine", "artifact_name"}
 
@@ -75,6 +75,25 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
         )
     if "secret_env" in overrides:
         raise ValidationAppError("override_not_allowed", "Give secret values in secrets, not secret_env.")
+    if (
+        kind == WorkloadKind.SYSTEMD
+        and not (artifact.spec or {}).get("files")
+        and (artifact.file_name or "").lower().endswith(".zip")
+    ):
+        # Stored before the server read bundles: the device would get the zip as the unit file.
+        raise ValidationAppError(
+            "artifact_not_a_bundle",
+            f"{artifact.name} {artifact.version} was uploaded before this server could read zip bundles, so it "
+            "holds the zip as the unit file. Upload the zip again as a new version and deploy that.",
+        )
+    if kind == WorkloadKind.SYSTEMD and (artifact.spec or {}).get("files"):
+        unit = (artifact.spec or {}).get("unit_name")
+        if overrides.get("unit_name", unit) != unit:
+            # The bundle's unit is in its zip under this name, and its files under /opt/meteor/apps/<name>.
+            raise ValidationAppError(
+                "override_not_allowed",
+                f"unit_name comes from this bundle ({unit}). Upload it again to name the unit otherwise.",
+            )
     spec: dict[str, Any] = {**(artifact.spec or {}), **overrides}
     if kind == WorkloadKind.DOCKER:
         spec.setdefault("container_name", default_workload_name(artifact.name))
@@ -85,18 +104,31 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
                 spec["image_digest"] = artifact.image_digest
             if artifact.source == ArtifactSource.REGISTRY_IMAGE:
                 spec["registry"] = "meteorcloud"
+    elif kind == WorkloadKind.SYSTEMD and not spec.get("unit_name"):
+        # Uploaded before unit names were set at upload.
+        spec["unit_name"] = default_unit_name(artifact.file_name, artifact.name)
     elif kind == WorkloadKind.DOCKER_COMPOSE:
         spec.setdefault("project_name", default_workload_name(artifact.name))
+        # A stack's services are already in its rendered Compose file (the artifact's content). Its
+        # files list stays: the agent checks each unpacked file against it.
+        spec.pop("services", None)
     elif kind == WorkloadKind.OS_UPDATE:
         _os_update_source(artifact, spec)
+    # A stack names the secrets its file needs; a Deploy must give each of them.
+    declared = sorted((artifact.spec or {}).get("secret_env") or []) if kind == WorkloadKind.DOCKER_COMPOSE else []
+    missing = sorted(set(declared) - set(secret_names))
+    if missing:
+        raise ValidationAppError(
+            "secrets_missing", f"This stack needs secret values for {', '.join(missing)}. Give them in secrets."
+        )
     if secret_names:
-        if kind != WorkloadKind.DOCKER:
-            raise ValidationAppError("secrets_not_supported", "Secrets are supported for single containers only.")
+        if kind in (WorkloadKind.SYSTEMD, WorkloadKind.OS_UPDATE):
+            raise ValidationAppError("secrets_not_supported", "Secrets are supported for containers and stacks only.")
         clash = sorted(set(secret_names) & set((spec.get("env") or {}).keys()))
         if clash:
             raise ValidationAppError("invalid_deploy_spec", f"{', '.join(clash)} is set in env and in secrets.")
         spec["secret_env"] = sorted(secret_names)
-    elif kind == WorkloadKind.DOCKER:
+    else:
         spec.pop("secret_env", None)
     return validate_workload_spec(kind, spec)
 

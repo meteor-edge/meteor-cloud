@@ -4,6 +4,8 @@ import { Link, useParams } from "react-router-dom";
 import { listEndpoints } from "@/api/fleet";
 import { useAuth } from "@/auth/AuthContext";
 import { AvailabilityBadge } from "@/components/fleet/StatusBadge";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 
 export function EndpointsPage() {
   const { organizationId = "" } = useParams();
@@ -13,25 +15,32 @@ export function EndpointsPage() {
     queryFn: () => listEndpoints(token!, organizationId),
     enabled: Boolean(token && organizationId),
   });
+  const { refreshing, refresh } = useRefreshAction(() => endpointsQuery.refetch());
 
   const items = endpointsQuery.data ?? [];
 
   return (
     <section className="mx-auto max-w-5xl space-y-6">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight">Endpoints</h1>
-        <p className="mt-2 text-muted-foreground">
-          Public HTTPS hostnames for applications on devices. Each app/port gets its own
-          URL.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-semibold tracking-tight">Endpoints</h1>
+          <p className="mt-2 text-muted-foreground">
+            Public HTTPS hostnames for applications on devices. Each app/port gets its own URL.
+          </p>
+        </div>
+        <RefreshButton
+          label="Refresh endpoints"
+          spinning={refreshing}
+          onClick={() => void refresh()}
+        />
       </div>
       {endpointsQuery.isError && (
         <p className="text-sm text-destructive">Could not load endpoints.</p>
       )}
       {items.length === 0 && !endpointsQuery.isLoading ? (
         <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">
-          No public URLs yet. Publish an app when deploying to a single device, or from a
-          device page.
+          No public URLs yet. Publish an app when deploying to a single device, or from a device
+          page.
         </p>
       ) : (
         <div className="overflow-x-auto rounded-md border border-border">
@@ -49,7 +58,12 @@ export function EndpointsPage() {
               {items.map((item) => (
                 <tr key={item.id} className="border-b border-border last:border-0">
                   <td className="px-4 py-3">
-                    <a className="text-link underline" href={item.public_url} target="_blank" rel="noreferrer">
+                    <a
+                      className="text-link underline"
+                      href={item.public_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
                       {item.hostname}
                     </a>
                   </td>

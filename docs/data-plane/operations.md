@@ -8,7 +8,8 @@ The data API is one stateless Go binary (`meteorcloud/data-api` image, source `s
 | --- | --- |
 | Laptop | `make dev` with `data-api` and `clickhouse` in `COMPOSE_PROFILES` (the default in `.env.example`). API on `http://localhost:8082` |
 | Production Compose | Add `data-api` and `clickhouse` to `COMPOSE_PROFILES`, set the secrets below, including `CLICKHOUSE_PASSWORD`. Traefik routes `https://<domain>/v1/...` to it, so `DATA_PLANE_PUBLIC_URL=https://<domain>` |
-| Ansible (`make up`, `make aws-up`) | `data_api_enabled: true` runs the data API. Storage defaults to PostgreSQL (`dataplane_storage: postgres`); set `dataplane_storage: clickhouse` and enable the `clickhouse` profile when you want ClickHouse |
+| Ansible (`make up`) | `data_api_enabled: true` runs the data API. Storage defaults to PostgreSQL (`dataplane_storage: postgres`); set `dataplane_storage: clickhouse` for ClickHouse |
+| `make aws-up` | With `services.mqtt.enabled` (the example), the installer sets `data_api_enabled`, `nats_enabled`, and `dataplane_storage: clickhouse`. Passwords come from `ensure-platform-secrets.sh` |
 | Kubernetes (Helm) | `dataApi.enabled=true` (on in `values-dev.yaml`). Storage is `postgres` or `memory` today; the chart does not deploy ClickHouse yet |
 | Standalone | Run the binary anywhere it can reach ClickHouse (or PostgreSQL), PostgreSQL for commands, and the control plane |
 

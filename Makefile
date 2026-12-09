@@ -395,6 +395,13 @@ helm-lint: ## Lint the Helm chart and render it with every values file
 	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml \
 		--set mqtt.enabled=true,mqtt.tls.existingSecret=ci,mqtt.publicHost=mqtt.example.com \
 		--set dataApi.bus=mqtt,dataApi.mqtt.direct=true > /dev/null 2>&1
+	@# Traefik (k3s) needs Prefix for /health so it outranks PathPrefix(`/`).
+	helm template meteorcloud $(CHART) -f $(CHART)/values-dev.yaml \
+		| awk '/kind: Ingress/{p=1} p&&/path: \/health/{getline; print; exit}' | grep -q 'pathType: Prefix'
+	@# Device event path: rule-processor Service and RULES_ENGINE_URL for the API.
+	helm template meteorcloud $(CHART) -f $(CHART)/values-dev.yaml \
+		| grep -q 'RULES_ENGINE_URL: "http://meteorcloud-rule-processor:8095"'
+	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml | grep -q 'RULES_ENGINE_URL'
 
 images: ## Build the backend, data API (also the MQTT forwarder), MQTT broker, and console images (IMAGE_TAG=dev)
 	docker build -t meteorcloud/backend:$(IMAGE_TAG) $(BACKEND_DIR)

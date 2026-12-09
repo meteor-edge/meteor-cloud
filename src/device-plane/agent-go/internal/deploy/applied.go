@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"sync"
 
 	"meteorcloud/meteorcli/internal/state"
 )
@@ -127,6 +128,8 @@ type record struct {
 // save applies r to the file: the revision is a high-water mark that only a
 // rollback may lower.
 func (a appliedState) save(r record) error {
+	appliedMu.Lock()
+	defer appliedMu.Unlock()
 	all, err := a.load()
 	if err != nil {
 		return err
@@ -147,6 +150,27 @@ func (a appliedState) save(r record) error {
 	all[r.key] = next
 	return a.write(all)
 }
+
+// remove drops key from the file and returns what is left. It reads the file
+// again under the lock, so a save that ran since the caller's load is kept and
+// cannot bring key back.
+func (a appliedState) remove(key string) (map[string]workload, error) {
+	appliedMu.Lock()
+	defer appliedMu.Unlock()
+	all, err := a.load()
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := all[key]; !ok {
+		return all, nil
+	}
+	delete(all, key)
+	return all, a.write(all)
+}
+
+// appliedMu serializes read-modify-writes of appliedFile (save and remove):
+// a reconcile may save outside the workloads lock while an uninstall removes.
+var appliedMu sync.Mutex
 
 func (a appliedState) write(all map[string]workload) error {
 	if err := a.store.Write(appliedFile, appliedVersion, struct {

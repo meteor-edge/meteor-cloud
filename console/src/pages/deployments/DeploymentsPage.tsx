@@ -2,7 +2,13 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
-import { getArtifact, listDeployments } from "@/api/fleet";
+import {
+  getArtifact,
+  getDevice,
+  listArtifactPackages,
+  listDeployments,
+  type Deployment,
+} from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { DeploymentActions } from "@/components/deployments/DeploymentActions";
@@ -11,6 +17,8 @@ import { DeployWizard } from "@/components/deployments/DeployWizard";
 import { listRefetchInterval } from "@/components/deployments/liveStatus";
 import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
 import { Button } from "@/components/ui/button";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { canManageDeployments, canRollbackDeployments } from "@/lib/permissions";
 
 const PAGE_SIZE = 20;
@@ -22,6 +30,34 @@ const STATUS_LABELS: Record<string, string> = {
   failed: "Failed",
   paused: "Paused",
 };
+
+/** "from kidapp 2": what the Deploy replaced; on a rollback, the version it went back from. */
+function PreviousVersions({
+  deployment,
+  organizationId,
+}: {
+  deployment: Deployment;
+  organizationId: string;
+}) {
+  const previous = deployment.previous ?? [];
+  if (previous.length === 0) {
+    return null;
+  }
+  const [first, ...rest] = previous;
+  return (
+    <p className="mt-0.5 text-xs text-muted-foreground">
+      from{" "}
+      <Link
+        to={`/organizations/${organizationId}/deployments/${first.deployment_id}`}
+        className="hover:text-link hover:underline"
+        title="The Deploy its devices ran before"
+      >
+        {first.name} {first.version}
+      </Link>
+      {rest.length > 0 && ` +${rest.length} more`}
+    </p>
+  );
+}
 
 export function DeploymentsPage() {
   const { organizationId = "" } = useParams();
@@ -37,6 +73,10 @@ export function DeploymentsPage() {
   const deploying = searchParams.get("deploy") === "1";
   const artifactFilter = deploying ? "" : (initialArtifactId ?? "");
   const initialDeviceId = searchParams.get("device_id");
+  // `?artifact=` lists every version of one artifact (its track of Deploys and rollbacks);
+  // `?device_id=` without the wizard lists the Deploys that included that device.
+  const artifactName = deploying ? "" : (searchParams.get("artifact") ?? "");
+  const deviceFilter = deploying ? "" : (initialDeviceId ?? "");
   // `?from=` starts the wizard from an earlier Deploy ("Deploy again").
   const fromDeploymentId = deploying ? searchParams.get("from") : null;
 
@@ -52,13 +92,38 @@ export function DeploymentsPage() {
     enabled: Boolean(token && organizationId && artifactFilter),
   });
 
+  const packagesQuery = useQuery({
+    queryKey: ["artifact-packages", organizationId, "deploy-filter", token],
+    queryFn: () => listArtifactPackages(token!, organizationId, { page_size: 100 }),
+    enabled: Boolean(token && organizationId),
+  });
+  const artifactNames = [
+    ...new Set((packagesQuery.data?.items ?? []).map((item) => item.name)),
+  ].sort((a, b) => a.localeCompare(b));
+
+  const filterDeviceQuery = useQuery({
+    queryKey: ["device", organizationId, deviceFilter, token],
+    queryFn: () => getDevice(token!, organizationId, deviceFilter),
+    enabled: Boolean(token && organizationId && deviceFilter),
+  });
+
   const deploymentsQuery = useQuery({
-    queryKey: ["deployments", organizationId, page, artifactFilter, token],
+    queryKey: [
+      "deployments",
+      organizationId,
+      page,
+      artifactFilter,
+      artifactName,
+      deviceFilter,
+      token,
+    ],
     queryFn: () =>
       listDeployments(token!, organizationId, {
         page,
         page_size: PAGE_SIZE,
         artifact_id: artifactFilter || undefined,
+        artifact_name: artifactName || undefined,
+        device_id: deviceFilter || undefined,
       }),
     enabled: Boolean(token && organizationId),
     // Same cadence as the detail page while a Deploy on this page is open; idle otherwise.
@@ -70,15 +135,28 @@ export function DeploymentsPage() {
   const total = deploymentsQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const items = deploymentsQuery.data?.items ?? [];
+  const { refreshing, refresh } = useRefreshAction(() => deploymentsQuery.refetch());
 
   function openWizard() {
     setShowWizard(true);
   }
 
   function clearArtifactFilter() {
+    setFilter("artifact_id", "");
+  }
+
+  function setFilter(key: "artifact" | "artifact_id" | "device_id", value: string) {
     setPage(1);
     const next = new URLSearchParams(searchParams);
-    next.delete("artifact_id");
+    if (value) {
+      next.set(key, value);
+    } else {
+      next.delete(key);
+    }
+    // A name filter replaces a one-version filter.
+    if (key === "artifact") {
+      next.delete("artifact_id");
+    }
     setSearchParams(next, { replace: true });
   }
 
@@ -102,10 +180,60 @@ export function DeploymentsPage() {
             each device got.
           </p>
         </div>
-        {canManage && (
-          <Button type="button" onClick={openWizard}>
-            Deploy
-          </Button>
+        <div className="flex items-center gap-2">
+          <RefreshButton
+            label="Refresh deployments"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+          {canManage && (
+            <Button type="button" onClick={openWizard}>
+              Deploy
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <label className="flex items-center gap-2">
+          <span className="text-muted-foreground">Artifact</span>
+          <select
+            aria-label="Filter by artifact"
+            className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+            value={artifactName}
+            onChange={(event) => setFilter("artifact", event.target.value)}
+          >
+            <option value="">All artifacts</option>
+            {artifactName && !artifactNames.includes(artifactName) && (
+              <option value={artifactName}>{artifactName}</option>
+            )}
+            {artifactNames.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {deviceFilter && (
+          <span className="flex items-center gap-2 rounded-full border border-border bg-muted/40 py-1 pl-3 pr-1">
+            Device{" "}
+            <Link
+              to={`/organizations/${organizationId}/devices/${deviceFilter}`}
+              className="font-medium text-link hover:underline"
+            >
+              {filterDeviceQuery.data?.name ?? "…"}
+            </Link>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2"
+              aria-label="Show Deploys of every device"
+              onClick={() => setFilter("device_id", "")}
+            >
+              ×
+            </Button>
+          </span>
         )}
       </div>
 
@@ -136,7 +264,7 @@ export function DeploymentsPage() {
           <thead className="border-b border-border bg-muted/40 text-muted-foreground">
             <tr>
               <th className="px-4 py-3 font-medium">Deploy</th>
-              <th className="px-4 py-3 font-medium">Artifact</th>
+              <th className="px-4 py-3 font-medium">Version</th>
               <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium">Progress</th>
               <th className="px-4 py-3 font-medium">Created</th>
@@ -170,6 +298,7 @@ export function DeploymentsPage() {
                     ) : (
                       <span className="text-muted-foreground">{artifactLabel}</span>
                     )}
+                    <PreviousVersions deployment={deployment} organizationId={organizationId} />
                   </td>
                   <td className="px-4 py-3">
                     {STATUS_LABELS[deployment.status] ?? deployment.status}
@@ -203,7 +332,11 @@ export function DeploymentsPage() {
             {!deploymentsQuery.isLoading && items.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
-                  {artifactFilter ? "This version has not been deployed." : "No deployments yet."}
+                  {artifactFilter
+                    ? "This version has not been deployed."
+                    : artifactName || deviceFilter
+                      ? "No Deploys match these filters."
+                      : "No deployments yet."}
                   {canManage ? " Click Deploy to send an artifact version to devices." : ""}
                 </td>
               </tr>

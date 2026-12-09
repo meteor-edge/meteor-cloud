@@ -53,55 +53,100 @@ func (a Account) Image(path string) (string, error) {
 	return prefix + name, nil
 }
 
-// insecure reports whether host is this machine, where plain HTTP is fine.
+// insecure reports whether host may be used over plain HTTP: loopback, or a
+// private address such as a laptop registry that other machines on the LAN pull
+// from. A public name is never plain HTTP, so the token is not sent in the clear
+// to another network.
 func insecure(host string) bool {
-	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		name = h
+	name := hostName(host)
+	if name == "localhost" {
+		return true
 	}
-	return name == "localhost" || name == "127.0.0.1"
+	ip := net.ParseIP(name)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
 }
 
-// SignIn checks the token with the registry at host and returns the account.
-func SignIn(ctx context.Context, host, token string) (Account, error) {
-	host = strings.TrimSuffix(strings.TrimPrefix(host, "https://"), "/")
+// PlainHTTP reports whether meteorcli talks to the registry at host over plain
+// HTTP: loopback or a private address.
+func PlainHTTP(host string) bool { return insecure(host) }
+
+// loopback reports whether host is this machine's loopback name.
+func loopback(host string) bool {
+	name := hostName(host)
+	if name == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(name)
+	return ip != nil && ip.IsLoopback()
+}
+
+func hostName(host string) string {
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		return name
+	}
+	return host
+}
+
+// newClient is an HTTP client that never follows a redirect: it must not carry
+// the token elsewhere.
+func newClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// discover returns the sign-in address the registry at host names: MeteorCloud's
+// ".../api/v1/registry/token", over HTTPS (plain HTTP only on this machine).
+func discover(ctx context.Context, client *http.Client, host string) (*url.URL, error) {
 	if !hostRe.MatchString(host) {
-		return Account{}, fmt.Errorf("%q is not a registry host such as registry.example.com", host)
+		return nil, fmt.Errorf("%q is not a registry host such as registry.example.com", host)
 	}
 	scheme := "https://"
 	if insecure(host) {
 		scheme = "http://"
 	}
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-		// A redirect must not carry the token elsewhere.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+host+"/v2/", nil)
 	if err != nil {
-		return Account{}, err
+		return nil, err
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return Account{}, err
+		return nil, err
 	}
 	res.Body.Close()
 	m := realmRe.FindStringSubmatch(res.Header.Get("WWW-Authenticate"))
 	if res.StatusCode != http.StatusUnauthorized || m == nil {
-		return Account{}, fmt.Errorf("%s is not a MeteorCloud registry (HTTP %d)", host, res.StatusCode)
+		return nil, fmt.Errorf("%s is not a MeteorCloud registry (HTTP %d)", host, res.StatusCode)
 	}
 	realm, err := url.Parse(m[1])
+	// Plain HTTP only when both the registry we reached and the sign-in address
+	// are loopback or private. A localhost registry may name a private LAN
+	// address; a public registry may not redirect the token onto HTTP.
 	if err != nil || !strings.HasSuffix(realm.Path, "/registry/token") ||
-		(realm.Scheme != "https" && !(realm.Scheme == "http" && insecure(realm.Host))) {
-		return Account{}, fmt.Errorf("%s names an unusable sign-in address", host)
+		(realm.Scheme != "https" && !(realm.Scheme == "http" && insecure(host) && insecure(realm.Host))) {
+		return nil, fmt.Errorf("%s names an unusable sign-in address", host)
+	}
+	realm.RawQuery = ""
+	return realm, nil
+}
+
+// SignIn checks the token with the registry at host and returns the account.
+func SignIn(ctx context.Context, host, token string) (Account, error) {
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "https://"), "/")
+	client := newClient(30 * time.Second)
+	realm, err := discover(ctx, client, host)
+	if err != nil {
+		return Account{}, err
 	}
 	realm.Path = strings.TrimSuffix(realm.Path, "token") + "account"
-	realm.RawQuery = ""
-	if req, err = http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil); err != nil {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
+	if err != nil {
 		return Account{}, err
 	}
 	req.SetBasicAuth("meteorcli", token)
-	if res, err = client.Do(req); err != nil {
+	res, err := client.Do(req)
+	if err != nil {
 		return Account{}, err
 	}
 	defer res.Body.Close()
@@ -116,7 +161,7 @@ func SignIn(ctx context.Context, host, token string) (Account, error) {
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&a); err != nil {
 		return Account{}, fmt.Errorf("sign-in: %w", err)
 	}
-	if a.Host != host || !pathRe.MatchString(a.Namespace) {
+	if !pathRe.MatchString(a.Namespace) || (a.Host != host && !(loopback(host) && insecure(a.Host))) {
 		return Account{}, fmt.Errorf("the token belongs to registry %q, not %q", a.Host, host)
 	}
 	a.Token = token
@@ -142,6 +187,18 @@ func (d Docker) Push(ctx context.Context, local, target string) error {
 		}
 	}
 	return d.signedIn(ctx, "push", target)
+}
+
+// Buildx runs `docker buildx ARGS` signed in to the registry only (as Push),
+// with the user's own builders: they live in the docker config directory,
+// which a signed-in run replaces, so BUILDX_CONFIG points back at them.
+func (d Docker) Buildx(ctx context.Context, args ...string) error {
+	if os.Getenv("BUILDX_CONFIG") == "" {
+		if err := os.Setenv("BUILDX_CONFIG", filepath.Join(d.ConfigDir, "buildx")); err != nil {
+			return err
+		}
+	}
+	return d.signedIn(ctx, append([]string{"buildx"}, args...)...)
 }
 
 // Pull pulls target.

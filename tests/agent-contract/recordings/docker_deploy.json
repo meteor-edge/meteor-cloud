@@ -116,7 +116,8 @@
               "workload_restart",
               "workload_stop",
               "workload_start",
-              "workload_snapshot"
+              "workload_snapshot",
+              "workload_uninstall"
             ],
             "deploy_kinds": [
               "systemd",
@@ -126,7 +127,10 @@
             "deploy_features": [
               "registry",
               "run_options",
-              "compose_registry"
+              "compose_registry",
+              "compose_secrets",
+              "host_access",
+              "systemd_bundle"
             ],
             "modules": {
               "actions": {

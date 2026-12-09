@@ -17,7 +17,7 @@ import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { canManageRegistryRobots, canPushImages } from "@/lib/permissions";
+import { canManageArtifacts, canManageRegistryRobots, canPushImages } from "@/lib/permissions";
 import { formatBytes, formatDateTime } from "@/lib/utils";
 
 const selectClass = "h-10 w-full rounded-md border border-border bg-background px-3 text-sm";
@@ -27,6 +27,12 @@ function status(token: RegistryToken): string {
   if (token.expires_at && new Date(token.expires_at) <= new Date()) return "Expired";
   return "Active";
 }
+
+const ACCESS_LABELS: Record<string, string> = {
+  push: "Push and pull",
+  stack: "Push and save stacks",
+  pull: "Pull only",
+};
 
 export function RegistrySettingsPage() {
   const { organizationId = "" } = useParams();
@@ -66,6 +72,7 @@ function RegistrySettings({ organizationId }: { organizationId: string }) {
 
   const role = orgQuery.data?.current_user_role;
   const canPush = canPushImages(role);
+  const canSaveStacks = canPush && canManageArtifacts(role);
   const canRobots = canManageRegistryRobots(role);
   const tokenKind = canRobots ? kind : "personal";
   const repository = `${registry?.host}/${registry?.namespace}`;
@@ -125,10 +132,7 @@ function RegistrySettings({ organizationId }: { organizationId: string }) {
       </div>
 
       {(error || loadFailed) && (
-        <p
-          role="alert"
-          className="text-sm font-medium text-midnight bg-ember rounded-md px-2 py-1"
-        >
+        <p role="alert" className="text-sm font-medium text-midnight bg-ember rounded-md px-2 py-1">
           {error ?? "Could not load the registry settings."}
         </p>
       )}
@@ -197,6 +201,7 @@ function RegistrySettings({ organizationId }: { organizationId: string }) {
                   onChange={(event) => setAccess(event.target.value as RegistryToken["access"])}
                 >
                   <option value="push">Push and pull</option>
+                  {canSaveStacks && <option value="stack">Push and save stacks</option>}
                   <option value="pull">Pull only</option>
                 </select>
               </div>
@@ -252,7 +257,7 @@ function RegistrySettings({ organizationId }: { organizationId: string }) {
                     <td className="px-4 py-3 font-medium">{entry.name}</td>
                     <td className="px-4 py-3">{entry.kind === "robot" ? "Robot" : "Personal"}</td>
                     <td className="px-4 py-3">
-                      {entry.access === "push" ? "Push and pull" : "Pull only"}
+                      {ACCESS_LABELS[entry.access] ?? entry.access}
                       {entry.repository_prefix && ` (${entry.repository_prefix}/*)`}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs">{entry.token_prefix}…</td>

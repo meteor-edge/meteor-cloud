@@ -35,6 +35,7 @@ from app.device_actions.models import (
     KIND_WORKLOAD_SNAPSHOT,
     KIND_WORKLOAD_START,
     KIND_WORKLOAD_STOP,
+    KIND_WORKLOAD_UNINSTALL,
     POWER_KINDS,
     REPAIR_KINDS,
     STATE_DONE,
@@ -582,6 +583,9 @@ class DeviceActionService:
         return bool(rows)
 
     def changes_for_agent(self, *, device: Device) -> AgentDeviceActionsResponse:
+        # Device first, then its actions (the order every writer takes): an uninstall that
+        # replaces a pending order waits, so it never fails one that is being handed out.
+        self.session.scalar(select(Device.id).where(Device.id == device.id).with_for_update())
         rows = self._pending(device.id, for_update=True)
         dirty = self._expire(rows)
         now = datetime.now(UTC)
@@ -620,6 +624,8 @@ class DeviceActionService:
                     module=row.module,
                     workload_key=row.workload_key,
                     service=row.service,
+                    delete_data=row.delete_data,
+                    revision=row.revision,
                 )
             )
         if dirty:
@@ -650,6 +656,10 @@ class DeviceActionService:
                 row.last_error = None if row.state == STATE_DONE else (result.error or "The device reported a failure.")
                 if row.state == STATE_DONE:
                     self._software_reported(device, row)
+                if row.kind == KIND_WORKLOAD_UNINSTALL:
+                    from app.deployments.uninstall import uninstall_reported
+
+                    uninstall_reported(self.session, device, row)
                 if row.kind == KIND_RUN_DIAGNOSTICS:
                     row.output = result.output
             self.session.commit()

@@ -50,6 +50,19 @@ def validate_configuration(config: InstallationConfig) -> list[str]:
 
     if config.services.vpn.enabled and not config.services.cloud_app.enabled:
         errors.append("services.vpn requires services.cloud_app to be enabled")
+    if config.services.registry.enabled and not config.services.cloud_app.enabled:
+        errors.append("services.registry requires services.cloud_app to be enabled")
+    if config.services.registry.enabled:
+        public = (config.platform.public_url or "").strip()
+        domain = (config.platform.domain or "").strip()
+        https = public.startswith("https://") or (bool(domain) and config.network.allow_https)
+        if not https:
+            errors.append(
+                "services.registry needs https: set platform.domain with network.allow_https, "
+                "or an https platform.public_url"
+            )
+        if not config.services.registry.public_host.strip() and not domain:
+            errors.append("services.registry.public_host is required when platform.domain is empty")
 
     # The API and the WireGuard gateway agent authenticate /internal/connectivity with it.
     if config.services.vpn.enabled and not (

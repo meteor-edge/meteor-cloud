@@ -38,15 +38,9 @@ class EndpointRepository:
         statement = statement.order_by(ApplicationEndpoint.hostname.asc())
         return list(self.session.scalars(statement).all())
 
-    def list_enabled_ready(self) -> list[ApplicationEndpoint]:
-        return list(
-            self.session.scalars(
-                select(ApplicationEndpoint).where(
-                    ApplicationEndpoint.enabled.is_(True),
-                    ApplicationEndpoint.availability == "ready",
-                )
-            ).all()
-        )
+    def list_all(self) -> list[ApplicationEndpoint]:
+        """Every endpoint of every organization, for the proxy's routing table."""
+        return list(self.session.scalars(select(ApplicationEndpoint).order_by(ApplicationEndpoint.hostname)).all())
 
     def list_for_device(self, *, device_id: uuid.UUID) -> list[ApplicationEndpoint]:
         return list(

@@ -25,12 +25,14 @@ def test_git_build_needs_medium() -> None:
     assert size.root_volume_size_gb >= 40
 
 
-def test_registry_without_extras_fits_small() -> None:
+def test_registry_without_extras_fits_medium() -> None:
     config = load_configuration(EXAMPLE)
     config.deployment.image_source = "registry"
     config.observability.enabled = False
     size = recommend_host_size(config)
-    assert size.instance_type == "t3.small"
+    # MQTT turns on ClickHouse and NATS, which no longer fit a t3.small.
+    assert size.instance_type == "t3.medium"
+    assert "clickhouse" in size.reasons
     assert "git_build" not in size.reasons
 
 
@@ -109,12 +111,15 @@ def test_observability_sizing_counts_only_enabled_components() -> None:
 
 def test_metrics_only_observability_does_not_force_large() -> None:
     config = load_configuration(EXAMPLE)
+    config.deployment.image_source = "registry"
     config.observability.enabled = True
     config.observability.components.logs = False
     config.observability.components.dashboards = False
     config.observability.components.alerting = False
 
-    assert recommend_host_size(config).instance_type == "t3.medium"
+    size = recommend_host_size(config)
+    assert "observability_logs" not in size.reasons
+    assert size.instance_type == "t3.medium"
 
 
 def test_observability_disk_follows_metrics_retention_size() -> None:

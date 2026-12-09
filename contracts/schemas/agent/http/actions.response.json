@@ -70,6 +70,18 @@
               "null"
             ],
             "description": "workload_restart, _stop, _start: one service of a compose workload (null: all of it). Added in v1 (additive)."
+          },
+          "delete_data": {
+            "type": "boolean",
+            "default": false,
+            "description": "workload_uninstall: also delete the workload's volumes. Added in v1 (additive)."
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "workload_uninstall: the desired revision the uninstall ends; the agent refuses a desired item of this revision or older for the workload afterwards. Added in v1 (additive)."
           }
         }
       }

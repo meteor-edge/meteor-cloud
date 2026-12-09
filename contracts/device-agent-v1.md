@@ -66,7 +66,7 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
   "systemd": true, "docker": true, "docker_compose": false, "wireguard": true, "ssh": true,
   "actions": ["reboot", "shutdown", "set_password", "add_user", "update_agent"],
   "deploy_kinds": ["systemd", "docker", "docker_compose"],
-  "deploy_features": ["registry", "run_options", "compose_registry"],
+  "deploy_features": ["registry", "run_options", "compose_registry", "compose_secrets", "host_access", "systemd_bundle"],
   "modules": {"heartbeat": {"state": "running", "restarts": 0}, "deploy": {"state": "parked", "restarts": 5, "last_error": "..."}}
 }
 ```
@@ -79,7 +79,9 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
 - `container_engine` (new in v1, additive, optional): the engine behind Docker's API (`docker`, `podman`, …).
 - `deploy_features` (new in v1, additive): optional deploy settings the agent applies: `registry`
   (`spec.registry`), `run_options` (`volumes`, `resources`, `secret_env`), `compose_registry`
-  (`registry_images`). The server does not deploy
+  (`registry_images`), `compose_secrets` (`secret_env` on a `docker_compose` item), `host_access`
+  (`devices`, `binds`, `privileged` on a `docker` item), `systemd_bundle` (`files` on a `systemd`
+  item). The server does not deploy
   settings that need a feature an agent with `deploy_kinds` did not list.
 - `modules` (new in v1, additive, optional): module name to health (`running`, `starting`,
   `waiting`, `failed`, `parked`, `stopped`). The Go agent sends it; older agents may omit it.
@@ -149,7 +151,14 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
 4. Progress and results go in `software_report`: `sync_status` `updating` (with `progress_percent`),
    `in_sync`, `failed` (with `last_error`), `rolled_back`; `health` `unknown` / `healthy` / `unhealthy`.
    `revision` (new in v1, additive) is the item's revision: a result for an older one than desired does
-   not change the status of the newer deploy.
+   not change the status of the newer deploy. The agent refuses an item older than the revision it applied
+   for that workload (a replayed order) with `failed` and `applied_revision` (new in v1, additive): that
+   revision, or the revision an uninstall ended for an item it ignores because of one. The server's count
+   can be behind the device's (the device was removed and enrolled again, the database was restored): for
+   a report about the current revision with `applied_revision` at or above it, the server gives the
+   still-desired Deploy `applied_revision + 1` and signs it again. For agents without the field, the
+   server reads the revision from the refusal's `last_error` ("Desired revision N is older than applied
+   revision M; refusing rollback.").
 
 5. A `docker` item whose signed `spec.registry` is `meteorcloud` (new in v1, additive) names an image in
    the organization's registry, always with `spec.image_digest`. If the image is not on the device, the
@@ -163,7 +172,11 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    `POST /software/secrets` with `workload_key` and `deployment_id`, for the desired Deploy or one that ran
    on the device before (a rollback). The agent refuses an answer whose names are not exactly that list,
    and keeps no copy. `spec.volumes` (`name:/path[:ro]`, named volumes prefixed with the container's
-   name) and `spec.resources` (`memory_mb`, `cpu_millis`) are also additive.
+   name) and `spec.resources` (`memory_mb`, `cpu_millis`) are also additive. So are the host access
+   settings (feature `host_access`): `spec.devices` (`/dev/name` or `/dev/name:/dev/name[:rwm]`, each a
+   `--device`), `spec.binds` (`/path/on/device:/path/in/container[:ro|:rw]`, each a `-v`, never the whole
+   file system or a mount at `/run` or `/run/secrets`) and `spec.privileged` (`--privileged`). The server
+   sends them only when the device's type allows each of them (`capabilities.stack`).
 
 7. A `docker_compose` item with `spec.registry_images` (`host/namespace/web:1.0@sha256:…`; additive) needs
    those images from MeteorCloud's registry: the agent pulls each by digest with the pull token, which
@@ -179,6 +192,33 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    (`downloading`, `installing`, `rebooting`, `verifying`, `rolling_back`) while the update runs; the
    device reboots once (twice on a rollback) and then reports `in_sync` (committed) or `rolled_back` /
    `failed`. While the OS is swapped, other items wait and are reported `pending`.
+
+9. A `docker_compose` item with `spec.secret_env` (additive, feature `compose_secrets`) gets the values the
+   same way as a `docker` item (step 6). The agent writes them, with `spec.env`, to the project's
+   `.env.meteorcloud` (mode 0600, root only), which `compose up` reads for `${NAME}` references. A version
+   without env and secrets removes that file.
+
+10. A `docker_compose` item with `spec.files` (additive; a list of `{path, size_bytes, sha256}`) is a stack
+   bundle: the artifact is a zip with `compose.yaml` and those files. The agent unpacks it into
+   `releases/<first 16 hex of the artifact SHA-256>/` in the project directory, refuses it when any file
+   differs from the list (size, SHA-256, an extra or missing file, a link), and only then points the
+   project's `compose.yaml` (a symlink) at the release. Only once `compose up` succeeds does it prune:
+   it keeps this release and the one the services ran on before (for a rollback), and removes the
+   rest; a plain Compose file brought up removes them all. Agents without this unpack the zip into
+   the project directory, which also works. `releases/` is reserved: a zip without `spec.files` may
+   not write into it.
+
+11. A `systemd` item with `spec.files` (additive, feature `systemd_bundle`; a list of `{path, size_bytes,
+    sha256, executable}`, `executable` only when true) is a systemd bundle: the artifact is a zip with the
+    unit at its root, named `spec.unit_name`, and those files. The root helper unpacks the files into
+    `/opt/meteor/apps/<unit_name without .service>/releases/<first 16 hex of the artifact SHA-256>/`
+    (owned by root, files 0644 or 0755 when `executable`, folders 0755), refuses it when any file differs
+    from the list (size, SHA-256, an extra or missing file, a link or device), and only then points
+    `/opt/meteor/apps/<name>/current` (a symlink) at the release, installs the unit and restarts it. It
+    keeps that release and the one `current` pointed at before (for a rollback), and removes the rest. A
+    release that is still there and still matches is used again. Removing the unit (a removed workload,
+    `workload_uninstall`) removes `/opt/meteor/apps/<name>`; a plain unit installed in its place removes it
+    too. Agents without the feature would install the zip as the unit file, so the server skips them.
 
 Deploy kinds today: `systemd`, `docker`, `docker_compose`, `os_update`.
 
@@ -209,6 +249,15 @@ secrets, at most 16000 characters). `restart_module` and `run_diagnostics` are n
 (additive); an agent that does not know them reports them `failed: Unsupported…`.
 `workload_restart`, `workload_stop`, `workload_start` and `workload_snapshot` (new in v1, additive) act on
 one installed workload, `workload_key`; the first three may name one `service` of a compose workload.
+`workload_uninstall` (new in v1, additive) removes one workload for good: its containers and the images
+no other container uses, its compose project and directory, or its systemd unit and the files of its bundle;
+with `delete_data` also its volumes, or for a unit what `systemctl clean --what=all` removes (its
+`StateDirectory=`, `CacheDirectory=`, `LogsDirectory=` and the like). The server stops listing the workload as desired before it hands the action out, and
+`revision` is the desired revision the uninstall ended: afterwards the agent ignores a desired item of
+that workload with this revision or older (a list fetched before the uninstall) and reports it `failed`
+with that `revision` and `health` `unknown`, so the server drops the report when it has moved past that
+revision. The server therefore never gives a workload a revision at or below one an uninstall ended, also
+after it deleted the workload's row. A workload the device does not have is reported `done`. An uninstall waits for a device that is offline (days, not an hour).
 The device changes only what it can prove MeteorCloud deployed (docker: the label
 `meteorcloud.workload`; compose: the project's directory in Compose's own labels; systemd: a record the
 root helper keeps) and fails the action otherwise, or while a deploy runs.

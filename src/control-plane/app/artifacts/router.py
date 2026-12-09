@@ -26,6 +26,15 @@ from app.artifacts.schemas import (
     ArtifactVersionCreate,
     ExternalImageCreate,
     RunningDevice,
+    StackFilesResponse,
+    StackImportResponse,
+    StackPreviewResponse,
+    StackSave,
+    StackSaveResponse,
+    StackUpdateOffer,
+    SystemdFileOut,
+    SystemdInspectResponse,
+    SystemdUnitLine,
 )
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -121,6 +130,9 @@ def upload_artifact(
     description: Annotated[str | None, Form()] = None,
     metadata: Annotated[str | None, Form(description="JSON object")] = None,
     published: Annotated[bool, Form(description="OS images only: list it in Meteor Imager")] = False,
+    keep_logs: Annotated[
+        bool, Form(description="systemd bundles: keep what the program prints as logs (errors are always kept)")
+    ] = True,
     type: Annotated[str | None, Form(description="Removed: use kind", include_in_schema=False)] = None,
 ) -> ArtifactResponse:
     """Validate multipart metadata and upload the file for an owner or admin.
@@ -166,6 +178,7 @@ def upload_artifact(
         file_name=file.filename,
         content_type=file.content_type,
         declared_size=file.size,
+        keep_logs=keep_logs,
     )
 
 
@@ -178,6 +191,105 @@ def create_external_image_artifact(
 ) -> ArtifactResponse:
     """Artifact for an image in another registry (e.g. ``nginx:1.27``), pinned by digest when possible."""
     return service.create_external_image(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.post("/stacks", response_model=StackSaveResponse, status_code=201)
+def save_stack(
+    organization_id: uuid.UUID,
+    payload: StackSave,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> StackSaveResponse:
+    """Save a stack version from the stack builder: images pinned, Compose file rendered and stored.
+
+    An existing stack name makes its next version. Warnings (secrets in plain text, images that
+    could not be pinned) come back with the saved artifact.
+    """
+    return service.save_stack(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.post("/stacks/preview", response_model=StackPreviewResponse)
+def preview_stack(
+    organization_id: uuid.UUID,
+    payload: StackSave,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> StackPreviewResponse:
+    """Validate a stack and show the Compose file it renders, without saving it."""
+    return service.preview_stack(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.post("/stacks/import", response_model=StackImportResponse)
+def import_stack_archive(
+    organization_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+    file: Annotated[UploadFile, File(description="A .zip or .tar.gz with compose.yaml and the stack's files")],
+) -> StackImportResponse:
+    """Read a stack archive for the builder: its Compose text, files and .env values. Nothing is saved."""
+    return service.import_stack_archive(
+        actor=current_user, organization_id=organization_id, data=file.file, file_name=file.filename
+    )
+
+
+@router.post("/systemd/inspect", response_model=SystemdInspectResponse)
+def inspect_systemd_file(
+    organization_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+    file: Annotated[UploadFile, File(description="A .service file, or a .zip or .tar.gz with the unit and its files")],
+    unit_name: Annotated[str | None, Form(description="The spec's unit_name, if it has one")] = None,
+    keep_logs: Annotated[bool, Form(description="As for an upload")] = True,
+    name: Annotated[str | None, Form(description="The artifact's name: names a unit file's unit")] = None,
+) -> SystemdInspectResponse:
+    """Read a systemd file as an upload would: its files, the unit the device installs, and its problems.
+
+    Nothing is saved; an upload of the same file is refused when ``problems`` is not empty.
+    """
+    found = service.inspect_systemd_file(
+        actor=current_user,
+        organization_id=organization_id,
+        data=file.file,
+        file_name=file.filename,
+        unit_name=unit_name,
+        keep_logs=keep_logs,
+        artifact_name=name,
+    )
+    return SystemdInspectResponse(
+        kind=found.kind,  # type: ignore[arg-type]  # "unit" or "bundle"
+        file_name=found.file_name,
+        unit_path=found.unit_path,
+        unit_name=found.unit_name,
+        app_dir=found.app_dir,
+        data_dir=found.data_dir,
+        unit=found.unit,
+        lines=[SystemdUnitLine.model_validate(vars(line)) for line in found.lines],
+        files=[SystemdFileOut.model_validate(item) for item in found.files],
+        problems=found.problems,
+        warnings=found.warnings,
+    )
+
+
+@router.get("/{artifact_id}/stack-files", response_model=StackFilesResponse)
+def stack_files(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> StackFilesResponse:
+    """The files a stack version ships next to compose.yaml (text for small UTF-8 files)."""
+    return service.stack_files(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+
+
+@router.get("/{artifact_id}/stack-updates", response_model=list[StackUpdateOffer])
+def stack_updates(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> list[StackUpdateOffer]:
+    """Newer images pushed for the stack's services: "Update stack to web:1.5?"."""
+    return service.stack_updates(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
 
 
 def _json_object_field(field: str, raw: str | None) -> dict | None:
@@ -270,9 +382,24 @@ def delete_artifact(
     artifact_id: uuid.UUID,
     current_user: CurrentUser,
     service: ArtifactSvc,
+    all_versions: Annotated[
+        bool, Query(description="Delete every version of this artifact; nothing when one was deployed")
+    ] = False,
+    expected_count: Annotated[
+        int | None,
+        Query(ge=1, description="With all_versions: how many versions the user confirmed; 409 when that changed"),
+    ] = None,
 ) -> None:
-    """Delete an artifact for an owner or admin, returning no response body."""
-    service.delete_artifact(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+    """Delete an artifact version, or with ``all_versions`` the whole artifact, returning no body."""
+    if all_versions:
+        service.delete_all_versions(
+            actor=current_user,
+            organization_id=organization_id,
+            artifact_id=artifact_id,
+            expected_count=expected_count,
+        )
+    else:
+        service.delete_artifact(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
 
 
 @router.get("/{artifact_id}/download")

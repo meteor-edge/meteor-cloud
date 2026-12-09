@@ -45,6 +45,82 @@ Then **Images → my-app → Run**, choose a device, turn on **Public URL**, and
   `"credHelpers": {"registry.example.com": "meteorcli"}` to `~/.docker/config.json`.
 - Build for the device's CPU: `docker buildx build --platform linux/arm64 …`.
 
+## Push a stack
+
+`meteorcli stack push` turns the Compose file you run locally into a [stack](fleet/artifacts.md#stacks)
+version. It needs a token whose access is **Push and save stacks** (`stack`): a push token that may also
+create artifacts (the creator needs `image.push` and `artifact.create`; a personal one follows its
+owner's role).
+
+```bash
+meteorcli login registry.example.com     # a "Push and save stacks" token
+cd my-project && meteorcli stack push    # reads compose.yaml
+```
+
+1. Reads the file with `docker compose config --format json --no-interpolate`, run without your
+   variables (no `.env`; only `PATH`, `HOME`, `DOCKER_CONFIG`, `COMPOSE_PROJECT_NAME` and
+   `COMPOSE_PROFILES`), so `${VAR}`s and bare `- NAME` entries stay references and no value from
+   your shell or `.env` ends up in the stack (a bare `- HOME` stays `${HOME}`). Image names are the
+   exception: `image: web:${TAG:-1.0}` uses `$TAG` from your shell (even when set empty), then
+   `.env`, as `docker compose build` does.
+2. Builds the services with `build:` for the devices' platforms and pushes each as one
+   multi-platform image to the organization's namespace: its own tag, or `--tag` (default: the time,
+   such as `20261201-2215`). See [Building for Raspberry Pi](#building-for-raspberry-pi).
+3. Saves the next version (`--version` for another). The server pins every image to its digest and
+   renders the `compose.yaml` devices get. A stack that exists keeps its Compose project, env,
+   secrets and device types; the stack name is the Compose project name unless `--name` is given.
+
+- What a stack cannot hold is printed as a warning and left out: `env_file:` (write the values under
+  `environment`, passwords as secrets), `container_name`, anonymous volumes, top-level `secrets:`, …
+- Binds of files or folders inside the project (`./nginx.conf:/etc/nginx/nginx.conf:ro`,
+  `./html:/usr/share/nginx/html`) are shipped with the stack as its [files](fleet/artifacts.md#stacks):
+  only what services mount is sent, minus what `.dockerignore` and `.meteorignore` list (same
+  patterns: `*`, `**`, `!` to keep). Links are refused, and so is mounting the whole project folder.
+  `--set` alone keeps the saved version's files.
+- `--secret NAME` (repeatable) makes `${NAME}` a [stack secret](fleet/artifacts.md#stacks), whose value
+  each deploy gives. A `${NAME}` that is neither a secret nor stack env is reported.
+- CI bump without the file: `meteorcli stack push --name shop --set web=:1.5` saves the next version
+  of `shop` with a new tag of `web`'s image (`--set web=IMAGE` for any image). The other services
+  keep the digests they were saved with. A `--set` is checked before anything is built or pushed,
+  and is refused for a service this run builds (use `--tag`, or `--no-build`).
+- Two built services that would be pushed to the same tag are refused before anything is built.
+- `--no-build` uses images pushed already; `--dry-run` prints the stack and touches nothing;
+  `--device-type ID` (repeatable) picks device types.
+- `meteorcli stack build` builds the `build:` services the same way without pushing or saving
+  anything, to check they build (see below).
+- `meteorcli stack ls` lists stacks (newest version each); `meteorcli stack get NAME` prints one.
+- API (HTTP Basic, password = the token): `GET /api/v1/registry/stacks`, `GET …/stacks/{name}`,
+  `POST …/stacks` with the stack builder's body. Other tokens get `403 stack_push_not_allowed`; a
+  token limited to a repository prefix may only use images under it (`403 image_not_allowed`).
+- `meteorcli` builds for Linux (amd64, arm64, 32-bit ARM); on macOS or Windows run it in WSL, a Linux VM
+  or the CI runner.
+
+
+### Building for Raspberry Pi
+
+A laptop is usually `linux/amd64` and a Raspberry Pi 4 or 5 on a 64-bit OS is `linux/arm64`, so an
+image built the plain way does not start on the Pi (`exec format error`). `stack build` and
+`stack push` build with [`docker buildx bake`](https://docs.docker.com/build/bake/) for several
+platforms at once: by default **`linux/arm64,linux/amd64`** (64-bit Pi and other arm64 boards, and
+PCs). meteorcli knows nothing about your fleet, so give others with `--platform`, for example
+`--platform linux/arm/v7` for a 32-bit Pi OS.
+
+```bash
+meteorcli stack build                          # check it builds for Pi and PC; nothing is pushed
+meteorcli stack build --platform linux/arm64   # one platform: loaded into local Docker to try
+meteorcli stack push                           # builds both, pushes one multi-platform image per service
+```
+
+- Devices pull the platform they run on from the multi-platform image; the stack pins its digest.
+- Several platforms need a buildx builder with the `docker-container` driver: meteorcli makes one
+  named `meteorcli` the first time (`--builder NAME` uses another).
+- Building for another CPU than the machine's runs under QEMU emulation, which is slower. Docker
+  Desktop has it; on Linux install it once with
+  `docker run --privileged --rm tonistiigi/binfmt --install arm64,arm` (`arm64` for
+  `linux/arm64`, `arm` for `linux/arm/v7` and `v6`; meteorcli names the ones missing when a build
+  fails for that reason).
+- With several platforms, `stack build` keeps the result only in the build cache: Docker can hold
+  one platform of an image locally.
 ## Images page
 
 Console → **Software → Artifacts → Docker images → Registry images** lists the organization's images with tags, digest, platforms, size,
@@ -78,13 +154,38 @@ overrides. Needs `deployment.create`, and `endpoint.create` for the URL; operato
 without being able to manage artifacts. A device has one app per name
 (`app_exists`).
 
+The settings form is shared with the **Settings** step of a [Deploy](fleet/deployments.md)
+of a single-container artifact, so the same options are there.
+
 | Setting | Meaning |
 | --- | --- |
 | Secret environment values | Stored encrypted, fetched by the device when it starts the app, never returned by the API. On the device they are visible to root (`docker inspect`). One line per value. Other values can be read by everyone who can read deployments |
-| Volumes | `name:/path` or `name:/path:ro`. Docker volumes named `<app>-<name>`, kept when the app is updated or removed. Paths on the device cannot be mounted |
+| Volumes | `name:/path` or `name:/path:ro`. Docker volumes named `<app>-<name>`, kept when the app is updated or removed. Paths on the device cannot be mounted here, and nothing under `/dev` (a volume there is an empty directory, not the device) |
+| Devices | `/dev/video0`, or `/dev/ttyUSB0:/dev/ttyACM0:rw` (path in the container, permissions). Each is a `--device` |
+| Host paths | `/path/on/device:/path/in/container`, or with `:ro`. Never the whole file system, and nothing at `/run` or under `/run/secrets` (`/run/udev` is fine) |
+| Privileged | `--privileged`: full access to the device |
 | Memory, CPU | Limits of the container |
 
-An agent too old for the registry or for these settings is refused (`agent_update_needed`).
+Devices, host paths and privileged mode follow the same rules as a [stack's](fleet/artifacts.md#stacks):
+the device's type must allow each of them in its **Host access** settings
+([`capabilities.stack`](fleet/device-types.md#host-access)). A device without a type allows none of it.
+Otherwise the run is refused (`422 host_access_not_allowed`) and the message names what is missing; the
+sheet says it before **Run**. This applies to every Deploy of a `docker` artifact with these settings.
+
+An agent too old for the registry or for these settings is refused (`agent_update_needed`; devices,
+host paths and privileged mode need the agent feature `host_access`).
+
+A Raspberry Pi camera app, on a device type that allows `/dev/video*`, the host path `/run/udev` and
+privileged containers:
+
+```bash
+curl -X POST "$API/api/v1/organizations/$ORG/devices/$DEVICE/apps/run" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"image": "meter-reader:arm64", "registry": null, "ports": ["8090:8080"],
+       "env": {"CAMERA_SOURCE": "/dev/video0", "CAMERA_BACKEND": "picamera2"},
+       "volumes": ["data:/var/lib/app"], "devices": ["/dev/video0", "/dev/video1"],
+       "binds": ["/run/udev:/run/udev:ro"], "privileged": true}'
+```
 
 **device → Software → Apps** lists running apps. **Edit** changes settings and deploys again;
 **Update** appears when the tag points to a newer image or a newer tag was pushed. Each makes a new
@@ -119,7 +220,7 @@ device (or is one the device ran, for a rollback). It exists on the device only 
 An image that is already on the device is not pulled again. The device must reach the registry host, and
 needs an agent from this version on; an older agent fails with Docker's "denied" or "unauthorized".
 
-Compose artifacts can use registry images too: see
+Stacks can use registry images too: see
 [Installing on devices](fleet/artifacts.md#installing-on-devices).
 
 ## Tokens
@@ -151,6 +252,9 @@ Permissions: `image.read` (every role), `image.push` (owner, admin, developer), 
 
 You need a host name for the registry, normally `registry.<domain>` ([DNS](dns.md)).
 
+**AWS (`make aws-up`)**: set `services.registry.enabled: true` in `installation.yaml`.
+The installer passes that to Ansible. Needs `platform.domain` (HTTPS) or an `https://` `platform.public_url`.
+
 **Ansible / `make up`**: set `registry_enabled: true` (needs an `https://` `platform_public_url` and `platform_domain`; or
 `registry_public_host` instead of the domain when your own proxy ends TLS), then run the install again.
 
@@ -171,7 +275,15 @@ You need a host name for the registry, normally `registry.<domain>` ([DNS](dns.m
 
 On a laptop use `REGISTRY_PUBLIC_HOST=localhost:5000` and
 `REGISTRY_TOKEN_REALM=http://localhost:8000/api/v1/registry/token`; Docker accepts plain HTTP on
-`localhost` only. Traefik gets a certificate for the registry host when `PLATFORM_DOMAIN` is set.
+`localhost` only. A registry on a private address (such as `192.168.1.20:5000`) needs that address
+in Docker's `insecure-registries`. `meteorcli stack push` builds in BuildKit, which does not read
+that setting: for a localhost or private-address registry it makes a builder of its own,
+`meteorcli-<host>` (such as `meteorcli-192-168-1-20-5000`), on the host's network and with plain HTTP
+for that host only (`~/.config/meteorcli/buildkitd-<host>.toml`). With `--builder NAME` configure
+that builder yourself. `meteorcli login` uses plain HTTP for localhost and for a private
+address, and `meteorcli login localhost:5000` follows a private sign-in URL and saves the host the
+server reports. The token is not sent to any other HTTP address. Traefik gets a certificate for the
+registry host when `PLATFORM_DOMAIN` is set.
 
 **Helm**:
 

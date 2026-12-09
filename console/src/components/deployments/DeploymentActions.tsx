@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   cancelDeployment,
   pauseDeployment,
   previewRollback,
+  previewUninstall,
   resumeDeployment,
   retryFailedDeployment,
   rollbackDeployment,
+  uninstallDeployment,
   type Deployment,
   type RollbackResponse,
 } from "@/api/fleet";
@@ -23,6 +25,8 @@ type Props = {
   canManage: boolean;
   /** deployment.rollback. */
   canRollback: boolean;
+  /** deployment.uninstall (owners and admins). */
+  canUninstall?: boolean;
   /** Smaller buttons for table rows. */
   compact?: boolean;
   onRolledBack?: (result: RollbackResponse) => void;
@@ -34,15 +38,17 @@ const LABELS: Record<Action, [string, string]> = {
   pause: ["Pause", "Pausing…"],
   resume: ["Resume", "Resuming…"],
   cancel: ["Cancel", "Cancelling…"],
+  uninstall: ["Uninstall", "Uninstalling…"],
 };
 
-/** Retry failed, Rollback, Pause / Resume and Cancel for one Deploy, as its state allows. */
+/** Retry failed, Rollback, Pause / Resume, Cancel and Uninstall for one Deploy, as its state allows. */
 export function DeploymentActions({
   token,
   organizationId,
   deployment,
   canManage,
   canRollback,
+  canUninstall = false,
   compact = false,
   onRolledBack,
 }: Props) {
@@ -50,9 +56,11 @@ export function DeploymentActions({
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRollback, setConfirmRollback] = useState(false);
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
   const available = availableActions(deployment);
   const allowed = (action: Action) =>
-    available.has(action) && (action === "rollback" ? canRollback : canManage);
+    available.has(action) &&
+    (action === "rollback" ? canRollback : action === "uninstall" ? canUninstall : canManage);
   const label =
     deployment.name ||
     `${deployment.artifact?.name ?? ""} ${deployment.artifact?.version ?? ""}`.trim();
@@ -69,17 +77,22 @@ export function DeploymentActions({
       setConfirmRollback(true);
       return;
     }
+    if (action === "uninstall") {
+      setConfirmUninstall(true);
+      return;
+    }
     if (action === "cancel" && !window.confirm(`Cancel ${label || "this deployment"}?`)) return;
     if (action === "retry" && !window.confirm("Retry failed devices?")) return;
     setBusy(action);
     setError(null);
     try {
-      const call = {
+      const calls = {
         cancel: cancelDeployment,
         pause: pauseDeployment,
         resume: resumeDeployment,
         retry: retryFailedDeployment,
-      }[action];
+      };
+      const call = calls[action as keyof typeof calls];
       await call(token, organizationId, deployment.id);
       await refresh();
     } catch (err) {
@@ -106,7 +119,27 @@ export function DeploymentActions({
     }
   }
 
-  const shown = (["retry", "rollback", "pause", "resume", "cancel"] as const).filter(allowed);
+  async function uninstall(deleteData: boolean, deviceIds: string[]) {
+    setBusy("uninstall");
+    setError(null);
+    try {
+      await uninstallDeployment(token, organizationId, deployment.id, deleteData, deviceIds);
+      setConfirmUninstall(false);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not uninstall the deployment.");
+      // The devices may have changed since the preview: show the current list to confirm again.
+      await queryClient.invalidateQueries({
+        queryKey: ["uninstall-preview", organizationId, deployment.id],
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const shown = (["retry", "rollback", "pause", "resume", "cancel", "uninstall"] as const).filter(
+    allowed,
+  );
   if (shown.length === 0 && !error) return null;
   return (
     <div className={compact ? "space-y-1" : "space-y-2"}>
@@ -117,7 +150,12 @@ export function DeploymentActions({
             type="button"
             variant="outline"
             size={compact ? "sm" : "default"}
-            className={compact ? "h-7 px-2 text-xs" : undefined}
+            className={[
+              compact ? "h-7 px-2 text-xs" : "",
+              action === "uninstall" ? "text-destructive hover:text-destructive" : "",
+            ]
+              .join(" ")
+              .trim()}
             disabled={busy !== null}
             aria-label={compact ? `${LABELS[action][0]} ${label}` : undefined}
             onClick={() => void run(action)}
@@ -142,6 +180,167 @@ export function DeploymentActions({
           }}
         />
       )}
+      {confirmUninstall && (
+        <UninstallDialog
+          token={token}
+          organizationId={organizationId}
+          deployment={deployment}
+          label={label}
+          busy={busy === "uninstall"}
+          error={error}
+          onConfirm={(deleteData, deviceIds) => void uninstall(deleteData, deviceIds)}
+          onClose={() => {
+            setConfirmUninstall(false);
+            setError(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function UninstallDialog({
+  token,
+  organizationId,
+  deployment,
+  label,
+  busy,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  token: string;
+  organizationId: string;
+  deployment: Deployment;
+  label: string;
+  busy: boolean;
+  error: string | null;
+  onConfirm: (deleteData: boolean, deviceIds: string[]) => void;
+  onClose: () => void;
+}) {
+  const [deleteData, setDeleteData] = useState(false);
+  const previewQuery = useQuery({
+    queryKey: ["uninstall-preview", organizationId, deployment.id, token],
+    queryFn: () => previewUninstall(token, organizationId, deployment.id),
+    retry: false,
+  });
+  const preview = previewQuery.data;
+  const count = preview?.devices.length ?? 0;
+  const containers = deployment.kind !== "systemd";
+  const dialog = useRef<HTMLDivElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // The safe choice takes focus; the opener gets it back on close.
+    const opener = document.activeElement as HTMLElement | null;
+    keep.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape" && !busy) {
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== "Tab" || !dialog.current) return;
+    // Keep Tab inside the dialog.
+    const focusable = Array.from(
+      dialog.current.querySelectorAll<HTMLElement>(
+        "button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
+      ),
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onKeyDown={onKeyDown}
+    >
+      <div
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="uninstall-title"
+        className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-lg border border-border bg-card p-6 text-left shadow-lg"
+      >
+        <h2 id="uninstall-title" className="text-lg font-semibold">
+          Uninstall {label || "this deployment"}?
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          {containers
+            ? "Each device stops the software and removes its containers, the images no other container uses, and its files."
+            : "Each device stops the service and removes its systemd unit."}{" "}
+          Devices that are offline do it when they come back. Deploy again to reinstall.
+        </p>
+        {previewQuery.isLoading && <p className="text-sm text-muted-foreground">Checking…</p>}
+        {previewQuery.isError && (
+          <p className="text-sm text-destructive">Could not check which devices run it.</p>
+        )}
+        {preview && (
+          <div className="space-y-2 text-sm">
+            {count > 0 && (
+              <p>
+                <strong>
+                  {count} device{count === 1 ? "" : "s"}
+                </strong>
+                : {preview.devices.map((item) => item.device_name).join(", ")}.
+              </p>
+            )}
+            {preview.skipped.length > 0 && (
+              <ul className="space-y-1 text-muted-foreground">
+                {preview.skipped.map((item) => (
+                  <li key={item.device_id}>
+                    Left as is: {item.device_name}. {item.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {preview.blocked_reason && <p className="text-destructive">{preview.blocked_reason}</p>}
+          </div>
+        )}
+        {containers && (
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={deleteData}
+              onChange={(event) => setDeleteData(event.target.checked)}
+            />
+            <span>
+              Also delete its data (Docker volumes, such as a database).{" "}
+              <span className="text-destructive">This cannot be undone.</span>
+            </span>
+          </label>
+        )}
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button ref={keep} type="button" variant="outline" onClick={onClose} disabled={busy}>
+            Keep it
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="border-destructive text-destructive hover:bg-destructive/10"
+            disabled={busy || !preview || Boolean(preview.blocked_code) || count === 0}
+            onClick={() =>
+              onConfirm(
+                deleteData,
+                (preview?.devices ?? []).map((item) => item.device_id),
+              )
+            }
+          >
+            {busy ? "Uninstalling…" : `Uninstall from ${count} device${count === 1 ? "" : "s"}`}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

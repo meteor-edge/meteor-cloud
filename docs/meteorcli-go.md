@@ -166,12 +166,13 @@ from the agent, which follows at most 8 logs at once.
 | `ping` | none | Answers `{"ok": true}`; `meteorcli doctor` checks that the helper runs and accepts the agent |
 | `power.reboot`, `power.shutdown` | none | `systemctl --no-block reboot` / `poweroff` (answers first) |
 | `logs.read` | `source` (`journal` or `systemd`), `unit`, `lines` (1-10000, default 200), `since` (`15m`, `1h`, `7d`), `grep` (up to 200 printable characters) | `journalctl` with fixed options; returns `lines` |
-| `systemd.install_unit` | `name` (`^[a-z0-9][a-z0-9._-]{0,62}$`, ending `.service`, never `meteorcli*`), `content` (needs `[Service]`, at most 256 KiB), `no_start` | Atomic write to `/etc/systemd/system`, `daemon-reload`, `enable`, `restart` |
+| `systemd.install_unit` | `name` (`^[a-z0-9][a-z0-9._-]{0,62}$`, ending `.service`, never `meteorcli*`), `content` (needs `[Service]`, at most 256 KiB), `no_start` | Atomic write to `/etc/systemd/system`, `daemon-reload`, `enable`, `restart`; removes `/opt/meteor/apps/<name>` (the files of a bundle version before) |
+| `systemd.install_bundle` | `name` (as `systemd.install_unit`), `artifact` (a zip directly in `/var/lib/meteorcli/artifacts`), `files` (1-2000 `{path, size_bytes, sha256, executable}` from the signed spec: relative paths, no `.`/`..`, no `:` or `\`), `no_start` | Unpacks the listed files into a new `/opt/meteor/apps/<name>/releases/<id>` (root, 0644/0755, `O_EXCL`/`O_NOFOLLOW`), checking size and SHA-256 while writing; an extra, missing, changed, linked or duplicate entry fails it before anything changes. A release still there and still matching is reused (a rollback). Then swaps the `current` symlink, keeps that release and the one before, and installs the zip's root entry `name` as `systemd.install_unit` does (10 min) |
 | `users.set_password` | `username` (`^[a-z_][a-z0-9_-]{0,31}$`, not `root`, `meteor` or another system account), `password` (8-128 characters, no control characters) | `chpasswd` with the password on stdin; the user must exist |
 | `users.add` | `username`, `password` (as above), `sudo`, `authorized_key` (one SSH public key line) | `useradd -m -s /bin/bash`, `chpasswd`, optional `/etc/sudoers.d/90-meteorcli-<user>` (0440, `NOPASSWD:ALL`) and `~/.ssh/authorized_keys`; a failure half way removes the user again |
 | `docker.ps`, `docker.inspect`, `docker.stats` | `inspect`: `names` (1-20 container names) | The Python observer's fixed `docker ps -a`, `docker inspect -f <template>` and `docker stats --no-stream` commands; returns their output, which the agent parses |
 | `logs.warnings` | `after_cursor` (optional journal cursor) | `journalctl --priority=warning --output=json`, at most 200 entries (the last 10 minutes without a cursor); returns message (cut to 1000 characters), priority, unit, source, time and cursor |
-| `systemd.control` | `unit` (as `systemd.install_unit`, never `meteorcli*`), `action` (`is_active`, `restart`, `remove`) | `systemctl is-active --quiet` (answers `active`), `restart`, or `disable --now` plus deleting the unit file |
+| `systemd.control` | `unit` (as `systemd.install_unit`, never `meteorcli*`), `action` (`is_active`, `restart`, `remove`) | `systemctl is-active --quiet` (answers `active`), `restart`, or `disable --now` plus deleting the unit file and `/opt/meteor/apps/<name>` |
 | `docker.load` | `path` (a file directly in `/var/lib/meteorcli/artifacts`, symlinks resolved and checked) | `docker load -i` (15 min) |
 | `docker.run` | `name`, `image` (no leading `-`), `restart` (`no`, `always`, `unless-stopped`, `on-failure[:N]`), `ports` (`-p` values), `env` (names `^[A-Za-z_][A-Za-z0-9_.-]*$`, values without line breaks), `token_file` (a `token` under `/var/lib/meteorcli/app-credentials/<dir>/`), `command` (container arguments), `pull_never` | Prepares the environment in a 0600 `--env-file` in the helper's private `/tmp` (never on the command line), then `docker rm -f` and `docker run -d [--pull never]` (15 min, for the pull) |
 | `docker.health`, `docker.remove` | `name` | `docker inspect -f '{{.State.Running}}\|{{.State.Status}}\|{{.State.ExitCode}}\|<health>'` (never env or labels) / `docker rm -f` |
@@ -188,8 +189,10 @@ from the agent, which follows at most 8 logs at once.
 | `ssh.authorized_keys` | `gateway_key`, `gateway_key_retired`, `ca_key`, `principal` | Keeps the managed lines in the `ssh_user`'s `~/.ssh/authorized_keys` (the gateway key, `cert-authority,principals="…" <ca> meteorcloud-ca`); the user comes from `config.json`, never the request, and is never root or a system account. Answers the CA the user trusts. An empty request changes nothing |
 | `compose.services`, `compose.up`, `compose.ps`, `compose.down` | `project` (`^[a-z0-9][a-z0-9_-]{0,62}$`), `file`, `env_file`, `override_file` (each directly in `/var/lib/meteorcli/compose/<project>/`), `force_recreate` | `docker compose -p <project> -f <file> [--env-file] config --services` / `[-f override] up -d --remove-orphans [--force-recreate]` (15 min) / `ps -a --format json` / `down --remove-orphans`; `services` and `ps` answer stdout only (warnings stay out of the parsed output) |
 
-**Trust boundary.** `systemd.install_unit` checks the unit's name and shape, not what `ExecStart`
-runs, and `docker.run` / `compose.up` start whatever image or compose file they are given, so
+**Trust boundary.** `systemd.install_unit` and `systemd.install_bundle` check the unit's name and
+shape, not what `ExecStart` runs (a bundle's files are checked against the list the agent sends,
+which comes from the signed spec; they land in a directory only root can write, so no other local
+user can change what a root unit runs), and `docker.run` / `compose.up` start whatever image or compose file they are given, so
 whoever controls the `meteor` user can run commands as root through them (as with Docker on a
 device). The helper builds every docker command itself from typed fields (there is no field for
 `--privileged` or a host mount in `docker.run`) and reads files only from the agent's artifact,
@@ -433,7 +436,8 @@ own goroutine, so a slow image pull never delays a heartbeat. One cycle is the P
    `artifact_sha256`, and reused while `<id>.sha256` matches. A download may take 30 minutes but is
    cut after 5 minutes without data. Progress goes out as `updating` reports (0, every 10 %, 100)
    in heartbeats that carry only `software_report`.
-5. The runtime applies it through the helper (`systemd.install_unit`, `docker.load` and
+5. The runtime applies it through the helper (`systemd.install_unit`, or `systemd.install_bundle` for
+   a systemd item with `spec.files`, `docker.load` and
    `docker.run`, `compose.up`) and checks it right after; a container or unit that is not up fails
    the install. An image from an artifact runs with `--pull never`, so a tag missing from the
    tarball fails instead of being pulled. A compose Deploy replaces the compose file of the one
@@ -462,8 +466,10 @@ credentials are deleted only when verified desired software no longer binds the 
 
 Each report is kept in the outbox (kind `software_report`, one per workload, latest wins). The
 outcome of an install attempt is also sent at once in a heartbeat with only `software_report` and
-removed from the outbox when the server accepted it; health-only reports go with the next regular
-heartbeat. Install outcomes are also announced on `devices/{id}/events` as `deploy.in_sync`,
+removed from the outbox when the server accepted it, and so is a report whose health changed (an
+app address opens only once the server knows the workload is healthy); reports that only repeat the
+state go with the next regular heartbeat. A workload installed while its Docker health check is still
+starting is checked again every 3 seconds, for up to 3 minutes, instead of at the next heartbeat. Install outcomes are also announced on `devices/{id}/events` as `deploy.in_sync`,
 `deploy.failed` or `deploy.rolled_back` (with `workload_key`, `artifact_version`, `health`,
 `error`), once per change. A runtime is a package under `internal/deploy/runtime/` plus one line in
 `internal/deploy/runtimes.go`.
@@ -484,6 +490,19 @@ and the `workload_*` actions (`internal/actions/workload.go`) restart, stop and 
 - **Readings** (`workload.stats`, `docker.disk`) are added just before a snapshot is sent, so they never cause
   one. `docker.disk` runs at most every 30 minutes, or every minute for `workload_snapshot`; it returns totals
   and the sizes of the volumes it was asked for.
+- **Uninstall.** `workload_uninstall` (a deployment's Uninstall) takes the lock, records the desired
+  revision it ended in `uninstalled-software.json` (a desired item of that workload with this revision or
+  an older one is then not installed but reported `failed` with its revision, so a list fetched before the
+  uninstall cannot reinstall it and a server that still wants that revision shows why), and calls the
+  helper's `workload.uninstall`. That checks ownership as `workload.control` does, removes the
+  containers (`docker rm -f`, or `compose down --remove-orphans`) or the unit, then each image those
+  containers ran that no other container uses, and with `delete_data` their volumes that no other
+  container mounts (`-v` / `--volumes`, then `docker volume rm`); for Compose also the project's
+  directory (with `delete_data` and no container left, the project's volumes are found by its
+  compose label while that directory is there). What it keeps (in use, or a failed `rm`) is logged. The agent then drops its applied
+  record, stop record, application token and cached artifact. A workload it does not have is `done`, and
+  so is one applied at a newer revision than the order's (a later Deploy: it is kept). A rollback never
+  restores a revision an uninstall ended.
 - **Stopped** workloads are kept in `workload-stops.json`. Reconcile reports them `in_sync`, health
   `unknown`, `stopped_by_user`, does not apply or health-check them, and stops them again if something
   else started them. Start, restart, or a new Deploy or revision that was applied clears it.
@@ -567,8 +586,9 @@ Without `wg` and `wg-quick` the module waits and looks again every 10 minutes.
   credentials in `/etc/meteorcli/docker` (Python used the agent user's `~/.docker`).
 - Failure texts from Docker read `docker run <name> failed: <docker output>` (Python printed the
   whole command line, which held the environment).
-- Install outcomes are sent at once and kept in the outbox until accepted; health-only reports go
-  with the next heartbeat instead of the same one. Deploy results are also published as
+- Install outcomes and health changes are sent at once and kept in the outbox until accepted; reports
+  that only repeat the state go with the next heartbeat instead of the same one. A workload that is
+  still starting after its install is checked every 3 seconds (up to 3 minutes). Deploy results are also published as
   `deploy.*` events (new, additive).
 - A compose bundle may not contain entries outside the bundle (Python silently stripped `..`), is
   limited to 2000 files and 1 GiB unpacked, and its symlinks are not created. Bundle directories

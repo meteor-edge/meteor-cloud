@@ -69,7 +69,7 @@ def test_a_container_name_defaults_to_the_artifact_name() -> None:
         (_artifact(ArtifactKind.DOCKER, image_ref="x"), {"image": "evil:1"}, [], "override_not_allowed"),
         (_artifact(ArtifactKind.DOCKER), {"secret_env": ["A"]}, [], "override_not_allowed"),
         (_artifact(ArtifactKind.DOCKER), {"env": {"A": "1"}}, ["A"], "invalid_deploy_spec"),
-        (_artifact(ArtifactKind.SYSTEMD), {}, [], "invalid_deploy_spec"),
+        (_artifact(ArtifactKind.SYSTEMD), {"start": "maybe"}, [], "invalid_deploy_spec"),
         (_artifact(ArtifactKind.SYSTEMD, spec={"unit_name": "a.service"}), {}, ["A"], "secrets_not_supported"),
         (_artifact(ArtifactKind.OS_IMAGE), {}, [], "artifact_not_deployable"),
     ],

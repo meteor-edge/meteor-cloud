@@ -4,13 +4,14 @@ import type { Artifact, ArtifactKind } from "@/api/fleet";
 export const ARTIFACT_KINDS: ArtifactKind[] = ["docker", "docker_compose", "systemd", "os_update", "os_image"];
 
 /** Kinds made by uploading a file. Docker images come from registry pushes (or the API). */
-export const UPLOAD_KINDS: ArtifactKind[] = ["docker_compose", "systemd", "os_update", "os_image"];
+// Stacks are built in the stack builder, not uploaded.
+export const UPLOAD_KINDS: ArtifactKind[] = ["systemd", "os_update", "os_image"];
 
 export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Image",
   os_update: "OS update",
   docker: "Docker image",
-  docker_compose: "Docker Compose",
+  docker_compose: "Stack",
   systemd: "systemd",
 };
 
@@ -18,7 +19,7 @@ export const ARTIFACT_KIND_SECTION_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Images",
   os_update: "OS updates",
   docker: "Docker images",
-  docker_compose: "Docker Compose",
+  docker_compose: "Stacks",
   systemd: "systemd Units",
 };
 
@@ -56,9 +57,14 @@ export function parseSpecText(
   return { error: "Install defaults must be a JSON object." };
 }
 
-/** A spec as editable, indented JSON text; empty when there is none. */
+/**
+ * A spec as editable, indented JSON text; empty when there is none. A bundle's `files` are left
+ * out: they describe the content (written by the server from the upload), not a setting.
+ */
 export function specText(spec: Record<string, unknown> | null | undefined): string {
-  return spec ? JSON.stringify(spec, null, 2) : "";
+  if (!spec) return "";
+  const settings = Object.fromEntries(Object.entries(spec).filter(([key]) => key !== "files"));
+  return JSON.stringify(settings, null, 2);
 }
 
 /**
@@ -72,6 +78,35 @@ export function suggestNextVersion(version: string | null | undefined): string {
   const [, head, digits, tail] = match;
   const next = String(Number(digits) + 1).padStart(digits.length, "0");
   return `${head}${next}${tail}`;
+}
+
+/** Whether a version has a number in it: an image tag like "latest" does not. */
+export function hasVersionNumber(version: string): boolean {
+  return /\d/.test(version);
+}
+
+/** Whether ``version`` is already one of ``versions`` (versions are unique regardless of case). */
+export function versionTaken(version: string, versions: readonly string[]): boolean {
+  const wanted = version.trim().toLowerCase();
+  return versions.some((item) => item.toLowerCase() === wanted);
+}
+
+/** Numbers in a version compared as numbers: 1.10 is after 1.9, 10 after 9. */
+function compareVersions(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
+/**
+ * The next free version after the highest numbered one ("1.0.3" → "1.0.4", "7" → "8"), "1" when
+ * there is none; counted further while taken, so it is never a duplicate.
+ */
+export function nextFreeVersion(versions: readonly string[]): string {
+  const numbered = versions.filter(hasVersionNumber).sort(compareVersions);
+  let candidate = numbered.length ? suggestNextVersion(numbered[numbered.length - 1]) : "1";
+  for (let guard = 0; versionTaken(candidate, versions) && guard < 1000; guard += 1) {
+    candidate = suggestNextVersion(candidate);
+  }
+  return candidate;
 }
 
 /** The page listing every version of one artifact; `version` filters to one. */

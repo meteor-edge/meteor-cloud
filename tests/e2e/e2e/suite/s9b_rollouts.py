@@ -329,7 +329,7 @@ def publish_installed(ctx):
     wait_health(ctx, [0], release)
     before = started_at(ctx, 0, container)
 
-    hostname = ctx.app_hostname("installed")
+    hostname = ctx.suggested_hostname(0, f"e2e-{ctx.run_id}-installed")
     published = create_deploy(ctx, release, {"strategy": "immediate"}, [info["id"]],
                               endpoint={"hostname": hostname, "port": port, "protocol": "http"})
     expect(published["status"] == "completed" and rows(published)[info["id"]]["status"] == "skipped",

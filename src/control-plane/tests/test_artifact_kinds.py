@@ -72,6 +72,11 @@ def _upload(client: TestClient, org_id, headers, **fields):
     )
 
 
+def _stack(client: TestClient, org_id, headers, **fields):
+    body = {"name": "stack", "version": "1.0", "services": [{"name": "web", "image": "nginx:alpine"}], **fields}
+    return client.post(f"/api/v1/organizations/{org_id}/artifacts/stacks", headers=headers, json=body)
+
+
 def test_upload_with_spec(client: TestClient, db_session: Session) -> None:
     org, headers = _setup(client, db_session)
 
@@ -101,7 +106,8 @@ def test_upload_without_spec(client: TestClient, db_session: Session) -> None:
     org, headers = _setup(client, db_session)
     uploaded = _upload(client, org.id, headers)
     assert uploaded.status_code == 201, uploaded.text
-    assert uploaded.json()["spec"] is None
+    # Nobody has to give the unit name: it is the file's.
+    assert uploaded.json()["spec"] == {"unit_name": "camera.service", "start": True}
 
 
 def test_upload_refuses_a_spec_that_does_not_fit_the_kind(
@@ -109,7 +115,7 @@ def test_upload_refuses_a_spec_that_does_not_fit_the_kind(
 ) -> None:
     org, headers = _setup(client, db_session)
 
-    wrong = _upload(client, org.id, headers, spec='{"container_name": "web"}')
+    wrong = _upload(client, org.id, headers, spec='{"start": "maybe"}')
     assert wrong.status_code == 422
     assert wrong.json()["error"]["code"] == "invalid_artifact_spec"
 
@@ -133,7 +139,7 @@ def test_upload_refuses_a_spec_that_does_not_fit_the_kind(
 def test_list_filters_by_kind_and_source(client: TestClient, db_session: Session) -> None:
     org, headers = _setup(client, db_session)
     assert _upload(client, org.id, headers).status_code == 201
-    assert _upload(client, org.id, headers, kind="docker_compose", name="stack").status_code == 201
+    assert _stack(client, org.id, headers).status_code == 201
     url = f"/api/v1/organizations/{org.id}/artifacts"
 
     assert client.get(url, headers=headers, params={"kind": "systemd"}).json()["total"] == 1

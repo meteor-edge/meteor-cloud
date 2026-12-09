@@ -11,7 +11,13 @@ export function workloadKey(workload: Workload): string {
   return String(spec.project_name ?? "");
 }
 
-export type HostPort = { port: number; loopbackOnly: boolean; protocol: string };
+export type HostPort = {
+  port: number;
+  loopbackOnly: boolean;
+  protocol: string;
+  /** The port inside the container that the device port forwards to. */
+  containerPort?: string;
+};
 
 /** Host ports from Docker's `ports` short syntax (`8080:80`, `127.0.0.1:8080:80`, `53:53/udp`). */
 export function dockerHostPorts(spec: Record<string, unknown> | null | undefined): HostPort[] {
@@ -40,15 +46,41 @@ export function dockerHostPorts(spec: Record<string, unknown> | null | undefined
       port,
       protocol: protocol.toLowerCase(),
       loopbackOnly: hostIp === "127.0.0.1" || hostIp === "::1" || hostIp === "localhost",
+      containerPort: parts[1],
     });
   }
   return result;
 }
 
-/** Port to prefill for "Publish on the internet": the first reachable TCP host port of a docker workload. */
+/** A device port the app maps, which a public address can reach. */
+export type PublishablePort = HostPort & { service?: string };
+
+/**
+ * Device ports a public address can point at: a container's TCP host ports, or those of a stack's
+ * services (a stack from the stack builder; an uploaded Compose file is not read). Null when the
+ * console cannot tell (an uploaded Compose file): then any port may be typed.
+ */
+export function publishablePorts(workload: Workload | undefined): PublishablePort[] | null {
+  if (!workload) return null;
+  if (workload.kind === "docker") {
+    return dockerHostPorts(workload.spec).filter((p) => p.protocol === "tcp");
+  }
+  const services = Array.isArray(workload.spec?.services)
+    ? (workload.spec.services as { name?: unknown; ports?: unknown }[])
+    : [];
+  if (workload.kind === "docker_compose" && services.length > 0) {
+    return services.flatMap((service) =>
+      dockerHostPorts({ ports: service.ports })
+        .filter((p) => p.protocol === "tcp")
+        .map((p) => ({ ...p, service: String(service.name ?? "") })),
+    );
+  }
+  return null;
+}
+
+/** Port to prefill for "Publish on the internet": the first reachable TCP port the app maps on the device. */
 export function suggestedEndpointPort(workload: Workload | undefined): string {
-  if (!workload || workload.kind !== "docker") return "";
-  const match = dockerHostPorts(workload.spec).find((p) => p.protocol === "tcp" && !p.loopbackOnly);
+  const match = (publishablePorts(workload) ?? []).find((p) => !p.loopbackOnly);
   return match ? String(match.port) : "";
 }
 
@@ -65,20 +97,23 @@ export function checkEndpointPort(
 ): PortCheck {
   if (!workload || !Number.isInteger(port) || port < 1 || port > 65535) return null;
   const key = workloadKey(workload);
-  if (workload.kind === "docker") {
-    const tcp = dockerHostPorts(workload.spec).filter((p) => p.protocol === "tcp");
+  const tcp = publishablePorts(workload);
+  if (tcp !== null) {
+    const owner = workload.kind === "docker" ? "This container" : "This stack";
     const match = tcp.find((p) => p.port === port);
     if (tcp.length === 0) {
       return {
         level: "error",
-        message:
-          'This container publishes no fixed TCP host port, so nothing on the device listens on it. Add a ports entry such as "8080:80".',
+        message: `${owner} maps no port on the device, so nothing there listens on ${port}. Map one below (device port → container port).`,
       };
     }
     if (!match) {
+      const inside = tcp.find((p) => p.containerPort === String(port));
       return {
         level: "error",
-        message: `This container publishes host port ${tcp.map((p) => p.port).join(", ")}; use that, not the container port.`,
+        message: inside
+          ? `${port} is the port inside the container; on the device it is ${inside.port}. Publish ${inside.port}.`
+          : `${owner} maps device port ${tcp.map((p) => p.port).join(", ")}; publish one of those, or map ${port} first.`,
       };
     }
     if (match?.loopbackOnly) {

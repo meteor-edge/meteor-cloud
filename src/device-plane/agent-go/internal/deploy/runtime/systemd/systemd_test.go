@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"meteorcloud/meteorcli/internal/deploy/runtime"
@@ -64,5 +66,43 @@ func TestApplyAndCheck(t *testing.T) {
 	}
 	if _, err := r.Apply(context.Background(), runtime.Workload{Key: "x", Spec: runtime.Spec{}, Artifact: "/missing"}); err == nil {
 		t.Fatal("missing unit file accepted")
+	}
+}
+
+func TestApplyBundle(t *testing.T) {
+	zip := filepath.Join(t.TempDir(), "bundle")
+	_ = os.WriteFile(zip, []byte("PK"), 0o600)
+	f := &fake{active: true}
+	r := Runtime{Helper: f}
+	sum := "aa00000000000000000000000000000000000000000000000000000000000000"
+	// The spec as the server sends it (json.Number sizes) and as a rollback reads it back (float64).
+	for _, size := range []any{json.Number("12"), float64(12)} {
+		w := runtime.Workload{Key: "demo.service", Artifact: zip, Spec: runtime.Spec{
+			"unit_name": "demo.service",
+			"files": []any{
+				map[string]any{"path": "bin/run.sh", "size_bytes": size, "sha256": sum, "executable": true},
+				map[string]any{"path": "app.conf", "size_bytes": size, "sha256": strings.ToUpper(sum)},
+			}}}
+		if res, err := r.Apply(context.Background(), w); err != nil || res.Health.Status != runtime.Healthy {
+			t.Fatalf("Apply = %+v, %v", res, err)
+		}
+		var req helper.InstallBundleRequest
+		_ = json.Unmarshal(f.last["systemd.install_bundle"], &req)
+		want := []helper.UnitBundleFile{{Path: "bin/run.sh", Size: 12, SHA256: sum, Executable: true}, {Path: "app.conf", Size: 12, SHA256: sum}}
+		if req.Name != "demo.service" || req.Artifact != zip || req.NoStart || !slices.Equal(req.Files, want) {
+			t.Fatalf("install %+v", req)
+		}
+	}
+	if _, ok := f.last["systemd.install_unit"]; ok {
+		t.Fatal("a bundle went to install_unit")
+	}
+	bad := runtime.Workload{Key: "demo.service", Artifact: zip, Spec: runtime.Spec{"files": []any{map[string]any{"path": "x"}}}}
+	if _, err := r.Apply(context.Background(), bad); err == nil || !strings.Contains(err.Error(), "Invalid unit bundle file entry") {
+		t.Fatalf("bad entry: %v", err)
+	}
+	missing := runtime.Workload{Key: "demo.service", Artifact: zip + ".gone", Spec: runtime.Spec{"files": []any{
+		map[string]any{"path": "x", "size_bytes": float64(1), "sha256": sum}}}}
+	if _, err := r.Apply(context.Background(), missing); err == nil || !strings.Contains(err.Error(), "Unit bundle not found") {
+		t.Fatalf("missing artifact: %v", err)
 	}
 }

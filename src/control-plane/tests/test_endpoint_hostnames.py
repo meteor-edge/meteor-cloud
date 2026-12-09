@@ -56,8 +56,12 @@ def test_dns_label_and_suggestion() -> None:
     ("hostname", "reason"),
     [
         ("shop.kiosk-12.acme.meteor-edge.com", "available"),
-        ("shop.acme.meteor-edge.com", "available"),
-        ("www.acme.meteor-edge.com", "available"),
+        # A name of its own must carry the device (its MAC suffix or name).
+        ("shop.acme.meteor-edge.com", "no_device"),
+        ("www.acme.meteor-edge.com", "no_device"),
+        ("shop-kiosk-12.acme.meteor-edge.com", "available"),
+        ("kiosk-12.acme.meteor-edge.com", "available"),
+        ("shopkiosk-12.acme.meteor-edge.com", "no_device"),
         ("shop.globex.meteor-edge.com", "not_yours"),
         ("shop.meteor-edge.com", "invalid"),
         ("shop.kiosk-12.globex.meteor-edge.com", "not_yours"),
@@ -76,11 +80,12 @@ def test_hostname_rules(hostname: str, reason: str) -> None:
 
 
 def test_short_names_need_the_setting() -> None:
-    assert _reason("shop.meteor-edge.com", short=True) == "available"
+    assert _reason("shop-kiosk-12.meteor-edge.com", short=True) == "available"
+    assert _reason("shop.meteor-edge.com", short=True) == "no_device"
     assert _reason("www.meteor-edge.com", short=True) == "reserved"
     assert _reason("my.meteor-edge.com", short=True) == "reserved"
     # Organization addresses work the same with the setting on.
-    assert _reason("shop.acme.meteor-edge.com", short=True) == "available"
+    assert _reason("shop-kiosk-12.acme.meteor-edge.com", short=True) == "available"
     assert _reason("shop.globex.meteor-edge.com", short=True) == "not_yours"
 
 
@@ -89,6 +94,24 @@ def test_reserved_organization_slug_cannot_have_custom_names(org: str) -> None:
     assert _reason(f"shop.{org}.meteor-edge.com", org=org) == "reserved"
     # Its suggested addresses are unchanged.
     assert _reason(f"shop.kiosk-12.{org}.meteor-edge.com", org=org) == "available"
+
+
+def test_mac_suffix_names_the_device() -> None:
+    def reason(hostname: str) -> str:
+        try:
+            validate_hostname(
+                hostname, apps_base_domain=DOMAIN, org_slug="acme", device_name="Kiosk 12", device_part="2b7e0b"
+            )
+        except HostnameRejected as exc:
+            # The message shows the name with this device's MAC suffix added.
+            assert exc.reason != "no_device" or "-2b7e0b.acme.meteor-edge.com" in exc.message
+            return exc.reason
+        return "available"
+
+    assert reason("shop-2b7e0b.acme.meteor-edge.com") == "available"
+    assert reason("shop-kiosk-12.acme.meteor-edge.com") == "available"
+    assert reason("shop-aaaaaa.acme.meteor-edge.com") == "no_device"
+    assert reason("shop.acme.meteor-edge.com") == "no_device"
 
 
 def test_rejections_are_validation_errors() -> None:
@@ -119,6 +142,7 @@ def test_suggestion_check_and_create(client: TestClient, db_session: Session) ->
         "custom_domain": f"{org.slug}.{DOMAIN}",
         "hostname": expected,
         "available": True,
+        "device_part": "dd1001",
     }
 
     def check(hostname: str) -> dict:
@@ -129,7 +153,8 @@ def test_suggestion_check_and_create(client: TestClient, db_session: Session) ->
         return response.json()
 
     assert check(expected)["available"] is True
-    assert check(f"shop.{org.slug}.{DOMAIN}")["available"] is True
+    assert check(f"shop-dd1001.{org.slug}.{DOMAIN}")["available"] is True
+    assert check(f"shop.{org.slug}.{DOMAIN}")["reason"] == "no_device"
     assert check(f"shop.{DOMAIN}")["reason"] == "invalid"
     assert check(f"shop.someone-else.{DOMAIN}")["reason"] == "not_yours"
     assert check(f"www.{DOMAIN}")["reason"] == "reserved"
@@ -142,7 +167,7 @@ def test_suggestion_check_and_create(client: TestClient, db_session: Session) ->
     custom = client.post(
         base,
         headers=headers,
-        json={"device_id": device["device_id"], "hostname": f"shop.{org.slug}.{DOMAIN}", "port": 8080},
+        json={"device_id": device["device_id"], "hostname": f"shop-dd1001.{org.slug}.{DOMAIN}", "port": 8080},
     )
     assert custom.status_code == 201, custom.text
     short = client.post(
@@ -195,7 +220,7 @@ def test_same_custom_name_in_two_organizations(client: TestClient, db_session: S
         client.post(
             f"/api/v1/organizations/{org.id}/endpoints",
             headers=headers,
-            json={"device_id": device["device_id"], "hostname": f"shop.{org.slug}.{DOMAIN}", "port": 80},
+            json={"device_id": device["device_id"], "hostname": f"shop-dd1002.{org.slug}.{DOMAIN}", "port": 80},
         ).status_code
         == 201
     )
@@ -206,13 +231,13 @@ def test_same_custom_name_in_two_organizations(client: TestClient, db_session: S
     foreign = client.get(
         f"{base}/hostname-check",
         headers=other_headers,
-        params={"device_id": other_device["device_id"], "hostname": f"shop.{org.slug}.{DOMAIN}"},
+        params={"device_id": other_device["device_id"], "hostname": f"shop-dd1002.{org.slug}.{DOMAIN}"},
     ).json()
     assert foreign["reason"] == "not_yours"
     own = client.get(
         f"{base}/hostname-check",
         headers=other_headers,
-        params={"device_id": other_device["device_id"], "hostname": f"shop.globex.{DOMAIN}"},
+        params={"device_id": other_device["device_id"], "hostname": f"shop-dd1003.globex.{DOMAIN}"},
     ).json()
     assert own["available"] is True
     suggestion = client.get(
@@ -237,7 +262,7 @@ def test_short_names_when_allowed_are_shared_by_all_organizations(
     ).json()
     assert suggestion["custom_domain"] == DOMAIN
     created = client.post(
-        base, headers=headers, json={"device_id": device["device_id"], "hostname": f"shop.{DOMAIN}", "port": 80}
+        base, headers=headers, json={"device_id": device["device_id"], "hostname": f"shop-dd1002.{DOMAIN}", "port": 80}
     )
     assert created.status_code == 201, created.text
 
@@ -245,9 +270,16 @@ def test_short_names_when_allowed_are_shared_by_all_organizations(
     result = client.get(
         f"/api/v1/organizations/{other_org.id}/endpoints/hostname-check",
         headers=other_headers,
-        params={"device_id": other_device["device_id"], "hostname": f"shop.{DOMAIN}"},
+        params={"device_id": other_device["device_id"], "hostname": f"shop-dd1002.{DOMAIN}"},
     ).json()
-    assert result["reason"] == "taken"
+    # The name carries the first device, so another device can never ask for it.
+    assert result["reason"] == "no_device"
+    taken = client.get(
+        f"{base}/hostname-check",
+        headers=headers,
+        params={"device_id": device["device_id"], "hostname": f"shop-dd1002.{DOMAIN}"},
+    ).json()
+    assert taken["reason"] == "taken"
 
 
 def test_existing_short_name_keeps_working(client: TestClient, db_session: Session) -> None:
@@ -258,7 +290,7 @@ def test_existing_short_name_keeps_working(client: TestClient, db_session: Sessi
     endpoint = client.post(
         base,
         headers=headers,
-        json={"device_id": device["device_id"], "hostname": f"old.{org.slug}.{DOMAIN}", "port": 80},
+        json={"device_id": device["device_id"], "hostname": f"old-dd1006.{org.slug}.{DOMAIN}", "port": 80},
     ).json()
     legacy = f"old.{DOMAIN}"
     row = db_session.get(ApplicationEndpoint, uuid.UUID(endpoint["id"]))
@@ -276,7 +308,9 @@ def test_existing_short_name_keeps_working(client: TestClient, db_session: Sessi
     assert same.json()["hostname"] == legacy
     other_short = client.patch(f"{base}/{endpoint['id']}", headers=headers, json={"hostname": f"new.{DOMAIN}"})
     assert other_short.status_code == 422
-    moved = client.patch(f"{base}/{endpoint['id']}", headers=headers, json={"hostname": f"new.{org.slug}.{DOMAIN}"})
+    moved = client.patch(
+        f"{base}/{endpoint['id']}", headers=headers, json={"hostname": f"new-dd1006.{org.slug}.{DOMAIN}"}
+    )
     assert moved.status_code == 200, moved.text
 
 
@@ -312,7 +346,7 @@ def test_routing_requests_one_certificate_per_device_or_organization(client: Tes
     for hostname, port in (
         (f"a.router-pi.{org.slug}.{DOMAIN}", 80),
         (f"b.router-pi.{org.slug}.{DOMAIN}", 81),
-        (f"friendly.{org.slug}.{DOMAIN}", 82),
+        (f"friendly-dd1005.{org.slug}.{DOMAIN}", 82),
     ):
         response = client.post(
             base, headers=headers, json={"device_id": device["device_id"], "hostname": hostname, "port": port}
@@ -325,7 +359,7 @@ def test_routing_requests_one_certificate_per_device_or_organization(client: Tes
     assert certificates == {
         f"Host(`a.router-pi.{org.slug}.{DOMAIN}`)": f"*.router-pi.{org.slug}.{DOMAIN}",
         f"Host(`b.router-pi.{org.slug}.{DOMAIN}`)": f"*.router-pi.{org.slug}.{DOMAIN}",
-        f"Host(`friendly.{org.slug}.{DOMAIN}`)": f"*.{org.slug}.{DOMAIN}",
+        f"Host(`friendly-dd1005.{org.slug}.{DOMAIN}`)": f"*.{org.slug}.{DOMAIN}",
     }
 
 
@@ -345,7 +379,7 @@ def test_own_address_only_counts_on_its_own_device(client: TestClient, db_sessio
     device = _register_device(client, token, name="pi", mac="aa:bb:cc:dd:10:07")
     other = _register_device(client, token, name="pi-2", mac="aa:bb:cc:dd:10:08")
     base = f"/api/v1/organizations/{org.id}/endpoints"
-    hostname = f"own.{org.slug}.{DOMAIN}"
+    hostname = f"own-dd1007.{org.slug}.{DOMAIN}"
     endpoint = client.post(
         base, headers=headers, json={"device_id": device["device_id"], "hostname": hostname, "port": 80}
     ).json()
@@ -358,7 +392,7 @@ def test_own_address_only_counts_on_its_own_device(client: TestClient, db_sessio
         ).json()
 
     assert check(device["device_id"])["available"] is True
-    assert check(other["device_id"])["reason"] == "taken"
+    assert check(other["device_id"])["available"] is False
 
 
 def test_redeploy_keeps_short_address_however_it_is_spelled(client: TestClient, db_session: Session) -> None:
@@ -368,7 +402,9 @@ def test_redeploy_keeps_short_address_however_it_is_spelled(client: TestClient, 
     deployments = f"/api/v1/organizations/{org.id}/deployments"
     body = {"artifact_id": release["id"], "target": {"device_ids": [device["device_id"]]}}
     first = client.post(
-        deployments, headers=headers, json={**body, "endpoint": {"hostname": f"old.{org.slug}.{DOMAIN}", "port": 80}}
+        deployments,
+        headers=headers,
+        json={**body, "endpoint": {"hostname": f"old-dd1009.{org.slug}.{DOMAIN}", "port": 80}},
     )
     assert first.status_code == 201, first.text
     row = db_session.scalar(select(ApplicationEndpoint))
