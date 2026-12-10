@@ -93,6 +93,36 @@ View logs:
 make logs
 ```
 
+## Local database from before the migration squash
+
+The migrations are squashed into one, `0001_initial`. With a database from the older chain the
+backend stops at startup, so the console cannot sign in (`make seed` still works, because it writes
+to PostgreSQL directly). `docker logs meteorcloud-backend-1` shows
+`Can't locate revision identified by '0017_os_update_phase'` (or another old revision).
+
+**Keep the data.** Only for a database at `0017_os_update_phase`, the end of the old chain: its
+schema is the same, so change the recorded revision. It should print `UPDATE 1`:
+
+```bash
+docker exec -i meteorcloud-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE alembic_version SET version_num = '0001_initial' WHERE version_num = '0017_os_update_phase';
+SQL
+make dev
+```
+
+**Start again.** For any other old revision, or when the data does not matter. This deletes all local
+PostgreSQL data, so real devices must be enrolled again:
+
+```bash
+make stop
+docker volume rm meteorcloud_postgres_data
+make dev
+until curl -fsS http://localhost:8000/health; do sleep 2; done  # the backend migrates first
+make seed
+```
+
+On local Kubernetes, recreate the cluster: `make k8s-down`, `make k8s-up`, `make k8s-deploy`.
+
 ## Running services without Docker (optional)
 
 ### Control plane

@@ -31,8 +31,9 @@ make seed      # owner@example.com / dev-password-123; demo fleet + good/fail ar
 
 Stop with `make stop`. More options: [Development](development.md).
 
-The demo fleet contains three devices: one online, one offline, and one never seen. It also
-includes Storefronts and Lab groups plus Raspberry Pi 5 and Intel NUC 13 device types.
+The demo fleet contains five devices in the groups Dev, Staging and Prod, one for each seeded
+device type: Raspberry Pi 4, Raspberry Pi 5, ASUS NUC 16 Pro, NVIDIA Jetson Orin Nano Super and
+NVIDIA Jetson AGX Thor. Three are online, one is offline and one was never seen.
 
 `make seed` also creates **good** and **fail** artifact versions you can Deploy from the console
 (same workload per kind, so a fail Deploy replaces a good one):
