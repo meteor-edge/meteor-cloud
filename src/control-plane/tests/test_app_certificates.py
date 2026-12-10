@@ -215,6 +215,7 @@ def _tls_server(tmp_path: Path, names: list[str], *, days: int = 1) -> tuple[str
         + certificate.public_bytes(serialization.Encoding.PEM)
     )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(pem)
     seen: list[str | None] = []
     context.sni_callback = lambda _socket, name, _context: seen.append(name)
