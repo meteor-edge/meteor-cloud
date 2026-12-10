@@ -4,8 +4,8 @@ Revision ID: 0001_initial
 Revises:
 Create Date: 2026-12-10 00:00:00.000000
 
-Squashed from the former 0001-0017 chain (no production installs existed). Drop and
-recreate any database that still has that chain.
+Squashed from the former 0001-0017 chain (no production installs existed). For a database
+that still has that chain, see docs/development.md.
 
 The catalog is frozen here rather than read from app.authorization: a migration must do
 the same thing whenever it runs, whatever the application code says later. Change the
