@@ -12,11 +12,13 @@ import {
   runApp,
   type AppRun,
   type DeployedApp,
+  type ApplicationEndpoint,
 } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { getRegistry, listImages, listImageTags } from "@/api/registry";
 import { hostAccessProblem } from "@/components/apps/hostAccess";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
+import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { stackHostAccess } from "@/components/fleet/StackHostAccessCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -183,18 +185,17 @@ function RunProgress({
   });
   const device = deployment.data.devices?.[0];
   const state = runState(device);
+  const isThisApp = (item: ApplicationEndpoint) => item.workload_key === run.workload_key;
   const endpoints = useQuery({
     queryKey: ["endpoints", organizationId, deviceId, token],
     queryFn: () => listEndpoints(token, organizationId, deviceId),
     enabled: published && state.done && !state.failed,
-    refetchInterval: (query) =>
-      query.state.data?.some(
-        (item) => item.workload_key === run.workload_key && item.availability === "ready",
-      )
-        ? false
-        : POLL_MS,
+    refetchInterval: (query) => {
+      const shown = query.state.data?.find(isThisApp);
+      return shown?.availability === "ready" && !httpsPending(shown) ? false : POLL_MS;
+    },
   });
-  const endpoint = endpoints.data?.find((item) => item.workload_key === run.workload_key);
+  const endpoint = endpoints.data?.find(isThisApp);
 
   return (
     <div className="space-y-4">
@@ -210,8 +211,11 @@ function RunProgress({
       {published && state.done && !state.failed && endpoint?.availability !== "ready" && (
         <p className="text-sm text-muted-foreground">The public address is being prepared…</p>
       )}
+      {endpoint?.availability === "ready" && httpsPending(endpoint) && (
+        <p className="text-sm text-muted-foreground">{httpsMessage(endpoint)}</p>
+      )}
       <div className="flex flex-wrap gap-2">
-        {endpoint?.availability === "ready" && (
+        {endpoint?.availability === "ready" && !httpsPending(endpoint) && (
           <Button asChild>
             <a href={endpoint.public_url} target="_blank" rel="noreferrer">
               Open URL
