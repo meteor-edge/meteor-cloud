@@ -94,6 +94,8 @@ class EndpointResponse(BaseModel):
     port: int
     enabled: bool
     availability: str
+    # HTTPS: ready | pending | delayed (it failed and is being retried); null when the platform does not check.
+    certificate_status: str | None = None
     public_url: str
     upstream_url: str | None
     created_at: datetime

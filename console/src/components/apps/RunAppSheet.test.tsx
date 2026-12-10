@@ -126,6 +126,34 @@ describe("RunAppSheet", () => {
     });
   });
 
+  it("offers the URL only once HTTPS is set up", async () => {
+    vi.mocked(runApp).mockResolvedValue({
+      workload_key: "web",
+      artifact_id: "art-1",
+      deployment: deployment("succeeded", "healthy"),
+    });
+    vi.mocked(getDeployment).mockResolvedValue(deployment("succeeded", "healthy"));
+    const endpoint = {
+      workload_key: "web",
+      availability: "ready",
+      public_url: "https://web.pi.example.com",
+    };
+    vi.mocked(listEndpoints)
+      .mockResolvedValueOnce([{ ...endpoint, certificate_status: "pending" }] as never)
+      .mockResolvedValue([{ ...endpoint, certificate_status: "ready" }] as never);
+    renderSheet({ image: "web:1.0" });
+    fireEvent.click(await screen.findByLabelText("Public URL"));
+    await screen.findByText("web.pi.example.com");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    expect(await screen.findByText(/Setting up HTTPS/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open URL" })).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: "Open URL" }, { timeout: 8_000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Setting up HTTPS/)).not.toBeInTheDocument();
+  }, 15_000);
+
   it("runs a given image on a chosen device", async () => {
     vi.mocked(runApp).mockRejectedValue(new ApiError(409, "app_exists", "Already runs web."));
     renderSheet({ deviceId: undefined, image: "web:1.0", canPublish: false });

@@ -17,6 +17,7 @@ import { ApiError } from "@/api/http";
 import { getRegistry, listImages, listImageTags } from "@/api/registry";
 import { hostAccessProblem } from "@/components/apps/hostAccess";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
+import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { stackHostAccess } from "@/components/fleet/StackHostAccessCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -189,7 +190,10 @@ function RunProgress({
     enabled: published && state.done && !state.failed,
     refetchInterval: (query) =>
       query.state.data?.some(
-        (item) => item.workload_key === run.workload_key && item.availability === "ready",
+        (item) =>
+          item.workload_key === run.workload_key &&
+          item.availability === "ready" &&
+          !httpsPending(item),
       )
         ? false
         : POLL_MS,
@@ -210,8 +214,11 @@ function RunProgress({
       {published && state.done && !state.failed && endpoint?.availability !== "ready" && (
         <p className="text-sm text-muted-foreground">The public address is being prepared…</p>
       )}
+      {endpoint?.availability === "ready" && httpsPending(endpoint) && (
+        <p className="text-sm text-muted-foreground">{httpsMessage(endpoint)}</p>
+      )}
       <div className="flex flex-wrap gap-2">
-        {endpoint?.availability === "ready" && (
+        {endpoint?.availability === "ready" && !httpsPending(endpoint) && (
           <Button asChild>
             <a href={endpoint.public_url} target="_blank" rel="noreferrer">
               Open URL

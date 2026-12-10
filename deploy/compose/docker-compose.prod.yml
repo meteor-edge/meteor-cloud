@@ -32,6 +32,8 @@ services:
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-*}
       # An app address whose app cannot be reached shows the console's /app-unavailable.html.
       ROUTING_ERROR_PAGE_URL: ${ROUTING_ERROR_PAGE_URL:-http://console:80}
+      # Where to check the app certificates Traefik serves. Only with HTTPS (PLATFORM_DOMAIN).
+      APPS_TLS_CHECK_ADDRESS: ${APPS_TLS_CHECK_ADDRESS-${PLATFORM_DOMAIN:+traefik:443}}
 
   registry:
     restart: unless-stopped
