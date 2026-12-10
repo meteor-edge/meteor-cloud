@@ -1,12 +1,14 @@
 # MeteorCloud
 
-**Self-hosted fleet platform for Linux devices.**
+**Self-hosted fleet platform for Linux devices.** This project is in development.
 
 Enroll machines you own, group them, ship software, watch telemetry, and send commands. You run the cloud; device data stays on your infrastructure.
 
 Website: [meteor-edge.com](https://meteor-edge.com)
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
+![MeteorCloud architecture](docs/images/architecture.jpg)
 
 ## What happens
 
