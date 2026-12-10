@@ -37,7 +37,7 @@ Every artifact has:
 - **`kind`**: how a device applies it. `docker` (a container), `docker_compose`,
   `systemd`, `os_update` (an A/B OS update, [OS updates](os-updates.md)), `os_image`.
   (`firmware`, `configuration` and `other` were removed: nothing
-  installed them; migration 0014 deletes such rows.) `docker`, `docker_compose` and
+  installed them.) `docker`, `docker_compose` and
   `systemd` are the same strings the device agent and signed desired software use for
   workloads.
 - **`source`**: where the content is, exactly one of

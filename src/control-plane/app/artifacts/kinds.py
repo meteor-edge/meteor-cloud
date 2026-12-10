@@ -21,7 +21,7 @@ from app.core.exceptions import ValidationAppError
 
 
 class ArtifactKind(enum.StrEnum):
-    # firmware, configuration and other were removed (migration 0014): nothing installed them.
+    # firmware, configuration and other were removed: nothing installed them.
     # A flashable disk image (.img/.img.xz) for the public OS image API and the imager.
     OS_IMAGE = "os_image"
     # An A/B update of the whole root filesystem for devices already running an A/B image

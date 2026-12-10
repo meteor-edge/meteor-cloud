@@ -93,6 +93,21 @@ View logs:
 make logs
 ```
 
+## Recreate the local database
+
+The migrations are squashed into one, `0001_initial`. A database from the older chain fails with
+`Can't locate revision identified by '0017_os_update_phase'` (or another old revision). Delete it
+and start again; **this deletes all local PostgreSQL data**:
+
+```bash
+make stop
+docker volume rm meteorcloud_postgres_data
+make dev
+make seed
+```
+
+On local Kubernetes, recreate the cluster: `make k8s-down`, `make k8s-up`, `make k8s-deploy`.
+
 ## Running services without Docker (optional)
 
 ### Control plane

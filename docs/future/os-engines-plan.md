@@ -736,7 +736,7 @@ What happens to the old doc (M4): replace `docs/future/mender-friendly-os-ab.md`
 | `app/deployments/service.py:71-73,189-222,417-485` | label; `os_image_skip_reason` (§2.3, strict); rollout normalisation |
 | `app/deployments/rollout.py:222-237,381-397`, `schemas.py:45-95` | `os_image` always phased; timeout on every strategy |
 | `app/adapters/native_deployment.py:88-160` | cancel narrowing by `phase` |
-| `app/deployments/software_schemas.py:75-95`, `software_service.py:295-420` | store `phase` (in the software detail JSON, `0002_software_detail`); adopt the flashed OS (§6.5; required for Kairos) |
+| `app/deployments/software_schemas.py:75-95`, `software_service.py:295-420` | store `phase` (in the software detail JSON); adopt the flashed OS (§6.5; required for Kairos) |
 | `app/devices/capabilities.py:67-87` | normalise `capabilities.os` |
 | `app/core/semver.py` (new) | `min_agent_version` comparison (rules from `A/internal/update/version.go:16-48`) |
 | `app/artifacts/router.py:186-201`, `app/ports/storage.py:31-54`, `adapters/s3_storage.py`, `adapters/filesystem_storage.py`, `app/devices/agent_router.py:175-210` | Range / `206` |

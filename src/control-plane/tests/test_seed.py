@@ -1,13 +1,15 @@
 import hashlib
 import time
 
+import pytest
 from sqlalchemy import select
 
 from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.artifacts.models import Artifact
 from app.devices.models import Device, DeviceGroup, DeviceType
+from app.devices.naming import match_device_type
 from app.tenancy.models import Organization
-from scripts.seed import ORG_SLUG, _demo_artifacts, seed
+from scripts.seed import ORG_SLUG, SEED_DEVICE_TYPES, _demo_artifacts, seed
 
 
 def test_seed_creates_a_repeatable_demo_fleet(db_session, object_storage):
@@ -17,13 +19,23 @@ def test_seed_creates_a_repeatable_demo_fleet(db_session, object_storage):
     organization = db_session.scalar(select(Organization).where(Organization.slug == ORG_SLUG))
     assert organization is not None
 
-    device_names = db_session.scalars(
-        select(Device.name).where(Device.organization_id == organization.id).order_by(Device.name)
+    devices = db_session.execute(
+        select(Device.name, DeviceType.slug, DeviceGroup.slug)
+        .join(DeviceType, Device.device_type_id == DeviceType.id)
+        .join(DeviceGroup, Device.device_group_id == DeviceGroup.id)
+        .where(Device.organization_id == organization.id)
+        .order_by(Device.name)
     ).all()
-    assert device_names == ["lab-prototype-01", "store-display-02", "store-gateway-01"]
-
-    assert db_session.scalars(select(DeviceType).where(DeviceType.organization_id == organization.id)).all()
-    assert db_session.scalars(select(DeviceGroup).where(DeviceGroup.organization_id == organization.id)).all()
+    assert [tuple(row) for row in devices] == [
+        ("dev-orin-nano-01", "jetson-orin-nano-super", "dev"),
+        ("dev-pi4-01", "raspberry-pi-4", "dev"),
+        ("prod-nuc-01", "asus-nuc-16-pro", "prod"),
+        ("prod-thor-01", "jetson-agx-thor", "prod"),
+        ("staging-pi5-01", "raspberry-pi-5", "staging"),
+    ]
+    # Every seeded type and group has a device, and a second run adds none.
+    for model, count in ((DeviceType, 5), (DeviceGroup, 3)):
+        assert len(db_session.scalars(select(model).where(model.organization_id == organization.id)).all()) == count
 
     artifacts = db_session.scalars(
         select(Artifact)
@@ -46,6 +58,26 @@ def test_seed_creates_a_repeatable_demo_fleet(db_session, object_storage):
     images = [row for row in artifacts if row.source == ArtifactSource.EXTERNAL_IMAGE]
     assert sorted(row.image_ref for row in images) == ["busybox:1.36", "nginx:alpine"]
     assert len(object_storage.objects) == 4
+
+
+@pytest.mark.parametrize(
+    ("reported", "slug"),
+    [
+        ("Raspberry Pi 4 Model B Rev 1.5", "raspberry-pi-4"),
+        ("Raspberry Pi 5 Model B Rev 1.1", "raspberry-pi-5"),
+        ("NVIDIA Jetson Orin Nano Engineering Reference Developer Kit Super", "jetson-orin-nano-super"),
+        ("NVIDIA Jetson AGX Thor Developer Kit", "jetson-agx-thor"),
+        ("NVIDIA Jetson Thor Developer Kit", "jetson-agx-thor"),
+        ("NVIDIA Jetson AGX Orin Developer Kit", None),
+    ],
+)
+def test_seeded_device_types_fit_the_models_boards_report(reported: str, slug: str | None):
+    types = [
+        DeviceType(**{key: item[key] for key in ("name", "slug", "manufacturer", "model")})
+        for item in SEED_DEVICE_TYPES
+    ]
+    matched = match_device_type(reported, types)
+    assert (matched.slug if matched else None) == slug
 
 
 def test_seed_restores_missing_artifact_bytes(db_session, object_storage):
