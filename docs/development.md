@@ -117,6 +117,7 @@ PostgreSQL data, so real devices must be enrolled again:
 make stop
 docker volume rm meteorcloud_postgres_data
 make dev
+until curl -fsS http://localhost:8000/health; do sleep 2; done  # the backend migrates first
 make seed
 ```
 
