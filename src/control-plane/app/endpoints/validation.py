@@ -201,14 +201,15 @@ def tls_domain(hostname: str, *, apps_base_domain: str) -> str:
 def org_certificate_domain(
     *, org_slug: str, apps_base_domain: str, reserved: frozenset[str] = frozenset(), allow_short_names: bool = False
 ) -> str | None:
-    """Wildcard certificate of an organization's own names; None when its slug is reserved (it can't have any)."""
+    """Wildcard certificate of an organization's own names; None when it can't have any (reserved slug, or too long)."""
     org = dns_label(org_slug, "org")
     if not allow_short_names and (org in _RESERVED_HOSTS or org in reserved):
         return None
     domain = custom_name_domain(
         org_slug=org_slug, apps_base_domain=apps_base_domain, allow_short_names=allow_short_names
     )
-    return f"*.{domain}"
+    wildcard = f"*.{domain}"
+    return wildcard if len(wildcard) <= _MAX_HOSTNAME_LENGTH else None
 
 
 def assert_wireguard_upstream(host: str, *, client_cidr: str) -> None:

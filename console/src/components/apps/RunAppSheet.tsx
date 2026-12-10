@@ -12,6 +12,7 @@ import {
   runApp,
   type AppRun,
   type DeployedApp,
+  type ApplicationEndpoint,
 } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { getRegistry, listImages, listImageTags } from "@/api/registry";
@@ -184,21 +185,17 @@ function RunProgress({
   });
   const device = deployment.data.devices?.[0];
   const state = runState(device);
+  const isThisApp = (item: ApplicationEndpoint) => item.workload_key === run.workload_key;
   const endpoints = useQuery({
     queryKey: ["endpoints", organizationId, deviceId, token],
     queryFn: () => listEndpoints(token, organizationId, deviceId),
     enabled: published && state.done && !state.failed,
-    refetchInterval: (query) =>
-      query.state.data?.some(
-        (item) =>
-          item.workload_key === run.workload_key &&
-          item.availability === "ready" &&
-          !httpsPending(item),
-      )
-        ? false
-        : POLL_MS,
+    refetchInterval: (query) => {
+      const shown = query.state.data?.find(isThisApp);
+      return shown?.availability === "ready" && !httpsPending(shown) ? false : POLL_MS;
+    },
   });
-  const endpoint = endpoints.data?.find((item) => item.workload_key === run.workload_key);
+  const endpoint = endpoints.data?.find(isThisApp);
 
   return (
     <div className="space-y-4">

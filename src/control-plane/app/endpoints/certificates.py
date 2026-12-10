@@ -128,7 +128,7 @@ def proxy_serves_certificate(address: str, domain: str) -> bool:
     context.verify_mode = ssl.CERT_NONE
     try:
         with (
-            socket.create_connection((host, int(port)), timeout=CONNECT_TIMEOUT_SECONDS) as raw,
+            socket.create_connection((host.strip("[]"), int(port)), timeout=CONNECT_TIMEOUT_SECONDS) as raw,
             context.wrap_socket(raw, server_hostname=certificate_host(domain)) as tls,
         ):
             der = tls.getpeercert(binary_form=True)
@@ -141,7 +141,8 @@ def proxy_serves_certificate(address: str, domain: str) -> bool:
         names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     except x509.ExtensionNotFound:
         return False
-    return domain in names.get_values_for_type(x509.DNSName) and certificate.not_valid_after_utc > datetime.now(UTC)
+    current = certificate.not_valid_before_utc <= datetime.now(UTC) < certificate.not_valid_after_utc
+    return current and domain in names.get_values_for_type(x509.DNSName)
 
 
 def check_certificates(

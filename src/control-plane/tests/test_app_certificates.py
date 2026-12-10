@@ -184,6 +184,8 @@ def test_organization_certificate_domain() -> None:
     # A reserved slug can't have names of its own, so it needs no certificate for them.
     assert org_certificate_domain(org_slug="api", apps_base_domain=DOMAIN) is None
     assert org_certificate_domain(org_slug="my", apps_base_domain=DOMAIN, reserved=frozenset({"my"})) is None
+    # No name fits under it, and the row would not fit its column.
+    assert org_certificate_domain(org_slug="o" * 63, apps_base_domain=f"{'x' * 187}.com") is None
 
 
 def test_no_app_can_take_the_certificate_route() -> None:
@@ -193,7 +195,9 @@ def test_no_app_can_take_the_certificate_route() -> None:
         )
 
 
-def _tls_server(tmp_path: Path, names: list[str], *, days: int = 1) -> tuple[str, list[str | None]]:
+def _tls_server(
+    tmp_path: Path, names: list[str], *, days: int = 1, starts: int = -10, host: str = "127.0.0.1"
+) -> tuple[str, list[str | None]]:
     """A one-connection TLS server with a self-signed certificate; returns its address and the SNI it saw."""
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test")])
@@ -204,7 +208,7 @@ def _tls_server(tmp_path: Path, names: list[str], *, days: int = 1) -> tuple[str
         .issuer_name(subject)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(now - timedelta(days=10))
+        .not_valid_before(now + timedelta(days=starts))
         .not_valid_after(now + timedelta(days=days))
         .add_extension(x509.SubjectAlternativeName([x509.DNSName(name) for name in names]), critical=False)
         .sign(key, hashes.SHA256())
@@ -219,7 +223,7 @@ def _tls_server(tmp_path: Path, names: list[str], *, days: int = 1) -> tuple[str
     context.load_cert_chain(pem)
     seen: list[str | None] = []
     context.sni_callback = lambda _socket, name, _context: seen.append(name)
-    listener = socket.create_server(("127.0.0.1", 0))
+    listener = socket.create_server((host, 0), family=socket.AF_INET6 if ":" in host else socket.AF_INET)
 
     def serve() -> None:
         with listener:
@@ -229,7 +233,8 @@ def _tls_server(tmp_path: Path, names: list[str], *, days: int = 1) -> tuple[str
                 tls.recv(1)
 
     threading.Thread(target=serve, daemon=True).start()
-    return f"127.0.0.1:{listener.getsockname()[1]}", seen
+    shown = f"[{host}]" if ":" in host else host
+    return f"{shown}:{listener.getsockname()[1]}", seen
 
 
 def test_proxy_check_reads_the_served_certificate(tmp_path: Path) -> None:
@@ -238,13 +243,27 @@ def test_proxy_check_reads_the_served_certificate(tmp_path: Path) -> None:
     assert proxy_serves_certificate(address, domain) is True
     assert seen == [f"_certificate.acme.{DOMAIN}"]
 
-    # Traefik's own certificate, then one that ran out.
+    # Traefik's own certificate, then one that ran out and one that is not valid yet.
     address, _ = _tls_server(tmp_path, ["abc.traefik.default"])
     assert proxy_serves_certificate(address, domain) is False
     address, _ = _tls_server(tmp_path, [domain], days=-1)
+    assert proxy_serves_certificate(address, domain) is False
+
+    address, _ = _tls_server(tmp_path, [domain], days=3, starts=2)
     assert proxy_serves_certificate(address, domain) is False
 
     with socket.create_server(("127.0.0.1", 0)) as listener:
         closed = f"127.0.0.1:{listener.getsockname()[1]}"
     with pytest.raises(ProxyUnreachable):
         proxy_serves_certificate(closed, domain)
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6")
+def test_proxy_check_accepts_an_ipv6_address(tmp_path: Path) -> None:
+    domain = f"*.acme.{DOMAIN}"
+    try:
+        address, _ = _tls_server(tmp_path, [domain], host="::1")
+    except OSError:
+        pytest.skip("no IPv6 loopback")
+    assert address.startswith("[::1]:")
+    assert proxy_serves_certificate(address, domain) is True

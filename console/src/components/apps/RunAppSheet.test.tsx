@@ -138,9 +138,11 @@ describe("RunAppSheet", () => {
       availability: "ready",
       public_url: "https://web.pi.example.com",
     };
+    // A second address of the same app that is ready must not stop the wait for the one shown.
+    const other = { ...endpoint, certificate_status: "ready" };
     vi.mocked(listEndpoints)
-      .mockResolvedValueOnce([{ ...endpoint, certificate_status: "pending" }] as never)
-      .mockResolvedValue([{ ...endpoint, certificate_status: "ready" }] as never);
+      .mockResolvedValueOnce([{ ...endpoint, certificate_status: "pending" }, other] as never)
+      .mockResolvedValue([{ ...endpoint, certificate_status: "ready" }, other] as never);
     renderSheet({ image: "web:1.0" });
     fireEvent.click(await screen.findByLabelText("Public URL"));
     await screen.findByText("web.pi.example.com");
