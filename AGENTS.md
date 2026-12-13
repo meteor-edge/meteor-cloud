@@ -38,6 +38,8 @@ Shortcuts: pin Redis to **7.2**; Mosquitto is the default MQTT broker; EMQX **5.
 
 ## Directory notes
 
+These folders have their own `AGENTS.md`: read it before you work there. `src/control-plane/`, `src/device-plane/agent-go/`, `console/`, `deploy/`.
+
 | Path | Rule |
 | --- | --- |
 | `console/` | Browser → control-plane HTTP only. Never call the data plane or import device code. |
@@ -54,9 +56,21 @@ Shortcuts: pin Redis to **7.2**; Mosquitto is the default MQTT broker; EMQX **5.
 - Never commit secrets, credentials, private keys, tokens, or real env files that contain them.
 - Preserve existing HTTP/MQTT compatibility unless a breaking change is explicitly requested.
 - Add or update tests for behavior changes.
-- When install, config, contracts, or operator workflows change, update the matching page under `docs/` ([docs/README.md](docs/README.md)).
+- When install, config, contracts, CLI, or operator workflows change, update the matching page under `docs/` ([docs/README.md](docs/README.md)) in the same change. Keep it short and actionable. Edit an existing page rather than adding one. Leave refactors and internal renames out of docs.
 - Run the relevant tests (`make test`, or `make backend-test` / `data-api-test` / `sdk-test` / `agent-test` / `agent-contract-test` / `console-test` / `make check-plane-imports`). Report exactly what ran and what did not.
 - Do not claim tests, deploys, or installs succeeded unless they actually ran and passed.
+
+## Keeping these instructions useful
+
+Every line here is read at the start of every agent session, so keep it short and true.
+
+- When an agent repeats a mistake or a lesson is learned the hard way, record it in the narrowest place that fits:
+  - a rule for the whole repo goes in this file
+  - a rule for one folder goes in that folder's `AGENTS.md`
+  - a procedure of several steps goes in a skill under `.claude/skills/`
+  - a fact a test, linter or CI check could enforce goes there instead of in prose
+- Never put personal or lab details in the repo: IPs, accounts, DNS zone IDs, passwords.
+- Link to `docs/` instead of copying it. Delete rules that no longer hold.
 
 ## Cursor Cloud
 

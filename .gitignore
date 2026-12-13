@@ -104,3 +104,6 @@ deploy/compose/backups/
 
 # Runtime pid files (e.g. a local meteorcli run)
 *.pid
+
+# Claude Code personal settings (shared ones are in .claude/settings.json)
+.claude/settings.local.json
