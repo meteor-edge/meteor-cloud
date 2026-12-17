@@ -100,7 +100,7 @@ def tenancy(ctx):
     device_a = ctx.data["devices"][0]["id"]
     blob = ctx.data["blob"]["id"]
     org_a = ctx.data["org_id"]
-    # Valid for device 1, so only the organization check can refuse it.
+    # Valid for device 1 and on a port none of its apps use, so only the organization check can refuse it.
     steal_hostname = f"steal-{ctx.device_public_id(0)}.{ctx.cfg.apps_base_domain}"
     attempts = {
         "list org A devices": outsider.status("GET", ctx.org_path("/devices")),
@@ -113,7 +113,7 @@ def tenancy(ctx):
             "POST", ctx.org_path(f"/devices/{device_a}/shell-sessions", org=org_b)),
         "endpoint in org B on org A device": outsider.status(
             "POST", ctx.org_path("/endpoints", org=org_b),
-            json_body={"device_id": device_a, "hostname": steal_hostname, "port": 8080}),
+            json_body={"device_id": device_a, "hostname": steal_hostname, "port": 18099}),
         "revoke org A device": outsider.status("POST", ctx.org_path(f"/devices/{device_a}/connectivity/revoke")),
     }
     allowed = {k: v for k, v in attempts.items() if v < 400}
