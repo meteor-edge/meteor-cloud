@@ -142,7 +142,14 @@ export function existingEndpointFor(
 ): ApplicationEndpoint | undefined {
   if (!workload) return undefined;
   const key = workloadKey(workload);
-  if (!key) return undefined;
+  return key ? endpointOfWorkload(key, endpoints) : undefined;
+}
+
+/** As existingEndpointFor, for a workload key that is already known. */
+export function endpointOfWorkload(
+  key: string,
+  endpoints: ApplicationEndpoint[],
+): ApplicationEndpoint | undefined {
   // Same order as the API: enabled rows first, then by hostname.
   return endpoints
     .filter((e) => e.workload_key === key)

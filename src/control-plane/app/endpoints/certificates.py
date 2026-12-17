@@ -1,11 +1,12 @@
 """HTTPS certificates of app addresses: asked for early, checked, and asked for again when they fail.
 
-Traefik gets the certificates. It asks for one when a route needs it, so the first app of an
-organization would open with a browser warning for a minute or two, and it asks again after a failure
-only when its configuration changes. This module keeps one row per wildcard certificate:
+Traefik gets the certificates. It asks for one when a route needs it, so the first app would open
+with a browser warning for a minute or two, and it asks again after a failure only when its
+configuration changes. This module keeps one row per wildcard certificate (``*.<domain>``, plus those
+of addresses from before public IDs):
 
-- an organization with a device on the private network gets its ``*.<org>.<domain>`` route before
-  its first app (``requests``, used by the routing document);
+- once a device is on the private network, ``*.<domain>`` gets a route before the first app
+  (``requests``, used by the routing document);
 - a background check looks at the certificate the proxy serves, so the console knows when an
   address opens without a warning;
 - a certificate that does not arrive gets a higher ``attempts``, which renames its route: Traefik
@@ -32,8 +33,7 @@ from sqlalchemy.orm import Session
 from app.connectivity.models import DeviceConnectivity
 from app.core.config import Settings, get_settings
 from app.endpoints.models import AppCertificate, ApplicationEndpoint
-from app.endpoints.validation import org_certificate_domain, tls_domain
-from app.tenancy.models import Organization
+from app.endpoints.validation import apps_certificate_domain, tls_domain
 
 logger = logging.getLogger(__name__)
 
@@ -74,21 +74,11 @@ def retry_delay(attempts: int) -> timedelta:
     return min(FIRST_RETRY * 2 ** min(attempts, 10), MAX_RETRY)
 
 
-def organization_domains(session: Session, settings: Settings) -> set[str]:
-    """Wildcards of organizations that can publish an app: those with a device on the private network."""
-    slugs = session.scalars(
-        select(Organization.slug).where(Organization.id.in_(select(DeviceConnectivity.organization_id).distinct()))
-    )
-    domains = (
-        org_certificate_domain(
-            org_slug=slug,
-            apps_base_domain=settings.apps_base_domain,
-            reserved=settings.reserved_app_names,
-            allow_short_names=settings.apps_allow_short_names,
-        )
-        for slug in slugs
-    )
-    return {domain for domain in domains if domain is not None}
+def early_domains(session: Session, settings: Settings) -> set[str]:
+    """The apps wildcard once some device is on the private network, so an app can be published."""
+    if session.scalar(select(DeviceConnectivity.organization_id).limit(1)) is None:
+        return set()
+    return {apps_certificate_domain(settings.apps_base_domain)}
 
 
 def requests(session: Session, settings: Settings) -> list[tuple[str, int]]:
@@ -98,8 +88,8 @@ def requests(session: Session, settings: Settings) -> list[tuple[str, int]]:
     attempts = {
         domain: count for domain, count in session.execute(select(AppCertificate.domain, AppCertificate.attempts))
     }
-    # A per-device wildcard is asked for by its app's route; it needs one of its own only to retry.
-    domains = organization_domains(session, settings) | {domain for domain, count in attempts.items() if count}
+    # The wildcard of an older address is asked for by its app's route; it needs one of its own only to retry.
+    domains = early_domains(session, settings) | {domain for domain, count in attempts.items() if count}
     return [(domain, attempts.get(domain, 0)) for domain in sorted(domains)]
 
 
@@ -107,7 +97,7 @@ def certificate_status(session: Session, settings: Settings, hostname: str) -> s
     """ready | pending | delayed (asked for more than once), or None when this install does not check."""
     if not checks_enabled(settings):
         return None
-    row = session.get(AppCertificate, tls_domain(hostname, apps_base_domain=settings.apps_base_domain))
+    row = session.get(AppCertificate, tls_domain(hostname))
     if row is None:
         return "pending"
     if row.ready:
@@ -160,8 +150,8 @@ def check_certificates(
         session.rollback()
         return
     now = now or datetime.now(UTC)
-    needed = organization_domains(session, settings) | {
-        tls_domain(hostname, apps_base_domain=settings.apps_base_domain)
+    needed = early_domains(session, settings) | {
+        tls_domain(hostname)
         for hostname in session.scalars(select(ApplicationEndpoint.hostname))
     }
     rows = {row.domain: row for row in session.scalars(select(AppCertificate))}

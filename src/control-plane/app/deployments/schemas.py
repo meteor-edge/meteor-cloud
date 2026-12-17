@@ -96,8 +96,8 @@ class DeployRollout(BaseModel):
 
 class EndpointSpec(BaseModel):
     # Empty: the address the app already has on a device, else the suggested
-    # <app>.<device>.<org>.<apps domain>. For several devices, {mac} (last six hex digits of
-    # the device's MAC) or {device} makes one address per device: "shop-{mac}.acme.example.com".
+    # <app>-<public ID>.<apps domain>. For several devices, {public_id} (each device's public ID) makes
+    # one address per device: "shop-{public_id}.example.com".
     hostname: str | None = Field(default=None, max_length=255)
     port: int = Field(ge=1, le=65535)
     protocol: str = "http"

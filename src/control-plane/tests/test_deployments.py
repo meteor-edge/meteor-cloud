@@ -14,7 +14,7 @@ from app.devices.models import DeviceGroup
 from app.mqtt.runtime import set_mqtt_publisher
 from app.mqtt.service import NoopPublisher
 from app.tenancy.models import OrganizationRole
-from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.conftest import add_member, app_address, auth_header, create_org_with_owner, create_user
 from tests.deploy_helpers import current_deployment, make_artifact
 from tests.metrics_helpers import sample
 from tests.test_mqtt_commands import RecordingPublisher
@@ -421,7 +421,7 @@ def test_deploy_detail_shows_endpoint_availability(client: TestClient, db_sessio
         json={
             "artifact_id": release["id"],
             "target": {"device_ids": [reg["device_id"]]},
-            "endpoint": {"hostname": f"camera-health-ddee42.{org.slug}.meteor-edge.com", "port": 80},
+            "endpoint": {"hostname": app_address(db_session, "camera-health", reg), "port": 80},
         },
     )
     assert created.status_code == 201, created.text

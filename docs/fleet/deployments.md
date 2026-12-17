@@ -66,7 +66,7 @@ Device-group scoped operators can only target devices in their groups.
   },
   "rollout": { "strategy": "immediate" },
   "endpoint": {
-    "hostname": "shop-2b7e0b.acme.meteor-edge.com",
+    "hostname": "shop-k7m2x.meteor-edge.com",
     "port": 80
   }
 }
@@ -95,9 +95,9 @@ same bytes even if the tag moves.
 
 `endpoint` is optional. It publishes the app on every device that installs it (or already
 runs it), one address per device. For one device `hostname` is that address. For several
-devices (or groups) it is a pattern with `{mac}`, the last six hex digits of each device's MAC
-(`shop-{mac}.acme.meteor-edge.com` → `shop-2b7e0b.acme.meteor-edge.com`), or leave it out for
-each device's suggested address. A fixed name for several devices is refused
+devices (or groups) it is a pattern with `{public_id}`, the public ID of each device
+(`shop-{public_id}.meteor-edge.com` → `shop-k7m2x.meteor-edge.com`), or leave it out: a device keeps
+the address the app already has, else gets `<app>-<public ID>`. A fixed name for several devices is refused
 (`422 endpoint_hostname_not_unique`). `POST .../deployments/preview` with the same `endpoint`
 returns each device's address in `devices[].public_hostname`. Each app/port needs its own
 hostname (80 and 8080 on the same device are two endpoints). The public URL stays `unknown`

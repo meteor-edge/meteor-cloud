@@ -17,6 +17,7 @@ import {
 import { ApiError } from "@/api/http";
 import { getRegistry, listImages, listImageTags } from "@/api/registry";
 import { hostAccessProblem } from "@/components/apps/hostAccess";
+import { endpointOfWorkload } from "@/components/deployments/ports";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
 import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { stackHostAccess } from "@/components/fleet/StackHostAccessCard";
@@ -303,12 +304,20 @@ export function RunAppSheet({
       : deviceType.isSuccess
         ? hostAccessProblem(hostAccess, stackHostAccess(deviceType.data), deviceType.data.name)
         : null;
+  // An app that ran here before (an uninstall keeps its address) gets the same address again.
+  const endpoints = useQuery({
+    queryKey: ["endpoints", organizationId, deviceId, "run-app", token],
+    queryFn: () => listEndpoints(token, organizationId, deviceId),
+    enabled: publish && Boolean(deviceId),
+  });
+  const current = endpointOfWorkload(name, endpoints.data ?? []);
+  const address = current?.hostname ?? hostname;
   const ready =
     Boolean(deviceId && image.trim() && name) &&
     registry.isSuccess &&
     !problem &&
     !notAllowed &&
-    (!publish || (Boolean(hostname) && fields.ports.length > 0));
+    (!publish || (endpoints.isSuccess && Boolean(address) && fields.ports.length > 0));
 
   const mutation = useMutation({
     mutationFn: () => {
@@ -326,7 +335,7 @@ export function RunAppSheet({
         registry: fromRegistry ? "meteorcloud" : null,
         name,
         secret_env: secrets,
-        endpoint: publish ? { hostname, port: Number(settings.ports[0].host) } : null,
+        endpoint: publish ? { hostname: address, port: Number(settings.ports[0].host) } : null,
       });
     },
     onSuccess: async (result) => {
@@ -478,15 +487,27 @@ export function RunAppSheet({
                   />
                   Public URL
                 </label>
-                {publish && deviceId && (
-                  <AppAddressPicker
-                    token={token}
-                    organizationId={organizationId}
-                    deviceId={deviceId}
-                    appName={name || "app"}
-                    onChange={setHostname}
-                  />
+                {publish && endpoints.isError && (
+                  <p className="text-xs text-destructive">
+                    Could not load this device&apos;s addresses. Try again.
+                  </p>
                 )}
+                {publish &&
+                  endpoints.isSuccess &&
+                  (current ? (
+                    <p className="text-xs text-muted-foreground">
+                      This app already has the address <strong>{current.hostname}</strong> on this
+                      device and keeps it.
+                    </p>
+                  ) : (
+                    <AppAddressPicker
+                      token={token}
+                      organizationId={organizationId}
+                      deviceId={deviceId}
+                      appName={name || "app"}
+                      onChange={setHostname}
+                    />
+                  ))}
               </div>
             )}
 

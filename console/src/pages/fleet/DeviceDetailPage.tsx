@@ -541,6 +541,7 @@ export function DeviceDetailPage() {
       {activeTab === "overview" && (
         <div className="space-y-4">
           <div className="grid gap-4 rounded-lg border border-border bg-card p-6 shadow-glow sm:grid-cols-2">
+            <Detail label="Public ID (in app URLs)" value={device.public_id} />
             <Detail label="Serial number" value={device.serial_number} />
             <Detail
               label="Operating system"

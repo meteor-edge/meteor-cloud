@@ -65,19 +65,19 @@ class EndpointUpdate(BaseModel):
 class HostnameCheckResponse(BaseModel):
     hostname: str
     available: bool
-    # available | taken | reserved | invalid | not_yours
+    # available | taken | reserved | invalid | no_device
     reason: str
     message: str
 
 
 class HostnameSuggestionResponse(BaseModel):
     apps_domain: str
-    # Where a custom name goes: <org>.<apps domain>, or <apps domain> when short names are allowed.
-    custom_domain: str
+    # The name part, to show in a text box.
+    name: str
     hostname: str
     available: bool
-    # What {mac} is for this device (last six hex digits of its MAC), for <app>-<mac>.<custom domain>.
-    device_part: str | None = None
+    # What {public_id} is for this device: every address is <name>-<device_public_id>.<apps_domain>.
+    device_public_id: str | None = None
 
 
 class EndpointResponse(BaseModel):

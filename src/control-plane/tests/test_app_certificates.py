@@ -27,9 +27,9 @@ from app.endpoints.certificates import (
     proxy_serves_certificate,
     retry_delay,
 )
-from app.endpoints.models import AppCertificate
-from app.endpoints.validation import HostnameRejected, org_certificate_domain, validate_hostname
-from tests.conftest import create_org_with_owner, create_user
+from app.endpoints.models import AppCertificate, ApplicationEndpoint
+from app.endpoints.validation import HostnameRejected, validate_hostname
+from tests.conftest import app_address
 from tests.test_deployments import _register_device, _setup_release
 
 DOMAIN = "meteor-edge.com"
@@ -66,18 +66,27 @@ def _rows(session: Session) -> dict[str, AppCertificate]:
 def test_certificate_is_requested_before_the_first_app(
     client: TestClient, db_session: Session, settings: Settings
 ) -> None:
-    org, _headers, token, _release = _setup_release(client, db_session)
-    create_org_with_owner(db_session, create_user(db_session, email="idle@example.com"), slug="no-devices")
+    org, headers, token, _release = _setup_release(client, db_session)
     device = _register_device(client, token, name="pi", mac="aa:bb:cc:dd:20:01")
     assert _routing(client) == {}  # No private network: it cannot publish an app yet.
 
     _connect(client, device)
     http = _routing(client)["http"]
     (router,) = http["routers"].values()
-    assert router["tls"] == {"certResolver": "letsencrypt-dns", "domains": [{"main": f"*.{org.slug}.{DOMAIN}"}]}
-    assert router["rule"] == f"Host(`_certificate.{org.slug}.{DOMAIN}`)"
+    assert router["tls"] == {"certResolver": "letsencrypt-dns", "domains": [{"main": f"*.{DOMAIN}"}]}
+    assert router["rule"] == f"Host(`_certificate.{DOMAIN}`)"
     assert http["services"] == {router["service"]: {"loadBalancer": {"servers": []}}}
     assert _routing(client) == {"http": http}  # Any change makes Traefik ask again.
+
+    # The same certificate covers the first app: no new one is needed.
+    created = client.post(
+        f"/api/v1/organizations/{org.id}/endpoints",
+        headers=headers,
+        json={"device_id": device["device_id"], "hostname": app_address(db_session, "app", device), "port": 80},
+    )
+    assert created.status_code == 201, created.text
+    mains = {router["tls"]["domains"][0]["main"] for router in _routing(client)["http"]["routers"].values()}
+    assert mains == {f"*.{DOMAIN}"}
 
 
 def test_nothing_changes_when_the_install_does_not_check(client: TestClient, db_session: Session) -> None:
@@ -88,7 +97,7 @@ def test_nothing_changes_when_the_install_does_not_check(client: TestClient, db_
     created = client.post(
         f"/api/v1/organizations/{org.id}/endpoints",
         headers=headers,
-        json={"device_id": device["device_id"], "hostname": f"app-dd2002.{org.slug}.{DOMAIN}", "port": 80},
+        json={"device_id": device["device_id"], "hostname": app_address(db_session, "app", device), "port": 80},
     )
     assert created.json()["certificate_status"] is None
     check_certificates(db_session, get_settings(), serves=lambda *_: pytest.fail("must not check"))
@@ -99,14 +108,19 @@ def test_status_retry_and_recovery(client: TestClient, db_session: Session, sett
     org, headers, token, _release = _setup_release(client, db_session)
     device = _register_device(client, token, name="pi", mac="aa:bb:cc:dd:20:03")
     _connect(client, device)
-    org_domain, device_domain = f"*.{org.slug}.{DOMAIN}", f"*.pi.{org.slug}.{DOMAIN}"
+    apps_domain, old_domain = f"*.{DOMAIN}", f"*.pi.{org.slug}.{DOMAIN}"
     base = f"/api/v1/organizations/{org.id}/endpoints"
-    for hostname, port in ((f"app-dd2003.{org.slug}.{DOMAIN}", 80), (f"app.pi.{org.slug}.{DOMAIN}", 81)):
+    for name, port in (("app", 80), ("old", 81)):
+        hostname = app_address(db_session, name, device)
         created = client.post(
             base, headers=headers, json={"device_id": device["device_id"], "hostname": hostname, "port": port}
         )
         assert created.status_code == 201, created.text
         assert created.json()["certificate_status"] == "pending"
+    # An address from before public IDs keeps the certificate of its own domain.
+    row = db_session.scalar(select(ApplicationEndpoint).where(ApplicationEndpoint.port == 81))
+    row.hostname = f"app.pi.{org.slug}.{DOMAIN}"
+    db_session.commit()
 
     def statuses() -> dict[int, str]:
         return {item["port"]: item["certificate_status"] for item in client.get(base, headers=headers).json()}
@@ -114,43 +128,43 @@ def test_status_retry_and_recovery(client: TestClient, db_session: Session, sett
     def check(served: set[str], at: datetime) -> None:
         check_certificates(db_session, settings, serves=lambda _address, domain: domain in served, now=at)
 
-    check({org_domain}, NOW)
+    check({apps_domain}, NOW)
     assert statuses() == {80: "ready", 81: "pending"}
     before = _routing(client)
 
     # Not yet time to ask again: the document must not change.
-    check({org_domain}, NOW + timedelta(minutes=4))
+    check({apps_domain}, NOW + timedelta(minutes=4))
     assert _routing(client) == before
 
-    check({org_domain}, NOW + timedelta(minutes=5))
+    check({apps_domain}, NOW + timedelta(minutes=5))
     assert statuses() == {80: "ready", 81: "delayed"}
     retried = _routing(client)
     added = retried["http"]["routers"].keys() - before["http"]["routers"].keys()
-    assert [retried["http"]["routers"][name]["tls"]["domains"] for name in added] == [[{"main": device_domain}]]
+    assert [retried["http"]["routers"][name]["tls"]["domains"] for name in added] == [[{"main": old_domain}]]
 
     # The next one waits longer, and changes the document again.
-    check({org_domain}, NOW + timedelta(minutes=14))
+    check({apps_domain}, NOW + timedelta(minutes=14))
     assert _routing(client) == retried
-    check({org_domain}, NOW + timedelta(minutes=15))
-    assert _rows(db_session)[device_domain].attempts == 2
+    check({apps_domain}, NOW + timedelta(minutes=15))
+    assert _rows(db_session)[old_domain].attempts == 2
     assert _routing(client) != retried
 
-    check({org_domain, device_domain}, NOW + timedelta(minutes=16))
+    check({apps_domain, old_domain}, NOW + timedelta(minutes=16))
     assert statuses() == {80: "ready", 81: "ready"}
 
     # A rebuilt proxy lost a certificate: noticed at the hourly look.
-    check({org_domain}, NOW + timedelta(minutes=30))
+    check({apps_domain}, NOW + timedelta(minutes=30))
     assert statuses()[81] == "ready"
-    check({org_domain}, NOW + timedelta(minutes=80))
+    check({apps_domain}, NOW + timedelta(minutes=80))
     assert statuses() == {80: "ready", 81: "pending"}
 
 
 def test_unreachable_proxy_is_not_a_failed_certificate(
     client: TestClient, db_session: Session, settings: Settings
 ) -> None:
-    org, _headers, token, _release = _setup_release(client, db_session)
+    _org, _headers, token, _release = _setup_release(client, db_session)
     _connect(client, _register_device(client, token, name="pi", mac="aa:bb:cc:dd:20:04"))
-    domain = f"*.{org.slug}.{DOMAIN}"
+    domain = f"*.{DOMAIN}"
 
     def unreachable(_address: str, _domain: str) -> bool:
         raise ProxyUnreachable("refused")
@@ -178,21 +192,9 @@ def test_retry_delay_grows_to_a_limit() -> None:
     assert retry_delay(1000) == MAX_RETRY
 
 
-def test_organization_certificate_domain() -> None:
-    assert org_certificate_domain(org_slug="acme", apps_base_domain=DOMAIN) == f"*.acme.{DOMAIN}"
-    assert org_certificate_domain(org_slug="acme", apps_base_domain=DOMAIN, allow_short_names=True) == f"*.{DOMAIN}"
-    # A reserved slug can't have names of its own, so it needs no certificate for them.
-    assert org_certificate_domain(org_slug="api", apps_base_domain=DOMAIN) is None
-    assert org_certificate_domain(org_slug="my", apps_base_domain=DOMAIN, reserved=frozenset({"my"})) is None
-    # No name fits under it, and the row would not fit its column.
-    assert org_certificate_domain(org_slug="o" * 63, apps_base_domain=f"{'x' * 187}.com") is None
-
-
 def test_no_app_can_take_the_certificate_route() -> None:
     with pytest.raises(HostnameRejected):
-        validate_hostname(
-            f"_certificate.acme.{DOMAIN}", apps_base_domain=DOMAIN, org_slug="acme", device_name="_certificate"
-        )
+        validate_hostname(f"_certificate.{DOMAIN}", apps_base_domain=DOMAIN, device_public_id="k7m2x")
 
 
 def _tls_server(

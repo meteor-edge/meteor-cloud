@@ -79,7 +79,7 @@ from app.endpoints.repository import EndpointRepository
 from app.identity.models import User
 from app.ports.deployment import DeploymentProvider
 from app.registry.images import RegistryImages
-from app.tenancy.models import Organization, OrganizationMembership
+from app.tenancy.models import OrganizationMembership
 
 logger = logging.getLogger(__name__)
 
@@ -1043,64 +1043,44 @@ class DeploymentService:
     ) -> dict[uuid.UUID, str]:
         """The public address of the app on each device, checked before anything is written.
 
-        One fixed name fits one device. For several, the name carries ``{mac}`` (or ``{device}``)
-        so each device gets its own, e.g. ``shop-{mac}.acme.example.com`` → ``shop-2b7e0b...``.
+        One fixed name fits one device. For several, the name carries ``{public_id}`` so each device
+        gets its own, e.g. ``shop-{public_id}.example.com`` → ``shop-k7m2x.example.com``.
         Without a name, a device keeps the address the app already has, else gets the suggested one.
         """
         from app.endpoints.service import EndpointService
         from app.endpoints.validation import (
+            PUBLIC_ID_PLACEHOLDER,
             HostnameRejected,
-            device_address_part,
-            has_device_placeholder,
             render_device_hostname,
         )
 
         template = spec.hostname
-        if template and len(devices) > 1 and not has_device_placeholder(template):
+        if template and len(devices) > 1 and PUBLIC_ID_PLACEHOLDER not in template:
             raise ValidationAppError(
                 "endpoint_hostname_not_unique",
-                f"{len(devices)} devices cannot share one address. Add {{mac}} to the name so each "
-                f"device gets its own, e.g. {template.split('.', 1)[0]}-{{mac}}.{template.split('.', 1)[-1]}.",
+                f"{len(devices)} devices cannot share one address. Add {{public_id}} to the name so each "
+                f"device gets its own, e.g. {template.split('.', 1)[0]}-{{public_id}}.{template.split('.', 1)[-1]}.",
             )
-        organization = self.session.get(Organization, organization_id)
-        if organization is None:
-            raise NotFoundError("organization_not_found", "Organization was not found.")
         endpoints = EndpointService(self.session)
         repository = EndpointRepository(self.session)
         chosen: dict[uuid.UUID, str] = {}
-        owners: dict[str, str] = {}
         problems: list[str] = []
         for device in devices:
             current = self._current_endpoint(
                 organization_id=organization_id, device_id=device.id, workload_key=install.workload_key
             )
             if template:
-                hostname = render_device_hostname(
-                    template,
-                    mac=device_address_part(
-                        mac_addresses=list(device.mac_addresses or []),
-                        serial_number=device.serial_number,
-                        device_name=device.name,
-                    ),
-                    device_name=device.name,
-                )
+                hostname = render_device_hostname(template, device_public_id=device.public_id)
             elif current is not None:
                 hostname = current.hostname
             else:
-                hostname = (
-                    endpoints.free_suggestion(
-                        organization=organization, device=device, app=install.app_name, also_taken=frozenset(owners)
-                    )
-                    or ""
-                )
+                hostname = endpoints.free_suggestion(device=device, app=install.app_name) or ""
                 if not hostname:
                     problems.append(f"{device.name}: no free suggested address; choose a name")
                     continue
             if current is None or hostname != current.hostname:
                 try:
-                    hostname = endpoints.check_device_hostname(
-                        organization_id=organization_id, device=device, hostname=hostname
-                    )
+                    hostname = endpoints.validate_device_hostname(hostname, device=device)
                 except HostnameRejected as exc:
                     problems.append(f"{device.name}: {exc.message}" if len(devices) > 1 else exc.message)
                     continue
@@ -1108,10 +1088,6 @@ class DeploymentService:
                 if taken is not None and (current is None or taken.id != current.id):
                     problems.append(f"{hostname} is already in use")
                     continue
-            if hostname in owners:
-                problems.append(f"{owners[hostname]} and {device.name} would both get {hostname}")
-                continue
-            owners[hostname] = device.name
             chosen[device.id] = hostname
         if problems:
             shown = "; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")

@@ -59,10 +59,10 @@ def traefik_http_provider(
         if error_page:
             router["middlewares"] = [UNAVAILABLE_PAGE]
         if use_tls:
-            # One wildcard per device (*.<device>.<org>.<domain>) or organization (*.<org>.<domain>).
+            # One wildcard for all apps (*.<domain>); addresses from before public IDs have their own.
             router["tls"] = {
                 "certResolver": "letsencrypt-dns",
-                "domains": [{"main": tls_domain(endpoint.hostname, apps_base_domain=settings.apps_base_domain)}],
+                "domains": [{"main": tls_domain(endpoint.hostname)}],
             }
         routers[name] = router
         if upstream:

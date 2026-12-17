@@ -18,7 +18,7 @@ meteorcloud-testenv up
 | --- | --- |
 | `validate` | Static settings, required tools, AWS credentials, the Route53 zone matches `E2E_DOMAIN` |
 | `up` | `validate` + provision + configure + `test`. Keeps the environment on failure. `--no-tests` stops after configure |
-| `seed` | Demo data to explore by hand: *Demo Organization*, a demo owner account, every device registered and on WireGuard, `demo-app` 1.0.0 and 2.0.0 on device 1 at its suggested address `https://demo-app.demo-device-1.demo-organization.<env>.<domain>`, and `hello` on device 2 at the custom address `https://hello.<env>.<domain>` |
+| `seed` | Demo data to explore by hand: *Demo Organization*, a demo owner account, every device registered and on WireGuard, `demo-app` 1.0.0 and 2.0.0 on device 1 at its suggested address `https://demo-app-<public ID>.<env>.<domain>`, and `hello` on device 2 at the custom address `https://hello-<public ID>.<env>.<domain>` |
 | `test` | Run the acceptance suite again against the existing environment (new run id) |
 | `status` | Hosts, SSH commands, URL, `/health`, last result |
 | `logs` | Redacted service logs, `wg show`, iptables, the routing table, into `.state/<env>/logs/` |

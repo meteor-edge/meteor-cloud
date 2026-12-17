@@ -1,11 +1,12 @@
-"""Publishing an app on several devices at once: one address per device, from a {mac} pattern."""
+"""Publishing an app on several devices at once: one address per device, from a {public_id} pattern."""
 
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.endpoints.validation import device_address_part, render_device_hostname
+from app.endpoints.validation import render_device_hostname
+from tests.conftest import app_address, device_public_id
 from tests.test_deployment_rollback import _deploy, _systemd_release
 from tests.test_deployments import _docker_web_release, _register_device, _report, _setup_release
 
@@ -23,18 +24,9 @@ def _endpoints(client: TestClient, org_id, headers) -> dict[str, str]:
     return {row["device_id"]: row["hostname"] for row in rows}
 
 
-def test_mac_placeholder_is_the_hardware_suffix() -> None:
-    mac = device_address_part(mac_addresses=["dc:a6:32:2b:7e:0b"], serial_number=None, device_name="Pi")
-    assert mac == "2b7e0b"
-    # Without a MAC or serial, the device name stands in.
-    assert device_address_part(mac_addresses=[], serial_number=None, device_name="Kiosk 12") == "kiosk-12"
-    assert (
-        render_device_hostname("Shop-{mac}.acme.meteor-edge.com", mac=mac, device_name="Pi")
-        == "shop-2b7e0b.acme.meteor-edge.com"
-    )
-    assert render_device_hostname("{device}-shop.acme.example.com", mac=mac, device_name="Lobby Pi") == (
-        "lobby-pi-shop.acme.example.com"
-    )
+def test_public_id_placeholder() -> None:
+    hostname = render_device_hostname("Shop-{public_id}.meteor-edge.com", device_public_id="k7m2x")
+    assert hostname == "shop-k7m2x.meteor-edge.com"
 
 
 def test_a_group_deploy_gives_each_device_its_own_address(client: TestClient, db_session: Session) -> None:
@@ -42,7 +34,7 @@ def test_a_group_deploy_gives_each_device_its_own_address(client: TestClient, db
     a = _register_device(client, token, name="shop-a", mac="aa:bb:cc:2b:7e:0b")
     b = _register_device(client, token, name="shop-b", mac="aa:bb:cc:2b:7e:0c")
     release = _docker_web_release(client, org.id, headers, name="shop", ports=("8080:80",))
-    pattern = f"shop-{{mac}}.{org.slug}.meteor-edge.com"
+    pattern = "shop-{public_id}.meteor-edge.com"
     body = {"port": 8080, "hostname": pattern}
 
     preview = client.post(
@@ -57,8 +49,8 @@ def test_a_group_deploy_gives_each_device_its_own_address(client: TestClient, db
     assert preview.status_code == 200, preview.text
     shown = {row["device_id"]: row["public_hostname"] for row in preview.json()["devices"]}
     assert shown == {
-        a["device_id"]: f"shop-2b7e0b.{org.slug}.meteor-edge.com",
-        b["device_id"]: f"shop-2b7e0c.{org.slug}.meteor-edge.com",
+        a["device_id"]: app_address(db_session, "shop", a),
+        b["device_id"]: app_address(db_session, "shop", b),
     }
 
     created = _deploy_many(client, org.id, headers, release["id"], [a["device_id"], b["device_id"]], body)
@@ -77,11 +69,11 @@ def test_several_devices_cannot_share_one_fixed_address(client: TestClient, db_s
         headers,
         release["id"],
         [a["device_id"], b["device_id"]],
-        {"port": 8080, "hostname": f"shop.{org.slug}.meteor-edge.com"},
+        {"port": 8080, "hostname": app_address(db_session, "shop", a)},
     )
     assert response.status_code == 422, response.text
     assert response.json()["error"]["code"] == "endpoint_hostname_not_unique"
-    assert "{mac}" in response.json()["error"]["message"]
+    assert "{public_id}" in response.json()["error"]["message"]
     assert _endpoints(client, org.id, headers) == {}
 
 
@@ -93,8 +85,26 @@ def test_a_group_deploy_without_a_name_uses_each_devices_suggestion(client: Test
     created = _deploy_many(client, org.id, headers, release["id"], [a["device_id"], b["device_id"]], {"port": 8080})
     assert created.status_code == 201, created.text
     assert set(_endpoints(client, org.id, headers).values()) == {
-        f"shop.sg-a.{org.slug}.meteor-edge.com",
-        f"shop.sg-b.{org.slug}.meteor-edge.com",
+        app_address(db_session, "shop", a),
+        app_address(db_session, "shop", b),
+    }
+
+
+def test_a_group_deploy_without_a_name_keeps_addresses_in_use(client: TestClient, db_session: Session) -> None:
+    org, headers, token, _ = _setup_release(client, db_session)
+    a = _register_device(client, token, name="keep-a", mac="aa:bb:cc:dd:76:01")
+    b = _register_device(client, token, name="keep-b", mac="aa:bb:cc:dd:76:02")
+    release = _docker_web_release(client, org.id, headers, name="shop", ports=("8080:80",))
+    chosen = app_address(db_session, "front", a)
+    first = _deploy_many(
+        client, org.id, headers, release["id"], [a["device_id"]], {"port": 8080, "hostname": chosen}
+    )
+    assert first.status_code == 201, first.text
+    both = _deploy_many(client, org.id, headers, release["id"], [a["device_id"], b["device_id"]], {"port": 8080})
+    assert both.status_code == 201, both.text
+    assert _endpoints(client, org.id, headers) == {
+        a["device_id"]: chosen,
+        b["device_id"]: app_address(db_session, "shop", b),
     }
 
 
@@ -158,7 +168,7 @@ def test_reinstalling_the_same_version_has_nothing_to_roll_back_to(client: TestC
     assert again.json()["has_previous"] is False
 
 
-def test_hostname_suggestion_without_a_device_gives_the_domains(client: TestClient, db_session: Session) -> None:
+def test_hostname_suggestion_without_a_device(client: TestClient, db_session: Session) -> None:
     org, headers, _, _ = _setup_release(client, db_session)
     response = client.get(
         f"/api/v1/organizations/{org.id}/endpoints/hostname-suggestion", headers=headers, params={"app": "shop"}
@@ -166,26 +176,26 @@ def test_hostname_suggestion_without_a_device_gives_the_domains(client: TestClie
     assert response.status_code == 200, response.text
     assert response.json() == {
         "apps_domain": "meteor-edge.com",
-        "custom_domain": f"{org.slug}.meteor-edge.com",
+        "name": "shop",
         "hostname": "",
         "available": False,
-        "device_part": None,
+        "device_public_id": None,
     }
 
 
-def test_hostname_suggestion_gives_the_device_mac_part(client: TestClient, db_session: Session) -> None:
+def test_hostname_suggestion_gives_the_device_public_id(client: TestClient, db_session: Session) -> None:
     org, headers, token, _ = _setup_release(client, db_session)
-    device = _register_device(client, token, name="mac-part", mac="dc:a6:32:2b:7e:0b")
+    device = _register_device(client, token, name="public-id", mac="dc:a6:32:2b:7e:0b")
     response = client.get(
         f"/api/v1/organizations/{org.id}/endpoints/hostname-suggestion",
         headers=headers,
         params={"app": "shop", "device_id": device["device_id"]},
     )
     assert response.status_code == 200, response.text
-    assert response.json()["device_part"] == "2b7e0b"
+    assert response.json()["device_public_id"] == device_public_id(db_session, device)
     check = client.get(
         f"/api/v1/organizations/{org.id}/endpoints/hostname-check",
         headers=headers,
-        params={"device_id": device["device_id"], "hostname": f"shop-2b7e0b.{org.slug}.meteor-edge.com"},
+        params={"device_id": device["device_id"], "hostname": app_address(db_session, "shop", device)},
     )
     assert check.json()["available"] is True

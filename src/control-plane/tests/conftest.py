@@ -25,7 +25,7 @@ if not os.environ.get("DATA_PLANE_INTERNAL_TOKEN"):  # also when it is set but e
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 # Ensure metadata includes domain models.
@@ -52,6 +52,7 @@ from app.devices.dependencies import (
     get_enroll_request_rate_limiter,
     get_rate_limiter,
 )
+from app.devices.models import Device
 from app.devices.rate_limit import InMemoryRateLimiter
 from app.endpoints import models as _endpoint_models  # noqa: F401
 from app.history import models as _history_models  # noqa: F401
@@ -239,3 +240,13 @@ def add_member(
     session.commit()
     session.refresh(membership)
     return membership
+
+
+def device_public_id(session: Session, device: dict) -> str:
+    """The public ID the platform gave a registered device (a register response)."""
+    return session.scalar(select(Device.public_id).where(Device.id == uuid.UUID(device["device_id"])))
+
+
+def app_address(session: Session, name: str, device: dict) -> str:
+    """A public address for an app on this device: ``<name>-<public ID>.<apps domain>``."""
+    return f"{name}-{device_public_id(session, device)}.meteor-edge.com"
