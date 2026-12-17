@@ -71,8 +71,11 @@ router = APIRouter(prefix="/api/v1/organizations/{organization_id}", tags=["flee
 
 # ------------------------------------------------------------------ device types
 @router.get("/device-type-families", response_model=list[DeviceTypeFamilyResponse])
-def list_device_type_families(organization_id: uuid.UUID, current_user: CurrentUser) -> list[DeviceTypeFamilyResponse]:
+def list_device_type_families(
+    organization_id: uuid.UUID, current_user: CurrentUser, service: FleetSvc
+) -> list[DeviceTypeFamilyResponse]:
     """Board families a device type can belong to (app/devices/catalog.py), in display order."""
+    service.require_device_type_read(actor=current_user, organization_id=organization_id)
     return [DeviceTypeFamilyResponse(key=family.key, label=family.label) for family in FAMILIES]
 
 

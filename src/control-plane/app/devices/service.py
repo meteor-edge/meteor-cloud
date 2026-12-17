@@ -253,6 +253,11 @@ class FleetService:
         device_type = self._require_device_type(organization_id, type_id)
         return self._to_device_type_response(device_type)
 
+    def require_device_type_read(self, *, actor: User, organization_id: uuid.UUID) -> None:
+        """Raise unless the actor may read this organization's device types."""
+        membership = self._require_membership(organization_id, actor.id)
+        self._require(membership, "device_type.read")
+
     def create_device_type(
         self,
         *,
