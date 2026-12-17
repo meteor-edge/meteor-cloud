@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"runtime/debug"
 	"sync"
 	"syscall"
 	"time"
@@ -261,12 +262,7 @@ func (s *Server) handle(ctx context.Context, c *net.UnixConn, peer Peer, release
 		write(c, nil, Errorf(CodeBadRequest, "%v", err))
 		return
 	}
-	var result any
-	if h, ok := s.Handlers[req.Method]; ok && h.Stream != nil {
-		err = s.stream(ctx, c, peer, req)
-	} else {
-		result, err = s.call(ctx, peer, req)
-	}
+	result, err := s.serve(ctx, c, peer, req)
 	release()
 	write(c, result, err)
 
@@ -288,6 +284,21 @@ func (s *Server) handle(ctx context.Context, c *net.UnixConn, peer Peer, release
 		return
 	}
 	s.Log.Info("request", attrs...)
+}
+
+// serve runs the request's handler. A handler that panics answers with an
+// error instead: one bad request must never stop the helper or the local API.
+func (s *Server) serve(ctx context.Context, c *net.UnixConn, peer Peer, req Request) (result any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.Log.Error("handler panicked", "method", req.Method, "panic", r, "stack", string(debug.Stack()))
+			result, err = nil, Errorf(CodeFailed, "internal error in %s", req.Method)
+		}
+	}()
+	if h, ok := s.Handlers[req.Method]; ok && h.Stream != nil {
+		return nil, s.stream(ctx, c, peer, req)
+	}
+	return s.call(ctx, peer, req)
 }
 
 func (s *Server) call(ctx context.Context, peer Peer, req Request) (any, error) {

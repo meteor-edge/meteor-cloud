@@ -215,7 +215,9 @@
               "systemd_bundle"
             ],
             "container_engine": "docker",
-            "os_updates": false
+            "os_updates": false,
+            "board": "<host>",
+            "unsupported": "<host>"
           },
           "cpu_cores": "<inventory>",
           "cpu_model": "<inventory>",

@@ -97,6 +97,13 @@ type Capabilities struct {
 	OSUpdates bool `json:"os_updates"`
 	// OS is set on an A/B device (docs/fleet/os-updates.md); nil on a stock one.
 	OS *OSCapabilities `json:"os,omitempty"`
+	// Board is the detected board family (raspberry-pi, jetson, beagleboard,
+	// x86, other): the same names as a device type's family.
+	Board string `json:"board,omitempty"`
+	// Unsupported maps a feature this device cannot use to a sentence saying
+	// why. Always sent, so an empty object means "nothing missing" while an
+	// older agent that sends nothing means "unknown".
+	Unsupported map[string]string `json:"unsupported"`
 }
 
 // OSCapabilities describe an A/B device's OS engine and running OS
@@ -122,8 +129,8 @@ type OSCapabilities struct {
 	Phase string `json:"phase,omitempty"`
 }
 
-// MarshalJSON always sends actions and deploy_kinds as arrays (never null), as
-// the contract wants, without changing the caller's slices.
+// MarshalJSON always sends actions and deploy_kinds as arrays and unsupported
+// as an object (never null), as the contract wants, without changing the caller's slices.
 func (c Capabilities) MarshalJSON() ([]byte, error) {
 	type plain Capabilities // same fields, no MarshalJSON method
 	if c.Actions == nil {
@@ -134,6 +141,9 @@ func (c Capabilities) MarshalJSON() ([]byte, error) {
 	}
 	if c.DeployFeatures == nil {
 		c.DeployFeatures = []string{}
+	}
+	if c.Unsupported == nil {
+		c.Unsupported = map[string]string{}
 	}
 	return json.Marshal(plain(c))
 }

@@ -456,6 +456,17 @@
         },
         "os": {
           "$ref": "#/$defs/os_capabilities"
+        },
+        "board": {
+          "type": "string",
+          "description": "Detected board family: raspberry-pi, jetson, beagleboard, x86 or other (the names of a device type's family). Added in v1 (additive)."
+        },
+        "unsupported": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Feature this device cannot use (temperature, gpu, os_updates, ...) to a sentence that says why. An empty object means nothing is missing; older agents omit it (unknown). Added in v1 (additive)."
         }
       }
     },

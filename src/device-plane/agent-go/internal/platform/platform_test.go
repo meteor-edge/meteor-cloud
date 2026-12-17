@@ -35,6 +35,13 @@ func fakeHost(t *testing.T, files map[string]string) *Host {
 	}
 }
 
+// pcHost is fakeHost on an x86-64 kernel.
+func pcHost(t *testing.T, files map[string]string) *Host {
+	h := fakeHost(t, files)
+	h.Uname = func() (string, string) { return "6.8.0", "x86_64" }
+	return h
+}
+
 // piCPUInfo is /proc/cpuinfo of a 64-bit Raspberry Pi 5 kernel: no model name.
 const piCPUInfo = `processor	: 0
 BogoMIPS	: 108.00
@@ -137,7 +144,7 @@ func TestCPUCounters(t *testing.T) {
 }
 
 func TestPCInventory(t *testing.T) {
-	h := fakeHost(t, map[string]string{
+	h := pcHost(t, map[string]string{
 		"/etc/os-release":                  "NAME=Ubuntu\nVERSION=\"24.04 LTS\"\n",
 		"/proc/cpuinfo":                    "processor : 0\nmodel name : Intel(R) N100\nprocessor : 1\nmodel name : Intel(R) N100\n",
 		"/sys/class/dmi/id/product_name":   "To be filled by O.E.M.",
@@ -159,7 +166,7 @@ func TestPCInventory(t *testing.T) {
 	if got := h.SerialNumber(); got != "BTWS1234" {
 		t.Errorf("serial = %q", got)
 	}
-	if b := h.Board(); b.Name != "generic-linux" {
+	if b := h.Board(); b.Name != FamilyX86 {
 		t.Errorf("board = %s", b.Name)
 	}
 	if got := h.MACAddresses(); len(got) != 1 || got[0] != "aa:bb:cc:00:00:01" {

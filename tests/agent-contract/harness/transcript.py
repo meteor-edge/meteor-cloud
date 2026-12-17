@@ -32,6 +32,8 @@ INVENTORY_KEYS = frozenset(
         "architecture", "hardware_model", "cpu_model", "cpu_cores", "memory_mb", "local_ip", "agent_version",
     }
 )
+# Capabilities read from the machine the agent runs on (board family, missing sensors).
+HOST_CAPABILITY_KEYS = frozenset({"board", "unsupported"})
 RECORDED_HEADERS = ("authorization", "user-agent", "x-meteor-agent-protocol", "x-meteorcli-redirect")
 
 
@@ -78,6 +80,8 @@ class Normalizer:
             for key, item in value.items():
                 if inventory and key in INVENTORY_KEYS:
                     out[key] = "<inventory>"
+                elif inventory and key == "capabilities" and isinstance(item, dict):
+                    out[key] = {k: "<host>" if k in HOST_CAPABILITY_KEYS else self.value(v) for k, v in item.items()}
                 else:
                     out[key] = self.value(item)
             return out
