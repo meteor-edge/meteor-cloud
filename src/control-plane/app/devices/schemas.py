@@ -66,8 +66,26 @@ def _inventory_text(limit: int):
     return BeforeValidator(clean)
 
 
+def _identity_text(limit: int):
+    """A reported identifier (serial number), cleaned but never cut.
+
+    Enrollment matches devices by serial, so two long serials cut to the same prefix must
+    not look like one device: an identifier longer than ``limit`` is dropped (None).
+    """
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.replace("\x00", "").strip()
+            return value if value and len(value) <= limit else None
+        return value
+
+    return BeforeValidator(clean)
+
+
 # Reported inventory text: cleaned and cut, never refused (agent register, enroll, heartbeat).
 InventoryText = Annotated[str | None, _inventory_text(255)]
+# A reported serial number: cleaned; dropped when too long, never cut (used for matching).
+InventorySerial = Annotated[str | None, _identity_text(255)]
 InventoryShort = Annotated[str | None, _inventory_text(64)]
 InventoryVersion = Annotated[str | None, _inventory_text(32)]
 # Free-form JSON from the device, stored as JSONB: NULs removed.
@@ -419,7 +437,7 @@ class AgentRegisterRequest(BaseModel):
     # already a device needs it, unless an administrator allowed re-registration.
     device_token: str | None = Field(default=None, max_length=512)
     name: str | None = Field(default=None, max_length=255)
-    serial_number: InventoryText = None
+    serial_number: InventorySerial = None
     mac_addresses: MacList = Field(default_factory=list)
     hostname: InventoryText = None
     os_name: InventoryText = None
@@ -451,7 +469,7 @@ class AgentHeartbeatRequest(BaseModel):
     os_version: InventoryText = None
     kernel_version: InventoryText = None
     architecture: InventoryShort = None
-    serial_number: InventoryText = None
+    serial_number: InventorySerial = None
     mac_addresses: MacList = Field(default_factory=list)
     hardware_model: InventoryText = None
     cpu_model: InventoryText = None
@@ -654,7 +672,7 @@ class EnrollmentBulkResult(BaseModel):
 # --------------------------------------------------------------------------- #
 class AgentEnrollRequest(BaseModel):
     name: str | None = Field(default=None, max_length=255)
-    serial_number: InventoryText = None
+    serial_number: InventorySerial = None
     mac_addresses: MacList = Field(default_factory=list)
     hostname: InventoryText = None
     os_name: InventoryText = None

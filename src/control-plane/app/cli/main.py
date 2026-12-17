@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# PostgreSQL advisory lock key held while sync-device-types runs.
+_SYNC_DEVICE_TYPES_LOCK = 0x4D43_5459
+
 
 def create_admin() -> int:
     email = os.environ.get("EDGE_PLATFORM_ADMIN_EMAIL", "").strip()
@@ -117,13 +120,15 @@ def sync_device_types() -> int:
     Run after migrations, so a board added to app/devices/catalog.py reaches existing
     organizations. A built-in type an organization deleted is not added again.
     """
-    from sqlalchemy import select
+    from sqlalchemy import select, text
 
     from app.devices.catalog import install_catalog
     from app.tenancy.models import Organization
 
     session = SessionLocal()
     try:
+        # Replicas start together: one sync at a time, or two would insert the same offer.
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _SYNC_DEVICE_TYPES_LOCK})
         added = 0
         for organization_id in session.scalars(select(Organization.id)).all():
             added += len(install_catalog(session, organization_id))

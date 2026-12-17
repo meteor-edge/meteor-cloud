@@ -178,3 +178,14 @@ def test_seed_makes_a_legacy_compose_demo_whose_file_is_gone_the_stack(db_sessio
     assert hashlib.sha256(content).hexdigest() == artifact.checksum_sha256
     # Downloaded as the YAML it now is, not as the old zip.
     assert (artifact.file_name, artifact.content_type) == ("compose.yaml", "application/yaml")
+
+
+def test_seed_type_finds_a_renamed_built_in_and_skips_a_deleted_one():
+    from scripts.seed import _seed_type
+
+    renamed = DeviceType(slug="lab-pi-4", name="Lab Pi 4", metadata_={"builtin": "raspberry-pi-4"})
+    legacy = DeviceType(slug="jetson-orin-nano-super", name="Orin", metadata_={})
+    types = {row.slug: row for row in (renamed, legacy)}
+    assert _seed_type(types, "raspberry-pi-4") is renamed
+    assert _seed_type(types, "jetson-orin-nano") is legacy
+    assert _seed_type(types, "raspberry-pi-5") is None

@@ -294,8 +294,16 @@ def _seed_stack(
 _LEGACY_SEED_SLUGS = {"jetson-orin-nano": "jetson-orin-nano-super"}
 
 
-def _seed_type(device_types: dict[str, DeviceType], slug: str) -> DeviceType:
-    return device_types.get(slug) or device_types[_LEGACY_SEED_SLUGS[slug]]
+def _seed_type(device_types: dict[str, DeviceType], slug: str) -> DeviceType | None:
+    """The organization's type for a built-in ``slug``: by slug, old seed slug, or the
+    ``builtin`` key of a renamed built-in. None when the organization deleted it."""
+    found = device_types.get(slug) or device_types.get(_LEGACY_SEED_SLUGS.get(slug, ""))
+    if found is not None:
+        return found
+    return next(
+        (row for row in device_types.values() if (row.metadata_ or {}).get("builtin") == slug),
+        None,
+    )
 
 
 def _seeded_file_missing(storage: ObjectStorage, artifact: Artifact) -> bool:
@@ -708,10 +716,14 @@ def seed(session: Session, *, storage: ObjectStorage | None = None) -> None:
         if device is not None:
             logger.info("Device already exists: %s", item["name"])
             continue
+        device_type = _seed_type(device_types, item["device_type"])
+        if device_type is None:
+            logger.info("Skipping device %s: type %s was deleted", item["name"], item["device_type"])
+            continue
         device = Device(
             organization_id=organization.id,
             name=item["name"],
-            device_type_id=_seed_type(device_types, item["device_type"]).id,
+            device_type_id=device_type.id,
             device_group_id=device_groups[item["device_group"]].id,
             serial_number=item["serial_number"],
             mac_addresses=item["mac_addresses"],

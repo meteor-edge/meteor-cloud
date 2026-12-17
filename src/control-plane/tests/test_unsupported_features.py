@@ -134,3 +134,20 @@ def test_an_old_wifi_unsupported_report_does_not_refuse(client: TestClient, db_s
         f"{detail}/wifi/networks", headers=headers, json={"ssid": "Office", "password": "correct-horse-battery"}
     )
     assert response.status_code == 200, response.text
+
+
+def test_an_overlong_serial_is_dropped_not_cut() -> None:
+    """Enrollment matches by serial: two long serials cut to one prefix must not collide."""
+    from app.devices.schemas import AgentEnrollRequest, AgentHeartbeatRequest, AgentRegisterRequest
+
+    for model, extra in (
+        (AgentRegisterRequest, {"token": "t"}),
+        (AgentHeartbeatRequest, {}),
+        (AgentEnrollRequest, {}),
+    ):
+        fields = model.model_fields
+        required = {name: "x" for name, field in fields.items() if field.is_required() and name not in extra}
+        long_serial = model.model_validate({**required, **extra, "serial_number": "S" * 256})
+        assert long_serial.serial_number is None, model.__name__
+        ok = model.model_validate({**required, **extra, "serial_number": " ab\x00c "})
+        assert ok.serial_number == "abc", model.__name__
