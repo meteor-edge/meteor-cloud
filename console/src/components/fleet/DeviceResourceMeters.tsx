@@ -1,4 +1,6 @@
+import { UnsupportedNote } from "@/components/fleet/UnsupportedNote";
 import { RefreshButton } from "@/components/ui/refresh-button";
+import { UPDATE_AGENT_HINT } from "@/lib/deviceSupport";
 import { cn } from "@/lib/utils";
 
 type Severity = "ok" | "warn" | "critical";
@@ -147,24 +149,57 @@ function Meter({
   );
 }
 
-/** Live CPU / memory / disk / temperature gauges when mqtt_metrics has values. */
+/** A reading the device did not send: a muted tile that says why, never an empty spot. */
+function MissingMeter({
+  label,
+  message,
+  reason,
+}: {
+  label: string;
+  message: string;
+  reason?: string | null;
+}) {
+  return (
+    <div className="rounded-xl border border-dashed border-border bg-field/40 p-4">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+        {label}
+      </p>
+      <UnsupportedNote className="mt-2" reason={reason}>
+        {message}
+      </UnsupportedNote>
+    </div>
+  );
+}
+
+const READINGS = [
+  { key: "cpu_percent", feature: "cpu", label: "CPU" },
+  { key: "memory_percent", feature: "memory", label: "Memory" },
+  { key: "disk_percent", feature: "disk", label: "Disk" },
+  { key: "temperature_c", feature: "temperature", label: "Temperature" },
+] as const;
+
+/**
+ * Live CPU / memory / disk / temperature gauges from mqtt_metrics. A reading the device
+ * does not send gets a muted tile with the reason (capabilities.unsupported).
+ */
 export function DeviceResourceMeters({
   metrics,
   updatedAt,
   refreshing = false,
   onRefresh,
+  unsupported = null,
 }: {
   metrics: Record<string, unknown> | null;
   updatedAt?: string | null;
   refreshing?: boolean;
   onRefresh?: () => void;
+  /** feature -> reason from the device; null when the agent does not report it. */
+  unsupported?: Record<string, string> | null;
 }) {
-  const cpu = metricNumber(metrics, "cpu_percent");
-  const memory = metricNumber(metrics, "memory_percent");
-  const disk = metricNumber(metrics, "disk_percent");
-  const temperature = metricNumber(metrics, "temperature_c");
-
-  if (cpu == null && memory == null && disk == null && temperature == null) {
+  const values = Object.fromEntries(READINGS.map((r) => [r.key, metricNumber(metrics, r.key)]));
+  const reported = READINGS.some((r) => values[r.key] != null);
+  // A device that never sent metrics (MQTT off, not connected yet) shows no card at all.
+  if (!reported) {
     return null;
   }
 
@@ -186,42 +221,37 @@ export function DeviceResourceMeters({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {cpu != null ? (
-          <Meter
-            label="CPU"
-            value={cpu}
-            display={`${cpu.toFixed(1)}%`}
-            fillPercent={cpu}
-            severity={percentSeverity(cpu)}
-          />
-        ) : null}
-        {memory != null ? (
-          <Meter
-            label="Memory"
-            value={memory}
-            display={`${memory.toFixed(1)}%`}
-            fillPercent={memory}
-            severity={percentSeverity(memory)}
-          />
-        ) : null}
-        {disk != null ? (
-          <Meter
-            label="Disk"
-            value={disk}
-            display={`${disk.toFixed(1)}%`}
-            fillPercent={disk}
-            severity={percentSeverity(disk)}
-          />
-        ) : null}
-        {temperature != null ? (
-          <Meter
-            label="Temperature"
-            value={temperature}
-            display={`${temperature.toFixed(1)} °C`}
-            fillPercent={temperature}
-            severity={temperatureSeverity(temperature)}
-          />
-        ) : null}
+        {READINGS.map((reading) => {
+          const value = values[reading.key];
+          if (value == null) {
+            const reason = unsupported?.[reading.feature];
+            return (
+              <MissingMeter
+                key={reading.key}
+                label={reading.label}
+                message={
+                  reason
+                    ? "Not available on this device."
+                    : unsupported === null
+                      ? `Not reported. ${UPDATE_AGENT_HINT}`
+                      : "Waiting for the next report."
+                }
+                reason={reason}
+              />
+            );
+          }
+          const temperature = reading.key === "temperature_c";
+          return (
+            <Meter
+              key={reading.key}
+              label={reading.label}
+              value={value}
+              display={temperature ? `${value.toFixed(1)} °C` : `${value.toFixed(1)}%`}
+              fillPercent={value}
+              severity={temperature ? temperatureSeverity(value) : percentSeverity(value)}
+            />
+          );
+        })}
       </div>
     </div>
   );

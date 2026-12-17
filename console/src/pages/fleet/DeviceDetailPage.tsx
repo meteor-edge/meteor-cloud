@@ -19,6 +19,7 @@ import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { DeviceEndpointsPanel } from "@/components/fleet/DeviceEndpointsPanel";
+import { DeviceBoard } from "@/components/fleet/DeviceBoard";
 import { DeviceLogs } from "@/components/fleet/DeviceLogs";
 import { DeviceMqttStatus } from "@/components/fleet/DeviceMqttStatus";
 import { DeviceNetworkPanel } from "@/components/fleet/DeviceNetworkPanel";
@@ -59,6 +60,7 @@ import {
 } from "@/lib/permissions";
 import { agentCapabilities, supportsAction } from "@/lib/agentCapabilities";
 import { isWorkloadKind, matchesWorkloadLogs } from "@/lib/logSources";
+import { deviceHas, deviceUnsupported } from "@/lib/deviceSupport";
 import { osUpdateSupport } from "@/lib/osUpdate";
 import { formatDateTime } from "@/lib/utils";
 
@@ -375,11 +377,26 @@ export function DeviceDetailPage() {
               </>
             }
             actions={
-              canDeploy && (
+              canDeploy &&
+              (deviceHas(device, "docker") === false ? (
+                <span className="flex flex-col items-end gap-1">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled
+                    aria-describedby="run-app-unavailable"
+                  >
+                    Run an app
+                  </Button>
+                  <span id="run-app-unavailable" className="text-xs text-muted-foreground">
+                    Docker is not installed on this device.
+                  </span>
+                </span>
+              ) : (
                 <Button size="sm" variant="secondary" onClick={() => setRunOpen(true)}>
                   Run an app
                 </Button>
-              )
+              ))
             }
           />
         </div>
@@ -570,7 +587,12 @@ export function DeviceDetailPage() {
             />
             <Detail label="Credential prefix" value={device.credential_prefix} />
           </div>
+          <DeviceBoard
+            device={device}
+            deviceType={(typesQuery.data ?? []).find((type) => type.id === device.device_type_id)}
+          />
           <DeviceResourceMeters
+            unsupported={deviceUnsupported(device)}
             metrics={device.mqtt_metrics}
             updatedAt={device.mqtt_metrics_at ? formatDateTime(device.mqtt_metrics_at) : null}
             refreshing={refreshing}

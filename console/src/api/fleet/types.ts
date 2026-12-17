@@ -10,6 +10,10 @@ export type DeviceType = {
   manufacturer: string | null;
   model: string | null;
   architecture: string | null;
+  /** Board family (raspberry-pi, jetson, beagleboard, x86, other): picks the icon. */
+  family?: string | null;
+  /** Short model label on the icon ("5", "CM4"). */
+  badge?: string | null;
   capabilities: Record<string, unknown>;
   metadata: Record<string, unknown>;
   device_count: number;
@@ -17,6 +21,9 @@ export type DeviceType = {
   created_at: string;
   updated_at: string;
 };
+
+/** A board family a device type can belong to (GET /device-type-families). */
+export type DeviceTypeFamily = { key: string; label: string };
 
 /** A logical collection of devices (e.g. "Production"). */
 export type DeviceGroup = {

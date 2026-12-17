@@ -1,5 +1,5 @@
 import { apiRequest } from "@/api/http";
-import type { DeviceType } from "@/api/fleet/types";
+import type { DeviceType, DeviceTypeFamily } from "@/api/fleet/types";
 
 export type DeviceTypePayload = {
   name: string;
@@ -8,9 +8,22 @@ export type DeviceTypePayload = {
   manufacturer?: string | null;
   model?: string | null;
   architecture?: string | null;
+  family?: string | null;
+  badge?: string | null;
   capabilities?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
 };
+
+/** Board families in display order; a family the console has no icon for gets the generic one. */
+export function listDeviceTypeFamilies(
+  token: string,
+  organizationId: string,
+): Promise<DeviceTypeFamily[]> {
+  return apiRequest<DeviceTypeFamily[]>(
+    `/api/v1/organizations/${organizationId}/device-type-families`,
+    { token },
+  );
+}
 
 export function listDeviceTypes(token: string, organizationId: string): Promise<DeviceType[]> {
   return apiRequest<DeviceType[]>(`/api/v1/organizations/${organizationId}/device-types`, {
@@ -46,10 +59,11 @@ export function updateDeviceType(
   typeId: string,
   payload: Partial<DeviceTypePayload>,
 ): Promise<DeviceType> {
-  return apiRequest<DeviceType>(
-    `/api/v1/organizations/${organizationId}/device-types/${typeId}`,
-    { method: "PATCH", token, body: payload },
-  );
+  return apiRequest<DeviceType>(`/api/v1/organizations/${organizationId}/device-types/${typeId}`, {
+    method: "PATCH",
+    token,
+    body: payload,
+  });
 }
 
 export function deleteDeviceType(
@@ -57,8 +71,8 @@ export function deleteDeviceType(
   organizationId: string,
   typeId: string,
 ): Promise<void> {
-  return apiRequest<void>(
-    `/api/v1/organizations/${organizationId}/device-types/${typeId}`,
-    { method: "DELETE", token },
-  );
+  return apiRequest<void>(`/api/v1/organizations/${organizationId}/device-types/${typeId}`, {
+    method: "DELETE",
+    token,
+  });
 }

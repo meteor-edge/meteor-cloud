@@ -110,3 +110,9 @@ Manage both from **Devices → Device Types** and **Devices → Device Groups** 
 the organization menu. Each has a detail page: device types show Overview,
 Devices, and Artifacts tabs; device groups show Overview and Devices. The
 create/edit/delete controls are only shown to owners and admins.
+
+Device types are grouped by family, and each shows its family icon with the badge. The same icon
+appears in the device list, on the device page and on pending enrollment requests. The device
+page's **Board** panel says when a board is not tested yet and lists what the device reported it
+cannot do (`capabilities.unsupported`), with the reason; a missing reading gets a muted tile in
+**Live resources** instead of disappearing.
