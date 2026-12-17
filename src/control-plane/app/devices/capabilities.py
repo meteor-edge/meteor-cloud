@@ -16,6 +16,9 @@ _MAX_KINDS = 64
 _MAX_MODULES = 64
 _MAX_NAME = 64
 _MAX_ERROR = 500
+_MAX_UNSUPPORTED = 32
+_MAX_REASON = 200
+_MAX_BOARD = 32
 
 
 def _kinds(value: Any) -> list[str] | None:
@@ -91,8 +94,46 @@ def _os(value: Any) -> dict[str, Any] | None:
     return out
 
 
+def _board(value: Any) -> str | None:
+    """``capabilities.board``: the board family the agent detected (raspberry-pi, jetson, ...)."""
+    if isinstance(value, str) and 0 < len(value) <= _MAX_BOARD:
+        return value
+    return None
+
+
+def _unsupported(value: Any) -> dict[str, str] | None:
+    """``capabilities.unsupported``: feature -> why the device cannot use it.
+
+    Strings only; at most 32 features, reasons cut to 200 characters. Anything else is dropped.
+    """
+    if not isinstance(value, dict):
+        return None
+    out: dict[str, str] = {}
+    for feature in sorted(item for item in value if isinstance(item, str)):
+        reason = value[feature]
+        if not 0 < len(feature) <= _MAX_NAME or not isinstance(reason, str) or not reason.strip():
+            continue
+        out[feature] = reason.strip()[:_MAX_REASON]
+        if len(out) >= _MAX_UNSUPPORTED:
+            break
+    return out
+
+
+def unsupported_reason(capabilities: dict[str, Any] | None, feature: str) -> str | None:
+    """Why the device said it cannot use ``feature``, or None.
+
+    None also when the agent is older and reports nothing: unknown means allowed, so a
+    device that never said what it lacks is never refused for it.
+    """
+    unsupported = (capabilities or {}).get("unsupported")
+    if not isinstance(unsupported, dict):
+        return None
+    reason = unsupported.get(feature)
+    return reason if isinstance(reason, str) and reason else None
+
+
 def normalize_capabilities(raw: dict[str, Any]) -> dict[str, Any]:
-    """Return ``raw`` with ``actions``, ``deploy_kinds`` and ``modules`` cleaned.
+    """Return ``raw`` with the keys the server reads (lists, modules, os, board, unsupported) cleaned.
 
     A key whose value has the wrong type is removed, so readers can trust the type of
     whatever is stored. Every other key is kept as sent.
@@ -104,6 +145,8 @@ def normalize_capabilities(raw: dict[str, Any]) -> dict[str, Any]:
         ("deploy_features", _kinds),
         ("modules", _modules),
         ("os", _os),
+        ("board", _board),
+        ("unsupported", _unsupported),
     ):
         if key not in out:
             continue

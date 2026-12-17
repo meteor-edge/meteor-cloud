@@ -22,6 +22,7 @@ from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.devices.catalog import infer_family
 from app.devices.device_config import (
     DEVICE_CONFIG_FILE_NAME,
     DeviceConfigRequest,
@@ -290,6 +291,14 @@ class FleetService:
             manufacturer=payload.manufacturer,
             model=payload.model,
             architecture=payload.architecture,
+            family=payload.family
+            or infer_family(
+                name=payload.name,
+                manufacturer=payload.manufacturer,
+                model=payload.model,
+                architecture=payload.architecture,
+            ),
+            badge=payload.badge,
             capabilities=payload.capabilities,
             metadata_=payload.metadata,
         )
@@ -347,7 +356,7 @@ class FleetService:
             )
         if payload.name is not None:
             device_type.name = payload.name
-        for field in ("description", "manufacturer", "model", "architecture"):
+        for field in ("description", "manufacturer", "model", "architecture", "family", "badge"):
             if field in payload.model_fields_set:
                 setattr(device_type, field, getattr(payload, field))
         if payload.capabilities is not None:

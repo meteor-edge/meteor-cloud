@@ -140,6 +140,13 @@ class DeviceWifiService:
         self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, payload: WifiNetworkSetRequest
     ) -> DeviceWifiResponse:
         device = self._require_device(actor, organization_id, device_id, PERMISSION)
+        status = self._status(device.id)
+        if status is not None and status.supported is False:
+            # Only what the device reported: a device that never reported Wi-Fi is not refused.
+            raise ConflictError(
+                "device_feature_unsupported",
+                status.unsupported_reason or "This device cannot manage Wi-Fi networks.",
+            )
         rows = self._rows(device.id, for_update=True)
         row = next((item for item in rows if item.ssid == payload.ssid), None)
         if row is None:

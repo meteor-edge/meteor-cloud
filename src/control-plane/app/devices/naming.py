@@ -77,28 +77,49 @@ def type_kind(slug: str | None) -> str | None:
     return _compact(slug or "")[:_MAX_KIND_LENGTH] or None
 
 
+def _candidates(device_type: DeviceTypeLike) -> list[str]:
+    """Leading words a board model may start with to fit this type.
+
+    Its name, its model, manufacturer + model, and any ``metadata.match_models`` aliases for
+    boards that report something else than their name (for example ``Jetson-AGX``).
+    """
+    candidates = [device_type.name, device_type.model or ""]
+    if device_type.manufacturer and device_type.model:
+        candidates.append(f"{device_type.manufacturer} {device_type.model}")
+    metadata = getattr(device_type, "metadata_", None)
+    aliases = metadata.get("match_models") if isinstance(metadata, dict) else None
+    if isinstance(aliases, list):
+        candidates.extend(alias for alias in aliases if isinstance(alias, str))
+    return candidates
+
+
+def fit_length(hardware_model: str | None, device_type: DeviceTypeLike) -> int:
+    """How many leading words of the board model this type fits (0 when it does not fit)."""
+    model = meaningful_model(hardware_model)
+    if model is None:
+        return 0
+    reported = _tokens(model)
+    return max(
+        (len(words) for words in map(_tokens, _candidates(device_type)) if words and reported[: len(words)] == words),
+        default=0,
+    )
+
+
 def match_device_type[T: DeviceTypeLike](hardware_model: str | None, device_types: Iterable[T]) -> T | None:
     """The catalog device type this board model belongs to, if exactly one fits best.
 
-    A type fits when its name, its model, or manufacturer + model are the leading words of
-    the reported model, so ``Raspberry Pi 4`` fits ``Raspberry Pi 4 Model B`` but not
-    ``Raspberry Pi 400``. The most specific fit wins.
+    A type fits when its name, its model, manufacturer + model, or one of its
+    ``metadata.match_models`` are the leading words of the reported model, so
+    ``Raspberry Pi 4`` fits ``Raspberry Pi 4 Model B`` but not ``Raspberry Pi 400``.
+    The most specific fit wins.
     """
-    model = meaningful_model(hardware_model)
-    if model is None:
+    if meaningful_model(hardware_model) is None:
         return None
-    reported = _tokens(model)
     best: T | None = None
     best_length = 0
     tied = False
     for device_type in device_types:
-        candidates = [device_type.name, device_type.model or ""]
-        if device_type.manufacturer and device_type.model:
-            candidates.append(f"{device_type.manufacturer} {device_type.model}")
-        length = max(
-            (len(words) for words in map(_tokens, candidates) if words and reported[: len(words)] == words),
-            default=0,
-        )
+        length = fit_length(hardware_model, device_type)
         if length > best_length:
             best, best_length, tied = device_type, length, False
         elif length and length == best_length:

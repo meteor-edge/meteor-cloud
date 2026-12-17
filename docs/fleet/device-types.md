@@ -11,9 +11,34 @@ Each type has:
 - `name` — unique within the organization (case-insensitive)
 - `slug` — unique within the organization; derived from the name when omitted
 - `description`, `manufacturer`, `model`, `architecture` — optional text
+- `family` — the board family: `raspberry-pi`, `jetson`, `beagleboard`, `x86` or `other`
+  (`GET /device-type-families` lists them with labels). It picks the icon and groups the Device
+  Types page. Left out on create, it is guessed from the manufacturer, name and architecture.
+- `badge` — up to 6 characters shown on the icon (`5`, `CM4`, `AGX O`); never guessed
 - `capabilities` and `metadata` — optional JSON objects
 
 Responses also include `device_count` and `artifact_count`.
+
+### Built-in device types
+
+Every organization starts with the known boards, so nobody types them in before enrolling a
+device: Raspberry Pi 3, 4, 5, 400, 500, Zero 2 W, Compute Module 4 and 5; NVIDIA Jetson Nano,
+Xavier NX, AGX Xavier, Orin Nano, Orin NX, AGX Orin and AGX Thor; BeagleBone Black, BeagleBone
+AI-64, BeaglePlay and BeagleY-AI; a generic x86-64 PC and the ASUS NUC 16 Pro. The list is
+`app/devices/catalog.py`.
+
+- They are ordinary device types: edit or delete them like any other. A deleted one does not
+  come back.
+- `metadata.builtin` names the catalog entry. `metadata.support` is `tested` (Raspberry Pi 4
+  and 5) or `untested`. `metadata.match_models` lists extra board models to match (for boards that
+  report something other than their name).
+- A built-in type is skipped in an organization that already has one with the same slug, name
+  or board model, so the type suggestion on enrollment never ties. That existing type gets the
+  family and badge when it has none.
+- None allows host access (`capabilities.stack`); open it per type as below.
+- New organizations get them on creation. `python -m app.cli sync-device-types` gives existing
+  organizations the entries they never had; it runs after migrations (`make migrate`, Compose,
+  Helm), so adding a board to the catalog needs no migration.
 
 ### Host access
 
@@ -50,6 +75,7 @@ members and viewers have read-only access.
 
 | Method | Path |
 |--------|------|
+| `GET` | `/api/v1/organizations/{org}/device-type-families` |
 | `GET` | `/api/v1/organizations/{org}/device-types` |
 | `POST` | `/api/v1/organizations/{org}/device-types` |
 | `GET` | `/api/v1/organizations/{org}/device-types/{id}` |

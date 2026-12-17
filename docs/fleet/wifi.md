@@ -7,7 +7,9 @@ does not have to be touched and does not need the VPN or SSH for this.
 Requirements on the device: meteorcli 0.3.0 or newer installed with `sudo`
 (this installs the `meteorcli-wifi` helper), NetworkManager, and a Wi-Fi adapter.
 Raspberry Pi OS Bookworm and newer, and Ubuntu Desktop, use NetworkManager. A device
-without it reports "Wi-Fi cannot be managed" with the reason, and the console shows it.
+without it reports "Wi-Fi cannot be managed" with the reason, and the console shows it. Adding a
+network to such a device is refused with `409 device_feature_unsupported` and that reason; a
+device that never reported its Wi-Fi is not refused.
 
 WPA2/WPA3 personal (a password) and open networks are supported. Enterprise Wi-Fi
 (802.1X: user name, certificates) is not; see [Not included](#not-included).

@@ -39,6 +39,42 @@ def _optional_ip(value: object) -> str | None:
 LocalIp = Annotated[str | None, BeforeValidator(_optional_ip)]
 
 
+def strip_nul(value: Any) -> Any:
+    """``value`` without NUL characters in any string or key: PostgreSQL cannot store them."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {strip_nul(key): strip_nul(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [strip_nul(item) for item in value]
+    return value
+
+
+def _inventory_text(limit: int):
+    """A reported inventory string, cleaned instead of refused.
+
+    A board can report anything (firmware placeholders, very long DMI strings, NULs). A
+    heartbeat or registration must never fail on it: that would take the device offline.
+    So NULs are dropped, the text is trimmed and cut to ``limit``, and blank becomes None.
+    """
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return value.replace("\x00", "").strip()[:limit] or None
+        return value
+
+    return BeforeValidator(clean)
+
+
+# Reported inventory text: cleaned and cut, never refused (agent register, enroll, heartbeat).
+InventoryText = Annotated[str | None, _inventory_text(255)]
+InventoryShort = Annotated[str | None, _inventory_text(64)]
+InventoryVersion = Annotated[str | None, _inventory_text(32)]
+# Free-form JSON from the device, stored as JSONB: NULs removed.
+DeviceJson = Annotated[dict[str, Any], BeforeValidator(strip_nul)]
+MacList = Annotated[list[str], BeforeValidator(strip_nul)]
+
+
 def _strip_optional(value: str | None) -> str | None:
     if value is None:
         return None
@@ -76,6 +112,25 @@ class _DeviceTypeFields(BaseModel):
     manufacturer: str | None = Field(default=None, max_length=120)
     model: str | None = Field(default=None, max_length=120)
     architecture: str | None = Field(default=None, max_length=64)
+    # Board family (GET /device-type-families); inferred on create when omitted.
+    family: str | None = Field(default=None, max_length=32)
+    # Short model label on the icon ("5", "CM4").
+    badge: str | None = Field(default=None, max_length=6)
+
+    @field_validator("family")
+    @classmethod
+    def _check_family(cls, value: str | None) -> str | None:
+        from app.devices.catalog import FAMILY_KEYS
+
+        value = _strip_optional(value)
+        if value is not None and value not in FAMILY_KEYS:
+            raise ValueError(f"family must be one of: {', '.join(sorted(FAMILY_KEYS))}")
+        return value
+
+    @field_validator("badge")
+    @classmethod
+    def _strip_badge(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
 
     @field_validator("slug")
     @classmethod
@@ -148,12 +203,19 @@ class DeviceTypeResponse(BaseModel):
     manufacturer: str | None
     model: str | None
     architecture: str | None
+    family: str | None = None
+    badge: str | None = None
     capabilities: dict[str, Any]
     metadata: dict[str, Any] = Field(validation_alias="metadata_")
     device_count: int = 0
     artifact_count: int = 0
     created_at: datetime
     updated_at: datetime
+
+
+class DeviceTypeFamilyResponse(BaseModel):
+    key: str
+    label: str
 
 
 # --------------------------------------------------------------------------- #
@@ -355,21 +417,21 @@ class AgentRegisterRequest(BaseModel):
     # already a device needs it, unless an administrator allowed re-registration.
     device_token: str | None = Field(default=None, max_length=512)
     name: str | None = Field(default=None, max_length=255)
-    serial_number: str | None = Field(default=None, max_length=255)
-    mac_addresses: list[str] = Field(default_factory=list)
-    hostname: str | None = Field(default=None, max_length=255)
-    os_name: str | None = Field(default=None, max_length=255)
-    os_version: str | None = Field(default=None, max_length=255)
-    kernel_version: str | None = Field(default=None, max_length=255)
-    architecture: str | None = Field(default=None, max_length=64)
-    hardware_model: str | None = Field(default=None, max_length=255)
-    cpu_model: str | None = Field(default=None, max_length=255)
+    serial_number: InventoryText = None
+    mac_addresses: MacList = Field(default_factory=list)
+    hostname: InventoryText = None
+    os_name: InventoryText = None
+    os_version: InventoryText = None
+    kernel_version: InventoryText = None
+    architecture: InventoryShort = None
+    hardware_model: InventoryText = None
+    cpu_model: InventoryText = None
     cpu_cores: int | None = Field(default=None, ge=0)
     memory_mb: int | None = Field(default=None, ge=0)
     local_ip: LocalIp = Field(default=None, max_length=64)
-    agent_version: str | None = Field(default=None, max_length=32)
-    labels: dict[str, Any] = Field(default_factory=dict)
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    agent_version: InventoryVersion = None
+    labels: DeviceJson = Field(default_factory=dict)
+    metadata: DeviceJson = Field(default_factory=dict)
 
 
 class AgentRegisterResponse(BaseModel):
@@ -382,24 +444,24 @@ class AgentRegisterResponse(BaseModel):
 
 
 class AgentHeartbeatRequest(BaseModel):
-    hostname: str | None = Field(default=None, max_length=255)
-    os_name: str | None = Field(default=None, max_length=255)
-    os_version: str | None = Field(default=None, max_length=255)
-    kernel_version: str | None = Field(default=None, max_length=255)
-    architecture: str | None = Field(default=None, max_length=64)
-    serial_number: str | None = Field(default=None, max_length=255)
-    mac_addresses: list[str] = Field(default_factory=list)
-    hardware_model: str | None = Field(default=None, max_length=255)
-    cpu_model: str | None = Field(default=None, max_length=255)
+    hostname: InventoryText = None
+    os_name: InventoryText = None
+    os_version: InventoryText = None
+    kernel_version: InventoryText = None
+    architecture: InventoryShort = None
+    serial_number: InventoryText = None
+    mac_addresses: MacList = Field(default_factory=list)
+    hardware_model: InventoryText = None
+    cpu_model: InventoryText = None
     cpu_cores: int | None = Field(default=None, ge=0)
     memory_mb: int | None = Field(default=None, ge=0)
     local_ip: LocalIp = Field(default=None, max_length=64)
-    agent_version: str | None = Field(default=None, max_length=32)
-    metrics: dict[str, Any] = Field(default_factory=dict)
+    agent_version: InventoryVersion = None
+    metrics: DeviceJson = Field(default_factory=dict)
     # Agent-reported install capabilities (systemd, docker, docker_compose, …).
-    capabilities: dict[str, Any] = Field(default_factory=dict)
+    capabilities: DeviceJson = Field(default_factory=dict)
     # Installed / sync status for known workloads; unknown keys are ignored.
-    software_report: list[dict[str, Any]] = Field(default_factory=list)
+    software_report: Annotated[list[dict[str, Any]], BeforeValidator(strip_nul)] = Field(default_factory=list)
 
 
 class AgentHeartbeatResponse(BaseModel):
@@ -590,20 +652,20 @@ class EnrollmentBulkResult(BaseModel):
 # --------------------------------------------------------------------------- #
 class AgentEnrollRequest(BaseModel):
     name: str | None = Field(default=None, max_length=255)
-    serial_number: str | None = Field(default=None, max_length=255)
-    mac_addresses: list[str] = Field(default_factory=list)
-    hostname: str | None = Field(default=None, max_length=255)
-    os_name: str | None = Field(default=None, max_length=255)
-    os_version: str | None = Field(default=None, max_length=255)
-    kernel_version: str | None = Field(default=None, max_length=255)
-    architecture: str | None = Field(default=None, max_length=64)
-    hardware_model: str | None = Field(default=None, max_length=255)
-    cpu_model: str | None = Field(default=None, max_length=255)
+    serial_number: InventoryText = None
+    mac_addresses: MacList = Field(default_factory=list)
+    hostname: InventoryText = None
+    os_name: InventoryText = None
+    os_version: InventoryText = None
+    kernel_version: InventoryText = None
+    architecture: InventoryShort = None
+    hardware_model: InventoryText = None
+    cpu_model: InventoryText = None
     cpu_cores: int | None = Field(default=None, ge=0)
     memory_mb: int | None = Field(default=None, ge=0)
     local_ip: LocalIp = Field(default=None, max_length=64)
-    labels: dict[str, Any] = Field(default_factory=dict)
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    labels: DeviceJson = Field(default_factory=dict)
+    metadata: DeviceJson = Field(default_factory=dict)
 
 
 class AgentEnrollResponse(BaseModel):

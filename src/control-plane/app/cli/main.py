@@ -111,6 +111,33 @@ def create_demo() -> int:
         session.close()
 
 
+def sync_device_types() -> int:
+    """Give every organization the built-in device types it was never offered. Idempotent.
+
+    Run after migrations, so a board added to app/devices/catalog.py reaches existing
+    organizations. A built-in type an organization deleted is not added again.
+    """
+    from sqlalchemy import select
+
+    from app.devices.catalog import install_catalog
+    from app.tenancy.models import Organization
+
+    session = SessionLocal()
+    try:
+        added = 0
+        for organization_id in session.scalars(select(Organization.id)).all():
+            added += len(install_catalog(session, organization_id))
+        session.commit()
+        logger.info("Added %d built-in device types", added)
+        return 0
+    except Exception:
+        session.rollback()
+        logger.exception("Failed to sync built-in device types")
+        return 1
+    finally:
+        session.close()
+
+
 def _resolve_device(
     session: Session, target: str, settings: Settings
 ) -> tuple[DeviceConnectivity, Device, ConnectivityService] | int:
@@ -282,6 +309,9 @@ def main(argv: list[str] | None = None) -> int:
     subparsers.add_parser("create-admin", help="Create the initial administrator if missing.")
     subparsers.add_parser("create-demo", help="Create Demo Organization for the administrator.")
     subparsers.add_parser("registry-reconcile", help="Compare the image list with the registry now.")
+    subparsers.add_parser(
+        "sync-device-types", help="Add built-in device types that organizations were never offered."
+    )
     target_parser = subparsers.add_parser("shell-target", help="Resolve a device for meteorcloud-ssh.")
     target_parser.add_argument("target", help="Device ID or WireGuard address")
     sign_parser = subparsers.add_parser(
@@ -301,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
         return create_admin()
     if args.command == "create-demo":
         return create_demo()
+    if args.command == "sync-device-types":
+        return sync_device_types()
     if args.command == "shell-target":
         return shell_target(args.target)
     if args.command == "sign-ssh-cert":

@@ -75,7 +75,9 @@ Response:
 
 Each heartbeat updates the device's `last_seen_at` and refreshes inventory
 the agent sends (serial, CPU, local IP, agent version, and the other fields in the body).
-A missing or blank value leaves the stored field unchanged. A serial number or
+A missing or blank value leaves the stored field unchanged. Odd values never fail
+the heartbeat or registration: NUL characters are dropped and text longer than its field
+(255 characters, 64 for `architecture`, 32 for `agent_version`) is cut. A serial number or
 MAC address already stored on another device is left unchanged too, so a
 heartbeat cannot copy another device's identity. `local_ip` is the LAN address
 of the primary physical interface (Ethernet, otherwise Wi-Fi). When the agent

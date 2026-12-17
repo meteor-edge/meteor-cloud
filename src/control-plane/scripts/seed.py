@@ -57,6 +57,7 @@ from app.core.database import SessionLocal
 from app.core.exceptions import AppError, ConflictError
 from app.core.logging import configure_logging
 from app.core.security import hash_password
+from app.devices.catalog import install_catalog
 from app.devices.models import Device, DeviceGroup, DeviceMqttCredential, DeviceType
 from app.devices.tokens import hash_token
 from app.identity.models import User
@@ -96,57 +97,6 @@ SEED_USERS = [
 ORG_SLUG = "acme-energy"
 ORG_NAME = "Acme Energy"
 ORG_DESCRIPTION = "Development organization for Edge Platform"
-
-# Names and models are the leading words of what the boards report, so an enrolling device
-# gets its type suggested (app/devices/naming.py, match_device_type).
-SEED_DEVICE_TYPES = (
-    {
-        "name": "Raspberry Pi 4",
-        "slug": "raspberry-pi-4",
-        "description": "Arm edge gateway",
-        "manufacturer": "Raspberry Pi",
-        "model": "4 Model B",
-        "architecture": "arm64",
-        "capabilities": {"gpio": True, "wifi": True, "mqtt": True},
-    },
-    {
-        "name": "Raspberry Pi 5",
-        "slug": "raspberry-pi-5",
-        "description": "Arm edge gateway",
-        "manufacturer": "Raspberry Pi",
-        "model": "5 Model B",
-        "architecture": "arm64",
-        "capabilities": {"gpio": True, "wifi": True, "mqtt": True},
-    },
-    {
-        "name": "ASUS NUC 16 Pro",
-        "slug": "asus-nuc-16-pro",
-        "description": "x86 edge server (Intel Core Ultra Series 3)",
-        "manufacturer": "ASUS",
-        "model": "RNUC16GDKU76000U",
-        "architecture": "x86_64",
-        "capabilities": {"containers": True, "wireguard": True, "mqtt": True},
-    },
-    {
-        "name": "NVIDIA Jetson Orin Nano Super",
-        "slug": "jetson-orin-nano-super",
-        "description": "Entry-level edge AI computer",
-        "manufacturer": "NVIDIA",
-        "model": "Jetson Orin Nano",
-        "architecture": "arm64",
-        "capabilities": {"gpio": True, "gpu": True, "containers": True, "mqtt": True},
-    },
-    {
-        # Some JetPack releases report "Jetson Thor", others "Jetson AGX Thor".
-        "name": "NVIDIA Jetson AGX Thor",
-        "slug": "jetson-agx-thor",
-        "description": "High-end edge AI and robotics computer",
-        "manufacturer": "NVIDIA",
-        "model": "Jetson Thor",
-        "architecture": "arm64",
-        "capabilities": {"gpio": True, "gpu": True, "containers": True, "mqtt": True},
-    },
-)
 
 SEED_DEVICE_GROUPS = (
     {
@@ -598,30 +548,11 @@ def seed(session: Session, *, storage: ObjectStorage | None = None) -> None:
         else:
             logger.info("Membership already exists for %s", email)
 
-    device_types: dict[str, DeviceType] = {}
-    for item in SEED_DEVICE_TYPES:
-        device_type = session.scalar(
-            select(DeviceType).where(
-                DeviceType.organization_id == organization.id,
-                DeviceType.slug == item["slug"],
-            )
-        )
-        if device_type is None:
-            device_type = DeviceType(
-                organization_id=organization.id,
-                name=item["name"],
-                slug=item["slug"],
-                description=item["description"],
-                manufacturer=item["manufacturer"],
-                model=item["model"],
-                architecture=item["architecture"],
-                capabilities=item["capabilities"],
-                metadata_={"seeded": True},
-            )
-            session.add(device_type)
-            session.flush()
-            logger.info("Created device type %s", item["name"])
-        device_types[item["slug"]] = device_type
+    # The built-in catalog (app/devices/catalog.py): new organizations get it on creation,
+    # an organization seeded before the catalog existed gets it here.
+    install_catalog(session, organization.id)
+    org_types = session.scalars(select(DeviceType).where(DeviceType.organization_id == organization.id))
+    device_types = {row.slug: row for row in org_types}
 
     device_groups: dict[str, DeviceGroup] = {}
     for item in SEED_DEVICE_GROUPS:
@@ -667,7 +598,7 @@ def seed(session: Session, *, storage: ObjectStorage | None = None) -> None:
         },
         {
             "name": "dev-orin-nano-01",
-            "device_type": "jetson-orin-nano-super",
+            "device_type": "jetson-orin-nano",
             "device_group": "dev",
             "serial_number": "MC-ORIN-001",
             "mac_addresses": ["02:42:ac:11:00:02"],
