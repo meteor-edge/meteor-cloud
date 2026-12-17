@@ -189,3 +189,10 @@ def test_seed_type_finds_a_renamed_built_in_and_skips_a_deleted_one():
     assert _seed_type(types, "raspberry-pi-4") is renamed
     assert _seed_type(types, "jetson-orin-nano") is legacy
     assert _seed_type(types, "raspberry-pi-5") is None
+
+
+def test_seed_type_uses_the_organizations_own_type_the_catalog_skipped():
+    from scripts.seed import _seed_type
+
+    own = DeviceType(slug="rpi5", name="RPi5", manufacturer="Raspberry Pi", model="5", metadata_={})
+    assert _seed_type({own.slug: own}, "raspberry-pi-5") is own

@@ -57,7 +57,7 @@ from app.core.database import SessionLocal
 from app.core.exceptions import AppError, ConflictError
 from app.core.logging import configure_logging
 from app.core.security import hash_password
-from app.devices.catalog import install_catalog
+from app.devices.catalog import CATALOG, clashing_type, install_catalog
 from app.devices.models import Device, DeviceGroup, DeviceMqttCredential, DeviceType
 from app.devices.tokens import hash_token
 from app.identity.models import User
@@ -295,15 +295,20 @@ _LEGACY_SEED_SLUGS = {"jetson-orin-nano": "jetson-orin-nano-super"}
 
 
 def _seed_type(device_types: dict[str, DeviceType], slug: str) -> DeviceType | None:
-    """The organization's type for a built-in ``slug``: by slug, old seed slug, or the
-    ``builtin`` key of a renamed built-in. None when the organization deleted it."""
+    """The organization's type for a built-in ``slug``: by slug, old seed slug, the
+    ``builtin`` key of a renamed built-in, or the organization's own type that the catalog
+    skipped for clashing with it. None when the organization deleted it."""
     found = device_types.get(slug) or device_types.get(_LEGACY_SEED_SLUGS.get(slug, ""))
     if found is not None:
         return found
-    return next(
+    found = next(
         (row for row in device_types.values() if (row.metadata_ or {}).get("builtin") == slug),
         None,
     )
+    if found is not None:
+        return found
+    entry = next((item for item in CATALOG if item.key == slug), None)
+    return clashing_type(entry, list(device_types.values())) if entry is not None else None
 
 
 def _seeded_file_missing(storage: ObjectStorage, artifact: Artifact) -> bool:

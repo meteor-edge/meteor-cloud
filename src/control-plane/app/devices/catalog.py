@@ -273,7 +273,7 @@ def infer_family(
     return None
 
 
-def _clash(entry: CatalogType, existing: Sequence[DeviceType]) -> DeviceType | None:
+def clashing_type(entry: CatalogType, existing: Sequence[DeviceType]) -> DeviceType | None:
     """The type the organization already has for this entry, by slug, name or board model.
 
     A type that fits one of the entry's reported models would tie with it, and a tie stops
@@ -324,7 +324,7 @@ def install_catalog(
             continue
         session.add(DeviceTypeCatalogOffer(organization_id=organization_id, key=entry.key))
         offered.add(entry.key)
-        clash = _clash(entry, existing)
+        clash = clashing_type(entry, existing)
         if clash is not None:
             # The organization's own type stands in for this one: give it the icon.
             if clash.family is None:
