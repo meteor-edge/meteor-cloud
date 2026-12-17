@@ -387,9 +387,7 @@ func TestHandlerPanicIsAnErrorAndServingGoesOn(t *testing.T) {
 		Authorize: func(Peer, string) error { return nil },
 		Handlers: map[string]Handler{
 			"panic": {Run: func(context.Context, Peer, json.RawMessage) (any, error) {
-				var m map[string]int
-				m["x"] = 1 // nil map write
-				return nil, nil
+				panic("handler broke")
 			}},
 			"ok": {Run: func(context.Context, Peer, json.RawMessage) (any, error) { return "fine", nil }},
 			"stream": {Stream: func(_ context.Context, _ Peer, _ json.RawMessage, w io.Writer) error {
