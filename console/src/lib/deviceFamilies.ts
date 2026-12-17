@@ -1,0 +1,50 @@
+import { BrainCircuit, CircuitBoard, Cpu, Microchip, Server, type LucideIcon } from "lucide-react";
+
+import type { DeviceType } from "@/api/fleet";
+
+export type FamilyLook = { icon: LucideIcon; color: string; label: string };
+
+/**
+ * How each board family looks. Neutral icons tinted per family, no brand logos.
+ * A family missing here (a newer server) gets the generic look, so adding a family
+ * on the server never breaks the console; add an entry here to give it its own icon.
+ */
+export const FAMILY_LOOKS: Record<string, FamilyLook> = {
+  "raspberry-pi": { icon: CircuitBoard, color: "#e0306a", label: "Raspberry Pi" },
+  jetson: { icon: BrainCircuit, color: "#76b900", label: "NVIDIA Jetson" },
+  beagleboard: { icon: Microchip, color: "#ff8a3d", label: "BeagleBoard" },
+  x86: { icon: Server, color: "#0498fd", label: "x86 PC" },
+  other: { icon: Cpu, color: "#9db0d0", label: "Other" },
+};
+
+const GENERIC: FamilyLook = { icon: Cpu, color: "#9db0d0", label: "Other" };
+
+export function familyLook(family: string | null | undefined): FamilyLook {
+  return (family && FAMILY_LOOKS[family]) || GENERIC;
+}
+
+/** The family's label, or the key itself for a family this console does not know yet. */
+export function familyLabel(family: string | null | undefined): string {
+  if (!family) return "Other";
+  return FAMILY_LOOKS[family]?.label ?? family;
+}
+
+/** Types grouped by family, in the server's family order; no family goes with "other", unknown families before it. */
+export function groupByFamily(
+  types: DeviceType[],
+  order: string[],
+): Array<{ family: string; types: DeviceType[] }> {
+  const byFamily = new Map<string, DeviceType[]>();
+  for (const type of types) {
+    const family = type.family || "other";
+    byFamily.set(family, [...(byFamily.get(family) ?? []), type]);
+  }
+  const rank = (family: string) => {
+    if (family === "other") return order.length + 1;
+    const index = order.indexOf(family);
+    return index === -1 ? order.length : index;
+  };
+  return [...byFamily.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+    .map(([family, grouped]) => ({ family, types: grouped }));
+}

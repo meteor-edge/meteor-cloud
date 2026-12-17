@@ -2,14 +2,20 @@ import { FormEvent, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 
-import { createDeviceType, listDeviceTypes } from "@/api/fleet";
+import { createDeviceType, listDeviceTypeFamilies, listDeviceTypes } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { DevicesNav } from "@/components/fleet/DevicesNav";
+import {
+  DeviceTypeFamilyFields,
+  type FamilyFields,
+} from "@/components/fleet/DeviceTypeFamilyFields";
+import { DeviceTypeIcon } from "@/components/fleet/DeviceTypeIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FAMILY_LOOKS, familyLabel, groupByFamily } from "@/lib/deviceFamilies";
 import { canManageDeviceTypes } from "@/lib/permissions";
 
 export function DeviceTypesPage() {
@@ -22,6 +28,7 @@ export function DeviceTypesPage() {
   const [model, setModel] = useState("");
   const [architecture, setArchitecture] = useState("");
   const [description, setDescription] = useState("");
+  const [familyFields, setFamilyFields] = useState<FamilyFields>({ family: "", badge: "" });
   const [error, setError] = useState<string | null>(null);
 
   const orgQuery = useQuery({
@@ -36,6 +43,13 @@ export function DeviceTypesPage() {
     enabled: Boolean(token && organizationId),
   });
 
+  const familiesQuery = useQuery({
+    queryKey: ["device-type-families", organizationId, token],
+    queryFn: () => listDeviceTypeFamilies(token!, organizationId),
+    enabled: Boolean(token && organizationId),
+    staleTime: Infinity,
+  });
+
   const canManage = canManageDeviceTypes(orgQuery.data?.current_user_role);
 
   const createMutation = useMutation({
@@ -46,6 +60,8 @@ export function DeviceTypesPage() {
         model: model || undefined,
         architecture: architecture || undefined,
         description: description || undefined,
+        family: familyFields.family || undefined,
+        badge: familyFields.badge.trim() || undefined,
       }),
     onSuccess: async () => {
       setName("");
@@ -53,6 +69,7 @@ export function DeviceTypesPage() {
       setModel("");
       setArchitecture("");
       setDescription("");
+      setFamilyFields({ family: "", badge: "" });
       setError(null);
       setShowForm(false);
       await queryClient.invalidateQueries({ queryKey: ["device-types", organizationId] });
@@ -68,6 +85,10 @@ export function DeviceTypesPage() {
   }
 
   const types = typesQuery.data ?? [];
+  const familyOrder = (
+    familiesQuery.data ?? Object.entries(FAMILY_LOOKS).map(([key]) => ({ key }))
+  ).map((family) => family.key);
+  const groups = groupByFamily(types, familyOrder);
 
   return (
     <section className="mx-auto max-w-6xl space-y-6">
@@ -133,6 +154,14 @@ export function DeviceTypesPage() {
               placeholder="e.g. arm64"
             />
           </div>
+          <DeviceTypeFamilyFields
+            token={token!}
+            organizationId={organizationId}
+            idPrefix="type"
+            value={familyFields}
+            onChange={setFamilyFields}
+            emptyLabel="Guess from the name"
+          />
           <div className="md:col-span-2">
             <Label htmlFor="type-description">Description</Label>
             <Input
@@ -160,50 +189,72 @@ export function DeviceTypesPage() {
           No device types yet. Add one for each kind of hardware you run, e.g. Raspberry Pi 4.
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border bg-card shadow-glow">
-          <table className="min-w-full text-left text-sm">
-            <thead className="border-b border-border bg-background text-xs uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="px-4 py-3 font-semibold">Name</th>
-                <th className="px-4 py-3 font-semibold">Manufacturer / Model</th>
-                <th className="px-4 py-3 font-semibold">Architecture</th>
-                <th className="px-4 py-3 font-semibold">Devices</th>
-                <th className="px-4 py-3 font-semibold">Artifacts</th>
-              </tr>
-            </thead>
-            <tbody>
-              {types.map((type) => (
-                <tr key={type.id} className="border-b border-border">
-                  <td className="px-4 py-3">
-                    <Link
-                      to={`/organizations/${organizationId}/device-types/${type.id}`}
-                      className="font-medium text-foreground hover:text-link"
-                    >
-                      {type.name}
-                    </Link>
-                    {type.description && (
-                      <p className="text-xs text-muted-foreground">{type.description}</p>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">
-                    {[type.manufacturer, type.model].filter(Boolean).join(" · ") || "—"}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">{type.architecture ?? "—"}</td>
-                  <td className="px-4 py-3">{type.device_count}</td>
-                  <td className="px-4 py-3">
-                    <Link
-                      to={`/organizations/${organizationId}/device-types/${type.id}?tab=artifacts`}
-                      className="text-link hover:underline"
-                    >
-                      {type.artifact_count}
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-6">
+          {groups.map((group) => (
+            <div key={group.family} className="space-y-2">
+              <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                <DeviceTypeIcon family={group.family} size="sm" title="" />
+                {groupLabel(group.family, familiesQuery.data)}
+                <span className="font-normal normal-case">({group.types.length})</span>
+              </h2>
+              <div className="overflow-x-auto rounded-lg border border-border bg-card shadow-glow">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="border-b border-border bg-background text-xs uppercase tracking-wide text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Name</th>
+                      <th className="px-4 py-3 font-semibold">Manufacturer / Model</th>
+                      <th className="px-4 py-3 font-semibold">Architecture</th>
+                      <th className="px-4 py-3 font-semibold">Devices</th>
+                      <th className="px-4 py-3 font-semibold">Artifacts</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {group.types.map((type) => (
+                      <tr key={type.id} className="border-b border-border">
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-3">
+                            <DeviceTypeIcon family={type.family} badge={type.badge} />
+                            <div>
+                              <Link
+                                to={`/organizations/${organizationId}/device-types/${type.id}`}
+                                className="font-medium text-foreground hover:text-link"
+                              >
+                                {type.name}
+                              </Link>
+                              {type.description && (
+                                <p className="text-xs text-muted-foreground">{type.description}</p>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-muted-foreground">
+                          {[type.manufacturer, type.model].filter(Boolean).join(" · ") || "—"}
+                        </td>
+                        <td className="px-4 py-3 text-muted-foreground">
+                          {type.architecture ?? "—"}
+                        </td>
+                        <td className="px-4 py-3">{type.device_count}</td>
+                        <td className="px-4 py-3">
+                          <Link
+                            to={`/organizations/${organizationId}/device-types/${type.id}?tab=artifacts`}
+                            className="text-link hover:underline"
+                          >
+                            {type.artifact_count}
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </section>
   );
+}
+
+function groupLabel(family: string, families: Array<{ key: string; label: string }> | undefined) {
+  return families?.find((item) => item.key === family)?.label ?? familyLabel(family);
 }

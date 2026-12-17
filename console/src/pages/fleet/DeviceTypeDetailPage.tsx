@@ -21,6 +21,12 @@ import { ARTIFACT_KIND_SECTION_LABELS, ARTIFACT_KINDS } from "@/components/artif
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import { DeviceListTable } from "@/components/fleet/DeviceListTable";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
+import {
+  DeviceTypeFamilyFields,
+  type FamilyFields,
+} from "@/components/fleet/DeviceTypeFamilyFields";
+import { DeviceTypeIcon } from "@/components/fleet/DeviceTypeIcon";
+import { familyLabel } from "@/lib/deviceFamilies";
 import { StackHostAccessCard } from "@/components/fleet/StackHostAccessCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -130,14 +136,27 @@ export function DeviceTypeDetailPage() {
   return (
     <section className="mx-auto max-w-6xl space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-sm text-muted-foreground">Device Type</p>
-          <h1 className="text-3xl font-semibold tracking-tight">{deviceType.name}</h1>
-          <p className="mt-2 text-muted-foreground">
-            {[deviceType.manufacturer, deviceType.model, deviceType.architecture]
-              .filter(Boolean)
-              .join(" · ") || deviceType.slug}
-          </p>
+        <div className="flex items-start gap-4">
+          <DeviceTypeIcon
+            family={deviceType.family}
+            badge={deviceType.badge}
+            size="lg"
+            className="mt-1"
+          />
+          <div>
+            <p className="text-sm text-muted-foreground">Device Type</p>
+            <h1 className="text-3xl font-semibold tracking-tight">{deviceType.name}</h1>
+            <p className="mt-2 text-muted-foreground">
+              {[deviceType.manufacturer, deviceType.model, deviceType.architecture]
+                .filter(Boolean)
+                .join(" · ") || deviceType.slug}
+            </p>
+            {deviceType.metadata?.support === "untested" && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                Not tested on this board yet. Devices connect and report what they can.
+              </p>
+            )}
+          </div>
         </div>
         <Button variant="secondary" asChild>
           <Link to={`/organizations/${organizationId}/device-types`}>Back to device types</Link>
@@ -306,6 +325,10 @@ function DeviceTypeOverview({
     architecture: deviceType.architecture ?? "",
     description: deviceType.description ?? "",
   });
+  const [familyFields, setFamilyFields] = useState<FamilyFields>({
+    family: deviceType.family ?? "",
+    badge: deviceType.badge ?? "",
+  });
   const [saving, setSaving] = useState(false);
 
   async function onSubmit(event: FormEvent) {
@@ -319,6 +342,8 @@ function DeviceTypeOverview({
         model: form.model || null,
         architecture: form.architecture || null,
         description: form.description || null,
+        family: familyFields.family || null,
+        badge: familyFields.badge.trim() || null,
       });
       await onSaved();
     } catch (err) {
@@ -344,6 +369,8 @@ function DeviceTypeOverview({
         <Detail label="Manufacturer" value={deviceType.manufacturer} />
         <Detail label="Model" value={deviceType.model} />
         <Detail label="Architecture" value={deviceType.architecture} />
+        <Detail label="Family" value={deviceType.family ? familyLabel(deviceType.family) : null} />
+        <Detail label="Badge" value={deviceType.badge} />
         <Detail label="Created" value={formatDateTime(deviceType.created_at)} />
         <div className="sm:col-span-2">
           <Detail label="Description" value={deviceType.description} />
@@ -378,6 +405,14 @@ function DeviceTypeOverview({
                 />
               </div>
             ))}
+            <DeviceTypeFamilyFields
+              token={token}
+              organizationId={organizationId}
+              idPrefix="edit"
+              value={familyFields}
+              onChange={setFamilyFields}
+              emptyLabel="None"
+            />
             <div className="md:col-span-2">
               <Label htmlFor="edit-description">Description</Label>
               <Input

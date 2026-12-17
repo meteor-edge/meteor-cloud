@@ -16,6 +16,7 @@ import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DeviceTypeIcon } from "@/components/fleet/DeviceTypeIcon";
 import { typedDefaultName } from "@/lib/deviceNames";
 import { useDebounced } from "@/lib/useDebounced";
 import { formatDateTime } from "@/lib/utils";
@@ -320,7 +321,15 @@ export function PendingEnrollmentRequests({
                     )}
                   </td>
                 )}
-                <td className="px-4 py-3 font-medium">{displayName(entry)}</td>
+                <td className="px-4 py-3 font-medium">
+                  <EnrollmentTypeName
+                    name={displayName(entry)}
+                    type={(typesQuery.data ?? []).find(
+                      (type) =>
+                        type.id === (entry.device_type_id ?? entry.suggested_device_type_id),
+                    )}
+                  />
+                </td>
                 <td className="px-4 py-3 text-muted-foreground">
                   {entry.hostname ?? "—"}
                   {entry.hardware_model && (
@@ -534,5 +543,22 @@ export function PendingEnrollmentRequests({
         </div>
       )}
     </div>
+  );
+}
+
+/** The request's name, with the icon of its (suggested) device type when there is one. */
+function EnrollmentTypeName({
+  name,
+  type,
+}: {
+  name: string;
+  type: { name: string; family?: string | null; badge?: string | null } | undefined;
+}) {
+  if (!type) return <>{name}</>;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <DeviceTypeIcon family={type.family} badge={type.badge} size="sm" title={type.name} />
+      <span>{name}</span>
+    </span>
   );
 }

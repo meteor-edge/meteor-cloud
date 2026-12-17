@@ -23,6 +23,7 @@ import { DeviceEditDialog } from "@/components/fleet/DeviceEditDialog";
 import { DevicesNav } from "@/components/fleet/DevicesNav";
 import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { PendingEnrollmentRequests } from "@/components/fleet/PendingEnrollmentRequests";
+import { DeviceTypeLabel } from "@/components/fleet/DeviceTypeIcon";
 import { StatusBadge } from "@/components/fleet/StatusBadge";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { Button } from "@/components/ui/button";
@@ -98,6 +99,10 @@ export function DevicesPage() {
     (typesQuery.data ?? []).forEach((type) => map.set(type.id, type.name));
     return map;
   }, [typesQuery.data]);
+  const typesById = useMemo(
+    () => new Map((typesQuery.data ?? []).map((type) => [type.id, type])),
+    [typesQuery.data],
+  );
   const groupNames = useMemo(() => {
     const map = new Map<string, string>();
     (groupsQuery.data ?? []).forEach((group) => map.set(group.id, group.name));
@@ -492,10 +497,7 @@ export function DevicesPage() {
           <tbody>
             {devicesQuery.isLoading && (
               <tr>
-                <td
-                  className="px-4 py-6 text-center text-muted-foreground"
-                  colSpan={7}
-                >
+                <td className="px-4 py-6 text-center text-muted-foreground" colSpan={7}>
                   Loading devices…
                 </td>
               </tr>
@@ -522,7 +524,11 @@ export function DevicesPage() {
                     </code>
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
-                    {device.device_type_id ? (typeNames.get(device.device_type_id) ?? "—") : "—"}
+                    <DeviceTypeLabel
+                      deviceType={
+                        device.device_type_id ? typesById.get(device.device_type_id) : undefined
+                      }
+                    />
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
                     {device.device_group_id ? (groupNames.get(device.device_group_id) ?? "—") : "—"}
@@ -539,11 +545,17 @@ export function DevicesPage() {
                   <td className="px-4 py-3">
                     <div className="flex gap-1">
                       <Button variant="ghost" size="sm" asChild>
-                        <Link to={`/organizations/${organizationId}/devices/${device.id}`}>View</Link>
+                        <Link to={`/organizations/${organizationId}/devices/${device.id}`}>
+                          View
+                        </Link>
                       </Button>
                       {canManage && (
                         <>
-                          <Button variant="ghost" size="sm" onClick={() => setEditingDevice(device)}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setEditingDevice(device)}
+                          >
                             Edit
                           </Button>
                           {canDelete && (
@@ -564,10 +576,7 @@ export function DevicesPage() {
               ))}
             {!devicesQuery.isLoading && (devicesQuery.data?.items ?? []).length === 0 && (
               <tr>
-                <td
-                  className="px-4 py-6 text-center text-muted-foreground"
-                  colSpan={7}
-                >
+                <td className="px-4 py-6 text-center text-muted-foreground" colSpan={7}>
                   No devices found.
                 </td>
               </tr>

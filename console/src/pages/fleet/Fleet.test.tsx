@@ -190,6 +190,43 @@ describe("Device types", () => {
     });
   });
 
+  it("groups device types by family and creates one with a family and badge", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fleetApi.listDeviceTypeFamilies).mockResolvedValue([
+      { key: "raspberry-pi", label: "Raspberry Pi" },
+      { key: "jetson", label: "NVIDIA Jetson" },
+      { key: "other", label: "Other" },
+    ]);
+    vi.mocked(fleetApi.listDeviceTypes).mockResolvedValue([
+      { ...deviceType, id: "t-1", name: "Gateway", family: null },
+      { ...deviceType, id: "t-2", name: "Raspberry Pi 5", family: "raspberry-pi", badge: "5" },
+      { ...deviceType, id: "t-3", name: "NVIDIA Jetson Nano", family: "jetson", badge: "Nano" },
+    ]);
+    vi.mocked(fleetApi.createDeviceType).mockResolvedValue(deviceType);
+
+    renderApp(["/organizations/org-1/device-types"]);
+    await screen.findByText("NVIDIA Jetson Nano");
+    const headings = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((heading) => heading.textContent)
+      .filter((text) => text?.includes("("));
+    expect(headings).toEqual(["Raspberry Pi(1)", "NVIDIA Jetson(1)", "Other(1)"]);
+    expect(screen.getByRole("img", { name: "Raspberry Pi 5" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /add device type/i }));
+    await user.type(screen.getByLabelText(/^name$/i), "Orin board");
+    await user.selectOptions(screen.getByLabelText(/^family$/i), "jetson");
+    await user.type(screen.getByLabelText(/^badge$/i), "ONX");
+    await user.click(screen.getByRole("button", { name: /create device type/i }));
+    await waitFor(() => {
+      expect(fleetApi.createDeviceType).toHaveBeenCalledWith(
+        "token-123",
+        "org-1",
+        expect.objectContaining({ name: "Orin board", family: "jetson", badge: "ONX" }),
+      );
+    });
+  });
+
   it("hides create form for viewers", async () => {
     vi.mocked(orgApi.getOrganization).mockResolvedValue(org("viewer"));
     vi.mocked(fleetApi.listDeviceTypes).mockResolvedValue([deviceType]);

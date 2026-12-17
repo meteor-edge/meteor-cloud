@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 import { DeviceResourceMeters } from "@/components/fleet/DeviceResourceMeters";
 
 describe("DeviceResourceMeters", () => {
-  it("renders nothing when metrics are missing", () => {
-    const { container } = render(<DeviceResourceMeters metrics={null} />);
-    expect(container).toBeEmptyDOMElement();
+  it("says it waits for the first report when metrics are missing", () => {
+    render(<DeviceResourceMeters metrics={null} />);
+    expect(screen.getByText("Waiting for the first report from this device.")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
   it("shows healthy meters for normal load", () => {
@@ -59,9 +60,29 @@ describe("DeviceResourceMeters", () => {
     expect(screen.getAllByText("Critical")).toHaveLength(2);
   });
 
-  it("omits meters that have no value", () => {
-    render(<DeviceResourceMeters metrics={{ cpu_percent: 12 }} />);
+  it("shows a muted tile, not a gauge, for readings that have no value", () => {
+    render(<DeviceResourceMeters metrics={{ cpu_percent: 12 }} unsupported={{}} />);
     expect(screen.getByRole("progressbar", { name: "CPU" })).toBeInTheDocument();
     expect(screen.queryByRole("progressbar", { name: "Memory" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Waiting for the next report.")).toHaveLength(3);
+  });
+
+  it("gives the device's reason for a reading it cannot send", () => {
+    render(
+      <DeviceResourceMeters
+        metrics={{ cpu_percent: 12, memory_percent: 40, disk_percent: 50, temperature_c: null }}
+        unsupported={{ temperature: "No temperature sensor found on this device." }}
+      />,
+    );
+    expect(screen.queryByRole("progressbar", { name: "Temperature" })).not.toBeInTheDocument();
+    expect(screen.getByText("Not available on this device.")).toBeInTheDocument();
+    expect(screen.getByText("No temperature sensor found on this device.")).toBeInTheDocument();
+  });
+
+  it("asks to update an agent that does not say what it supports", () => {
+    render(<DeviceResourceMeters metrics={{ cpu_percent: 12, temperature_c: null }} />);
+    expect(screen.getAllByText(/Update the agent to see what this device supports/)).toHaveLength(
+      3,
+    );
   });
 });
