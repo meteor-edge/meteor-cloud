@@ -27,7 +27,6 @@ export function DeviceEndpointsPanel({
 }: DeviceEndpointsPanelProps) {
   const queryClient = useQueryClient();
   const [hostname, setHostname] = useState<string | null>(null);
-  const [appName, setAppName] = useState("");
   const [formKey, setFormKey] = useState(0);
   const [port, setPort] = useState("80");
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +45,6 @@ export function DeviceEndpointsPanel({
         port: Number(port),
       }),
     onSuccess: () => {
-      setAppName("");
       setFormKey((key) => key + 1);
       setError(null);
       void queryClient.invalidateQueries({ queryKey: ["endpoints", organizationId] });
@@ -121,16 +119,16 @@ export function DeviceEndpointsPanel({
           }}
         >
           <p className="text-sm font-medium">Publish an app on this device</p>
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap items-start gap-2">
             <div className="min-w-[12rem] flex-1">
-              <label className="text-xs font-medium" htmlFor="endpoint-app">
-                App name
-              </label>
-              <Input
-                id="endpoint-app"
-                value={appName}
-                onChange={(event) => setAppName(event.target.value)}
-                placeholder="shop"
+              <p className="text-xs font-medium">Public address</p>
+              <AppAddressPicker
+                key={formKey}
+                token={token}
+                organizationId={organizationId}
+                deviceId={deviceId}
+                appName=""
+                onChange={setHostname}
               />
             </div>
             <div className="w-24">
@@ -147,14 +145,6 @@ export function DeviceEndpointsPanel({
               />
             </div>
           </div>
-          <AppAddressPicker
-            key={formKey}
-            token={token}
-            organizationId={organizationId}
-            deviceId={deviceId}
-            appName={appName}
-            onChange={setHostname}
-          />
           <Button type="submit" disabled={createMutation.isPending || !hostname}>
             Add URL
           </Button>

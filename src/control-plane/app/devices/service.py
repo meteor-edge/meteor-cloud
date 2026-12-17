@@ -1616,6 +1616,7 @@ class FleetService:
             id=device.id,
             organization_id=device.organization_id,
             name=device.name,
+            public_id=device.public_id,
             device_type_id=device.device_type_id,
             device_group_id=device.device_group_id,
             is_enabled=device.is_enabled,

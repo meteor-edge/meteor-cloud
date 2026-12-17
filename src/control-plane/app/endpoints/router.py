@@ -61,7 +61,7 @@ def suggest_hostname(
     current_user: CurrentUser,
     service: EndpointSvc,
     app: Annotated[str, Query(min_length=1, max_length=255)],
-    # Without a device: only the domains (a Deploy to several devices names its addresses by pattern).
+    # Without a device: only the domain (a Deploy to several devices names its addresses by pattern).
     device_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> HostnameSuggestionResponse:
     return service.suggest_hostname(

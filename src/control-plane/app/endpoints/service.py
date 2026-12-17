@@ -16,6 +16,7 @@ from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
 from app.deployments.repository import DeploymentRepository
 from app.deployments.software_models import SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
+from app.devices.models import Device
 from app.devices.repository import DeviceRepository
 from app.endpoints import certificates
 from app.endpoints.models import ApplicationEndpoint, EndpointAvailability
@@ -29,16 +30,15 @@ from app.endpoints.schemas import (
 )
 from app.endpoints.validation import (
     HostnameRejected,
+    app_hostname,
+    app_name_label,
     assert_wireguard_upstream,
-    custom_name_domain,
-    device_address_part,
     normalize_domain,
     normalize_hostname,
-    suggested_hostname,
     validate_hostname,
 )
 from app.identity.models import User
-from app.tenancy.models import Organization, OrganizationMembership
+from app.tenancy.models import OrganizationMembership
 
 MAX_SUGGESTION_ATTEMPTS = 50
 
@@ -63,28 +63,23 @@ class EndpointService:
             return EndpointAvailability.OFFLINE.value
         return EndpointAvailability.READY.value
 
-    def _device(self, organization_id: uuid.UUID, device_id: uuid.UUID):
+    def _device(self, organization_id: uuid.UUID, device_id: uuid.UUID) -> Device:
         device = self.devices.get(organization_id=organization_id, device_id=device_id)
         if device is None:
             raise NotFoundError("device_not_found", "Device was not found.")
         return device
 
-    def _validate_hostname(self, hostname: str, *, organization_id: uuid.UUID, device) -> str:
-        organization = self.session.get(Organization, organization_id)
-        if organization is None:
-            raise NotFoundError("organization_not_found", "Organization was not found.")
+    def validate_device_hostname(self, hostname: str, *, device: Device) -> str:
+        """Normalized ``hostname`` if it can be an address of ``device`` (no permission check).
+
+        Raises HostnameRejected for an address it can never use. Whether it is taken is the caller's
+        check, since a redeploy keeps the address the app already has.
+        """
         return validate_hostname(
             hostname,
             apps_base_domain=self.settings.apps_base_domain,
-            org_slug=organization.slug,
-            device_name=device.name,
+            device_public_id=device.public_id,
             reserved=self.settings.reserved_app_names,
-            allow_short_names=self.settings.apps_allow_short_names,
-            device_part=device_address_part(
-                mac_addresses=list(device.mac_addresses or []),
-                serial_number=device.serial_number,
-                device_name=device.name,
-            ),
         )
 
     def check_hostname(
@@ -111,7 +106,7 @@ class EndpointService:
         ):
             return HostnameCheckResponse(hostname=value, available=True, reason="available", message="Available.")
         try:
-            value = self._validate_hostname(value, organization_id=organization_id, device=device)
+            value = self.validate_device_hostname(value, device=device)
         except HostnameRejected as exc:
             return HostnameCheckResponse(hostname=value, available=False, reason=exc.reason, message=exc.message)
         if existing is not None:
@@ -123,68 +118,51 @@ class EndpointService:
     def suggest_hostname(
         self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID | None, app: str
     ) -> HostnameSuggestionResponse:
-        """``<app>.<device>.<org>.<domain>``; a number is added to the app part while that is taken.
+        """``<app>-<public ID>.<domain>``; a number is added to the app part while that is taken.
 
-        Without a device only the domains are returned (``hostname`` empty).
+        Without a device only the name and the domain are returned (``hostname`` empty).
         """
         membership = self._require_membership(organization_id, actor.id)
         device = self._device(organization_id, device_id) if device_id is not None else None
         self.authz.require(
             membership, "endpoint.read", device_group_id=device.device_group_id if device is not None else None
         )
-        organization = self.session.get(Organization, organization_id)
-        if organization is None:
-            raise NotFoundError("organization_not_found", "Organization was not found.")
-        custom_domain = custom_name_domain(
-            org_slug=organization.slug,
-            apps_base_domain=self.settings.apps_base_domain,
-            allow_short_names=self.settings.apps_allow_short_names,
-        )
         apps_domain = normalize_domain(self.settings.apps_base_domain)
         if device is None:
             return HostnameSuggestionResponse(
-                apps_domain=apps_domain, custom_domain=custom_domain, hostname="", available=False
+                apps_domain=apps_domain, name=app_name_label(app), hostname="", available=False
             )
-        hostname = self.free_suggestion(organization=organization, device=device, app=app)
+        name = self._free_name(device, app)
+        shown = name or app_name_label(app)
         return HostnameSuggestionResponse(
             apps_domain=apps_domain,
-            custom_domain=custom_domain,
-            hostname=hostname or self._suggestion_base(organization=organization, device=device, app=app),
-            available=hostname is not None,
-            device_part=device_address_part(
-                mac_addresses=list(device.mac_addresses or []),
-                serial_number=device.serial_number,
-                device_name=device.name,
-            ),
+            name=shown,
+            hostname=self._hostname(device, shown),
+            available=name is not None,
+            device_public_id=device.public_id,
         )
 
-    def _suggestion_base(self, *, organization: Organization, device, app: str) -> str:
-        return suggested_hostname(
-            app=app,
-            device_name=device.name,
-            org_slug=organization.slug,
-            apps_base_domain=self.settings.apps_base_domain,
+    def _hostname(self, device: Device, name: str) -> str:
+        return app_hostname(
+            name, device_public_id=device.public_id, apps_base_domain=self.settings.apps_base_domain
         )
 
-    def free_suggestion(
-        self, *, organization: Organization, device, app: str, also_taken: frozenset[str] = frozenset()
-    ) -> str | None:
-        """The first free ``<app>[-n].<device>.<org>.<domain>``, or None (no permission check)."""
-        base = self._suggestion_base(organization=organization, device=device, app=app)
-        label, rest = base.split(".", 1)
-        for attempt in range(1, MAX_SUGGESTION_ATTEMPTS + 1):
-            candidate = base if attempt == 1 else f"{label[: 63 - len(str(attempt)) - 1]}-{attempt}.{rest}"
-            if candidate not in also_taken and self.endpoints.get_by_hostname(candidate) is None:
-                return candidate
+    def _free_name(self, device: Device, app: str) -> str | None:
+        """The app's name, or the first of ``<app>-2``, ``<app>-3``… whose address is allowed and free."""
+        for number in range(1, MAX_SUGGESTION_ATTEMPTS + 1):
+            name = app_name_label(app, number)
+            try:
+                hostname = self.validate_device_hostname(self._hostname(device, name), device=device)
+            except HostnameRejected:  # Reserved by the site (APPS_RESERVED_NAMES).
+                continue
+            if self.endpoints.get_by_hostname(hostname) is None:
+                return name
         return None
 
-    def check_device_hostname(self, *, organization_id: uuid.UUID, device, hostname: str) -> str:
-        """Normalized ``hostname`` if this organization may use it for ``device`` (no permission check).
-
-        Raises HostnameRejected for an address it can never use. Whether it is taken is the caller's
-        check, since a redeploy keeps the address the app already has.
-        """
-        return self._validate_hostname(hostname, organization_id=organization_id, device=device)
+    def free_suggestion(self, *, device: Device, app: str) -> str | None:
+        """The first free ``<app>[-n]-<public ID>.<domain>``, or None (no permission check)."""
+        name = self._free_name(device, app)
+        return self._hostname(device, name) if name else None
 
     def _reject_reserved_port(self, port: int) -> None:
         # Public app routing must never front the device's SSH daemon.
@@ -261,7 +239,7 @@ class EndpointService:
         device = self._device(organization_id, payload.device_id)
         self.authz.require(membership, "endpoint.create", device_group_id=device.device_group_id)
         self._reject_reserved_port(payload.port)
-        hostname = self._validate_hostname(payload.hostname, organization_id=organization_id, device=device)
+        hostname = self.validate_device_hostname(payload.hostname, device=device)
         if self.endpoints.get_by_hostname(hostname) is not None:
             raise ConflictError("hostname_taken", "This hostname is already registered.")
         if payload.enabled and self.endpoints.enabled_on_port(device_id=device.id, port=payload.port):
@@ -332,7 +310,7 @@ class EndpointService:
         self.authz.require(membership, "endpoint.update", device_group_id=device.device_group_id)
         # An unchanged address stays valid even if it predates the current rules.
         if payload.hostname is not None and normalize_hostname(payload.hostname) != row.hostname:
-            hostname = self._validate_hostname(payload.hostname, organization_id=organization_id, device=device)
+            hostname = self.validate_device_hostname(payload.hostname, device=device)
             existing = self.endpoints.get_by_hostname(hostname)
             if existing is not None and existing.id != row.id:
                 raise ConflictError("hostname_taken", "This hostname is already registered.")
@@ -399,7 +377,7 @@ class EndpointService:
                 "An enabled endpoint already uses this port on the device.",
             )
         if hostname and normalize_hostname(hostname) != row.hostname:
-            hostname = self._validate_hostname(hostname, organization_id=organization_id, device=device)
+            hostname = self.validate_device_hostname(hostname, device=device)
             existing = self.endpoints.get_by_hostname(hostname)
             if existing is not None and existing.id != row.id:
                 raise ConflictError("hostname_taken", "This hostname is already registered.")

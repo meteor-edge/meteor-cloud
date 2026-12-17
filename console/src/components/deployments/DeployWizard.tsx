@@ -479,7 +479,7 @@ export function DeployWizard({
   // Only containers declare a port to route to: systemd units and OS updates are never published.
   const publishableKind = selected?.kind === "docker" || selected?.kind === "docker_compose";
   const hasTargets = deviceIds.length + groupIds.length + deviceTypeIds.length > 0;
-  // One device: pick its address. Several (or a group): one name, and each device adds its MAC.
+  // One device: pick its address. Several (or a group): one name, and each device adds its public ID.
   const canPublish = hasTargets && publishableKind;
   const endpointsQuery = useQuery({
     queryKey: ["endpoints", organizationId, deviceIds[0], token],

@@ -3,31 +3,20 @@ import { useEffect, useState } from "react";
 import { Check, Loader2, X } from "lucide-react";
 
 import { checkHostname, suggestHostname } from "@/api/fleet";
-import { Input } from "@/components/ui/input";
+import { AddressNameInput } from "@/components/fleet/AddressNameInput";
 import { useDebounced } from "@/lib/useDebounced";
 
 type AppAddressPickerProps = {
   token: string;
   organizationId: string;
   deviceId: string;
-  /** Used for the suggested address: <app>.<device>.<org>.<apps domain>. */
+  /** Fills in the name until the user edits it. Empty: the user types one. */
   appName: string;
   /** The chosen hostname once it is known to be available, otherwise null. */
   onChange: (hostname: string | null) => void;
 };
 
 const CHECK_DELAY_MS = 400;
-
-/** The app name as one DNS label, to start the name from. */
-function appLabel(appName: string): string {
-  return appName
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63)
-    .replace(/-+$/, "");
-}
 
 function Status({ state, message }: { state: "checking" | "ok" | "bad"; message: string }) {
   if (state === "checking") {
@@ -47,8 +36,8 @@ function Status({ state, message }: { state: "checking" | "ok" | "bad"; message:
 }
 
 /**
- * Choose a public address for an app: a name of your own plus the device's MAC suffix (checked as
- * you type), or the platform's app.device.org suggestion. Both name the device.
+ * The public address of an app on one device: <name>-<public ID>.<apps domain>. The name starts as
+ * the app's name (or the next free one, shop-2) and is checked as the user types.
  */
 export function AppAddressPicker({
   token,
@@ -57,104 +46,56 @@ export function AppAddressPicker({
   appName,
   onChange,
 }: AppAddressPickerProps) {
-  // App name + the device's MAC suffix first: one certificate per organization covers it.
-  const [picked, setMode] = useState<"mac" | "suggested">("mac");
-  // The name part: follows the app name until the user edits it.
   const [edited, setEdited] = useState<string | null>(null);
-  const custom = edited ?? appLabel(appName);
-  const app = useDebounced(appName.trim() || "app", CHECK_DELAY_MS);
-
+  const app = useDebounced(appName, CHECK_DELAY_MS);
   const suggestion = useQuery({
     queryKey: ["hostname-suggestion", organizationId, deviceId, app, token],
-    queryFn: () => suggestHostname(token, organizationId, deviceId, app),
+    // Without an app name this still gives the public ID and the domain.
+    queryFn: () => suggestHostname(token, organizationId, deviceId, app || "app"),
   });
-  const domain = suggestion.data?.custom_domain ?? "";
-  const devicePart = suggestion.data?.device_part ?? "";
-  // A server without device_part (or before it answers) offers the other two.
-  const mode = picked === "mac" && !devicePart ? "suggested" : picked;
-  const label = useDebounced(custom.trim().toLowerCase(), CHECK_DELAY_MS);
-  // Every address names the device, so two devices never compete for one name.
-  const macHostname = label && domain && devicePart ? `${label}-${devicePart}.${domain}` : "";
-  const check = useQuery({
-    queryKey: ["hostname-check", organizationId, deviceId, macHostname, token],
-    queryFn: () => checkHostname(token, organizationId, deviceId, macHostname),
-    enabled: mode === "mac" && Boolean(macHostname),
-  });
-  const typing = custom.trim().toLowerCase() !== label;
+  const publicId = suggestion.data?.device_public_id;
+  const suffix = publicId ? `-${publicId}.${suggestion.data?.apps_domain}` : "";
 
-  const chosen =
-    mode === "suggested"
-      ? suggestion.data?.available
-        ? suggestion.data.hostname
-        : null
-      : !typing && check.data?.available
-        ? check.data.hostname
-        : null;
+  const suggested = appName ? suggestion.data : undefined;
+  const name = edited ?? suggested?.name ?? "";
+  const typed = name.trim().toLowerCase();
+  const settled = useDebounced(typed, CHECK_DELAY_MS);
+  const hostname = edited !== null && settled && suffix ? `${settled}${suffix}` : "";
+  const check = useQuery({
+    queryKey: ["hostname-check", organizationId, deviceId, hostname, token],
+    queryFn: () => checkHostname(token, organizationId, deviceId, hostname),
+    enabled: Boolean(hostname),
+  });
+
+  const result =
+    edited === null
+      ? suggested && app === appName
+        ? {
+            hostname: suggested.hostname,
+            available: suggested.available,
+            message: suggested.available ? "Available." : "Already in use. Choose a name.",
+          }
+        : undefined
+      : typed === settled && !check.isFetching
+        ? check.data
+        : undefined;
+  const failed = suggestion.isError || (edited !== null && check.isError);
+  const chosen = typed && !failed && result?.available ? result.hostname : null;
   useEffect(() => onChange(chosen), [chosen, onChange]);
 
   return (
-    <div className="space-y-2">
-      {devicePart && (
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="radio"
-            className="mt-1"
-            checked={mode === "mac"}
-            onChange={() => setMode("mac")}
+    <div className="space-y-1">
+      <AddressNameInput value={name} onChange={setEdited} suffix={suffix || "…"} />
+      {failed ? (
+        <Status state="bad" message="Could not check the address. Try again." />
+      ) : (
+        typed && (
+          <Status
+            state={!result ? "checking" : result.available ? "ok" : "bad"}
+            message={result?.message ?? ""}
           />
-          <span className="min-w-0 flex-1 space-y-1">
-            <span className="font-medium">App name + device MAC (recommended)</span>
-            <span className="flex flex-wrap items-center gap-1">
-              <Input
-                aria-label="App name in the address"
-                className="h-8 max-w-[12rem] font-mono text-xs"
-                placeholder="shop"
-                value={custom}
-                onFocus={() => setMode("mac")}
-                onChange={(event) => setEdited(event.target.value)}
-              />
-              <span className="break-all font-mono text-xs text-muted-foreground">
-                -{devicePart}.{domain}
-              </span>
-            </span>
-            <span className="block text-xs text-muted-foreground">
-              Same form as a Deploy to several devices: name-&lt;last six hex digits of the MAC&gt;.
-            </span>
-            {mode === "mac" && custom.trim() && (
-              <Status
-                state={
-                  typing || check.isFetching ? "checking" : check.data?.available ? "ok" : "bad"
-                }
-                message={check.data?.message ?? ""}
-              />
-            )}
-          </span>
-        </label>
+        )
       )}
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="radio"
-          className="mt-1"
-          checked={mode === "suggested"}
-          onChange={() => setMode("suggested")}
-        />
-        <span className="min-w-0 space-y-1">
-          <span className="font-medium">Suggested</span>
-          <span className="block break-all font-mono text-xs text-muted-foreground">
-            {suggestion.data?.hostname ?? "…"}
-          </span>
-          {mode === "suggested" && suggestion.data && (
-            <Status
-              state={suggestion.data.available ? "ok" : "bad"}
-              message={
-                suggestion.data.available
-                  ? "Available"
-                  : "No free suggestion; use the app name + device MAC."
-              }
-            />
-          )}
-        </span>
-      </label>
     </div>
   );
 }

@@ -272,8 +272,8 @@ export type DeploymentCreatePayload = {
   };
   endpoint?: {
     /**
-     * Empty: each device keeps its address or gets the suggested one. For several devices use
-     * {mac} (last six hex digits of the device MAC): "shop-{mac}.acme.example.com".
+     * Empty: each device keeps its address or gets <app>-<public ID>. For several devices use
+     * {public_id} (the public ID of each device): "shop-{public_id}.example.com".
      */
     hostname?: string | null;
     port: number;
@@ -506,6 +506,8 @@ export type Device = {
   id: string;
   organization_id: string;
   name: string;
+  /** Names the device in app addresses: <name>-<public ID>.<apps domain>. */
+  public_id: string;
   device_type_id: string | null;
   device_group_id: string | null;
   is_enabled: boolean;

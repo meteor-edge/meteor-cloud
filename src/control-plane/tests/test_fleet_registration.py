@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from tests.conftest import auth_header, create_org_with_owner, create_user
+from tests.conftest import auth_header, create_org_with_owner, create_user, device_public_id
 
 
 def _create_token(client: TestClient, org_id, headers, **extra) -> str:
@@ -122,6 +122,7 @@ def test_reregistration_updates_and_rotates_credential(client: TestClient, db_se
         "/api/v1/agent/register",
         json={"token": token, "mac_addresses": ["aa:bb:cc:dd:ee:01"], "hostname": "old"},
     ).json()
+    public_id = device_public_id(db_session, first)
     second = client.post(
         "/api/v1/agent/register",
         json={
@@ -135,6 +136,7 @@ def test_reregistration_updates_and_rotates_credential(client: TestClient, db_se
     # Same device, rotated credential.
     assert first["device_id"] == second["device_id"]
     assert first["device_token"] != second["device_token"]
+    assert device_public_id(db_session, second) == public_id  # So its app addresses stay the same.
 
     # Only one device exists and inventory was updated.
     listed = client.get(f"/api/v1/organizations/{org.id}/devices", headers=headers).json()

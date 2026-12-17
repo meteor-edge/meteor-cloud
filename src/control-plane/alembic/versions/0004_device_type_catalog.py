@@ -1,7 +1,7 @@
 """Device type families and badges, and the built-in device type catalog offers.
 
-Revision ID: 0003_device_type_catalog
-Revises: 0002_app_certificates
+Revision ID: 0004_device_type_catalog
+Revises: 0003_device_public_ids
 Create Date: 2026-12-17 16:00:00.000000
 
 The built-in types themselves are not inserted here: ``python -m app.cli
@@ -17,8 +17,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0003_device_type_catalog"
-down_revision: str | Sequence[str] | None = "0002_app_certificates"
+revision: str = "0004_device_type_catalog"
+down_revision: str | Sequence[str] | None = "0003_device_public_ids"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

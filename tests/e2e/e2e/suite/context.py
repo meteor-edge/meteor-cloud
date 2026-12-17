@@ -63,12 +63,16 @@ class Context:
     def api_url(self) -> str:
         return f"https://{self.cfg.fqdn}" if self.cfg.has_public_dns else f"http://{self.cp.address}"
 
-    def app_hostname(self, label: str) -> str:
-        """A custom app name: <name>.<org>.<apps domain>."""
-        return f"e2e-{self.run_id}-{label}.{self.data['org_slug']}.{self.cfg.apps_base_domain}"
+    def device_row(self, index: int = 0) -> dict:
+        info = self.data["devices"][index]
+        return self.admin().call("GET", self.org_path(f"/devices/{info['id']}"))
+
+    def device_public_id(self, index: int) -> str:
+        """The public ID that ends every app address of device ``index``."""
+        return self.device_row(index)["public_id"]
 
     def suggested_hostname(self, index: int, app: str) -> str:
-        """The platform's suggestion for an app on device ``index``: <app>.<device>.<org>.<apps domain>."""
+        """The platform's suggestion for an app on device ``index``: <app>-<public ID>.<apps domain>."""
         info = self.data["devices"][index]
         return self.admin().call("GET", self.org_path(
             f"/endpoints/hostname-suggestion?device_id={info['id']}&app={app}"))["hostname"]
