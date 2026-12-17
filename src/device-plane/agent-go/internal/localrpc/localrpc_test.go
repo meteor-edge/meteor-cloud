@@ -378,3 +378,44 @@ func TestBackToBackCallsFitInOneSlot(t *testing.T) {
 		}
 	}
 }
+
+// A handler that panics answers with an error, and the server keeps serving.
+func TestHandlerPanicIsAnErrorAndServingGoesOn(t *testing.T) {
+	logs := &syncBuffer{}
+	s := &Server{
+		Log:       slog.New(slog.NewTextHandler(logs, nil)),
+		Authorize: func(Peer, string) error { return nil },
+		Handlers: map[string]Handler{
+			"panic": {Run: func(context.Context, Peer, json.RawMessage) (any, error) {
+				var m map[string]int
+				m["x"] = 1 // nil map write
+				return nil, nil
+			}},
+			"ok": {Run: func(context.Context, Peer, json.RawMessage) (any, error) { return "fine", nil }},
+			"stream": {Stream: func(_ context.Context, _ Peer, _ json.RawMessage, w io.Writer) error {
+				_, _ = io.WriteString(w, "first line\n")
+				panic("stream broke")
+			}},
+		},
+	}
+	path := serve(t, s)
+	ctx := context.Background()
+	var lines []string
+	err := CallStream(ctx, path, "stream", nil, func(l string) error { lines = append(lines, l); return nil })
+	if CodeOf(err) != CodeFailed {
+		t.Errorf("stream panic: err = %v, lines %q", err, lines)
+	}
+	for range 3 {
+		err := Call(ctx, path, "panic", nil, nil)
+		if CodeOf(err) != CodeFailed || !strings.Contains(err.Error(), "internal error in panic") {
+			t.Fatalf("panic: err = %v", err)
+		}
+		var out string
+		if err := Call(ctx, path, "ok", nil, &out); err != nil || out != "fine" {
+			t.Fatalf("after a panic: %q %v", out, err)
+		}
+	}
+	if !strings.Contains(logs.String(), "handler panicked") {
+		t.Errorf("panic not logged:\n%s", logs.String())
+	}
+}

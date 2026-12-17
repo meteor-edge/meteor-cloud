@@ -33,6 +33,13 @@ The installer:
 Running it again upgrades in place. `--no-start` installs only. `install-rpi.sh` from the same
 release is the same installer, but it refuses a board that is not a Raspberry Pi.
 
+**Other boards.** Use `install-meteorcli.sh` on any Linux board with systemd (arm64, armv7 or
+x86-64): NVIDIA Jetson, BeagleBoard, a PC or VM. Only the Raspberry Pi is tested on hardware.
+Elsewhere the agent sends every reading it can, leaves out the rest, and reports what is missing
+and why in the heartbeat (`capabilities.board` and `capabilities.unsupported`): for example no
+temperature sensor, no GPU readings on a Jetson yet, and no full OS updates, which need an A/B
+image (Raspberry Pi only for now). Nothing missing stops the heartbeat, metrics or deploys.
+
 **No sudo after the install.** The agent runs as the unprivileged `meteor` user, and members of
 `meteorcli-admin` talk to it over `/run/meteorcli/agent.sock`. Log in again after the install so
 both the `meteorcli` and `meteorcli-admin` groups apply (a single `newgrp` adds only one group),
