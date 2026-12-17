@@ -198,6 +198,10 @@ export function DeviceResourceMeters({
 }) {
   const values = Object.fromEntries(READINGS.map((r) => [r.key, metricNumber(metrics, r.key)]));
   const reported = READINGS.some((r) => values[r.key] != null);
+  // A device that never sent metrics (MQTT off, not connected yet) shows no card at all.
+  if (!reported) {
+    return null;
+  }
 
   return (
     <div className="space-y-4 rounded-lg border border-border bg-card p-4 shadow-glow sm:p-5">
@@ -216,43 +220,39 @@ export function DeviceResourceMeters({
         </div>
       </div>
 
-      {!reported ? (
-        <UnsupportedNote>Waiting for the first report from this device.</UnsupportedNote>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {READINGS.map((reading) => {
-            const value = values[reading.key];
-            if (value == null) {
-              const reason = unsupported?.[reading.feature];
-              return (
-                <MissingMeter
-                  key={reading.key}
-                  label={reading.label}
-                  message={
-                    reason
-                      ? "Not available on this device."
-                      : unsupported === null
-                        ? `Not reported. ${UPDATE_AGENT_HINT}`
-                        : "Waiting for the next report."
-                  }
-                  reason={reason}
-                />
-              );
-            }
-            const temperature = reading.key === "temperature_c";
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {READINGS.map((reading) => {
+          const value = values[reading.key];
+          if (value == null) {
+            const reason = unsupported?.[reading.feature];
             return (
-              <Meter
+              <MissingMeter
                 key={reading.key}
                 label={reading.label}
-                value={value}
-                display={temperature ? `${value.toFixed(1)} °C` : `${value.toFixed(1)}%`}
-                fillPercent={value}
-                severity={temperature ? temperatureSeverity(value) : percentSeverity(value)}
+                message={
+                  reason
+                    ? "Not available on this device."
+                    : unsupported === null
+                      ? `Not reported. ${UPDATE_AGENT_HINT}`
+                      : "Waiting for the next report."
+                }
+                reason={reason}
               />
             );
-          })}
-        </div>
-      )}
+          }
+          const temperature = reading.key === "temperature_c";
+          return (
+            <Meter
+              key={reading.key}
+              label={reading.label}
+              value={value}
+              display={temperature ? `${value.toFixed(1)} °C` : `${value.toFixed(1)}%`}
+              fillPercent={value}
+              severity={temperature ? temperatureSeverity(value) : percentSeverity(value)}
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }

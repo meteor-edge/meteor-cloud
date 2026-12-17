@@ -4,10 +4,9 @@ import { describe, expect, it } from "vitest";
 import { DeviceResourceMeters } from "@/components/fleet/DeviceResourceMeters";
 
 describe("DeviceResourceMeters", () => {
-  it("says it waits for the first report when metrics are missing", () => {
-    render(<DeviceResourceMeters metrics={null} />);
-    expect(screen.getByText("Waiting for the first report from this device.")).toBeInTheDocument();
-    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  it("renders nothing when the device never sent metrics", () => {
+    const { container } = render(<DeviceResourceMeters metrics={null} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it("shows healthy meters for normal load", () => {
