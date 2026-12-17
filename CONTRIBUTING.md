@@ -2,7 +2,7 @@
 
 This is **one git repository**. Operators install images or run `make up`. Contributors clone the tree. Devices install `meteorcli` from a GitHub Release, not a cloud checkout.
 
-Coding agents: follow [AGENTS.md](AGENTS.md).
+Coding agents: follow [AGENTS.md](AGENTS.md). Some folders have their own `AGENTS.md`, and Claude Code skills live in `.claude/skills/`. When you teach an agent something that should stick, follow "Keeping these instructions useful" in AGENTS.md.
 
 ## Users (run the product)
 
