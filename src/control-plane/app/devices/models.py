@@ -59,6 +59,11 @@ class DeviceType(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # CPU architecture of the hardware (e.g. "arm64", "armv7", "x86_64").
     architecture: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Board family (app/devices/catalog.py FAMILIES): picks the console icon and groups the
+    # Device Types page. The agent reports the same names as capabilities.board.
+    family: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Short model label shown on the icon ("5", "CM4", "AGX").
+    badge: Mapped[str | None] = mapped_column(String(6), nullable=True)
     # Free-form list/dict of declared capabilities.
     capabilities: Mapped[dict[str, Any]] = mapped_column(
         JSONB,
@@ -72,6 +77,26 @@ class DeviceType(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         nullable=False,
         default=dict,
         server_default="{}",
+    )
+
+
+class DeviceTypeCatalogOffer(Base):
+    """A built-in device type (app/devices/catalog.py) already offered to an organization.
+
+    Recorded whether the type was created or skipped (it clashed with one the organization
+    had), so a type the organization deleted is not added again on the next catalog sync.
+    """
+
+    __tablename__ = "device_type_catalog_offers"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
 

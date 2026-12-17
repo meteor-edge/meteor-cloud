@@ -111,6 +111,7 @@ services:
       - -c
       - |
         alembic upgrade head &&
+        python -m app.cli sync-device-types &&
         python -m app.cli registry-config /data/registry-config &&
         workers="$${WEB_CONCURRENCY:-1}" &&
         case "$$workers" in

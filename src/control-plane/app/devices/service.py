@@ -22,6 +22,7 @@ from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.devices.catalog import BUILTIN_METADATA_KEYS, infer_family
 from app.devices.device_config import (
     DEVICE_CONFIG_FILE_NAME,
     DeviceConfigRequest,
@@ -252,6 +253,11 @@ class FleetService:
         device_type = self._require_device_type(organization_id, type_id)
         return self._to_device_type_response(device_type)
 
+    def require_device_type_read(self, *, actor: User, organization_id: uuid.UUID) -> None:
+        """Raise unless the actor may read this organization's device types."""
+        membership = self._require_membership(organization_id, actor.id)
+        self._require(membership, "device_type.read")
+
     def create_device_type(
         self,
         *,
@@ -290,6 +296,14 @@ class FleetService:
             manufacturer=payload.manufacturer,
             model=payload.model,
             architecture=payload.architecture,
+            family=payload.family
+            or infer_family(
+                name=payload.name,
+                manufacturer=payload.manufacturer,
+                model=payload.model,
+                architecture=payload.architecture,
+            ),
+            badge=payload.badge,
             capabilities=payload.capabilities,
             metadata_=payload.metadata,
         )
@@ -347,7 +361,7 @@ class FleetService:
             )
         if payload.name is not None:
             device_type.name = payload.name
-        for field in ("description", "manufacturer", "model", "architecture"):
+        for field in ("description", "manufacturer", "model", "architecture", "family", "badge"):
             if field in payload.model_fields_set:
                 setattr(device_type, field, getattr(payload, field))
         if payload.capabilities is not None:
@@ -355,7 +369,14 @@ class FleetService:
                 self._require(membership, "device_type.host_access")
             device_type.capabilities = payload.capabilities
         if payload.metadata is not None:
-            device_type.metadata_ = payload.metadata
+            # A built-in type keeps what the catalog put there (its key, support level and
+            # extra board models to match) unless the new metadata sets those keys itself.
+            kept = {
+                key: value
+                for key, value in (device_type.metadata_ or {}).items()
+                if key in BUILTIN_METADATA_KEYS and key not in payload.metadata
+            }
+            device_type.metadata_ = {**payload.metadata, **kept}
 
         self.device_types.update(device_type)
         self._record_audit(

@@ -57,6 +57,7 @@ from app.core.database import SessionLocal
 from app.core.exceptions import AppError, ConflictError
 from app.core.logging import configure_logging
 from app.core.security import hash_password
+from app.devices.catalog import CATALOG, clashing_type, install_catalog
 from app.devices.models import Device, DeviceGroup, DeviceMqttCredential, DeviceType
 from app.devices.tokens import hash_token
 from app.identity.models import User
@@ -96,57 +97,6 @@ SEED_USERS = [
 ORG_SLUG = "acme-energy"
 ORG_NAME = "Acme Energy"
 ORG_DESCRIPTION = "Development organization for Edge Platform"
-
-# Names and models are the leading words of what the boards report, so an enrolling device
-# gets its type suggested (app/devices/naming.py, match_device_type).
-SEED_DEVICE_TYPES = (
-    {
-        "name": "Raspberry Pi 4",
-        "slug": "raspberry-pi-4",
-        "description": "Arm edge gateway",
-        "manufacturer": "Raspberry Pi",
-        "model": "4 Model B",
-        "architecture": "arm64",
-        "capabilities": {"gpio": True, "wifi": True, "mqtt": True},
-    },
-    {
-        "name": "Raspberry Pi 5",
-        "slug": "raspberry-pi-5",
-        "description": "Arm edge gateway",
-        "manufacturer": "Raspberry Pi",
-        "model": "5 Model B",
-        "architecture": "arm64",
-        "capabilities": {"gpio": True, "wifi": True, "mqtt": True},
-    },
-    {
-        "name": "ASUS NUC 16 Pro",
-        "slug": "asus-nuc-16-pro",
-        "description": "x86 edge server (Intel Core Ultra Series 3)",
-        "manufacturer": "ASUS",
-        "model": "RNUC16GDKU76000U",
-        "architecture": "x86_64",
-        "capabilities": {"containers": True, "wireguard": True, "mqtt": True},
-    },
-    {
-        "name": "NVIDIA Jetson Orin Nano Super",
-        "slug": "jetson-orin-nano-super",
-        "description": "Entry-level edge AI computer",
-        "manufacturer": "NVIDIA",
-        "model": "Jetson Orin Nano",
-        "architecture": "arm64",
-        "capabilities": {"gpio": True, "gpu": True, "containers": True, "mqtt": True},
-    },
-    {
-        # Some JetPack releases report "Jetson Thor", others "Jetson AGX Thor".
-        "name": "NVIDIA Jetson AGX Thor",
-        "slug": "jetson-agx-thor",
-        "description": "High-end edge AI and robotics computer",
-        "manufacturer": "NVIDIA",
-        "model": "Jetson Thor",
-        "architecture": "arm64",
-        "capabilities": {"gpio": True, "gpu": True, "containers": True, "mqtt": True},
-    },
-)
 
 SEED_DEVICE_GROUPS = (
     {
@@ -337,6 +287,28 @@ def _seed_stack(
         session.flush()
     logger.info("Created stack %s %s", item.name, item.version)
     return True
+
+
+# Slugs the seed used before the built-in catalog: an organization seeded then keeps its
+# own type, and the catalog entry that clashes with it is not added.
+_LEGACY_SEED_SLUGS = {"jetson-orin-nano": "jetson-orin-nano-super"}
+
+
+def _seed_type(device_types: dict[str, DeviceType], slug: str) -> DeviceType | None:
+    """The organization's type for a built-in ``slug``: by slug, old seed slug, the
+    ``builtin`` key of a renamed built-in, or the organization's own type that the catalog
+    skipped for clashing with it. None when the organization deleted it."""
+    found = device_types.get(slug) or device_types.get(_LEGACY_SEED_SLUGS.get(slug, ""))
+    if found is not None:
+        return found
+    found = next(
+        (row for row in device_types.values() if (row.metadata_ or {}).get("builtin") == slug),
+        None,
+    )
+    if found is not None:
+        return found
+    entry = next((item for item in CATALOG if item.key == slug), None)
+    return clashing_type(entry, list(device_types.values())) if entry is not None else None
 
 
 def _seeded_file_missing(storage: ObjectStorage, artifact: Artifact) -> bool:
@@ -598,30 +570,11 @@ def seed(session: Session, *, storage: ObjectStorage | None = None) -> None:
         else:
             logger.info("Membership already exists for %s", email)
 
-    device_types: dict[str, DeviceType] = {}
-    for item in SEED_DEVICE_TYPES:
-        device_type = session.scalar(
-            select(DeviceType).where(
-                DeviceType.organization_id == organization.id,
-                DeviceType.slug == item["slug"],
-            )
-        )
-        if device_type is None:
-            device_type = DeviceType(
-                organization_id=organization.id,
-                name=item["name"],
-                slug=item["slug"],
-                description=item["description"],
-                manufacturer=item["manufacturer"],
-                model=item["model"],
-                architecture=item["architecture"],
-                capabilities=item["capabilities"],
-                metadata_={"seeded": True},
-            )
-            session.add(device_type)
-            session.flush()
-            logger.info("Created device type %s", item["name"])
-        device_types[item["slug"]] = device_type
+    # The built-in catalog (app/devices/catalog.py): new organizations get it on creation,
+    # an organization seeded before the catalog existed gets it here.
+    install_catalog(session, organization.id)
+    org_types = session.scalars(select(DeviceType).where(DeviceType.organization_id == organization.id))
+    device_types = {row.slug: row for row in org_types}
 
     device_groups: dict[str, DeviceGroup] = {}
     for item in SEED_DEVICE_GROUPS:
@@ -667,7 +620,7 @@ def seed(session: Session, *, storage: ObjectStorage | None = None) -> None:
         },
         {
             "name": "dev-orin-nano-01",
-            "device_type": "jetson-orin-nano-super",
+            "device_type": "jetson-orin-nano",
             "device_group": "dev",
             "serial_number": "MC-ORIN-001",
             "mac_addresses": ["02:42:ac:11:00:02"],
@@ -768,10 +721,14 @@ def seed(session: Session, *, storage: ObjectStorage | None = None) -> None:
         if device is not None:
             logger.info("Device already exists: %s", item["name"])
             continue
+        device_type = _seed_type(device_types, item["device_type"])
+        if device_type is None:
+            logger.info("Skipping device %s: type %s was deleted", item["name"], item["device_type"])
+            continue
         device = Device(
             organization_id=organization.id,
             name=item["name"],
-            device_type_id=device_types[item["device_type"]].id,
+            device_type_id=device_type.id,
             device_group_id=device_groups[item["device_group"]].id,
             serial_number=item["serial_number"],
             mac_addresses=item["mac_addresses"],

@@ -15,6 +15,7 @@ from app.applications.dependencies import get_data_plane_api
 from app.core.database import get_db
 from app.deployments.software_dependencies import DeviceSoftwareSvc
 from app.deployments.software_schemas import DeviceSoftwareDetailResponse, DeviceSoftwareResponse
+from app.devices.catalog import FAMILIES
 from app.devices.dependencies import FleetSvc
 from app.devices.device_config import DeviceConfigRequest, DeviceConfigResponse
 from app.devices.history import (
@@ -37,6 +38,7 @@ from app.devices.schemas import (
     DeviceGroupUpdateRequest,
     DeviceResponse,
     DeviceTypeCreateRequest,
+    DeviceTypeFamilyResponse,
     DeviceTypeResponse,
     DeviceTypeUpdateRequest,
     DeviceUpdateRequest,
@@ -68,6 +70,15 @@ router = APIRouter(prefix="/api/v1/organizations/{organization_id}", tags=["flee
 
 
 # ------------------------------------------------------------------ device types
+@router.get("/device-type-families", response_model=list[DeviceTypeFamilyResponse])
+def list_device_type_families(
+    organization_id: uuid.UUID, current_user: CurrentUser, service: FleetSvc
+) -> list[DeviceTypeFamilyResponse]:
+    """Board families a device type can belong to (app/devices/catalog.py), in display order."""
+    service.require_device_type_read(actor=current_user, organization_id=organization_id)
+    return [DeviceTypeFamilyResponse(key=family.key, label=family.label) for family in FAMILIES]
+
+
 @router.get("/device-types", response_model=list[DeviceTypeResponse])
 def list_device_types(
     organization_id: uuid.UUID,

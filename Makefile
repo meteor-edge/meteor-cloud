@@ -190,7 +190,7 @@ logs: ## Tail development stack logs
 	$(COMPOSE) logs -f
 
 migrate: ## Run database migrations
-	cd $(BACKEND_DIR) && alembic upgrade head
+	cd $(BACKEND_DIR) && alembic upgrade head && python -m app.cli sync-device-types
 
 seed: ## Seed development users and organization
 	cd $(BACKEND_DIR) && python scripts/seed.py

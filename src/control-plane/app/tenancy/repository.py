@@ -32,6 +32,13 @@ class OrganizationRepository:
         description: str | None,
         created_by_user_id: uuid.UUID,
     ) -> Organization:
+        """Add the organization with the built-in device types (app/devices/catalog.py).
+
+        Every way to create an organization (API, CLI, seed) comes through here, so each
+        starts with the known boards. The caller commits.
+        """
+        from app.devices.catalog import install_catalog
+
         organization = Organization(
             name=name,
             slug=slug,
@@ -40,6 +47,7 @@ class OrganizationRepository:
         )
         self.session.add(organization)
         self.session.flush()
+        install_catalog(self.session, organization.id)
         return organization
 
     def get_by_slug(self, slug: str) -> Organization | None:
