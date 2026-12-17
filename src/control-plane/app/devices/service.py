@@ -22,7 +22,7 @@ from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
-from app.devices.catalog import infer_family
+from app.devices.catalog import BUILTIN_METADATA_KEYS, infer_family
 from app.devices.device_config import (
     DEVICE_CONFIG_FILE_NAME,
     DeviceConfigRequest,
@@ -364,7 +364,14 @@ class FleetService:
                 self._require(membership, "device_type.host_access")
             device_type.capabilities = payload.capabilities
         if payload.metadata is not None:
-            device_type.metadata_ = payload.metadata
+            # A built-in type keeps what the catalog put there (its key, support level and
+            # extra board models to match) unless the new metadata sets those keys itself.
+            kept = {
+                key: value
+                for key, value in (device_type.metadata_ or {}).items()
+                if key in BUILTIN_METADATA_KEYS and key not in payload.metadata
+            }
+            device_type.metadata_ = {**payload.metadata, **kept}
 
         self.device_types.update(device_type)
         self._record_audit(

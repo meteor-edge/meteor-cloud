@@ -56,6 +56,10 @@ _NOT_COLLECTED = "The device did not collect this change in time, so the passwor
 _UNREADABLE = "The stored password could not be read (the server's encryption key changed). Enter it again."
 
 
+# How long a device's "Wi-Fi cannot be managed" stays a reason to refuse a change.
+_UNSUPPORTED_FRESH = timedelta(minutes=15)
+
+
 def _context(row: DeviceWifiNetwork) -> str:
     return f"wifi:{row.device_id}:{row.id}:{row.revision}"
 
@@ -141,8 +145,14 @@ class DeviceWifiService:
     ) -> DeviceWifiResponse:
         device = self._require_device(actor, organization_id, device_id, PERMISSION)
         status = self._status(device.id)
-        if status is not None and status.supported is False:
-            # Only what the device reported: a device that never reported Wi-Fi is not refused.
+        if (
+            status is not None
+            and status.supported is False
+            and status.reported_at is not None
+            and status.reported_at >= datetime.now(UTC) - _UNSUPPORTED_FRESH
+        ):
+            # Only what the device said recently (it reports at least every 5 minutes): a
+            # device that never reported Wi-Fi, or got an adapter since, is not refused.
             raise ConflictError(
                 "device_feature_unsupported",
                 status.unsupported_reason or "This device cannot manage Wi-Fi networks.",

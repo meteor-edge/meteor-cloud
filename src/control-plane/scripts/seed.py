@@ -289,6 +289,15 @@ def _seed_stack(
     return True
 
 
+# Slugs the seed used before the built-in catalog: an organization seeded then keeps its
+# own type, and the catalog entry that clashes with it is not added.
+_LEGACY_SEED_SLUGS = {"jetson-orin-nano": "jetson-orin-nano-super"}
+
+
+def _seed_type(device_types: dict[str, DeviceType], slug: str) -> DeviceType:
+    return device_types.get(slug) or device_types[_LEGACY_SEED_SLUGS[slug]]
+
+
 def _seeded_file_missing(storage: ObjectStorage, artifact: Artifact) -> bool:
     """A seed-made artifact whose stored object is gone (False when unsure or not the seed's)."""
     if not (artifact.metadata_ or {}).get("seeded") or not artifact.storage_key:
@@ -702,7 +711,7 @@ def seed(session: Session, *, storage: ObjectStorage | None = None) -> None:
         device = Device(
             organization_id=organization.id,
             name=item["name"],
-            device_type_id=device_types[item["device_type"]].id,
+            device_type_id=_seed_type(device_types, item["device_type"]).id,
             device_group_id=device_groups[item["device_group"]].id,
             serial_number=item["serial_number"],
             mac_addresses=item["mac_addresses"],

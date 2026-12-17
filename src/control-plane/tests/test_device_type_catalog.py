@@ -228,3 +228,41 @@ def test_families_route(client: TestClient, db_session: Session) -> None:
     assert response.status_code == 200
     assert [item["key"] for item in response.json()] == ["raspberry-pi", "jetson", "beagleboard", "x86", "other"]
     assert response.json()[1]["label"] == "NVIDIA Jetson"
+
+
+def test_a_broad_type_does_not_block_the_specific_built_in_types(db_session: Session) -> None:
+    owner = create_user(db_session, email="owner@example.com")
+    org, _ = create_org_with_owner(db_session, owner)
+    db_session.add(DeviceType(organization_id=org.id, name="Raspberry Pi", slug="pi"))
+    db_session.flush()
+    created = {row.slug for row in install_catalog(db_session, org.id)}
+    db_session.commit()
+    assert {"raspberry-pi-4", "raspberry-pi-5", "raspberry-pi-cm4"} <= created
+    broad = db_session.scalar(select(DeviceType).where(DeviceType.slug == "pi"))
+    assert broad.badge is None
+    # The specific type still wins the suggestion.
+    assert match_device_type("Raspberry Pi 5 Model B Rev 1.0", _types(db_session, org.id)).slug == "raspberry-pi-5"
+
+
+def test_replacing_metadata_keeps_the_catalog_keys(client: TestClient, db_session: Session) -> None:
+    owner = create_user(db_session, email="owner@example.com")
+    org, _ = create_org_with_owner(db_session, owner)
+    install_catalog(db_session, org.id)
+    db_session.commit()
+    headers = auth_header(client, "owner@example.com")
+    xavier = db_session.scalar(
+        select(DeviceType).where(DeviceType.organization_id == org.id, DeviceType.slug == "jetson-agx-xavier")
+    )
+    response = client.patch(
+        f"/api/v1/organizations/{org.id}/device-types/{xavier.id}",
+        headers=headers,
+        json={"metadata": {"owner": "lab", "support": "tested"}},
+    )
+    assert response.status_code == 200, response.text
+    metadata = response.json()["metadata"]
+    assert metadata == {
+        "owner": "lab",
+        "support": "tested",
+        "builtin": "jetson-agx-xavier",
+        "match_models": ["Jetson-AGX"],
+    }

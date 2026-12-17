@@ -114,3 +114,23 @@ def test_wifi_change_on_a_device_without_wifi_is_a_409_with_the_reason(
     assert refused.status_code == 409
     error = refused.json()["error"]
     assert (error["code"], error["message"]) == ("device_feature_unsupported", reason)
+
+
+def test_an_old_wifi_unsupported_report_does_not_refuse(client: TestClient, db_session: Session) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.network.models import DeviceWifiStatus
+
+    headers, agent, detail, _token = _device(client, db_session)
+    client.post(
+        "/api/v1/agent/network/wifi/report",
+        headers=agent,
+        json={"status": {"supported": False, "unsupported_reason": "No Wi-Fi adapter."}},
+    )
+    status = db_session.query(DeviceWifiStatus).one()
+    status.reported_at = datetime.now(UTC) - timedelta(hours=1)
+    db_session.commit()
+    response = client.put(
+        f"{detail}/wifi/networks", headers=headers, json={"ssid": "Office", "password": "correct-horse-battery"}
+    )
+    assert response.status_code == 200, response.text

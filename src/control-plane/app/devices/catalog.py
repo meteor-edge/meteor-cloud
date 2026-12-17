@@ -106,6 +106,9 @@ def _jetson(key: str, name: str, badge: str, model: str, *reports: str, match: t
     )
 
 
+# Keys of ``metadata`` the catalog owns: kept when a user replaces a built-in type's metadata.
+BUILTIN_METADATA_KEYS = ("builtin", "support", "match_models")
+
 # Reported models come from the boards' device trees (Linux arch/*/boot/dts) and from
 # Raspberry Pi OS. A name is the leading words of what the board reports, so the type is
 # suggested when a device enrolls (app/devices/naming.py, match_device_type).
@@ -279,9 +282,25 @@ def _clash(entry: CatalogType, existing: Sequence[DeviceType]) -> DeviceType | N
     for device_type in existing:
         if device_type.slug == entry.key or device_type.name.casefold() == entry.name.casefold():
             return device_type
-        if any(fit_length(report, device_type) for report in entry.reports):
+        # Only a type at least as specific as the entry: a broad "Raspberry Pi" type fits
+        # every Pi report, but each built-in Pi type wins over it, so nothing ties.
+        if any(fit_length(report, device_type) >= _own_fit(entry, report) for report in entry.reports):
             return device_type
     return None
+
+
+def _own_fit(entry: CatalogType, report: str) -> int:
+    """How many leading words of ``report`` the entry itself fits (always > 0 by test)."""
+    return fit_length(
+        report,
+        DeviceType(
+            name=entry.name,
+            slug=entry.key,
+            manufacturer=entry.manufacturer,
+            model=entry.model,
+            metadata_=entry.metadata(),
+        ),
+    )
 
 
 def install_catalog(
