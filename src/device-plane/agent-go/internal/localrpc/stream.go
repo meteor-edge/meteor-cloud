@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime/debug"
 	"time"
 )
 
@@ -52,7 +53,7 @@ func (s *Server) stream(ctx context.Context, c *net.UnixConn, peer Peer, req Req
 		cancel()
 	}()
 	w := &lineWriter{c: c}
-	err = h.Stream(ctx, peer, req.Params, w)
+	err = s.runStream(ctx, h, peer, req, w)
 	if ferr := w.flush(); err == nil && ferr != nil && ctx.Err() == nil {
 		err = ferr
 	}
@@ -60,6 +61,18 @@ func (s *Server) stream(ctx context.Context, c *net.UnixConn, peer Peer, req Req
 	<-hungUp
 	_ = c.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
 	return err
+}
+
+// runStream runs the handler's Stream. A panic becomes an error here, so the
+// lines written so far are still flushed and the final answer still goes out.
+func (s *Server) runStream(ctx context.Context, h Handler, peer Peer, req Request, w io.Writer) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.Log.Error("handler panicked", "method", req.Method, "panic", r, "stack", string(debug.Stack()))
+			err = Errorf(CodeFailed, "internal error in %s", req.Method)
+		}
+	}()
+	return h.Stream(ctx, peer, req.Params, w)
 }
 
 // lineWriter turns what a handler writes into line frames.

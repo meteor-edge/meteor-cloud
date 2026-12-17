@@ -393,7 +393,7 @@ func TestHandlerPanicIsAnErrorAndServingGoesOn(t *testing.T) {
 			}},
 			"ok": {Run: func(context.Context, Peer, json.RawMessage) (any, error) { return "fine", nil }},
 			"stream": {Stream: func(_ context.Context, _ Peer, _ json.RawMessage, w io.Writer) error {
-				_, _ = io.WriteString(w, "first line\n")
+				_, _ = io.WriteString(w, "first line\nunfinished")
 				panic("stream broke")
 			}},
 		},
@@ -402,8 +402,8 @@ func TestHandlerPanicIsAnErrorAndServingGoesOn(t *testing.T) {
 	ctx := context.Background()
 	var lines []string
 	err := CallStream(ctx, path, "stream", nil, func(l string) error { lines = append(lines, l); return nil })
-	if CodeOf(err) != CodeFailed {
-		t.Errorf("stream panic: err = %v, lines %q", err, lines)
+	if CodeOf(err) != CodeFailed || len(lines) != 2 || lines[1] != "unfinished" {
+		t.Errorf("stream panic: err = %v, lines %q (the unfinished line must be flushed)", err, lines)
 	}
 	for range 3 {
 		err := Call(ctx, path, "panic", nil, nil)
