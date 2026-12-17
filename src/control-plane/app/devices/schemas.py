@@ -272,6 +272,8 @@ class DeviceResponse(BaseModel):
     id: uuid.UUID
     organization_id: uuid.UUID
     name: str
+    # Names the device in app addresses: <name>-<public ID>.<apps domain>.
+    public_id: str
     device_type_id: uuid.UUID | None
     device_group_id: uuid.UUID | None
     is_enabled: bool

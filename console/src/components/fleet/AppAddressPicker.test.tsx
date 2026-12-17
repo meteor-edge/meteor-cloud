@@ -14,76 +14,45 @@ import { checkHostname, suggestHostname } from "@/api/fleet";
 
 const suggestMock = vi.mocked(suggestHostname);
 const checkMock = vi.mocked(checkHostname);
-const DOMAIN = "demo.meteor-edge.com";
-const CUSTOM_DOMAIN = `acme.${DOMAIN}`;
-const SUGGESTED = `shop.kiosk-1.${CUSTOM_DOMAIN}`;
+const DOMAIN = "meteor-edge.com";
+const SUFFIX = `-k7m2x.${DOMAIN}`;
 
-function renderPicker(onChange = vi.fn()) {
+function renderPicker(appName = "Shop") {
+  const onChange = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const ui = (name: string) => (
     <QueryClientProvider client={client}>
       <AppAddressPicker
         token="t"
         organizationId="org-1"
         deviceId="dev-1"
-        appName="Shop"
+        appName={name}
         onChange={onChange}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return onChange;
+  const { rerender } = render(ui(appName));
+  return { onChange, rename: (name: string) => rerender(ui(name)) };
 }
+
+const input = () => screen.getByRole("textbox", { name: "Name in the address" });
 
 describe("AppAddressPicker", () => {
   beforeEach(() => {
     suggestMock.mockReset();
     checkMock.mockReset();
-    suggestMock.mockResolvedValue({
-      apps_domain: DOMAIN,
-      custom_domain: CUSTOM_DOMAIN,
-      hostname: SUGGESTED,
-      available: true,
-    });
-  });
-
-  it("starts with the app name plus the device MAC, checked like a custom name", async () => {
-    suggestMock.mockResolvedValue({
-      apps_domain: DOMAIN,
-      custom_domain: CUSTOM_DOMAIN,
-      hostname: SUGGESTED,
-      available: true,
-      device_part: "2b7e0b",
-    });
-    checkMock.mockImplementation(async (_t, _o, _d, hostname) => ({
-      hostname,
-      available: true,
-      reason: "available",
-      message: "Available.",
-    }));
-    const onChange = renderPicker();
-    expect(await screen.findByText(`-2b7e0b.${CUSTOM_DOMAIN}`)).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /App name \+ device MAC/ })).toBeChecked();
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`shop-2b7e0b.${CUSTOM_DOMAIN}`));
-    expect(checkMock).toHaveBeenCalledWith("t", "org-1", "dev-1", `shop-2b7e0b.${CUSTOM_DOMAIN}`);
-  });
-
-  it("offers the suggested app.device.org address", async () => {
-    const onChange = renderPicker();
-    expect(await screen.findByText(SUGGESTED)).toBeInTheDocument();
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(SUGGESTED));
-    expect(suggestMock).toHaveBeenCalledWith("t", "org-1", "dev-1", "Shop");
-  });
-
-  it("checks the name in front of the device MAC and only accepts it when available", async () => {
-    suggestMock.mockResolvedValue({
-      apps_domain: DOMAIN,
-      custom_domain: CUSTOM_DOMAIN,
-      hostname: SUGGESTED,
-      available: true,
-      device_part: "2b7e0b",
+    suggestMock.mockImplementation(async (_t, _o, _d, app) => {
+      const name = app === "team/Shop" ? "shop" : app; // The server makes the name.
+      return {
+        apps_domain: DOMAIN,
+        name,
+        hostname: `${name}${SUFFIX}`,
+        available: true,
+        device_public_id: "k7m2x",
+      };
     });
     checkMock.mockImplementation(async (_t, _o, _d, hostname) =>
-      hostname === `taken-2b7e0b.${CUSTOM_DOMAIN}`
+      hostname === `taken${SUFFIX}`
         ? {
             hostname,
             available: false,
@@ -92,31 +61,71 @@ describe("AppAddressPicker", () => {
           }
         : { hostname, available: true, reason: "available", message: "Available." },
     );
-    const onChange = renderPicker();
-    const input = await screen.findByRole("textbox", { name: "App name in the address" });
-
-    await userEvent.clear(input);
-    await userEvent.type(input, "taken");
-    expect(await screen.findByText(/already in use/i)).toBeInTheDocument();
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(null));
-
-    await userEvent.clear(input);
-    await userEvent.type(input, "hello");
-    expect(await screen.findByText("Available.")).toBeInTheDocument();
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`hello-2b7e0b.${CUSTOM_DOMAIN}`));
   });
 
-  it("offers no address without the device in it", async () => {
+  it("shows one textbox, filled in with the app name", async () => {
+    const { onChange } = renderPicker("team/Shop");
+    expect(await screen.findByText(SUFFIX)).toBeInTheDocument();
+    expect(input()).toHaveValue("shop");
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`shop${SUFFIX}`));
+    expect(screen.getByText("Available.")).toBeInTheDocument();
+  });
+
+  it("fills in the next free name when the app name is taken", async () => {
     suggestMock.mockResolvedValue({
       apps_domain: DOMAIN,
-      custom_domain: CUSTOM_DOMAIN,
-      hostname: SUGGESTED,
+      name: "shop-2",
+      hostname: `shop-2${SUFFIX}`,
       available: true,
-      device_part: "2b7e0b",
+      device_public_id: "k7m2x",
     });
-    renderPicker();
-    await screen.findByText(SUGGESTED);
-    expect(screen.queryByRole("textbox", { name: /custom name/i })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    const { onChange } = renderPicker();
+    await waitFor(() => expect(input()).toHaveValue("shop-2"));
+    expect(onChange).toHaveBeenLastCalledWith(`shop-2${SUFFIX}`);
+  });
+
+  it("checks a name the user types and only accepts it when available", async () => {
+    const { onChange } = renderPicker();
+    await screen.findByText(SUFFIX);
+    await userEvent.clear(input());
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(null));
+    await userEvent.type(input(), "taken");
+    expect(await screen.findByText(/already in use/i)).toBeInTheDocument();
+    expect(onChange).toHaveBeenLastCalledWith(null);
+
+    await userEvent.clear(input());
+    await userEvent.type(input(), "hello");
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`hello${SUFFIX}`));
+  });
+
+  it("follows the app name until the user edits the address", async () => {
+    const { onChange, rename } = renderPicker("shop");
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`shop${SUFFIX}`));
+    rename("cafe");
+    // Not the old name's address while the new one is looked up.
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`cafe${SUFFIX}`));
+
+    await userEvent.clear(input());
+    await userEvent.type(input(), "mine");
+    rename("bakery");
+    expect(input()).toHaveValue("mine");
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(`mine${SUFFIX}`));
+  });
+
+  it("starts empty without an app name", async () => {
+    const { onChange } = renderPicker("");
+    expect(await screen.findByText(SUFFIX)).toBeInTheDocument();
+    expect(input()).toHaveValue("");
+    expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("says so when the address cannot be checked", async () => {
+    suggestMock.mockRejectedValue(new Error("offline"));
+    const { onChange } = renderPicker();
+    expect(await screen.findByText(/Could not check the address/)).toBeInTheDocument();
+    expect(onChange).toHaveBeenLastCalledWith(null);
   });
 });

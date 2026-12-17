@@ -113,9 +113,9 @@ def image_artifact(ctx):
 def deploy_v1(ctx):
     release = create_release(ctx, index=0, version="1")
     hostname = ctx.suggested_hostname(0, f"e2e-{ctx.run_id}")
-    labels = hostname.split(".")
-    expect(labels[1] == ctx.data["devices"][0]["name"] and hostname.endswith(f".{ctx.cfg.apps_base_domain}"),
-           f"suggested address {hostname} is not <app>.<device>.<org>.{ctx.cfg.apps_base_domain}")
+    public_id = ctx.device_public_id(0)
+    expect(hostname == f"e2e-{ctx.run_id}-{public_id}.{ctx.cfg.apps_base_domain}".lower(),
+           f"suggested address {hostname} is not <app>-{public_id}.{ctx.cfg.apps_base_domain}")
     ctx.data["host_a"] = hostname
     result = deploy(ctx, artifact_id=release["id"], index=0, hostname=hostname)
     return {"artifact_id": release["id"], "hostname": hostname, **result}

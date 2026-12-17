@@ -1,5 +1,5 @@
-# <fqdn> (console/API, HTTP-01) and *.<fqdn>: every published app, at any depth
-# (<name>.<fqdn> and <app>.<device>.<org>.<fqdn>), with DNS-01 wildcard certificates.
+# <fqdn> (console/API, HTTP-01) and *.<fqdn>: every published app
+# (<name>-<public ID>.<fqdn>), with one DNS-01 wildcard certificate.
 resource "aws_route53_record" "platform" {
   zone_id = var.zone_id
   name    = var.fqdn

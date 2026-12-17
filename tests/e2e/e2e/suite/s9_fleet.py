@@ -40,10 +40,9 @@ def onboard_second(ctx):
        needs=("device2.onboard", "app.image_artifact"))
 def deploy_second(ctx):
     release = create_release(ctx, index=1, version="1")
-    # A custom <name>.<org> address must end in this device's name or MAC. The suggested
-    # address already names device 2, and it is a different host from device 1's.
+    # The address ends in device 2's own public ID, so it is a different host from device 1's.
     hostname = ctx.suggested_hostname(1, f"e2e-{ctx.run_id}-b")
-    expect(hostname != ctx.data["host_a"] and hostname.split(".")[1] == ctx.data["devices"][1]["name"],
+    expect(hostname != ctx.data["host_a"] and hostname.split(".")[0].endswith(f"-{ctx.device_public_id(1)}"),
            f"suggested address {hostname} does not name device 2")
     ctx.data["host_b"] = hostname
     result = deploy(ctx, artifact_id=release["id"], index=1, hostname=hostname)
@@ -112,7 +111,7 @@ def tenancy(ctx):
             "POST", ctx.org_path(f"/devices/{device_a}/shell-sessions", org=org_b)),
         "endpoint in org B on org A device": outsider.status(
             "POST", ctx.org_path("/endpoints", org=org_b),
-            json_body={"device_id": device_a, "hostname": ctx.app_hostname("steal"), "port": 8080}),
+            json_body={"device_id": device_a, "hostname": f"steal.{ctx.cfg.apps_base_domain}", "port": 8080}),
         "revoke org A device": outsider.status("POST", ctx.org_path(f"/devices/{device_a}/connectivity/revoke")),
     }
     allowed = {k: v for k, v in attempts.items() if v < 400}

@@ -6,7 +6,7 @@ import ipaddress
 import re
 
 from app.core.exceptions import ValidationAppError
-from app.devices.naming import hardware_suffix
+from app.tenancy.schemas import slugify
 
 _LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 # Names directly under the apps domain that would shadow platform or well-known hosts. Sites add
@@ -48,6 +48,8 @@ _RESERVED_HOSTS = frozenset(
     }
 )
 _MAX_HOSTNAME_LENGTH = 253
+# Of the name in front of the public ID. Leaves room in the DNS label (63) for a longer public ID.
+MAX_APP_NAME_LENGTH = 50
 _BLOCKED_NETWORKS = (
     ipaddress.ip_network("127.0.0.0/8"),
     ipaddress.ip_network("169.254.0.0/16"),
@@ -72,144 +74,74 @@ def normalize_domain(apps_base_domain: str) -> str:
     return apps_base_domain.strip().lower().strip(".")
 
 
-def dns_label(value: str, fallback: str) -> str:
-    """A display name as one DNS label: lowercase letters, digits and hyphens, at most 63 chars."""
-    label = re.sub(r"[^a-z0-9]+", "-", value.strip().lower()).strip("-")[:63].strip("-")
-    return label or fallback
+def app_name_label(value: str, number: int = 1) -> str:
+    """An app name as the ``<name>`` of ``<name>-<public ID>``: ``team/Web Shop`` → ``web-shop``.
+
+    A ``number`` above 1 is added for an app whose own name is taken (``web-shop-2``).
+    """
+    suffix = f"-{number}" if number > 1 else ""
+    name = slugify(value.rsplit("/", 1)[-1])[: MAX_APP_NAME_LENGTH - len(suffix)].strip("-")
+    return f"{name or 'app'}{suffix}"
 
 
-def suggested_hostname(*, app: str, device_name: str, org_slug: str, apps_base_domain: str) -> str:
-    """The default public name of an app: ``<app>.<device>.<org>.<apps domain>``."""
-    return ".".join(
-        (
-            dns_label(app, "app"),
-            dns_label(device_name, "device"),
-            dns_label(org_slug, "org"),
-            normalize_domain(apps_base_domain),
-        )
-    )
+def app_hostname(name: str, *, device_public_id: str, apps_base_domain: str) -> str:
+    """``<name>-<public ID>.<apps domain>``."""
+    return f"{name}-{device_public_id}.{normalize_domain(apps_base_domain)}"
 
 
-# A Deploy to several devices publishes one address pattern; each device fills it in.
-# {mac}: the last six hex digits of the device's MAC (as in default device names), {device}: its name.
-DEVICE_PLACEHOLDERS = ("{mac}", "{device}")
+# A Deploy to several devices publishes one address pattern; each device fills in its public ID.
+PUBLIC_ID_PLACEHOLDER = "{public_id}"
 
 
-def has_device_placeholder(hostname: str) -> bool:
-    return any(token in hostname for token in DEVICE_PLACEHOLDERS)
+def render_device_hostname(template: str, *, device_public_id: str) -> str:
+    """``shop-{public_id}.example.com`` → ``shop-k7m2x.example.com`` for one device."""
+    return normalize_hostname(template.replace(PUBLIC_ID_PLACEHOLDER, device_public_id))
 
 
-def device_address_part(*, mac_addresses: list[str], serial_number: str | None, device_name: str) -> str:
-    """What ``{mac}`` becomes: the device's hardware suffix (``2b7e0b``), else its name as a label."""
-    suffix = hardware_suffix(serial_number=serial_number, mac_addresses=mac_addresses)
-    return dns_label(suffix, "") or dns_label(device_name, "device")
+def validate_hostname(
+    hostname: str, *, apps_base_domain: str, device_public_id: str, reserved: frozenset[str] = frozenset()
+) -> str:
+    """Normalized hostname, or HostnameRejected.
 
-
-def render_device_hostname(template: str, *, mac: str, device_name: str) -> str:
-    """``shop-{mac}.acme.example.com`` → ``shop-2b7e0b.acme.example.com`` for one device."""
-    return normalize_hostname(template.replace("{mac}", mac).replace("{device}", dns_label(device_name, "device")))
-
-
-def custom_name_domain(*, org_slug: str, apps_base_domain: str, allow_short_names: bool = False) -> str:
-    """The domain a custom name goes under: ``<org>.<apps domain>``, or the apps domain if short names are on."""
-    domain = normalize_domain(apps_base_domain)
-    return domain if allow_short_names else f"{dns_label(org_slug, 'org')}.{domain}"
-
-
-def parse_hostname(hostname: str, *, apps_base_domain: str, reserved: frozenset[str] = frozenset()) -> list[str]:
-    """Labels in front of the apps domain: [name] (short), [name, org] (custom) or [app, device, org] (suggested)."""
+    An address is ``<name>-<public ID>.<apps domain>``. The platform issues the IDs, so two devices
+    (or organizations) never compete for one address.
+    """
     domain = normalize_domain(apps_base_domain)
     value = normalize_hostname(hostname)
     if len(value) > _MAX_HOSTNAME_LENGTH:
         raise HostnameRejected("invalid", f"The address can have at most {_MAX_HOSTNAME_LENGTH} characters.")
     if not value.endswith(f".{domain}"):
         raise HostnameRejected("invalid", f"The address must end in .{domain}.")
-    labels = value[: -len(domain) - 1].split(".")
-    if any(not _LABEL_RE.match(label) for label in labels):
+    label = value[: -len(domain) - 1]
+    if "." in label:
+        raise HostnameRejected("invalid", f"Use one name without dots, e.g. shop-{device_public_id}.{domain}.")
+    name = label.removesuffix(f"-{device_public_id}")
+    if len(name) > MAX_APP_NAME_LENGTH or not _LABEL_RE.match(name):
         raise HostnameRejected(
             "invalid",
-            "Each part may use letters, digits and hyphens (at most 63, not starting or ending with a hyphen).",
+            "Use letters, digits and hyphens for the name, not starting or ending with a hyphen "
+            f"(at most {MAX_APP_NAME_LENGTH} characters).",
         )
-    if len(labels) == 1:
-        if labels[0] in _RESERVED_HOSTS or labels[0] in reserved:
-            raise HostnameRejected("reserved", f"'{labels[0]}' is reserved. Choose another name.")
-        return labels
-    if len(labels) in (2, 3):
-        return labels
-    raise HostnameRejected("invalid", f"Use name.organization.{domain} or app.device.organization.{domain}.")
+    if label in _RESERVED_HOSTS or label in reserved:
+        raise HostnameRejected("reserved", f"'{label}' is reserved. Choose another name.")
+    if name == label:
+        example = app_hostname(app_name_label(label), device_public_id=device_public_id, apps_base_domain=domain)
+        raise HostnameRejected("no_device", f"The address must end in this device's public ID, e.g. {example}.")
+    return value
 
 
-def validate_hostname(
-    hostname: str,
-    *,
-    apps_base_domain: str,
-    org_slug: str,
-    device_name: str,
-    reserved: frozenset[str] = frozenset(),
-    allow_short_names: bool = False,
-    device_part: str = "",
-) -> str:
-    """Normalized hostname, or HostnameRejected.
+def apps_certificate_domain(apps_base_domain: str) -> str:
+    """The wildcard certificate that covers every ``<name>-<public ID>`` address."""
+    return f"*.{normalize_domain(apps_base_domain)}"
 
-    An address must name this organization and this device: ``app.<device>.<org>`` or, for a name
-    of its own, one ending in the device's MAC suffix or name (``shop-2b7e0b.<org>``), so two
-    devices never compete for one address. ``device_part`` is the MAC suffix (``device_address_part``).
+
+def tls_domain(hostname: str) -> str:
+    """Wildcard certificate that covers a hostname: the one of its parent domain.
+
+    Addresses from before public IDs had more parts (``shop.<org>.<domain>``), so theirs differs from
+    ``apps_certificate_domain``.
     """
-    labels = parse_hostname(hostname, apps_base_domain=apps_base_domain, reserved=reserved)
-    domain = normalize_domain(apps_base_domain)
-    org = dns_label(org_slug, "org")
-    device = dns_label(device_name, "device")
-    if len(labels) == 1:
-        if not allow_short_names:
-            raise HostnameRejected("invalid", f"Add your organization: {labels[0]}.{org}.{domain}.")
-    elif len(labels) == 2:
-        if labels[1] != org:
-            raise HostnameRejected("not_yours", f"A custom address must end in .{org}.{domain}.")
-        # DNS and platform hosts with this name would hide or shadow everything under it.
-        if org in _RESERVED_HOSTS or org in reserved:
-            raise HostnameRejected(
-                "reserved", f"The organization name '{org}' is reserved, so use the suggested address instead."
-            )
-    else:
-        if labels[2] != org or labels[1] != device:
-            raise HostnameRejected(
-                "not_yours", f"An app.device.organization address must end in .{device}.{org}.{domain}."
-            )
-    if len(labels) < 3:
-        _require_device_in_name(labels, device_parts=(device_part or device, device), rest=labels[1:] + [domain])
-    return normalize_hostname(hostname)
-
-
-def _require_device_in_name(labels: list[str], *, device_parts: tuple[str, ...], rest: list[str]) -> None:
-    """A name of its own must end in ``-<MAC suffix>`` (or ``-<device name>``), e.g. ``shop-2b7e0b``."""
-    name = labels[0]
-    if any(name == part or name.endswith(f"-{part}") for part in device_parts if part):
-        return
-    example = ".".join([f"{name[: 62 - len(device_parts[0])]}-{device_parts[0]}", *rest])
-    raise HostnameRejected("no_device", f"The address must name this device, e.g. {example}.")
-
-
-def tls_domain(hostname: str, *, apps_base_domain: str) -> str:
-    """Wildcard certificate that covers a hostname: one for short names, one per organization, or one per device."""
-    domain = normalize_domain(apps_base_domain)
-    labels = hostname[: -len(domain) - 1].split(".")
-    if len(labels) == 1:
-        return f"*.{domain}"
     return "*." + hostname.split(".", 1)[1]
-
-
-def org_certificate_domain(
-    *, org_slug: str, apps_base_domain: str, reserved: frozenset[str] = frozenset(), allow_short_names: bool = False
-) -> str | None:
-    """Wildcard certificate of an organization's own names; None when it can't have any (reserved slug, or too long)."""
-    org = dns_label(org_slug, "org")
-    if not allow_short_names and (org in _RESERVED_HOSTS or org in reserved):
-        return None
-    domain = custom_name_domain(
-        org_slug=org_slug, apps_base_domain=apps_base_domain, allow_short_names=allow_short_names
-    )
-    wildcard = f"*.{domain}"
-    return wildcard if len(wildcard) <= _MAX_HOSTNAME_LENGTH else None
 
 
 def assert_wireguard_upstream(host: str, *, client_cidr: str) -> None:

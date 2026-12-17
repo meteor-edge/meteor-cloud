@@ -16,6 +16,7 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    Connection,
     DateTime,
     ForeignKey,
     Index,
@@ -23,12 +24,14 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, Mapper, mapped_column, relationship
 
 from app.core.models import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.devices.public_ids import issue_public_id
 
 
 class DeviceType(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -165,6 +168,15 @@ class RegistrationToken(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
 
 
+class DevicePublicId(Base):
+    """Every public ID ever issued; never deleted, so an ID is never given to a second device."""
+
+    __tablename__ = "device_public_ids"
+
+    public_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class Device(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """One physical device belonging to an organization.
 
@@ -178,6 +190,7 @@ class Device(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             "credential_hash",
             name="uq_devices_credential_hash",
         ),
+        UniqueConstraint("public_id", name="uq_devices_public_id"),
         Index("ix_devices_organization_id", "organization_id"),
         Index("ix_devices_org_serial_number", "organization_id", "serial_number"),
         Index("ix_devices_org_last_seen_at", "organization_id", "last_seen_at"),
@@ -191,6 +204,12 @@ class Device(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Short name of the device in app addresses (shop-k7m2x.<domain>). Set on insert (_set_device_public_id).
+    public_id: Mapped[str] = mapped_column(
+        String(16),
+        ForeignKey("device_public_ids.public_id", name="fk_devices_public_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
 
     device_type_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -293,6 +312,12 @@ class Device(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         DateTime(timezone=True),
         nullable=True,
     )
+
+
+@event.listens_for(Device, "before_insert")
+def _set_device_public_id(_mapper: Mapper[Device], connection: Connection, device: Device) -> None:
+    # Here rather than in a service, so that no way of adding a device can leave it out.
+    device.public_id = issue_public_id(connection, DevicePublicId.__table__)
 
 
 class EnrollmentApiKey(Base, UUIDPrimaryKeyMixin, TimestampMixin):

@@ -39,9 +39,8 @@ are then `cloud.example.com`, `*.cloud.example.com` and `vpn.cloud.example.com`.
 certificate for it over HTTP (port 80 must be open). Operators open
 `https://<domain>`. Devices register at `https://<domain>/api`.
 
-**`*.<domain>`: apps (`cloud_app`).** One wildcard covers every app address, at
-any depth: names with the device's MAC suffix (`shop-2b7e0b.acme.fleet.example.com`) and suggested ones
-(`shop.kiosk-12.acme.fleet.example.com`). Records that already exist, such as
+**`*.<domain>`: apps (`cloud_app`).** One wildcard covers every app address,
+for example `shop-k7m2x.fleet.example.com`. Records that already exist, such as
 `www`, win over the wildcard; list them in `APPS_RESERVED_NAMES` so no app can
 claim them. Certificates for apps are issued over DNS (`_acme-challenge` TXT
 records), which Traefik writes itself with the Route53 credentials it is given.

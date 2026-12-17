@@ -4,7 +4,7 @@
 # Only /api and /health reach the API; /internal and /metrics stay private.
 # /v1 reaches the application data API (profile data-api): its public listener only.
 # REGISTRY_PUBLIC_HOST set: that host goes to the container registry (profile registry).
-# App addresses (<app>.<device>.<org>.<domain>) come from the backend's HTTP provider. A subdomain
+# App addresses (<name>-<public ID>.<domain>) come from the backend's HTTP provider. A subdomain
 # of PLATFORM_DOMAIN with no app address shows the "app not running" page, not the console.
 {{ $domain := env "PLATFORM_DOMAIN" }}
 {{ $registry := regexReplaceAll ":[0-9]+$" (env "REGISTRY_PUBLIC_HOST") "" }}

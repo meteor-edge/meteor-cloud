@@ -18,7 +18,7 @@ from app.core.config import get_settings
 from app.core.exceptions import UnauthorizedError
 from app.shell.service import ShellService
 from app.tenancy.models import OrganizationRole
-from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.conftest import add_member, app_address, auth_header, create_org_with_owner, create_user
 from tests.metrics_helpers import sample
 from tests.test_deployments import _docker_web_release, _register_device, _setup_release
 
@@ -153,7 +153,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"nginx-dd0004.{org.slug}.meteor-edge.com",
+            "hostname": app_address(db_session, "nginx", reg),
             "port": 80,
         },
     )
@@ -163,7 +163,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"panel-dd0004.{org.slug}.meteor-edge.com",
+            "hostname": app_address(db_session, "panel", reg),
             "port": 8080,
         },
     )
@@ -173,7 +173,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"other-dd0004.{org.slug}.meteor-edge.com",
+            "hostname": app_address(db_session, "other", reg),
             "port": 80,
         },
     )
@@ -183,7 +183,7 @@ def test_endpoints_two_ports_same_device_and_org_isolation(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"nginx-dd0004.{org.slug}.meteor-edge.com",
+            "hostname": app_address(db_session, "nginx", reg),
             "port": 9000,
         },
     )
@@ -226,7 +226,7 @@ def test_routing_document_sends_unready_to_no_server_and_requires_token(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"boiler-dd0005.{org.slug}.meteor-edge.com",
+            "hostname": app_address(db_session, "boiler", reg),
             "port": 80,
         },
     )
@@ -256,7 +256,7 @@ def test_routing_document_sends_unready_to_no_server_and_requires_token(
         headers=headers,
         json={
             "device_id": offline_reg["device_id"],
-            "hostname": f"offline-dd0015.{org.slug}.meteor-edge.com",
+            "hostname": app_address(db_session, "offline", offline_reg),
             "port": 80,
         },
     )
@@ -270,7 +270,7 @@ def test_routing_document_sends_unready_to_no_server_and_requires_token(
     # so its hostname does not fall through to the console.
     assert len(still["http"]["routers"]) == 2
     offline_router = still["http"]["routers"][f"app-{offline.json()['id'].replace('-', '')}"]
-    assert offline_router["rule"] == f"Host(`offline-dd0015.{org.slug}.meteor-edge.com`)"
+    assert offline_router["rule"] == f"Host(`{app_address(db_session, 'offline', offline_reg)}`)"
     assert offline_router["service"] == "app-unavailable"
     assert still["http"]["services"]["app-unavailable"] == {"loadBalancer": {"servers": []}}
 
@@ -337,7 +337,7 @@ def test_deploy_optional_endpoint_single_device(client: TestClient, db_session: 
             "artifact_id": release["id"],
             "target": {"device_ids": [reg["device_id"]]},
             "endpoint": {
-                "hostname": f"camera-dd0007.{org.slug}.meteor-edge.com",
+                "hostname": app_address(db_session, "camera", reg),
                 "port": 80,
             },
         },
@@ -348,7 +348,7 @@ def test_deploy_optional_endpoint_single_device(client: TestClient, db_session: 
         headers=headers,
     )
     assert listed.status_code == 200
-    assert listed.json()[0]["hostname"] == f"camera-dd0007.{org.slug}.meteor-edge.com"
+    assert listed.json()[0]["hostname"] == app_address(db_session, "camera", reg)
     assert listed.json()[0]["availability"] == "unknown"
 
 
@@ -362,7 +362,7 @@ def test_sync_from_software_marks_manual_endpoints_ready(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"manual-dd0010.{org.slug}.meteor-edge.com",
+            "hostname": app_address(db_session, "manual", reg),
             "port": 80,
         },
     )
@@ -406,7 +406,7 @@ def test_create_endpoint_unknown_deployment_id_rejected(
         headers=headers,
         json={
             "device_id": reg["device_id"],
-            "hostname": f"missing-dd0008.{org.slug}.meteor-edge.com",
+            "hostname": app_address(db_session, "missing", reg),
             "port": 80,
             "deployment_id": str(uuid.uuid4()),
         },

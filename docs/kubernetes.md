@@ -192,7 +192,7 @@ Set `connectivity.apps.baseDomain` to the domain of your public app hostnames.
 ### Public app hostnames
 
 The generic `ingress` serves the console and API only. App endpoints
-(`<app>.<device>.<org>.<baseDomain>`) need the optional apps proxy, a Traefik
+(`<name>-<public ID>.<baseDomain>`) need the optional apps proxy, a Traefik
 Deployment that works the same way as the Compose `traefik` service. It polls
 the backend's routing document and gets wildcard certificates over DNS-01:
 
