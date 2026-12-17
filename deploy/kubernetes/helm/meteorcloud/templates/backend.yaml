@@ -54,7 +54,7 @@ spec:
                 echo "waiting for database (attempt $attempt)"
                 sleep 5
               done
-              python -m app.cli sync-device-types
+              python -m app.cli sync-device-types || exit 1
               python -m app.cli create-admin
           envFrom:
             - configMapRef:
