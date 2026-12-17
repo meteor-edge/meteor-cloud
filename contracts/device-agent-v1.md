@@ -67,7 +67,8 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
   "actions": ["reboot", "shutdown", "set_password", "add_user", "update_agent"],
   "deploy_kinds": ["systemd", "docker", "docker_compose"],
   "deploy_features": ["registry", "run_options", "compose_registry", "compose_secrets", "host_access", "systemd_bundle"],
-  "modules": {"heartbeat": {"state": "running", "restarts": 0}, "deploy": {"state": "parked", "restarts": 5, "last_error": "..."}}
+  "modules": {"heartbeat": {"state": "running", "restarts": 0}, "deploy": {"state": "parked", "restarts": 5, "last_error": "..."}},
+  "board": "raspberry-pi", "unsupported": {}
 }
 ```
 
@@ -93,6 +94,13 @@ and `actions_pending` (collect from `GET /actions`). Desired software is listed 
   `explicit_commit`, `data_free_bytes`, `root_mode` (`ro-overlay`, `ro`, `rw`) and `phase`. Such an
   agent also lists `os_update` in `deploy_kinds`. The server sends `os_update` items only to devices
   whose `os.engine` matches; a device without `os` is skipped, unlike other kinds.
+- `board` (new in v1, additive, optional): the detected board family, `raspberry-pi`, `jetson`,
+  `beagleboard`, `x86` or `other`. The same names as a device type's `family`.
+- `unsupported` (new in v1, additive): feature to a sentence that says why the device cannot use
+  it, for example `{"temperature": "No temperature sensor found on this device.", "os_updates":
+  "..."}`. Keys the agent sends today: `temperature`, `gpu`, `os_updates`. An empty object means
+  nothing is missing; older agents omit it, which means unknown, not unsupported. A missing
+  reading never stops the heartbeat, metrics, enrollment or deploys.
 
 The server stores the object as sent (unknown keys kept). It cleans the three lists it reads:
 a value of the wrong type is dropped, a module with an unknown state is left out, and lists

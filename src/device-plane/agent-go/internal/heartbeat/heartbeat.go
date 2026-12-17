@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"time"
 
 	"meteorcloud/meteorcli/internal/agent"
@@ -20,6 +21,9 @@ import (
 	"meteorcloud/meteorcli/internal/state"
 	"meteorcloud/meteorcli/internal/telemetry"
 )
+
+// ReasonNoOSUpdates is capabilities.unsupported.os_updates on a stock image.
+const ReasonNoOSUpdates = "This device runs a standard OS image. Full OS updates need an A/B OS image (Raspberry Pi only for now)."
 
 // name is the module's id.
 const name = "heartbeat"
@@ -75,6 +79,9 @@ type loop struct {
 	tools   *telemetry.Tools
 	backoff *api.Backoff
 	online  bool // the last heartbeat succeeded (log the change only)
+	// unsupported is the last capabilities.unsupported logged: a missing
+	// reading is logged once per start and on change, not every heartbeat.
+	unsupported map[string]string
 }
 
 // beat sends one heartbeat and returns how long to wait before the next.
@@ -168,14 +175,27 @@ func (l *loop) capabilities(ctx context.Context) *api.Capabilities {
 		statfs = l.d.Host.Statfs
 	}
 	osCaps := osupdate.Capabilities(l.d.Paths, l.d.State, statfs)
+	board, unsupported := "", map[string]string{}
+	if l.d.Host != nil {
+		board, unsupported = l.d.Host.Board().Name, l.d.Host.Unsupported()
+	}
+	if osCaps == nil {
+		unsupported["os_updates"] = ReasonNoOSUpdates
+	}
+	if !maps.Equal(unsupported, l.unsupported) {
+		l.d.Log.Info("features this device cannot use", "board", board, "unsupported", unsupported)
+		l.unsupported = unsupported
+	}
 	return &api.Capabilities{
 		ContainerEngine: engine,
 		Systemd:         t.Systemd, Docker: t.Docker, DockerCompose: t.DockerCompose,
 		WireGuard: t.WireGuard, SSH: t.SSH,
 		Actions: l.m.Actions, DeployKinds: osupdate.DeployKinds(l.m.DeployKinds, osCaps), DeployFeatures: l.m.DeployFeatures,
-		Modules:   l.d.Health.Snapshot(),
-		OSUpdates: osCaps != nil,
-		OS:        osCaps,
+		Modules:     l.d.Health.Snapshot(),
+		OSUpdates:   osCaps != nil,
+		OS:          osCaps,
+		Board:       board,
+		Unsupported: unsupported,
 	}
 }
 

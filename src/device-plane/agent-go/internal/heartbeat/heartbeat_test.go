@@ -1,12 +1,14 @@
 package heartbeat
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"meteorcloud/meteorcli/internal/osengine"
 	"meteorcloud/meteorcli/internal/platform"
 	"meteorcloud/meteorcli/internal/state"
+	"meteorcloud/meteorcli/internal/telemetry"
 )
 
 const route = "/api/v1/agent/heartbeat"
@@ -122,6 +125,13 @@ func TestHeartbeatBodyAndWorkSignals(t *testing.T) {
 	// A stock image (no os-image.json in the fake root) says it cannot take OS updates.
 	if v, ok := caps["os_updates"]; !ok || v != false || caps["os"] != nil {
 		t.Errorf("os_updates %v, os %v", caps["os_updates"], caps["os"])
+	}
+	// The fake root has no board model and no thermal zone: an unknown board
+	// without a temperature sensor and without A/B OS updates.
+	unsupported, _ := caps["unsupported"].(map[string]any)
+	if caps["board"] != "other" || len(unsupported) != 2 ||
+		unsupported["temperature"] != platform.ReasonNoTemperature || unsupported["os_updates"] != ReasonNoOSUpdates {
+		t.Errorf("board %v, unsupported %v", caps["board"], caps["unsupported"])
 	}
 	if a, _ := caps["actions"].([]any); len(a) != 1 || a[0] != "reboot" {
 		t.Errorf("actions %v", caps["actions"])
@@ -246,5 +256,37 @@ func TestHeartbeatReportsTheOSEngine(t *testing.T) {
 	kinds, _ := caps["deploy_kinds"].([]any)
 	if len(kinds) != 2 || kinds[1] != "os_update" {
 		t.Errorf("deploy_kinds = %v", kinds)
+	}
+	if unsupported, _ := caps["unsupported"].(map[string]any); unsupported["os_updates"] != nil {
+		t.Errorf("an A/B device lists os_updates as unsupported: %v", unsupported)
+	}
+}
+
+// A missing reading is logged when it is first seen and when it changes, not
+// on every heartbeat.
+func TestUnsupportedIsLoggedOncePerChange(t *testing.T) {
+	cp := fakecp.New(t)
+	d := deps(t, cp, true)
+	var logs bytes.Buffer
+	d.Log = agent.NewLogger(&logs, nil)
+	l := &loop{m: &Module{}, d: d, tools: &telemetry.Tools{Host: d.Host}, backoff: api.NewBackoff()}
+	ctx := context.Background()
+	for range 3 {
+		l.capabilities(ctx)
+	}
+	if n := strings.Count(logs.String(), "features this device cannot use"); n != 1 {
+		t.Fatalf("logged %d times, want 1:\n%s", n, logs.String())
+	}
+	zone := filepath.Join(d.Host.Root, "sys/class/thermal/thermal_zone0")
+	if err := os.MkdirAll(zone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(zone, "temp"), []byte("40000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l.capabilities(ctx)
+	l.capabilities(ctx)
+	if n := strings.Count(logs.String(), "features this device cannot use"); n != 2 {
+		t.Errorf("logged %d times after the change, want 2:\n%s", n, logs.String())
 	}
 }

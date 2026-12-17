@@ -59,31 +59,68 @@ func System() *Host {
 
 // Board describes a family of boards that needs readings of its own.
 type Board struct {
-	// Name identifies the board family in logs ("raspberry-pi").
+	// Name is the board family. It uses the same names as a device type's
+	// family in the control plane (raspberry-pi, jetson, beagleboard, x86,
+	// other), and the heartbeat reports it as capabilities.board.
 	Name string
 	// Match reports whether h is this kind of board. The generic board matches all.
 	Match func(h *Host) bool
 	// ThermalZones lists /sys/class/thermal zone types to prefer for the SoC
 	// temperature, best first. thermal_zone0 is always the last resort.
 	ThermalZones []string
+	// Unsupported lists features this family has that the agent does not read
+	// yet: feature -> a sentence saying why (capabilities.unsupported).
+	Unsupported map[string]string
 }
 
+// Board family names (a device type's family in the control plane).
+const (
+	FamilyRaspberryPi = "raspberry-pi"
+	FamilyJetson      = "jetson"
+	FamilyBeagleBoard = "beagleboard"
+	FamilyX86         = "x86"
+	FamilyOther       = "other"
+)
+
 // boards is checked in order; the last entry matches every machine. Add a board
-// here when one needs different readings.
+// here when one needs different readings. Thermal zone types come from the
+// kernel device trees (mainline and NVIDIA's L4T kernel).
 var boards = []Board{
 	{
-		Name:         "raspberry-pi",
+		Name:         FamilyRaspberryPi,
 		Match:        func(h *Host) bool { return strings.HasPrefix(h.HardwareModel(), "Raspberry Pi") },
 		ThermalZones: []string{"cpu-thermal"},
 	},
 	{
-		Name:         "nvidia-jetson",
+		// "NVIDIA Jetson Orin Nano Developer Kit"; some L4T releases report
+		// "Jetson-AGX" on the AGX Xavier. JetPack 4 kernels name zones "CPU-therm".
+		Name:         FamilyJetson,
 		Match:        func(h *Host) bool { return strings.Contains(h.HardwareModel(), "Jetson") },
-		ThermalZones: []string{"cpu-thermal", "soc-thermal", "cpu"},
+		ThermalZones: []string{"cpu-thermal", "cpu-therm", "tj-thermal", "soc0-thermal", "soc-thermal", "cpu"},
+		Unsupported:  map[string]string{"gpu": "GPU readings are not supported yet."},
+	},
+	{
+		// "TI AM335x BeagleBone Black", "BeagleBoard.org BeaglePlay", ... The
+		// AM335x has no thermal zone; K3 SoCs have mpu-thermal or main0-thermal.
+		Name:         FamilyBeagleBoard,
+		Match:        func(h *Host) bool { return strings.Contains(h.HardwareModel(), "Beagle") },
+		ThermalZones: []string{"cpu-thermal", "mpu-thermal", "main0-thermal"},
+	},
+	{
+		Name: FamilyX86,
+		Match: func(h *Host) bool {
+			_, machine := h.Uname()
+			switch machine {
+			case "x86_64", "amd64", "i386", "i486", "i586", "i686":
+				return true
+			}
+			return false
+		},
+		ThermalZones: []string{"x86_pkg_temp", "cpu-thermal", "acpitz"},
 	},
 	{
 		// Same zone order as the Python agent: one metrics key works across boards.
-		Name:         "generic-linux",
+		Name:         FamilyOther,
 		Match:        func(*Host) bool { return true },
 		ThermalZones: []string{"cpu-thermal", "x86_pkg_temp", "soc-thermal", "cpu"},
 	},
