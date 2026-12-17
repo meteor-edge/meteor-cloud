@@ -116,7 +116,7 @@ def validate_hostname(
     if "." in label:
         raise HostnameRejected("invalid", f"Use one name without dots, e.g. shop-{device_public_id}.{domain}.")
     name = label.removesuffix(f"-{device_public_id}")
-    if len(name) > MAX_APP_NAME_LENGTH or not _LABEL_RE.match(name):
+    if len(name) > MAX_APP_NAME_LENGTH or not _LABEL_RE.fullmatch(name):
         raise HostnameRejected(
             "invalid",
             "Use letters, digits and hyphens for the name, not starting or ending with a hyphen "

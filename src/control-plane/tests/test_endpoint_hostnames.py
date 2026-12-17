@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.exceptions import ValidationAppError
 from app.endpoints.models import ApplicationEndpoint
 from app.endpoints.validation import (
@@ -58,6 +59,7 @@ def test_app_name_in_an_address() -> None:
         (f"-{PUBLIC_ID}.{DOMAIN}", "invalid"),
         (f"shop--{PUBLIC_ID}.{DOMAIN}", "invalid"),
         (f"sh_op-{PUBLIC_ID}.{DOMAIN}", "invalid"),
+        (f"shop\n-{PUBLIC_ID}.{DOMAIN}", "invalid"),
         (f"{'a' * 51}-{PUBLIC_ID}.{DOMAIN}", "invalid"),
         (DOMAIN, "invalid"),
     ],
@@ -151,6 +153,22 @@ def test_suggestion_check_and_create(client: TestClient, db_session: Session) ->
     assert check(expected, endpoint_id=created.json()["id"])["available"] is True
     # The next suggestion for the same app on this device skips the taken address.
     assert suggest("Web Shop")["hostname"] == app_address(db_session, "web-shop-2", device)
+
+
+def test_suggestion_skips_a_reserved_address(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    org, headers, token, _release = _setup_release(client, db_session)
+    device = _register_device(client, token, name="pi", mac="aa:bb:cc:dd:10:0b")
+    reserved = app_address(db_session, "host", device).split(".", 1)[0]
+    monkeypatch.setattr(get_settings(), "apps_reserved_names", reserved)
+    suggestion = client.get(
+        f"/api/v1/organizations/{org.id}/endpoints/hostname-suggestion",
+        headers=headers,
+        params={"device_id": device["device_id"], "app": "host"},
+    ).json()
+    assert suggestion["hostname"] == app_address(db_session, "host-2", device)
+    assert suggestion["available"] is True
 
 
 def test_numbered_suggestion_of_a_long_name_keeps_the_number(client: TestClient, db_session: Session) -> None:

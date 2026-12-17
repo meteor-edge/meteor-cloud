@@ -148,10 +148,14 @@ class EndpointService:
         )
 
     def _free_name(self, device: Device, app: str) -> str | None:
-        """The app's name, or the first of ``<app>-2``, ``<app>-3``… whose address is free."""
+        """The app's name, or the first of ``<app>-2``, ``<app>-3``… whose address is allowed and free."""
         for number in range(1, MAX_SUGGESTION_ATTEMPTS + 1):
             name = app_name_label(app, number)
-            if self.endpoints.get_by_hostname(self._hostname(device, name)) is None:
+            try:
+                hostname = self.validate_device_hostname(self._hostname(device, name), device=device)
+            except HostnameRejected:  # Reserved by the site (APPS_RESERVED_NAMES).
+                continue
+            if self.endpoints.get_by_hostname(hostname) is None:
                 return name
         return None
 

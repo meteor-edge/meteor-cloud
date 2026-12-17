@@ -424,6 +424,8 @@ jobs:
       # (provision.yml would replace the runner's Docker packages).
       # Base deploy turns observability off so the next step can enable a subset
       # (defaults are on; Grafana would need EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD).
+      # Not port 443: on some GitHub runners their own outbound-proxy listens on
+      # 127.0.0.2:443 (actions/runner-images#15496).
       - name: Deploy with Ansible, twice (second run must report no changes)
         env:
           EDGE_PLATFORM_POSTGRES_PASSWORD: ci-${{ github.run_id }}-pg
@@ -437,6 +439,7 @@ jobs:
           image_pull_policy: never
           backend_image: meteorcloud/backend:ci
           frontend_image: meteorcloud/console:ci
+          https_port: 18443
           observability_enabled: false
           EOF
           ansible-playbook -i /tmp/inventory.ini -e @/tmp/vars.yml playbooks/services/cloud_app.yml
