@@ -38,6 +38,7 @@ from app.device_actions.router import router as device_actions_router
 from app.devices.agent_router import router as agent_router
 from app.devices.fleet_metrics import register_fleet_metrics
 from app.devices.router import router as fleet_router
+from app.endpoints.certificates import checks_enabled, run_certificate_checks
 from app.endpoints.router import router as endpoints_router
 from app.endpoints.routing import router as routing_internal_router
 from app.history import recorder as history_recorder
@@ -76,8 +77,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     reconciler: asyncio.Task[None] | None = None
     if settings.registry_provider != "none" and settings.registry_reconcile_interval_seconds > 0:
         reconciler = asyncio.create_task(run_reconciler(settings.registry_reconcile_interval_seconds))
+    certificates: asyncio.Task[None] | None = None
+    if checks_enabled(settings):
+        certificates = asyncio.create_task(run_certificate_checks())
     yield
-    for task in (sweeper, relay, reconciler):
+    for task in (sweeper, relay, reconciler, certificates):
         if task is not None:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

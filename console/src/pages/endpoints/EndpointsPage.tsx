@@ -3,6 +3,8 @@ import { Link, useParams } from "react-router-dom";
 
 import { listEndpoints } from "@/api/fleet";
 import { useAuth } from "@/auth/AuthContext";
+import { httpsPending } from "@/components/fleet/httpsStatus";
+import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
 import { AvailabilityBadge } from "@/components/fleet/StatusBadge";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
@@ -14,6 +16,7 @@ export function EndpointsPage() {
     queryKey: ["endpoints", organizationId, token],
     queryFn: () => listEndpoints(token!, organizationId),
     enabled: Boolean(token && organizationId),
+    refetchInterval: (query) => (query.state.data?.some(httpsPending) ? 5_000 : false),
   });
   const { refreshing, refresh } = useRefreshAction(() => endpointsQuery.refetch());
 
@@ -58,14 +61,7 @@ export function EndpointsPage() {
               {items.map((item) => (
                 <tr key={item.id} className="border-b border-border last:border-0">
                   <td className="px-4 py-3">
-                    <a
-                      className="text-link underline"
-                      href={item.public_url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {item.hostname}
-                    </a>
+                    <PublicUrlLink endpoint={item} className="text-link underline" />
                   </td>
                   <td className="px-4 py-3">{item.port}</td>
                   <td className="px-4 py-3">

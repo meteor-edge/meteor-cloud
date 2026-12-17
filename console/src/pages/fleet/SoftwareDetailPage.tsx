@@ -16,6 +16,7 @@ import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { DeviceLogs } from "@/components/fleet/DeviceLogs";
+import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
 import { SoftwareHealth } from "@/components/fleet/SoftwareHealth";
 import { SoftwareOverview } from "@/components/fleet/SoftwareOverview";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
@@ -256,15 +257,14 @@ export function SoftwareDetailPage() {
               endpoint.workload_key === software.workload_key,
           )
           .map((endpoint) => (
-            <a
-              key={endpoint.id}
-              href={endpoint.public_url}
-              target="_blank"
-              rel="noreferrer"
-              className="block break-all text-sm text-link hover:underline"
-            >
-              {endpoint.public_url}
-            </a>
+            <div key={endpoint.id} className="text-sm">
+              <PublicUrlLink
+                endpoint={endpoint}
+                className="block break-all text-link hover:underline"
+              >
+                {endpoint.public_url}
+              </PublicUrlLink>
+            </div>
           ))}
         {device && !online && (
           <p className="text-sm text-muted-foreground">

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import enum
 import uuid
+from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -67,3 +68,16 @@ class ApplicationEndpoint(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             postgresql_where=text("enabled IS TRUE"),
         ),
     )
+
+
+class AppCertificate(Base, TimestampMixin):
+    """A wildcard certificate app addresses use, and whether the proxy serves it yet (app.endpoints.certificates)."""
+
+    __tablename__ = "app_certificates"
+
+    domain: Mapped[str] = mapped_column(String(255), primary_key=True)
+    ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Times the proxy was made to ask again.
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

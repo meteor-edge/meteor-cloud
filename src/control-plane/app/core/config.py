@@ -262,6 +262,10 @@ class Settings(BaseSettings):
     # Where Traefik fetches /app-unavailable.html for an app address whose app cannot be reached
     # (the console serves it). Empty: Traefik's own 502/503 text.
     routing_error_page_url: str = Field(default="", alias="ROUTING_ERROR_PAGE_URL")
+    # host:port where the backend reaches the proxy that serves app addresses over HTTPS. With it, the
+    # certificate of an organization is asked for before its first app, checked and retried, and the
+    # console says when an address is ready. Empty: none of that.
+    apps_tls_check_address: str = Field(default="", alias="APPS_TLS_CHECK_ADDRESS")
     # Browser SSH. "echo" is for tests only.
     shell_provider: Literal["ssh_gateway", "echo", "none"] = Field(default="none", alias="SHELL_PROVIDER")
     shell_ssh_user: str = Field(default="root", alias="SHELL_SSH_USER")

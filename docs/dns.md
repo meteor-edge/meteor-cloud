@@ -90,6 +90,6 @@ curl -sS https://fleet.example.com/health
 ```
 
 All `dig` answers should be the expected public IPs. If the console loads but
-apps get certificate errors, the wildcard or the Route53 credentials are
-missing. If devices are online but show "Waiting for the device" under
+apps get certificate errors or stay on "Setting up HTTPS", the wildcard or the
+Route53 credentials are missing (see [When HTTPS is ready](fleet/endpoints.md#when-https-is-ready)). If devices are online but show "Waiting for the device" under
 **WireGuard network**, check `vpn.<domain>` and that UDP 51820 is open.

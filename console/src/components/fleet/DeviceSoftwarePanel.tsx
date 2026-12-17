@@ -7,6 +7,7 @@ import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fl
 import { AppActions } from "@/components/apps/AppActions";
 import { useDeployedApps } from "@/components/apps/useDeployedApps";
 import { osPhaseLabel } from "@/lib/osUpdate";
+import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { deviceLogsHref } from "@/lib/logSources";
@@ -230,18 +231,15 @@ export function DeviceSoftwarePanel({
                       {row.workload_key}
                     </Link>
                     {endpoints.map((endpoint) => (
-                      <a
-                        key={endpoint.id}
-                        href={endpoint.public_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={endpoint.public_url}
-                        aria-label={endpoint.hostname}
-                        className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-link hover:underline"
-                      >
-                        <ExternalLink className="h-3 w-3 shrink-0" />
-                        <span className="truncate">{endpoint.hostname}</span>
-                      </a>
+                      <div key={endpoint.id} className="mt-1 text-xs text-muted-foreground">
+                        <PublicUrlLink
+                          endpoint={endpoint}
+                          className="flex items-center gap-1 hover:text-link hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{endpoint.hostname}</span>
+                        </PublicUrlLink>
+                      </div>
                     ))}
                   </td>
                   <td className="max-w-[14rem] px-4 py-3">
@@ -282,7 +280,9 @@ export function DeviceSoftwarePanel({
                     {SYNC_LABELS[row.sync_status] ?? row.sync_status}
                     {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
                     {osPhaseLabel(row.phase) && (
-                      <span className="block text-xs text-muted-foreground">{osPhaseLabel(row.phase)}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {osPhaseLabel(row.phase)}
+                      </span>
                     )}
                   </td>
                   <td className="max-w-[16rem] px-4 py-3">

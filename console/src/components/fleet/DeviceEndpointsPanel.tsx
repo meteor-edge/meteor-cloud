@@ -4,6 +4,8 @@ import { useState } from "react";
 import { createEndpoint, deleteEndpoint, listEndpoints, updateEndpoint } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
+import { httpsPending } from "@/components/fleet/httpsStatus";
+import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
 import { AvailabilityBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { RefreshButton } from "@/components/ui/refresh-button";
@@ -32,6 +34,7 @@ export function DeviceEndpointsPanel({
   const query = useQuery({
     queryKey: ["endpoints", organizationId, deviceId, token],
     queryFn: () => listEndpoints(token, organizationId, deviceId),
+    refetchInterval: (state) => (state.state.data?.some(httpsPending) ? 5_000 : false),
   });
   const { refreshing, refresh } = useRefreshAction(() => query.refetch());
 
@@ -70,14 +73,7 @@ export function DeviceEndpointsPanel({
               className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm"
             >
               <div>
-                <a
-                  className="font-medium text-link underline"
-                  href={item.public_url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {item.hostname}
-                </a>
+                <PublicUrlLink endpoint={item} className="font-medium text-link underline" />
                 <p className="text-muted-foreground">
                   port {item.port} · <AvailabilityBadge status={item.availability} />
                 </p>

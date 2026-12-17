@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import UnauthorizedError
+from app.endpoints.certificates import certificate_host, router_name
 from app.endpoints.dependencies import EndpointSvc
 from app.endpoints.validation import tls_domain
 
@@ -68,6 +69,16 @@ def traefik_http_provider(
             services[name] = {"loadBalancer": {"servers": [{"url": upstream}]}}
         else:
             services[UNAVAILABLE] = {"loadBalancer": {"servers": []}}
+    for domain, attempts in service.certificate_requests():
+        # No app behind it: Traefik gets the certificate before an app needs it, or asks for it again.
+        routers[router_name(domain, attempts)] = {
+            "rule": f"Host(`{certificate_host(domain)}`)",
+            "service": UNAVAILABLE,
+            "priority": 20,
+            "entryPoints": ["websecure"],
+            "tls": {"certResolver": "letsencrypt-dns", "domains": [{"main": domain}]},
+        }
+        services[UNAVAILABLE] = {"loadBalancer": {"servers": []}}
     if not routers:
         # Traefik rejects empty routers/services maps and keeps serving its previous routes; {} clears them.
         return {}

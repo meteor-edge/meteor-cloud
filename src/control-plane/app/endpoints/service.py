@@ -17,6 +17,7 @@ from app.deployments.repository import DeploymentRepository
 from app.deployments.software_models import SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.devices.repository import DeviceRepository
+from app.endpoints import certificates
 from app.endpoints.models import ApplicationEndpoint, EndpointAvailability
 from app.endpoints.repository import EndpointRepository
 from app.endpoints.schemas import (
@@ -213,6 +214,7 @@ class EndpointService:
             port=row.port,
             enabled=row.enabled,
             availability=row.availability,
+            certificate_status=certificates.certificate_status(self.session, self.settings, row.hostname),
             public_url=self._public_url(row.hostname),
             upstream_url=self._upstream_url(row),
             created_at=row.created_at,
@@ -492,6 +494,10 @@ class EndpointService:
                 continue
             result.append((row, self._upstream(row, cidr) if row.enabled and row.availability == "ready" else None))
         return result
+
+    def certificate_requests(self) -> list[tuple[str, int]]:
+        """Wildcards to route for their certificate alone, with how often each was asked for again."""
+        return certificates.requests(self.session, self.settings)
 
     def routable_upstreams(self) -> list[tuple[ApplicationEndpoint, str]]:
         """Enabled + ready endpoints whose upstream is the device WireGuard address."""

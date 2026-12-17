@@ -132,11 +132,32 @@ DNS: one wildcard `*.<APPS_BASE_DOMAIN>` to the gateway; it answers for every
 depth, so it covers both forms. Certificates (Traefik DNS-01, resolver
 `letsencrypt-dns`): one wildcard `*.<org>.<domain>` per organization with custom
 names, one `*.<device>.<org>.<domain>` per device with published apps, and
-`*.<domain>` if short names are used, requested the first time a route needs it (a minute or two). Let's Encrypt allows about 50 new
+`*.<domain>` if short names are used. Each takes a minute or two to arrive. Let's Encrypt allows about 50 new
 certificates per registered domain per week (renewals excluded); ask for a
 higher limit before onboarding more devices than that per week. `make aws-up`
 sets `AWS_REGION` from `aws.region` and Traefik uses the instance role. Off AWS,
 put a scoped key in the host env. Never commit either.
+
+### When HTTPS is ready
+
+With `APPS_TLS_CHECK_ADDRESS` set (Compose with `PLATFORM_DOMAIN`: `traefik:443`; Helm with
+`connectivity.apps.proxy.enabled`: the apps proxy), the backend:
+
+- asks for an organization's certificate as soon as its first device joins the private network, so it is
+  normally there before the first app. The routing document gets a route for it with no app behind
+  it (`_certificate.<org>.<domain>`). A per-device certificate is still asked for by the first app
+  with a suggested address;
+- checks every 15 seconds which certificates the proxy serves (hourly once one is ready), and returns
+  `certificate_status` with each endpoint: `pending`, `ready`, or `delayed` after 5 minutes without one.
+  The console shows "Setting up HTTPS" instead of a link until it is `ready`;
+- has Traefik ask again for one that did not arrive, after 5, 10, 20 … minutes, at most every 6 hours
+  (by itself Traefik asks again only when its routes change).
+
+It looks at the name and end date on the certificate, not its issuer, so a staging or private CA also counts as
+ready. When the setting is empty `certificate_status` is `null` and the console always shows the link.
+
+`delayed` means that Let's Encrypt or the DNS provider refused. The reason is in the proxy's log:
+`docker compose logs traefik | grep -i acme`. Usual causes: missing Route53 rights or the weekly limit above.
 
 ## Related
 
