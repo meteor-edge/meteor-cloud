@@ -30,7 +30,7 @@ export function DeviceBoard({
   const unsupported = deviceUnsupported(device);
   const untested =
     deviceType?.metadata?.support === "untested" || (!deviceType && (board === "other" || !board));
-  const missing = Object.entries(unsupported ?? {}).filter(([feature]) => feature !== "os_updates");
+  const missing = Object.entries(unsupported ?? {});
 
   return (
     <div className="space-y-2 rounded-lg border border-border bg-card p-6 shadow-glow">
@@ -50,7 +50,7 @@ export function DeviceBoard({
       ) : (
         missing.map(([feature, reason]) => (
           <UnsupportedNote key={feature} reason={reason}>
-            {FEATURE_LABELS[feature] ?? feature.replace(/_/g, " ")}: not available on this device.
+            {(Object.hasOwn(FEATURE_LABELS, feature) ? FEATURE_LABELS[feature] : null) ?? feature.replace(/_/g, " ")}: not available on this device.
           </UnsupportedNote>
         ))
       )}

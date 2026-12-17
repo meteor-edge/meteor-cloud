@@ -39,6 +39,9 @@ describe("DeviceTypeIcon", () => {
   it("gives an unknown or missing family the generic look", () => {
     expect(familyLook("toaster")).toBe(familyLook(null));
     expect(familyLabel("toaster")).toBe("toaster");
+    // Names of Object's own members are just unknown families.
+    expect(familyLook("constructor")).toBe(familyLook(null));
+    expect(familyLabel("toString")).toBe("toString");
     render(<DeviceTypeIcon family={null} />);
     expect(screen.getByRole("img", { name: "Other" })).toBeInTheDocument();
     expect(screen.queryByTestId("device-type-badge")).not.toBeInTheDocument();
@@ -114,8 +117,9 @@ describe("DeviceBoard", () => {
     expect(screen.getByText("NVIDIA Jetson Orin Nano")).toBeInTheDocument();
     expect(screen.getByText(/Not tested on this board yet/)).toBeInTheDocument();
     expect(screen.getByText(/GPU readings: not available on this device/)).toBeInTheDocument();
-    // OS updates have their own line on the page.
-    expect(screen.queryByText(/Full OS updates/)).not.toBeInTheDocument();
+    // The reported reason for OS updates is shown too.
+    expect(screen.getByText(/Full OS updates: not available on this device/)).toBeInTheDocument();
+    expect(screen.getByText(/Stock image\./)).toBeInTheDocument();
   });
 
   it("asks to update an agent that does not report what it supports", () => {

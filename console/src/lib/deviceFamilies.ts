@@ -19,14 +19,19 @@ export const FAMILY_LOOKS: Record<string, FamilyLook> = {
 
 const GENERIC: FamilyLook = { icon: Cpu, color: "#9db0d0", label: "Other" };
 
+/** Own keys only: a reported board such as "constructor" must not find Object's members. */
+function lookFor(family: string | null | undefined): FamilyLook | undefined {
+  return family && Object.hasOwn(FAMILY_LOOKS, family) ? FAMILY_LOOKS[family] : undefined;
+}
+
 export function familyLook(family: string | null | undefined): FamilyLook {
-  return (family && FAMILY_LOOKS[family]) || GENERIC;
+  return lookFor(family) ?? GENERIC;
 }
 
 /** The family's label, or the key itself for a family this console does not know yet. */
 export function familyLabel(family: string | null | undefined): string {
   if (!family) return "Other";
-  return FAMILY_LOOKS[family]?.label ?? family;
+  return lookFor(family)?.label ?? family;
 }
 
 /** Types grouped by family, in the server's family order; no family goes with "other", unknown families before it. */
