@@ -47,13 +47,8 @@ def versions(ctx) -> dict[str, str]:
     return ctx.data["agent_versions"]
 
 
-def device_row(ctx, index: int = 0) -> dict:
-    info = ctx.data["devices"][index]
-    return ctx.admin().call("GET", ctx.org_path(f"/devices/{info['id']}"))
-
-
 def wait_agent_version(ctx, version: str, *, timeout: float = 240) -> dict:
-    return wait_for(lambda: (d := device_row(ctx))["agent_version"] == version and d["status"] == "online" and d,
+    return wait_for(lambda: (d := ctx.device_row())["agent_version"] == version and d["status"] == "online" and d,
                     timeout=timeout, interval=5, what=f"device 1 online reporting meteorcli {version}")
 
 
@@ -92,7 +87,7 @@ def wait_action(ctx, action_id: str, *, index: int = 0, timeout: float = ACTION_
 def restore_installed_build(ctx) -> bool:
     """Put this commit's build back when an earlier suite run left the update installed."""
     want = versions(ctx)["installed"]
-    if device_row(ctx)["agent_version"] == want:
+    if ctx.device_row()["agent_version"] == want:
         return False
     ctx.sh(ctx.device(0), f"{ARCH}; install -m 0755 {DIST}/meteorcli-linux-$a {METEORCLI}; rm -f {PREVIOUS}; "
                           "systemctl restart meteorcli-helper.socket meteorcli")

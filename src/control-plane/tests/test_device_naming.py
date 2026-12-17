@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.devices.models import Device
 from app.devices.naming import default_device_name, match_device_type, model_kind, unique_device_name
-from tests.conftest import auth_header, create_org_with_owner, create_user
+from tests.conftest import app_address, auth_header, create_org_with_owner, create_user
 from tests.test_deployments import _register_device, _setup_release
 
 PI5 = "Raspberry Pi 5 Model B Rev 1.0"
@@ -244,7 +244,7 @@ def test_renaming_a_device_keeps_its_public_address(client: TestClient, db_sessi
     org, headers, token, _release = _setup_release(client, db_session)
     device = _register_device(client, token, name="Kiosk 12", mac="aa:bb:cc:dd:00:0a")
     base = f"/api/v1/organizations/{org.id}"
-    address = f"shop.kiosk-12.{org.slug}.meteor-edge.com"
+    address = app_address(db_session, "shop", device)
     created = client.post(
         f"{base}/endpoints", headers=headers, json={"device_id": device["device_id"], "hostname": address, "port": 80}
     )

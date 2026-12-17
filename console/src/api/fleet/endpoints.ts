@@ -125,17 +125,18 @@ export function createLogSession(
 export type HostnameCheck = {
   hostname: string;
   available: boolean;
-  reason: "available" | "taken" | "reserved" | "invalid" | "not_yours";
+  reason: "available" | "taken" | "reserved" | "invalid" | "no_device";
   message: string;
 };
 
 export type HostnameSuggestion = {
   apps_domain: string;
-  custom_domain: string;
+  /** The name part: the app's name, or the next free one (shop-2). */
+  name: string;
   hostname: string;
   available: boolean;
-  /** {mac} for this device: the last six hex digits of its MAC (absent without a device). */
-  device_part?: string | null;
+  /** Every address of the device is <name>-<device_public_id>.<apps_domain> (absent without a device). */
+  device_public_id?: string | null;
 };
 
 export function suggestHostname(
@@ -144,7 +145,7 @@ export function suggestHostname(
   deviceId: string | null,
   app: string,
 ): Promise<HostnameSuggestion> {
-  // Without a device only the domains come back (hostname is empty).
+  // Without a device only the name and the domain come back (hostname is empty).
   const query = new URLSearchParams(deviceId ? { device_id: deviceId, app } : { app });
   return apiRequest<HostnameSuggestion>(
     `/api/v1/organizations/${organizationId}/endpoints/hostname-suggestion?${query}`,

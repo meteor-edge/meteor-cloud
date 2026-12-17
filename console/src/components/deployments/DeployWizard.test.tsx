@@ -59,12 +59,13 @@ beforeEach(() => {
   } as never);
   vi.mocked(listDeviceGroups).mockResolvedValue([]);
   vi.mocked(listEndpoints).mockResolvedValue([]);
-  vi.mocked(suggestHostname).mockResolvedValue({
+  vi.mocked(suggestHostname).mockImplementation(async (_token, _org, _device, app) => ({
     apps_domain: "apps.example.com",
-    custom_domain: "acme.apps.example.com",
-    hostname: "web.edge-01.acme.apps.example.com",
+    name: app,
+    hostname: `${app}-k7m2x.apps.example.com`,
     available: true,
-  } as never);
+    device_public_id: "k7m2x",
+  }));
   vi.mocked(previewDeployment).mockReset();
   vi.mocked(previewDeployment).mockResolvedValue({
     artifact: { id: "rel-1", name: "camera-agent", version: "1.2.0", kind: "systemd" },
@@ -419,8 +420,7 @@ describe("DeployWizard", () => {
     expect(vi.mocked(createDeployment).mock.calls[0][2].endpoint).toBeNull();
   });
 
-  it("publishes on several devices with one address per device MAC", async () => {
-    useDockerArtifact(["8080:80"]);
+  async function publishOnTwoDevices() {
     vi.mocked(listDevices).mockResolvedValue({
       items: [
         { id: "dev-1", name: "edge-01", metadata: {} },
@@ -447,12 +447,32 @@ describe("DeployWizard", () => {
     await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
     // The port the container maps on the device is offered, with the port inside it.
     expect(screen.getByRole("button", { name: "8080 → 80" })).toBeInTheDocument();
-    expect(await screen.findByText(/-\{mac\}\.acme\.apps\.example\.com/)).toBeInTheDocument();
-    await user.clear(screen.getByLabelText("App name in the address"));
-    await user.type(screen.getByLabelText("App name in the address"), "shop");
+    expect(await screen.findByText("-<public ID>.apps.example.com")).toBeInTheDocument();
+    return user;
+  }
+
+  it("publishes on several devices under a name of your own plus each public ID", async () => {
+    useDockerArtifact(["8080:80"]);
+    const user = await publishOnTwoDevices();
+    const name = screen.getByLabelText("Name in the address");
+    await user.clear(name);
+    expect(screen.getByText(/Use lowercase letters/)).toBeInTheDocument();
+    await user.type(name, "shop");
     await user.click(screen.getByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2].endpoint).toEqual({
-      hostname: "shop-{mac}.acme.apps.example.com",
+      hostname: "shop-{public_id}.apps.example.com",
+      port: 8080,
+      protocol: "http",
+    });
+  });
+
+  it("fills in the app name and lets devices keep the address they have", async () => {
+    useDockerArtifact(["8080:80"]);
+    const user = await publishOnTwoDevices();
+    expect(screen.getByLabelText("Name in the address")).toHaveValue("camera-agent");
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2].endpoint).toEqual({
+      hostname: null,
       port: 8080,
       protocol: "http",
     });

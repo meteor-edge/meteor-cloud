@@ -33,7 +33,7 @@ _MAX_SLUG_LENGTH = 63
 
 
 def _require_slug_fits_dns_label(slug: str) -> None:
-    """Public addresses use the slug as one DNS label; cut short, two organizations could share a namespace."""
+    """App addresses from before device public IDs hold the slug as one DNS label."""
     if len(slug) > _MAX_SLUG_LENGTH:
         raise ValidationAppError(
             "organization_slug_too_long", f"The slug can have at most {_MAX_SLUG_LENGTH} characters."

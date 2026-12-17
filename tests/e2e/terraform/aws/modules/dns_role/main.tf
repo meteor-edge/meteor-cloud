@@ -16,7 +16,7 @@ data "aws_iam_policy_document" "dns01" {
     actions   = ["route53:ChangeResourceRecordSets"]
     resources = ["arn:aws:route53:::hostedzone/${var.zone_id}"]
 
-    # *.<fqdn> for custom app names and *.<device>.<org>.<fqdn> per device.
+    # *.<fqdn> for every app. The second pattern is only for app addresses from before device public IDs.
     condition {
       test     = "ForAllValues:StringLike"
       variable = "route53:ChangeResourceRecordSetsNormalizedRecordNames"

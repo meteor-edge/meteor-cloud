@@ -30,6 +30,7 @@ const device: Device = {
   id: "dev-1",
   organization_id: "org-1",
   name: "edge-01",
+  public_id: "k7m2x",
   device_type_id: null,
   device_group_id: null,
   is_enabled: true,

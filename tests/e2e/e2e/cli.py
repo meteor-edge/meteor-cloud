@@ -94,7 +94,7 @@ def wait_ssh(ssh: Ssh, hosts: list[Host], timeout: float = 420) -> None:
 def cmd_validate(cfg: Config, state: State, args: argparse.Namespace) -> int:
     errors, warnings = config_mod.check_prerequisites(cfg)
     say(f"environment: {cfg.env_name}  provider={cfg.provider}  vpn={cfg.vpn_placement}  devices={cfg.device_count}")
-    say(f"domain: {cfg.fqdn or '(none)'}  dns={cfg.dns_provider}  apps=<name>|<app>.<device>.<org>.{cfg.apps_base_domain}")
+    say(f"domain: {cfg.fqdn or '(none)'}  dns={cfg.dns_provider}  apps=<name>-<public ID>.{cfg.apps_base_domain}")
     for warning in warnings:
         say(f"warning: {warning}")
     for error in errors:

@@ -81,10 +81,39 @@ describe("RunAppSheet", () => {
       items: [{ id: "dev-2", name: "pi", status: "online" }],
     } as never);
     vi.mocked(suggestHostname).mockResolvedValue({
-      hostname: "web.pi.example.com",
+      apps_domain: "example.com",
+      name: "web",
+      hostname: "web-k7m2x.example.com",
       available: true,
-      custom_domain: "example.com",
+      device_public_id: "k7m2x",
     } as never);
+    vi.mocked(listEndpoints).mockReset().mockResolvedValue([]);
+  });
+
+  it("keeps the address of an app that ran on this device before", async () => {
+    vi.mocked(runApp).mockRejectedValue(new ApiError(409, "app_exists", "Already runs web."));
+    vi.mocked(listEndpoints).mockResolvedValue([
+      { workload_key: "web", hostname: "web-k7m2x.example.com", enabled: true },
+    ] as never);
+    // Its own address counts as taken, so the suggestion is another one.
+    vi.mocked(suggestHostname).mockResolvedValue({
+      apps_domain: "example.com",
+      name: "web-2",
+      hostname: "web-2-k7m2x.example.com",
+      available: true,
+      device_public_id: "k7m2x",
+    } as never);
+    renderSheet({ image: "web:1.0" });
+    fireEvent.click(await screen.findByLabelText("Public URL"));
+    expect(await screen.findByText("web-k7m2x.example.com")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name in the address")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(runApp).toHaveBeenCalled());
+    expect(vi.mocked(runApp).mock.calls[0][3].endpoint).toEqual({
+      hostname: "web-k7m2x.example.com",
+      port: 8080,
+    });
   });
 
   it("runs the newest tag with default ports, follows the Deploy and opens the URL", async () => {
@@ -94,21 +123,24 @@ describe("RunAppSheet", () => {
       deployment: deployment("pending"),
     });
     vi.mocked(getDeployment).mockResolvedValue(deployment("succeeded", "healthy"));
-    vi.mocked(listEndpoints).mockResolvedValue([
-      { workload_key: "web", availability: "ready", public_url: "https://web.pi.example.com" },
-    ] as never);
+    vi.mocked(listEndpoints)
+      .mockResolvedValueOnce([]) // Before the first run.
+      .mockResolvedValue([
+        { workload_key: "web", availability: "ready", public_url: "https://web-k7m2x.example.com" },
+      ] as never);
     renderSheet();
     await screen.findByRole("option", { name: "team/web" });
     fireEvent.change(screen.getByLabelText("Image"), { target: { value: "team/web" } });
     await waitFor(() => expect(screen.getByLabelText("Tag")).toHaveValue("2.0"));
     fireEvent.click(screen.getByLabelText("Public URL"));
-    await screen.findByText("web.pi.example.com");
+    expect(await screen.findByText("-k7m2x.example.com")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name in the address")).toHaveValue("web");
     await waitFor(() => expect(screen.getByRole("button", { name: "Run" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     expect(await screen.findByText("Healthy")).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Open URL" })).toHaveAttribute(
       "href",
-      "https://web.pi.example.com",
+      "https://web-k7m2x.example.com",
     );
     expect(runApp).toHaveBeenCalledWith("t", "org-1", "dev-1", {
       image: "team/web:2.0",
@@ -122,7 +154,7 @@ describe("RunAppSheet", () => {
       devices: [],
       binds: [],
       privileged: false,
-      endpoint: { hostname: "web.pi.example.com", port: 8080 },
+      endpoint: { hostname: "web-k7m2x.example.com", port: 8080 },
     });
   });
 
@@ -136,16 +168,18 @@ describe("RunAppSheet", () => {
     const endpoint = {
       workload_key: "web",
       availability: "ready",
-      public_url: "https://web.pi.example.com",
+      public_url: "https://web-k7m2x.example.com",
     };
     // A second address of the same app that is ready must not stop the wait for the one shown.
     const other = { ...endpoint, certificate_status: "ready" };
     vi.mocked(listEndpoints)
+      .mockResolvedValueOnce([]) // Before the first run.
       .mockResolvedValueOnce([{ ...endpoint, certificate_status: "pending" }, other] as never)
       .mockResolvedValue([{ ...endpoint, certificate_status: "ready" }, other] as never);
     renderSheet({ image: "web:1.0" });
     fireEvent.click(await screen.findByLabelText("Public URL"));
-    await screen.findByText("web.pi.example.com");
+    expect(await screen.findByText("-k7m2x.example.com")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name in the address")).toHaveValue("web");
     await waitFor(() => expect(screen.getByRole("button", { name: "Run" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     expect(await screen.findByText(/Setting up HTTPS/)).toBeInTheDocument();
