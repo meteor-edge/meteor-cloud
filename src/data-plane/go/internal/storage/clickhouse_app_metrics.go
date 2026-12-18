@@ -19,8 +19,8 @@ import (
 // the event itself is never dropped.
 //
 // Kept apart from device_metrics so two applications using the same stream name
-// stay separate, device charts keep scanning agent data only, and app data can
-// get its own retention.
+// stay separate and device charts keep scanning agent data only. Partitioned by
+// week like events: the retention job drops its weeks with the app class.
 
 const clickhouseAppMetricsDDL = `CREATE TABLE IF NOT EXISTS %s.app_metrics (
 	organization_id String,
@@ -33,7 +33,7 @@ const clickhouseAppMetricsDDL = `CREATE TABLE IF NOT EXISTS %s.app_metrics (
 	event_id        String,
 	value           Float64 CODEC(Gorilla, ZSTD(1))
 ) ENGINE = ReplacingMergeTree
-PARTITION BY toYYYYMM(ts)
+PARTITION BY toMonday(ts)
 ORDER BY (organization_id, device_id, application_id, stream, field, ts, event_id)`
 
 // appMetricsSelect turns events rows into app_metrics rows. %[1]s is the

@@ -198,6 +198,9 @@ func TestClickHouseAppMetricsBackfill(t *testing.T) {
 	db := "dataplane_app_backfill_test"
 	ch := openTestClickHouse(t, db)
 	ctx := context.Background()
+	// This open's own background copy must end first, or it could mark the copy
+	// done after the reset below.
+	<-ch.appBackfill
 	if err := ch.exec(ctx, "DROP VIEW IF EXISTS "+db+".app_metrics_mv", nil, nil); err != nil {
 		t.Fatal(err)
 	}

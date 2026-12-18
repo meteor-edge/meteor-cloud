@@ -340,12 +340,24 @@ func (p *Postgres) Aggregate(ctx context.Context, q AggregateQuery) ([]Bucket, e
 	return out, err
 }
 
-func (p *Postgres) DeleteEventsBefore(ctx context.Context, before time.Time) (int64, error) {
-	tag, err := p.pool.Exec(ctx, `DELETE FROM dataplane.events WHERE ts < $1`, before)
-	if err != nil {
-		return 0, err
-	}
-	return tag.RowsAffected(), nil
+// expireBatch bounds one DELETE so a sweep never holds locks on a large part of
+// the table at once.
+const expireBatch = 10_000
+
+// Expire deletes events past their class's period, in batches.
+func (p *Postgres) Expire(ctx context.Context, r Retention, now time.Time) (ExpireResult, error) {
+	return expireEvents(ctx, r, now, func(ctx context.Context, streams []string, in bool, before time.Time) (int64, bool, error) {
+		match := "stream = ANY($2)"
+		if !in {
+			match = "stream <> ALL($2)"
+		}
+		tag, err := p.pool.Exec(ctx, `DELETE FROM dataplane.events WHERE ctid = ANY(ARRAY(
+			SELECT ctid FROM dataplane.events WHERE ts < $1 AND `+match+` LIMIT $3))`, before, streams, expireBatch)
+		if err != nil {
+			return 0, false, err
+		}
+		return tag.RowsAffected(), tag.RowsAffected() == expireBatch, nil
+	})
 }
 
 func (p *Postgres) AddDeadLetter(ctx context.Context, d DeadLetter) error {
