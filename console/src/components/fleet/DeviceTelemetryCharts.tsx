@@ -11,7 +11,7 @@ import { ApiError } from "@/api/http";
 import { AvailabilityStrip } from "@/components/fleet/DeviceHistoryPanels";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
-import { splitSegments } from "@/lib/telemetry";
+import { formatAxisValue, splitSegments, type MetricSpec } from "@/lib/telemetry";
 import { cn } from "@/lib/utils";
 
 const RANGES: { value: TelemetryRange; label: string }[] = [
@@ -21,17 +21,6 @@ const RANGES: { value: TelemetryRange; label: string }[] = [
   { value: "7d", label: "7d" },
   { value: "30d", label: "30d" },
 ];
-
-type MetricSpec = {
-  name: string;
-  label: string;
-  unit: string;
-  /** Fixed domain, or null to fit the data. */
-  domain: [number, number] | null;
-  digits: number;
-  /** Lowest axis value of a fitted domain. */
-  floor?: number;
-};
 
 const METRICS: MetricSpec[] = [
   { name: "cpu_percent", label: "CPU", unit: "%", domain: [0, 100], digits: 1 },
@@ -203,7 +192,7 @@ export function MetricChart({
         >
           {ticks.map((v) => (
             <span key={v} className="-my-1.5 leading-none">
-              {Number.isInteger(v) ? v : v.toFixed(1)}
+              {formatAxisValue(v, spec)}
             </span>
           ))}
         </div>
@@ -332,6 +321,41 @@ export function MetricChart({
   );
 }
 
+/** The 1h … 30d range buttons shared by the telemetry and app data charts. */
+export function RangePicker({
+  value,
+  onChange,
+}: {
+  value: TelemetryRange;
+  onChange: (range: TelemetryRange) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Time range"
+      className="inline-flex rounded-md border border-border bg-field p-0.5"
+    >
+      {RANGES.map((r) => (
+        <button
+          key={r.value}
+          type="button"
+          role="radio"
+          aria-checked={value === r.value}
+          onClick={() => onChange(r.value)}
+          className={cn(
+            "rounded px-2.5 py-1 text-xs font-medium tabular-nums transition-colors",
+            value === r.value
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground hover:bg-[var(--tab-hover)] hover:text-foreground",
+          )}
+        >
+          {r.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** CPU, memory, disk, temperature and load history from ClickHouse, with a range picker. */
 export function DeviceTelemetryCharts({
   token,
@@ -383,29 +407,7 @@ export function DeviceTelemetryCharts({
             spinning={refreshing}
             onClick={() => void refresh()}
           />
-          <div
-            role="radiogroup"
-            aria-label="Time range"
-            className="inline-flex rounded-md border border-border bg-field p-0.5"
-          >
-            {RANGES.map((r) => (
-              <button
-                key={r.value}
-                type="button"
-                role="radio"
-                aria-checked={range === r.value}
-                onClick={() => setRange(r.value)}
-                className={cn(
-                  "rounded px-2.5 py-1 text-xs font-medium tabular-nums transition-colors",
-                  range === r.value
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-[var(--tab-hover)] hover:text-foreground",
-                )}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
+          <RangePicker value={range} onChange={setRange} />
         </div>
       </div>
 
