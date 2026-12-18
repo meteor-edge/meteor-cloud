@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,11 +32,20 @@ class Application(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
     # {"publish": [...], "subscribe": [...], "read": [...], "receive_commands": bool, "send_commands": [...]}
     permissions: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    # Messages per second per credential (one app instance); NULL = the data plane default.
+    rate_limit_per_second: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_limit_burst: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+
+    @property
+    def rate_limit(self) -> dict[str, int | None] | None:
+        if self.rate_limit_per_second is None:
+            return None
+        return {"per_second": self.rate_limit_per_second, "burst": self.rate_limit_burst}
 
     __table_args__ = (
         UniqueConstraint("organization_id", "slug", name="uq_applications_org_slug"),

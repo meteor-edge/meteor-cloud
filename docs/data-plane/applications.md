@@ -51,8 +51,8 @@ APP=$(curl -s $API/organizations/$ORG/applications -H "authorization: Bearer $TO
 | Route | Does | Permission |
 | --- | --- | --- |
 | `GET /applications`, `GET /applications/{id}` | List, read | `application.read` |
-| `POST /applications` | Create (`slug`, `name`, `description?`, `permissions?`) | `application.create` |
-| `PATCH /applications/{id}` | Change name, permissions, `enabled` | `application.update` |
+| `POST /applications` | Create (`slug`, `name`, `description?`, `permissions?`, `rate_limit?`) | `application.create` |
+| `PATCH /applications/{id}` | Change name, permissions, `enabled`, `rate_limit` | `application.update` |
 | `DELETE /applications/{id}` | Delete with all credentials | `application.delete` |
 | `GET /applications/{id}/credentials` | List credentials (never the token) | `application.credential` |
 | `POST /applications/{id}/credentials` | Create (`name`, `device_id?`, `environment?`, `expires_in_days?`). Returns the token once | `application.credential` |
@@ -60,6 +60,8 @@ APP=$(curl -s $API/organizations/$ORG/applications -H "authorization: Bearer $TO
 | `POST /applications/{id}/credentials/{cid}/revoke` | Stop the token (same policy-poll window; Direct MQTT exception below) | `application.credential` |
 | `POST /applications/{id}/commands` | Send a command as an operator (`name`, `payload?`, `device_id?`) | `application.command` |
 | `GET /applications/{id}/commands/{command_id}` | Command state and result | `application.command` |
+
+**Rate limit.** `rate_limit: {"per_second": 50, "burst": 200}` sets how many messages each instance of the application may send (an instance is the app on one device, or one cloud credential), over HTTP and MQTT together. `burst` defaults to `per_second`; `null` goes back to the installation default (`DATAPLANE_RATE_LIMIT_PER_SECOND`, 200). Over the limit, HTTP answers `429 rate_limited` with `Retry-After`; MQTT messages are dropped and counted in `dataplane_rate_limited_total`. An organization-wide ceiling can be set with `DATAPLANE_ORG_RATE_LIMIT_PER_SECOND` ([operations](operations.md)). Changes reach the data plane with the next policy poll.
 
 Roles: viewers read applications; operators also send commands; developers, admins and owners manage applications and credentials and send commands. See [RBAC](../authorization/rbac.md).
 

@@ -3,6 +3,7 @@ package mqttgw
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"meteorcloud/dataplane/internal/identity"
 	"meteorcloud/dataplane/internal/ingest"
 	"meteorcloud/dataplane/internal/observability"
+	"meteorcloud/dataplane/internal/ratelimit"
 	"meteorcloud/dataplane/internal/storage"
 )
 
@@ -253,5 +255,29 @@ func TestAnUnparsableTopicIsDeadLetteredNotDropped(t *testing.T) {
 	dead := f.store.DeadLetters()
 	if len(dead) != 1 || dead[0].Reason != "invalid_topic" || dead[0].OrganizationID != "org-1" {
 		t.Fatalf("dead letters: %+v", dead)
+	}
+}
+
+func TestRateLimitedMessagesAreDroppedNotDeadLettered(t *testing.T) {
+	f := newFixture(t)
+	f.gw.RateLimit = ratelimit.New(ratelimit.Config{PerSecond: 0.001, Burst: 2})
+	for i := 0; i < 5; i++ {
+		payload := []byte(fmt.Sprintf(`{"id":"m-%d","data":{"power":%d}}`, i, i))
+		if !f.gw.Message(context.Background(), topic("meter", "dev-1", "telemetry", "energy.metrics"), payload) {
+			t.Fatal("a dropped message is still acknowledged, so the broker does not redeliver it")
+		}
+	}
+	if got := len(f.events(t)); got != 2 {
+		t.Fatalf("stored %d, want the burst of 2", got)
+	}
+	if len(f.store.DeadLetters()) != 0 {
+		t.Fatal("a flood must not turn into dead-letter writes")
+	}
+	// Another device of the same app has its own bucket.
+	if !f.gw.Message(context.Background(), topic("meter", "dev-2", "telemetry", "energy.metrics"), []byte(`{"id":"x","data":{"power":1}}`)) {
+		t.Fatal("ack")
+	}
+	if got := len(f.events(t)); got != 3 {
+		t.Fatalf("other device: %d", got)
 	}
 }

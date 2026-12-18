@@ -430,3 +430,33 @@ def test_device_directory_lists_enrolled_enabled_devices_with_their_org(
     changed = client.get("/internal/data-plane/devices", headers=INTERNAL).json()
     assert changed["version"] != body["version"]
     assert [item["id"] for item in changed["devices"]] == [str(foreign.id)]
+
+
+def test_rate_limit_is_set_cleared_and_sent_to_the_data_plane(client: TestClient, db_session: Session) -> None:
+    org, headers = _org(client, db_session)
+    base = f"/api/v1/organizations/{org.id}/applications"
+    created = client.post(
+        base, headers=headers, json={"slug": "fast-meter", "name": "Fast", "rate_limit": {"per_second": 50}}
+    )
+    assert created.status_code == 201, created.text
+    app = created.json()
+    assert app["rate_limit"] == {"per_second": 50, "burst": None}
+    plain = _app(client, org, headers, slug="plain-meter")
+    assert plain["rate_limit"] is None
+
+    by_id = {item["id"]: item for item in _policy(client)["applications"]}
+    assert by_id[app["id"]]["rate_limit"] == {"per_second": 50, "burst": None}
+    assert by_id[plain["id"]]["rate_limit"] is None
+    version = _policy(client)["version"]
+
+    url = f"{base}/{app['id']}"
+    updated = client.patch(url, headers=headers, json={"rate_limit": {"per_second": 5, "burst": 40}})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["rate_limit"] == {"per_second": 5, "burst": 40}
+    assert _policy(client)["version"] != version, "a changed limit must reach the data plane"
+    # Other fields leave the limit alone; null goes back to the installation default.
+    assert client.patch(url, headers=headers, json={"name": "Faster"}).json()["rate_limit"]["per_second"] == 5
+    assert client.patch(url, headers=headers, json={"rate_limit": None}).json()["rate_limit"] is None
+
+    for bad in ({"per_second": 0}, {"per_second": 10_001}, {"per_second": 5, "burst": 0}, {"per_second": 5, "x": 1}):
+        assert client.patch(url, headers=headers, json={"rate_limit": bad}).status_code == 422, bad

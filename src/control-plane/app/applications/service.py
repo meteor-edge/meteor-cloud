@@ -125,6 +125,8 @@ class ApplicationService:
             name=payload.name.strip(),
             description=payload.description,
             permissions=payload.permissions.model_dump(),
+            rate_limit_per_second=payload.rate_limit.per_second if payload.rate_limit else None,
+            rate_limit_burst=payload.rate_limit.burst if payload.rate_limit else None,
             created_by_user_id=actor.id,
         )
         self.session.add(row)
@@ -164,6 +166,9 @@ class ApplicationService:
         if payload.permissions is not None:
             self._check_command_targets(organization_id, payload.permissions)
             row.permissions = payload.permissions.model_dump()
+        if "rate_limit" in payload.model_fields_set:
+            row.rate_limit_per_second = payload.rate_limit.per_second if payload.rate_limit else None
+            row.rate_limit_burst = payload.rate_limit.burst if payload.rate_limit else None
         self.audit.record(
             action="application.update",
             resource_type="application",
@@ -471,6 +476,7 @@ class ApplicationService:
                 organization_id=row.organization_id,
                 slug=row.slug,
                 permissions=ApplicationPermissions.model_validate(row.permissions or {}).model_dump(),
+                rate_limit=row.rate_limit,
             )
             for row in applications
         ]

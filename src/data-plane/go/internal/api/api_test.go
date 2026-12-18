@@ -26,6 +26,7 @@ import (
 	"meteorcloud/dataplane/internal/ingest"
 	"meteorcloud/dataplane/internal/live"
 	"meteorcloud/dataplane/internal/observability"
+	"meteorcloud/dataplane/internal/ratelimit"
 	"meteorcloud/dataplane/internal/storage"
 )
 
@@ -1037,5 +1038,22 @@ func TestInternalOnlineDevices(t *testing.T) {
 	}
 	if code, _ := e.internal("GET", "/internal/v1/organizations/"+orgA+"/devices/online?bucket=1s&start=2026-01-01T00:00:00Z&end=2026-11-01T00:00:00Z", internalTok, nil); code != 400 {
 		t.Fatalf("too many buckets: %d", code)
+	}
+}
+
+func TestOrganizationRateCeilingCoversEveryApplication(t *testing.T) {
+	limiter := ratelimit.New(ratelimit.Config{PerSecond: 1000, Burst: 1000, OrgPerSecond: 0.001, OrgBurst: 3})
+	e := newEnv(t, func(o *Options) { o.RateLimit = limiter })
+	ok := 0
+	for _, tok := range []string{tokCollector, tokDetector, tokCollector, tokDetector, tokCollector} {
+		if code, _ := e.do("GET", "/v1/whoami", tok, nil); code == 200 {
+			ok++
+		}
+	}
+	if ok != 3 {
+		t.Fatalf("org A allowed %d requests, want its ceiling of 3", ok)
+	}
+	if code, _ := e.do("GET", "/v1/whoami", tokOtherOrg, nil); code != 200 {
+		t.Fatalf("another organization has its own ceiling: %d", code)
 	}
 }
