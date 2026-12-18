@@ -1,0 +1,23 @@
+# Runs sim.py in a container next to the local stack (make dev), on its network.
+#   ./setup.sh && SIM_USER=$(id -u):$(id -g) docker compose up --build
+services:
+  heating-sim:
+    build:
+      context: ../..  # sdk/python: the SDK of this checkout
+      dockerfile: examples/heating-sim/Dockerfile
+    image: heating-sim:dev
+    # The token files are mode 600 and yours: the container runs as you to read them.
+    user: ${SIM_USER:-1000:1000}
+    environment:
+      METEORCLOUD_ENDPOINT: ${METEORCLOUD_ENDPOINT:-http://data-api:8082}
+      PUBLISH_INTERVAL_SECONDS: ${PUBLISH_INTERVAL_SECONDS:-10}
+      FAULT: ${FAULT:-}
+    command: ["--backfill", "${BACKFILL_HOURS:-0}"]
+    volumes:
+      - ./tokens:/tokens:ro
+    networks: [meteorcloud]
+    stop_signal: SIGINT
+
+networks:
+  meteorcloud:
+    external: true  # made by the stack's Compose project
