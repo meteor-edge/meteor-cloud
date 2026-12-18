@@ -18,6 +18,7 @@ import (
 	"meteorcloud/dataplane/internal/identity"
 	"meteorcloud/dataplane/internal/ingest"
 	"meteorcloud/dataplane/internal/observability"
+	"meteorcloud/dataplane/internal/ratelimit"
 	"meteorcloud/dataplane/internal/storage"
 )
 
@@ -35,6 +36,8 @@ type Ingress struct {
 	Metrics  *observability.Metrics
 	Log      *slog.Logger
 	Limits   envelope.Limits
+	// RateLimit is shared with the HTTP API; nil means no limit.
+	RateLimit *ratelimit.Limiter
 	// MaxWait bounds how long one message is retried while storage is unavailable.
 	MaxWait time.Duration
 }
@@ -74,8 +77,10 @@ func (g *Ingress) identityFor(t bus.Topic) (*identity.Identity, bool) {
 	if !ok {
 		return nil, false
 	}
-	return &identity.Identity{OrganizationID: t.OrgID, ApplicationID: app.ID, Application: app.Slug,
-		DeviceID: t.Device, Permissions: app.Permissions}, true
+	id := &identity.Identity{OrganizationID: t.OrgID, ApplicationID: app.ID, Application: app.Slug,
+		DeviceID: t.Device, Permissions: app.Permissions}
+	id.RateLimitPerSec, id.RateLimitBurst = app.RateLimits()
+	return id, true
 }
 
 // Invalid dead-letters a message whose topic is not a v1 topic. The organization is
@@ -102,6 +107,12 @@ func (g *Ingress) Message(ctx context.Context, t bus.Topic, payload []byte) bool
 	id, ok := g.identityFor(t)
 	if !ok {
 		return reject("unknown_application", "no enabled application "+t.App)
+	}
+	if ok, scope := g.RateLimit.Allow(id, 1, 0); !ok {
+		// Dropped and acknowledged: a flood must not turn into dead-letter writes.
+		g.Metrics.RateLimited.Inc()
+		g.Metrics.MessagesRejected.WithLabelValues("mqtt", "rate_limited_"+string(scope)).Inc()
+		return true
 	}
 	if len(payload) > g.Limits.MaxPayloadBytes+1024 {
 		return reject(envelope.CodePayloadTooLarge, "message is larger than the payload limit")

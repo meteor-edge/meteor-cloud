@@ -53,7 +53,8 @@ Data API. Any secret can instead be read from a file by setting `<NAME>_FILE`.
 | `DATAPLANE_MAX_BATCH` | `500` | Messages per publish request |
 | `DATAPLANE_QUEUE_SIZE` | `10000` | Bounded ingestion queue. Full means `503 overloaded` |
 | `DATAPLANE_INGEST_WORKERS` | `4` | Parallel batch writers |
-| `DATAPLANE_RATE_LIMIT_PER_SECOND`, `DATAPLANE_RATE_LIMIT_BURST` | `200`, `1000` | Per credential, counted in messages |
+| `DATAPLANE_RATE_LIMIT_PER_SECOND`, `DATAPLANE_RATE_LIMIT_BURST` | `200`, `1000` | Default per application instance (one app on one device; an app's cloud credentials share one), counted in messages, over HTTP and MQTT together. An application's own `rate_limit` replaces it. 0 turns the default off |
+| `DATAPLANE_ORG_RATE_LIMIT_PER_SECOND`, `DATAPLANE_ORG_RATE_LIMIT_BURST` | `0`, `0` | Ceiling per organization over all its applications. 0 means none. Burst 0 means the per-second value |
 | `DATAPLANE_QUERY_MAX_LIMIT`, `DATAPLANE_QUERY_MAX_BUCKETS`, `DATAPLANE_QUERY_TIMEOUT` | `1000`, `5000`, `10s` | Bounds for history queries |
 | `DATAPLANE_MAX_EVENT_AGE`, `DATAPLANE_MAX_FUTURE_SKEW` | `720h`, `5m` | Accepted window for a message's `time` |
 | `DATAPLANE_RETENTION_*_DAYS` | see below | How long each kind of data is kept ([Data retention](#data-retention)) |

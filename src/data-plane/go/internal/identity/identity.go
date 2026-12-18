@@ -47,7 +47,10 @@ type Identity struct {
 	Environment    string
 	ExpiresAt      time.Time
 	Permissions    Permissions
-	tokenHash      string
+	// The application's own rate limit; 0 means the installation default.
+	RateLimitPerSec float64
+	RateLimitBurst  int
+	tokenHash       string
 }
 
 func (id *Identity) CanPublish(stream string) bool {
@@ -72,12 +75,34 @@ func (id *Identity) CanSendCommandTo(appSlug string) bool {
 	return false
 }
 
+// RateLimits returns the application's own limit, or zeros for the default.
+func (a SnapshotApplication) RateLimits() (float64, int) { return a.limits() }
+
 // SnapshotApplication and SnapshotCredential mirror GET /internal/data-plane/policy.
 type SnapshotApplication struct {
 	ID             string      `json:"id"`
 	OrganizationID string      `json:"organization_id"`
 	Slug           string      `json:"slug"`
 	Permissions    Permissions `json:"permissions"`
+	RateLimit      *RateLimit  `json:"rate_limit,omitempty"`
+}
+
+// RateLimit is an application's own limit, per instance (messages per second).
+type RateLimit struct {
+	PerSecond int  `json:"per_second"`
+	Burst     *int `json:"burst"`
+}
+
+// limits returns the application's limit, or zeros for the default.
+func (a SnapshotApplication) limits() (float64, int) {
+	if a.RateLimit == nil || a.RateLimit.PerSecond <= 0 {
+		return 0, 0
+	}
+	burst := 0
+	if a.RateLimit.Burst != nil {
+		burst = *a.RateLimit.Burst
+	}
+	return float64(a.RateLimit.PerSecond), burst
 }
 
 type SnapshotCredential struct {
@@ -151,6 +176,7 @@ func (s *Store) Apply(snap *Snapshot) {
 			Permissions:    app.Permissions,
 			tokenHash:      strings.ToLower(c.TokenHash),
 		}
+		id.RateLimitPerSec, id.RateLimitBurst = app.limits()
 		if c.DeviceID != nil {
 			id.DeviceID = *c.DeviceID
 		}

@@ -172,3 +172,34 @@ func TestHTTPSourceAndSyncer(t *testing.T) {
 		t.Fatal("wrong internal token must fail")
 	}
 }
+
+// The control plane sends {"per_second": n, "burst": m|null}, or no rate_limit for the default.
+func TestApplicationRateLimitFromSnapshot(t *testing.T) {
+	var snap Snapshot
+	raw := `{"version":"v","applications":[
+		{"id":"a1","organization_id":"` + orgA + `","slug":"fast","permissions":{},"rate_limit":{"per_second":50,"burst":null}},
+		{"id":"a2","organization_id":"` + orgA + `","slug":"burst","permissions":{},"rate_limit":{"per_second":5,"burst":40}},
+		{"id":"a3","organization_id":"` + orgA + `","slug":"plain","permissions":{},"rate_limit":null}],
+	 "credentials":[
+		{"id":"c1","organization_id":"` + orgA + `","application_id":"a1","environment":"production","token_hash":"` + HashToken("mca_fast") + `","expires_at":"2999-01-01T00:00:00Z"},
+		{"id":"c2","organization_id":"` + orgA + `","application_id":"a2","environment":"production","token_hash":"` + HashToken("mca_burst") + `","expires_at":"2999-01-01T00:00:00Z"},
+		{"id":"c3","organization_id":"` + orgA + `","application_id":"a3","environment":"production","token_hash":"` + HashToken("mca_plain") + `","expires_at":"2999-01-01T00:00:00Z"}]}`
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(0)
+	s.Apply(&snap)
+	for token, want := range map[string][2]float64{"mca_fast": {50, 0}, "mca_burst": {5, 40}, "mca_plain": {0, 0}} {
+		id, err := s.Authenticate(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id.RateLimitPerSec != want[0] || float64(id.RateLimitBurst) != want[1] {
+			t.Errorf("%s: %v/%d", token, id.RateLimitPerSec, id.RateLimitBurst)
+		}
+	}
+	app, _ := s.ApplicationBySlug(orgA, "burst")
+	if per, burst := app.RateLimits(); per != 5 || burst != 40 {
+		t.Fatalf("MQTT path: %v %d", per, burst)
+	}
+}

@@ -65,11 +65,21 @@ class ApplicationPermissions(BaseModel):
         return sorted(set(value))
 
 
+class RateLimit(BaseModel):
+    """Messages per second each credential of the application may send (HTTP, WebSocket and MQTT)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    per_second: int = Field(ge=1, le=10_000)
+    burst: int | None = Field(default=None, ge=1, le=100_000, description="Defaults to per_second.")
+
+
 class ApplicationCreate(BaseModel):
     slug: str
     name: str = Field(min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=2000)
     permissions: ApplicationPermissions = Field(default_factory=ApplicationPermissions)
+    rate_limit: RateLimit | None = Field(default=None, description="Leave out for the installation default.")
 
     @field_validator("slug")
     @classmethod
@@ -85,6 +95,8 @@ class ApplicationUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     enabled: bool | None = None
     permissions: ApplicationPermissions | None = None
+    # Send null to go back to the installation default.
+    rate_limit: RateLimit | None = None
 
 
 class ApplicationResponse(BaseModel):
@@ -97,6 +109,7 @@ class ApplicationResponse(BaseModel):
     description: str | None
     enabled: bool
     permissions: dict[str, Any]
+    rate_limit: RateLimit | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -182,6 +195,7 @@ class PolicyApplication(BaseModel):
     organization_id: uuid.UUID
     slug: str
     permissions: dict[str, Any]
+    rate_limit: RateLimit | None = None
 
 
 class PolicySnapshot(BaseModel):

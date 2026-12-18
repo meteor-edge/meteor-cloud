@@ -25,6 +25,7 @@ import (
 	"meteorcloud/dataplane/internal/live"
 	"meteorcloud/dataplane/internal/mqttgw"
 	"meteorcloud/dataplane/internal/observability"
+	"meteorcloud/dataplane/internal/ratelimit"
 	"meteorcloud/dataplane/internal/storage"
 )
 
@@ -117,7 +118,10 @@ func run() error {
 
 	// Transport. The MQTT ingress handler needs the pipeline and command service,
 	// which need the transport, so it is filled in after they exist.
-	gateway := &mqttgw.Ingress{Policy: policy, Store: store, Metrics: metrics, Log: log, Limits: limits}
+	// One set of buckets for HTTP and MQTT, so a transport switch does not double a limit.
+	limiter := ratelimit.New(ratelimit.Config{PerSecond: cfg.RateLimitPerSec, Burst: cfg.RateLimitBurst,
+		OrgPerSecond: cfg.OrgRateLimitPerSec, OrgBurst: cfg.OrgRateLimitBurst})
+	gateway := &mqttgw.Ingress{Policy: policy, Store: store, Metrics: metrics, Log: log, Limits: limits, RateLimit: limiter}
 	var transport bus.Bus
 	switch cfg.BusBackend {
 	case "memory":
@@ -145,7 +149,7 @@ func run() error {
 
 	server := api.NewServer(api.Options{
 		InternalToken: cfg.InternalToken, Limits: limits, MaxBatch: cfg.MaxBatch,
-		RateLimitPerSec: cfg.RateLimitPerSec, RateLimitBurst: cfg.RateLimitBurst,
+		RateLimit:     limiter,
 		QueryMaxLimit: cfg.QueryMaxLimit, QueryMaxBuckets: cfg.QueryMaxBuckets, QueryTimeout: cfg.QueryTimeout,
 		LifecycleEvents: cfg.LifecycleEvents, AllowedWSOrigins: cfg.AllowedWSOrigins,
 		MQTTJWTSecret: cfg.MQTTJWTSecret, MQTTPublicURL: cfg.MQTTPublicURL, MQTTTokenTTL: cfg.MQTTTokenTTL,

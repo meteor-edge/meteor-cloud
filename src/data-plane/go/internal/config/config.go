@@ -56,20 +56,23 @@ type Config struct {
 	MQTTTokenTTL  time.Duration
 
 	// Limits.
-	MaxPayloadBytes  int
-	MaxBatch         int
-	MaxFutureSkew    time.Duration
-	MaxEventAge      time.Duration
-	RateLimitPerSec  float64
-	RateLimitBurst   int
-	QueueSize        int
-	IngestWorkers    int
-	QueryMaxLimit    int
-	QueryMaxBuckets  int
-	CommandAckWait   time.Duration
-	ShutdownTimeout  time.Duration
-	LifecycleEvents  bool
-	AllowedWSOrigins []string
+	MaxPayloadBytes int
+	MaxBatch        int
+	MaxFutureSkew   time.Duration
+	MaxEventAge     time.Duration
+	RateLimitPerSec float64
+	RateLimitBurst  int
+	// Ceiling per organization over all its applications; 0 = none.
+	OrgRateLimitPerSec float64
+	OrgRateLimitBurst  int
+	QueueSize          int
+	IngestWorkers      int
+	QueryMaxLimit      int
+	QueryMaxBuckets    int
+	CommandAckWait     time.Duration
+	ShutdownTimeout    time.Duration
+	LifecycleEvents    bool
+	AllowedWSOrigins   []string
 }
 
 func env(key, def string) string {
@@ -168,6 +171,7 @@ func Load() (*Config, error) {
 		{&c.MaxPayloadBytes, "DATAPLANE_MAX_PAYLOAD_BYTES", 64 << 10},
 		{&c.MaxBatch, "DATAPLANE_MAX_BATCH", 500},
 		{&c.RateLimitBurst, "DATAPLANE_RATE_LIMIT_BURST", 1000},
+		{&c.OrgRateLimitBurst, "DATAPLANE_ORG_RATE_LIMIT_BURST", 0},
 		{&c.QueueSize, "DATAPLANE_QUEUE_SIZE", 10000},
 		{&c.IngestWorkers, "DATAPLANE_INGEST_WORKERS", 4},
 		{&c.QueryMaxLimit, "DATAPLANE_QUERY_MAX_LIMIT", 1000},
@@ -183,6 +187,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	c.RateLimitPerSec = float64(rate)
+	orgRate, err := envInt("DATAPLANE_ORG_RATE_LIMIT_PER_SECOND", 0)
+	if err != nil {
+		return nil, err
+	}
+	c.OrgRateLimitPerSec = float64(orgRate)
 	durations := []struct {
 		dst *time.Duration
 		key string

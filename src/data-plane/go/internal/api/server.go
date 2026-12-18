@@ -17,22 +17,24 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"meteorcloud/dataplane/internal/commands"
 	"meteorcloud/dataplane/internal/envelope"
 	"meteorcloud/dataplane/internal/identity"
 	"meteorcloud/dataplane/internal/ingest"
 	"meteorcloud/dataplane/internal/live"
 	"meteorcloud/dataplane/internal/observability"
+	"meteorcloud/dataplane/internal/ratelimit"
 	"meteorcloud/dataplane/internal/storage"
 )
 
 // Options are the limits and secrets the API enforces.
 type Options struct {
-	InternalToken    string
-	Limits           envelope.Limits
-	MaxBatch         int
+	InternalToken string
+	Limits        envelope.Limits
+	MaxBatch      int
+	// RateLimit is shared with the MQTT ingress; nil builds one from RateLimitPerSec
+	// and RateLimitBurst (no organization ceiling).
+	RateLimit        *ratelimit.Limiter
 	RateLimitPerSec  float64
 	RateLimitBurst   int
 	QueryMaxLimit    int
@@ -60,17 +62,11 @@ type Server struct {
 	metrics  *observability.Metrics
 	log      *slog.Logger
 
-	limMu    sync.Mutex
-	limiters map[string]*limiterEntry
+	limiter *ratelimit.Limiter
 
 	wsMu     sync.Mutex
 	sessions map[*session]struct{}
 	closing  bool
-}
-
-type limiterEntry struct {
-	lim  *rate.Limiter
-	seen time.Time
 }
 
 func NewServer(opts Options, policy *identity.Store, pipeline *ingest.Pipeline, store storage.Store, hub *live.Hub,
@@ -87,8 +83,12 @@ func NewServer(opts Options, policy *identity.Store, pipeline *ingest.Pipeline, 
 	if opts.QueryTimeout <= 0 {
 		opts.QueryTimeout = 10 * time.Second
 	}
+	limiter := opts.RateLimit
+	if limiter == nil {
+		limiter = ratelimit.New(ratelimit.Config{PerSecond: opts.RateLimitPerSec, Burst: opts.RateLimitBurst})
+	}
 	return &Server{opts: opts, policy: policy, pipeline: pipeline, store: store, hub: hub, commands: cmds,
-		metrics: metrics, log: log, limiters: map[string]*limiterEntry{}, sessions: map[*session]struct{}{}}
+		metrics: metrics, log: log, limiter: limiter, sessions: map[*session]struct{}{}}
 }
 
 // PublicHandler is what applications reach.
@@ -213,7 +213,7 @@ func (s *Server) auth(route string, next http.HandlerFunc) http.Handler {
 			writeError(w, http.StatusUnauthorized, "invalid_credentials", "The application token is invalid, expired or revoked.")
 			return
 		}
-		if !s.allow(id.CredentialID, 1, 0) {
+		if !s.allow(id, 1, 0) {
 			s.rateLimited(w)
 			return
 		}
@@ -224,44 +224,15 @@ func (s *Server) auth(route string, next http.HandlerFunc) http.Handler {
 func (s *Server) rateLimited(w http.ResponseWriter) {
 	s.metrics.RateLimited.Inc()
 	w.Header().Set("Retry-After", "1")
-	writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many requests for this credential. Slow down and retry.")
+	writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many requests for this application or organization. Slow down and retry.")
 }
 
-// allow spends n tokens of the credential's bucket.
-// allow charges n tokens. spent is what this request already paid, so that a batch as
-// large as the bucket fits into a full bucket.
-func (s *Server) allow(credentialID string, n, spent int) bool {
-	if s.opts.RateLimitPerSec <= 0 {
-		return true
-	}
-	now := time.Now()
-	s.limMu.Lock()
-	entry, ok := s.limiters[credentialID]
-	if !ok {
-		burst := s.opts.RateLimitBurst
-		if burst < 1 {
-			burst = int(s.opts.RateLimitPerSec)
-		}
-		entry = &limiterEntry{lim: rate.NewLimiter(rate.Limit(s.opts.RateLimitPerSec), burst), seen: now}
-		s.limiters[credentialID] = entry
-		if len(s.limiters) > 50000 { // bound memory: forget idle credentials
-			for k, e := range s.limiters {
-				if now.Sub(e.seen) > 10*time.Minute {
-					delete(s.limiters, k)
-				}
-			}
-		}
-	}
-	entry.seen = now
-	s.limMu.Unlock()
-	// A request larger than the bucket takes the whole bucket instead of failing forever.
-	if b := entry.lim.Burst() - spent; n > b {
-		n = b
-	}
-	if n <= 0 {
-		return true
-	}
-	return entry.lim.AllowN(now, n)
+// allow charges n messages to the caller's instance and organization buckets.
+// spent is what this request already paid, so that a batch as large as the
+// bucket fits into a full bucket.
+func (s *Server) allow(id *identity.Identity, n, spent int) bool {
+	ok, _ := s.limiter.Allow(id, n, spent)
+	return ok
 }
 
 func (s *Server) internal(route string, next http.HandlerFunc) http.Handler {
