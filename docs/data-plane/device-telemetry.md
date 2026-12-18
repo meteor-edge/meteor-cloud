@@ -28,19 +28,17 @@ Devices never reach NATS or ClickHouse. The console never reaches the data plane
 
 ## Storage
 
-`device_metrics` is filled by a materialized view on `events`. Every numeric top-level key of a metrics payload becomes a row `(organization_id, device_id, name, ts, event_id, value)`, so:
+`device_metrics` is filled by a materialized view on `events`. Every numeric top-level key of a metrics payload becomes a row `(organization_id, device_id, name, ts, value)`, so:
 
 - a newer agent that sends a new key (for example `load_1m`) is stored without a schema change;
 - strings, `null`, objects and arrays are skipped; at most 160 keys of at most 64 characters per message are kept (enough for the system keys plus 20 apps);
 - charts read a narrow table sorted by `(organization_id, device_id, name, ts)` and never parse JSON.
 
-The table is a `ReplacingMergeTree` keyed on the event id, which folds duplicates from the one-time backfill or from two writer replicas. Until a merge has run, the chart query keeps one sample per event id itself, so a duplicate does not skew avg or count.
+The table is a `ReplacingMergeTree` on `(organization_id, device_id, name, ts)`: a redelivered snapshot has the same time, so duplicates fold into one row. Until a merge has run, the chart query keeps one sample per time itself, so a duplicate does not skew avg or count. Every snapshot also gets a `_snapshot` row (value 1), whatever keys it holds: **Devices online** counts the devices with one per bucket.
 
-When the view does not exist yet (first start after upgrading), the data API or the ClickHouse writer copies the metrics already in `events`, creates the view, then copies again whatever arrived in between. A failed first copy is retried at the next start (the view does not exist yet); the catch-up copy is recorded in `device_metrics_backfill` and retried at every start until it has succeeded once.
+Metrics are kept 30 days in `device_metrics` and the raw JSON 7 days in `events` ([Data retention](operations.md#data-retention)).
 
-Retention follows `DATAPLANE_RETENTION_DAYS` on both tables (a table TTL; 0 keeps everything).
-
-At one message per minute a device produces about 1,440 events and 6,000 to 17,000 metric rows a day. ClickHouse compresses them (Gorilla + ZSTD on the values) to a few hundred kilobytes per device per month.
+At one message per minute a device produces about 1,440 events and 6,000 to 17,000 metric rows a day. With 25 keys that is about 110 KiB a day in `device_metrics` (Gorilla on values, DoubleDelta on times) and 190 KiB of JSON in `events`.
 
 ## Query API
 

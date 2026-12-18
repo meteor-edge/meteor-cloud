@@ -201,3 +201,20 @@ app.kubernetes.io/component: {{ .component }}
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+How long the data plane keeps each kind of data (docs/data-plane/operations.md#data-retention).
+*/}}
+{{- define "meteorcloud.retentionEnv" -}}
+{{- $r := .Values.retention }}
+- name: DATAPLANE_RETENTION_METRICS_DAYS
+  value: {{ $r.metricsDays | int | toString | quote }}
+- name: DATAPLANE_RETENTION_METRIC_SNAPSHOTS_DAYS
+  value: {{ $r.metricSnapshotsDays | int | toString | quote }}
+- name: DATAPLANE_RETENTION_DEVICE_LOGS_DAYS
+  value: {{ $r.deviceLogsDays | int | toString | quote }}
+- name: DATAPLANE_RETENTION_HISTORY_DAYS
+  value: {{ $r.historyDays | int | toString | quote }}
+- name: DATAPLANE_RETENTION_APP_DAYS
+  value: {{ $r.appDays | int | toString | quote }}
+{{- end }}
