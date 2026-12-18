@@ -374,6 +374,16 @@ dataPlane:
 # Application data API (Go): publish / subscribe / query / commands for the SDK.
 # Off by default. Contract: contracts/data-plane-v1.md. Ingress PathPrefix /v1
 # reaches port 8082; ops (8092: /readyz, /metrics, internal) stays ClusterIP only.
+# How long stored data is kept, in days (0 keeps it forever); docs/data-plane/operations.md#data-retention.
+# The data API applies it to its store; clickhouse-writer applies it to ClickHouse.
+retention:
+  metricsDays: 30          # per-minute device metrics (charts)
+  metrics1hDays: 730       # hourly summaries of device metrics (ClickHouse only)
+  metricSnapshotsDays: 7   # raw metrics JSON (ClickHouse only)
+  deviceLogsDays: 30       # journal warnings from devices
+  historyDays: 365         # online/offline, app lifecycle, deployments, workload health
+  appDays: 90              # everything applications send
+
 dataApi:
   enabled: false
   image:
@@ -463,7 +473,6 @@ nats:
       limits: { memory: 256Mi }
   clickhouseWriter:
     replicaCount: 1
-    retentionDays: 0
     resources:
       requests: { cpu: 50m, memory: 64Mi }
       limits: { memory: 256Mi }

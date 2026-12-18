@@ -223,6 +223,8 @@ services:
       # PostgreSQL. postgres: everything in PostgreSQL (fallback when unset, so installs without the
       # clickhouse profile keep working). New installs set DATAPLANE_STORAGE=clickhouse in .env.
       DATAPLANE_STORAGE: ${DATAPLANE_STORAGE:-postgres}
+      # Old data is deleted every hour; how long each kind is kept: DATAPLANE_RETENTION_*_DAYS in .env
+      # (docs/data-plane/operations.md#data-retention).
       DATAPLANE_CLICKHOUSE_URL: ${DATAPLANE_CLICKHOUSE_URL:-http://clickhouse:8123}
       DATAPLANE_CLICKHOUSE_DATABASE: ${CLICKHOUSE_DB:-meteorcloud}
       DATAPLANE_CLICKHOUSE_USER: ${CLICKHOUSE_USER:-meteorcloud}
@@ -395,8 +397,13 @@ services:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-meteorcloud}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-meteorcloud}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
-      # Same retention as data-api: writer OpenClickHouse applies table TTL; 0 would clear it.
-      DATAPLANE_RETENTION_DAYS: ${DATAPLANE_RETENTION_DAYS:-0}
+      # The writer also deletes old data, with the same settings as data-api (docs/data-plane/operations.md#data-retention).
+      DATAPLANE_RETENTION_METRICS_DAYS: ${DATAPLANE_RETENTION_METRICS_DAYS:-}
+      DATAPLANE_RETENTION_METRICS_1H_DAYS: ${DATAPLANE_RETENTION_METRICS_1H_DAYS:-}
+      DATAPLANE_RETENTION_METRIC_SNAPSHOTS_DAYS: ${DATAPLANE_RETENTION_METRIC_SNAPSHOTS_DAYS:-}
+      DATAPLANE_RETENTION_DEVICE_LOGS_DAYS: ${DATAPLANE_RETENTION_DEVICE_LOGS_DAYS:-}
+      DATAPLANE_RETENTION_HISTORY_DAYS: ${DATAPLANE_RETENTION_HISTORY_DAYS:-}
+      DATAPLANE_RETENTION_APP_DAYS: ${DATAPLANE_RETENTION_APP_DAYS:-}
       CLICKHOUSE_WRITER_BATCH_SIZE: ${CLICKHOUSE_WRITER_BATCH_SIZE:-1000}
       CLICKHOUSE_WRITER_FLUSH_INTERVAL: ${CLICKHOUSE_WRITER_FLUSH_INTERVAL:-1s}
     healthcheck:

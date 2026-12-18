@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"meteorcloud/dataplane/internal/storage"
 )
 
 // Config is the whole service configuration. Secrets come from the environment or
@@ -38,7 +40,8 @@ type Config struct {
 	DatabaseURL         string
 	DatabaseConns       int
 	QueryTimeout        time.Duration
-	RetentionDays       int
+	// Retention is how long each kind of data is kept (DATAPLANE_RETENTION_*_DAYS).
+	Retention storage.Retention
 
 	// Transport: "mqtt" (EMQX) or "memory" (single replica, no broker).
 	BusBackend     string
@@ -156,13 +159,15 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	c.MQTTPublicURL = env("DATAPLANE_MQTT_PUBLIC_URL", "")
+	if c.Retention, err = storage.RetentionFromEnv(os.Getenv); err != nil {
+		return nil, err
+	}
 	ints := []struct {
 		dst *int
 		key string
 		def int
 	}{
 		{&c.DatabaseConns, "DATAPLANE_DATABASE_MAX_CONNS", 10},
-		{&c.RetentionDays, "DATAPLANE_RETENTION_DAYS", 0},
 		{&c.MaxPayloadBytes, "DATAPLANE_MAX_PAYLOAD_BYTES", 64 << 10},
 		{&c.MaxBatch, "DATAPLANE_MAX_BATCH", 500},
 		{&c.RateLimitBurst, "DATAPLANE_RATE_LIMIT_BURST", 1000},

@@ -56,13 +56,18 @@ func run() error {
 		RetryDelay:    e.Duration("CLICKHOUSE_WRITER_RETRY_DELAY", 10*time.Second),
 		FetchMax:      consCfg.FetchBatch,
 	}
+	// The writer deletes old data like the data API, from the same settings: in
+	// Helm, or Compose without the data-api profile, it is the only one that can.
+	retention, err := storage.RetentionFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	chOpts := storage.ClickHouseOptions{
-		URL:           e.String("CLICKHOUSE_URL", "http://clickhouse:8123"),
-		Database:      e.String("CLICKHOUSE_DB", "meteorcloud"),
-		User:          e.String("CLICKHOUSE_USER", "default"),
-		Password:      e.Secret("CLICKHOUSE_PASSWORD"),
-		QueryTimeout:  cfg.InsertTimeout,
-		RetentionDays: e.Int("DATAPLANE_RETENTION_DAYS", 0),
+		URL:          e.String("CLICKHOUSE_URL", "http://clickhouse:8123"),
+		Database:     e.String("CLICKHOUSE_DB", "meteorcloud"),
+		User:         e.String("CLICKHOUSE_USER", "default"),
+		Password:     e.Secret("CLICKHOUSE_PASSWORD"),
+		QueryTimeout: cfg.InsertTimeout,
 	}
 	if e.Err != nil {
 		return e.Err
@@ -71,12 +76,14 @@ func run() error {
 		return errors.New("CLICKHOUSE_WRITER_FLUSH_INTERVAL + CLICKHOUSE_WRITER_RETRY_FOR must be below CLICKHOUSE_WRITER_CONSUMER_ACK_WAIT")
 	}
 
-	// ClickHouse may start after this service: keep trying, consume nothing until it answers.
+	// ClickHouse may start after this service: keep trying, consume nothing until
+	// it answers and the tables are current.
 	ctx, stop := service.SignalContext()
 	var ch *storage.ClickHouse
-	err := natsjs.Retry(ctx, log, "clickhouse", func(c context.Context) error {
+	err = natsjs.Retry(ctx, log, "clickhouse", func(context.Context) error {
 		var err error
-		ch, err = storage.OpenClickHouse(c, chOpts)
+		// Not the per-attempt context: a schema upgrade can take longer than an attempt.
+		ch, err = storage.OpenClickHouse(ctx, chOpts)
 		return err
 	})
 	stop()
@@ -86,6 +93,7 @@ func run() error {
 	defer ch.Close()
 
 	return service.RunConsumer(log, opsAddr, connCfg, consCfg, func(ctx context.Context, cons jetstream.Consumer, reg prometheus.Registerer, nm *natsjs.Metrics) {
+		go storage.RunRetention(ctx, ch, retention, time.Hour, observability.NewRetentionMetrics(reg, "meteorcloud_clickhouse_writer"), log)
 		w := &chwriter.Writer{Cfg: cfg, Cons: cons, Store: ch, NATS: nm, Metrics: chwriter.NewMetrics(reg), Log: log}
 		w.Run(ctx)
 	})

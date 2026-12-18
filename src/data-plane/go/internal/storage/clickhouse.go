@@ -37,44 +37,49 @@ type ClickHouse struct {
 	asyncInsert  bool
 	queryTimeout time.Duration
 	http         *http.Client
+
+	appBackfill chan struct{} // closed when the background app metrics copy has ended
 }
 
 // ClickHouseOptions configures OpenClickHouse.
 type ClickHouseOptions struct {
-	URL           string // for example http://clickhouse:8123
-	Database      string
-	User          string
-	Password      string
-	AsyncInsert   bool
-	QueryTimeout  time.Duration
-	RetentionDays int // 0 keeps events forever
+	URL          string // for example http://clickhouse:8123
+	Database     string
+	User         string
+	Password     string
+	AsyncInsert  bool
+	QueryTimeout time.Duration
 }
 
 var clickhouseIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
-const clickhouseEventsDDL = `CREATE TABLE IF NOT EXISTS %s.events (
-	organization_id String,
-	event_id        String,
-	stream          LowCardinality(String),
-	kind            LowCardinality(String),
-	type            LowCardinality(String),
-	application_id  String,
-	application     LowCardinality(String),
-	device_id       String,
-	environment     LowCardinality(String),
-	ts              DateTime64(6, 'UTC'),
-	received_at     DateTime64(6, 'UTC'),
-	seq             Nullable(Int64),
-	schema_version  UInt16,
-	data            String CODEC(ZSTD(3)),
-	PROJECTION by_id (SELECT organization_id, event_id ORDER BY organization_id, event_id)
-) ENGINE = MergeTree
-PARTITION BY toYYYYMM(ts)
-ORDER BY (organization_id, stream, ts, event_id)`
-
-// OpenClickHouse checks the connection, creates the database and table when missing
-// and applies the retention period as a table TTL.
+// OpenClickHouse checks the connection and creates or upgrades the tables
+// (clickhouse_schema.go).
 func OpenClickHouse(ctx context.Context, o ClickHouseOptions) (*ClickHouse, error) {
+	c, err := newClickHouse(o)
+	if err != nil {
+		return nil, err
+	}
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err = c.Ping(pctx)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	// No timeout here: upgrading a large database copies its tables.
+	if err := c.ensureSchema(ctx); err != nil {
+		return nil, err
+	}
+	// Not a schema version: the table and view are created at once and their
+	// history is copied in the background (clickhouse_app_metrics.go).
+	if err := c.ensureAppMetrics(ctx); err != nil {
+		return nil, fmt.Errorf("app metrics table: %w", err)
+	}
+	return c, nil
+}
+
+// newClickHouse checks the options and builds the client, without any request.
+func newClickHouse(o ClickHouseOptions) (*ClickHouse, error) {
 	u, err := url.Parse(o.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("clickhouse url must be http(s)://host:port")
@@ -90,45 +95,7 @@ func OpenClickHouse(ctx context.Context, o ClickHouseOptions) (*ClickHouse, erro
 		asyncInsert: o.AsyncInsert, queryTimeout: o.QueryTimeout,
 		http: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: 90 * time.Second}},
 	}
-	if err := c.Ping(ctx); err != nil {
-		return nil, err
-	}
-	if err := c.exec(ctx, "CREATE DATABASE IF NOT EXISTS "+c.database, nil, nil); err != nil {
-		return nil, fmt.Errorf("create database: %w", err)
-	}
-	if err := c.exec(ctx, fmt.Sprintf(clickhouseEventsDDL, c.database), nil, nil); err != nil {
-		return nil, fmt.Errorf("create events table: %w", err)
-	}
-	if err := c.ensureDeviceMetrics(ctx); err != nil {
-		return nil, fmt.Errorf("device metrics table: %w", err)
-	}
-	for _, table := range []string{"events", "device_metrics"} {
-		if err := c.applyRetention(ctx, table, o.RetentionDays); err != nil {
-			return nil, fmt.Errorf("retention of %s: %w", table, err)
-		}
-	}
 	return c, nil
-}
-
-// applyRetention sets or removes the table TTL, only when it differs from the
-// current one so a restart does not rewrite data.
-func (c *ClickHouse) applyRetention(ctx context.Context, table string, days int) error {
-	var row struct {
-		DDL string `json:"create_table_query"`
-	}
-	err := c.query(ctx, `SELECT create_table_query FROM system.tables WHERE database = {db:String} AND name = {t:String}`,
-		map[string]string{"db": c.database, "t": table}, func(line []byte) error { return json.Unmarshal(line, &row) })
-	if err != nil {
-		return err
-	}
-	has := strings.Contains(row.DDL, " TTL ")
-	switch {
-	case days <= 0 && has:
-		return c.exec(ctx, "ALTER TABLE "+c.database+"."+table+" REMOVE TTL", nil, nil)
-	case days > 0 && !strings.Contains(row.DDL, fmt.Sprintf("toIntervalDay(%d)", days)):
-		return c.exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s MODIFY TTL toDateTime(ts) + toIntervalDay(%d)", c.database, table, days), nil, nil)
-	}
-	return nil
 }
 
 func (c *ClickHouse) Ping(ctx context.Context) error {
@@ -225,6 +192,23 @@ func (c *ClickHouse) query(ctx context.Context, sql string, params map[string]st
 	}
 }
 
+// queryInt runs a query that returns one row with an integer column n (0 when
+// there is no row).
+func (c *ClickHouse) queryInt(ctx context.Context, sql string, params map[string]string) (int64, error) {
+	var n int64
+	err := c.query(ctx, sql, params, func(line []byte) error {
+		var r struct {
+			N int64 `json:"n"`
+		}
+		if err := json.Unmarshal(line, &r); err != nil {
+			return err
+		}
+		n = r.N
+		return nil
+	})
+	return n, err
+}
+
 // chString escapes a value for a String query parameter.
 func chString(s string) string {
 	return strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`, "\r", `\r`).Replace(s)
@@ -267,6 +251,7 @@ type chEventRow struct {
 	Seq            *int64 `json:"seq"`
 	SchemaVersion  int    `json:"schema_version"`
 	Data           string `json:"data"`
+	RetentionClass string `json:"retention_class,omitempty"`
 }
 
 // existing returns the ids of one organization that are already stored.
@@ -325,7 +310,7 @@ func (c *ClickHouse) InsertEvents(ctx context.Context, events []*envelope.Event)
 			OrganizationID: ev.OrganizationID, EventID: ev.ID, Stream: ev.Stream, Kind: ev.Kind, Type: ev.Type,
 			ApplicationID: ev.ApplicationID, Application: ev.Application, DeviceID: ev.DeviceID,
 			Environment: ev.Environment, TS: chTime(ev.Time), ReceivedAt: chTime(ev.ReceivedAt), Seq: ev.Seq,
-			SchemaVersion: ev.SchemaVersion, Data: data.String(),
+			SchemaVersion: ev.SchemaVersion, Data: data.String(), RetentionClass: string(StreamClass(ev.Stream)),
 		}); err != nil {
 			continue
 		}
@@ -503,7 +488,3 @@ func (c *ClickHouse) Aggregate(ctx context.Context, q AggregateQuery) ([]Bucket,
 	})
 	return out, err
 }
-
-// DeleteEventsBefore is a no-op: ClickHouse removes old events itself through the
-// table TTL that OpenClickHouse sets from the retention period.
-func (c *ClickHouse) DeleteEventsBefore(context.Context, time.Time) (int64, error) { return 0, nil }

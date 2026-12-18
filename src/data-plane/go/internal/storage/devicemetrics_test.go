@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
@@ -17,6 +16,9 @@ import (
 func TestDeviceMetricsStreamMatchesIngest(t *testing.T) {
 	if DeviceMetricsStream != deviceingest.StreamMetrics {
 		t.Fatalf("storage reads %q but device-ingest writes %q", DeviceMetricsStream, deviceingest.StreamMetrics)
+	}
+	if DeviceLogsStream != deviceingest.StreamLogs {
+		t.Fatalf("retention classes %q but device-ingest writes %q", DeviceLogsStream, deviceingest.StreamLogs)
 	}
 }
 
@@ -76,77 +78,6 @@ func TestDeviceMetricsBucketsEveryBackend(t *testing.T) {
 				t.Fatal("a sub-second bucket must be refused")
 			}
 		})
-	}
-}
-
-// Metrics stored before the view existed are copied once when it is created.
-func TestClickHouseDeviceMetricsBackfill(t *testing.T) {
-	url := os.Getenv("DATAPLANE_TEST_CLICKHOUSE_URL")
-	if url == "" {
-		t.Skip("DATAPLANE_TEST_CLICKHOUSE_URL is not set")
-	}
-	ctx := context.Background()
-	db := "dataplane_backfill_test"
-	opts := ClickHouseOptions{URL: url, Database: db, Password: os.Getenv("DATAPLANE_TEST_CLICKHOUSE_PASSWORD"), QueryTimeout: 5 * time.Second}
-	ch, err := OpenClickHouse(ctx, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ch.Close()
-	if err := ch.exec(ctx, "DROP VIEW IF EXISTS "+db+".device_metrics_mv", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	for _, table := range []string{"device_metrics", "device_metrics_backfill"} {
-		if err := ch.exec(ctx, "TRUNCATE TABLE "+db+"."+table, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	org, dev := uuid.NewString(), uuid.NewString()
-	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
-	if _, err := ch.InsertEvents(ctx, []*envelope.Event{metricEvent(org, dev, "old", base, `{"cpu_percent":12}`)}); err != nil {
-		t.Fatal(err)
-	}
-	again, err := OpenClickHouse(ctx, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer again.Close()
-	// Written after the view exists: captured by the view, not the copy.
-	if _, err := again.InsertEvents(ctx, []*envelope.Event{metricEvent(org, dev, "new", base.Add(time.Minute), `{"cpu_percent":14}`)}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := again.DeviceMetrics(ctx, DeviceMetricsQuery{OrganizationID: org, DeviceID: dev, Names: []string{"cpu_percent"},
-		Start: base, End: base.Add(time.Hour), Bucket: time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || len(got[0].Points) != 1 || got[0].Points[0].Avg != 13 {
-		t.Fatalf("backfill + view: %+v", got)
-	}
-	// Rows copied twice (backfill + view, or a retried catch-up) count once before any merge.
-	if err := again.exec(ctx, "INSERT INTO "+db+".device_metrics "+again.deviceMetricsSelect(""), nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	got, err = again.DeviceMetrics(ctx, DeviceMetricsQuery{OrganizationID: org, DeviceID: dev, Names: []string{"cpu_percent"},
-		Start: base, End: base.Add(time.Hour), Bucket: time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || len(got[0].Points) != 1 || got[0].Points[0].Avg != 13 || got[0].Points[0].Count != 2 {
-		t.Fatalf("duplicates must not skew the bucket: %+v", got)
-	}
-	// A view without a finished catch-up is caught up on the next start.
-	if err := again.exec(ctx, "TRUNCATE TABLE "+db+".device_metrics_backfill", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	third, err := OpenClickHouse(ctx, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer third.Close()
-	marked := false
-	if err := third.query(ctx, "SELECT 1 AS x FROM "+db+".device_metrics_backfill", nil, func([]byte) error { marked = true; return nil }); err != nil || !marked {
-		t.Fatalf("catch-up not recorded: %v", err)
 	}
 }
 
