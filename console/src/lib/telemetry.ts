@@ -1,5 +1,5 @@
 import type { FleetOnlineHistory } from "@/api/fleet/history";
-import type { TelemetryPoint } from "@/api/fleet/telemetry";
+import type { TelemetryPoint, TelemetrySeries } from "@/api/fleet/telemetry";
 
 /** Splits the series where buckets are missing (device offline), so a gap is not drawn as a line. */
 export function splitSegments(points: TelemetryPoint[], bucketSeconds: number): TelemetryPoint[][] {
@@ -35,4 +35,48 @@ export function fillBuckets(data: FleetOnlineHistory): { t: number; devices: num
     out.push({ t, devices: counts.get(t) ?? 0 });
   }
   return out;
+}
+
+/** How a chart shows one metric. */
+export type MetricSpec = {
+  name: string;
+  label: string;
+  unit: string;
+  /** Fixed domain, or null to fit the data. */
+  domain: [number, number] | null;
+  digits: number;
+  /** Lowest axis value of a fitted domain. */
+  floor?: number;
+};
+
+/** Rounds a span to 1, 2 or 5 times a power of ten. */
+function niceStep(span: number): number {
+  const raw = Math.max(span, Number.EPSILON) / 4;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const unit = raw / power;
+  return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
+}
+
+/** A spec for a field the platform knows nothing about: fit the axis and digits to the data. */
+export function fieldSpec(field: string, series: TelemetrySeries | undefined): MetricSpec {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const p of series?.points ?? []) {
+    lo = Math.min(lo, p.min);
+    hi = Math.max(hi, p.max);
+  }
+  if (!Number.isFinite(lo)) {
+    return { name: field, label: field, unit: "", domain: [0, 1], digits: 1 };
+  }
+  const step = niceStep(hi - lo || Math.abs(hi) || 1);
+  let low = Math.floor(lo / step) * step;
+  let high = Math.ceil(hi / step) * step;
+  if (low === high) {
+    low -= step;
+    high += step;
+  }
+  if (lo >= 0 && low < 0) low = 0;
+  const magnitude = Math.max(Math.abs(lo), Math.abs(hi));
+  const digits = magnitude >= 100 ? 0 : magnitude >= 1 ? 1 : 3;
+  return { name: field, label: field, unit: "", domain: [low, high], digits };
 }

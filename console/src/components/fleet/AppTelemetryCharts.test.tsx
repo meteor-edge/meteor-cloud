@@ -1,0 +1,178 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as appApi from "@/api/fleet/appTelemetry";
+import { ApiError } from "@/api/http";
+import { AppTelemetryCharts } from "@/components/fleet/AppTelemetryCharts";
+import { fieldSpec } from "@/lib/telemetry";
+
+vi.mock("@/api/fleet/appTelemetry", () => ({
+  getDeviceAppStreams: vi.fn(),
+  getDeviceAppTelemetry: vi.fn(),
+}));
+
+const start = "2026-12-18T10:00:00Z";
+const end = "2026-12-18T11:00:00Z";
+
+function point(minute: number, avg: number) {
+  const t = new Date(Date.parse(start) + minute * 60_000).toISOString();
+  return { t, avg, min: avg - 1, max: avg + 1, count: 1 };
+}
+
+function stream(overrides: Partial<appApi.AppStream> = {}): appApi.AppStream {
+  return {
+    application_id: "app-1",
+    application: "energy",
+    application_name: "Energy monitor",
+    stream: "energy.metrics",
+    fields: ["soc_percent", "phases.l1"],
+    more_fields: 0,
+    last_seen: end,
+    ...overrides,
+  };
+}
+
+function renderCharts() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <AppTelemetryCharts token="t" organizationId="org" deviceId="dev" />
+    </QueryClientProvider>,
+  );
+}
+
+describe("AppTelemetryCharts", () => {
+  beforeEach(() => {
+    vi.mocked(appApi.getDeviceAppStreams).mockReset();
+    vi.mocked(appApi.getDeviceAppTelemetry).mockReset();
+  });
+  afterEach(cleanup);
+
+  it("charts each field of each app stream and switches range", async () => {
+    vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
+      device_id: "dev",
+      range: "24h",
+      since: start,
+      streams: [stream(), stream({ application_id: "app-2", application_name: "Removed app" })],
+      more_streams: 1,
+    });
+    vi.mocked(appApi.getDeviceAppTelemetry).mockImplementation(async (_t, _o, _d, params) => ({
+      device_id: "dev",
+      application_id: params.applicationId,
+      stream: params.stream,
+      range: params.range,
+      start,
+      end,
+      bucket_seconds: 60,
+      series: [
+        { name: "soc_percent", points: [point(0, 80), point(1, 87)] },
+        { name: "phases.l1", points: [] },
+      ],
+    }));
+    renderCharts();
+
+    expect(
+      await screen.findByRole("region", { name: "Energy monitor · energy.metrics" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Removed app · energy.metrics" }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("img", {
+          name: /soc_percent over the last 24h: latest 87.0, peak 88.0/,
+        }),
+      ).toHaveLength(2),
+    );
+    expect(screen.getAllByRole("img", { name: /phases.l1: no data/ })).toHaveLength(2);
+    expect(screen.getByText("1 older stream not shown.")).toBeInTheDocument();
+    expect(vi.mocked(appApi.getDeviceAppTelemetry).mock.calls[0][3]).toEqual({
+      applicationId: "app-1",
+      stream: "energy.metrics",
+      fields: ["soc_percent", "phases.l1"],
+      range: "24h",
+    });
+
+    fireEvent.click(screen.getByRole("radio", { name: "7d" }));
+    await waitFor(() =>
+      expect(appApi.getDeviceAppStreams).toHaveBeenLastCalledWith("t", "org", "dev", "7d"),
+    );
+  });
+
+  it("caps charts per stream and says how many fields are left out", async () => {
+    const fields = Array.from({ length: 20 }, (_, i) => `f${i}`);
+    vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
+      device_id: "dev",
+      range: "24h",
+      since: start,
+      streams: [stream({ fields, more_fields: 12 })],
+      more_streams: 0,
+    });
+    vi.mocked(appApi.getDeviceAppTelemetry).mockResolvedValue({
+      device_id: "dev",
+      application_id: "app-1",
+      stream: "energy.metrics",
+      range: "24h",
+      start,
+      end,
+      bucket_seconds: 60,
+      series: [],
+    });
+    renderCharts();
+
+    expect(await screen.findByText(/16 more fields not shown/)).toBeInTheDocument();
+    expect(vi.mocked(appApi.getDeviceAppTelemetry).mock.calls[0][3].fields).toHaveLength(16);
+  });
+
+  it("explains an empty device and a stream without numbers", async () => {
+    vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
+      device_id: "dev",
+      range: "24h",
+      since: start,
+      streams: [],
+      more_streams: 0,
+    });
+    renderCharts();
+    expect(await screen.findByText("No app data in this range.")).toBeInTheDocument();
+    expect(appApi.getDeviceAppTelemetry).not.toHaveBeenCalled();
+  });
+
+  it("shows why app data is unavailable", async () => {
+    vi.mocked(appApi.getDeviceAppStreams).mockRejectedValue(
+      new ApiError(501, "data_plane_not_supported", "App charts need the ClickHouse event store."),
+    );
+    renderCharts();
+    expect(
+      await screen.findByText("App charts need the ClickHouse event store."),
+    ).toBeInTheDocument();
+    cleanup();
+
+    vi.mocked(appApi.getDeviceAppStreams).mockRejectedValue(
+      new ApiError(503, "telemetry_unavailable", "x"),
+    );
+    renderCharts();
+    expect(await screen.findByText(/not enabled on this installation/)).toBeInTheDocument();
+  });
+});
+
+describe("fieldSpec", () => {
+  const series = (lo: number, hi: number) => ({
+    name: "f",
+    points: [{ t: start, avg: (lo + hi) / 2, min: lo, max: hi, count: 1 }],
+  });
+
+  it("fits the axis to the data", () => {
+    expect(fieldSpec("f", series(0, 1)).domain).toEqual([0, 1]);
+    expect(fieldSpec("f", series(80, 92)).domain).toEqual([80, 95]);
+    expect(fieldSpec("f", series(-3, 2)).domain).toEqual([-4, 2]);
+    expect(fieldSpec("f", series(5, 5)).domain).toEqual([4, 6]);
+    expect(fieldSpec("f", { name: "f", points: [] }).domain).toEqual([0, 1]);
+  });
+
+  it("picks digits by magnitude", () => {
+    expect(fieldSpec("f", series(1000, 2000)).digits).toBe(0);
+    expect(fieldSpec("f", series(10, 20)).digits).toBe(1);
+    expect(fieldSpec("f", series(0.001, 0.002)).digits).toBe(3);
+  });
+});

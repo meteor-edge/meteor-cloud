@@ -27,6 +27,7 @@ import { DeviceUplinkPanel } from "@/components/fleet/DeviceUplinkPanel";
 import { DeviceResourceMeters } from "@/components/fleet/DeviceResourceMeters";
 import { RunAppSheet } from "@/components/apps/RunAppSheet";
 import { DeviceSoftwarePanel } from "@/components/fleet/DeviceSoftwarePanel";
+import { AppTelemetryCharts } from "@/components/fleet/AppTelemetryCharts";
 import { DeviceTelemetryCharts } from "@/components/fleet/DeviceTelemetryCharts";
 import {
   DeploymentHistoryPanel,
@@ -73,7 +74,7 @@ function Detail({ label, value }: { label: string; value: string | null | undefi
   );
 }
 
-type DeviceTab = "overview" | "software" | "network" | "mqtt" | "access" | "settings";
+type DeviceTab = "overview" | "appdata" | "software" | "network" | "mqtt" | "access" | "settings";
 
 export function DeviceDetailPage() {
   const { organizationId = "", deviceId = "" } = useParams();
@@ -149,6 +150,8 @@ export function DeviceDetailPage() {
   const canUsers = orgAccess
     ? orgAccess.permissions.includes("device.users")
     : canManageDeviceUsers(orgQuery.data?.current_user_role);
+  // Custom roles may lack it; every system role has it.
+  const canAppData = orgAccess ? orgAccess.permissions.includes("application.read") : true;
   const canUpdateAgent = orgAccess
     ? orgAccess.permissions.includes("device.update_agent")
     : canUpdateDeviceAgent(orgQuery.data?.current_user_role);
@@ -243,6 +246,7 @@ export function DeviceDetailPage() {
   ].join("\n");
   const tabs: TabItem<DeviceTab>[] = [
     { id: "overview", label: "Overview" },
+    ...(canAppData ? [{ id: "appdata" as const, label: "App data" }] : []),
     { id: "software", label: "Installed" },
     { id: "network", label: "Network" },
     { id: "mqtt", label: "MQTT" },
@@ -618,6 +622,10 @@ export function DeviceDetailPage() {
             <DeviceAppsPanel token={token} organizationId={organizationId} deviceId={deviceId} />
           ) : null}
         </div>
+      )}
+
+      {activeTab === "appdata" && canAppData && token && (
+        <AppTelemetryCharts token={token} organizationId={organizationId} deviceId={deviceId} />
       )}
 
       {activeTab === "settings" && canManage && (

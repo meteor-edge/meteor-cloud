@@ -1,0 +1,196 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+
+import {
+  getDeviceAppStreams,
+  getDeviceAppTelemetry,
+  type AppStream,
+} from "@/api/fleet/appTelemetry";
+import type { TelemetryRange } from "@/api/fleet/telemetry";
+import { ApiError } from "@/api/http";
+import { MetricChart, RangePicker } from "@/components/fleet/DeviceTelemetryCharts";
+import { RefreshButton } from "@/components/ui/refresh-button";
+import { useRefreshAction } from "@/components/ui/use-refresh-action";
+import { fieldSpec } from "@/lib/telemetry";
+
+/** The control plane serves at most this many fields per request. */
+const MAX_CHARTS_PER_STREAM = 16;
+
+// A refused or unconfigured request will not get better by retrying.
+const retry = (count: number, error: unknown) => !(error instanceof ApiError) && count < 1;
+
+function errorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === "telemetry_unavailable") {
+      return "App data charts are not enabled on this installation. They need the data API with ClickHouse.";
+    }
+    return error.message;
+  }
+  return "App data is unavailable right now.";
+}
+
+function StreamCharts({
+  token,
+  organizationId,
+  deviceId,
+  stream,
+  range,
+}: {
+  token: string;
+  organizationId: string;
+  deviceId: string;
+  stream: AppStream;
+  range: TelemetryRange;
+}) {
+  const fields = stream.fields.slice(0, MAX_CHARTS_PER_STREAM);
+  const hidden = stream.fields.length - fields.length + stream.more_fields;
+  const query = useQuery({
+    queryKey: [
+      "device-app-telemetry",
+      organizationId,
+      deviceId,
+      stream.application_id,
+      stream.stream,
+      fields.join(","),
+      range,
+      token,
+    ],
+    queryFn: () =>
+      getDeviceAppTelemetry(token, organizationId, deviceId, {
+        applicationId: stream.application_id,
+        stream: stream.stream,
+        fields,
+        range,
+      }),
+    enabled: fields.length > 0,
+    refetchInterval: range === "1h" ? 60_000 : 300_000,
+    retry,
+  });
+  const data = query.data;
+  const byName = new Map((data?.series ?? []).map((s) => [s.name, s]));
+
+  return (
+    <section
+      className="space-y-3 rounded-xl border border-border bg-field/40 p-4"
+      aria-label={`${stream.application_name} · ${stream.stream}`}
+    >
+      <header className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-semibold text-foreground">
+          {stream.application_name}
+          <span className="font-normal text-muted-foreground"> · </span>
+          <code className="text-sm font-medium">{stream.stream}</code>
+        </h3>
+        <span className="text-xs text-muted-foreground">
+          Last data {new Date(stream.last_seen).toLocaleString()}
+        </span>
+      </header>
+      {fields.length === 0 ? (
+        <p className="text-sm text-muted-foreground">This stream has no numeric fields to chart.</p>
+      ) : query.isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : query.isError ? (
+        <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>
+      ) : data ? (
+        <div className="grid gap-3 lg:grid-cols-2">
+          {fields.map((field) => {
+            const series = byName.get(field) ?? { name: field, points: [] };
+            return (
+              <MetricChart
+                key={field}
+                spec={fieldSpec(field, series)}
+                series={series}
+                start={data.start}
+                end={data.end}
+                bucketSeconds={data.bucket_seconds}
+                range={range}
+              />
+            );
+          })}
+        </div>
+      ) : null}
+      {hidden > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          {hidden} more field{hidden === 1 ? "" : "s"} not shown. Charts show the {fields.length}{" "}
+          most recently sent.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** Charts of the numbers that applications on the device publish to their own streams. */
+export function AppTelemetryCharts({
+  token,
+  organizationId,
+  deviceId,
+}: {
+  token: string;
+  organizationId: string;
+  deviceId: string;
+}) {
+  const [range, setRange] = useState<TelemetryRange>("24h");
+  const query = useQuery({
+    queryKey: ["device-app-streams", organizationId, deviceId, range, token],
+    queryFn: () => getDeviceAppStreams(token, organizationId, deviceId, range),
+    refetchInterval: 300_000,
+    retry,
+  });
+  const { refreshing, refresh } = useRefreshAction(() => query.refetch());
+  const data = query.data;
+
+  return (
+    <div className="space-y-4 rounded-lg border border-border bg-card p-4 shadow-glow sm:p-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-meteor-cyan">
+            App data
+          </p>
+          <h2 className="mt-1 text-base font-semibold text-foreground">Application streams</h2>
+        </div>
+        <div className="flex items-center gap-2">
+          <RefreshButton
+            label="Refresh app data"
+            spinning={refreshing}
+            onClick={() => void refresh()}
+          />
+          <RangePicker value={range} onChange={setRange} />
+        </div>
+      </div>
+
+      {query.isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading app data…</p>
+      ) : query.isError ? (
+        <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>
+      ) : data && data.streams.length === 0 ? (
+        <div className="space-y-1 text-sm text-muted-foreground">
+          <p>No app data in this range.</p>
+          <p>
+            Apps deployed to this device can publish numbers with the SDK, for example{" "}
+            <code className="text-xs">
+              client.publish("energy.metrics", {"{"}"soc_percent": 87{"}"})
+            </code>
+            . Each numeric field gets a chart here.
+          </p>
+        </div>
+      ) : data ? (
+        <div className="space-y-4">
+          {data.streams.map((stream) => (
+            <StreamCharts
+              key={`${stream.application_id}/${stream.stream}`}
+              token={token}
+              organizationId={organizationId}
+              deviceId={deviceId}
+              stream={stream}
+              range={range}
+            />
+          ))}
+          {data.more_streams > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {data.more_streams} older stream{data.more_streams === 1 ? "" : "s"} not shown.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
