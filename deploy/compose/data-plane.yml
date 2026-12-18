@@ -367,9 +367,6 @@ services:
       RULES_WORKERS: ${RULES_WORKERS:-8}
       # Rules on application events (app.v1.>): same switch as the data API's publishing.
       RULES_APP_EVENTS: ${DATAPLANE_APP_EVENTS_NATS:-false}
-      # Optional per-organization cap on application events the rules read (0: none).
-      RULES_APP_EVENTS_PER_ORG_PER_SECOND: ${RULES_APP_EVENTS_PER_ORG_PER_SECOND:-0}
-      RULES_APP_EVENTS_PER_ORG_BURST: ${RULES_APP_EVENTS_PER_ORG_BURST:-1000}
       # Rule engine: state, timers and the action outbox live in the PostgreSQL schema "rules".
       # Empty RULES_DATABASE_URL only counts events (no rules are evaluated).
       RULES_DATABASE_URL: ${RULES_DATABASE_URL:-postgres://${POSTGRES_USER:-edge}:${POSTGRES_PASSWORD:-edge}@postgres:5432/${POSTGRES_DB:-edge_platform}}

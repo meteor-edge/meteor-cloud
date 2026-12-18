@@ -142,10 +142,11 @@ func (e *Engine) tick(ctx context.Context, t state.Timer) error {
 		return err
 	}
 	if app := r.Def.Scope.ApplicationID; app != "" && st != nil && !st.Retired() && st.ConditionHash != r.Hash &&
-		(cur == nil || cur.Apps[app] == nil) {
+		(cur == nil || (cur.Apps[app] == nil && len(cur.Apps) < state.MaxApps)) {
 		// The rule was changed to one application that this device has never sent
 		// events for (an absence rule seeded on every device before the edit): the
-		// device is out of the rule now, as it would never have been seeded.
+		// device is out of the rule now, as it would never have been seeded. With
+		// MaxApps tracked the application may have been forgotten, so state stays.
 		return e.retire(ctx, st, r, ReasonNoDevice)
 	}
 	wall := e.clock.Now()

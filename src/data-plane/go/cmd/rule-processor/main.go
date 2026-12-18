@@ -61,9 +61,6 @@ type engineConfig struct {
 	smtp          *dispatch.SMTP
 	dispatchCfg   dispatch.Config
 	engine        engine.Config
-	// Application events per second and burst per organization (0: no limit, the default).
-	appPerSecond float64
-	appBurst     int
 }
 
 // loadSMTP reads the platform's mail server; nil when RULES_SMTP_HOST is empty.
@@ -110,8 +107,6 @@ func loadEngineConfig(e *natsjs.Env) engineConfig {
 		controlPlane:  e.String("CONTROL_PLANE_URL", ""),
 		token:         e.Secret("DATA_PLANE_INTERNAL_TOKEN"),
 		snapshotEvery: e.Duration("RULES_SNAPSHOT_INTERVAL", 15*time.Second),
-		appPerSecond:  float64(e.Int("RULES_APP_EVENTS_PER_ORG_PER_SECOND", 0)),
-		appBurst:      e.Int("RULES_APP_EVENTS_PER_ORG_BURST", 1000),
 		apiAddr:       e.String("RULES_API_ADDR", ":8095"),
 		dispatch:      e.String("RULES_DISPATCH", "true") != "false",
 		allowPrivate:  e.String("RULES_WEBHOOK_ALLOW_PRIVATE", "false") == "true",
@@ -178,7 +173,7 @@ func runEngine(ctx context.Context, cfg engineConfig, store *state.Postgres, reg
 			log.Error("rules API stopped", "addr", cfg.apiAddr, "error", err.Error())
 		}
 	}()
-	proc := &rules.Processor{Engine: eng, AppLimit: rules.NewOrgLimiter(cfg.appPerSecond, cfg.appBurst)}
+	proc := &rules.Processor{Engine: eng}
 	handler := ruleproc.HandlerFunc(func(ctx context.Context, ev *envelope.Event) error {
 		err := proc.Handle(ctx, ev)
 		if errors.Is(err, engine.ErrPermanent) {

@@ -148,8 +148,8 @@ publish `meteor.*` streams, so such a rule is refused.
   one starts (Helm uses `strategy: Recreate`; Compose restarts the one container). Old and
   new replicas share one consumer and one cursor per device and must not run together.
 - **Time.** Each application on a device has its own duplicate window and a watermark per
-  stream. A rule measures time against the streams it reads only: on device metrics the
-  agent's clock, on an application stream the newest event on that stream (from the rule's
+  stream. An event is late only against its own stream: on device metrics the agent's
+  clock, on an application stream the newest event on that stream (from the rule's
   application only, when it names one). A busy debug stream or an app whose clock is far
   from the agent's never makes another stream late. A rule without an application on a
   stream that several apps use takes the newest of them, so an app far behind counts as late.
@@ -158,13 +158,8 @@ publish `meteor.*` streams, so such a rule is refused.
   name an application resolves it on those devices). Without an application, an absence on
   an application stream watches every device in scope, and the rule is saved with a warning.
 - **Cost.** App events on a stream that no enabled rule of the organization reads are
-  skipped before decoding. The data API already limits what apps send. An optional cap,
-  `RULES_APP_EVENTS_PER_ORG_PER_SECOND` (off by default), lets each organization put that
-  many live app events per second through the engine; the rest are acknowledged without
-  evaluation and counted in `meteorcloud_rules_events_dropped_total{reason="rate_limited"}`.
-  A backlog after a rule processor outage (events received over a minute ago) is not
-  capped. Dropped events are missing data to the rules: an absence or duration rule may
-  fire or resolve on a gap the cap made, so set it well above normal traffic.
+  skipped before decoding. How much an application may send is limited where it enters,
+  by the data API's [per-application rate limits](data-plane/applications.md).
 
 ## Running it
 
@@ -188,7 +183,6 @@ The engine runs inside the `rule-processor` service (Compose profile `nats`, see
 | `RULES_NOTIFY_GROUP_WAIT` | `10s` | How long messages wait for other devices to join (see grouping); `0s` sends at once |
 | `RULES_COMMIT_BATCH`, `RULES_COMMIT_LINGER`, `RULES_TIMER_INTERVAL`, `RULES_TIMER_WORKERS` | `64`, `2ms`, `1s`, `16` | Group commit and timer tuning |
 | `RULES_APP_EVENTS` | `false` | Read application events (`app.v1.>`); the stream must capture them |
-| `RULES_APP_EVENTS_PER_ORG_PER_SECOND`, `RULES_APP_EVENTS_PER_ORG_BURST` | `0` (off), `1000` | Optional cap on application events per organization the engine evaluates |
 
 Any number of replicas can run: per-device locks plus compare-and-swap on the state
 rows keep evaluations consistent, timers and outbox rows are claimed with leases

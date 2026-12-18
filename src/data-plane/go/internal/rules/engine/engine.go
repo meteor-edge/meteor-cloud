@@ -177,12 +177,6 @@ func (e *Engine) WantsStream(orgID, stream string) bool {
 	return false
 }
 
-// Drop counts an event that was not evaluated, by reason.
-func (e *Engine) Drop(reason string) {
-	e.metrics.EventsReceived.Inc()
-	e.metrics.EventsDropped.WithLabelValues(reason).Inc()
-}
-
 // Handle evaluates one event. nil means the event is fully processed (or was a
 // duplicate, or is not relevant) and may be acknowledged. An error wrapping
 // ErrPermanent must not be retried; any other error should be retried later.
@@ -273,14 +267,16 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 	batch := &state.Batch{Cursor: cur}
 	var trans []pending
 	for _, r := range cands {
-		// Time is measured against the sources that feed this rule only.
+		// Lateness is measured against the event's own stream (an app's clock never
+		// makes the agent's metrics late, or the other way round); the rule's clock
+		// (newest of every stream it reads) never moves back.
 		ref := r.reference(cur)
 		ooo := ev.Time.Before(ref)
 		frontier := ev.Time
 		if ooo {
 			frontier = ref
 		}
-		if ev.Time.Before(ref.Add(-r.Def.LateBy())) {
+		if ev.Time.Before(r.streamReference(cur, ev.Stream).Add(-r.Def.LateBy())) {
 			e.metrics.EventsDropped.WithLabelValues("late").Inc()
 			continue
 		}

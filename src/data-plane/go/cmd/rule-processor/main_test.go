@@ -18,7 +18,4 @@ func TestRuleSubjects(t *testing.T) {
 	if got := ruleSubjects(e); !slices.Equal(got, natsjs.DefaultSubjects) {
 		t.Fatalf("on: %v", got)
 	}
-	if loadEngineConfig(e).appPerSecond != 0 {
-		t.Fatal("the per-organization limit is off by default")
-	}
 }

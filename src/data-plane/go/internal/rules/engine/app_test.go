@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"meteorcloud/dataplane/internal/rules/dsl"
 	"meteorcloud/dataplane/internal/rules/eval"
 	"meteorcloud/dataplane/internal/rules/state"
@@ -152,6 +154,48 @@ func TestAbsenceRuleNarrowedToOneApplication(t *testing.T) {
 	// dev-a goes on under the new condition (a changed rule starts a new episode).
 	h.expect(tr{"dev-a", "firing", ""}, tr{"dev-b", "firing", ""},
 		tr{"dev-a", "resolved", ReasonUpdated}, tr{"dev-b", "resolved", ReasonNoDevice}, tr{"dev-a", "firing", ""})
+}
+
+// A rule on device metrics and an application stream judges each event by its own
+// stream: an app whose clock runs ahead never makes the agent's metrics late.
+func TestMixedRuleLatenessPerStream(t *testing.T) {
+	h := newHarness(t)
+	h.update(rule("r1", "org-1", `{"schema_version":1,"name":"Hot box","scope":{"type":"organization"},
+		"source":{"streams":["meteor.device.metrics","heating.metrics"]},
+		"condition":{"type":"comparison","field":"cpu","operator":"gt","value":90}}`))
+	h.sendApp("a1", appHeating, "dev-a", "heating.metrics", 10*time.Minute, `{"temperature_c":20}`)
+	h.sendID("d1", "dev-a", time.Minute, `{"cpu":95}`)
+	late := func() float64 { return testutil.ToFloat64(h.e.metrics.EventsDropped.WithLabelValues("late")) }
+	if n := late(); n != 0 {
+		t.Fatalf("agent event dropped as late (%v)", n)
+	}
+	// An app event far behind its own stream is still late.
+	h.sendApp("a2", appHeating, "dev-a", "heating.metrics", 2*time.Minute, `{"temperature_c":21}`)
+	if n := late(); n != 1 {
+		t.Fatalf("late app event: %v drops, want 1", n)
+	}
+}
+
+// A device whose application list is full may have forgotten the application:
+// editing the rule keeps its state rather than taking the device out.
+func TestNarrowedRuleKeepsStateWhenApplicationsWereForgotten(t *testing.T) {
+	h := newHarness(t)
+	h.update(rule("r1", "org-1", `{"schema_version":1,"name":"Silent","scope":{"type":"organization"},
+		"source":{"streams":["heating.metrics"]},
+		"condition":{"type":"absence","duration":"10m"}}`))
+	for i := 0; i < state.MaxApps; i++ {
+		h.sendApp(idOf("f", i), idOf("app-", i), "dev-b", "heating.metrics", time.Minute, `{"temperature_c":20}`)
+	}
+	narrowed := rule("r1", "org-1", `{"schema_version":1,"name":"Silent","scope":{"type":"organization","application_id":"app-heating"},
+		"source":{"streams":["heating.metrics"]},
+		"condition":{"type":"absence","duration":"10m"}}`)
+	narrowed.Version = 2
+	h.update(narrowed)
+	for _, x := range h.transitions(dsl.ActionAlert) {
+		if x.device == "dev-b" && x.reason == ReasonNoDevice {
+			t.Fatalf("dev-b retired although it may run the application: %v", h.transitions(dsl.ActionAlert))
+		}
+	}
 }
 
 func TestReadsStream(t *testing.T) {

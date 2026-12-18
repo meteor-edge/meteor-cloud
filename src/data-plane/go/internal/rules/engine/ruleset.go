@@ -73,6 +73,15 @@ func (r *Rule) reference(cur *state.Cursor) time.Time {
 	return out
 }
 
+// streamReference is the newest event time on one stream the rule reads: the
+// agent's clock for platform streams, otherwise that application stream's.
+func (r *Rule) streamReference(cur *state.Cursor, stream string) time.Time {
+	if dsl.PlatformStream(stream) {
+		return cur.Watermark
+	}
+	return cur.AppStreamWatermark(r.Def.Scope.ApplicationID, stream)
+}
+
 // Matches reports whether the rule applies to a device.
 func (r *Rule) Matches(d *Device) bool {
 	if r.OrgID != "" && r.OrgID != d.OrganizationID {
