@@ -74,7 +74,7 @@ func (c *ClickHouse) appMetricsSelect(extra string) string {
 
 // Progress of copying the app events stored before version 3 (retention_progress).
 const (
-	appFillUntilJob = "app_metrics_fill_until" // copy everything before this: when the view started
+	appFillUntilJob = "app_metrics_fill_until" // copy everything before this: when the view started, plus a margin
 	appFillJob      = "app_metrics_fill"       // copied up to here
 	appFillChunk    = 24 * time.Hour
 )
@@ -106,7 +106,9 @@ func (c *ClickHouse) migrateToV3(ctx context.Context) error {
 	if err := c.exec(ctx, view, nil, nil); err != nil {
 		return err
 	}
-	return c.exec(ctx, "INSERT INTO "+db+".retention_progress (job, done_until) VALUES ({job:String}, now64(6))",
+	// The margin covers device clocks ahead (ts up to MaxFutureSkew) and a writer
+	// clock ahead of ClickHouse (received_at); rows copied twice fold into one.
+	return c.exec(ctx, "INSERT INTO "+db+".retention_progress (job, done_until) VALUES ({job:String}, now64(6) + INTERVAL 10 MINUTE)",
 		map[string]string{"job": appFillUntilJob}, nil)
 }
 
