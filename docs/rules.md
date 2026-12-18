@@ -78,8 +78,9 @@ Under **Monitoring** in the sidebar:
   virtual clock), the status per device, and earlier versions.
   A rule on a stream the engine does not receive (anything outside `meteor.device.metrics`,
   `.status`, `.events` and `.logs`, such as an app's own stream) is saved with a warning:
-  it is valid but will never fire until app events reach the engine (#139). Rules return
-  the same `warnings[]`.
+  until app events reach the engine (#139), a condition on it never matches, and an
+  *absence* on it fires on every device in scope once its duration passes. Rules return the
+  same `warnings[]`.
 - **Notifications**: email, Telegram, Slack and webhook channels with *Send test*.
 
 Members limited to device groups see only those devices, their metrics and their alerts.
