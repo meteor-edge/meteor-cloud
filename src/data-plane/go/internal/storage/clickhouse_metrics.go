@@ -51,28 +51,40 @@ func (c *ClickHouse) deviceMetricsSelect(extra string) string {
 	return fmt.Sprintf(deviceMetricsSelect, c.database, extra, deviceMetricsMaxKeyLen, deviceMetricsMaxKeys)
 }
 
-// ensureDeviceMetrics creates the table and the view. The first time, it copies
-// the metrics already in events, creates the view, and copies again what arrived
+// metricsView is a narrow table filled from events by a materialized view.
+type metricsView struct {
+	table    string                    // e.g. device_metrics
+	ddl      string                    // CREATE TABLE with one %s for the database
+	selectFn func(extra string) string // SELECT from events; extra is an additional condition
+}
+
+func (c *ClickHouse) ensureDeviceMetrics(ctx context.Context) error {
+	return c.ensureMetricsView(ctx, metricsView{table: "device_metrics", ddl: clickhouseDeviceMetricsDDL, selectFn: c.deviceMetricsSelect})
+}
+
+// ensureMetricsView creates the table and the view. The first time, it copies
+// the rows already in events, creates the view, and copies again what arrived
 // in between. The view is created after the first copy, so a failed copy is
 // retried on the next start; the catch-up copy after the view is recorded in
-// device_metrics_backfill, so it is retried too until it has succeeded once.
-func (c *ClickHouse) ensureDeviceMetrics(ctx context.Context) error {
-	if err := c.exec(ctx, fmt.Sprintf(clickhouseDeviceMetricsDDL, c.database), nil, nil); err != nil {
+// <table>_backfill, so it is retried too until it has succeeded once.
+func (c *ClickHouse) ensureMetricsView(ctx context.Context, v metricsView) error {
+	if err := c.exec(ctx, fmt.Sprintf(v.ddl, c.database), nil, nil); err != nil {
 		return err
 	}
-	if err := c.exec(ctx, "CREATE TABLE IF NOT EXISTS "+c.database+
-		".device_metrics_backfill (done_at DateTime64(6, 'UTC')) ENGINE = MergeTree ORDER BY tuple()", nil, nil); err != nil {
+	backfill := c.database + "." + v.table + "_backfill"
+	if err := c.exec(ctx, "CREATE TABLE IF NOT EXISTS "+backfill+
+		" (done_at DateTime64(6, 'UTC')) ENGINE = MergeTree ORDER BY tuple()", nil, nil); err != nil {
 		return err
 	}
 	done := false
-	if err := c.query(ctx, "SELECT 1 AS x FROM "+c.database+".device_metrics_backfill LIMIT 1", nil,
+	if err := c.query(ctx, "SELECT 1 AS x FROM "+backfill+" LIMIT 1", nil,
 		func([]byte) error { done = true; return nil }); err != nil {
 		return err
 	}
 	var viewCreated string
 	err := c.query(ctx, `SELECT toString(metadata_modification_time) AS t FROM system.tables
-		WHERE database = {db:String} AND name = 'device_metrics_mv'`,
-		map[string]string{"db": c.database}, func(line []byte) error {
+		WHERE database = {db:String} AND name = {view:String}`,
+		map[string]string{"db": c.database, "view": v.table + "_mv"}, func(line []byte) error {
 			var r struct {
 				T string `json:"t"`
 			}
@@ -88,13 +100,13 @@ func (c *ClickHouse) ensureDeviceMetrics(ctx context.Context) error {
 	if viewCreated != "" && done {
 		return nil
 	}
+	target := c.database + "." + v.table
 	since := time.Now().Add(-5 * time.Minute)
 	if viewCreated == "" {
-		if err := c.exec(ctx, "INSERT INTO "+c.database+".device_metrics "+c.deviceMetricsSelect(""), nil, nil); err != nil {
+		if err := c.exec(ctx, "INSERT INTO "+target+" "+v.selectFn(""), nil, nil); err != nil {
 			return fmt.Errorf("backfill: %w", err)
 		}
-		view := "CREATE MATERIALIZED VIEW IF NOT EXISTS " + c.database + ".device_metrics_mv TO " + c.database + ".device_metrics AS " +
-			c.deviceMetricsSelect("")
+		view := "CREATE MATERIALIZED VIEW IF NOT EXISTS " + target + "_mv TO " + target + " AS " + v.selectFn("")
 		if err := c.exec(ctx, view, nil, nil); err != nil {
 			return err
 		}
@@ -104,11 +116,11 @@ func (c *ClickHouse) ensureDeviceMetrics(ctx context.Context) error {
 	} else {
 		since = time.Unix(0, 0)
 	}
-	if err := c.exec(ctx, "INSERT INTO "+c.database+".device_metrics "+
-		c.deviceMetricsSelect("AND received_at >= {since:DateTime64(6, 'UTC')}"), map[string]string{"since": chTime(since)}, nil); err != nil {
+	if err := c.exec(ctx, "INSERT INTO "+target+" "+
+		v.selectFn("AND received_at >= {since:DateTime64(6, 'UTC')}"), map[string]string{"since": chTime(since)}, nil); err != nil {
 		return fmt.Errorf("backfill catch-up: %w", err)
 	}
-	return c.exec(ctx, "INSERT INTO "+c.database+".device_metrics_backfill (done_at) VALUES (now64(6))", nil, nil)
+	return c.exec(ctx, "INSERT INTO "+backfill+" (done_at) VALUES (now64(6))", nil, nil)
 }
 
 // DeviceMetrics reads all requested metrics of one device in one query.
@@ -132,6 +144,11 @@ func (c *ClickHouse) DeviceMetrics(ctx context.Context, q DeviceMetricsQuery) ([
 			GROUP BY name, ts, event_id
 		)
 		GROUP BY name, bucket ORDER BY name, bucket`, width, width, c.database)
+	return c.readSeries(ctx, sql, params)
+}
+
+// readSeries reads name, bucket, avg, min, max, n rows into series.
+func (c *ClickHouse) readSeries(ctx context.Context, sql string, params map[string]string) ([]MetricSeries, error) {
 	index := map[string]int{}
 	var out []MetricSeries
 	err := c.query(ctx, sql, params, func(line []byte) error {

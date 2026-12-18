@@ -81,6 +81,25 @@ Console-facing (control plane): `GET /api/v1/organizations/{org}/devices/{id}/te
 
 Older agents keep working; the Load chart appears once a device runs 0.3.4. App lifecycle events, online/offline changes, deployment history and saved warnings are described in [platform history](platform-history.md).
 
+## App data
+
+Numbers that applications on devices publish to their own streams with the SDK (for example `energy.metrics` with `{"soc_percent": 87}`) get the same treatment in a separate table, `app_metrics`, filled by the view `app_metrics_mv` (ClickHouse only):
+
+- Only events with a `device_id` and an `application_id`, on streams that do not start with `meteor.`.
+- A series is application + stream + field. Fields are top-level keys and keys one level down (`phases.l1`). Booleans count as 1 and 0. Strings, arrays and deeper objects stay in `events` and are not charted.
+- Keys must be `A-Z a-z 0-9 _ -`. At most 64 fields of at most 64 characters per event; extra fields are dropped, never the event.
+- Two applications using the same stream name stay separate.
+- First start after upgrading copies existing app events, like `device_metrics` (`app_metrics_backfill`). `DATAPLANE_RETENTION_DAYS` applies to it too.
+
+```http
+GET /internal/v1/organizations/{org}/devices/{device}/app-streams?since=2026-12-11T00:00:00Z
+GET /internal/v1/organizations/{org}/devices/{device}/app-metrics
+    ?application_id=<uuid>&stream=energy.metrics&fields=soc_percent,phases.l1
+    &start=...&end=...&bucket=15m
+```
+
+`app-streams` lists `{application_id, application, stream, fields, more_fields, last_seen}` seen since `since` (default 7 days, at most 90), most recent first, at most 20 streams of 32 fields (`more_streams` and `more_fields` count the rest). `app-metrics` answers like `metrics` above, one series per field, up to 16. With `DATAPLANE_STORAGE=postgres` or `memory` both answer `501 not_supported`.
+
 ## Requirements
 
 The history needs the NATS device path and ClickHouse: Compose profiles `nats` and `clickhouse` (plus `data-api`), Ansible `nats_enabled: true` and `dataplane_storage: clickhouse`, or Helm `nats.enabled`, `clickhouse.enabled` and `dataApi.enabled`. `make aws-up` turns those on when `services.mqtt.enabled` is true (the example configuration). Helm leaves them off. See [device event path](jetstream.md#deploy).

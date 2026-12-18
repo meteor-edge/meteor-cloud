@@ -102,7 +102,10 @@ func OpenClickHouse(ctx context.Context, o ClickHouseOptions) (*ClickHouse, erro
 	if err := c.ensureDeviceMetrics(ctx); err != nil {
 		return nil, fmt.Errorf("device metrics table: %w", err)
 	}
-	for _, table := range []string{"events", "device_metrics"} {
+	if err := c.ensureAppMetrics(ctx); err != nil {
+		return nil, fmt.Errorf("app metrics table: %w", err)
+	}
+	for _, table := range []string{"events", "device_metrics", "app_metrics"} {
 		if err := c.applyRetention(ctx, table, o.RetentionDays); err != nil {
 			return nil, fmt.Errorf("retention of %s: %w", table, err)
 		}

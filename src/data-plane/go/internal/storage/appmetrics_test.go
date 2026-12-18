@@ -1,0 +1,216 @@
+package storage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"meteorcloud/dataplane/internal/envelope"
+)
+
+func appEvent(org, dev, appID, app, id, stream string, ts time.Time, data string) *envelope.Event {
+	return &envelope.Event{ID: id, SchemaVersion: 1, Kind: envelope.KindTelemetry, Type: stream, Stream: stream,
+		OrganizationID: org, ApplicationID: appID, Application: app, DeviceID: dev, Time: ts, ReceivedAt: ts,
+		Data: json.RawMessage(data)}
+}
+
+func TestAppMetricsUnsupportedWithoutClickHouse(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemory()
+	if _, err := QueryAppStreams(ctx, m, AppStreamsQuery{}); !errors.Is(err, ErrAppMetricsUnsupported) {
+		t.Fatalf("streams: %v", err)
+	}
+	if _, err := QueryAppMetrics(ctx, m, AppMetricsQuery{Bucket: time.Minute}); !errors.Is(err, ErrAppMetricsUnsupported) {
+		t.Fatalf("metrics: %v", err)
+	}
+	split := &Split{Store: NewMemory(), Events: NewMemory()}
+	if _, err := QueryAppMetrics(ctx, split, AppMetricsQuery{Bucket: time.Minute}); !errors.Is(err, ErrAppMetricsUnsupported) {
+		t.Fatalf("split: %v", err)
+	}
+	if _, err := QueryAppMetrics(ctx, m, AppMetricsQuery{Bucket: time.Millisecond}); err == nil {
+		t.Fatal("a sub-second bucket must be refused")
+	}
+}
+
+func TestGroupAppStreamsCaps(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	var rows []appStreamRow
+	for s := 0; s < AppStreamsMax+3; s++ {
+		for f := 0; f < 2; f++ {
+			rows = append(rows, appStreamRow{ApplicationID: "a", Application: "app", Stream: fmt.Sprintf("s%d", s),
+				Field: fmt.Sprintf("f%d", f), LastSeen: now.Add(-time.Duration(s) * time.Minute)})
+		}
+	}
+	for f := 2; f < AppStreamFieldsMax+5; f++ {
+		rows = append(rows, appStreamRow{ApplicationID: "a", Stream: "s0", Field: fmt.Sprintf("f%d", f), LastSeen: now.Add(-time.Hour)})
+	}
+	// The same stream name of another application is a separate stream.
+	rows = append([]appStreamRow{{ApplicationID: "b", Application: "other", Stream: "s0", Field: "x", LastSeen: now}}, rows...)
+	got := groupAppStreams(rows)
+	if len(got.Streams) != AppStreamsMax || got.MoreStreams != 4 {
+		t.Fatalf("streams: %d more %d", len(got.Streams), got.MoreStreams)
+	}
+	if got.Streams[0].ApplicationID != "b" || got.Streams[1].ApplicationID != "a" || got.Streams[1].Stream != "s0" {
+		t.Fatalf("order: %+v", got.Streams[:2])
+	}
+	s0 := got.Streams[1]
+	if len(s0.Fields) != AppStreamFieldsMax || s0.MoreFields != 5 || !s0.LastSeen.Equal(now) {
+		t.Fatalf("fields: %d more %d last %v", len(s0.Fields), s0.MoreFields, s0.LastSeen)
+	}
+	if empty := groupAppStreams(nil); empty.Streams == nil {
+		t.Fatal("streams must be an empty list, not null")
+	}
+}
+
+func openTestClickHouse(t *testing.T, db string) *ClickHouse {
+	t.Helper()
+	url := os.Getenv("DATAPLANE_TEST_CLICKHOUSE_URL")
+	if url == "" {
+		t.Skip("DATAPLANE_TEST_CLICKHOUSE_URL is not set")
+	}
+	ch, err := OpenClickHouse(context.Background(), ClickHouseOptions{URL: url, Database: db,
+		Password: os.Getenv("DATAPLANE_TEST_CLICKHOUSE_PASSWORD"), QueryTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ch.Close)
+	return ch
+}
+
+func TestClickHouseAppMetrics(t *testing.T) {
+	ch := openTestClickHouse(t, "dataplane_app_metrics_test")
+	ctx := context.Background()
+	org, other := uuid.NewString(), uuid.NewString()
+	dev, dev2 := uuid.NewString(), uuid.NewString()
+	appA, appB := uuid.NewString(), uuid.NewString()
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
+	many := map[string]int{}
+	for i := 0; i < AppMetricsMaxFields+10; i++ {
+		many[fmt.Sprintf("k%03d", i)] = i
+	}
+	manyJSON, _ := json.Marshal(many)
+	batch := []*envelope.Event{
+		appEvent(org, dev, appA, "energy", "a1", "energy.metrics", base,
+			`{"soc_percent":80,"charging":true,"mode":"eco","phases":{"l1":230,"l2":"x","deep":{"v":1}},"list":[1,2],"bad key":1}`),
+		appEvent(org, dev, appA, "energy", "a2", "energy.metrics", base.Add(30*time.Second), `{"soc_percent":90,"charging":false}`),
+		// The same stream name from another application stays separate.
+		appEvent(org, dev, appB, "solar", "b1", "energy.metrics", base, `{"soc_percent":10}`),
+		// Another device or organization must not leak in.
+		appEvent(org, dev2, appA, "energy", "c1", "energy.metrics", base, `{"soc_percent":1}`),
+		appEvent(other, dev, appA, "energy", "d1", "energy.metrics", base, `{"soc_percent":1}`),
+		// Platform streams and events without a device are not app metrics.
+		appEvent(org, dev, appA, "energy", "p1", DeviceMetricsStream, base, `{"cpu_percent":50}`),
+		appEvent(org, "", appA, "energy", "n1", "energy.metrics", base, `{"soc_percent":5}`),
+		// Too many fields: the first AppMetricsMaxFields are kept.
+		appEvent(org, dev, appA, "energy", "w1", "wide.stream", base, string(manyJSON)),
+		appEvent(org, dev, appA, "energy", "l1", "long.stream", base, `{"`+strings.Repeat("x", AppMetricsMaxFieldLen+1)+`":1,"ok":2}`),
+	}
+	if _, err := ch.InsertEvents(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	q := AppMetricsQuery{OrganizationID: org, DeviceID: dev, ApplicationID: appA, Stream: "energy.metrics",
+		Fields: []string{"soc_percent", "charging", "phases.l1", "phases.l2", "mode", "phases.deep.v"},
+		Start:  base, End: base.Add(time.Hour), Bucket: time.Hour}
+	got, err := QueryAppMetrics(ctx, ch, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 6 {
+		t.Fatalf("one series per field: %+v", got)
+	}
+	want := map[string]float64{"soc_percent": 85, "charging": 0.5, "phases.l1": 230}
+	for _, s := range got {
+		w, ok := want[s.Name]
+		if !ok {
+			if len(s.Points) != 0 {
+				t.Fatalf("%s is not numeric or too deep: %+v", s.Name, s.Points)
+			}
+			continue
+		}
+		if len(s.Points) != 1 || s.Points[0].Avg != w {
+			t.Fatalf("%s: %+v", s.Name, s.Points)
+		}
+	}
+	q.ApplicationID = appB
+	q.Fields = []string{"soc_percent"}
+	if got, _ := QueryAppMetrics(ctx, ch, q); len(got[0].Points) != 1 || got[0].Points[0].Avg != 10 {
+		t.Fatalf("other application: %+v", got)
+	}
+
+	res, err := QueryAppStreams(ctx, ch, AppStreamsQuery{OrganizationID: org, DeviceID: dev, Since: base.Add(-time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]AppStream{}
+	for _, s := range res.Streams {
+		byKey[s.Application+"/"+s.Stream] = s
+	}
+	if len(byKey) != 4 || res.MoreStreams != 0 {
+		t.Fatalf("streams: %+v", res.Streams)
+	}
+	energy := byKey["energy/energy.metrics"]
+	// Most recently seen first: phases.l1 only came in the older event.
+	if strings.Join(energy.Fields, ",") != "charging,soc_percent,phases.l1" || energy.ApplicationID != appA {
+		t.Fatalf("energy fields: %+v", energy)
+	}
+	if f := byKey["solar/energy.metrics"].Fields; len(f) != 1 || f[0] != "soc_percent" {
+		t.Fatalf("solar: %+v", f)
+	}
+	if w := byKey["energy/wide.stream"]; len(w.Fields)+w.MoreFields != AppMetricsMaxFields {
+		t.Fatalf("wide stream keeps %d fields: %d+%d", AppMetricsMaxFields, len(w.Fields), w.MoreFields)
+	}
+	if l := byKey["energy/long.stream"].Fields; len(l) != 1 || l[0] != "ok" {
+		t.Fatalf("too long a field is dropped, not the event: %+v", l)
+	}
+	// Discovery is bounded in time.
+	if res, _ := QueryAppStreams(ctx, ch, AppStreamsQuery{OrganizationID: org, DeviceID: dev, Since: base.Add(time.Minute)}); len(res.Streams) != 0 {
+		t.Fatalf("since: %+v", res.Streams)
+	}
+}
+
+// App events stored before the view existed are copied once when it is created,
+// and duplicates do not skew a bucket.
+func TestClickHouseAppMetricsBackfill(t *testing.T) {
+	db := "dataplane_app_backfill_test"
+	ch := openTestClickHouse(t, db)
+	ctx := context.Background()
+	if err := ch.exec(ctx, "DROP VIEW IF EXISTS "+db+".app_metrics_mv", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"app_metrics", "app_metrics_backfill"} {
+		if err := ch.exec(ctx, "TRUNCATE TABLE "+db+"."+table, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	org, dev, app := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
+	if _, err := ch.InsertEvents(ctx, []*envelope.Event{appEvent(org, dev, app, "energy", "old", "energy.metrics", base, `{"soc":10}`)}); err != nil {
+		t.Fatal(err)
+	}
+	again := openTestClickHouse(t, db)
+	if _, err := again.InsertEvents(ctx, []*envelope.Event{appEvent(org, dev, app, "energy", "new", "energy.metrics", base.Add(time.Minute), `{"soc":20}`)}); err != nil {
+		t.Fatal(err)
+	}
+	q := AppMetricsQuery{OrganizationID: org, DeviceID: dev, ApplicationID: app, Stream: "energy.metrics", Fields: []string{"soc"},
+		Start: base, End: base.Add(time.Hour), Bucket: time.Hour}
+	got, err := again.AppMetrics(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Points[0].Avg != 15 || got[0].Points[0].Count != 2 {
+		t.Fatalf("backfill + view: %+v", got)
+	}
+	if err := again.exec(ctx, "INSERT INTO "+db+".app_metrics "+again.appMetricsSelect(""), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := again.AppMetrics(ctx, q); got[0].Points[0].Avg != 15 || got[0].Points[0].Count != 2 {
+		t.Fatalf("duplicates must not skew the bucket: %+v", got)
+	}
+}
