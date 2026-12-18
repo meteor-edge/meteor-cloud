@@ -148,7 +148,9 @@ func TestForwardGetsOnlyNewlyStoredEventsAndNeverFailsTheWrite(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
 	fail := false
-	p, _, _, live := setup(t, Config{Forward: func(_ context.Context, evs []*envelope.Event) error {
+	// One worker: live delivery happens after Submit returns, so with several
+	// workers a later batch could be delivered first.
+	p, _, _, live := setup(t, Config{Workers: 1, Forward: func(_ context.Context, evs []*envelope.Event) error {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, e := range evs {

@@ -218,6 +218,9 @@ func run() error {
 func appEventForwarder(metrics *observability.Metrics, outbox appevents.Outbox, log *slog.Logger) (*appevents.Forwarder, func(), error) {
 	e := &natsjs.Env{}
 	connCfg := natsjs.LoadConnConfig(e, "data-api", "NATS_DATAAPI")
+	if connCfg.User == "" && connCfg.CredsFile == "" {
+		connCfg.User = "dataapi" // the user in the shipped nats.conf
+	}
 	stream := e.String("NATS_STREAM_NAME", natsjs.DefaultStream)
 	maxOutbox := e.Int("DATAPLANE_APP_EVENTS_OUTBOX_MAX", 1_000_000)
 	if e.Err != nil {

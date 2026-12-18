@@ -48,6 +48,9 @@ spec:
         {{- include "meteorcloud.selectorLabels" (dict "ctx" . "component" "nats") | nindent 8 }}
       annotations:
         checksum/nats-conf: {{ .Files.Get "files/nats/nats.conf" | sha256sum }}
+        # NATS reads the passwords at start: restart it when the data API's changes,
+        # so the two never disagree (with secrets.existingSecret, restart it yourself).
+        checksum/nats-dataapi: {{ .Values.nats.passwords.dataapi | default "" | sha256sum }}
     spec:
       automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
