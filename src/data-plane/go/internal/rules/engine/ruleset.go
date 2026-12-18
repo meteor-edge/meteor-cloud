@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
+	"time"
 
 	"meteorcloud/dataplane/internal/rules/dsl"
 	"meteorcloud/dataplane/internal/rules/eval"
+	"meteorcloud/dataplane/internal/rules/state"
 )
 
 // Snapshot is what the control plane publishes for the engine
@@ -47,6 +50,27 @@ type Rule struct {
 	Prog    *eval.Program
 	Actions []dsl.Action
 	devices map[string]bool
+	// Which event sources feed the rule: platform streams (meteor.*) come from the
+	// device itself, every other stream (appStreams) from applications.
+	readsDevice bool
+	appStreams  []string
+}
+
+// reference is the newest event time of the streams that feed the rule: events
+// older than it are out of order for this rule. Device metrics use the agent's
+// clock; application streams their own newest time, from the rule's application
+// only when it has one.
+func (r *Rule) reference(cur *state.Cursor) time.Time {
+	var out time.Time
+	if r.readsDevice {
+		out = cur.Watermark
+	}
+	for _, s := range r.appStreams {
+		if t := cur.AppStreamWatermark(r.Def.Scope.ApplicationID, s); t.After(out) {
+			out = t
+		}
+	}
+	return out
 }
 
 // Matches reports whether the rule applies to a device.
@@ -94,14 +118,22 @@ type RuleSet struct {
 	byOrg    map[string][]*Rule
 	platform []*Rule
 	devices  map[string]*Device
-	Errors   []RuleError
+	// streams read by each organization's rules; key "" holds platform rules'.
+	streams map[string]map[string]bool
+	Errors  []RuleError
+}
+
+// ReadsStream reports whether any enabled rule that can see the organization's
+// events reads the stream. False lets a caller skip an event before decoding it.
+func (rs *RuleSet) ReadsStream(orgID, stream string) bool {
+	return rs.streams[orgID][stream] || rs.streams[""][stream]
 }
 
 // CompileSnapshot builds a RuleSet. A rule that fails validation is skipped and
 // reported, never half-loaded; the rest still load.
 func CompileSnapshot(s *Snapshot, lim dsl.Limits) *RuleSet {
 	rs := &RuleSet{Version: s.Version, byID: map[string]*Rule{}, byOrg: map[string][]*Rule{},
-		devices: make(map[string]*Device, len(s.Devices))}
+		devices: make(map[string]*Device, len(s.Devices)), streams: map[string]map[string]bool{}}
 	for i := range s.Devices {
 		d := s.Devices[i]
 		d.Labels = maps.Clone(d.Labels)
@@ -117,6 +149,12 @@ func CompileSnapshot(s *Snapshot, lim dsl.Limits) *RuleSet {
 			continue
 		}
 		rs.byID[r.ID] = r
+		if rs.streams[r.OrgID] == nil {
+			rs.streams[r.OrgID] = map[string]bool{}
+		}
+		for _, st := range r.Def.Streams() {
+			rs.streams[r.OrgID][st] = true
+		}
 		if r.OrgID == "" {
 			rs.platform = append(rs.platform, r)
 		} else {
@@ -154,6 +192,13 @@ func CompileRule(rec RuleRecord, lim dsl.Limits) (*Rule, error) {
 	for _, id := range def.Scope.DeviceIDs {
 		r.devices[id] = true
 	}
+	for _, s := range def.Streams() {
+		if dsl.PlatformStream(s) {
+			r.readsDevice = true
+		} else if !slices.Contains(r.appStreams, s) {
+			r.appStreams = append(r.appStreams, s)
+		}
+	}
 	return r, nil
 }
 
@@ -173,10 +218,13 @@ func (rs *RuleSet) Rule(id string) (*Rule, bool) {
 func (rs *RuleSet) Len() int { return len(rs.byID) }
 
 // Candidates returns the rules that apply to a device and read the stream.
-func (rs *RuleSet) Candidates(d *Device, stream string) []*Rule {
+func (rs *RuleSet) Candidates(d *Device, stream, applicationID string) []*Rule {
 	var out []*Rule
 	for _, list := range [][]*Rule{rs.byOrg[d.OrganizationID], rs.platform} {
 		for _, r := range list {
+			if app := r.Def.Scope.ApplicationID; app != "" && app != applicationID {
+				continue // the rule reads one application's events only
+			}
 			if r.Prog.Reads(stream) && r.Matches(d) {
 				out = append(out, r)
 			}

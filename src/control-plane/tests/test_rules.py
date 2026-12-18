@@ -641,3 +641,57 @@ def test_stream_warnings_only_read_stream_places_and_flag_absence_on_sources():
         deep = {"type": "not", "condition": deep}
     assert stream_warnings({"condition": deep}) == []
     assert stream_warnings("nope") == []
+
+
+def test_stream_warnings_with_app_events_on_only_flag_unknown_platform_streams():
+    from app.rules.definition import UNRECEIVED_APP_STREAM, UNRECEIVED_STREAM, stream_warnings
+
+    definition = _definition(source={"streams": ["heating.metrics", "meteor.device.metric"]})
+    off = stream_warnings(definition)
+    assert [(w.path, w.message) for w in off] == [
+        ("source.streams[0]", UNRECEIVED_APP_STREAM),
+        ("source.streams[1]", UNRECEIVED_STREAM),
+    ]
+    # App events on: the app stream works; a misspelt platform stream still never does.
+    on = stream_warnings(definition, app_events=True)
+    assert [(w.path, w.message) for w in on] == [("source.streams[1]", UNRECEIVED_STREAM)]
+
+
+def test_app_absence_without_application_warns_when_app_events_are_on():
+    from app.rules.definition import APP_ABSENCE_EVERY_DEVICE, stream_warnings
+
+    absence = {"type": "absence", "duration": "10m"}
+    on_sources = _definition(source={"streams": ["heating.metrics"]}, condition=absence)
+    own = _definition(condition={**absence, "streams": ["meteor.device.metrics", "heating.metrics"]})
+    assert [(w.path, w.message) for w in stream_warnings(on_sources, app_events=True)] == [
+        ("source.streams[0]", APP_ABSENCE_EVERY_DEVICE)
+    ]
+    assert [(w.path, w.message) for w in stream_warnings(own, app_events=True)] == [
+        ("condition.streams[1]", APP_ABSENCE_EVERY_DEVICE)
+    ]
+    # With an application the absence watches only devices that run it.
+    scoped = {**on_sources, "scope": {"type": "organization", "application_id": "app-1"}}
+    assert stream_warnings(scoped, app_events=True) == []
+    # Not an absence: nothing to warn about.
+    assert stream_warnings(_definition(source={"streams": ["heating.metrics"]}), app_events=True) == []
+
+
+def test_scope_application_id_is_validated_and_canonical():
+    from app.rules.definition import normalize_definition, validate_definition
+
+    app_id = "6F1C2D3E-0000-4000-8000-000000000001"
+    app_source = {"streams": ["heating.metrics"]}
+    definition = normalize_definition(
+        _definition(scope={"type": "organization", "application_id": app_id}, source=app_source)
+    )
+    assert validate_definition(definition)["scope"]["application_id"] == app_id.lower()
+    with pytest.raises(RuleDefinitionError) as err:
+        bad_scope = {"type": "organization", "application_id": "not an id"}
+        validate_definition(_definition(scope=bad_scope, source=app_source))
+    assert any(p.path == "scope.application_id" for p in err.value.problems)
+    # An application never publishes device streams: the default source included.
+    for source in (None, {"streams": ["heating.metrics", "meteor.device.status"]}):
+        extra = {"source": source} if source else {}
+        with pytest.raises(RuleDefinitionError) as err:
+            validate_definition(_definition(scope={"type": "organization", "application_id": app_id}, **extra))
+        assert any("device stream" in p.message for p in err.value.problems)

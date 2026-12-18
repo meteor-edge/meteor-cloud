@@ -164,6 +164,25 @@ func (e *Engine) Apply(rs *RuleSet) *RuleSet {
 	return old
 }
 
+// WantsStream reports whether an enabled rule reads the stream for the
+// organization; an event it does not want is counted as dropped ("no_rules").
+// Before the first snapshot it says yes, so Handle reports ErrNotReady.
+func (e *Engine) WantsStream(orgID, stream string) bool {
+	rs := e.rules.Load()
+	if rs == nil || rs.ReadsStream(orgID, stream) {
+		return true
+	}
+	e.metrics.EventsReceived.Inc()
+	e.metrics.EventsDropped.WithLabelValues("no_rules").Inc()
+	return false
+}
+
+// Drop counts an event that was not evaluated, by reason.
+func (e *Engine) Drop(reason string) {
+	e.metrics.EventsReceived.Inc()
+	e.metrics.EventsDropped.WithLabelValues(reason).Inc()
+}
+
 // Handle evaluates one event. nil means the event is fully processed (or was a
 // duplicate, or is not relevant) and may be acknowledged. An error wrapping
 // ErrPermanent must not be retried; any other error should be retried later.
@@ -221,7 +240,7 @@ func (e *Engine) candidates(rs *RuleSet, ev *eval.Event) (*Device, []*Rule) {
 			"device_id", logSafe(ev.DeviceID), "event_id", logSafe(ev.ID))
 		return nil, nil
 	}
-	cands := rs.Candidates(dev, ev.Stream)
+	cands := rs.Candidates(dev, ev.Stream, ev.ApplicationID)
 	if len(cands) == 0 {
 		e.metrics.EventsDropped.WithLabelValues("no_rules").Inc()
 	}
@@ -237,7 +256,7 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 	if cur == nil {
 		cur = &state.Cursor{DeviceID: ev.DeviceID, OrgID: ev.OrgID}
 	}
-	if cur.Seen(ev.ID) {
+	if cur.SeenFrom(ev.ApplicationID, ev.ID) {
 		e.metrics.EventsDropped.WithLabelValues("duplicate").Inc()
 		return nil
 	}
@@ -250,16 +269,18 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 		e.metrics.StateErrors.WithLabelValues("load").Inc()
 		return err
 	}
-	ooo := ev.Time.Before(cur.Watermark)
-	frontier := ev.Time
-	if ooo {
-		frontier = cur.Watermark
-	}
 	wall := e.clock.Now()
 	batch := &state.Batch{Cursor: cur}
 	var trans []pending
 	for _, r := range cands {
-		if ev.Time.Before(cur.Watermark.Add(-r.Def.LateBy())) {
+		// Time is measured against the sources that feed this rule only.
+		ref := r.reference(cur)
+		ooo := ev.Time.Before(ref)
+		frontier := ev.Time
+		if ooo {
+			frontier = ref
+		}
+		if ev.Time.Before(ref.Add(-r.Def.LateBy())) {
 			e.metrics.EventsDropped.WithLabelValues("late").Inc()
 			continue
 		}
@@ -286,11 +307,7 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 			trans = append(trans, pending{r, st, t})
 		}
 	}
-	cur.Remember(ev.ID)
-	if ev.Time.After(cur.Watermark) {
-		cur.Watermark = ev.Time
-	}
-	cur.LastSeen = wall
+	cur.Record(ev.ApplicationID, ev.Stream, ev.ID, ev.Time, wall)
 	e.enqueue(batch, trans)
 	if err := e.commits.commit(ctx, batch); err != nil {
 		return err

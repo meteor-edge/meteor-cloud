@@ -205,6 +205,9 @@ class Settings(BaseSettings):
     data_plane_internal_token: str = Field(default="", alias="DATA_PLANE_INTERNAL_TOKEN")
     # Internal API of the rule processor (rule tests, evaluation status). Empty: those routes answer 503.
     rules_engine_url: str = Field(default="", alias="RULES_ENGINE_URL")
+    # True when the data API publishes app events to JetStream (DATAPLANE_APP_EVENTS_NATS), so
+    # rules on application streams work; false only adds a warning to such rules.
+    rules_app_events: bool = Field(default=False, alias="RULES_APP_EVENTS")
     # Seconds between sends of the platform history outbox (deployment changes) to the data plane.
     history_relay_interval_seconds: float = Field(default=5.0, gt=0, le=300, alias="HISTORY_RELAY_INTERVAL_SECONDS")
     # Lifetime of credentials the device agent mints for deployed workloads.

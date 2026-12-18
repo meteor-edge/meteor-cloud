@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 
+from app.core.config import get_settings
 from app.identity.dependencies import CurrentUser
 from app.rules.definition import stream_warnings
 from app.rules.dependencies import RuleSvc
@@ -61,7 +62,10 @@ def _view(service: RuleService, rule: Rule) -> RuleResponse:
         created_by_user_id=rule.created_by_user_id,
         created_at=rule.created_at,
         updated_at=rule.updated_at,
-        warnings=[ProblemResponse(path=w.path, message=w.message) for w in stream_warnings(definition)],
+        warnings=[
+            ProblemResponse(path=w.path, message=w.message)
+            for w in stream_warnings(definition, app_events=get_settings().rules_app_events)
+        ],
     )
 
 

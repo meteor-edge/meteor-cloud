@@ -46,7 +46,10 @@ durations are between `1s` and `24h`.
 ```
 
 Every type accepts `labels`: an object of device labels that must all match
-(`{"env": "production"}`). `platform` rules belong to no organization, apply to
+(`{"env": "production"}`), and `application_id`: the rule then reads only that
+application's events (its own streams, published through the SDK), not the device's
+own or another application's on the same stream name. Such a rule must name its streams
+in `source.streams`, and none of the streams it reads may be a `meteor.*` stream. `platform` rules belong to no organization, apply to
 every organization and are accepted only from platform administrators. An
 organization rule only ever sees that organization's devices; the engine
 re-checks the organization of every event against the device index.
