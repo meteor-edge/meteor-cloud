@@ -1039,3 +1039,45 @@ func TestInternalOnlineDevices(t *testing.T) {
 		t.Fatalf("too many buckets: %d", code)
 	}
 }
+
+func TestInternalAppMetricsValidationAndPostgresStore(t *testing.T) {
+	e := newEnv(t, nil)
+	base := "/internal/v1/organizations/" + orgA + "/devices/" + dev1
+	app := "eeeeeeee-0000-0000-0000-000000000001"
+	ok := base + "/app-metrics?application_id=" + app + "&stream=energy.metrics&fields=soc_percent,phases.l1"
+	if code, _ := e.internal("GET", ok, "wrong", nil); code != 401 {
+		t.Fatalf("wrong token: %d", code)
+	}
+	if code, _ := e.request(e.public.URL, "GET", ok, map[string]string{"X-Data-Plane-Internal-Token": internalTok}, nil); code != 404 {
+		t.Fatalf("internal route must not exist on the public listener: %d", code)
+	}
+	// The memory store, like PostgreSQL, has no app metrics table: a clear 501.
+	if code, body := e.internal("GET", ok, internalTok, nil); code != 501 || body["error"].(map[string]any)["code"] != "not_supported" {
+		t.Fatalf("unsupported store: %d %v", code, body)
+	}
+	if code, body := e.internal("GET", base+"/app-streams", internalTok, nil); code != 501 {
+		t.Fatalf("unsupported store, discovery: %d %v", code, body)
+	}
+	for _, q := range []string{
+		"?stream=energy.metrics&fields=a",                                   // no application
+		"?application_id=app-1&stream=energy.metrics&fields=a",              // not a UUID
+		"?application_id=" + app + "&fields=a",                              // no stream
+		"?application_id=" + app + "&stream=meteor.device.metrics&fields=a", // platform stream
+		"?application_id=" + app + "&stream=energy.metrics",                 // no fields
+		"?application_id=" + app + "&stream=energy.metrics&fields=a.b.c",    // too deep
+		"?application_id=" + app + "&stream=energy.metrics&fields=bad%20key",
+		"?application_id=" + app + "&stream=energy.metrics&fields=a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q",
+		"?application_id=" + app + "&stream=energy.metrics&fields=a&bucket=1500ms",
+		"?application_id=" + app + "&stream=energy.metrics&fields=a&start=2026-01-01T00:00:00Z&end=2026-11-01T00:00:00Z&bucket=1m",
+	} {
+		if code, _ := e.internal("GET", base+"/app-metrics"+q, internalTok, nil); code != 400 {
+			t.Fatalf("%s must be refused: %d", q, code)
+		}
+	}
+	if code, _ := e.internal("GET", base+"/app-streams?since=yesterday", internalTok, nil); code != 400 {
+		t.Fatalf("since must be a time: %d", code)
+	}
+	if code, _ := e.internal("GET", "/internal/v1/organizations/"+orgA+"/devices/nope/app-streams", internalTok, nil); code != 400 {
+		t.Fatalf("device must be a UUID: %d", code)
+	}
+}

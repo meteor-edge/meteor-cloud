@@ -46,6 +46,9 @@ func retentionEvents(org string) []*envelope.Event {
 	ev := func(id, stream string, ts time.Time, data string) *envelope.Event {
 		e := event(org, id, stream, ts, data)
 		e.DeviceID = "dev-1"
+		if stream == "energy.power" {
+			e.ApplicationID = "app-1" // its numbers go to app_metrics too
+		}
 		return e
 	}
 	return []*envelope.Event{
@@ -195,11 +198,15 @@ func TestClickHouseExpireDropsWholePartitions(t *testing.T) {
 	if n := countRows(t, ch, "SELECT count() AS n FROM "+ch.database+".device_metrics"); n != 4 {
 		t.Fatalf("device_metrics rows: %d, want 4", n)
 	}
+	// app_metrics follows the app class (90 days): app-new's week stays.
+	if n := countRows(t, ch, "SELECT count() AS n FROM "+ch.database+".app_metrics"); n != 1 {
+		t.Fatalf("app_metrics rows: %d, want 1", n)
+	}
 	got := map[string]Expired{}
 	for _, e := range res.Removed {
 		got[e.Table+"/"+string(e.Class)] = e
 	}
-	for key, rows := range map[string]int64{"events/metric_snapshots": 2, "events/device_logs": 1, "events/app": 2, "device_metrics/metrics": 2} {
+	for key, rows := range map[string]int64{"events/metric_snapshots": 2, "events/device_logs": 1, "events/app": 2, "device_metrics/metrics": 2, "app_metrics/app": 1} {
 		if e := got[key]; e.Rows != rows || e.Partitions < 1 {
 			t.Fatalf("%s: %+v (all: %+v)", key, e, res.Removed)
 		}

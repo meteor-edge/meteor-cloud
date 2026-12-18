@@ -355,7 +355,7 @@ func (c *ClickHouse) columns(ctx context.Context, table string) (map[string]bool
 }
 
 // Partition names as system.parts shows them: ('history','2026-12-14') for events,
-// 2026-12-14 for device_metrics (the Monday the week starts on) and
+// 2026-12-14 for device_metrics and app_metrics (the Monday the week starts on) and
 // device_metrics_1h (the first day of the month).
 var (
 	eventsPartition  = regexp.MustCompile(`^\('([a-z_]+)','(\d{4}-\d{2}-\d{2})'\)$`)
@@ -372,6 +372,8 @@ func partitionSpan(table, partition string) (class RetentionClass, start, end ti
 		class, day = RetentionClass(m[1]), m[2]
 	case table == "device_metrics" && d != nil:
 		class, day = ClassMetrics, d[1]
+	case table == "app_metrics" && d != nil:
+		class, day = ClassApp, d[1]
 	case table == "device_metrics_1h" && d != nil:
 		class, day = ClassMetrics1h, d[1]
 	default:
@@ -412,7 +414,7 @@ func (c *ClickHouse) dropExpired(ctx context.Context, r Retention, now, rolled t
 	}
 	var parts []part
 	err := c.query(ctx, `SELECT table, partition_id, any(partition) AS partition, toInt64(sum(rows)) AS rows FROM system.parts
-		WHERE database = {db:String} AND active AND table IN ('events', 'device_metrics', 'device_metrics_1h')
+		WHERE database = {db:String} AND active AND table IN ('events', 'device_metrics', 'device_metrics_1h', 'app_metrics')
 		GROUP BY table, partition_id ORDER BY table, partition`, map[string]string{"db": c.database}, func(line []byte) error {
 		var p part
 		if err := json.Unmarshal(line, &p); err != nil {
@@ -425,7 +427,7 @@ func (c *ClickHouse) dropExpired(ctx context.Context, r Retention, now, rolled t
 		return ExpireResult{}, err
 	}
 	res := ExpireResult{Oldest: map[RetentionClass]time.Time{}}
-	removed := map[RetentionClass]*Expired{} // a class lives in one table
+	removed := map[string]*Expired{} // by class and table: app rows live in events and app_metrics
 	for _, p := range parts {
 		class, start, end, ok := partitionSpan(p.Table, p.Partition)
 		if !ok || !partitionID.MatchString(p.ID) {
@@ -444,17 +446,20 @@ func (c *ClickHouse) dropExpired(ctx context.Context, r Retention, now, rolled t
 		if err := c.exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s DROP PARTITION ID '%s'", c.database, p.Table, p.ID), nil, nil); err != nil {
 			return res, fmt.Errorf("drop %s partition %s: %w", p.Table, p.Partition, err)
 		}
-		e := removed[class]
+		key := string(class) + "/" + p.Table
+		e := removed[key]
 		if e == nil {
 			e = &Expired{Class: class, Table: p.Table}
-			removed[class] = e
+			removed[key] = e
 		}
 		e.Partitions++
 		e.Rows += p.Rows
 	}
 	for _, class := range retentionClasses {
-		if e := removed[class]; e != nil {
-			res.Removed = append(res.Removed, *e)
+		for _, table := range []string{"events", "device_metrics", "device_metrics_1h", "app_metrics"} {
+			if e := removed[string(class)+"/"+table]; e != nil {
+				res.Removed = append(res.Removed, *e)
+			}
 		}
 	}
 	return res, nil

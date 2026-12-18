@@ -88,6 +88,11 @@ func (c *ClickHouse) deviceMetrics(ctx context.Context, q DeviceMetricsQuery, ro
 			)%s
 		)
 		GROUP BY name, bucket ORDER BY name, bucket`, width, width, c.database, rawWhere, hourly)
+	return c.readSeries(ctx, sql, params)
+}
+
+// readSeries reads name, bucket, avg, min, max, n rows into series.
+func (c *ClickHouse) readSeries(ctx context.Context, sql string, params map[string]string) ([]MetricSeries, error) {
 	index := map[string]int{}
 	var out []MetricSeries
 	err := c.query(ctx, sql, params, func(line []byte) error {
