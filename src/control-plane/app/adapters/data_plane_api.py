@@ -44,7 +44,7 @@ class DataPlaneHttpApi:
     ) -> dict[str, Any]:
         query = urllib.parse.urlencode(params)
         path = f"/internal/v1/organizations/{organization_id}/devices/{device_id}/app-streams?{query}"
-        result = self._request("GET", path, None)
+        result = self._request("GET", path, None, not_supported_ok=True)
         assert result is not None
         return result
 
@@ -53,7 +53,7 @@ class DataPlaneHttpApi:
     ) -> dict[str, Any]:
         query = urllib.parse.urlencode(params)
         path = f"/internal/v1/organizations/{organization_id}/devices/{device_id}/app-metrics?{query}"
-        result = self._request("GET", path, None)
+        result = self._request("GET", path, None, not_supported_ok=True)
         assert result is not None
         return result
 
@@ -75,7 +75,13 @@ class DataPlaneHttpApi:
         return result
 
     def _request(
-        self, method: str, path: str, body: dict[str, Any] | None, *, missing_ok: bool = False
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None,
+        *,
+        missing_ok: bool = False,
+        not_supported_ok: bool = False,
     ) -> dict[str, Any] | None:
         request = urllib.request.Request(
             f"{self._base}{path}",
@@ -94,7 +100,7 @@ class DataPlaneHttpApi:
                 detail = json.loads(exc.read().decode("utf-8")).get("error", {}).get("message", "")
             except Exception:
                 pass
-            if exc.code == 501:
+            if exc.code == 501 and not_supported_ok:
                 # The data plane's store lacks the feature (app charts without ClickHouse).
                 raise AppError(
                     "data_plane_not_supported",

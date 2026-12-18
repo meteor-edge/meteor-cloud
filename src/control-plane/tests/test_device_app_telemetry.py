@@ -136,6 +136,8 @@ def test_app_telemetry_series(client: TestClient, db_session: Session) -> None:
     for bad in (
         f"?application_id={app_id}&stream=meteor.device.metrics&fields=cpu_percent",
         f"?application_id={app_id}&stream=Energy&fields=a",
+        f"?application_id={app_id}&stream=meteor%0A&fields=a",
+        f"?application_id={app_id}&stream=energy.metrics&fields=a%0A",
         f"?application_id={app_id}&stream=energy.metrics&fields=a.b.c",
         f"?application_id={app_id}&stream=energy.metrics&fields=" + ",".join(f"f{i}" for i in range(17)),
         f"?application_id={app_id}&stream=energy.metrics&fields=,",
@@ -166,4 +168,15 @@ def test_adapter_passes_not_supported_through(monkeypatch: pytest.MonkeyPatch) -
     api = DataPlaneHttpApi(SimpleNamespace(data_plane_api_url="http://data-plane:8092", data_plane_internal_token="t"))
     with pytest.raises(AppError) as err:
         api.get_device_app_streams(organization_id=uuid.uuid4(), device_id=uuid.uuid4(), params={"since": "x"})
-    assert err.value.status_code == 501 and "ClickHouse" in err.value.message
+    assert err.value.status_code == 501 and "ClickHouse" in str(err.value)
+
+    # Other calls keep mapping a 501 to a data plane error.
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda request, timeout: (_ for _ in ()).throw(
+            urllib.error.HTTPError(request.full_url, 501, "Not Implemented", {}, io.BytesIO(b"{}"))
+        ),
+    )
+    with pytest.raises(AppError) as err:
+        api.list_events(organization_id=uuid.uuid4(), params={})
+    assert err.value.status_code == 502

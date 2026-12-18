@@ -15,8 +15,6 @@ import uuid
 from datetime import datetime
 
 from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from app.applications.models import Application
 from app.core.exceptions import AppError
@@ -75,7 +73,7 @@ def _iso(t: datetime) -> str:
 
 def list_device_app_streams(
     data_plane: DataPlaneApi | None,
-    session: Session,
+    applications: list[Application],
     *,
     organization_id: uuid.UUID,
     device_id: uuid.UUID,
@@ -84,7 +82,8 @@ def list_device_app_streams(
 ) -> DeviceAppStreamsResponse:
     """Streams and numeric fields the device's applications sent in the range.
 
-    Caller must already have checked that the user may read the device.
+    Caller must already have checked that the user may read the device and the
+    organization's applications; ``applications`` are those applications.
     """
     api = _require(data_plane)
     window, _ = RANGES[range_]
@@ -93,20 +92,7 @@ def list_device_app_streams(
         organization_id=organization_id, device_id=device_id, params={"since": _iso(since)}
     )
     raw = body.get("streams", [])
-    ids: set[uuid.UUID] = set()
-    for item in raw:
-        try:
-            ids.add(uuid.UUID(str(item.get("application_id"))))
-        except ValueError:
-            continue
-    names: dict[uuid.UUID, str] = {}
-    if ids:
-        rows = session.execute(
-            select(Application.id, Application.name).where(
-                Application.organization_id == organization_id, Application.id.in_(ids)
-            )
-        )
-        names = {row.id: row.name for row in rows}
+    names = {app.id: app.name for app in applications}
     streams = []
     for item in raw:
         try:
@@ -140,7 +126,7 @@ def parse_fields(raw: str) -> list[str]:
     if len(fields) > MAX_FIELDS:
         raise AppError("invalid_fields", f"At most {MAX_FIELDS} fields per request.", status_code=422)
     for field in fields:
-        if not FIELD.match(field):
+        if not FIELD.fullmatch(field):
             raise AppError(
                 "invalid_fields",
                 f"{field!r} is not a field: use A-Z a-z 0-9 _ - with at most one '.' for a nested key.",
@@ -162,10 +148,11 @@ def get_device_app_telemetry(
 ) -> DeviceAppTelemetryResponse:
     """Bucketed series of fields of one application stream on one device.
 
-    Caller must already have checked that the user may read the device.
+    Caller must already have checked that the user may read the device and the
+    organization's applications.
     """
     api = _require(data_plane)
-    if len(stream) > 128 or not STREAM.match(stream) or stream == "meteor" or stream.startswith("meteor."):
+    if len(stream) > 128 or not STREAM.fullmatch(stream) or stream == "meteor" or stream.startswith("meteor."):
         raise AppError("invalid_stream", f"{stream!r} is not an application stream.", status_code=422)
     window, bucket = RANGES[range_]
     end = now.replace(microsecond=0)

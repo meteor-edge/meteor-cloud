@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.applications.dependencies import get_data_plane_api
+from app.applications.dependencies import ApplicationSvc, get_data_plane_api
 from app.core.database import get_db
 from app.deployments.software_dependencies import DeviceSoftwareSvc
 from app.deployments.software_schemas import DeviceSoftwareDetailResponse, DeviceSoftwareResponse
@@ -465,14 +465,15 @@ def get_device_app_streams(
     device_id: uuid.UUID,
     current_user: CurrentUser,
     service: FleetSvc,
-    session: Annotated[Session, Depends(get_db)],
+    applications: ApplicationSvc,
     data_plane: Annotated[DataPlaneApi | None, Depends(get_data_plane_api)],
     range_: Annotated[TelemetryRange, Query(alias="range")] = "7d",
 ) -> DeviceAppStreamsResponse:
     """Streams and numeric fields the device's applications sent in the range (for the App data tab)."""
     service.get_device(actor=current_user, organization_id=organization_id, device_id=device_id)
+    apps = applications.list_applications(actor=current_user, organization_id=organization_id)
     return list_device_app_streams(
-        data_plane, session, organization_id=organization_id, device_id=device_id, range_=range_, now=datetime.now(UTC)
+        data_plane, apps, organization_id=organization_id, device_id=device_id, range_=range_, now=datetime.now(UTC)
     )
 
 
@@ -482,6 +483,7 @@ def get_device_app_telemetry_history(
     device_id: uuid.UUID,
     current_user: CurrentUser,
     service: FleetSvc,
+    applications: ApplicationSvc,
     data_plane: Annotated[DataPlaneApi | None, Depends(get_data_plane_api)],
     application_id: uuid.UUID,
     stream: Annotated[str, Query(min_length=1, max_length=128)],
@@ -490,6 +492,7 @@ def get_device_app_telemetry_history(
 ) -> DeviceAppTelemetryResponse:
     """History of fields of one application stream on the device, bucketed for charts."""
     service.get_device(actor=current_user, organization_id=organization_id, device_id=device_id)
+    applications.authorize_read(actor=current_user, organization_id=organization_id)
     return get_device_app_telemetry(
         data_plane,
         organization_id=organization_id,
