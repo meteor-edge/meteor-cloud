@@ -589,3 +589,35 @@ def test_integration_urls_are_bounded_and_hidden_from_readers(client: TestClient
     long = "https://a.example/" + "x" * 2031
     assert client.post(base, headers=headers, json={"name": "long", "url": long}).status_code == 422
     assert client.patch(f"{base}/{row['id']}", headers=headers, json={"url": long}).status_code == 422
+
+
+def test_rule_on_a_stream_the_engine_does_not_receive_is_saved_with_a_warning(client: TestClient, db_session: Session):
+    org, headers = _org(client, db_session)
+    definition = _definition(
+        source={"streams": ["energy.metrics", "meteor.device.metrics"]},
+        condition={
+            "type": "any",
+            "conditions": [
+                {"type": "comparison", "field": "soc_percent", "operator": "lt", "value": 10},
+                {"type": "absence", "duration": "10m", "streams": ["meteor.device.status", "energy.status"]},
+            ],
+        },
+    )
+    check = client.post(
+        f"/api/v1/organizations/{org.id}/rules/validate", headers=headers, json={"definition": definition}
+    )
+    assert check.status_code == 200, check.text
+    body = check.json()
+    assert body["valid"] is True
+    assert sorted(w["path"] for w in body["warnings"]) == ["condition.conditions[1].streams[1]", "source.streams[0]"]
+    assert "does not receive this stream" in body["warnings"][0]["message"]
+
+    rule = _rule(client, org, headers, definition)
+    assert sorted(w["path"] for w in rule["warnings"]) == ["condition.conditions[1].streams[1]", "source.streams[0]"]
+    fetched = client.get(f"/api/v1/organizations/{org.id}/rules/{rule['id']}", headers=headers).json()
+    assert len(fetched["warnings"]) == 2
+
+    # Device streams only, or no source at all (device metrics): no warning.
+    plain = _rule(client, org, headers, _definition(name="CPU", source={"streams": ["meteor.device.metrics"]}))
+    assert plain["warnings"] == []
+    assert _rule(client, org, headers, _definition(name="CPU 2"))["warnings"] == []

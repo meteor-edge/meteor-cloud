@@ -39,6 +39,7 @@ from app.rules.definition import (
     normalize_definition,
     scope_problems,
     severity_of,
+    stream_warnings,
     validate_definition,
 )
 from app.rules.engine_client import RulesEngineClient
@@ -267,6 +268,7 @@ class RuleService:
         return ValidationResult(
             valid=not problems,
             problems=[ProblemResponse(path=p.path, message=p.message) for p in problems],
+            warnings=[ProblemResponse(path=w.path, message=w.message) for w in stream_warnings(definition)],
             condition_hash=None if problems else condition_hash(definition),
         )
 

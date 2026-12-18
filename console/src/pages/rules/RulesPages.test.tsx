@@ -327,6 +327,23 @@ describe("RuleEditorPage", () => {
     expect(definition).toMatchObject({ schema_version: 1, name: "High CPU" });
   });
 
+  it("shows warnings for streams the rule engine does not receive", async () => {
+    vi.mocked(api.validateRule).mockResolvedValue({
+      valid: true,
+      problems: [],
+      warnings: [
+        { path: "source.streams[0]", message: "The rule engine does not receive this stream yet" },
+      ],
+      condition_hash: "abc",
+    });
+    editor();
+    fireEvent.click(screen.getByRole("button", { name: "Validate" }));
+    const list = await screen.findByRole("list", { name: "Warnings" });
+    expect(list).toHaveTextContent("source.streams[0]");
+    expect(list).toHaveTextContent("does not receive this stream");
+    expect(screen.getByText("The rule is valid.")).toBeInTheDocument();
+  });
+
   it("refuses invalid JSON before calling the server", async () => {
     editor();
     fireEvent.click(screen.getByRole("tab", { name: "JSON" }));

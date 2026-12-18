@@ -26,6 +26,16 @@ FUNCTIONS = ("avg", "min", "max", "sum", "count", "delta", "rate")
 ACTION_TYPES = ("alert", "webhook", "command", "notification", "platform_event")
 DEFAULT_STREAM = "meteor.device.metrics"
 
+# Streams the rule engine receives (device-ingest puts them on JetStream). App
+# streams do not reach it yet (issue #139), so a rule on them never fires.
+ENGINE_STREAMS = frozenset(
+    {"meteor.device.metrics", "meteor.device.status", "meteor.device.events", "meteor.device.logs"}
+)
+UNRECEIVED_STREAM = (
+    "The rule engine does not receive this stream yet, so the rule will never match its events. "
+    "Today it receives the device's own metrics, status, events and logs (meteor.device.*)."
+)
+
 MAX_DEPTH = 8
 MAX_NODES = 64
 MIN_WINDOW = 1.0
@@ -476,6 +486,31 @@ def scope_problems(scope: Any) -> list[Problem]:
     v = _Validator(allow_platform=False)
     v.scope(scope)
     return v.problems
+
+
+def stream_warnings(definition: Any) -> list[Problem]:
+    """Streams the definition names that the rule engine does not receive.
+
+    A warning, not an error: the rule is valid and saved, it just cannot fire yet.
+    """
+    found: list[Problem] = []
+
+    def walk(path: str, value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                sub = f"{path}.{key}" if path else str(key)
+                if key == "streams" and isinstance(item, list):
+                    for i, stream in enumerate(item):
+                        if isinstance(stream, str) and stream not in ENGINE_STREAMS:
+                            found.append(Problem(f"{sub}[{i}]", UNRECEIVED_STREAM))
+                else:
+                    walk(sub, item)
+        elif isinstance(value, list):
+            for i, item in enumerate(value):
+                walk(f"{path}[{i}]", item)
+
+    walk("", definition)
+    return found
 
 
 def validate_definition(definition: Any, *, allow_platform: bool = False) -> dict[str, Any]:

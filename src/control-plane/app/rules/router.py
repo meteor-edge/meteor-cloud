@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Query
 
 from app.identity.dependencies import CurrentUser
+from app.rules.definition import stream_warnings
 from app.rules.dependencies import RuleSvc
 from app.rules.models import Alert, AlertSilence, Rule, RuleVersion
 from app.rules.schemas import (
@@ -26,6 +27,7 @@ from app.rules.schemas import (
     LiveQuery,
     LiveResult,
     MetricResponse,
+    ProblemResponse,
     RuleResponse,
     RuleTestRequest,
     RuleVersionResponse,
@@ -46,6 +48,7 @@ Severity = Literal["info", "warning", "critical"]
 
 
 def _view(service: RuleService, rule: Rule) -> RuleResponse:
+    definition = service.definition_of(rule)
     return RuleResponse(
         id=rule.id,
         organization_id=rule.organization_id,
@@ -54,10 +57,11 @@ def _view(service: RuleService, rule: Rule) -> RuleResponse:
         current_version=rule.current_version,
         scope_type=rule.scope_type,
         severity=rule.severity,
-        definition=service.definition_of(rule),
+        definition=definition,
         created_by_user_id=rule.created_by_user_id,
         created_at=rule.created_at,
         updated_at=rule.updated_at,
+        warnings=[ProblemResponse(path=w.path, message=w.message) for w in stream_warnings(definition)],
     )
 
 

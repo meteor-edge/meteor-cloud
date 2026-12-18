@@ -138,6 +138,8 @@ export function RuleEditorPage() {
   const [eventsText, setEventsText] = useState(() => pretty(sampleEvents(form)));
   const metrics = useMetrics(organizationId);
   const [problems, setProblems] = useState<Problem[] | null>(null);
+  // From the last check or save; until then, those of the saved rule.
+  const [checkedWarnings, setWarnings] = useState<Problem[] | null>(null);
   const [preview, setPreview] = useState<DevicePreview | null>(null);
   const [steps, setSteps] = useState<TestStep[] | null>(null);
   const [localError, setLocalError] = useState("");
@@ -202,6 +204,7 @@ export function RuleEditorPage() {
     return parsed.value;
   }
 
+  const warnings = checkedWarnings ?? rule.data?.warnings ?? [];
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["rules", organizationId] });
     queryClient.invalidateQueries({ queryKey: ["rule", organizationId, ruleId] });
@@ -209,7 +212,10 @@ export function RuleEditorPage() {
   };
   const validate = useMutation({
     mutationFn: (def: RuleDefinition) => validateRule(token!, organizationId, def),
-    onSuccess: (result) => setProblems(result.problems),
+    onSuccess: (result) => {
+      setProblems(result.problems);
+      setWarnings(result.warnings ?? []);
+    },
   });
   const previewing = useMutation({
     mutationFn: (def: RuleDefinition) => previewDevices(token!, organizationId, def),
@@ -227,6 +233,7 @@ export function RuleEditorPage() {
         : updateRule(token!, organizationId, ruleId!, def),
     onSuccess: (saved) => {
       setProblems([]);
+      setWarnings(saved.warnings ?? []);
       invalidate();
       if (isNew) navigate(`/organizations/${organizationId}/rules/${saved.id}`);
     },
@@ -412,6 +419,18 @@ export function RuleEditorPage() {
             {problems.map((problem) => (
               <li key={`${problem.path}:${problem.message}`}>
                 {problem.path && <code>{problem.path}</code>} {problem.message}
+              </li>
+            ))}
+          </ul>
+        )}
+        {warnings.length > 0 && (
+          <ul
+            className="list-disc space-y-1 pl-5 text-sm text-amber-700 dark:text-amber-400"
+            aria-label="Warnings"
+          >
+            {warnings.map((warning) => (
+              <li key={`${warning.path}:${warning.message}`}>
+                {warning.path && <code>{warning.path}</code>} {warning.message}
               </li>
             ))}
           </ul>

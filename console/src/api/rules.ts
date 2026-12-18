@@ -15,6 +15,8 @@ export type Rule = {
   created_by_user_id: string | null;
   created_at: string;
   updated_at: string;
+  /** Saved, but will not work as written (e.g. a stream the rule engine does not receive). */
+  warnings?: Problem[];
 };
 
 export type RuleVersion = {
@@ -31,6 +33,7 @@ export type Problem = { path: string; message: string };
 export type ValidationResult = {
   valid: boolean;
   problems: Problem[];
+  warnings?: Problem[];
   condition_hash: string | null;
 };
 
