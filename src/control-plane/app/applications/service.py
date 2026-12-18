@@ -82,6 +82,10 @@ class ApplicationService:
             raise NotFoundError("application_not_found", "Application was not found.")
         return row
 
+    def authorize_read(self, *, actor: User, organization_id: uuid.UUID) -> None:
+        """Raise unless the actor may read applications (and their data) in the organization."""
+        self._authorize(actor, organization_id, "application.read")
+
     def list_applications(self, *, actor: User, organization_id: uuid.UUID) -> list[Application]:
         self._authorize(actor, organization_id, "application.read")
         return list(
