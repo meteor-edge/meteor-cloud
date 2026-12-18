@@ -127,7 +127,7 @@ type EventStore interface {
 	InsertEvents(ctx context.Context, events []*envelope.Event) (inserted []bool, err error)
 	QueryEvents(ctx context.Context, q Query) (events []*envelope.Event, next *Cursor, err error)
 	Aggregate(ctx context.Context, q AggregateQuery) ([]Bucket, error)
-	DeleteEventsBefore(ctx context.Context, before time.Time) (int64, error)
+	Expirer
 	Ping(ctx context.Context) error
 	Close()
 }
@@ -171,8 +171,8 @@ func (s *Split) Aggregate(ctx context.Context, q AggregateQuery) ([]Bucket, erro
 	return s.Events.Aggregate(ctx, q)
 }
 
-func (s *Split) DeleteEventsBefore(ctx context.Context, before time.Time) (int64, error) {
-	return s.Events.DeleteEventsBefore(ctx, before)
+func (s *Split) Expire(ctx context.Context, r Retention, now time.Time) (ExpireResult, error) {
+	return s.Events.Expire(ctx, r, now)
 }
 
 func (s *Split) Ping(ctx context.Context) error {

@@ -5,13 +5,15 @@ Besides the CPU, memory and disk charts ([device telemetry](device-telemetry.md)
 | What | Stream | Written by | Shown in the console |
 | --- | --- | --- | --- |
 | Online/offline changes | `meteor.device.status` | agent (online on connect) and the broker (last will: offline) | Device page, Overview tab: availability strip with uptime % and how often it went offline |
-| Devices online over time | `meteor.device.metrics` (distinct devices per bucket) | agent, every 60 s | Organization overview: **Devices online** |
+| Devices online over time | `device_metrics` (distinct devices per bucket; `meteor.device.metrics` without ClickHouse) | agent, every 60 s | Organization overview: **Devices online** |
 | Workload health changes | `meteor.software` | control plane (outbox) | Software page, **Health** tab |
 | Deployment status changes | `meteor.deployments` | control plane (outbox) | Device page, Software tab: **Deployment history** |
 | App lifecycle (started, exited with exit code, OOM kill, restarted, crash loop, health check failing/healthy, removed) | `meteor.device.events` (`app.*` types) | agent | Device page, Overview tab: **Apps** (recent changes) |
 | Per-app CPU, memory, restarts, health and health-check latency | `meteor.device.metrics` (`app.<name>.cpu`, `.mem`, `.restarts`, `.up`, `.healthy`, `.health_ms`) | agent | **Apps** table (latest values); full history in `device_metrics` |
 | Network rate, Wi-Fi signal, agent errors | `meteor.device.metrics` (`net_rx_bps`, `net_tx_bps`, `wifi_signal_dbm`, `agent_errors`) | agent | stored for charts and rules; no chart yet |
 | System warnings (journal entries at warning or worse) | `meteor.device.logs` | agent, through the root `meteorcli-logs warnings` helper | Device page, Access tab: **Saved warnings**, searchable (needs `device.logs`) |
+
+How long each of these is kept: [Data retention](operations.md#data-retention) (history 1 year, device logs and metrics 30 days by default).
 
 The console only charts what helps to understand a device quickly: one fleet chart (devices online), one strip per device (availability) and tables for the rest.
 
