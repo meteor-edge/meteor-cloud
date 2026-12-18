@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -31,6 +32,10 @@ func TestDefaultLimitPerInstance(t *testing.T) {
 		t.Fatalf("burst: %d", got)
 	}
 	// The same app on the same device with another credential shares the bucket.
+	// Cloud instances (no device) of one app share one bucket on HTTP and MQTT alike.
+	if InstanceKey(&identity.Identity{ApplicationID: "app", CredentialID: "c9"}) != InstanceKey(&identity.Identity{ApplicationID: "app"}) {
+		t.Fatal("cloud key must not depend on the credential")
+	}
 	if ok, scope := l.Allow(&identity.Identity{OrganizationID: "o", ApplicationID: "app", DeviceID: "d1", CredentialID: "c2"}, 1, 0); ok || scope != ScopeInstance {
 		t.Fatalf("same instance, new credential: %v %q", ok, scope)
 	}
@@ -94,16 +99,47 @@ func TestOrganizationCeilingDoesNotSpendInstanceTokens(t *testing.T) {
 	}
 }
 
-func TestBatchLargerThanBucketTakesTheWholeBucket(t *testing.T) {
-	l, _ := clocked(Config{PerSecond: 1, Burst: 5})
-	id := &identity.Identity{OrganizationID: "o", ApplicationID: "a", CredentialID: "c"}
+func TestBatchLargerThanTheBucketLeavesItInDebt(t *testing.T) {
+	l, now := clocked(Config{PerSecond: 5, Burst: 5})
+	id := &identity.Identity{OrganizationID: "o", ApplicationID: "a", DeviceID: "d"}
+	// The request's own token, then 499 more: passes from a full bucket.
 	if ok, _ := l.Allow(id, 1, 0); !ok {
 		t.Fatal("request")
 	}
-	if ok, _ := l.Allow(id, 99, 1); !ok {
-		t.Fatal("a batch as large as the bucket fits into a full bucket")
+	if ok, _ := l.Allow(id, 499, 1); !ok {
+		t.Fatal("a batch larger than the bucket passes from a full bucket")
+	}
+	// It cost 500 tokens at 5 per second: nothing passes for about 100 seconds.
+	*now = now.Add(99 * time.Second)
+	if ok, _ := l.Allow(id, 1, 0); ok {
+		t.Fatal("a large batch must not buy more than the rate")
+	}
+	*now = now.Add(2 * time.Second)
+	if ok, _ := l.Allow(id, 1, 0); !ok {
+		t.Fatal("paid off")
+	}
+	// From a bucket that is not full, a large batch waits.
+	if ok, _ := l.Allow(id, 1, 0); !ok {
+		t.Fatal("one more")
+	}
+	if ok, _ := l.Allow(id, 10, 1); ok {
+		t.Fatal("not full")
+	}
+}
+
+func TestNewBucketsSurviveTheIdleSweep(t *testing.T) {
+	l, _ := clocked(Config{PerSecond: 1, Burst: 1})
+	for i := 0; i <= maxBuckets; i++ {
+		l.buckets[fmt.Sprintf("old-%d", i)] = &bucket{seen: time.Time{}}
+	}
+	id := &identity.Identity{OrganizationID: "o", ApplicationID: "a", DeviceID: "new"}
+	if ok, _ := l.Allow(id, 1, 0); !ok {
+		t.Fatal("first")
 	}
 	if ok, _ := l.Allow(id, 1, 0); ok {
-		t.Fatal("the bucket is empty now")
+		t.Fatal("the new bucket must be kept, not swept and recreated full")
+	}
+	if len(l.buckets) > 10 {
+		t.Fatalf("idle buckets swept: %d left", len(l.buckets))
 	}
 }

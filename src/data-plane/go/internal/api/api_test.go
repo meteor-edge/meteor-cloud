@@ -816,12 +816,13 @@ func TestBatchContractBoundaryAndBurstSmallerThanABatch(t *testing.T) {
 		}
 		return out
 	}
-	if code, body := e.publish(tokCollector, batch(500)...); code != 200 {
-		t.Fatalf("500 messages must be accepted: %d %v", code, body)
-	}
 	if code, body := e.publish(tokCollector, batch(501)...); code != 413 || errCode(body) != "batch_too_large" {
 		t.Fatalf("501 messages must be refused: %d %v", code, body)
 	}
+	if code, body := e.publish(tokCollector, batch(500)...); code != 200 {
+		t.Fatalf("500 messages must be accepted: %d %v", code, body)
+	}
+
 }
 
 func TestBatchLargerThanBurstFitsAFullBucketAtALowRate(t *testing.T) {

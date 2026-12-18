@@ -4,10 +4,9 @@
 package ratelimit
 
 import (
+	"math"
 	"sync"
 	"time"
-
-	"golang.org/x/time/rate"
 
 	"meteorcloud/dataplane/internal/identity"
 )
@@ -17,7 +16,7 @@ type Scope string
 
 const (
 	ScopeNone         Scope = ""
-	ScopeInstance     Scope = "instance"     // one application on one device, or one cloud credential
+	ScopeInstance     Scope = "instance"     // one application on one device, or its cloud instances
 	ScopeOrganization Scope = "organization" // every application of the organization together
 )
 
@@ -44,9 +43,23 @@ type Limiter struct {
 	buckets map[string]*bucket
 }
 
+// bucket is a token bucket that may go into debt: a batch larger than the bucket
+// passes from a full bucket, and the bucket then stays empty until the whole
+// batch has been paid for at the bucket's rate. So the public batch size always
+// works, and a large batch never buys more than the rate.
 type bucket struct {
-	lim  *rate.Limiter
-	seen time.Time
+	rate   float64
+	burst  float64
+	tokens float64
+	last   time.Time
+	seen   time.Time
+}
+
+func (b *bucket) refill(now time.Time) {
+	if dt := now.Sub(b.last).Seconds(); dt > 0 {
+		b.tokens = math.Min(b.burst, b.tokens+dt*b.rate)
+	}
+	b.last = now
 }
 
 // New creates a limiter.
@@ -58,20 +71,26 @@ func New(cfg Config) *Limiter {
 func (l *Limiter) SetClock(now func() time.Time) { l.now = now }
 
 // InstanceKey names the bucket of one application instance: the application on
-// a device, whatever credential or transport it uses, else the credential.
+// a device, whatever credential or transport it uses. Cloud-hosted instances of
+// an application (no device) share one bucket, because the MQTT path cannot
+// tell their credentials apart.
 func InstanceKey(id *identity.Identity) string {
 	if id.DeviceID != "" {
 		return "d/" + id.ApplicationID + "/" + id.DeviceID
 	}
-	if id.CredentialID != "" {
-		return "c/" + id.CredentialID
-	}
-	return "a/" + id.ApplicationID
+	return "a/" + id.ApplicationID + "/cloud"
 }
 
-// Allow charges n messages. spent is what this request already paid, so that a
-// batch as large as the bucket fits into a full bucket. Nothing is charged when a
-// message is refused.
+func burstOf(perSec float64, burst int) float64 {
+	if burst < 1 {
+		return math.Max(1, math.Floor(perSec))
+	}
+	return float64(burst)
+}
+
+// Allow charges n messages; spent is what this request already paid (the
+// request itself), so that a batch larger than the bucket passes from a full
+// bucket and leaves it in debt. Nothing is charged when a message is refused.
 func (l *Limiter) Allow(id *identity.Identity, n, spent int) (bool, Scope) {
 	if l == nil || n <= 0 {
 		return true, ScopeNone
@@ -81,36 +100,41 @@ func (l *Limiter) Allow(id *identity.Identity, n, spent int) (bool, Scope) {
 	if id.RateLimitPerSec > 0 {
 		perSec, burst = id.RateLimitPerSec, id.RateLimitBurst
 	}
-	var reserved *rate.Reservation
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var inst, org *bucket
 	if perSec > 0 {
-		r, ok := l.reserve("i/"+InstanceKey(id), perSec, burst, n, spent, now)
-		if !ok {
+		inst = l.bucket("i/"+InstanceKey(id), perSec, burstOf(perSec, burst), now)
+		if !inst.can(n, spent) {
 			return false, ScopeInstance
 		}
-		reserved = r
 	}
 	if l.cfg.OrgPerSecond > 0 {
-		if _, ok := l.reserve("o/"+id.OrganizationID, l.cfg.OrgPerSecond, l.cfg.OrgBurst, n, spent, now); !ok {
-			if reserved != nil {
-				reserved.CancelAt(now)
-			}
+		org = l.bucket("o/"+id.OrganizationID, l.cfg.OrgPerSecond, burstOf(l.cfg.OrgPerSecond, l.cfg.OrgBurst), now)
+		if !org.can(n, spent) {
 			return false, ScopeOrganization
+		}
+	}
+	for _, b := range []*bucket{inst, org} {
+		if b != nil {
+			b.tokens -= float64(n)
 		}
 	}
 	return true, ScopeNone
 }
 
-func (l *Limiter) reserve(key string, perSec float64, burst, n, spent int, now time.Time) (*rate.Reservation, bool) {
-	if burst < 1 {
-		burst = int(perSec)
-		if burst < 1 {
-			burst = 1
-		}
-	}
-	l.mu.Lock()
+// can reports whether n messages may pass: enough tokens, or a full bucket for
+// a batch larger than it (counting what the request already spent).
+func (b *bucket) can(n, spent int) bool {
+	need := math.Min(float64(n), b.burst-float64(spent))
+	return need <= 0 || b.tokens >= need
+}
+
+// bucket returns the bucket for key, refilled to now. Callers hold l.mu.
+func (l *Limiter) bucket(key string, perSec, burst float64, now time.Time) *bucket {
 	b, ok := l.buckets[key]
 	if !ok {
-		b = &bucket{lim: rate.NewLimiter(rate.Limit(perSec), burst)}
+		b = &bucket{rate: perSec, burst: burst, tokens: burst, last: now, seen: now}
 		l.buckets[key] = b
 		if len(l.buckets) > maxBuckets {
 			for k, e := range l.buckets {
@@ -119,24 +143,14 @@ func (l *Limiter) reserve(key string, perSec float64, burst, n, spent int, now t
 				}
 			}
 		}
-	} else if b.lim.Limit() != rate.Limit(perSec) || b.lim.Burst() != burst {
+		return b
+	}
+	b.refill(now)
+	if b.rate != perSec || b.burst != burst {
 		// The application's limit changed in the policy.
-		b.lim.SetLimitAt(now, rate.Limit(perSec))
-		b.lim.SetBurstAt(now, burst)
+		b.rate, b.burst = perSec, burst
+		b.tokens = math.Min(b.tokens, burst)
 	}
 	b.seen = now
-	l.mu.Unlock()
-	// A request larger than the bucket takes the whole bucket instead of failing forever.
-	if max := b.lim.Burst() - spent; n > max {
-		n = max
-	}
-	if n <= 0 {
-		return nil, true
-	}
-	r := b.lim.ReserveN(now, n)
-	if !r.OK() || r.DelayFrom(now) > 0 {
-		r.CancelAt(now)
-		return nil, false
-	}
-	return r, true
+	return b
 }
