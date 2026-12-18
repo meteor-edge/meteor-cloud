@@ -28,19 +28,19 @@ Devices never reach NATS or ClickHouse. The console never reaches the data plane
 
 ## Storage
 
-`device_metrics` is filled by a materialized view on `events`. Every numeric top-level key of a metrics payload becomes a row `(organization_id, device_id, name, ts, event_id, value)`, so:
+`device_metrics` is filled by a materialized view on `events`. Every numeric top-level key of a metrics payload becomes a row `(organization_id, device_id, name, ts, value)`, so:
 
 - a newer agent that sends a new key (for example `load_1m`) is stored without a schema change;
 - strings, `null`, objects and arrays are skipped; at most 160 keys of at most 64 characters per message are kept (enough for the system keys plus 20 apps);
 - charts read a narrow table sorted by `(organization_id, device_id, name, ts)` and never parse JSON.
 
-The table is a `ReplacingMergeTree` keyed on the event id, which folds duplicates from the one-time backfill or from two writer replicas. Until a merge has run, the chart query keeps one sample per event id itself, so a duplicate does not skew avg or count.
+The table is a `ReplacingMergeTree` on `(organization_id, device_id, name, ts)`: a redelivered snapshot has the same time, so duplicates fold into one row. Until a merge has run, the chart query keeps one sample per time itself, so a duplicate does not skew avg or count. Every snapshot also gets a `_snapshot` row (value 1), whatever keys it holds: **Devices online** counts the devices with one per bucket.
 
-When the view does not exist yet (first start after upgrading), the data API or the ClickHouse writer copies the metrics already in `events`, creates the view, then copies again whatever arrived in between. A failed first copy is retried at the next start (the view does not exist yet); the catch-up copy is recorded in `device_metrics_backfill` and retried at every start until it has succeeded once.
+Once an hour the retention job summarizes every finished hour into `device_metrics_1h`: min, max, sum and count per device, key and hour (average is sum / count). It re-reads the last 6 hours on every run, so snapshots up to 6 hours late are counted; later ones stay in `device_metrics` but are missing from the summary. Queries with buckets of whole hours (the console's 7- and 30-day charts and **Devices online**) read the summaries for hours already summarized and `device_metrics` for the rest, including the newest hour. Other buckets read `device_metrics` only.
 
-Retention follows `DATAPLANE_RETENTION_DAYS` on both tables (a table TTL; 0 keeps everything).
+Metrics are kept 30 days in `device_metrics`, hourly summaries 2 years in `device_metrics_1h`, and the raw JSON 7 days in `events` ([Data retention](operations.md#data-retention)).
 
-At one message per minute a device produces about 1,440 events and 6,000 to 17,000 metric rows a day. ClickHouse compresses them (Gorilla + ZSTD on the values) to a few hundred kilobytes per device per month.
+At one message per minute a device produces about 1,440 events and 6,000 to 17,000 metric rows a day. With 25 keys that is about 110 KiB a day in `device_metrics` (Gorilla on values, DoubleDelta on times) and 190 KiB of JSON in `events`.
 
 ## Query API
 
@@ -61,6 +61,13 @@ Defaults: the last hour, `1m` buckets, the four metrics every agent sends. Up to
 
 Console-facing (control plane): `GET /api/v1/organizations/{org}/devices/{id}/telemetry?range=1h|6h|24h|7d|30d`. The range picks the bucket: 1m, 5m, 15m, 1h, 6h. Without `DATA_PLANE_API_URL` and `DATA_PLANE_INTERNAL_TOKEN` it answers 503 `telemetry_unavailable` and the console says the feature is not enabled.
 
+App data (numbers apps publish to their own streams, ClickHouse only), same permission and ranges:
+
+- `GET /api/v1/organizations/{org}/devices/{id}/app-streams?range=7d` lists each app's streams and numeric fields seen in the range, with the app's current name (`Removed app` once it is deleted).
+- `GET /api/v1/organizations/{org}/devices/{id}/app-telemetry?application_id=<uuid>&stream=energy.metrics&fields=soc_percent,phases.l1&range=24h` answers like `/telemetry`, one series per field (up to 16).
+
+A data plane on PostgreSQL answers 501 `data_plane_not_supported`.
+
 ## What the agent sends
 
 | Key | Since | Meaning |
@@ -80,6 +87,25 @@ Console-facing (control plane): `GET /api/v1/organizations/{org}/devices/{id}/te
 | `app.<name>.cpu`, `.mem`, `.restarts`, `.up`, `.healthy`, `.health_ms` | 0.3.4 | Per Docker container; see [platform history](platform-history.md) |
 
 Older agents keep working; the Load chart appears once a device runs 0.3.4. App lifecycle events, online/offline changes, deployment history and saved warnings are described in [platform history](platform-history.md).
+
+## App data
+
+Numbers that applications on devices publish to their own streams with the SDK (for example `energy.metrics` with `{"soc_percent": 87}`) get the same treatment in a separate table, `app_metrics`, filled by the view `app_metrics_mv` (ClickHouse only):
+
+- Only events with a `device_id` and an `application_id`, on streams that do not start with `meteor.`.
+- A series is application + stream + field. Fields are top-level keys and keys one level down (`phases.l1`). Booleans count as 1 and 0. Strings, arrays and deeper objects stay in `events` and are not charted.
+- Keys must be `A-Z a-z 0-9 _ -`. At most 64 fields of at most 64 characters per event; extra fields are dropped, never the event.
+- Two applications using the same stream name stay separate.
+- The first start after upgrading creates the view at once and copies app events of the last 30 days in the background, so startup does not wait (recorded in `app_metrics_backfill`, retried at the next start if it fails). Until it ends, older points are missing from app charts. `app_metrics` is kept as long as app events (`DATAPLANE_RETENTION_APP_DAYS`, [data retention](operations.md#data-retention)).
+
+```http
+GET /internal/v1/organizations/{org}/devices/{device}/app-streams?since=2026-12-11T00:00:00Z
+GET /internal/v1/organizations/{org}/devices/{device}/app-metrics
+    ?application_id=<uuid>&stream=energy.metrics&fields=soc_percent,phases.l1
+    &start=...&end=...&bucket=15m
+```
+
+`app-streams` lists `{application_id, application, stream, fields, more_fields, last_seen}` seen since `since` (default 7 days, at most 90), most recent first, at most 20 streams of 32 fields (`more_streams` and `more_fields` count the rest). `app-metrics` answers like `metrics` above, one series per field, up to 16. With `DATAPLANE_STORAGE=postgres` or `memory` both answer `501 not_supported`.
 
 ## Requirements
 

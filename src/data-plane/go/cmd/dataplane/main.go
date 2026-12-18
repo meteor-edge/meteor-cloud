@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -102,7 +101,7 @@ func run() error {
 			ch, err := storage.OpenClickHouse(ctx, storage.ClickHouseOptions{
 				URL: cfg.ClickHouseURL, Database: cfg.ClickHouseDatabase, User: cfg.ClickHouseUser,
 				Password: cfg.ClickHousePassword, AsyncInsert: cfg.ClickHouseAsyncMode,
-				QueryTimeout: cfg.QueryTimeout, RetentionDays: cfg.RetentionDays,
+				QueryTimeout: cfg.QueryTimeout,
 			})
 			if err != nil {
 				pg.Close()
@@ -142,9 +141,7 @@ func run() error {
 	}
 	defer transport.Close()
 	go cmds.Run(ctx)
-	if cfg.RetentionDays > 0 {
-		go retention(ctx, store, cfg.RetentionDays, log)
-	}
+	go storage.RunRetention(ctx, store, cfg.Retention, time.Hour, metrics, log)
 
 	server := api.NewServer(api.Options{
 		InternalToken: cfg.InternalToken, Limits: limits, MaxBatch: cfg.MaxBatch,
@@ -199,25 +196,4 @@ func serve(s *http.Server) error {
 		return fmt.Errorf("listen %s: %w", s.Addr, err)
 	}
 	return nil
-}
-
-func retention(ctx context.Context, store storage.Store, days int, log *slog.Logger) {
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-	for {
-		cutoff := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-		dctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		n, err := store.DeleteEventsBefore(dctx, cutoff)
-		cancel()
-		if err != nil {
-			log.Warn("retention sweep failed", "error", err.Error())
-		} else if n > 0 {
-			log.Info("retention sweep removed old events", "events", n)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }

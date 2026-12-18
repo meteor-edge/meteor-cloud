@@ -13,13 +13,28 @@ import (
 	"meteorcloud/dataplane/internal/envelope"
 )
 
-func clickhouseForTest(t *testing.T, retentionDays int) *ClickHouse {
+func clickhouseForTest(t *testing.T) *ClickHouse {
+	return clickhouseDB(t, "dataplane_test", false)
+}
+
+// clickhouseTestOptions are the options of a test database; the test is skipped
+// without DATAPLANE_TEST_CLICKHOUSE_URL.
+func clickhouseTestOptions(t *testing.T, db string) ClickHouseOptions {
 	url := os.Getenv("DATAPLANE_TEST_CLICKHOUSE_URL")
 	if url == "" {
 		t.Skip("DATAPLANE_TEST_CLICKHOUSE_URL is not set")
 	}
-	ch, err := OpenClickHouse(context.Background(), ClickHouseOptions{URL: url, Database: "dataplane_test",
-		Password: os.Getenv("DATAPLANE_TEST_CLICKHOUSE_PASSWORD"), QueryTimeout: 5 * time.Second, RetentionDays: retentionDays})
+	return ClickHouseOptions{URL: url, Database: db, Password: os.Getenv("DATAPLANE_TEST_CLICKHOUSE_PASSWORD"),
+		QueryTimeout: 5 * time.Second}
+}
+
+// clickhouseDB opens a test database; fresh drops it first.
+func clickhouseDB(t *testing.T, db string, fresh bool) *ClickHouse {
+	opts := clickhouseTestOptions(t, db)
+	if fresh {
+		dropClickHouseDB(t, opts)
+	}
+	ch, err := OpenClickHouse(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("clickhouse: %v", err)
 	}
@@ -28,7 +43,7 @@ func clickhouseForTest(t *testing.T, retentionDays int) *ClickHouse {
 }
 
 func TestClickHouseFiltersAndHostileValues(t *testing.T) {
-	ch := clickhouseForTest(t, 0)
+	ch := clickhouseForTest(t)
 	ctx := context.Background()
 	// Values that would break out of a statement if they were pasted into SQL.
 	org := "org-" + uuid.NewString() + "' OR '1'='1"
@@ -65,29 +80,6 @@ func TestClickHouseFiltersAndHostileValues(t *testing.T) {
 	}
 	if _, _, err := ch.QueryEvents(ctx, Query{OrganizationID: strings.Split(org, "'")[0], Stream: "energy.power", Limit: 10}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestClickHouseRetentionIsATableTTL(t *testing.T) {
-	ddl := func(ch *ClickHouse) string {
-		var row struct {
-			DDL string `json:"create_table_query"`
-		}
-		err := ch.query(context.Background(), `SELECT create_table_query FROM system.tables WHERE database = 'dataplane_test' AND name = 'events'`,
-			nil, func(line []byte) error { return json.Unmarshal(line, &row) })
-		if err != nil {
-			t.Fatal(err)
-		}
-		return row.DDL
-	}
-	if got := ddl(clickhouseForTest(t, 30)); !strings.Contains(got, "toIntervalDay(30)") {
-		t.Fatalf("TTL not set: %s", got)
-	}
-	if got := ddl(clickhouseForTest(t, 7)); !strings.Contains(got, "toIntervalDay(7)") || strings.Contains(got, "toIntervalDay(30)") {
-		t.Fatalf("TTL not changed: %s", got)
-	}
-	if got := ddl(clickhouseForTest(t, 0)); strings.Contains(got, " TTL ") {
-		t.Fatalf("TTL not removed: %s", got)
 	}
 }
 

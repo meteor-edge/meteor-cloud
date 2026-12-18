@@ -30,7 +30,7 @@ render Prometheus Operator objects for clusters that already run it
 | Apps proxy | Traefik Deployment + LoadBalancer Service + PVC (ACME) for public app hostnames | `connectivity.apps.proxy.enabled` |
 | Test pod | `helm test` hook | `helm test` |
 
-No MinIO or Kafka. ClickHouse and NATS are optional (`clickhouse.enabled` / `nats.enabled`).
+No MinIO or Kafka. ClickHouse and NATS are optional (`clickhouse.enabled` / `nats.enabled`). How long data is kept: `retention.*` ([Data retention](data-plane/operations.md#data-retention)).
 
 Configuration is split as follows:
 - **Application settings** go into a ConfigMap.

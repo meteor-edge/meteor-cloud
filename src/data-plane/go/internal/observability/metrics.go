@@ -6,10 +6,13 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"meteorcloud/dataplane/internal/storage"
 )
 
 // Metrics is every metric the data plane exposes. Labels are bounded: never an
@@ -48,6 +51,36 @@ type Metrics struct {
 	HTTPDuration *prometheus.HistogramVec // route
 	RateLimited  prometheus.Counter
 	AuthFailures *prometheus.CounterVec // reason
+
+	*RetentionMetrics
+}
+
+// RetentionMetrics records the retention job; the data API and, when it owns
+// the ClickHouse schema, clickhouse-writer register it.
+type RetentionMetrics struct {
+	Runs       *prometheus.CounterVec // result
+	Rows       *prometheus.CounterVec // class
+	Partitions *prometheus.CounterVec // class
+	Oldest     *prometheus.GaugeVec   // class
+	RollupLag  prometheus.Gauge
+}
+
+// NewRetentionMetrics registers the retention metrics under namespace.
+func NewRetentionMetrics(reg prometheus.Registerer, namespace string) *RetentionMetrics {
+	m := &RetentionMetrics{
+		Runs: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "retention_runs_total",
+			Help: "Runs of the hourly retention job."}, []string{"result"}),
+		Rows: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "retention_deleted_rows_total",
+			Help: "Rows deleted because they were past their retention period."}, []string{"class"}),
+		Partitions: prometheus.NewCounterVec(prometheus.CounterOpts{Namespace: namespace, Name: "retention_dropped_partitions_total",
+			Help: "Whole ClickHouse partitions dropped by the retention job."}, []string{"class"}),
+		Oldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: namespace, Name: "retention_oldest_data_age_seconds",
+			Help: "Age of the oldest data kept, per retention class (ClickHouse only)."}, []string{"class"}),
+		RollupLag: prometheus.NewGauge(prometheus.GaugeOpts{Namespace: namespace, Name: "retention_rollup_lag_seconds",
+			Help: "Time since the end of the newest hour summarized into hourly device metrics (ClickHouse only)."}),
+	}
+	reg.MustRegister(m.Runs, m.Rows, m.Partitions, m.Oldest, m.RollupLag)
+	return m
 }
 
 const ns = "meteorcloud_dataplane"
@@ -107,6 +140,7 @@ func NewMetrics() *Metrics {
 		RateLimited:       counter("rate_limited_total", "Requests rejected by the per-credential rate limit."),
 		AuthFailures:      counterVec("auth_failures_total", "Rejected credentials.", "reason"),
 	}
+	m.RetentionMetrics = NewRetentionMetrics(reg, ns)
 	m.HTTPDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{Namespace: ns, Name: "http_request_duration_seconds",
 		Help: "HTTP request duration.", Buckets: latency}, []string{"route"})
 	f(m.HTTPDuration)
@@ -116,6 +150,27 @@ func NewMetrics() *Metrics {
 // Handler serves the registry in the Prometheus text format.
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.Registry, promhttp.HandlerOpts{})
+}
+
+// RetentionRun implements storage.RetentionObserver.
+func (m *RetentionMetrics) RetentionRun(res storage.ExpireResult, err error, now time.Time) {
+	for _, e := range res.Removed {
+		m.Rows.WithLabelValues(string(e.Class)).Add(float64(e.Rows))
+		if e.Partitions > 0 {
+			m.Partitions.WithLabelValues(string(e.Class)).Add(float64(e.Partitions))
+		}
+	}
+	for class, oldest := range res.Oldest {
+		m.Oldest.WithLabelValues(string(class)).Set(now.Sub(oldest).Seconds())
+	}
+	if !res.RolledUntil.IsZero() {
+		m.RollupLag.Set(now.Sub(res.RolledUntil).Seconds())
+	}
+	if err != nil {
+		m.Runs.WithLabelValues("error").Inc()
+		return
+	}
+	m.Runs.WithLabelValues("ok").Inc()
 }
 
 // PolicySync implements identity.SyncObserver.
