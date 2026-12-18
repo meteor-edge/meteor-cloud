@@ -10,21 +10,26 @@ type Props = {
   title?: string;
 };
 
+// The badge hangs over the tile's bottom edge, low enough to leave the centred logo free.
 const SIZES = {
-  sm: { box: "h-7 w-7 rounded-md", icon: "h-4 w-4", badge: "text-[9px] px-1 -bottom-1.5 -right-2" },
+  sm: {
+    box: "h-8 w-8 rounded-[10px]",
+    icon: "h-[18px] w-[18px]",
+    badge: "-bottom-[5px] h-[11px] min-w-[14px] px-[3px] text-[8px]",
+  },
   md: {
-    box: "h-9 w-9 rounded-lg",
-    icon: "h-5 w-5",
-    badge: "text-[10px] px-1 -bottom-1.5 -right-2",
+    box: "h-11 w-11 rounded-xl",
+    icon: "h-6 w-6",
+    badge: "-bottom-1.5 h-3.5 min-w-[18px] px-1 text-[9px]",
   },
   lg: {
-    box: "h-14 w-14 rounded-xl",
-    icon: "h-8 w-8",
-    badge: "text-xs px-1.5 -bottom-2 -right-2.5",
+    box: "h-16 w-16 rounded-2xl",
+    icon: "h-9 w-9",
+    badge: "-bottom-2 h-[18px] min-w-6 px-1.5 text-[11px]",
   },
 };
 
-/** A device type's icon: the family's icon in a tinted tile, with the badge in a pill at the corner. */
+/** A device type's icon: the family's logo centred in a tinted tile, with the badge centred on its bottom edge. */
 export function DeviceTypeIcon({ family, badge, size = "md", className, title }: Props) {
   const look = familyLook(family);
   const Icon = look.icon;
@@ -51,8 +56,10 @@ export function DeviceTypeIcon({ family, badge, size = "md", className, title }:
         <span
           data-testid="device-type-badge"
           className={cn(
-            "absolute whitespace-nowrap rounded-full font-semibold leading-tight text-midnight shadow-sm",
+            "absolute left-1/2 flex -translate-x-1/2 items-center justify-center whitespace-nowrap rounded-full font-bold tracking-tight text-midnight ring-2 ring-card",
             sizes.badge,
+            // After the size: tailwind-merge drops a leading-* that comes before a text size.
+            "leading-none",
           )}
           style={{ backgroundColor: look.color }}
           aria-hidden="true"

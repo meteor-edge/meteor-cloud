@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.cli.main import sync_device_types
-from app.devices.catalog import CATALOG, FAMILY_KEYS, infer_family, install_catalog
+from app.devices.catalog import CATALOG, FAMILY_KEYS, install_catalog
 from app.devices.models import DeviceType, DeviceTypeCatalogOffer
 from app.devices.naming import match_device_type
 from app.tenancy.repository import OrganizationRepository
@@ -73,22 +73,6 @@ def test_every_reported_model_matches_exactly_its_own_type(reported: str, key: s
 def test_other_reported_models(reported: str, key: str | None) -> None:
     matched = match_device_type(reported, _catalog_types())
     assert (matched.slug if matched else None) == key
-
-
-@pytest.mark.parametrize(
-    ("fields", "family"),
-    [
-        ({"name": "Raspberry Pi 4 gateway"}, "raspberry-pi"),
-        ({"name": "Lab board", "manufacturer": "NVIDIA"}, "jetson"),
-        ({"name": "Jetson Orin"}, "jetson"),
-        ({"name": "BeagleV"}, "beagleboard"),
-        ({"name": "Edge server", "architecture": "x86_64"}, "x86"),
-        ({"name": "Gateway", "architecture": "arm64"}, None),
-    ],
-)
-def test_infer_family(fields: dict, family: str | None) -> None:
-    args = {"name": None, "manufacturer": None, "model": None, "architecture": None, **fields}
-    assert infer_family(**args) == family
 
 
 def test_new_organization_gets_the_catalog(db_session: Session) -> None:
@@ -201,9 +185,10 @@ def test_family_and_badge_on_create_and_update(client: TestClient, db_session: S
     headers = auth_header(client, "owner@example.com")
     base = f"/api/v1/organizations/{org.id}/device-types"
 
-    inferred = client.post(base, headers=headers, json={"name": "Raspberry Pi 4 gateway"})
-    assert inferred.status_code == 201, inferred.text
-    assert (inferred.json()["family"], inferred.json()["badge"]) == ("raspberry-pi", None)
+    # Never guessed from the name.
+    unset = client.post(base, headers=headers, json={"name": "Raspberry Pi 4 gateway"})
+    assert unset.status_code == 201, unset.text
+    assert (unset.json()["family"], unset.json()["badge"]) == (None, None)
 
     explicit = client.post(base, headers=headers, json={"name": "Rock 5B", "family": "other", "badge": " R5B "})
     assert (explicit.json()["family"], explicit.json()["badge"]) == ("other", "R5B")

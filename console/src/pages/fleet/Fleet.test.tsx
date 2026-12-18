@@ -882,7 +882,7 @@ describe("Devices list", () => {
     vi.mocked(fleetApi.deleteDevice).mockResolvedValue(undefined);
 
     renderApp(["/organizations/org-1/devices"]);
-    await user.click(await screen.findByRole("button", { name: /^delete$/i }));
+    await user.click(await screen.findByRole("button", { name: "Delete edge-01" }));
 
     await waitFor(() => {
       expect(fleetApi.deleteDevice).toHaveBeenCalledWith("token-123", "org-1", "device-1");
@@ -929,7 +929,7 @@ describe("Devices list", () => {
 
     renderApp(["/organizations/org-1/devices"]);
     expect(await screen.findByRole("link", { name: "edge-01" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^delete$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete edge-01" })).not.toBeInTheDocument();
   });
 });
 

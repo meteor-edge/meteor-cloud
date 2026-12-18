@@ -41,6 +41,7 @@ Guidance for images and tools MeteorCloud can start. **Not legal advice.**
 | `cryptography` (Python, control plane) | Encrypts a Wi-Fi password while it waits for its device (AES-GCM) | [Apache-2.0 OR BSD-3-Clause](https://github.com/pyca/cryptography/blob/main/LICENSE) | **Yes** | Permissive. Direct dependency |
 | `PyJWT` (Python, control plane) | Signs console access tokens and artifact download tickets (HS256) | [MIT](https://github.com/jpadilla/pyjwt/blob/master/LICENSE) | **Yes** | Replaced `python-jose` (MIT, slow to fix CVEs) |
 | `marked` 18.4 (npm, console) | Renders the docs pages (`/docs`) from the repository's Markdown | [MIT](https://github.com/markedjs/marked/blob/master/LICENSE.md) | **Yes** | Permissive, no dependencies |
+| Board maker logos: Raspberry Pi, NVIDIA (artwork from Simple Icons 16.41.0, CC0-1.0) and BeagleBoard.org (its own logo download) | Device type icons in the console (`console/src/components/fleet/BrandIcons.tsx`) | Trademarks; the artwork licence gives no trademark rights | **No (as default)** without permission | In use by explicit decision (2026-12-17). See [below](#board-maker-logos) |
 | EMQX **5.9+** cluster | MQTT HA | BSL 1.1 | **Only with commercial license** | Multi-node / some commercial cases need an [EMQ deal](https://www.emqx.com/en/contact). Do not bump casually |
 
 **One-line policy**
@@ -59,6 +60,17 @@ Guidance for images and tools MeteorCloud can start. **Not legal advice.**
 | Unmodified images as sidecars next to the app | Shipping modified Grafana/Loki without AGPL compliance |
 
 AGPL does **not** by itself force MeteorCloud’s Python/React code to become AGPL when these run as separate containers. Risk rises when you **offer Grafana/Loki as a network service to customers**.
+
+## Board maker logos
+
+The console shows these logos only to identify the hardware, with a trademark notice on the Device
+Types page. No permission has been obtained yet. Ask each owner before a commercial release:
+
+- [Raspberry Pi](https://www.raspberrypi.com/trademark-rules/): logo use is tied to genuine Raspberry Pi products, with attribution; ours is pink with slightly thicker lines
+- [NVIDIA](https://www.nvidia.com/en-us/about-nvidia/legal-info/logo-brand-usage/): needs written authorization
+- [BeagleBoard.org](https://www.beagleboard.org/brand-use): the dog should appear with the "BeagleBoard.org" text and at least 45 px high; our small icon does neither
+
+To go back to neutral icons, change `icon` in `console/src/lib/deviceFamilies.ts`.
 
 ## Pins and where they live
 

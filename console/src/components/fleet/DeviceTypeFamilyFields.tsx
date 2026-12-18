@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 
 const SELECT = "h-10 w-full rounded-md border border-input bg-field px-3 text-sm text-foreground";
 
-/** "" means "not set": on create the server guesses the family from the name. */
+/** "" means "not set". */
 export type FamilyFields = { family: string; badge: string };
 
 /** Family select and badge input of the device type forms, with a live icon preview. */
@@ -18,15 +18,12 @@ export function DeviceTypeFamilyFields({
   idPrefix,
   value,
   onChange,
-  emptyLabel,
 }: {
   token: string;
   organizationId: string;
   idPrefix: string;
   value: FamilyFields;
   onChange: (next: FamilyFields) => void;
-  /** Label of the "no family" option. */
-  emptyLabel: string;
 }) {
   const familiesQuery = useQuery({
     queryKey: ["device-type-families", organizationId, token],
@@ -51,7 +48,7 @@ export function DeviceTypeFamilyFields({
             value={value.family}
             onChange={(event) => onChange({ ...value, family: event.target.value })}
           >
-            <option value="">{emptyLabel}</option>
+            <option value="">None</option>
             {!known && value.family && (
               <option value={value.family}>{familyLabel(value.family)}</option>
             )}

@@ -130,7 +130,7 @@ class _DeviceTypeFields(BaseModel):
     manufacturer: str | None = Field(default=None, max_length=120)
     model: str | None = Field(default=None, max_length=120)
     architecture: str | None = Field(default=None, max_length=64)
-    # Board family (GET /device-type-families); inferred on create when omitted.
+    # Board family (GET /device-type-families); none when omitted.
     family: str | None = Field(default=None, max_length=32)
     # Short model label on the icon ("5", "CM4").
     badge: str | None = Field(default=None, max_length=6)
