@@ -46,27 +46,48 @@ func (c *ClickHouse) deviceMetricsSelect(extra string) string {
 	return fmt.Sprintf(deviceMetricsSelect, c.database, extra, deviceMetricsMaxKeyLen, deviceMetricsMaxKeys)
 }
 
-// DeviceMetrics reads all requested metrics of one device in one query.
+// DeviceMetrics reads all requested metrics of one device in one query. With
+// buckets of whole hours, the hours already rolled up come from
+// device_metrics_1h and the rest (a partial first hour, the newest hours) from
+// device_metrics.
 func (c *ClickHouse) DeviceMetrics(ctx context.Context, q DeviceMetricsQuery) ([]MetricSeries, error) {
-	width := q.Bucket.Microseconds()
-	if width < time.Second.Microseconds() {
+	if q.Bucket < time.Second {
 		return nil, fmt.Errorf("bucket is too small")
 	}
+	rolled, err := c.rolledFor(ctx, q.Bucket)
+	if err != nil {
+		return nil, err
+	}
+	return c.deviceMetrics(ctx, q, rolled)
+}
+
+// deviceMetrics is DeviceMetrics with the watermark given; zero reads raw rows only.
+func (c *ClickHouse) deviceMetrics(ctx context.Context, q DeviceMetricsQuery, rolled time.Time) ([]MetricSeries, error) {
+	width := q.Bucket.Microseconds()
 	params := map[string]string{
 		"org": chString(q.OrganizationID), "dev": chString(q.DeviceID), "names": chArray(q.Names),
 		"start": chTime(q.Start), "end": chTime(q.End),
 	}
-	// The inner query keeps one sample per time: duplicates that have not merged
+	where := `organization_id = {org:String} AND device_id = {dev:String} AND name IN {names:Array(String)}`
+	rawWhere, hourly := where+` AND ts >= {start:DateTime64(6, 'UTC')} AND ts < {end:DateTime64(6, 'UTC')}`, ""
+	if from, to, ok := hourlyRange(q.Start, q.End, q.Bucket, rolled); ok {
+		params["h_from"], params["h_to"] = chTime(from), chTime(to)
+		rawWhere += ` AND (ts < {h_from:DateTime64(6, 'UTC')} OR ts >= {h_to:DateTime64(6, 'UTC')})`
+		hourly = fmt.Sprintf(` UNION ALL
+			SELECT name, toDateTime64(hour, 6, 'UTC') AS t, min_value AS lo, max_value AS hi, sum_value AS total, toUInt64(samples) AS hour_samples
+			FROM %s.device_metrics_1h FINAL
+			WHERE %s AND hour >= {h_from:DateTime64(6, 'UTC')} AND hour < {h_to:DateTime64(6, 'UTC')}`, c.database, where)
+	}
+	// The raw query keeps one sample per time: duplicates that have not merged
 	// yet would otherwise skew avg and count.
-	sql := fmt.Sprintf(`SELECT name, intDiv(toUnixTimestamp64Micro(ts), %d) * %d AS bucket,
-			avg(value) AS avg, min(value) AS min, max(value) AS max, count() AS n
+	sql := fmt.Sprintf(`SELECT name, intDiv(toUnixTimestamp64Micro(t), %d) * %d AS bucket,
+			sum(total) / sum(samples) AS avg, min(lo) AS min, max(hi) AS max, sum(samples) AS n
 		FROM (
-			SELECT name, ts, any(value) AS value FROM %s.device_metrics
-			WHERE organization_id = {org:String} AND device_id = {dev:String} AND name IN {names:Array(String)}
-				AND ts >= {start:DateTime64(6, 'UTC')} AND ts < {end:DateTime64(6, 'UTC')}
-			GROUP BY name, ts
+			SELECT name, ts AS t, value AS lo, value AS hi, value AS total, toUInt64(1) AS samples FROM (
+				SELECT name, ts, any(value) AS value FROM %s.device_metrics WHERE %s GROUP BY name, ts
+			)%s
 		)
-		GROUP BY name, bucket ORDER BY name, bucket`, width, width, c.database)
+		GROUP BY name, bucket ORDER BY name, bucket`, width, width, c.database, rawWhere, hourly)
 	index := map[string]int{}
 	var out []MetricSeries
 	err := c.query(ctx, sql, params, func(line []byte) error {
@@ -95,27 +116,46 @@ func (c *ClickHouse) DeviceMetrics(ctx context.Context, q DeviceMetricsQuery) ([
 
 // CountDevices counts distinct devices per bucket in one query. Over the metrics
 // stream it reads device_metrics, which is kept longer than the metric snapshots
-// in events.
+// in events, and device_metrics_1h for hours rolled up (buckets of whole hours).
 func (c *ClickHouse) CountDevices(ctx context.Context, q Query, bucket time.Duration) ([]DeviceCount, error) {
-	width := bucket.Microseconds()
-	if width < time.Second.Microseconds() {
+	if bucket < time.Second {
 		return nil, fmt.Errorf("bucket is too small")
 	}
+	rolled, err := c.rolledFor(ctx, bucket)
+	if err != nil {
+		return nil, err
+	}
+	return c.countDevices(ctx, q, bucket, rolled)
+}
+
+// countDevices is CountDevices with the watermark given; zero reads raw rows only.
+func (c *ClickHouse) countDevices(ctx context.Context, q Query, bucket time.Duration, rolled time.Time) ([]DeviceCount, error) {
+	width := bucket.Microseconds()
 	params := map[string]string{}
-	table, where := "events", ""
+	source, where := c.database+".events", ""
 	if q.Stream == DeviceMetricsStream && q.Kind == "" && q.Application == "" && q.Contains == "" && len(q.Filter) == 0 {
 		conds := []string{"organization_id = {org:String}", "name = {name:String}"}
 		params["org"], params["name"] = chString(q.OrganizationID), SnapshotMetric
 		if q.DeviceID != "" {
 			conds, params["dev"] = append(conds, "device_id = {dev:String}"), chString(q.DeviceID)
 		}
+		rawConds := append([]string(nil), conds...)
 		if !q.Start.IsZero() {
-			conds, params["start"] = append(conds, "ts >= {start:DateTime64(6, 'UTC')}"), chTime(q.Start)
+			rawConds, params["start"] = append(rawConds, "ts >= {start:DateTime64(6, 'UTC')}"), chTime(q.Start)
 		}
 		if !q.End.IsZero() {
-			conds, params["end"] = append(conds, "ts < {end:DateTime64(6, 'UTC')}"), chTime(q.End)
+			rawConds, params["end"] = append(rawConds, "ts < {end:DateTime64(6, 'UTC')}"), chTime(q.End)
 		}
-		table, where = "device_metrics", strings.Join(conds, " AND ")
+		hourly := ""
+		if from, to, ok := hourlyRange(q.Start, q.End, bucket, rolled); ok {
+			params["h_from"], params["h_to"] = chTime(from), chTime(to)
+			rawConds = append(rawConds, "(ts < {h_from:DateTime64(6, 'UTC')} OR ts >= {h_to:DateTime64(6, 'UTC')})")
+			hourly = fmt.Sprintf(` UNION ALL SELECT toDateTime64(hour, 6, 'UTC') AS ts, device_id FROM %s.device_metrics_1h
+				WHERE %s AND hour >= {h_from:DateTime64(6, 'UTC')} AND hour < {h_to:DateTime64(6, 'UTC')}`,
+				c.database, strings.Join(conds, " AND "))
+		}
+		source = fmt.Sprintf("(SELECT ts, device_id FROM %s.device_metrics WHERE %s%s)", c.database, strings.Join(rawConds, " AND "), hourly)
+		where = "1"
 	} else {
 		var err error
 		if where, err = c.where(&q, params); err != nil {
@@ -123,7 +163,7 @@ func (c *ClickHouse) CountDevices(ctx context.Context, q Query, bucket time.Dura
 		}
 	}
 	sql := fmt.Sprintf(`SELECT intDiv(toUnixTimestamp64Micro(ts), %d) * %d AS bucket, uniqExact(device_id) AS n
-		FROM %s.%s WHERE %s AND device_id != '' GROUP BY bucket ORDER BY bucket`, width, width, c.database, table, where)
+		FROM %s WHERE %s AND device_id != '' GROUP BY bucket ORDER BY bucket`, width, width, source, where)
 	var out []DeviceCount
 	err := c.query(ctx, sql, params, func(line []byte) error {
 		var r struct {

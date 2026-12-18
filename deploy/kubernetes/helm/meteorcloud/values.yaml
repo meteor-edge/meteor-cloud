@@ -378,6 +378,7 @@ dataPlane:
 # The data API applies it to its store; clickhouse-writer applies it to ClickHouse.
 retention:
   metricsDays: 30          # per-minute device metrics (charts)
+  metrics1hDays: 730       # hourly summaries of device metrics (ClickHouse only)
   metricSnapshotsDays: 7   # raw metrics JSON (ClickHouse only)
   deviceLogsDays: 30       # journal warnings from devices
   historyDays: 365         # online/offline, app lifecycle, deployments, workload health

@@ -24,10 +24,11 @@ func TestRetentionDefaultsAndOverrides(t *testing.T) {
 	}
 	t.Setenv("DATAPLANE_RETENTION_METRICS_DAYS", "14")
 	t.Setenv("DATAPLANE_RETENTION_HISTORY_DAYS", "0")
+	t.Setenv("DATAPLANE_RETENTION_METRICS_1H_DAYS", "365")
 	if c, err = Load(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Retention.MetricsDays != 14 || c.Retention.HistoryDays != 0 || c.Retention.AppDays != 90 {
+	if c.Retention.MetricsDays != 14 || c.Retention.HistoryDays != 0 || c.Retention.AppDays != 90 || c.Retention.Metrics1hDays != 365 {
 		t.Fatalf("overrides: %+v", c.Retention)
 	}
 }
