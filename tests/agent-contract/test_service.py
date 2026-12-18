@@ -139,9 +139,11 @@ def test_wireguard(contract, agent, device) -> None:
 
     assert agent.register(contract.plane.url, contract.secret("registration_token")) == 0
     # Registration runs on its own timer: wait for the second call, not a heartbeat count.
+    # A later heartbeat can land before we read the list, so index the first two.
     assert agent.run_until(lambda: len(contract.plane.calls("POST", "/api/v1/agent/connectivity/wireguard")) >= 2) == 0
 
-    first, second = contract.plane.calls("POST", "/api/v1/agent/connectivity/wireguard")
+    calls = contract.plane.calls("POST", "/api/v1/agent/connectivity/wireguard")
+    first, second = calls[0], calls[1]
     assert first.request.body.get("ssh_ca_public_key") is None
     assert second.request.body["ssh_ca_public_key"].startswith("ssh-ed25519 ")
     assert ["wg-quick", "up"] == device.wg_commands[-1][:2]
