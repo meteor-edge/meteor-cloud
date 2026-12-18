@@ -22,7 +22,7 @@ from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
-from app.devices.catalog import BUILTIN_METADATA_KEYS, infer_family
+from app.devices.catalog import BUILTIN_METADATA_KEYS
 from app.devices.device_config import (
     DEVICE_CONFIG_FILE_NAME,
     DeviceConfigRequest,
@@ -296,13 +296,7 @@ class FleetService:
             manufacturer=payload.manufacturer,
             model=payload.model,
             architecture=payload.architecture,
-            family=payload.family
-            or infer_family(
-                name=payload.name,
-                manufacturer=payload.manufacturer,
-                model=payload.model,
-                architecture=payload.architecture,
-            ),
+            family=payload.family,
             badge=payload.badge,
             capabilities=payload.capabilities,
             metadata_=payload.metadata,

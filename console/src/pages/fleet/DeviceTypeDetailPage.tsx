@@ -411,7 +411,6 @@ function DeviceTypeOverview({
               idPrefix="edit"
               value={familyFields}
               onChange={setFamilyFields}
-              emptyLabel="None"
             />
             <div className="md:col-span-2">
               <Label htmlFor="edit-description">Description</Label>

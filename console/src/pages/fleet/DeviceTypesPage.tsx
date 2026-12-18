@@ -160,7 +160,6 @@ export function DeviceTypesPage() {
             idPrefix="type"
             value={familyFields}
             onChange={setFamilyFields}
-            emptyLabel="Guess from the name"
           />
           <div className="md:col-span-2">
             <Label htmlFor="type-description">Description</Label>
@@ -249,6 +248,11 @@ export function DeviceTypesPage() {
               </div>
             </div>
           ))}
+          <p className="text-xs text-muted-foreground">
+            Raspberry Pi is a trademark of Raspberry Pi Ltd. NVIDIA and Jetson are trademarks of
+            NVIDIA Corporation. BeagleBoard.org is a trademark of the BeagleBoard.org Foundation.
+            Logos only identify the hardware and do not imply endorsement.
+          </p>
         </div>
       )}
     </section>

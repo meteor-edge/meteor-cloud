@@ -1,19 +1,26 @@
-import { BrainCircuit, CircuitBoard, Cpu, Microchip, Server, type LucideIcon } from "lucide-react";
+import type { ComponentType } from "react";
+import { Cpu, PcCase } from "lucide-react";
 
 import type { DeviceType } from "@/api/fleet";
+import {
+  BeagleBoardLogo,
+  NvidiaLogo,
+  RaspberryPiLogo,
+  type FamilyIconProps,
+} from "@/components/fleet/BrandIcons";
 
-export type FamilyLook = { icon: LucideIcon; color: string; label: string };
+export type FamilyLook = { icon: ComponentType<FamilyIconProps>; color: string; label: string };
 
 /**
- * How each board family looks. Neutral icons tinted per family, no brand logos.
+ * How each board family looks. The board maker's logo, or a neutral icon without one.
  * A family missing here (a newer server) gets the generic look, so adding a family
  * on the server never breaks the console; add an entry here to give it its own icon.
  */
 export const FAMILY_LOOKS: Record<string, FamilyLook> = {
-  "raspberry-pi": { icon: CircuitBoard, color: "#e0306a", label: "Raspberry Pi" },
-  jetson: { icon: BrainCircuit, color: "#76b900", label: "NVIDIA Jetson" },
-  beagleboard: { icon: Microchip, color: "#ff8a3d", label: "BeagleBoard" },
-  x86: { icon: Server, color: "#0498fd", label: "x86 PC" },
+  "raspberry-pi": { icon: RaspberryPiLogo, color: "#e0306a", label: "Raspberry Pi" },
+  jetson: { icon: NvidiaLogo, color: "#76b900", label: "NVIDIA Jetson" },
+  beagleboard: { icon: BeagleBoardLogo, color: "#ff8a3d", label: "BeagleBoard" },
+  x86: { icon: PcCase, color: "#0498fd", label: "x86 PC" },
   other: { icon: Cpu, color: "#9db0d0", label: "Other" },
 };
 

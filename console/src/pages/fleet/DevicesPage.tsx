@@ -1,6 +1,6 @@
 import { FormEvent, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Trash2 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -543,7 +543,7 @@ export function DevicesPage() {
                     {device.last_seen_at ? formatRelativeTime(device.last_seen_at) : "Never"}
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex gap-1">
+                    <div className="flex items-center gap-1">
                       <Button variant="ghost" size="sm" asChild>
                         <Link to={`/organizations/${organizationId}/devices/${device.id}`}>
                           View
@@ -560,12 +560,14 @@ export function DevicesPage() {
                           </Button>
                           {canDelete && (
                             <Button
-                              variant="ghost"
+                              variant="outline"
                               size="sm"
-                              className="bg-ember text-midnight hover:bg-ember hover:text-midnight"
+                              className="h-8 w-8 p-0 text-muted-foreground hover:border-flare hover:text-flare"
+                              aria-label={`Delete ${device.name}`}
+                              title="Delete"
                               onClick={() => onDeleteDevice(device.id, device.name)}
                             >
-                              Delete
+                              <Trash2 className="h-4 w-4" aria-hidden />
                             </Button>
                           )}
                         </>

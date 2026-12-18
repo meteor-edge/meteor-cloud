@@ -254,25 +254,6 @@ CATALOG: tuple[CatalogType, ...] = (
 )
 
 
-def infer_family(
-    *, name: str | None, manufacturer: str | None, model: str | None, architecture: str | None
-) -> str | None:
-    """The family a new device type most likely belongs to, or None when nothing says.
-
-    Only for a type created without a family; a family that was set is never changed.
-    """
-    text = " ".join(item for item in (manufacturer, name, model) if item).lower()
-    if "raspberry pi" in text:
-        return "raspberry-pi"
-    if "jetson" in text or "nvidia" in text:
-        return "jetson"
-    if "beagle" in text:
-        return "beagleboard"
-    if (architecture or "").lower() in {"x86_64", "amd64", "x86-64", "i386", "i686"}:
-        return "x86"
-    return None
-
-
 def clashing_type(entry: CatalogType, existing: Sequence[DeviceType]) -> DeviceType | None:
     """The type the organization already has for this entry, by slug, name or board model.
 

@@ -13,8 +13,8 @@ Each type has:
 - `description`, `manufacturer`, `model`, `architecture` — optional text
 - `family` — the board family: `raspberry-pi`, `jetson`, `beagleboard`, `x86` or `other`
   (`GET /device-type-families` lists them with labels). It picks the icon and groups the Device
-  Types page. Left out on create, it is guessed from the manufacturer, name and architecture.
-- `badge` — up to 6 characters shown on the icon (`5`, `CM4`, `AGX O`); never guessed
+  Types page. Optional; a type without one is listed under Other.
+- `badge` — up to 6 characters shown on the icon (`5`, `CM4`, `AGX O`); optional
 - `capabilities` and `metadata` — optional JSON objects
 
 Responses also include `device_count` and `artifact_count`.
@@ -111,7 +111,7 @@ the organization menu. Each has a detail page: device types show Overview,
 Devices, and Artifacts tabs; device groups show Overview and Devices. The
 create/edit/delete controls are only shown to owners and admins.
 
-Device types are grouped by family, and each shows its family icon with the badge. The same icon
+Device types are grouped by family, and each shows the board maker's logo (a neutral icon for x86 and Other) with the badge on its bottom edge. The same icon
 appears in the device list, on the device page and on pending enrollment requests. The device
 page's **Board** panel says when a board is not tested yet and lists what the device reported it
 cannot do (`capabilities.unsupported`), with the reason; a missing reading gets a muted tile in
