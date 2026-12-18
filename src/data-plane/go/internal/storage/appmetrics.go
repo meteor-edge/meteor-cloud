@@ -90,46 +90,6 @@ func QueryAppMetrics(ctx context.Context, store EventStore, q AppMetricsQuery) (
 	return orderSeries(q.Fields, got), nil
 }
 
-// groupAppStreams turns (application, stream, field) rows, most recent first,
-// into streams with at most AppStreamsMax streams of AppStreamFieldsMax fields.
-func groupAppStreams(rows []appStreamRow) AppStreamsResult {
-	res := AppStreamsResult{Streams: []AppStream{}}
-	index := map[[2]string]int{}
-	for _, r := range rows {
-		key := [2]string{r.ApplicationID, r.Stream}
-		i, ok := index[key]
-		if !ok {
-			if len(res.Streams) >= AppStreamsMax {
-				index[key] = -1
-				res.MoreStreams++
-				continue
-			}
-			i = len(res.Streams)
-			index[key] = i
-			res.Streams = append(res.Streams, AppStream{ApplicationID: r.ApplicationID, Application: r.Application,
-				Stream: r.Stream, Fields: []string{}, LastSeen: r.LastSeen})
-		}
-		if i < 0 {
-			continue
-		}
-		s := &res.Streams[i]
-		if r.LastSeen.After(s.LastSeen) {
-			s.LastSeen = r.LastSeen
-		}
-		if len(s.Fields) >= AppStreamFieldsMax {
-			s.MoreFields++
-			continue
-		}
-		s.Fields = append(s.Fields, r.Field)
-	}
-	return res
-}
-
-type appStreamRow struct {
-	ApplicationID, Application, Stream, Field string
-	LastSeen                                  time.Time
-}
-
 // AppStreams lets a Split store use its event store's app metrics table.
 func (s *Split) AppStreams(ctx context.Context, q AppStreamsQuery) (AppStreamsResult, error) {
 	return QueryAppStreams(ctx, s.Events, q)

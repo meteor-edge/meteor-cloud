@@ -39,36 +39,6 @@ func TestAppMetricsUnsupportedWithoutClickHouse(t *testing.T) {
 	}
 }
 
-func TestGroupAppStreamsCaps(t *testing.T) {
-	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	var rows []appStreamRow
-	for s := 0; s < AppStreamsMax+3; s++ {
-		for f := 0; f < 2; f++ {
-			rows = append(rows, appStreamRow{ApplicationID: "a", Application: "app", Stream: fmt.Sprintf("s%d", s),
-				Field: fmt.Sprintf("f%d", f), LastSeen: now.Add(-time.Duration(s) * time.Minute)})
-		}
-	}
-	for f := 2; f < AppStreamFieldsMax+5; f++ {
-		rows = append(rows, appStreamRow{ApplicationID: "a", Stream: "s0", Field: fmt.Sprintf("f%d", f), LastSeen: now.Add(-time.Hour)})
-	}
-	// The same stream name of another application is a separate stream.
-	rows = append([]appStreamRow{{ApplicationID: "b", Application: "other", Stream: "s0", Field: "x", LastSeen: now}}, rows...)
-	got := groupAppStreams(rows)
-	if len(got.Streams) != AppStreamsMax || got.MoreStreams != 4 {
-		t.Fatalf("streams: %d more %d", len(got.Streams), got.MoreStreams)
-	}
-	if got.Streams[0].ApplicationID != "b" || got.Streams[1].ApplicationID != "a" || got.Streams[1].Stream != "s0" {
-		t.Fatalf("order: %+v", got.Streams[:2])
-	}
-	s0 := got.Streams[1]
-	if len(s0.Fields) != AppStreamFieldsMax || s0.MoreFields != 5 || !s0.LastSeen.Equal(now) {
-		t.Fatalf("fields: %d more %d last %v", len(s0.Fields), s0.MoreFields, s0.LastSeen)
-	}
-	if empty := groupAppStreams(nil); empty.Streams == nil {
-		t.Fatal("streams must be an empty list, not null")
-	}
-}
-
 func openTestClickHouse(t *testing.T, db string) *ClickHouse {
 	t.Helper()
 	url := os.Getenv("DATAPLANE_TEST_CLICKHOUSE_URL")
@@ -152,7 +122,7 @@ func TestClickHouseAppMetrics(t *testing.T) {
 	for _, s := range res.Streams {
 		byKey[s.Application+"/"+s.Stream] = s
 	}
-	if len(byKey) != 4 || res.MoreStreams != 0 {
+	if len(byKey) != 4 || res.MoreStreams != 0 || energy0(res).MoreFields != 0 {
 		t.Fatalf("streams: %+v", res.Streams)
 	}
 	energy := byKey["energy/energy.metrics"]
@@ -172,6 +142,53 @@ func TestClickHouseAppMetrics(t *testing.T) {
 	// Discovery is bounded in time.
 	if res, _ := QueryAppStreams(ctx, ch, AppStreamsQuery{OrganizationID: org, DeviceID: dev, Since: base.Add(time.Minute)}); len(res.Streams) != 0 {
 		t.Fatalf("since: %+v", res.Streams)
+	}
+}
+
+func energy0(res AppStreamsResult) AppStream {
+	for _, s := range res.Streams {
+		if s.Stream == "energy.metrics" {
+			return s
+		}
+	}
+	return AppStream{}
+}
+
+// Discovery keeps the most recent streams and fields and counts exactly what it left out.
+func TestClickHouseAppStreamsCaps(t *testing.T) {
+	ch := openTestClickHouse(t, "dataplane_app_metrics_test")
+	ctx := context.Background()
+	org, dev, app := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
+	var batch []*envelope.Event
+	for i := 0; i < AppStreamsMax+3; i++ {
+		batch = append(batch, appEvent(org, dev, app, "a", fmt.Sprintf("s%d", i), fmt.Sprintf("s%02d.x", i),
+			base.Add(time.Duration(i)*time.Second), `{"v":1}`))
+	}
+	wide := map[string]int{}
+	for i := 0; i < AppStreamFieldsMax+5; i++ {
+		wide[fmt.Sprintf("f%02d", i)] = i
+	}
+	raw, _ := json.Marshal(wide)
+	// The widest stream is also the most recent.
+	batch = append(batch, appEvent(org, dev, app, "a", "w", "wide.x", base.Add(time.Minute), string(raw)))
+	if _, err := ch.InsertEvents(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ch.AppStreams(ctx, AppStreamsQuery{OrganizationID: org, DeviceID: dev, Since: base.Add(-time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Streams) != AppStreamsMax || res.MoreStreams != 4 {
+		t.Fatalf("streams: %d more %d", len(res.Streams), res.MoreStreams)
+	}
+	w := res.Streams[0]
+	if w.Stream != "wide.x" || len(w.Fields) != AppStreamFieldsMax || w.MoreFields != 5 || w.Fields[0] != "f00" {
+		t.Fatalf("wide: %+v", w)
+	}
+	// The oldest streams are the ones left out.
+	if last := res.Streams[len(res.Streams)-1]; last.Stream != "s04.x" {
+		t.Fatalf("oldest kept: %s", last.Stream)
 	}
 }
 
@@ -195,6 +212,7 @@ func TestClickHouseAppMetricsBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := openTestClickHouse(t, db)
+	<-again.appBackfill
 	if _, err := again.InsertEvents(ctx, []*envelope.Event{appEvent(org, dev, app, "energy", "new", "energy.metrics", base.Add(time.Minute), `{"soc":20}`)}); err != nil {
 		t.Fatal(err)
 	}

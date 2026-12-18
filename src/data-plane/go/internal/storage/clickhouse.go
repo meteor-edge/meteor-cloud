@@ -37,6 +37,8 @@ type ClickHouse struct {
 	asyncInsert  bool
 	queryTimeout time.Duration
 	http         *http.Client
+
+	appBackfill chan struct{} // closed when the background app metrics copy has ended
 }
 
 // ClickHouseOptions configures OpenClickHouse.

@@ -58,42 +58,104 @@ func (c *ClickHouse) appMetricsSelect(extra string) string {
 	return fmt.Sprintf(appMetricsSelect, c.database, extra, AppMetricsMaxFieldLen, AppMetricsMaxFields)
 }
 
+// appBackfillWindow bounds the one-time copy of app events stored before the view existed.
+const appBackfillWindow = 30 * 24 * time.Hour
+
+// ensureAppMetrics creates the table and the view right away, so startup never
+// waits on history: unlike the single device metrics stream, app events can be
+// most of the events table. App events stored before the view (at most
+// appBackfillWindow old) are then copied in the background; the copy is recorded
+// in app_metrics_backfill and retried at the next start until it has succeeded
+// once. Rows copied twice (a restart mid-copy, or the data API and the writer
+// both copying) are folded by ReplacingMergeTree and by the read queries.
 func (c *ClickHouse) ensureAppMetrics(ctx context.Context) error {
-	return c.ensureMetricsView(ctx, metricsView{table: "app_metrics", ddl: clickhouseAppMetricsDDL, selectFn: c.appMetricsSelect})
+	c.appBackfill = make(chan struct{})
+	if err := c.exec(ctx, fmt.Sprintf(clickhouseAppMetricsDDL, c.database), nil, nil); err != nil {
+		close(c.appBackfill)
+		return err
+	}
+	if err := c.exec(ctx, "CREATE TABLE IF NOT EXISTS "+c.database+
+		".app_metrics_backfill (done_at DateTime64(6, 'UTC')) ENGINE = MergeTree ORDER BY tuple()", nil, nil); err != nil {
+		close(c.appBackfill)
+		return err
+	}
+	done := false
+	if err := c.query(ctx, "SELECT 1 AS x FROM "+c.database+".app_metrics_backfill LIMIT 1", nil,
+		func([]byte) error { done = true; return nil }); err != nil {
+		close(c.appBackfill)
+		return err
+	}
+	view := "CREATE MATERIALIZED VIEW IF NOT EXISTS " + c.database + ".app_metrics_mv TO " + c.database + ".app_metrics AS " +
+		c.appMetricsSelect("")
+	if err := c.exec(ctx, view, nil, nil); err != nil {
+		close(c.appBackfill)
+		return err
+	}
+	if done {
+		close(c.appBackfill)
+		return nil
+	}
+	// Everything received up to now (plus a margin for clock skew) is copied;
+	// later events are captured by the view.
+	before := time.Now().Add(time.Minute)
+	go func() {
+		defer close(c.appBackfill)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+		params := map[string]string{"since": chTime(before.Add(-appBackfillWindow)), "before": chTime(before)}
+		if err := c.exec(ctx, "INSERT INTO "+c.database+".app_metrics "+c.appMetricsSelect(
+			"AND ts >= {since:DateTime64(6, 'UTC')} AND received_at < {before:DateTime64(6, 'UTC')}"), params, nil); err != nil {
+			return // retried at the next start
+		}
+		_ = c.exec(ctx, "INSERT INTO "+c.database+".app_metrics_backfill (done_at) VALUES (now64(6))", nil, nil)
+	}()
+	return nil
 }
 
-// AppStreams lists the streams and fields an application on the device sent
-// since q.Since, most recently seen first.
+// AppStreams lists the streams and fields applications on the device sent
+// since q.Since, most recently seen first, with the caps of AppStreamsMax and
+// AppStreamFieldsMax; MoreStreams and MoreFields count exactly what was left out.
 func (c *ClickHouse) AppStreams(ctx context.Context, q AppStreamsQuery) (AppStreamsResult, error) {
 	params := map[string]string{"org": chString(q.OrganizationID), "dev": chString(q.DeviceID), "since": chTime(q.Since)}
-	// Enough rows for the caps; the rest is only counted per stream.
-	sql := fmt.Sprintf(`SELECT application_id, any(application) AS application, stream, field,
-			toUnixTimestamp64Micro(max(ts)) AS last
-		FROM %s.app_metrics
-		WHERE organization_id = {org:String} AND device_id = {dev:String} AND ts >= {since:DateTime64(6, 'UTC')}
-		GROUP BY application_id, stream, field
-		ORDER BY last DESC, field
-		LIMIT 5000`, c.database)
-	var rows []appStreamRow
+	sql := fmt.Sprintf(`SELECT application_id, any(application) AS application, stream,
+			toUnixTimestamp64Micro(max(last)) AS last_us, count() AS n,
+			arraySlice(arrayMap(x -> x.2, arraySort(x -> (-toUnixTimestamp64Micro(x.1), x.2), groupArray((last, field)))), 1, %d) AS fields,
+			count() OVER () AS total
+		FROM (
+			SELECT application_id, any(application) AS application, stream, field, max(ts) AS last
+			FROM %s.app_metrics
+			WHERE organization_id = {org:String} AND device_id = {dev:String} AND ts >= {since:DateTime64(6, 'UTC')}
+			GROUP BY application_id, stream, field
+		)
+		GROUP BY application_id, stream
+		ORDER BY last_us DESC, stream, application_id
+		LIMIT %d`, AppStreamFieldsMax, c.database, AppStreamsMax)
+	res := AppStreamsResult{Streams: []AppStream{}}
 	err := c.query(ctx, sql, params, func(line []byte) error {
 		var r struct {
-			ApplicationID string `json:"application_id"`
-			Application   string `json:"application"`
-			Stream        string `json:"stream"`
-			Field         string `json:"field"`
-			Last          int64  `json:"last"`
+			ApplicationID string   `json:"application_id"`
+			Application   string   `json:"application"`
+			Stream        string   `json:"stream"`
+			LastUS        int64    `json:"last_us"`
+			N             int      `json:"n"`
+			Fields        []string `json:"fields"`
+			Total         int      `json:"total"`
 		}
 		if err := json.Unmarshal(line, &r); err != nil {
 			return err
 		}
-		rows = append(rows, appStreamRow{ApplicationID: r.ApplicationID, Application: r.Application, Stream: r.Stream,
-			Field: r.Field, LastSeen: time.UnixMicro(r.Last).UTC()})
+		res.Streams = append(res.Streams, AppStream{ApplicationID: r.ApplicationID, Application: r.Application,
+			Stream: r.Stream, Fields: r.Fields, MoreFields: r.N - len(r.Fields), LastSeen: time.UnixMicro(r.LastUS).UTC()})
+		res.MoreStreams = r.Total - AppStreamsMax
 		return nil
 	})
 	if err != nil {
 		return AppStreamsResult{}, err
 	}
-	return groupAppStreams(rows), nil
+	if res.MoreStreams < 0 {
+		res.MoreStreams = 0
+	}
+	return res, nil
 }
 
 // AppMetrics reads the requested fields of one application stream in one query.
