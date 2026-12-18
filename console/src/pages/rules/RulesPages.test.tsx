@@ -342,6 +342,12 @@ describe("RuleEditorPage", () => {
     expect(list).toHaveTextContent("source.streams[0]");
     expect(list).toHaveTextContent("does not receive this stream");
     expect(screen.getByText("The rule is valid.")).toBeInTheDocument();
+    // An edit makes the last check stale.
+    fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
+    fireEvent.change(screen.getByLabelText("Rule definition (JSON)"), {
+      target: { value: "{}" },
+    });
+    expect(screen.queryByRole("list", { name: "Warnings" })).not.toBeInTheDocument();
   });
 
   it("refuses invalid JSON before calling the server", async () => {

@@ -138,7 +138,7 @@ export function RuleEditorPage() {
   const [eventsText, setEventsText] = useState(() => pretty(sampleEvents(form)));
   const metrics = useMetrics(organizationId);
   const [problems, setProblems] = useState<Problem[] | null>(null);
-  // From the last check or save; until then, those of the saved rule.
+  // From the last check or save, cleared by an edit; before any of those, the saved rule's.
   const [checkedWarnings, setWarnings] = useState<Problem[] | null>(null);
   const [preview, setPreview] = useState<DevicePreview | null>(null);
   const [steps, setSteps] = useState<TestStep[] | null>(null);
@@ -149,6 +149,7 @@ export function RuleEditorPage() {
     const asForm = fromDefinition(next);
     setText(pretty(ordered(next)));
     setProblems(null);
+    setWarnings([]);
     setPreview(null);
     if (asForm) {
       setForm(asForm);
@@ -167,6 +168,7 @@ export function RuleEditorPage() {
   function switchMode(next: "form" | "json") {
     setLocalError("");
     setProblems(null);
+    setWarnings([]);
     if (next === mode) return;
     if (next === "json") {
       setText(pretty(ordered(toDefinition(form))));
@@ -336,6 +338,7 @@ export function RuleEditorPage() {
             onChange={(next) => {
               setForm(next);
               setProblems(null);
+              setWarnings([]);
               setLocalError("");
             }}
           />
@@ -354,6 +357,7 @@ export function RuleEditorPage() {
               onChange={(event) => {
                 setText(event.target.value);
                 setProblems(null);
+                setWarnings([]);
               }}
             />
           </>

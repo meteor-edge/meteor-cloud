@@ -610,7 +610,9 @@ def test_rule_on_a_stream_the_engine_does_not_receive_is_saved_with_a_warning(cl
     body = check.json()
     assert body["valid"] is True
     assert sorted(w["path"] for w in body["warnings"]) == ["condition.conditions[1].streams[1]", "source.streams[0]"]
-    assert "does not receive this stream" in body["warnings"][0]["message"]
+    by_path = {w["path"]: w["message"] for w in body["warnings"]}
+    assert "never match" in by_path["source.streams[0]"]
+    assert "fires on every device" in by_path["condition.conditions[1].streams[1]"]
 
     rule = _rule(client, org, headers, definition)
     assert sorted(w["path"] for w in rule["warnings"]) == ["condition.conditions[1].streams[1]", "source.streams[0]"]
@@ -621,3 +623,21 @@ def test_rule_on_a_stream_the_engine_does_not_receive_is_saved_with_a_warning(cl
     plain = _rule(client, org, headers, _definition(name="CPU", source={"streams": ["meteor.device.metrics"]}))
     assert plain["warnings"] == []
     assert _rule(client, org, headers, _definition(name="CPU 2"))["warnings"] == []
+
+
+def test_stream_warnings_only_read_stream_places_and_flag_absence_on_sources():
+    from app.rules.definition import stream_warnings
+
+    # An absence without its own streams waits for the sources: it would fire everywhere.
+    absent = stream_warnings(
+        _definition(source={"streams": ["energy.metrics"]}, condition={"type": "absence", "duration": "5m"})
+    )
+    assert [w.path for w in absent] == ["source.streams[0]"] and "fires on every device" in absent[0].message
+    # Free-form action params are not streams.
+    assert stream_warnings(_definition(actions=[{"type": "command", "params": {"streams": ["camera1"]}}])) == []
+    # Deep nesting stops at the validator's depth instead of failing.
+    deep: dict = {"type": "absence", "duration": "1m", "streams": ["x.y"]}
+    for _ in range(3000):
+        deep = {"type": "not", "condition": deep}
+    assert stream_warnings({"condition": deep}) == []
+    assert stream_warnings("nope") == []

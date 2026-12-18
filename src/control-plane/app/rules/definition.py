@@ -35,6 +35,10 @@ UNRECEIVED_STREAM = (
     "The rule engine does not receive this stream yet, so the rule will never match its events. "
     "Today it receives the device's own metrics, status, events and logs (meteor.device.*)."
 )
+UNRECEIVED_ABSENCE = (
+    "The rule engine does not receive this stream yet, so an absence on it fires on every device in scope "
+    "once the duration passes. Today it receives the device's own metrics, status, events and logs (meteor.device.*)."
+)
 
 MAX_DEPTH = 8
 MAX_NODES = 64
@@ -491,25 +495,45 @@ def scope_problems(scope: Any) -> list[Problem]:
 def stream_warnings(definition: Any) -> list[Problem]:
     """Streams the definition names that the rule engine does not receive.
 
-    A warning, not an error: the rule is valid and saved, it just cannot fire yet.
+    A warning, not an error: the rule is valid and saved, it just cannot work as
+    written yet. Only the places that name streams are read (source.streams and
+    absence nodes), to the validator's depth.
     """
+    if not isinstance(definition, dict):
+        return []
     found: list[Problem] = []
 
-    def walk(path: str, value: Any) -> None:
-        if isinstance(value, dict):
-            for key, item in value.items():
-                sub = f"{path}.{key}" if path else str(key)
-                if key == "streams" and isinstance(item, list):
-                    for i, stream in enumerate(item):
-                        if isinstance(stream, str) and stream not in ENGINE_STREAMS:
-                            found.append(Problem(f"{sub}[{i}]", UNRECEIVED_STREAM))
-                else:
-                    walk(sub, item)
-        elif isinstance(value, list):
-            for i, item in enumerate(value):
-                walk(f"{path}[{i}]", item)
+    def unreceived(items: Any) -> list[int]:
+        if not isinstance(items, list):
+            return []
+        return [i for i, s in enumerate(items) if isinstance(s, str) and s not in ENGINE_STREAMS]
 
-    walk("", definition)
+    def nodes(path: str, n: Any, depth: int) -> list[tuple[str, dict[str, Any]]]:
+        if not isinstance(n, dict) or depth > MAX_DEPTH:
+            return []
+        out = [(path, n)]
+        if isinstance(n.get("condition"), dict):
+            out += nodes(f"{path}.condition", n["condition"], depth + 1)
+        if isinstance(n.get("conditions"), list):
+            for i, c in enumerate(n["conditions"][:50]):
+                out += nodes(f"{path}.conditions[{i}]", c, depth + 1)
+        return out
+
+    absences = [
+        (path, n)
+        for key in ("condition", "resolve")
+        for path, n in nodes(key, definition.get(key), 1)
+        if n.get("type") == "absence"
+    ]
+    source = definition.get("source")
+    source_streams = source.get("streams") if isinstance(source, dict) else None
+    # An absence without its own streams waits for the rule's sources.
+    absence_on_sources = any("streams" not in n for _, n in absences)
+    for i in unreceived(source_streams):
+        found.append(Problem(f"source.streams[{i}]", UNRECEIVED_ABSENCE if absence_on_sources else UNRECEIVED_STREAM))
+    for path, n in absences:
+        for i in unreceived(n.get("streams")):
+            found.append(Problem(f"{path}.streams[{i}]", UNRECEIVED_ABSENCE))
     return found
 
 
