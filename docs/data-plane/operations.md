@@ -42,6 +42,7 @@ Data API. Any secret can instead be read from a file by setting `<NAME>_FILE`.
 | `DATAPLANE_CLICKHOUSE_ASYNC_INSERT` | `true` | Let ClickHouse group small inserts. A publish is still confirmed only after the flush |
 | `DATAPLANE_DATABASE_URL` | required | PostgreSQL URL for commands and dead letters. Tables live in schema `dataplane`; migrations run at start |
 | `DATAPLANE_BUS` | `mqtt` | `memory` for a single replica without a broker |
+| `DATAPLANE_APP_EVENTS_NATS` | `false` | `true`: application events from devices also go to NATS JetStream for the rule engine, with a PostgreSQL outbox during NATS outages. Needs `NATS_URL` and `NATS_DATAAPI_USER`/`NATS_DATAAPI_PASSWORD` ([JetStream](jetstream.md#app-events)) |
 | `DATAPLANE_MQTT_URL` | required with `mqtt` | e.g. `mqtts://mqtt-broker:8883` |
 | `MQTT_PLATFORM_USERNAME`, `MQTT_PLATFORM_PASSWORD`, `MQTT_CA_CERT_PATH` | | The platform's broker login, same as the control plane |
 | `DATAPLANE_MQTT_JWT_SECRET` | empty | 32+ characters. Enables `POST /v1/mqtt/credentials`. Direct MQTT works only with `MQTT_PROVIDER=emqx`: EMQX must verify with the same value (`EMQX_AUTHENTICATION__2__ENABLE=true`, `EMQX_AUTHENTICATION__2__SECRET`). In Compose the broker refuses to start when `DATAPLANE_MQTT_ENABLED=true` and this is missing |

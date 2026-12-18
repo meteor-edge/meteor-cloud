@@ -231,8 +231,16 @@ const (
 	DefaultStream = "METEOR_DEVICE"
 )
 
+// DeviceSubjects are what device-ingest publishes: the agent's own events, which
+// clickhouse-writer stores.
+var DeviceSubjects = []string{"telemetry.v1.>", "device.status.v1.>", "device.events.v1.>"}
+
+// AppSubjects are application (SDK) events the data API publishes after storing
+// them itself (issue #139): for the rule engine only, never for clickhouse-writer.
+var AppSubjects = []string{"app.v1.>"}
+
 // DefaultSubjects are the subjects the device stream captures.
-var DefaultSubjects = []string{"telemetry.v1.>", "device.status.v1.>", "device.events.v1.>"}
+var DefaultSubjects = append(append([]string{}, DeviceSubjects...), AppSubjects...)
 
 // LoadStreamConfig reads NATS_STREAM_* settings. Defaults suit one development
 // server; production sets NATS_STREAM_REPLICAS=3 on a three-node cluster.

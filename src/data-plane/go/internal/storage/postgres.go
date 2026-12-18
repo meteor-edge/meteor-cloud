@@ -82,6 +82,14 @@ var migrations = []string{
 	`DROP INDEX dataplane.commands_idempotency;
 	CREATE UNIQUE INDEX commands_idempotency ON dataplane.commands (organization_id, issued_by, idempotency_key)
 		WHERE idempotency_key IS NOT NULL;`,
+	// App events stored but not yet on JetStream (NATS unreachable); the relay
+	// publishes and deletes them (internal/appevents).
+	`CREATE TABLE dataplane.app_event_outbox (
+		id         bigserial PRIMARY KEY,
+		subject    text NOT NULL,
+		event      jsonb NOT NULL,
+		created_at timestamptz NOT NULL DEFAULT now()
+	);`,
 }
 
 // Postgres is the durable Store.

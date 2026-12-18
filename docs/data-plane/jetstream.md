@@ -59,6 +59,8 @@ The ids in a subject are canonical UUIDs, so they can never contain `.`, `*` or 
 | `devices/<id>/status` | `device.status.v1.<org>.<device>` | `event` | `meteor.device.status` |
 | `devices/<id>/events` | `device.events.v1.<org>.<device>` | `event` | `meteor.device.events` |
 
+Application (SDK) events from devices go on `app.v1.<org>.<device>` when the data API runs with `DATAPLANE_APP_EVENTS_NATS=true` (off by default). The data API stores them first, then publishes them, so they are for the rule engine only: `clickhouse-writer` filters on the three device subjects and never reads `app.v1`. Events from cloud instances (no device) and platform streams (`meteor.*`) are not published. See [App events](#app-events) below.
+
 Subjects are versioned. A breaking envelope change gets new subjects (`telemetry.v2...`), which the stream can capture next to v1 while consumers migrate.
 
 The message body is the data plane's existing versioned envelope ([contract](../../contracts/data-plane-v1.md)), so device events and application events share one schema and one ClickHouse table:
@@ -96,7 +98,7 @@ Invalid messages (not JSON, not an object, too large, bad id, unexpected topic) 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `NATS_STREAM_NAME` | `METEOR_DEVICE` | Stream name |
-| `NATS_STREAM_SUBJECTS` | `telemetry.v1.>,device.status.v1.>,device.events.v1.>` | Captured subjects |
+| `NATS_STREAM_SUBJECTS` | `telemetry.v1.>,device.status.v1.>,device.events.v1.>,app.v1.>` | Captured subjects. If you set it yourself, add `app.v1.>` before turning on app events |
 | `NATS_STREAM_RETENTION` | `limits` | `limits` (every consumer reads independently; keep this), `interest`, `workqueue` |
 | `NATS_STREAM_MAX_BYTES` | `10GB` | Size cap (`-1` unlimited; K/M/G/T suffixes) |
 | `NATS_STREAM_MAX_AGE` | `168h` | Oldest message kept. This bounds how long a consumer or ClickHouse may be down without losing data |
@@ -115,7 +117,7 @@ Settings use a prefix per consumer: `RULES_CONSUMER_*` and `CLICKHOUSE_WRITER_CO
 | Suffix | Rule processor | ClickHouse writer | Meaning |
 | --- | --- | --- | --- |
 | `_DURABLE` | `rule-processor` | `clickhouse-writer` | Durable name (the NATS permissions name it, see below) |
-| `_FILTER_SUBJECTS` | all three | all three | Comma-separated subject filters |
+| `_FILTER_SUBJECTS` | the three device subjects | the three device subjects | Comma-separated subject filters (`app.v1.>` is not read yet) |
 | `_ACK_WAIT` | `30s` | `1m` | Redelivery after this long without an ack |
 | `_MAX_DELIVER` | `10` | `-1` (forever) | Delivery attempts; storage never gives up while the stream still holds the message |
 | `_BACKOFF` | none | none | Server-side redelivery delays after ack timeouts, e.g. `5s,30s,2m` |
@@ -151,11 +153,30 @@ type Handler interface {
 
 Device telemetry is MQTT QoS 1 between the agent and the broker, and MQTT shared subscriptions are not durable storage. The durability boundary is the JetStream publish acknowledgement: everything before it relies on MQTT redelivery, everything after it on JetStream.
 
+## App events
+
+Turn on with `DATAPLANE_APP_EVENTS_NATS=true` on the data API (Compose: `.env`; Helm: `dataApi.appEventsNats: true`, needs `nats.enabled`). Upgrade `device-ingest` first: it adds `app.v1.>` to the stream at start-up. The rule processor does not read `app.v1` yet (next change, issue #139), so for now this only fills the stream.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATAPLANE_APP_EVENTS_NATS` | `false` | Publish application events from devices on `app.v1.<org>.<device>` |
+| `NATS_URL` | `nats://127.0.0.1:4222` | Server address (Compose: `nats://nats:4222`) |
+| `NATS_DATAAPI_USER`, `NATS_DATAAPI_PASSWORD` | `dataapi`, empty | The data API's NATS login (`NATS_DATAAPI_PASSWORD` in `.env`) |
+| `NATS_STREAM_NAME` | `METEOR_DEVICE` | The publish must land in this stream |
+| `DATAPLANE_APP_EVENTS_OUTBOX_MAX` | `1000000` | Most events kept in the outbox while NATS is away |
+
+- **Store first, then publish.** Only newly stored events are published; a write that storage drops as a duplicate is not, so rules never see data the history does not have. The message id is `app:<org>:<device>:<event id>`, apart from device events. A failure here never fails the write: the event is stored either way.
+- **Outbox.** When NATS does not answer (or is disconnected), events go to the PostgreSQL table `dataplane.app_event_outbox`, and every data API replica publishes them again every 2 s, oldest first (`FOR UPDATE SKIP LOCKED`). A NATS outage loses nothing. After a failed batch, writes skip NATS for 10 s and go straight to the outbox, so a JetStream that accepts connections but does not acknowledge slows no writes; the relay resumes publishing as soon as it gets through. With `DATAPLANE_STORAGE=memory` there is no outbox: events NATS does not take are stored but never evaluated.
+- **Limits.** The outbox holds at most `DATAPLANE_APP_EVENTS_OUTBOX_MAX` events (default 1,000,000); past that, new ones are counted as `dropped`. An event NATS refuses for good (larger than `max_payload` or the stream's message size, wrong stream) is dropped and logged, so it never blocks the outbox. The data API refuses to start with app events on and no `NATS_DATAAPI_PASSWORD` or `NATS_DATAAPI_CREDS_FILE`.
+- **Stream space.** App events share `NATS_STREAM_MAX_BYTES` with device events. With `discard: old`, a burst of app events during a long ClickHouse outage can push out device events the writer has not stored yet: raise the cap when apps send a lot (per-app rate limits bound the rate).
+- **Metrics** on the data API: `meteorcloud_dataplane_app_events_jetstream_total{result}` (`published`, `duplicate`, `outbox`, `relayed`, `refused`, `dropped`, `failed`) and `meteorcloud_dataplane_app_events_outbox` (entries waiting). A growing outbox means NATS is down or the stream does not capture `app.v1.>`.
+
 ## Security
 
 - **No device access.** NATS is reachable only on the internal network. Compose publishes the client and monitoring ports on `127.0.0.1` only, for the nats CLI on the host. Never expose `8222` (monitoring) or `4222` publicly.
-- **One user per service** ([`nats.conf`](../../deploy/compose/config/nats/nats.conf)), passwords from the environment (`NATS_INGEST_PASSWORD`, `NATS_RULES_PASSWORD`, `NATS_CHWRITER_PASSWORD`, `NATS_ADMIN_PASSWORD`; `*_FILE` variants are read by the services). The NATS container refuses to start with an empty password.
+- **One user per service** ([`nats.conf`](../../deploy/compose/config/nats/nats.conf)), passwords from the environment (`NATS_INGEST_PASSWORD`, `NATS_RULES_PASSWORD`, `NATS_CHWRITER_PASSWORD`, `NATS_ADMIN_PASSWORD`, optional `NATS_DATAAPI_PASSWORD`; `*_FILE` variants are read by the services). The NATS container refuses to start with an empty password.
   - `ingest` may publish device subjects and manage the `METEOR_DEVICE` stream. It cannot subscribe to events or create consumers.
+  - `dataapi` may only publish `app.v1.>` (application events). It cannot read events, create consumers or change the stream. Without `NATS_DATAAPI_PASSWORD` the NATS container gives it a random password, so installs that do not use app events need nothing new.
   - `rules` and `chwriter` may only create, read, pull from and ack **their own** durable consumer. They cannot publish events or touch each other's consumer.
   - Each service uses its own inbox prefix (`_INBOX_<service>`) and may only subscribe there, so no service can read another's replies.
   - `admin` is for operators (nats CLI) only.

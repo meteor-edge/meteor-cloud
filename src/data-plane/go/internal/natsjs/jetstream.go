@@ -27,6 +27,10 @@ type Publisher struct {
 	JS      jetstream.JetStream
 	Stream  string // expected stream; a misrouted subject fails instead of landing elsewhere
 	Metrics *Metrics
+	// IDPrefix keeps another publisher's message ids apart in the duplicate
+	// window ("app:" for application events, so an app event never collides
+	// with a device event of the same id). Empty for device-ingest.
+	IDPrefix string
 }
 
 // subjectRoot is the bounded metric label for a subject: "telemetry.v1" or "device.status.v1".
@@ -54,7 +58,7 @@ func (p *Publisher) Publish(ctx context.Context, subject string, ev *envelope.Ev
 	msg.Header.Set(HeaderOrganization, ev.OrganizationID)
 	msg.Header.Set(HeaderDevice, ev.DeviceID)
 	msg.Header.Set(HeaderSchemaVersion, "1")
-	msgID := ev.OrganizationID + ":" + ev.DeviceID + ":" + ev.ID
+	msgID := p.IDPrefix + ev.OrganizationID + ":" + ev.DeviceID + ":" + ev.ID
 	opts := []jetstream.PublishOpt{jetstream.WithMsgID(msgID)}
 	if p.Stream != "" {
 		opts = append(opts, jetstream.WithExpectStream(p.Stream))

@@ -97,6 +97,9 @@ app.kubernetes.io/component: {{ .component }}
 {{- if and (or $v.metrics.serviceMonitor.enabled $v.metrics.prometheusRule.enabled) (not ($.Capabilities.APIVersions.Has "monitoring.coreos.com/v1")) }}
 {{- fail "metrics.serviceMonitor/prometheusRule need the Prometheus Operator CRDs (monitoring.coreos.com/v1). Install them, or pass --api-versions monitoring.coreos.com/v1 to helm template" }}
 {{- end }}
+{{- if and $v.dataApi.appEventsNats (not $v.nats.enabled) }}
+{{- fail "dataApi.appEventsNats needs nats.enabled=true" }}
+{{- end }}
 {{- if and $v.metrics.serviceMonitor.enabled (not $v.metrics.enabled) }}
 {{- fail "metrics.serviceMonitor.enabled needs metrics.enabled=true" }}
 {{- end }}

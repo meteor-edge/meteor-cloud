@@ -44,6 +44,12 @@ type Config struct {
 	WriteRetries int           // extra attempts after a failed write
 	RetryBackoff time.Duration // first backoff, doubled per attempt
 	WriteTimeout time.Duration // per storage write
+	// Forward, when set, gets the newly stored events of a batch before callers
+	// are answered (appevents: app events to JetStream or its outbox). Duplicates
+	// are not passed: storage dropped them, so rules must not see them either. An
+	// error is logged and counted; it never fails the write, because the events
+	// are stored and a retry would only be a duplicate.
+	Forward func(ctx context.Context, events []*envelope.Event) error
 }
 
 func (c *Config) defaults() {
@@ -251,6 +257,21 @@ func (p *Pipeline) write(batch []*request, count int) {
 	if err != nil {
 		p.log.Error("storage write failed; callers are told to retry", "events", count, "error", err.Error())
 		p.metrics.MessagesProcessed.WithLabelValues("failed").Add(float64(count))
+	}
+	if err == nil && p.cfg.Forward != nil {
+		fresh := make([]*envelope.Event, 0, len(events))
+		for i, ev := range events {
+			if inserted[i] {
+				fresh = append(fresh, ev)
+			}
+		}
+		if len(fresh) > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), p.cfg.WriteTimeout)
+			if ferr := p.cfg.Forward(ctx, fresh); ferr != nil {
+				p.log.Error("events stored but not forwarded to the rule engine", "events", len(fresh), "error", ferr.Error())
+			}
+			cancel()
+		}
 	}
 	offset := 0
 	now := time.Now()

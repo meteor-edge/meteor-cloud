@@ -188,7 +188,7 @@ func run() error {
 	connCfg := natsjs.LoadConnConfig(e, "rule-processor", "NATS_RULES")
 	consCfg := natsjs.LoadConsumerConfig(e, "RULES_CONSUMER", natsjs.ConsumerConfig{
 		Durable:        "rule-processor",
-		FilterSubjects: []string{"telemetry.v1.>", "device.status.v1.>", "device.events.v1.>"},
+		FilterSubjects: natsjs.DeviceSubjects,
 		AckWait:        30 * time.Second,
 		MaxDeliver:     10,
 		MaxAckPending:  2000,
