@@ -24,7 +24,7 @@ Prefix: `/api/v1/organizations/{organization_id}`. Every change is written to th
 | --- | --- | --- | --- |
 | `GET` | `/rules?enabled=&limit=&offset=` | `rule.read` | List rules (current definition included) |
 | `POST` | `/rules` | `rule.create` | Create from `{"definition": {...}}`; version 1 |
-| `POST` | `/rules/validate` | `rule.read` | Check a definition without saving: `{valid, problems[], condition_hash}` |
+| `POST` | `/rules/validate` | `rule.read` | Check a definition without saving: `{valid, problems[], warnings[], condition_hash}` |
 | `POST` | `/rules/preview-devices` | `rule.read` | Devices the definition's scope selects now (first 200 and the total) |
 | `POST` | `/rules/test` | `rule.read` | Run a definition over sample events (`{"definition", "events": [{"time", "data"}], "until"}`) in the engine with a virtual clock; every step comes back. Nothing is stored and no action runs |
 | `GET` | `/rules/metrics?search=` | `rule.read`, `device.read` | Metrics rules can use: name, unit, how many devices report each and the range of current readings |
@@ -76,6 +76,11 @@ Under **Monitoring** in the sidebar:
   (for example nested conditions) is edited as JSON, so nothing is ever dropped. Also
   *Validate*, *Preview devices*, *Run test* (sample events through the engine with a
   virtual clock), the status per device, and earlier versions.
+  A rule on a stream the engine does not receive (anything outside `meteor.device.metrics`,
+  `.status`, `.events` and `.logs`, such as an app's own stream) is saved with a warning:
+  until app events reach the engine (#139), a condition on it never matches, and an
+  *absence* on it fires on every device in scope once its duration passes. Rules return the
+  same `warnings[]`.
 - **Notifications**: email, Telegram, Slack and webhook channels with *Send test*.
 
 Members limited to device groups see only those devices, their metrics and their alerts.

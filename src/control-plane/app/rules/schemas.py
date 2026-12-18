@@ -39,6 +39,9 @@ class RuleResponse(BaseModel):
     created_by_user_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    # Saved, but something will not work as written (for example a stream the
+    # rule engine does not receive).
+    warnings: list[ProblemResponse] = Field(default_factory=list)
 
 
 class RuleVersionResponse(BaseModel):
@@ -58,6 +61,7 @@ class ProblemResponse(BaseModel):
 class ValidationResult(BaseModel):
     valid: bool
     problems: list[ProblemResponse] = Field(default_factory=list)
+    warnings: list[ProblemResponse] = Field(default_factory=list)
     condition_hash: str | None = None
 
 
