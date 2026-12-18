@@ -60,6 +60,7 @@ spec:
               value: {{ .Values.dataApi.bus | quote }}
             - name: DATAPLANE_STORAGE
               value: {{ .Values.dataApi.storage | quote }}
+            {{- include "meteorcloud.retentionEnv" . | nindent 12 }}
             - name: LOG_FORMAT
               value: {{ .Values.config.logFormat | quote }}
             - name: LOG_LEVEL

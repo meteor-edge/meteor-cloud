@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -278,17 +279,20 @@ func (m *Memory) Aggregate(_ context.Context, q AggregateQuery) ([]Bucket, error
 	return out, nil
 }
 
-func (m *Memory) DeleteEventsBefore(_ context.Context, before time.Time) (int64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var n int64
-	for k, ev := range m.events {
-		if ev.Time.Before(before) {
-			delete(m.events, k)
-			n++
+// Expire deletes events past their class's period.
+func (m *Memory) Expire(ctx context.Context, r Retention, now time.Time) (ExpireResult, error) {
+	return expireEvents(ctx, r, now, func(_ context.Context, streams []string, in bool, before time.Time) (int64, bool, error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		var n int64
+		for k, ev := range m.events {
+			if ev.Time.Before(before) && slices.Contains(streams, ev.Stream) == in {
+				delete(m.events, k)
+				n++
+			}
 		}
-	}
-	return n, nil
+		return n, false, nil
+	})
 }
 
 func (m *Memory) AddDeadLetter(_ context.Context, d DeadLetter) error {

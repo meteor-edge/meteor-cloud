@@ -56,12 +56,42 @@ Data API. Any secret can instead be read from a file by setting `<NAME>_FILE`.
 | `DATAPLANE_RATE_LIMIT_PER_SECOND`, `DATAPLANE_RATE_LIMIT_BURST` | `200`, `1000` | Per credential, counted in messages |
 | `DATAPLANE_QUERY_MAX_LIMIT`, `DATAPLANE_QUERY_MAX_BUCKETS`, `DATAPLANE_QUERY_TIMEOUT` | `1000`, `5000`, `10s` | Bounds for history queries |
 | `DATAPLANE_MAX_EVENT_AGE`, `DATAPLANE_MAX_FUTURE_SKEW` | `720h`, `5m` | Accepted window for a message's `time` |
-| `DATAPLANE_RETENTION_DAYS` | `0` | Delete events older than this. 0 keeps everything. With ClickHouse it becomes the table's TTL and ClickHouse removes old data itself |
+| `DATAPLANE_RETENTION_*_DAYS` | see below | How long each kind of data is kept ([Data retention](#data-retention)) |
 | `DATAPLANE_COMMAND_ACK_TIMEOUT` | `5s` | First wait before a command is redelivered |
 | `DATAPLANE_LIFECYCLE_EVENTS` | `true` | Publish `app.connected` / `app.disconnected` on `meteor.lifecycle` |
 | `DATAPLANE_WS_ALLOWED_ORIGINS` | none | Browser origins allowed to open the WebSocket. Empty allows same-origin and non-browser clients only |
 | `DATAPLANE_SHUTDOWN_TIMEOUT` | `20s` | Time to drain on SIGTERM |
 | `LOG_FORMAT`, `LOG_LEVEL` | `json`, `info` | |
+
+## Data retention
+
+Stored data is deleted after a period that depends on what it is. The data API checks once an hour; every setting is a number of days, and `0` keeps that kind of data forever.
+
+| Setting | Default | What |
+| --- | --- | --- |
+| `DATAPLANE_RETENTION_METRICS_DAYS` | `30` | Per-minute device metrics (`device_metrics`): CPU, memory, disk, temperature, load, network, Wi-Fi, per-app. The console's charts and **Devices online** go back 30 days |
+| `DATAPLANE_RETENTION_METRIC_SNAPSHOTS_DAYS` | `7` | The agent's raw metrics JSON (`meteor.device.metrics` in `events`). ClickHouse only: the values are also in `device_metrics`. A device's **Apps** table reads the latest snapshot, so a device silent for longer shows no app readings. With PostgreSQL storage, metrics follow `METRICS_DAYS` |
+| `DATAPLANE_RETENTION_DEVICE_LOGS_DAYS` | `30` | Journal warnings from devices (`meteor.device.logs`) |
+| `DATAPLANE_RETENTION_HISTORY_DAYS` | `365` | What happened to devices and deployments: online/offline (`meteor.device.status`), app lifecycle (`meteor.device.events`), deployment status (`meteor.deployments`), workload health (`meteor.software`) |
+| `DATAPLANE_RETENTION_APP_DAYS` | `90` | Everything else: what applications send, and their connect/disconnect (`meteor.lifecycle`) |
+
+Set them in `.env` (Compose), `retention.*` (Helm) or `dataplane_retention` (Ansible); the data API and `clickhouse-writer` read the same settings. The old single `DATAPLANE_RETENTION_DAYS` is refused at startup; replace it with the settings above.
+
+- **When:** ClickHouse keeps data in weekly partitions and drops a whole week once its newest day is past the period, so data stays up to 7 days longer than the setting. PostgreSQL deletes row by row (10,000 rows per statement).
+- **Changing a setting** takes effect about a minute after the service restarts (first run), then hourly. Lowering one deletes the older data for good; raising one keeps new data longer but does not bring deleted data back.
+- **Who deletes:** the data API (its store) and `clickhouse-writer` (ClickHouse), each once an hour. Running both on ClickHouse is harmless: a partition is dropped once.
+- **First start after upgrading** a ClickHouse database: the first of the data API and `clickhouse-writer` to start copies `events` and `device_metrics` into the new layout and swaps them in; the other waits. It takes about as long as copying the tables. If that process dies, another takes over within two minutes.
+
+Not covered by these settings:
+
+| Store | Kept |
+| --- | --- |
+| JetStream `METEOR_DEVICE` (a buffer, not a store) | 7 days or 10 GB, whichever comes first (`NATS_STREAM_MAX_AGE`, `NATS_STREAM_MAX_BYTES`, [JetStream](jetstream.md)) |
+| Control-plane history outbox | Rows older than 7 days are dropped while the data API is unreachable ([Platform history](platform-history.md#deployment-history-control-plane-outbox)) |
+| Loki, Prometheus | 7 days; 15 days or 5 GB ([Observability](../observability.md)) |
+| PostgreSQL backups | 7 days ([Backups](../backups.md)) |
+
+Size: with 25 metric keys per snapshot, a device takes about 110 KiB a day in `device_metrics` and 190 KiB a day of snapshots in `events` (measured on ClickHouse 25.8). 100,000 devices with the defaults peak at about 1 TB, plus history and application data.
 
 ## Health and metrics
 
@@ -82,6 +112,7 @@ Data API. Any secret can instead be read from a file by setting `<NAME>_FILE`.
 | `policy_last_success_timestamp_seconds`, `policy_syncs_total{result}`, `policy_credentials` | Policy older than a minute: the control plane is unreachable |
 | `auth_failures_total`, `rate_limited_total` | Bad tokens, clients exceeding their rate |
 | `http_requests_total{route,method,status}`, `http_request_duration_seconds` | API health |
+| `retention_runs_total{result}`, `retention_deleted_rows_total{class}`, `retention_dropped_partitions_total{class}`, `retention_oldest_data_age_seconds{class}` | `result="error"`; oldest data much older than its period means deletion is not running (also on `clickhouse-writer` when it owns ClickHouse) |
 
 Suggested alerts: `bus_connected == 0` for 2 minutes; `time() - policy_last_success_timestamp_seconds > 300`; `ingest_queue_depth / ingest_queue_capacity > 0.8` for 5 minutes; any increase of `storage_errors_total` or `dead_letters_total{reason="storage_unavailable"}`.
 

@@ -247,8 +247,7 @@ spec:
             - name: CLICKHOUSE_PASSWORD
               valueFrom:
                 secretKeyRef: { name: {{ $secretName }}, key: CLICKHOUSE_PASSWORD }
-            - name: DATAPLANE_RETENTION_DAYS
-              value: {{ .Values.nats.clickhouseWriter.retentionDays | toString | quote }}
+            {{- include "meteorcloud.retentionEnv" . | nindent 12 }}
           readinessProbe:
             exec: { command: ["clickhouse-writer", "healthcheck"] }
             periodSeconds: 10
