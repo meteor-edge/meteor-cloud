@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -27,8 +28,12 @@ import (
 // Upgrading a database from before version 1 copies the tables into the new
 // layout and swaps them in (migrateToV1). Writes that arrive during the copy are
 // caught up afterwards.
+//
+// Version 2 adds device_metrics_1h and retention_progress (clickhouse_rollup.go).
+// They start empty; the next retention run fills the summaries from the raw rows
+// kept.
 
-const clickhouseSchemaVersion = 1
+const clickhouseSchemaVersion = 2
 
 // retentionClassExpr is StreamClass in SQL. It is only the column default, for
 // rows copied by a migration: InsertEvents sets the class itself, so changing
@@ -189,6 +194,16 @@ func (c *ClickHouse) migrate(ctx context.Context, from int) error {
 			return err
 		}
 	}
+	if from < 2 {
+		for _, ddl := range []string{clickhouseDeviceMetrics1hDDL(c.database), clickhouseProgressDDL(c.database)} {
+			if err := c.exec(ctx, ddl, nil, nil); err != nil {
+				return fmt.Errorf("schema version 2: %w", err)
+			}
+		}
+		if err := c.exec(ctx, "INSERT INTO "+c.database+".schema_migrations (version, applied_at) VALUES (2, now64(6))", nil, nil); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -340,16 +355,55 @@ func (c *ClickHouse) columns(ctx context.Context, table string) (map[string]bool
 }
 
 // Partition names as system.parts shows them: ('history','2026-12-14') for events,
-// 2026-12-14 for device_metrics. The date is the Monday the week starts on.
+// 2026-12-14 for device_metrics (the Monday the week starts on) and
+// device_metrics_1h (the first day of the month).
 var (
 	eventsPartition  = regexp.MustCompile(`^\('([a-z_]+)','(\d{4}-\d{2}-\d{2})'\)$`)
 	metricsPartition = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})$`)
 	partitionID      = regexp.MustCompile(`^[0-9a-f]+$`)
 )
 
-// Expire drops every weekly partition whose newest possible row is past its
-// class's period. Nothing is rewritten; data goes up to a week after its period.
+// partitionSpan returns the class and time span of a partition this code made.
+func partitionSpan(table, partition string) (class RetentionClass, start, end time.Time, ok bool) {
+	var day string
+	m, d := eventsPartition.FindStringSubmatch(partition), metricsPartition.FindStringSubmatch(partition)
+	switch {
+	case table == "events" && m != nil:
+		class, day = RetentionClass(m[1]), m[2]
+	case table == "device_metrics" && d != nil:
+		class, day = ClassMetrics, d[1]
+	case table == "device_metrics_1h" && d != nil:
+		class, day = ClassMetrics1h, d[1]
+	default:
+		return "", time.Time{}, time.Time{}, false
+	}
+	start, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return "", time.Time{}, time.Time{}, false
+	}
+	if class == ClassMetrics1h {
+		return class, start, start.AddDate(0, 1, 0), true
+	}
+	return class, start, start.AddDate(0, 0, 7), true
+}
+
+// Expire summarizes finished hours of device_metrics (rollup), then drops every
+// partition whose newest possible row is past its class's period. Nothing is
+// rewritten; data goes up to a partition (a week, a month for hourly metrics)
+// after its period. If the rollup fails, the other classes are still expired.
 func (c *ClickHouse) Expire(ctx context.Context, r Retention, now time.Time) (ExpireResult, error) {
+	rolled, rerr := c.rollup(ctx, now)
+	if rerr != nil {
+		rerr = fmt.Errorf("hourly metrics: %w", rerr)
+	}
+	res, err := c.dropExpired(ctx, r, now, rolled)
+	res.RolledUntil = rolled
+	return res, errors.Join(rerr, err)
+}
+
+// dropExpired drops the expired partitions. A raw metrics partition goes only
+// once all its hours are before rolled, the watermark of the hourly summaries.
+func (c *ClickHouse) dropExpired(ctx context.Context, r Retention, now, rolled time.Time) (ExpireResult, error) {
 	type part struct {
 		Table     string `json:"table"`
 		ID        string `json:"partition_id"`
@@ -358,7 +412,7 @@ func (c *ClickHouse) Expire(ctx context.Context, r Retention, now time.Time) (Ex
 	}
 	var parts []part
 	err := c.query(ctx, `SELECT table, partition_id, any(partition) AS partition, toInt64(sum(rows)) AS rows FROM system.parts
-		WHERE database = {db:String} AND active AND table IN ('events', 'device_metrics')
+		WHERE database = {db:String} AND active AND table IN ('events', 'device_metrics', 'device_metrics_1h')
 		GROUP BY table, partition_id ORDER BY table, partition`, map[string]string{"db": c.database}, func(line []byte) error {
 		var p part
 		if err := json.Unmarshal(line, &p); err != nil {
@@ -373,21 +427,15 @@ func (c *ClickHouse) Expire(ctx context.Context, r Retention, now time.Time) (Ex
 	res := ExpireResult{Oldest: map[RetentionClass]time.Time{}}
 	removed := map[RetentionClass]*Expired{} // a class lives in one table
 	for _, p := range parts {
-		var class RetentionClass
-		var week string
-		if m := eventsPartition.FindStringSubmatch(p.Partition); p.Table == "events" && m != nil {
-			class, week = RetentionClass(m[1]), m[2]
-		} else if m := metricsPartition.FindStringSubmatch(p.Partition); p.Table == "device_metrics" && m != nil {
-			class, week = ClassMetrics, m[1]
-		} else {
+		class, start, end, ok := partitionSpan(p.Table, p.Partition)
+		if !ok || !partitionID.MatchString(p.ID) {
 			continue // not a partition this code made; leave it
 		}
-		start, err := time.Parse("2006-01-02", week)
-		if err != nil || !partitionID.MatchString(p.ID) {
-			continue
+		before, expires := r.cutoff(class, now)
+		if class == ClassMetrics && end.After(rolled) {
+			expires = false // hours not in the hourly summaries yet
 		}
-		before, ok := r.cutoff(class, now)
-		if !ok || start.AddDate(0, 0, 7).After(before) {
+		if !expires || end.After(before) {
 			if o, seen := res.Oldest[class]; !seen || start.Before(o) {
 				res.Oldest[class] = start
 			}

@@ -36,7 +36,9 @@ Devices never reach NATS or ClickHouse. The console never reaches the data plane
 
 The table is a `ReplacingMergeTree` on `(organization_id, device_id, name, ts)`: a redelivered snapshot has the same time, so duplicates fold into one row. Until a merge has run, the chart query keeps one sample per time itself, so a duplicate does not skew avg or count. Every snapshot also gets a `_snapshot` row (value 1), whatever keys it holds: **Devices online** counts the devices with one per bucket.
 
-Metrics are kept 30 days in `device_metrics` and the raw JSON 7 days in `events` ([Data retention](operations.md#data-retention)).
+Once an hour the retention job summarizes every finished hour into `device_metrics_1h`: min, max, sum and count per device, key and hour (average is sum / count). It re-reads the last 6 hours on every run, so snapshots up to 6 hours late are counted; later ones stay in `device_metrics` but are missing from the summary. Queries with buckets of whole hours (the console's 7- and 30-day charts and **Devices online**) read the summaries for hours already summarized and `device_metrics` for the rest, including the newest hour. Other buckets read `device_metrics` only.
+
+Metrics are kept 30 days in `device_metrics`, hourly summaries 2 years in `device_metrics_1h`, and the raw JSON 7 days in `events` ([Data retention](operations.md#data-retention)).
 
 At one message per minute a device produces about 1,440 events and 6,000 to 17,000 metric rows a day. With 25 keys that is about 110 KiB a day in `device_metrics` (Gorilla on values, DoubleDelta on times) and 190 KiB of JSON in `events`.
 

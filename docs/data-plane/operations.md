@@ -70,6 +70,7 @@ Stored data is deleted after a period that depends on what it is. The data API c
 | Setting | Default | What |
 | --- | --- | --- |
 | `DATAPLANE_RETENTION_METRICS_DAYS` | `30` | Per-minute device metrics (`device_metrics`): CPU, memory, disk, temperature, load, network, Wi-Fi, per-app. The console's charts and **Devices online** go back 30 days |
+| `DATAPLANE_RETENTION_METRICS_1H_DAYS` | `730` | Hourly summaries of device metrics (`device_metrics_1h`): min, max, sum and count per device, key and hour ([Device telemetry](device-telemetry.md#storage)). ClickHouse only |
 | `DATAPLANE_RETENTION_METRIC_SNAPSHOTS_DAYS` | `7` | The agent's raw metrics JSON (`meteor.device.metrics` in `events`). ClickHouse only: the values are also in `device_metrics`. A device's **Apps** table reads the latest snapshot, so a device silent for longer shows no app readings. With PostgreSQL storage, metrics follow `METRICS_DAYS` |
 | `DATAPLANE_RETENTION_DEVICE_LOGS_DAYS` | `30` | Journal warnings from devices (`meteor.device.logs`) |
 | `DATAPLANE_RETENTION_HISTORY_DAYS` | `365` | What happened to devices and deployments: online/offline (`meteor.device.status`), app lifecycle (`meteor.device.events`), deployment status (`meteor.deployments`), workload health (`meteor.software`) |
@@ -77,10 +78,11 @@ Stored data is deleted after a period that depends on what it is. The data API c
 
 Set them in `.env` (Compose), `retention.*` (Helm) or `dataplane_retention` (Ansible); the data API and `clickhouse-writer` read the same settings. The old single `DATAPLANE_RETENTION_DAYS` is refused at startup; replace it with the settings above.
 
-- **When:** ClickHouse keeps data in weekly partitions and drops a whole week once its newest day is past the period, so data stays up to 7 days longer than the setting. PostgreSQL deletes row by row (10,000 rows per statement).
+- **When:** ClickHouse keeps data in weekly partitions and drops a whole week once its newest day is past the period, so data stays up to 7 days longer than the setting. Hourly summaries are kept in monthly partitions (up to a month longer). PostgreSQL deletes row by row (10,000 rows per statement).
+- **Hourly summaries first:** each run summarizes finished hours before it deletes, and a week of per-minute metrics is dropped only once all its hours are summarized. If summarizing fails (logged; `retention_rollup_lag_seconds` grows), per-minute metrics are kept until it works again; other kinds are still deleted.
 - **Changing a setting** takes effect about a minute after the service restarts (first run), then hourly. Lowering one deletes the older data for good; raising one keeps new data longer but does not bring deleted data back.
 - **Who deletes:** the data API (its store) and `clickhouse-writer` (ClickHouse), each once an hour. Running both on ClickHouse is harmless: a partition is dropped once.
-- **First start after upgrading** a ClickHouse database: the first of the data API and `clickhouse-writer` to start copies `events` and `device_metrics` into the new layout and swaps them in; the other waits. It takes about as long as copying the tables. If that process dies, another takes over within two minutes.
+- **First start after upgrading** a ClickHouse database: the first of the data API and `clickhouse-writer` to start copies `events` and `device_metrics` into the new layout and swaps them in; the other waits. It takes about as long as copying the tables. If that process dies, another takes over within two minutes. `device_metrics_1h` starts empty; the first run (a minute after start) summarizes every per-minute row still kept, one day per statement.
 
 Not covered by these settings:
 
@@ -91,7 +93,7 @@ Not covered by these settings:
 | Loki, Prometheus | 7 days; 15 days or 5 GB ([Observability](../observability.md)) |
 | PostgreSQL backups | 7 days ([Backups](../backups.md)) |
 
-Size: with 25 metric keys per snapshot, a device takes about 110 KiB a day in `device_metrics` and 190 KiB a day of snapshots in `events` (measured on ClickHouse 25.8). 100,000 devices with the defaults peak at about 1 TB, plus history and application data.
+Size: with 25 metric keys per snapshot, a device takes about 110 KiB a day in `device_metrics` and 190 KiB a day of snapshots in `events` (measured on ClickHouse 25.8). Hourly summaries take about 5 KiB a day per device. 100,000 devices with the defaults peak at about 1 TB, plus about 0.35 TB of hourly summaries after two years, history and application data.
 
 ## Health and metrics
 
@@ -112,7 +114,7 @@ Size: with 25 metric keys per snapshot, a device takes about 110 KiB a day in `d
 | `policy_last_success_timestamp_seconds`, `policy_syncs_total{result}`, `policy_credentials` | Policy older than a minute: the control plane is unreachable |
 | `auth_failures_total`, `rate_limited_total` | Bad tokens, clients exceeding their rate |
 | `http_requests_total{route,method,status}`, `http_request_duration_seconds` | API health |
-| `retention_runs_total{result}`, `retention_deleted_rows_total{class}`, `retention_dropped_partitions_total{class}`, `retention_oldest_data_age_seconds{class}` | `result="error"`; oldest data much older than its period means deletion is not running (also on `clickhouse-writer` when it owns ClickHouse) |
+| `retention_runs_total{result}`, `retention_deleted_rows_total{class}`, `retention_dropped_partitions_total{class}`, `retention_oldest_data_age_seconds{class}`, `retention_rollup_lag_seconds` | `result="error"`; oldest data much older than its period means deletion is not running; rollup lag above 2 hours means hourly summaries are not being written (also on `clickhouse-writer`) |
 
 Suggested alerts: `bus_connected == 0` for 2 minutes; `time() - policy_last_success_timestamp_seconds > 300`; `ingest_queue_depth / ingest_queue_capacity > 0.8` for 5 minutes; any increase of `storage_errors_total` or `dead_letters_total{reason="storage_unavailable"}`.
 

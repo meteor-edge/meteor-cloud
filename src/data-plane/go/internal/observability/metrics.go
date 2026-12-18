@@ -62,6 +62,7 @@ type RetentionMetrics struct {
 	Rows       *prometheus.CounterVec // class
 	Partitions *prometheus.CounterVec // class
 	Oldest     *prometheus.GaugeVec   // class
+	RollupLag  prometheus.Gauge
 }
 
 // NewRetentionMetrics registers the retention metrics under namespace.
@@ -75,8 +76,10 @@ func NewRetentionMetrics(reg prometheus.Registerer, namespace string) *Retention
 			Help: "Whole ClickHouse partitions dropped by the retention job."}, []string{"class"}),
 		Oldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{Namespace: namespace, Name: "retention_oldest_data_age_seconds",
 			Help: "Age of the oldest data kept, per retention class (ClickHouse only)."}, []string{"class"}),
+		RollupLag: prometheus.NewGauge(prometheus.GaugeOpts{Namespace: namespace, Name: "retention_rollup_lag_seconds",
+			Help: "Time since the end of the newest hour summarized into hourly device metrics (ClickHouse only)."}),
 	}
-	reg.MustRegister(m.Runs, m.Rows, m.Partitions, m.Oldest)
+	reg.MustRegister(m.Runs, m.Rows, m.Partitions, m.Oldest, m.RollupLag)
 	return m
 }
 
@@ -159,6 +162,9 @@ func (m *RetentionMetrics) RetentionRun(res storage.ExpireResult, err error, now
 	}
 	for class, oldest := range res.Oldest {
 		m.Oldest.WithLabelValues(string(class)).Set(now.Sub(oldest).Seconds())
+	}
+	if !res.RolledUntil.IsZero() {
+		m.RollupLag.Set(now.Sub(res.RolledUntil).Seconds())
 	}
 	if err != nil {
 		m.Runs.WithLabelValues("error").Inc()

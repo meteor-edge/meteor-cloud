@@ -209,6 +209,8 @@ How long the data plane keeps each kind of data (docs/data-plane/operations.md#d
 {{- $r := .Values.retention }}
 - name: DATAPLANE_RETENTION_METRICS_DAYS
   value: {{ $r.metricsDays | int | toString | quote }}
+- name: DATAPLANE_RETENTION_METRICS_1H_DAYS
+  value: {{ $r.metrics1hDays | int | toString | quote }}
 - name: DATAPLANE_RETENTION_METRIC_SNAPSHOTS_DAYS
   value: {{ $r.metricSnapshotsDays | int | toString | quote }}
 - name: DATAPLANE_RETENTION_DEVICE_LOGS_DAYS

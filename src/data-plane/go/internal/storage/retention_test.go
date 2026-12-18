@@ -32,7 +32,7 @@ func TestStreamClass(t *testing.T) {
 		}
 	}
 	d := DefaultRetention()
-	if d.Days(ClassMetrics) != 30 || d.Days(ClassMetricSnapshots) != 7 || d.Days(ClassDeviceLogs) != 30 ||
+	if d.Days(ClassMetrics) != 30 || d.Days(ClassMetrics1h) != 730 || d.Days(ClassMetricSnapshots) != 7 || d.Days(ClassDeviceLogs) != 30 ||
 		d.Days(ClassHistory) != 365 || d.Days(ClassApp) != 90 {
 		t.Fatalf("defaults changed without updating docs/data-plane/operations.md: %+v", d)
 	}
