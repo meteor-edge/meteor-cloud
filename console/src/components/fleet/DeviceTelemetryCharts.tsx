@@ -11,7 +11,7 @@ import { ApiError } from "@/api/http";
 import { AvailabilityStrip } from "@/components/fleet/DeviceHistoryPanels";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
-import { splitSegments, type MetricSpec } from "@/lib/telemetry";
+import { formatAxisValue, splitSegments, type MetricSpec } from "@/lib/telemetry";
 import { cn } from "@/lib/utils";
 
 const RANGES: { value: TelemetryRange; label: string }[] = [
@@ -192,7 +192,7 @@ export function MetricChart({
         >
           {ticks.map((v) => (
             <span key={v} className="-my-1.5 leading-none">
-              {Number.isInteger(v) ? v : v.toFixed(1)}
+              {formatAxisValue(v, spec)}
             </span>
           ))}
         </div>

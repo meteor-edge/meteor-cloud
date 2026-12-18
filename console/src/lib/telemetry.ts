@@ -47,7 +47,18 @@ export type MetricSpec = {
   digits: number;
   /** Lowest axis value of a fitted domain. */
   floor?: number;
+  /** Decimals of non-integer axis labels (default 1). */
+  tickDigits?: number;
 };
+
+const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+
+/** An axis label: short for large numbers, enough decimals for small steps. */
+export function formatAxisValue(value: number, spec: MetricSpec): string {
+  if (Math.abs(value) >= 10_000) return compact.format(value);
+  if (Number.isInteger(value)) return String(value);
+  return value.toFixed(spec.tickDigits ?? 1);
+}
 
 /** Rounds a span to 1, 2 or 5 times a power of ten. */
 function niceStep(span: number): number {
@@ -77,6 +88,15 @@ export function fieldSpec(field: string, series: TelemetrySeries | undefined): M
   }
   if (lo >= 0 && low < 0) low = 0;
   const magnitude = Math.max(Math.abs(lo), Math.abs(hi));
-  const digits = magnitude >= 100 ? 0 : magnitude >= 1 ? 1 : 3;
-  return { name: field, label: field, unit: "", domain: [low, high], digits };
+  // Enough decimals that values one step apart read differently.
+  const stepDigits = Math.max(0, -Math.floor(Math.log10(step)));
+  const digits = Math.min(6, Math.max(magnitude >= 100 ? 0 : magnitude >= 1 ? 1 : 3, stepDigits));
+  return {
+    name: field,
+    label: field,
+    unit: "",
+    domain: [low, high],
+    digits,
+    tickDigits: Math.min(6, stepDigits + 1),
+  };
 }

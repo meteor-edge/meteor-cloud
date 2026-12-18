@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   getDeviceAppStreams,
@@ -135,7 +135,15 @@ export function AppTelemetryCharts({
     refetchInterval: 300_000,
     retry,
   });
-  const { refreshing, refresh } = useRefreshAction(() => query.refetch());
+  const queryClient = useQueryClient();
+  const { refreshing, refresh } = useRefreshAction(() =>
+    Promise.all([
+      query.refetch(),
+      queryClient.invalidateQueries({
+        queryKey: ["device-app-telemetry", organizationId, deviceId],
+      }),
+    ]),
+  );
   const data = query.data;
 
   return (

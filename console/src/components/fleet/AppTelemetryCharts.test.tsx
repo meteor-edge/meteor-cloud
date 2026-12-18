@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as appApi from "@/api/fleet/appTelemetry";
 import { ApiError } from "@/api/http";
 import { AppTelemetryCharts } from "@/components/fleet/AppTelemetryCharts";
-import { fieldSpec } from "@/lib/telemetry";
+import { fieldSpec, formatAxisValue } from "@/lib/telemetry";
 
 vi.mock("@/api/fleet/appTelemetry", () => ({
   getDeviceAppStreams: vi.fn(),
@@ -94,6 +94,13 @@ describe("AppTelemetryCharts", () => {
       range: "24h",
     });
 
+    // Refresh reloads the charts too, not only the stream list.
+    const before = vi.mocked(appApi.getDeviceAppTelemetry).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh app data" }));
+    await waitFor(() =>
+      expect(vi.mocked(appApi.getDeviceAppTelemetry).mock.calls.length).toBeGreaterThan(before),
+    );
+
     fireEvent.click(screen.getByRole("radio", { name: "7d" }));
     await waitFor(() =>
       expect(appApi.getDeviceAppStreams).toHaveBeenLastCalledWith("t", "org", "dev", "7d"),
@@ -173,6 +180,18 @@ describe("fieldSpec", () => {
   it("picks digits by magnitude", () => {
     expect(fieldSpec("f", series(1000, 2000)).digits).toBe(0);
     expect(fieldSpec("f", series(10, 20)).digits).toBe(1);
-    expect(fieldSpec("f", series(0.001, 0.002)).digits).toBe(3);
+    // Narrow ranges get enough decimals to tell values apart.
+    expect(fieldSpec("f", series(0.001, 0.002)).digits).toBe(4);
+    expect(fieldSpec("f", series(3.301, 3.305)).digits).toBe(3);
+    expect(fieldSpec("f", series(1000.2, 1000.8)).digits).toBe(1);
+  });
+
+  it("labels the axis readably", () => {
+    const narrow = fieldSpec("f", series(3.301, 3.305));
+    const [lo, hi] = narrow.domain!;
+    const labels = [hi, (lo + hi) / 2, lo].map((v) => formatAxisValue(v, narrow));
+    expect(new Set(labels).size).toBe(3);
+    const big = fieldSpec("f", series(1_000_000, 1_250_000));
+    expect(formatAxisValue(big.domain![1], big).length).toBeLessThanOrEqual(5);
   });
 });
