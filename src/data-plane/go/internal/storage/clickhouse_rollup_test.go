@@ -153,7 +153,7 @@ func TestClickHouseUpgradesV1ToHourly(t *testing.T) {
 	for _, sql := range []string{
 		"DROP TABLE " + db + ".device_metrics_1h",
 		"DROP TABLE " + db + ".retention_progress",
-		"ALTER TABLE " + db + ".schema_migrations DELETE WHERE version = 2 SETTINGS mutations_sync = 1",
+		"ALTER TABLE " + db + ".schema_migrations DELETE WHERE version >= 2 SETTINGS mutations_sync = 1",
 	} {
 		if err := ch.exec(ctx, sql, nil, nil); err != nil {
 			t.Fatal(err)
@@ -168,7 +168,7 @@ func TestClickHouseUpgradesV1ToHourly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer again.Close()
-	if v, err := again.schemaVersion(ctx); err != nil || v != 2 {
+	if v, err := again.schemaVersion(ctx); err != nil || v != clickhouseSchemaVersion {
 		t.Fatalf("version %d %v", v, err)
 	}
 	if _, err := again.Expire(ctx, DefaultRetention(), retentionNow); err != nil {

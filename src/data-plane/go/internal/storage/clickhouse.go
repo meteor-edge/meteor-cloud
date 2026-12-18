@@ -37,8 +37,6 @@ type ClickHouse struct {
 	asyncInsert  bool
 	queryTimeout time.Duration
 	http         *http.Client
-
-	appBackfill chan struct{} // closed when the background app metrics copy has ended
 }
 
 // ClickHouseOptions configures OpenClickHouse.
@@ -69,11 +67,6 @@ func OpenClickHouse(ctx context.Context, o ClickHouseOptions) (*ClickHouse, erro
 	// No timeout here: upgrading a large database copies its tables.
 	if err := c.ensureSchema(ctx); err != nil {
 		return nil, err
-	}
-	// Not a schema version: the table and view are created at once and their
-	// history is copied in the background (clickhouse_app_metrics.go).
-	if err := c.ensureAppMetrics(ctx); err != nil {
-		return nil, fmt.Errorf("app metrics table: %w", err)
 	}
 	return c, nil
 }

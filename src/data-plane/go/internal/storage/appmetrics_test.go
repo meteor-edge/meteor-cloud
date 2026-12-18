@@ -192,22 +192,28 @@ func TestClickHouseAppStreamsCaps(t *testing.T) {
 	}
 }
 
-// App events stored before the view existed are copied once when it is created,
-// and duplicates do not skew a bucket.
-func TestClickHouseAppMetricsBackfill(t *testing.T) {
+// Upgrading a database at version 2 creates app_metrics at once; the retention
+// job copies the app events stored before. Copies of an event fold into one,
+// separate events at the same time both count.
+func TestClickHouseAppMetricsUpgradeFromV2(t *testing.T) {
 	db := "dataplane_app_backfill_test"
 	ch := openTestClickHouse(t, db)
 	ctx := context.Background()
-	// This open's own background copy must end first, or it could mark the copy
-	// done after the reset below.
-	<-ch.appBackfill
-	if err := ch.exec(ctx, "DROP VIEW IF EXISTS "+db+".app_metrics_mv", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	for _, table := range []string{"app_metrics", "app_metrics_backfill"} {
-		if err := ch.exec(ctx, "TRUNCATE TABLE "+db+"."+table, nil, nil); err != nil {
+	for _, sql := range []string{
+		"DROP VIEW IF EXISTS " + db + ".app_metrics_mv",
+		"DROP TABLE IF EXISTS " + db + ".app_metrics",
+		"ALTER TABLE " + db + ".schema_migrations DELETE WHERE version >= 3 SETTINGS mutations_sync = 1",
+		"ALTER TABLE " + db + ".retention_progress DELETE WHERE job LIKE 'app_metrics%' SETTINGS mutations_sync = 1",
+	} {
+		if err := ch.exec(ctx, sql, nil, nil); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The table as the build before version 3 made it.
+	if err := ch.exec(ctx, `CREATE TABLE `+db+`.app_metrics (organization_id String, device_id String, application_id String,
+		application String, stream String, field String, ts DateTime64(6, 'UTC'), event_id String, value Float64)
+		ENGINE = ReplacingMergeTree ORDER BY (organization_id, device_id, application_id, stream, field, ts, event_id)`, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 	org, dev, app := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
@@ -215,8 +221,13 @@ func TestClickHouseAppMetricsBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := openTestClickHouse(t, db)
-	<-again.appBackfill
-	if _, err := again.InsertEvents(ctx, []*envelope.Event{appEvent(org, dev, app, "energy", "new", "energy.metrics", base.Add(time.Minute), `{"soc":20}`)}); err != nil {
+	if v, err := again.schemaVersion(ctx); err != nil || v != clickhouseSchemaVersion {
+		t.Fatalf("version %d %v", v, err)
+	}
+	if _, err := again.InsertEvents(ctx, []*envelope.Event{
+		appEvent(org, dev, app, "energy", "new", "energy.metrics", base.Add(time.Minute), `{"soc":20}`),
+		appEvent(org, dev, app, "energy", "same-time", "energy.metrics", base.Add(time.Minute), `{"soc":30}`),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	q := AppMetricsQuery{OrganizationID: org, DeviceID: dev, ApplicationID: app, Stream: "energy.metrics", Fields: []string{"soc"},
@@ -225,13 +236,89 @@ func TestClickHouseAppMetricsBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Points[0].Avg != 15 || got[0].Points[0].Count != 2 {
-		t.Fatalf("backfill + view: %+v", got)
+	if len(got) != 1 || got[0].Points[0].Avg != 25 || got[0].Points[0].Count != 2 {
+		t.Fatalf("before the copy only the view's rows: %+v", got)
 	}
-	if err := again.exec(ctx, "INSERT INTO "+db+".app_metrics "+again.appMetricsSelect(""), nil, nil); err != nil {
+	if _, err := again.Expire(ctx, DefaultRetention(), time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := again.AppMetrics(ctx, q); got[0].Points[0].Avg != 15 || got[0].Points[0].Count != 2 {
+	if got, _ = again.AppMetrics(ctx, q); len(got) != 1 || got[0].Points[0].Avg != 20 || got[0].Points[0].Count != 3 {
+		t.Fatalf("after the copy: %+v", got)
+	}
+	// Copying everything again (a crash between a day and its progress row) changes nothing.
+	if err := again.exec(ctx, "INSERT INTO "+db+".app_metrics ("+appMetricsColumns+") "+again.appMetricsSelect(""), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.fillAppMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = again.AppMetrics(ctx, q); got[0].Points[0].Avg != 20 || got[0].Points[0].Count != 3 {
 		t.Fatalf("duplicates must not skew the bucket: %+v", got)
+	}
+}
+
+// The history copy keeps events at its edges: one dated 1970 (no age limit) and
+// one received before the cutoff whose device clock was far ahead.
+func TestClickHouseAppMetricsFillEdges(t *testing.T) {
+	db := "dataplane_app_fill_edges_test"
+	ch := openTestClickHouse(t, db)
+	ctx := context.Background()
+	for _, sql := range []string{
+		"DROP VIEW IF EXISTS " + db + ".app_metrics_mv",
+		"TRUNCATE TABLE " + db + ".app_metrics",
+		"ALTER TABLE " + db + ".retention_progress DELETE WHERE job LIKE 'app_metrics%' SETTINGS mutations_sync = 1",
+	} {
+		if err := ch.exec(ctx, sql, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	org, dev, app := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	now := time.Now().UTC().Truncate(time.Second)
+	epoch := appEvent(org, dev, app, "energy", "epoch", "energy.metrics", time.Unix(0, 0).UTC(), `{"soc":1}`)
+	ahead := appEvent(org, dev, app, "energy", "ahead", "energy.metrics", now.Add(30*time.Minute), `{"soc":2}`)
+	ahead.ReceivedAt = now
+	if _, err := ch.InsertEvents(ctx, []*envelope.Event{epoch, ahead}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.migrateToV3(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.fillAppMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []struct {
+		at   time.Time
+		want float64
+	}{{time.Unix(0, 0).UTC(), 1}, {now.Add(30 * time.Minute), 2}} {
+		got, err := ch.AppMetrics(ctx, AppMetricsQuery{OrganizationID: org, DeviceID: dev, ApplicationID: app, Stream: "energy.metrics",
+			Fields: []string{"soc"}, Start: w.at, End: w.at.Add(time.Minute), Bucket: time.Minute})
+		if err != nil || len(got) != 1 || got[0].Points[0].Avg != w.want {
+			t.Fatalf("at %s: %+v %v", w.at, got, err)
+		}
+	}
+}
+
+// A data plane from before version 3 recreating its own table is noticed.
+func TestClickHouseAppMetricsLayoutCheck(t *testing.T) {
+	db := "dataplane_app_layout_test"
+	ch := openTestClickHouse(t, db)
+	ctx := context.Background()
+	if ok, err := ch.appMetricsCurrent(ctx); err != nil || !ok {
+		t.Fatalf("fresh: %v %v", ok, err)
+	}
+	if err := ch.exec(ctx, "DROP VIEW "+db+".app_metrics_mv", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.exec(ctx, "CREATE MATERIALIZED VIEW "+db+".app_metrics_mv TO "+db+".app_metrics AS SELECT organization_id FROM "+db+".events", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := ch.appMetricsCurrent(ctx); ok {
+		t.Fatal("an old view must not pass")
+	}
+	if err := ch.migrateToV3(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ch.appMetricsCurrent(ctx); err != nil || !ok {
+		t.Fatalf("after repair: %v %v", ok, err)
 	}
 }
