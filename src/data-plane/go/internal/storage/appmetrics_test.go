@@ -256,3 +256,69 @@ func TestClickHouseAppMetricsUpgradeFromV2(t *testing.T) {
 		t.Fatalf("duplicates must not skew the bucket: %+v", got)
 	}
 }
+
+// The history copy keeps events at its edges: one dated 1970 (no age limit) and
+// one received before the cutoff whose device clock was far ahead.
+func TestClickHouseAppMetricsFillEdges(t *testing.T) {
+	db := "dataplane_app_fill_edges_test"
+	ch := openTestClickHouse(t, db)
+	ctx := context.Background()
+	for _, sql := range []string{
+		"DROP VIEW IF EXISTS " + db + ".app_metrics_mv",
+		"TRUNCATE TABLE " + db + ".app_metrics",
+		"ALTER TABLE " + db + ".retention_progress DELETE WHERE job LIKE 'app_metrics%' SETTINGS mutations_sync = 1",
+	} {
+		if err := ch.exec(ctx, sql, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	org, dev, app := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	now := time.Now().UTC().Truncate(time.Second)
+	epoch := appEvent(org, dev, app, "energy", "epoch", "energy.metrics", time.Unix(0, 0).UTC(), `{"soc":1}`)
+	ahead := appEvent(org, dev, app, "energy", "ahead", "energy.metrics", now.Add(30*time.Minute), `{"soc":2}`)
+	ahead.ReceivedAt = now
+	if _, err := ch.InsertEvents(ctx, []*envelope.Event{epoch, ahead}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.migrateToV3(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.fillAppMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []struct {
+		at   time.Time
+		want float64
+	}{{time.Unix(0, 0).UTC(), 1}, {now.Add(30 * time.Minute), 2}} {
+		got, err := ch.AppMetrics(ctx, AppMetricsQuery{OrganizationID: org, DeviceID: dev, ApplicationID: app, Stream: "energy.metrics",
+			Fields: []string{"soc"}, Start: w.at, End: w.at.Add(time.Minute), Bucket: time.Minute})
+		if err != nil || len(got) != 1 || got[0].Points[0].Avg != w.want {
+			t.Fatalf("at %s: %+v %v", w.at, got, err)
+		}
+	}
+}
+
+// A data plane from before version 3 recreating its own table is noticed.
+func TestClickHouseAppMetricsLayoutCheck(t *testing.T) {
+	db := "dataplane_app_layout_test"
+	ch := openTestClickHouse(t, db)
+	ctx := context.Background()
+	if ok, err := ch.appMetricsCurrent(ctx); err != nil || !ok {
+		t.Fatalf("fresh: %v %v", ok, err)
+	}
+	if err := ch.exec(ctx, "DROP VIEW "+db+".app_metrics_mv", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.exec(ctx, "CREATE MATERIALIZED VIEW "+db+".app_metrics_mv TO "+db+".app_metrics AS SELECT organization_id FROM "+db+".events", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := ch.appMetricsCurrent(ctx); ok {
+		t.Fatal("an old view must not pass")
+	}
+	if err := ch.migrateToV3(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ch.appMetricsCurrent(ctx); err != nil || !ok {
+		t.Fatalf("after repair: %v %v", ok, err)
+	}
+}

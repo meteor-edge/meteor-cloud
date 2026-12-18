@@ -86,30 +86,46 @@ const (
 func (c *ClickHouse) migrateToV3(ctx context.Context) error {
 	db := c.database
 	// A build from before version 3 made app_metrics without event_hash and
-	// copied history itself. Its rows all come from events, so start over.
-	cols, err := c.columns(ctx, "app_metrics")
-	if err != nil {
-		return err
-	}
-	if len(cols) > 0 && !cols["event_hash"] {
+	// copied history itself. Its rows all come from events, so start over. Such
+	// a build starting meanwhile (it does not take the schema lock) can create
+	// its table again, so check the result and try again before recording v3.
+	for attempt := 0; ; attempt++ {
+		ok, err := c.appMetricsCurrent(ctx)
+		if err != nil {
+			return err
+		}
+		if ok {
+			break
+		}
+		if attempt == 3 {
+			return fmt.Errorf("app_metrics keeps its old layout: an older data plane is still running")
+		}
 		for _, sql := range []string{"DROP VIEW IF EXISTS " + db + ".app_metrics_mv", "DROP TABLE IF EXISTS " + db + ".app_metrics",
-			"DROP TABLE IF EXISTS " + db + ".app_metrics_backfill"} {
+			"DROP TABLE IF EXISTS " + db + ".app_metrics_backfill",
+			clickhouseAppMetricsDDL(db + ".app_metrics"),
+			"CREATE MATERIALIZED VIEW IF NOT EXISTS " + db + ".app_metrics_mv TO " + db + ".app_metrics AS " + c.appMetricsSelect("")} {
 			if err := c.exec(ctx, sql, nil, nil); err != nil {
 				return err
 			}
 		}
 	}
-	if err := c.exec(ctx, clickhouseAppMetricsDDL(db+".app_metrics"), nil, nil); err != nil {
-		return err
-	}
-	view := "CREATE MATERIALIZED VIEW IF NOT EXISTS " + db + ".app_metrics_mv TO " + db + ".app_metrics AS " + c.appMetricsSelect("")
-	if err := c.exec(ctx, view, nil, nil); err != nil {
-		return err
-	}
 	// The margin covers device clocks ahead (ts up to MaxFutureSkew) and a writer
 	// clock ahead of ClickHouse (received_at); rows copied twice fold into one.
 	return c.exec(ctx, "INSERT INTO "+db+".retention_progress (job, done_until) VALUES ({job:String}, now64(6) + INTERVAL 10 MINUTE)",
 		map[string]string{"job": appFillUntilJob}, nil)
+}
+
+// appMetricsCurrent reports whether app_metrics and its view both exist in the
+// version 3 layout (with event_hash).
+func (c *ClickHouse) appMetricsCurrent(ctx context.Context) (bool, error) {
+	cols, err := c.columns(ctx, "app_metrics")
+	if err != nil || !cols["event_hash"] {
+		return false, err
+	}
+	n, err := c.queryInt(ctx, `SELECT toInt64(count()) AS n FROM system.tables
+		WHERE database = {db:String} AND name = 'app_metrics_mv' AND position(create_table_query, 'event_hash') > 0`,
+		map[string]string{"db": c.database})
+	return n == 1, err
 }
 
 func (c *ClickHouse) progress(ctx context.Context, job string) (time.Time, error) {
@@ -136,26 +152,42 @@ func (c *ClickHouse) fillAppMetrics(ctx context.Context) error {
 	}
 	from := done
 	if from.IsZero() {
-		us, err := c.queryInt(ctx, "SELECT toInt64(toUnixTimestamp64Micro(min(ts))) AS n FROM "+db+".events WHERE retention_class = {class:String}",
+		// Counted apart from min(ts): an event dated 1970 is not "no events".
+		n, err := c.queryInt(ctx, "SELECT toInt64(count()) AS n FROM "+db+".events WHERE retention_class = {class:String}",
 			map[string]string{"class": string(ClassApp)})
 		if err != nil {
 			return err
 		}
 		from = until
-		if us > 0 && time.UnixMicro(us).Before(until) {
-			from = time.UnixMicro(us).UTC().Truncate(time.Hour)
+		if n > 0 {
+			us, err := c.queryInt(ctx, "SELECT toInt64(toUnixTimestamp64Micro(min(ts))) AS n FROM "+db+".events WHERE retention_class = {class:String}",
+				map[string]string{"class": string(ClassApp)})
+			if err != nil {
+				return err
+			}
+			if oldest := time.UnixMicro(us).UTC().Truncate(time.Hour); oldest.Before(until) {
+				from = oldest
+			}
 		}
 	}
-	insert := "INSERT INTO " + db + ".app_metrics (" + appMetricsColumns + ") " + c.appMetricsSelect(
-		"AND retention_class = '"+string(ClassApp)+"' AND ts >= {start:DateTime64(6, 'UTC')} AND ts < {end:DateTime64(6, 'UTC')}"+
-			" AND received_at < {until:DateTime64(6, 'UTC')}") // later events went through the view
+	// The last chunk has no ts upper bound: an event received before the cutoff
+	// can carry a later ts (device clock ahead by up to the future skew allowed).
+	insert := func(last bool) string {
+		cond := "AND retention_class = '" + string(ClassApp) + "' AND ts >= {start:DateTime64(6, 'UTC')}" +
+			" AND received_at < {until:DateTime64(6, 'UTC')}" // later events went through the view
+		if !last {
+			cond += " AND ts < {end:DateTime64(6, 'UTC')}"
+		}
+		return "INSERT INTO " + db + ".app_metrics (" + appMetricsColumns + ") " + c.appMetricsSelect(cond)
+	}
 	for start := from; ; start = start.Add(appFillChunk) {
 		end := start.Add(appFillChunk)
 		if !end.Before(until) {
 			end = until
 		}
-		if start.Before(end) {
-			if err := c.exec(ctx, insert, map[string]string{"start": chTime(start), "end": chTime(end), "until": chTime(until)}, bulkInsert); err != nil {
+		last := !end.Before(until)
+		if start.Before(end) || last {
+			if err := c.exec(ctx, insert(last), map[string]string{"start": chTime(start), "end": chTime(end), "until": chTime(until)}, bulkInsert); err != nil {
 				return fmt.Errorf("copy app events from %s: %w", start.Format(time.RFC3339), err)
 			}
 		}
