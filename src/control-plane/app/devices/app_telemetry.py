@@ -1,0 +1,194 @@
+"""App data charts: numbers that applications on a device publish to their own streams.
+
+An application deployed to a device publishes JSON with the SDK (for example
+``energy.metrics`` with ``{"soc_percent": 87}``). The data plane keeps the
+numeric fields per application, stream and field in ClickHouse
+(``app_metrics``) and serves discovery and bucketed series on its internal API.
+The control plane only authorizes the request, names the applications and
+picks the bucket for the chosen range, like device telemetry.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.applications.models import Application
+from app.core.exceptions import AppError
+from app.devices.telemetry import RANGES, TelemetryRange, TelemetrySeries
+from app.ports.data_plane import DataPlaneApi
+
+# One or two segments of A-Z a-z 0-9 _ -, as the data plane stores them.
+FIELD = re.compile(r"^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64})?$")
+STREAM = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}(\.[a-z0-9][a-z0-9_-]{0,62}){0,7}$")
+MAX_FIELDS = 16
+REMOVED_APP = "Removed app"
+
+
+class AppStreamInfo(BaseModel):
+    application_id: uuid.UUID
+    application: str  # slug the event was sent with
+    application_name: str  # current name, or "Removed app"
+    stream: str
+    fields: list[str]
+    more_fields: int
+    last_seen: datetime
+
+
+class DeviceAppStreamsResponse(BaseModel):
+    device_id: uuid.UUID
+    range: TelemetryRange
+    since: datetime
+    streams: list[AppStreamInfo]
+    more_streams: int
+
+
+class DeviceAppTelemetryResponse(BaseModel):
+    device_id: uuid.UUID
+    application_id: uuid.UUID
+    stream: str
+    range: TelemetryRange
+    start: datetime
+    end: datetime
+    bucket_seconds: int
+    series: list[TelemetrySeries]
+
+
+def _require(data_plane: DataPlaneApi | None) -> DataPlaneApi:
+    if data_plane is None:
+        raise AppError(
+            "telemetry_unavailable",
+            "App data charts need the data API (DATA_PLANE_API_URL and DATA_PLANE_INTERNAL_TOKEN).",
+            status_code=503,
+        )
+    return data_plane
+
+
+def _iso(t: datetime) -> str:
+    return t.isoformat().replace("+00:00", "Z")
+
+
+def list_device_app_streams(
+    data_plane: DataPlaneApi | None,
+    session: Session,
+    *,
+    organization_id: uuid.UUID,
+    device_id: uuid.UUID,
+    range_: TelemetryRange,
+    now: datetime,
+) -> DeviceAppStreamsResponse:
+    """Streams and numeric fields the device's applications sent in the range.
+
+    Caller must already have checked that the user may read the device.
+    """
+    api = _require(data_plane)
+    window, _ = RANGES[range_]
+    since = now.replace(microsecond=0) - window
+    body = api.get_device_app_streams(
+        organization_id=organization_id, device_id=device_id, params={"since": _iso(since)}
+    )
+    raw = body.get("streams", [])
+    ids: set[uuid.UUID] = set()
+    for item in raw:
+        try:
+            ids.add(uuid.UUID(str(item.get("application_id"))))
+        except ValueError:
+            continue
+    names: dict[uuid.UUID, str] = {}
+    if ids:
+        rows = session.execute(
+            select(Application.id, Application.name).where(
+                Application.organization_id == organization_id, Application.id.in_(ids)
+            )
+        )
+        names = {row.id: row.name for row in rows}
+    streams = []
+    for item in raw:
+        try:
+            app_id = uuid.UUID(str(item.get("application_id")))
+        except ValueError:
+            continue
+        streams.append(
+            AppStreamInfo(
+                application_id=app_id,
+                application=str(item.get("application", "")),
+                application_name=names.get(app_id, REMOVED_APP),
+                stream=str(item.get("stream", "")),
+                fields=[str(f) for f in item.get("fields", [])],
+                more_fields=int(item.get("more_fields", 0)),
+                last_seen=item.get("last_seen", since),
+            )
+        )
+    return DeviceAppStreamsResponse(
+        device_id=device_id,
+        range=range_,
+        since=since,
+        streams=streams,
+        more_streams=int(body.get("more_streams", 0)),
+    )
+
+
+def parse_fields(raw: str) -> list[str]:
+    fields = list(dict.fromkeys(f for f in raw.split(",") if f))
+    if not fields:
+        raise AppError("invalid_fields", "Name at least one field.", status_code=422)
+    if len(fields) > MAX_FIELDS:
+        raise AppError("invalid_fields", f"At most {MAX_FIELDS} fields per request.", status_code=422)
+    for field in fields:
+        if not FIELD.match(field):
+            raise AppError(
+                "invalid_fields",
+                f"{field!r} is not a field: use A-Z a-z 0-9 _ - with at most one '.' for a nested key.",
+                status_code=422,
+            )
+    return fields
+
+
+def get_device_app_telemetry(
+    data_plane: DataPlaneApi | None,
+    *,
+    organization_id: uuid.UUID,
+    device_id: uuid.UUID,
+    application_id: uuid.UUID,
+    stream: str,
+    fields: list[str],
+    range_: TelemetryRange,
+    now: datetime,
+) -> DeviceAppTelemetryResponse:
+    """Bucketed series of fields of one application stream on one device.
+
+    Caller must already have checked that the user may read the device.
+    """
+    api = _require(data_plane)
+    if len(stream) > 128 or not STREAM.match(stream) or stream == "meteor" or stream.startswith("meteor."):
+        raise AppError("invalid_stream", f"{stream!r} is not an application stream.", status_code=422)
+    window, bucket = RANGES[range_]
+    end = now.replace(microsecond=0)
+    start = end - window
+    body = api.get_device_app_metrics(
+        organization_id=organization_id,
+        device_id=device_id,
+        params={
+            "application_id": str(application_id),
+            "stream": stream,
+            "fields": ",".join(fields),
+            "start": _iso(start),
+            "end": _iso(end),
+            "bucket": bucket,
+        },
+    )
+    return DeviceAppTelemetryResponse(
+        device_id=device_id,
+        application_id=application_id,
+        stream=stream,
+        range=range_,
+        start=body.get("start", start),
+        end=body.get("end", end),
+        bucket_seconds=int(body.get("bucket_seconds", 0)),
+        series=[TelemetrySeries.model_validate(item) for item in body.get("series", [])],
+    )

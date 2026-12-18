@@ -39,6 +39,24 @@ class DataPlaneHttpApi:
         assert result is not None
         return result
 
+    def get_device_app_streams(
+        self, *, organization_id: uuid.UUID, device_id: uuid.UUID, params: dict[str, str]
+    ) -> dict[str, Any]:
+        query = urllib.parse.urlencode(params)
+        path = f"/internal/v1/organizations/{organization_id}/devices/{device_id}/app-streams?{query}"
+        result = self._request("GET", path, None)
+        assert result is not None
+        return result
+
+    def get_device_app_metrics(
+        self, *, organization_id: uuid.UUID, device_id: uuid.UUID, params: dict[str, str]
+    ) -> dict[str, Any]:
+        query = urllib.parse.urlencode(params)
+        path = f"/internal/v1/organizations/{organization_id}/devices/{device_id}/app-metrics?{query}"
+        result = self._request("GET", path, None)
+        assert result is not None
+        return result
+
     def write_events(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         result = self._request("POST", "/internal/v1/events", {"events": events})
         assert result is not None
@@ -76,6 +94,13 @@ class DataPlaneHttpApi:
                 detail = json.loads(exc.read().decode("utf-8")).get("error", {}).get("message", "")
             except Exception:
                 pass
+            if exc.code == 501:
+                # The data plane's store lacks the feature (app charts without ClickHouse).
+                raise AppError(
+                    "data_plane_not_supported",
+                    detail or "The data plane does not support this.",
+                    status_code=501,
+                ) from exc
             status = exc.code if 400 <= exc.code < 500 else 502
             raise AppError(
                 "data_plane_error", detail or f"The data plane returned HTTP {exc.code}.", status_code=status

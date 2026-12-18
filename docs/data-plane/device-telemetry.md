@@ -61,6 +61,13 @@ Defaults: the last hour, `1m` buckets, the four metrics every agent sends. Up to
 
 Console-facing (control plane): `GET /api/v1/organizations/{org}/devices/{id}/telemetry?range=1h|6h|24h|7d|30d`. The range picks the bucket: 1m, 5m, 15m, 1h, 6h. Without `DATA_PLANE_API_URL` and `DATA_PLANE_INTERNAL_TOKEN` it answers 503 `telemetry_unavailable` and the console says the feature is not enabled.
 
+App data (numbers apps publish to their own streams, ClickHouse only), same permission and ranges:
+
+- `GET /api/v1/organizations/{org}/devices/{id}/app-streams?range=7d` lists each app's streams and numeric fields seen in the range, with the app's current name (`Removed app` once it is deleted).
+- `GET /api/v1/organizations/{org}/devices/{id}/app-telemetry?application_id=<uuid>&stream=energy.metrics&fields=soc_percent,phases.l1&range=24h` answers like `/telemetry`, one series per field (up to 16).
+
+A data plane on PostgreSQL answers 501 `data_plane_not_supported`.
+
 ## What the agent sends
 
 | Key | Since | Meaning |

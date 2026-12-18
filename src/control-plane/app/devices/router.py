@@ -15,6 +15,13 @@ from app.applications.dependencies import get_data_plane_api
 from app.core.database import get_db
 from app.deployments.software_dependencies import DeviceSoftwareSvc
 from app.deployments.software_schemas import DeviceSoftwareDetailResponse, DeviceSoftwareResponse
+from app.devices.app_telemetry import (
+    DeviceAppStreamsResponse,
+    DeviceAppTelemetryResponse,
+    get_device_app_telemetry,
+    list_device_app_streams,
+    parse_fields,
+)
 from app.devices.catalog import FAMILIES
 from app.devices.dependencies import FleetSvc
 from app.devices.device_config import DeviceConfigRequest, DeviceConfigResponse
@@ -447,6 +454,49 @@ def get_device_telemetry_history(
         data_plane,
         organization_id=organization_id,
         device_id=device_id,
+        range_=range_,
+        now=datetime.now(UTC),
+    )
+
+
+@router.get("/devices/{device_id}/app-streams", response_model=DeviceAppStreamsResponse)
+def get_device_app_streams(
+    organization_id: uuid.UUID,
+    device_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: FleetSvc,
+    session: Annotated[Session, Depends(get_db)],
+    data_plane: Annotated[DataPlaneApi | None, Depends(get_data_plane_api)],
+    range_: Annotated[TelemetryRange, Query(alias="range")] = "7d",
+) -> DeviceAppStreamsResponse:
+    """Streams and numeric fields the device's applications sent in the range (for the App data tab)."""
+    service.get_device(actor=current_user, organization_id=organization_id, device_id=device_id)
+    return list_device_app_streams(
+        data_plane, session, organization_id=organization_id, device_id=device_id, range_=range_, now=datetime.now(UTC)
+    )
+
+
+@router.get("/devices/{device_id}/app-telemetry", response_model=DeviceAppTelemetryResponse)
+def get_device_app_telemetry_history(
+    organization_id: uuid.UUID,
+    device_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: FleetSvc,
+    data_plane: Annotated[DataPlaneApi | None, Depends(get_data_plane_api)],
+    application_id: uuid.UUID,
+    stream: Annotated[str, Query(min_length=1, max_length=128)],
+    fields: Annotated[str, Query(min_length=1, max_length=1100)],
+    range_: Annotated[TelemetryRange, Query(alias="range")] = "24h",
+) -> DeviceAppTelemetryResponse:
+    """History of fields of one application stream on the device, bucketed for charts."""
+    service.get_device(actor=current_user, organization_id=organization_id, device_id=device_id)
+    return get_device_app_telemetry(
+        data_plane,
+        organization_id=organization_id,
+        device_id=device_id,
+        application_id=application_id,
+        stream=stream,
+        fields=parse_fields(fields),
         range_=range_,
         now=datetime.now(UTC),
     )
