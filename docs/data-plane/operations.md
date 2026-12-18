@@ -74,7 +74,7 @@ Stored data is deleted after a period that depends on what it is. The data API c
 | `DATAPLANE_RETENTION_METRIC_SNAPSHOTS_DAYS` | `7` | The agent's raw metrics JSON (`meteor.device.metrics` in `events`). ClickHouse only: the values are also in `device_metrics`. A device's **Apps** table reads the latest snapshot, so a device silent for longer shows no app readings. With PostgreSQL storage, metrics follow `METRICS_DAYS` |
 | `DATAPLANE_RETENTION_DEVICE_LOGS_DAYS` | `30` | Journal warnings from devices (`meteor.device.logs`) |
 | `DATAPLANE_RETENTION_HISTORY_DAYS` | `365` | What happened to devices and deployments: online/offline (`meteor.device.status`), app lifecycle (`meteor.device.events`), deployment status (`meteor.deployments`), workload health (`meteor.software`) |
-| `DATAPLANE_RETENTION_APP_DAYS` | `90` | Everything else: what applications send, and their connect/disconnect (`meteor.lifecycle`) |
+| `DATAPLANE_RETENTION_APP_DAYS` | `90` | Everything else: what applications send, the numbers charted from it (`app_metrics`), and their connect/disconnect (`meteor.lifecycle`) |
 
 Set them in `.env` (Compose), `retention.*` (Helm) or `dataplane_retention` (Ansible); the data API and `clickhouse-writer` read the same settings. The old single `DATAPLANE_RETENTION_DAYS` is refused at startup; replace it with the settings above.
 

@@ -198,8 +198,9 @@ func TestClickHouseExpireDropsWholePartitions(t *testing.T) {
 	if n := countRows(t, ch, "SELECT count() AS n FROM "+ch.database+".device_metrics"); n != 4 {
 		t.Fatalf("device_metrics rows: %d, want 4", n)
 	}
-	// app_metrics follows the app class (90 days): app-new's week stays.
-	if n := countRows(t, ch, "SELECT count() AS n FROM "+ch.database+".app_metrics"); n != 1 {
+	// app_metrics follows the app class (90 days): app-new's week stays. FINAL:
+	// test events carry an old received_at, so the history copy repeats the view's row.
+	if n := countRows(t, ch, "SELECT count() AS n FROM "+ch.database+".app_metrics FINAL"); n != 1 {
 		t.Fatalf("app_metrics rows: %d, want 1", n)
 	}
 	got := map[string]Expired{}

@@ -192,22 +192,28 @@ func TestClickHouseAppStreamsCaps(t *testing.T) {
 	}
 }
 
-// App events stored before the view existed are copied once when it is created,
-// and duplicates do not skew a bucket.
-func TestClickHouseAppMetricsBackfill(t *testing.T) {
+// Upgrading a database at version 2 creates app_metrics at once; the retention
+// job copies the app events stored before. Copies of an event fold into one,
+// separate events at the same time both count.
+func TestClickHouseAppMetricsUpgradeFromV2(t *testing.T) {
 	db := "dataplane_app_backfill_test"
 	ch := openTestClickHouse(t, db)
 	ctx := context.Background()
-	// This open's own background copy must end first, or it could mark the copy
-	// done after the reset below.
-	<-ch.appBackfill
-	if err := ch.exec(ctx, "DROP VIEW IF EXISTS "+db+".app_metrics_mv", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	for _, table := range []string{"app_metrics", "app_metrics_backfill"} {
-		if err := ch.exec(ctx, "TRUNCATE TABLE "+db+"."+table, nil, nil); err != nil {
+	for _, sql := range []string{
+		"DROP VIEW IF EXISTS " + db + ".app_metrics_mv",
+		"DROP TABLE IF EXISTS " + db + ".app_metrics",
+		"ALTER TABLE " + db + ".schema_migrations DELETE WHERE version >= 3 SETTINGS mutations_sync = 1",
+		"ALTER TABLE " + db + ".retention_progress DELETE WHERE job LIKE 'app_metrics%' SETTINGS mutations_sync = 1",
+	} {
+		if err := ch.exec(ctx, sql, nil, nil); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The table as the build before version 3 made it.
+	if err := ch.exec(ctx, `CREATE TABLE `+db+`.app_metrics (organization_id String, device_id String, application_id String,
+		application String, stream String, field String, ts DateTime64(6, 'UTC'), event_id String, value Float64)
+		ENGINE = ReplacingMergeTree ORDER BY (organization_id, device_id, application_id, stream, field, ts, event_id)`, nil, nil); err != nil {
+		t.Fatal(err)
 	}
 	org, dev, app := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
@@ -215,8 +221,13 @@ func TestClickHouseAppMetricsBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := openTestClickHouse(t, db)
-	<-again.appBackfill
-	if _, err := again.InsertEvents(ctx, []*envelope.Event{appEvent(org, dev, app, "energy", "new", "energy.metrics", base.Add(time.Minute), `{"soc":20}`)}); err != nil {
+	if v, err := again.schemaVersion(ctx); err != nil || v != clickhouseSchemaVersion {
+		t.Fatalf("version %d %v", v, err)
+	}
+	if _, err := again.InsertEvents(ctx, []*envelope.Event{
+		appEvent(org, dev, app, "energy", "new", "energy.metrics", base.Add(time.Minute), `{"soc":20}`),
+		appEvent(org, dev, app, "energy", "same-time", "energy.metrics", base.Add(time.Minute), `{"soc":30}`),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	q := AppMetricsQuery{OrganizationID: org, DeviceID: dev, ApplicationID: app, Stream: "energy.metrics", Fields: []string{"soc"},
@@ -225,13 +236,23 @@ func TestClickHouseAppMetricsBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Points[0].Avg != 15 || got[0].Points[0].Count != 2 {
-		t.Fatalf("backfill + view: %+v", got)
+	if len(got) != 1 || got[0].Points[0].Avg != 25 || got[0].Points[0].Count != 2 {
+		t.Fatalf("before the copy only the view's rows: %+v", got)
 	}
-	if err := again.exec(ctx, "INSERT INTO "+db+".app_metrics "+again.appMetricsSelect(""), nil, nil); err != nil {
+	if _, err := again.Expire(ctx, DefaultRetention(), time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := again.AppMetrics(ctx, q); got[0].Points[0].Avg != 15 || got[0].Points[0].Count != 2 {
+	if got, _ = again.AppMetrics(ctx, q); len(got) != 1 || got[0].Points[0].Avg != 20 || got[0].Points[0].Count != 3 {
+		t.Fatalf("after the copy: %+v", got)
+	}
+	// Copying everything again (a crash between a day and its progress row) changes nothing.
+	if err := again.exec(ctx, "INSERT INTO "+db+".app_metrics ("+appMetricsColumns+") "+again.appMetricsSelect(""), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.fillAppMetrics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = again.AppMetrics(ctx, q); got[0].Points[0].Avg != 20 || got[0].Points[0].Count != 3 {
 		t.Fatalf("duplicates must not skew the bucket: %+v", got)
 	}
 }

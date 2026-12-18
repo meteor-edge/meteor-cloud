@@ -19,97 +19,152 @@ import (
 // the event itself is never dropped.
 //
 // Kept apart from device_metrics so two applications using the same stream name
-// stay separate and device charts keep scanning agent data only. Partitioned by
-// week like events: the retention job drops its weeks with the app class.
+// stay separate, device charts keep scanning agent data only, and app data
+// expires with the app data retention class (ClassApp).
 
-const clickhouseAppMetricsDDL = `CREATE TABLE IF NOT EXISTS %s.app_metrics (
+func clickhouseAppMetricsDDL(table string) string {
+	return `CREATE TABLE IF NOT EXISTS ` + table + ` (
 	organization_id String,
 	device_id       String,
 	application_id  String,
 	application     LowCardinality(String),
 	stream          LowCardinality(String),
 	field           String,
-	ts              DateTime64(6, 'UTC'),
-	event_id        String,
+	ts              DateTime64(6, 'UTC') CODEC(DoubleDelta, ZSTD(1)),
+	event_hash      UInt64,
 	value           Float64 CODEC(Gorilla, ZSTD(1))
 ) ENGINE = ReplacingMergeTree
 PARTITION BY toMonday(ts)
-ORDER BY (organization_id, device_id, application_id, stream, field, ts, event_id)`
+ORDER BY (organization_id, device_id, application_id, stream, field, ts, event_hash)`
+}
 
 // appMetricsSelect turns events rows into app_metrics rows. %[1]s is the
 // database, %[2]s an extra condition, %[3]d the field length cap, %[4]d the
-// field count cap.
+// field count cap, %[5]d the keys looked at per object.
+//
+// The view runs inside every insert into events, so the work per event is
+// bounded: each object is parsed once (JSONExtractKeysAndValuesRaw), only its
+// first %[5]d keys are looked at, and only the small raw values are parsed again.
+// event_hash keeps separate events with the same time apart; a copy of the same
+// event folds into one row.
 const appMetricsSelect = `SELECT organization_id, device_id, application_id, application, stream,
-		kv.1 AS field, ts, event_id, kv.2 AS value
+		kv.1 AS field, ts, cityHash64(event_id) AS event_hash, kv.2 AS value
 	FROM %[1]s.events
 	ARRAY JOIN arraySlice(arrayFilter(p -> length(p.1) <= %[3]d, arrayConcat(
-		arrayMap(k -> (k, if(JSONType(data, k) = 'Bool', toFloat64(JSONExtractBool(data, k)), JSONExtractFloat(data, k))),
-			arrayFilter(k -> match(k, '^[A-Za-z0-9_-]+$') AND JSONType(data, k) IN ('Int64', 'UInt64', 'Double', 'Bool'),
-				JSONExtractKeys(data))),
-		arrayFlatten(arrayMap(k -> arrayMap(
-				k2 -> (concat(k, '.', k2), if(JSONType(data, k, k2) = 'Bool', toFloat64(JSONExtractBool(data, k, k2)), JSONExtractFloat(data, k, k2))),
-				arrayFilter(k2 -> match(k2, '^[A-Za-z0-9_-]+$') AND JSONType(data, k, k2) IN ('Int64', 'UInt64', 'Double', 'Bool'),
-					JSONExtractKeys(data, k))),
-			arrayFilter(k -> match(k, '^[A-Za-z0-9_-]+$') AND JSONType(data, k) = 'Object', JSONExtractKeys(data))))
+		arrayMap(p -> (p.1, if(JSONType(p.2) = 'Bool', toFloat64(JSONExtractBool(p.2)), JSONExtractFloat(p.2))),
+			arrayFilter(p -> match(p.1, '^[A-Za-z0-9_-]+$') AND JSONType(p.2) IN ('Int64', 'UInt64', 'Double', 'Bool'),
+				arraySlice(JSONExtractKeysAndValuesRaw(data), 1, %[5]d))),
+		arrayFlatten(arrayMap(p -> arrayMap(
+				q -> (concat(p.1, '.', q.1), if(JSONType(q.2) = 'Bool', toFloat64(JSONExtractBool(q.2)), JSONExtractFloat(q.2))),
+				arrayFilter(q -> match(q.1, '^[A-Za-z0-9_-]+$') AND JSONType(q.2) IN ('Int64', 'UInt64', 'Double', 'Bool'),
+					arraySlice(JSONExtractKeysAndValuesRaw(p.2), 1, %[5]d))),
+			arrayFilter(p -> match(p.1, '^[A-Za-z0-9_-]+$') AND JSONType(p.2) = 'Object',
+				arraySlice(JSONExtractKeysAndValuesRaw(data), 1, %[5]d))))
 	)), 1, %[4]d) AS kv
 	WHERE device_id != '' AND application_id != '' AND stream != 'meteor' AND NOT startsWith(stream, 'meteor.') %[2]s`
 
+// appMetricsKeysScanned is how many keys of each object the view looks at.
+const appMetricsKeysScanned = 2 * AppMetricsMaxFields
+
+const appMetricsColumns = "organization_id, device_id, application_id, application, stream, field, ts, event_hash, value"
+
 func (c *ClickHouse) appMetricsSelect(extra string) string {
-	return fmt.Sprintf(appMetricsSelect, c.database, extra, AppMetricsMaxFieldLen, AppMetricsMaxFields)
+	return fmt.Sprintf(appMetricsSelect, c.database, extra, AppMetricsMaxFieldLen, AppMetricsMaxFields, appMetricsKeysScanned)
 }
 
-// appBackfillWindow bounds the one-time copy of app events stored before the view existed.
-const appBackfillWindow = 30 * 24 * time.Hour
+// Progress of copying the app events stored before version 3 (retention_progress).
+const (
+	appFillUntilJob = "app_metrics_fill_until" // copy everything before this: when the view started
+	appFillJob      = "app_metrics_fill"       // copied up to here
+	appFillChunk    = 24 * time.Hour
+)
 
-// ensureAppMetrics creates the table and the view right away, so startup never
-// waits on history: unlike the single device metrics stream, app events can be
-// most of the events table. App events stored before the view (at most
-// appBackfillWindow old) are then copied in the background; the copy is recorded
-// in app_metrics_backfill and retried at the next start until it has succeeded
-// once. Rows copied twice (a restart mid-copy, or the data API and the writer
-// both copying) are folded by ReplacingMergeTree and by the read queries.
-func (c *ClickHouse) ensureAppMetrics(ctx context.Context) error {
-	c.appBackfill = make(chan struct{})
-	if err := c.exec(ctx, fmt.Sprintf(clickhouseAppMetricsDDL, c.database), nil, nil); err != nil {
-		close(c.appBackfill)
+// migrateToV3 creates app_metrics and its view. It copies nothing, so startup
+// stays fast on a large install: it records when the view started, and the
+// retention job copies the older app events (fillAppMetrics). It can run again
+// after a crash: the start only moves later, and rows copied twice fold into one.
+func (c *ClickHouse) migrateToV3(ctx context.Context) error {
+	db := c.database
+	// A build from before version 3 made app_metrics without event_hash and
+	// copied history itself. Its rows all come from events, so start over.
+	cols, err := c.columns(ctx, "app_metrics")
+	if err != nil {
 		return err
 	}
-	if err := c.exec(ctx, "CREATE TABLE IF NOT EXISTS "+c.database+
-		".app_metrics_backfill (done_at DateTime64(6, 'UTC')) ENGINE = MergeTree ORDER BY tuple()", nil, nil); err != nil {
-		close(c.appBackfill)
-		return err
-	}
-	done := false
-	if err := c.query(ctx, "SELECT 1 AS x FROM "+c.database+".app_metrics_backfill LIMIT 1", nil,
-		func([]byte) error { done = true; return nil }); err != nil {
-		close(c.appBackfill)
-		return err
-	}
-	view := "CREATE MATERIALIZED VIEW IF NOT EXISTS " + c.database + ".app_metrics_mv TO " + c.database + ".app_metrics AS " +
-		c.appMetricsSelect("")
-	if err := c.exec(ctx, view, nil, nil); err != nil {
-		close(c.appBackfill)
-		return err
-	}
-	if done {
-		close(c.appBackfill)
-		return nil
-	}
-	// Everything received up to now (plus a margin for clock skew) is copied;
-	// later events are captured by the view.
-	before := time.Now().Add(time.Minute)
-	go func() {
-		defer close(c.appBackfill)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
-		defer cancel()
-		params := map[string]string{"since": chTime(before.Add(-appBackfillWindow)), "before": chTime(before)}
-		if err := c.exec(ctx, "INSERT INTO "+c.database+".app_metrics "+c.appMetricsSelect(
-			"AND ts >= {since:DateTime64(6, 'UTC')} AND received_at < {before:DateTime64(6, 'UTC')}"), params, nil); err != nil {
-			return // retried at the next start
+	if len(cols) > 0 && !cols["event_hash"] {
+		for _, sql := range []string{"DROP VIEW IF EXISTS " + db + ".app_metrics_mv", "DROP TABLE IF EXISTS " + db + ".app_metrics",
+			"DROP TABLE IF EXISTS " + db + ".app_metrics_backfill"} {
+			if err := c.exec(ctx, sql, nil, nil); err != nil {
+				return err
+			}
 		}
-		_ = c.exec(ctx, "INSERT INTO "+c.database+".app_metrics_backfill (done_at) VALUES (now64(6))", nil, nil)
-	}()
-	return nil
+	}
+	if err := c.exec(ctx, clickhouseAppMetricsDDL(db+".app_metrics"), nil, nil); err != nil {
+		return err
+	}
+	view := "CREATE MATERIALIZED VIEW IF NOT EXISTS " + db + ".app_metrics_mv TO " + db + ".app_metrics AS " + c.appMetricsSelect("")
+	if err := c.exec(ctx, view, nil, nil); err != nil {
+		return err
+	}
+	return c.exec(ctx, "INSERT INTO "+db+".retention_progress (job, done_until) VALUES ({job:String}, now64(6))",
+		map[string]string{"job": appFillUntilJob}, nil)
+}
+
+func (c *ClickHouse) progress(ctx context.Context, job string) (time.Time, error) {
+	us, err := c.queryInt(ctx, "SELECT toInt64(toUnixTimestamp64Micro(max(done_until))) AS n FROM "+c.database+
+		".retention_progress WHERE job = {job:String}", map[string]string{"job": job})
+	if err != nil || us <= 0 {
+		return time.Time{}, err
+	}
+	return time.UnixMicro(us).UTC(), nil
+}
+
+// fillAppMetrics copies app events stored before the view started into
+// app_metrics, a day at a time from the oldest, saving progress after each day
+// so an interrupted run resumes. Charts miss those older points until it ends.
+func (c *ClickHouse) fillAppMetrics(ctx context.Context) error {
+	db := c.database
+	until, err := c.progress(ctx, appFillUntilJob)
+	if err != nil || until.IsZero() {
+		return err
+	}
+	done, err := c.progress(ctx, appFillJob)
+	if err != nil || !done.Before(until) {
+		return err
+	}
+	from := done
+	if from.IsZero() {
+		us, err := c.queryInt(ctx, "SELECT toInt64(toUnixTimestamp64Micro(min(ts))) AS n FROM "+db+".events WHERE retention_class = {class:String}",
+			map[string]string{"class": string(ClassApp)})
+		if err != nil {
+			return err
+		}
+		from = until
+		if us > 0 && time.UnixMicro(us).Before(until) {
+			from = time.UnixMicro(us).UTC().Truncate(time.Hour)
+		}
+	}
+	insert := "INSERT INTO " + db + ".app_metrics (" + appMetricsColumns + ") " + c.appMetricsSelect(
+		"AND retention_class = '"+string(ClassApp)+"' AND ts >= {start:DateTime64(6, 'UTC')} AND ts < {end:DateTime64(6, 'UTC')}"+
+			" AND received_at < {until:DateTime64(6, 'UTC')}") // later events went through the view
+	for start := from; ; start = start.Add(appFillChunk) {
+		end := start.Add(appFillChunk)
+		if !end.Before(until) {
+			end = until
+		}
+		if start.Before(end) {
+			if err := c.exec(ctx, insert, map[string]string{"start": chTime(start), "end": chTime(end), "until": chTime(until)}, bulkInsert); err != nil {
+				return fmt.Errorf("copy app events from %s: %w", start.Format(time.RFC3339), err)
+			}
+		}
+		if err := c.exec(ctx, "INSERT INTO "+db+".retention_progress (job, done_until) VALUES ({job:String}, {end:DateTime64(6, 'UTC')})",
+			map[string]string{"job": appFillJob, "end": chTime(end)}, nil); err != nil {
+			return err
+		}
+		if !end.Before(until) {
+			return nil
+		}
+	}
 }
 
 // AppStreams lists the streams and fields applications on the device sent
@@ -168,7 +223,7 @@ func (c *ClickHouse) AppMetrics(ctx context.Context, q AppMetricsQuery) ([]Metri
 		"org": chString(q.OrganizationID), "dev": chString(q.DeviceID), "app": chString(q.ApplicationID),
 		"stream": chString(q.Stream), "fields": chArray(q.Fields), "start": chTime(q.Start), "end": chTime(q.End),
 	}
-	// One sample per event id, as for device metrics: unmerged duplicates must not skew avg and count.
+	// One sample per event and time: unmerged copies of an event must not skew avg and count.
 	sql := fmt.Sprintf(`SELECT field AS name, intDiv(toUnixTimestamp64Micro(ts), %d) * %d AS bucket,
 			avg(value) AS avg, min(value) AS min, max(value) AS max, count() AS n
 		FROM (
@@ -176,7 +231,7 @@ func (c *ClickHouse) AppMetrics(ctx context.Context, q AppMetricsQuery) ([]Metri
 			WHERE organization_id = {org:String} AND device_id = {dev:String} AND application_id = {app:String}
 				AND stream = {stream:String} AND field IN {fields:Array(String)}
 				AND ts >= {start:DateTime64(6, 'UTC')} AND ts < {end:DateTime64(6, 'UTC')}
-			GROUP BY field, ts, event_id
+			GROUP BY field, ts, event_hash
 		)
 		GROUP BY name, bucket ORDER BY name, bucket`, width, width, c.database)
 	return c.readSeries(ctx, sql, params)

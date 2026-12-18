@@ -89,7 +89,8 @@ Numbers that applications on devices publish to their own streams with the SDK (
 - A series is application + stream + field. Fields are top-level keys and keys one level down (`phases.l1`). Booleans count as 1 and 0. Strings, arrays and deeper objects stay in `events` and are not charted.
 - Keys must be `A-Z a-z 0-9 _ -`. At most 64 fields of at most 64 characters per event; extra fields are dropped, never the event.
 - Two applications using the same stream name stay separate.
-- The first start after upgrading creates the view at once and copies app events of the last 30 days in the background, so startup does not wait (recorded in `app_metrics_backfill`, retried at the next start if it fails). Until it ends, older points are missing from app charts. `app_metrics` is kept as long as app events (`DATAPLANE_RETENTION_APP_DAYS`, [data retention](operations.md#data-retention)).
+- The first start after upgrading (ClickHouse schema version 3) creates `app_metrics` and its view at once. App events stored before then are copied by the hourly retention job, a day at a time and resumed after a restart; until that ends, older points are missing from app charts. `app_metrics` expires with the app events (`DATAPLANE_RETENTION_APP_DAYS`).
+- Two events at the same time both count; a copy of the same event counts once. Only the first 128 keys of the payload and of each nested object are looked at.
 
 ```http
 GET /internal/v1/organizations/{org}/devices/{device}/app-streams?since=2026-12-11T00:00:00Z

@@ -32,8 +32,12 @@ import (
 // Version 2 adds device_metrics_1h and retention_progress (clickhouse_rollup.go).
 // They start empty; the next retention run fills the summaries from the raw rows
 // kept.
+//
+// Version 3 adds app_metrics, the numeric fields of app events, with its view.
+// The retention job copies the app events kept from before it
+// (clickhouse_app_metrics.go).
 
-const clickhouseSchemaVersion = 2
+const clickhouseSchemaVersion = 3
 
 // retentionClassExpr is StreamClass in SQL. It is only the column default, for
 // rows copied by a migration: InsertEvents sets the class itself, so changing
@@ -201,6 +205,14 @@ func (c *ClickHouse) migrate(ctx context.Context, from int) error {
 			}
 		}
 		if err := c.exec(ctx, "INSERT INTO "+c.database+".schema_migrations (version, applied_at) VALUES (2, now64(6))", nil, nil); err != nil {
+			return err
+		}
+	}
+	if from < 3 {
+		if err := c.migrateToV3(ctx); err != nil {
+			return fmt.Errorf("schema version 3: %w", err)
+		}
+		if err := c.exec(ctx, "INSERT INTO "+c.database+".schema_migrations (version, applied_at) VALUES (3, now64(6))", nil, nil); err != nil {
 			return err
 		}
 	}
@@ -400,7 +412,13 @@ func (c *ClickHouse) Expire(ctx context.Context, r Retention, now time.Time) (Ex
 	}
 	res, err := c.dropExpired(ctx, r, now, rolled)
 	res.RolledUntil = rolled
-	return res, errors.Join(rerr, err)
+	var ferr error
+	if err == nil {
+		if ferr = c.fillAppMetrics(ctx); ferr != nil {
+			ferr = fmt.Errorf("app metrics history: %w", ferr)
+		}
+	}
+	return res, errors.Join(rerr, err, ferr)
 }
 
 // dropExpired drops the expired partitions. A raw metrics partition goes only
