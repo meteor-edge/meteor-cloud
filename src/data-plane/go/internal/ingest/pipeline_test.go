@@ -143,3 +143,47 @@ func TestLiveFailureDoesNotFailTheWrite(t *testing.T) {
 		t.Fatalf("storage succeeded, so the write succeeded: %v %v", st, err)
 	}
 }
+
+func TestForwardGetsOnlyNewlyStoredEventsAndNeverFailsTheWrite(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	fail := false
+	// One worker: live delivery happens after Submit returns, so with several
+	// workers a later batch could be delivered first.
+	p, _, _, live := setup(t, Config{Workers: 1, Forward: func(_ context.Context, evs []*envelope.Event) error {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range evs {
+			seen = append(seen, e.ID)
+		}
+		if fail {
+			return errors.New("jetstream down")
+		}
+		return nil
+	}})
+	if _, err := p.Submit(context.Background(), []*envelope.Event{ev("a"), ev("b"), ev("a")}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	fail = true
+	mu.Unlock()
+	// Storage dropped the repeat of a, so rules must not see it again. A failed
+	// forward is logged; the events are stored, so the write succeeds.
+	st, err := p.Submit(context.Background(), []*envelope.Event{ev("a"), ev("c")})
+	if err != nil || fmt.Sprint(st) != "[duplicate stored]" {
+		t.Fatalf("%v %v", st, err)
+	}
+	// A batch of duplicates only is not forwarded at all.
+	if _, err := p.Submit(context.Background(), []*envelope.Event{ev("c")}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got := fmt.Sprint(seen)
+	mu.Unlock()
+	if got != "[a b c]" {
+		t.Fatalf("forwarded %v", got)
+	}
+	if l := live(); l != "[a b c]" {
+		t.Fatalf("live %v", l)
+	}
+}

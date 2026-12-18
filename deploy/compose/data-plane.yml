@@ -238,6 +238,12 @@ services:
       DATAPLANE_MQTT_PUBLIC_URL: ${DATAPLANE_MQTT_PUBLIC_URL:-mqtts://${MQTT_PUBLIC_HOST:-localhost}:${MQTT_PORT:-8883}}
       DATAPLANE_MQTT_JWT_SECRET: ${DATAPLANE_MQTT_JWT_SECRET:-}
       MQTT_CA_CERT_PATH: /certs/ca.crt
+      # true: application events from devices also go to JetStream (app.v1.<org>.<device>) so
+      # rules can use them. Needs the nats profile and NATS_DATAAPI_PASSWORD in .env.
+      DATAPLANE_APP_EVENTS_NATS: ${DATAPLANE_APP_EVENTS_NATS:-false}
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+      NATS_DATAAPI_USER: dataapi
+      NATS_DATAAPI_PASSWORD: ${NATS_DATAAPI_PASSWORD:-}
     volumes:
       - ${MQTT_CERTS_DIR:-../../certs}:/certs:ro
     ports:
@@ -277,7 +283,12 @@ services:
       - |
         : "$${NATS_INGEST_PASSWORD:?is empty: set it in .env (see .env.example)}"
         : "$${NATS_RULES_PASSWORD:?is empty}" "$${NATS_CHWRITER_PASSWORD:?is empty}" "$${NATS_ADMIN_PASSWORD:?is empty}"
-        for v in NATS_INGEST_PASSWORD NATS_RULES_PASSWORD NATS_CHWRITER_PASSWORD NATS_ADMIN_PASSWORD; do
+        # The data API user is only needed with DATAPLANE_APP_EVENTS_NATS=true; without a
+        # password it gets a random one nobody knows, so older .env files keep working.
+        if [ -z "$${NATS_DATAAPI_PASSWORD:-}" ]; then
+          NATS_DATAAPI_PASSWORD=$$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+        fi
+        for v in NATS_INGEST_PASSWORD NATS_RULES_PASSWORD NATS_CHWRITER_PASSWORD NATS_ADMIN_PASSWORD NATS_DATAAPI_PASSWORD; do
           eval "p=\$${$$v}"
           case "$$p" in *[\"\\]*) echo "$$v must not contain a double quote or backslash" >&2; exit 1 ;; esac
           export "$$v=\"$$p\""
@@ -288,6 +299,7 @@ services:
       NATS_RULES_PASSWORD: ${NATS_RULES_PASSWORD:-}
       NATS_CHWRITER_PASSWORD: ${NATS_CHWRITER_PASSWORD:-}
       NATS_ADMIN_PASSWORD: ${NATS_ADMIN_PASSWORD:-}
+      NATS_DATAAPI_PASSWORD: ${NATS_DATAAPI_PASSWORD:-}
       NATS_JETSTREAM_MAX_FILE_STORE: ${NATS_JETSTREAM_MAX_FILE_STORE:-20GB}
     volumes:
       - ./config/nats/nats.conf:/etc/nats/nats.conf:ro

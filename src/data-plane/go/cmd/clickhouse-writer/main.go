@@ -40,7 +40,7 @@ func run() error {
 	batch := e.Int("CLICKHOUSE_WRITER_BATCH_SIZE", 1000)
 	consCfg := natsjs.LoadConsumerConfig(e, "CLICKHOUSE_WRITER_CONSUMER", natsjs.ConsumerConfig{
 		Durable:        "clickhouse-writer",
-		FilterSubjects: []string{"telemetry.v1.>", "device.status.v1.>", "device.events.v1.>"},
+		FilterSubjects: natsjs.DeviceSubjects,
 		AckWait:        time.Minute,
 		MaxDeliver:     -1, // storage never gives up on a message; stream limits bound an outage
 		MaxAckPending:  max(batch*4, 4000),

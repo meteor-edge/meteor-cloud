@@ -19,7 +19,7 @@ func TestStreamConfigFromEnv(t *testing.T) {
 		t.Fatal(e.Err)
 	}
 	if c.Replicas != 3 || c.MaxBytes != 50<<30 || c.MaxAge != 72*time.Hour || c.Storage != jetstream.MemoryStorage ||
-		c.Retention != jetstream.InterestPolicy || c.Name != DefaultStream || len(c.Subjects) != 3 {
+		c.Retention != jetstream.InterestPolicy || c.Name != DefaultStream || len(c.Subjects) != 4 || c.Subjects[3] != "app.v1.>" {
 		t.Fatalf("%+v", c)
 	}
 	t.Setenv("NATS_STREAM_REPLICAS", "0")

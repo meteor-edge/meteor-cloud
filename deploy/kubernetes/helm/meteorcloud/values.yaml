@@ -406,6 +406,10 @@ dataApi:
     # Signing secret, 32+ characters. Empty: generated once and kept across upgrades
     # (or DATAPLANE_MQTT_JWT_SECRET from secrets.existingSecret).
     jwtSecret: ""
+  # Also publish application events from devices to JetStream (app.v1.<org>.<device>)
+  # so the rule engine can use them (needs nats.enabled). A NATS outage does not fail
+  # writes with storage=postgres: events wait in an outbox table.
+  appEventsNats: false
   resources:
     requests: { cpu: 50m, memory: 128Mi }
     limits: { memory: 512Mi }
@@ -460,6 +464,7 @@ nats:
     rules: ""
     chwriter: ""
     admin: ""
+    dataapi: ""
   deviceIngest:
     replicaCount: 1
     resources:

@@ -92,6 +92,17 @@ spec:
                 secretKeyRef: { name: {{ $secretName }}, key: DATAPLANE_MQTT_JWT_SECRET }
             {{- end }}
             {{- end }}
+            {{- if and .Values.dataApi.appEventsNats .Values.nats.enabled }}
+            - name: DATAPLANE_APP_EVENTS_NATS
+              value: "true"
+            - name: NATS_URL
+              value: {{ printf "nats://%s-nats:4222" $fullname | quote }}
+            - name: NATS_DATAAPI_USER
+              value: dataapi
+            - name: NATS_DATAAPI_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ $secretName }}, key: NATS_DATAAPI_PASSWORD }
+            {{- end }}
           readinessProbe:
             httpGet: { path: /readyz, port: ops }
             periodSeconds: 10

@@ -23,7 +23,7 @@ const confPath = "../../../../../deploy/compose/config/nats/nats.conf"
 // and nothing more.
 func TestNATSConfigPermissions(t *testing.T) {
 	for k, v := range map[string]string{"NATS_INGEST_PASSWORD": "pw-ingest", "NATS_RULES_PASSWORD": "pw-rules",
-		"NATS_CHWRITER_PASSWORD": "pw-ch", "NATS_ADMIN_PASSWORD": "pw-admin", "NATS_JETSTREAM_MAX_FILE_STORE": "1GB"} {
+		"NATS_CHWRITER_PASSWORD": "pw-ch", "NATS_ADMIN_PASSWORD": "pw-admin", "NATS_DATAAPI_PASSWORD": "pw-dataapi", "NATS_JETSTREAM_MAX_FILE_STORE": "1GB"} {
 		t.Setenv(k, v)
 	}
 	srv := natstest.StartConfig(t, confPath)
@@ -103,6 +103,26 @@ func TestNATSConfigPermissions(t *testing.T) {
 	if _, err := rulesJS.Publish(pctx, "telemetry.v1."+orgA+"."+devA, []byte(`{}`)); err == nil {
 		t.Error("rule processor may publish telemetry")
 	}
+	// The data API publishes application events and nothing else.
+	_, apiJS := connect("data-api", "dataapi", "pw-dataapi")
+	apiPub := &natsjs.Publisher{JS: apiJS, Stream: natsjs.DefaultStream, Metrics: nm}
+	if _, err := apiPub.Publish(ctx, "app.v1."+orgA+"."+devA, &envelope.Event{ID: "app-1", OrganizationID: orgA, DeviceID: devA}); err != nil {
+		t.Fatalf("data API cannot publish app events: %v", err)
+	}
+	pctx2, cancel2 := context.WithTimeout(ctx, time.Second)
+	defer cancel2()
+	if _, err := apiJS.Publish(pctx2, "telemetry.v1."+orgA+"."+devA, []byte(`{}`)); err == nil {
+		t.Error("data API may publish device telemetry")
+	}
+	short3, cancelShort3 := context.WithTimeout(ctx, time.Second)
+	defer cancelShort3()
+	if _, err := apiJS.CreateOrUpdateConsumer(short3, natsjs.DefaultStream, jetstreamConsumer("spy", "app.v1.>")); err == nil {
+		t.Error("data API may create consumers")
+	}
+	if _, err := natsjs.EnsureStream(short3, apiJS, streamConfig()); err == nil {
+		t.Error("data API may change the stream")
+	}
+
 	// A service cannot listen on another service's inbox (fresh connection, so
 	// the error cannot be left over from the checks above).
 	spy, err := nats.Connect(srv.URL(), nats.UserInfo("rules", "pw-rules"))

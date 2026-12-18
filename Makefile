@@ -376,6 +376,11 @@ helm-lint: ## Lint the Helm chart and render it with every values file
 		--set mqtt.enabled=true,mqtt.tls.existingSecret=ci,mqtt.publicHost=mqtt.example.com \
 		-f $(CHART)/values-monitoring.yaml > /dev/null
 	! helm template meteorcloud $(CHART) -f $(CHART)/values-monitoring.yaml > /dev/null 2>&1
+	@# App events to JetStream: rendered with NATS, refused without it.
+	helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml \
+		--set mqtt.enabled=true,mqtt.tls.existingSecret=ci,mqtt.publicHost=mqtt.example.com \
+		--set nats.enabled=true,clickhouse.enabled=true,dataApi.enabled=true,dataApi.appEventsNats=true | grep -q 'DATAPLANE_APP_EVENTS_NATS'
+	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml --set dataApi.enabled=true,dataApi.appEventsNats=true > /dev/null 2>&1
 	@# Bundled PostgreSQL backup CronJob.
 	helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml --set postgresql.bundled.backup.enabled=true \
 		| grep -q 'kind: CronJob'

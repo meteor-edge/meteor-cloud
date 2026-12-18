@@ -35,6 +35,8 @@ type Metrics struct {
 	LiveDelivered     prometheus.Counter
 	LiveDropped       *prometheus.CounterVec // reason
 	FailedDeliveries  *prometheus.CounterVec // kind: live|command
+	AppEvents         *prometheus.CounterVec // result: published|outbox|relayed|failed
+	AppOutboxDepth    prometheus.Gauge
 
 	BusConnected   prometheus.Gauge
 	BusReconnects  prometheus.Counter
@@ -127,6 +129,8 @@ func NewMetrics() *Metrics {
 		LiveDelivered:     counter("live_delivered_total", "Events delivered to live subscribers."),
 		LiveDropped:       counterVec("live_dropped_connections_total", "Streaming connections closed by the server.", "reason"),
 		FailedDeliveries:  counterVec("failed_deliveries_total", "Events or commands that could not be handed to the transport.", "kind"),
+		AppEvents:         counterVec("app_events_jetstream_total", "App events from devices put on JetStream for the rule engine, by result.", "result"),
+		AppOutboxDepth:    gauge("app_events_outbox", "App events waiting in the outbox for NATS."),
 		BusConnected:      gauge("bus_connected", "1 while the message transport is connected."),
 		BusReconnects:     counter("bus_reconnects_total", "Reconnections to the message transport."),
 		MQTTAuth:          counterVec("mqtt_tokens_total", "Short-lived MQTT tokens issued to applications.", "action", "result"),
@@ -172,6 +176,14 @@ func (m *RetentionMetrics) RetentionRun(res storage.ExpireResult, err error, now
 	}
 	m.Runs.WithLabelValues("ok").Inc()
 }
+
+// AppEventsForwarded implements appevents.Observer.
+func (m *Metrics) AppEventsForwarded(result string, n int) {
+	m.AppEvents.WithLabelValues(result).Add(float64(n))
+}
+
+// AppEventsOutbox implements appevents.Observer.
+func (m *Metrics) AppEventsOutbox(depth int64) { m.AppOutboxDepth.Set(float64(depth)) }
 
 // PolicySync implements identity.SyncObserver.
 func (m *Metrics) PolicySync(ok bool, credentials int) {

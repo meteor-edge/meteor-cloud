@@ -9,13 +9,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"meteorcloud/dataplane/internal/api"
+	"meteorcloud/dataplane/internal/appevents"
 	"meteorcloud/dataplane/internal/bus"
 	"meteorcloud/dataplane/internal/commands"
 	"meteorcloud/dataplane/internal/config"
@@ -24,6 +28,7 @@ import (
 	"meteorcloud/dataplane/internal/ingest"
 	"meteorcloud/dataplane/internal/live"
 	"meteorcloud/dataplane/internal/mqttgw"
+	"meteorcloud/dataplane/internal/natsjs"
 	"meteorcloud/dataplane/internal/observability"
 	"meteorcloud/dataplane/internal/ratelimit"
 	"meteorcloud/dataplane/internal/storage"
@@ -88,6 +93,7 @@ func run() error {
 
 	// Storage.
 	var store storage.Store
+	var outbox appevents.Outbox // PostgreSQL only
 	switch cfg.StorageBackend {
 	case "memory":
 		store = storage.NewMemory()
@@ -97,7 +103,7 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("storage: %w", err)
 		}
-		store = pg
+		store, outbox = pg, pg
 		if cfg.StorageBackend == "clickhouse" {
 			ch, err := storage.OpenClickHouse(ctx, storage.ClickHouseOptions{
 				URL: cfg.ClickHouseURL, Database: cfg.ClickHouseDatabase, User: cfg.ClickHouseUser,
@@ -133,8 +139,20 @@ func run() error {
 			IngressWorkers: cfg.IngestWorkers * 4}, gateway, metrics, log)
 	}
 
+	// App events to JetStream for the rule engine (issue #139).
+	var forward func(context.Context, []*envelope.Event) error
+	if cfg.AppEventsNATS {
+		fwd, closeNATS, err := appEventForwarder(metrics, outbox, log)
+		if err != nil {
+			return err
+		}
+		defer closeNATS()
+		forward = fwd.Forward
+		go fwd.Relay(ctx, 2*time.Second)
+	}
+
 	pipeline := ingest.New(ingest.Config{QueueSize: cfg.QueueSize, Workers: cfg.IngestWorkers, MaxBatch: cfg.MaxBatch,
-		WriteRetries: 2}, store, transport, metrics, log)
+		WriteRetries: 2, Forward: forward}, store, transport, metrics, log)
 	pipeline.Start()
 	cmds := commands.NewService(commands.Config{AckTimeout: cfg.CommandAckWait, MaxPayloadBytes: cfg.MaxPayloadBytes},
 		store, transport, policy, metrics, log)
@@ -193,6 +211,43 @@ func run() error {
 	pipeline.Stop(shutdownCtx)
 	log.Info("stopped")
 	return nil
+}
+
+// appEventForwarder connects to NATS for app events. It starts without NATS:
+// events wait in the outbox until it is reachable.
+func appEventForwarder(metrics *observability.Metrics, outbox appevents.Outbox, log *slog.Logger) (*appevents.Forwarder, func(), error) {
+	e := &natsjs.Env{}
+	connCfg := natsjs.LoadConnConfig(e, "data-api", "NATS_DATAAPI")
+	if connCfg.User == "" && connCfg.CredsFile == "" {
+		connCfg.User = "dataapi" // the user in the shipped nats.conf
+	}
+	stream := e.String("NATS_STREAM_NAME", natsjs.DefaultStream)
+	maxOutbox := e.Int("DATAPLANE_APP_EVENTS_OUTBOX_MAX", 1_000_000)
+	if e.Err != nil {
+		return nil, nil, e.Err
+	}
+	// Connect retries forever, so a missing login would only show as a growing
+	// outbox. Refuse to start instead.
+	if connCfg.Password == "" && connCfg.CredsFile == "" {
+		return nil, nil, errors.New("DATAPLANE_APP_EVENTS_NATS=true needs NATS_DATAAPI_PASSWORD (or NATS_DATAAPI_CREDS_FILE)")
+	}
+	nm := natsjs.NewMetrics(metrics.Registry)
+	nc, err := natsjs.Connect(connCfg, nm, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	js, err := jetstream.New(nc)
+	if err != nil {
+		nc.Close()
+		return nil, nil, err
+	}
+	if outbox == nil {
+		log.Warn("app events to JetStream without an outbox (memory storage): a NATS outage fails writes")
+	}
+	fwd := &appevents.Forwarder{Publisher: &natsjs.Publisher{JS: js, Stream: stream, Metrics: nm, IDPrefix: appevents.MsgIDPrefix},
+		Outbox: outbox, Observer: metrics, Log: log, Connected: nc.IsConnected, MaxOutbox: int64(maxOutbox)}
+	log.Info("app events go to JetStream", "subject", appevents.SubjectPrefix+".<org>.<device>", "stream", stream)
+	return fwd, func() { _ = nc.Drain() }, nil
 }
 
 func serve(s *http.Server) error {

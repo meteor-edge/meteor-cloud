@@ -73,6 +73,9 @@ type Config struct {
 	ShutdownTimeout    time.Duration
 	LifecycleEvents    bool
 	AllowedWSOrigins   []string
+	// AppEventsNATS puts app events from devices on JetStream (app.v1.<org>.<device>)
+	// for the rule engine. Connection: NATS_URL, NATS_DATAAPI_USER/_PASSWORD.
+	AppEventsNATS bool
 }
 
 func env(key, def string) string {
@@ -134,6 +137,7 @@ func Load() (*Config, error) {
 		MQTTCACertPath:  env("MQTT_CA_CERT_PATH", ""),
 		MQTTClientID:    env("DATAPLANE_MQTT_CLIENT_ID", ""),
 		LifecycleEvents: env("DATAPLANE_LIFECYCLE_EVENTS", "true") == "true",
+		AppEventsNATS:   env("DATAPLANE_APP_EVENTS_NATS", "false") == "true",
 	}
 	if origins := os.Getenv("DATAPLANE_WS_ALLOWED_ORIGINS"); origins != "" {
 		c.AllowedWSOrigins = strings.Split(origins, ",")
