@@ -94,5 +94,8 @@
         }
       }
     }
+  ],
+  "requires": [
+    "commands"
   ]
 }

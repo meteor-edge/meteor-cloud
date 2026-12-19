@@ -3,6 +3,7 @@
   "description": "A command without a handler is acknowledged failed and nothing runs.",
   "server": "fake",
   "requires": [
+    "commands",
     "ws_commands"
   ],
   "clients": {

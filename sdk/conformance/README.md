@@ -47,7 +47,7 @@ All comparison happens in the harness, so a runner is a thin driver and every SD
 | Field | Meaning |
 | --- | --- |
 | `server` | `fake`, `real` or `none` (configuration only) |
-| `requires` | Runner capabilities: `live` (subscribe), `ws_commands` (commands over the WebSocket). Cases a runner cannot run are skipped |
+| `requires` | Runner capabilities: `commands` (send, get, wait, call, handle), `live` (subscribe), `ws_commands` (commands delivered over the WebSocket). Cases a runner cannot run are skipped |
 | `apps` | Real server only: applications with `publish`, `subscribe`, `read`, `receive_commands`, `send_commands`; `"org": "other"` for a second organization |
 | `clients` | Name to `{app, device_id?, environment?, token_file?, retry_time? (5), timeout? (5), buffer?, poll_interval?}` |
 | `fake.http` | Rules tried in order: `{method, path ("*" suffix = prefix), query? ("" = absent), times?, status?, headers?, body?, publish? (answer every message with this status), drop? (reset the connection), delay_ms?}` |
@@ -65,7 +65,7 @@ Request checks select by `method` and `path` (`"WS"` selects frames the client s
 
 A runner is a program of the SDK being tested.
 
-- `runner --capabilities` prints a JSON list, e.g. `["live", "ws_commands"]`.
+- `runner --capabilities` prints a JSON list, e.g. `["commands", "live", "ws_commands"]`.
 - `runner <case.json> <result.json>` runs the steps and writes `{"steps": [outcome, ...]}`.
 
 The case file it gets has `context` (`endpoint`, `control` URL, `clients` with `endpoint`, `token` or `token_file`, `retry_time`, `timeout`, `buffer?`, `poll_interval?`) and `steps` without expectations. Each outcome is `{"op", "value"?, "error"?: {"class", "code", "message"}, "elapsed_ms", "during"?: [outcomes]}`. Error classes: `configuration`, `authentication`, `permission`, `validation`, `not_found`, `rate_limited`, `unavailable`, `publish`, `command`, `command_timeout`, `closed`, `timeout`, `unsupported`, `other`.

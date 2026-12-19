@@ -1,0 +1,52 @@
+{
+  "name": "errors_command_not_found",
+  "description": "404 on a command raises not_found.",
+  "server": "fake",
+  "requires": [
+    "commands"
+  ],
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 1
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "GET",
+        "path": "/v1/commands/nope",
+        "status": 404,
+        "body": {
+          "error": {
+            "code": "command_not_found",
+            "message": "command_not_found"
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "op": "get_command",
+      "client": "app",
+      "id": "nope",
+      "expect": {
+        "error": {
+          "class": "not_found",
+          "code": "command_not_found"
+        }
+      }
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/v1/commands/*",
+      "count": {
+        "min": 1,
+        "max": 1
+      }
+    }
+  ]
+}

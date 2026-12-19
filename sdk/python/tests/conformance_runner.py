@@ -26,7 +26,7 @@ import meteorcloud  # noqa: E402
 from meteorcloud import Config, Message, MeteorClient  # noqa: E402
 from meteorcloud import exceptions as exc  # noqa: E402
 
-CAPABILITIES = ["live", "ws_commands"]
+CAPABILITIES = ["live", "commands", "ws_commands"]
 
 ERROR_CLASSES: list[tuple[type[BaseException], str]] = [
     (exc.ConfigurationError, "configuration"),

@@ -3,6 +3,7 @@
   "description": "A command delivered twice runs its handler once; received is acknowledged before the result.",
   "server": "fake",
   "requires": [
+    "commands",
     "ws_commands"
   ],
   "clients": {

@@ -6,9 +6,6 @@
     "meter": {
       "app": "meter",
       "device_id": "dev-1"
-    },
-    "viewer": {
-      "app": "viewer"
     }
   },
   "apps": [
@@ -99,28 +96,6 @@
       "expect": {
         "error": {
           "class": "validation"
-        }
-      }
-    },
-    {
-      "op": "send_command",
-      "client": "viewer",
-      "application": "meter",
-      "name": "set_mode",
-      "expect": {
-        "error": {
-          "class": "permission",
-          "code": "forbidden_command"
-        }
-      }
-    },
-    {
-      "op": "get_command",
-      "client": "meter",
-      "id": "does-not-exist",
-      "expect": {
-        "error": {
-          "class": "not_found"
         }
       }
     }

@@ -154,5 +154,8 @@
         }
       }
     }
+  ],
+  "requires": [
+    "commands"
   ]
 }

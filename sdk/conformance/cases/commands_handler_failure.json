@@ -3,6 +3,7 @@
   "description": "A handler that raises acknowledges failed with the error text.",
   "server": "fake",
   "requires": [
+    "commands",
     "ws_commands"
   ],
   "clients": {
