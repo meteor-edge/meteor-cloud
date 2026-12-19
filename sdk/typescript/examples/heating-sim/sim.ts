@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { configFromEnv, MeteorCloud, type Message } from "@meteorcloud/sdk";
@@ -229,7 +230,7 @@ const wholeSecond = (ms: number) => new Date(Math.floor(ms / 1000) * 1000);
 const log = (device: string, message: string, fields: Record<string, unknown> = {}) =>
   console.log(`${new Date().toISOString()} ${device} ${message}${Object.keys(fields).length ? " " + JSON.stringify(fields) : ""}`);
 
-async function backfill(client: MeteorCloud, id: string, pump: HeatPump, until: Date, stepMs: number, seq: { n: number }) {
+async function backfill(client: MeteorCloud, id: string, label: string, pump: HeatPump, until: Date, stepMs: number, seq: { n: number }) {
   const metrics: Message[] = [];
   const events: Message[] = [];
   for (let t = pump.time.getTime() + stepMs; t <= until.getTime(); t += stepMs) {
@@ -247,12 +248,12 @@ async function backfill(client: MeteorCloud, id: string, pump: HeatPump, until: 
     try {
       const results = await streams.publishMany(name, items);
       const rejected = results.filter((r) => !r.ok).length;
-      if (rejected) log(id, "backfill messages rejected", { stream: name, rejected, of: results.length });
+      if (rejected) log(label, "backfill messages rejected", { stream: name, rejected, of: results.length });
     } catch (err) {
-      log(id, "backfill not stored", { stream: name, messages: items.length, error: String(err) });
+      log(label, "backfill not stored", { stream: name, messages: items.length, error: String(err) });
     }
   }
-  log(id, "backfilled", { readings: metrics.length, events: events.length });
+  log(label, "backfilled", { readings: metrics.length, events: events.length });
 }
 
 async function runDevice(client: MeteorCloud, id: string, index: number, s: Settings, signal: AbortSignal) {
@@ -262,13 +263,13 @@ async function runDevice(client: MeteorCloud, id: string, index: number, s: Sett
   const short = id.slice(0, 8);
   log(short, "device ready", { setpoint_c: pump.house.setpointC, heat_pump_kw: pump.house.ratedKW, fault_mode: pump.house.faulty });
   const seq = { n: 0 };
-  if (s.backfillHours > 0) await backfill(client, short, pump, now, s.backfillStepMs, seq);
+  if (s.backfillHours > 0) await backfill(client, id, short, pump, now, s.backfillStepMs, seq);
   while (!signal.aborted) {
-    await new Promise<void>((r) => {
-      const t = setTimeout(r, s.intervalMs);
-      signal.addEventListener("abort", () => (clearTimeout(t), r()), { once: true });
-    });
-    if (signal.aborted) return;
+    try {
+      await sleep(s.intervalMs, undefined, { signal });
+    } catch {
+      return; // stopped
+    }
     const at = wholeSecond(Date.now());
     const [reading, change] = pump.step(at);
     try {

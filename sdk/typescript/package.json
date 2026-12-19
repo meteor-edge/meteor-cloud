@@ -27,7 +27,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "build:runner": "tsc -p tsconfig.runner.json",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "npm run build && tsc -p tsconfig.json",
     "test": "npm run build && vitest run"
   },
   "devDependencies": {
