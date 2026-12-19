@@ -29,6 +29,7 @@ import {
   formProblems,
   fromDefinition,
   newCondition,
+  readsAppData,
   sampleEvents,
   summary,
   toDefinition,
@@ -148,6 +149,8 @@ export function RuleEditorPage() {
   const [text, setText] = useState("");
   const [eventsText, setEventsText] = useState(() => pretty(sampleEvents(form)));
   const metrics = useMetrics(organizationId);
+  // App fields are shown by their own names, not as device metrics with units.
+  const readingMetrics = readsAppData(form) ? {} : metrics.byField;
   const [problems, setProblems] = useState<Problem[] | null>(null);
   // From the last check or save, cleared by an edit; before any of those, the saved rule's.
   const [checkedWarnings, setWarnings] = useState<Problem[] | null>(null);
@@ -542,7 +545,7 @@ export function RuleEditorPage() {
                     )}
                   </td>
                   <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
-                    {formatReadings(step.values, metrics.byField)}
+                    {formatReadings(step.values, readingMetrics)}
                   </td>
                 </tr>
               ))}
@@ -588,7 +591,7 @@ export function RuleEditorPage() {
                     <td className="px-3 py-2">{device.phase}</td>
                     <td className="px-3 py-2">{new Date(device.phase_since).toLocaleString()}</td>
                     <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
-                      {formatReadings(device.last_values, metrics.byField)}
+                      {formatReadings(device.last_values, readingMetrics)}
                     </td>
                   </tr>
                 ))}

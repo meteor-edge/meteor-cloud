@@ -179,12 +179,46 @@ describe("app data in the form", () => {
     expect(back?.rest).toEqual({});
   });
 
-  it("keeps a source with more than stream names as it is", () => {
+  it("edits the streams of a source that has other keys and keeps those keys", () => {
     const definition = { ...toDefinition(emptyForm()), source: { streams: ["a.b"], other: 1 } };
     const form = fromDefinition(definition);
-    expect(form?.streams).toEqual([]);
-    expect(form?.rest).toEqual({ source: { streams: ["a.b"], other: 1 } });
+    expect(form?.streams).toEqual(["a.b"]);
+    expect(form?.rest).toEqual({ source: { other: 1 } });
     expect(toDefinition(form!).source).toEqual({ streams: ["a.b"], other: 1 });
+    expect(toDefinition({ ...form!, streams: ["c.d"] }).source).toEqual({
+      streams: ["c.d"],
+      other: 1,
+    });
+  });
+
+  it("reopens an any-app rule as any app, so clearing the stream is refused", () => {
+    const saved = toDefinition({
+      ...appForm(),
+      scope: { ...appForm().scope, application_id: "" },
+    });
+    expect(saved.scope).toEqual({ type: "organization" });
+    const back = fromDefinition(saved)!;
+    expect(back.scope.application_id).toBe("");
+    expect(toDefinition(back)).toEqual(saved);
+    expect(formProblems({ ...back, streams: [] })).toContain(
+      "Enter the stream the app publishes, for example heating.metrics.",
+    );
+  });
+
+  it("refuses stream names the server would refuse", () => {
+    const problems = formProblems({ ...appForm(), streams: ["Heating.metrics"] });
+    expect(problems.some((p) => p.startsWith("Stream names are up to 8"))).toBe(true);
+    expect(formProblems({ ...appForm(), streams: ["a.b.c.d.e.f.g.h.i"] }).length).toBe(1);
+  });
+
+  it("does not describe app fields with device metric labels", () => {
+    const form = {
+      ...appForm(),
+      conditions: [newCondition({ field: "cpu_percent", value: "50" })],
+    };
+    const metrics = { cpu_percent: { field: "cpu_percent", label: "CPU usage", unit: "%" } };
+    expect(summary(form, metrics as never)).toContain("cpu_percent is above 50");
+    expect(summary(form, metrics as never)).not.toContain("CPU usage");
   });
 
   it("asks for a stream and refuses device streams for one app", () => {

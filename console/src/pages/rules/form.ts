@@ -151,9 +151,10 @@ export const TEMPLATES: { id: string; label: string; hint: string; form: Partial
 /** Platform streams (meteor.*) carry the device's own data; every other stream is an app's. */
 export const isPlatformStream = (stream: string) =>
   stream === "meteor" || stream.startsWith("meteor.");
-const STREAM = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
+// Same as the stream pattern in contracts/rules-v1.schema.json.
+const STREAM = /^[a-z0-9][a-z0-9_-]{0,62}(\.[a-z0-9][a-z0-9_-]{0,62}){0,7}$/;
+const validStream = (s: string) => s.length <= 128 && STREAM.test(s);
 
-/** The rule reads application data (streams other than the device's own). */
 /** True when the rule reads app data: an app (or "any app", the empty id) is chosen, or a stream
  * outside meteor.* is listed. */
 export const readsAppData = (form: RuleForm) =>
@@ -209,7 +210,6 @@ export function toDefinition(form: RuleForm): RuleDefinition {
     ...(form.description.trim() ? { description: form.description.trim() } : {}),
     severity: form.severity,
     scope,
-    ...(form.streams.length ? { source: { streams: form.streams } } : {}),
     condition,
     ...(form.resolveValue !== "" && canSetResolve(form)
       ? {
@@ -222,6 +222,14 @@ export function toDefinition(form: RuleForm): RuleDefinition {
     ...(form.cooldown ? { cooldown: form.cooldown } : {}),
     actions,
     ...form.rest,
+    ...(form.streams.length
+      ? {
+          source: {
+            ...(isObject(form.rest.source) ? form.rest.source : {}),
+            streams: form.streams,
+          },
+        }
+      : {}),
   };
 }
 
@@ -235,11 +243,11 @@ export function formProblems(form: RuleForm): string[] {
   if (form.scope.type === "device" && form.scope.device_ids.length === 0)
     out.push("Choose at least one device.");
   if (form.scope.application_id !== undefined || form.streams.length) {
-    const bad = form.streams.filter((s) => !STREAM.test(s));
+    const bad = form.streams.filter((s) => !validStream(s));
     if (readsAppData(form) && form.streams.length === 0)
       out.push("Enter the stream the app publishes, for example heating.metrics.");
     if (bad.length)
-      out.push(`Stream names use letters, digits, - and _, joined by dots: ${bad.join(", ")}.`);
+      out.push(`Stream names are up to 8 dot-separated parts of lowercase letters, digits, - and _, each starting with a letter or digit: ${bad.join(", ")}.`);
     if (form.scope.application_id && form.streams.some(isPlatformStream))
       out.push("A rule for one app reads only that app's streams, not meteor.* device streams.");
   }
@@ -381,18 +389,24 @@ export function fromDefinition(definition: RuleDefinition): RuleForm | null {
     else otherActions.push(action);
   }
   const s = scope as Json;
-  // source with only a list of stream names is the form's; anything else stays as is.
+  // source.streams (a list of names) is the form's; other source keys stay in rest.
   let streams: string[] = [];
   const source = (rest as Json).source;
   if (
     isObject(source) &&
-    Object.keys(source).every((k) => k === "streams") &&
     Array.isArray(source.streams) &&
+    source.streams.length > 0 &&
     source.streams.every((x) => typeof x === "string")
   ) {
     streams = source.streams as string[];
-    delete (rest as Json).source;
+    const others = { ...source };
+    delete others.streams;
+    if (Object.keys(others).length) (rest as Json).source = others;
+    else delete (rest as Json).source;
   }
+  // "Any app, by stream name" is saved without an application id: restore it.
+  const anyApp =
+    s.application_id === undefined && streams.some((x) => !isPlatformStream(x));
   const form: RuleForm = {
     name: String(name ?? ""),
     description: String(description ?? ""),
@@ -403,7 +417,11 @@ export function fromDefinition(definition: RuleDefinition): RuleForm | null {
       device_type_id: String(s.device_type_id ?? ""),
       device_ids: Array.isArray(s.device_ids) ? s.device_ids.map(String) : [],
       ...(s.labels !== undefined ? { labels: s.labels } : {}),
-      ...(s.application_id !== undefined ? { application_id: String(s.application_id) } : {}),
+      ...(s.application_id !== undefined
+        ? { application_id: String(s.application_id) }
+        : anyApp
+          ? { application_id: "" }
+          : {}),
     },
     streams,
     match,
@@ -468,7 +486,9 @@ export function conditionText(
   return `${name} ${operator} ${limit}`;
 }
 
-export function summary(form: RuleForm, metrics: MetricMap): string {
+export function summary(form: RuleForm, deviceMetrics: MetricMap): string {
+  // Device metric names and units do not describe an app's fields.
+  const metrics = readsAppData(form) ? {} : deviceMetrics;
   const joined = form.conditions
     .map((c) => conditionText(c, metrics, form.streams))
     .join(form.match === "all" ? " and " : " or ");
