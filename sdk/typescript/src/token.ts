@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, type Stats } from "node:fs";
 import { ConfigurationError } from "./errors.js";
 
 /**
@@ -11,6 +11,7 @@ export class TokenSource {
   private cached = "";
   private mtimeMs = -1;
   private size = -1;
+  private ino = -1;
   private seen = "";
   private loadedAt = 0;
 
@@ -49,9 +50,19 @@ export class TokenSource {
       return this.token;
     }
     try {
-      const info = statSync(this.path);
-      if (force || this.cached === "" || info.mtimeMs !== this.mtimeMs || info.size !== this.size) {
-        const token = readFileSync(this.path, "utf8").trim();
+      // stat and read the same open file, so a rotation between the two cannot mix them up.
+      const fd = openSync(this.path, "r");
+      let info: Stats;
+      let token: string | undefined;
+      try {
+        info = fstatSync(fd);
+        if (force || this.cached === "" || info.mtimeMs !== this.mtimeMs || info.size !== this.size || info.ino !== this.ino) {
+          token = readFileSync(fd, "utf8").trim();
+        }
+      } finally {
+        closeSync(fd);
+      }
+      if (token !== undefined) {
         if (token === "") {
           if (this.cached !== "") return this.cached;
           throw new ConfigurationError(`Token file ${this.path} is empty`, { code: "no_credentials" });
@@ -59,6 +70,7 @@ export class TokenSource {
         this.cached = token;
         this.mtimeMs = info.mtimeMs;
         this.size = info.size;
+        this.ino = info.ino;
       }
     } catch (err) {
       if (err instanceof ConfigurationError) throw err;
