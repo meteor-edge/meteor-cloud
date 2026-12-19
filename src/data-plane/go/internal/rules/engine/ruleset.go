@@ -140,13 +140,18 @@ func (rs *RuleSet) ReadsStream(orgID, stream string) bool {
 	return rs.streams[orgID][stream] || rs.streams[""][stream]
 }
 
-// AppAbsenceRules are the organization's absence rules for one application. Any
+// AppAbsenceRules are the absence rules for one application that see the
+// organization's events (its own and platform rules). Any
 // event of the application on a device starts them there, whatever its stream.
 func (rs *RuleSet) AppAbsenceRules(orgID, applicationID string) []*Rule {
 	if applicationID == "" {
 		return nil
 	}
-	return rs.appAbsence[orgID][applicationID]
+	own, platform := rs.appAbsence[orgID][applicationID], rs.appAbsence[""][applicationID]
+	if len(platform) == 0 {
+		return own
+	}
+	return append(slices.Clip(own), platform...)
 }
 
 // CompileSnapshot builds a RuleSet. A rule that fails validation is skipped and

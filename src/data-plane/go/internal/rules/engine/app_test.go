@@ -215,6 +215,17 @@ func TestAppAbsenceStartsWithAnyEventOfTheApplication(t *testing.T) {
 	h.expect(tr{"dev-a", "firing", ""})
 }
 
+// The same holds for a platform rule (one that sees every organization).
+func TestPlatformAppAbsenceStartsWithAnyEventOfTheApplication(t *testing.T) {
+	h := newHarness(t)
+	h.update(rule("p1", "", `{"schema_version":1,"name":"No heartbeat","scope":{"type":"platform","application_id":"app-heating"},
+		"source":{"streams":["heating.heartbeat"]},
+		"condition":{"type":"absence","duration":"10m"}}`))
+	h.sendApp("a1", appHeating, "dev-a", "heating.debug", time.Minute, `{"msg":"boot"}`)
+	h.advance(30 * time.Minute)
+	h.expect(tr{"dev-a", "firing", ""})
+}
+
 func TestReadsStream(t *testing.T) {
 	rs := CompileSnapshot(&Snapshot{Version: "v", Devices: testDevices, Rules: []RuleRecord{rule("r1", "org-1", heatingRule)}}, dsl.DefaultLimits())
 	if !rs.ReadsStream("org-1", "heating.metrics") || rs.ReadsStream("org-2", "heating.metrics") || rs.ReadsStream("org-1", "other") {
