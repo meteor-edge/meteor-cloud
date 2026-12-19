@@ -1,4 +1,6 @@
-export { MeteorCloud, type ClientOptions } from "./client.js";
+export { MeteorCloud, DRAIN_TIMEOUT_MS, type ClientOptions, type RunOptions } from "./client.js";
+export { Commands, type CommandHandler, type SendOptions, type WaitOptions, type CommandCallOptions } from "./commands.js";
+export { Subscription, type SubscribeOptions } from "./live.js";
 export { configFromEnv, resolveConfig, DEFAULT_TOKEN_FILE, type Config, type ConfigOptions } from "./config.js";
 export {
   MeteorCloudError,
@@ -11,9 +13,12 @@ export {
   UnavailableError,
   PublishError,
   ClosedError,
+  CommandError,
+  CommandTimeoutError,
 } from "./errors.js";
 export { stderrLogger, silentLogger, type Logger } from "./log.js";
-export type { Event, Message, PublishResult, Page, Bucket, Identity, Permissions } from "./models.js";
+export { commandDone } from "./models.js";
+export type { Event, Message, PublishResult, Page, Bucket, Identity, Permissions, Command, CommandState } from "./models.js";
 export {
   Streams,
   MAX_BATCH,

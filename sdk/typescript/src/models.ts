@@ -119,3 +119,58 @@ export function identityFromWire(raw: Raw): Identity {
     },
   };
 }
+
+/** Command states. SUCCEEDED, FAILED and TIMEOUT are final. */
+export type CommandState = "PENDING" | "DISPATCHED" | "RECEIVED" | "EXECUTING" | "SUCCEEDED" | "FAILED" | "TIMEOUT";
+
+/** A command as MeteorCloud reports it. */
+export interface Command<P = Record<string, unknown>> {
+  id: string;
+  organizationId: string;
+  applicationId: string;
+  application: string;
+  deviceId: string | null;
+  name: string;
+  payload: P;
+  state: CommandState | string;
+  issuedBy: string;
+  idempotencyKey: string | null;
+  attempts: number;
+  maxAttempts: number;
+  timeoutSeconds: number;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+  expiresAt: Date | null;
+  completedAt: Date | null;
+  result: Record<string, unknown> | null;
+  error: string | null;
+}
+
+/** Whether the command reached a final state. */
+export function commandDone(c: Pick<Command, "state">): boolean {
+  return c.state === "SUCCEEDED" || c.state === "FAILED" || c.state === "TIMEOUT";
+}
+
+export function commandFromWire(raw: Raw): Command {
+  return {
+    id: str(raw["id"]),
+    organizationId: str(raw["organization_id"]),
+    applicationId: str(raw["application_id"]),
+    application: str(raw["application"]),
+    deviceId: strOrNull(raw["device_id"]),
+    name: str(raw["name"]),
+    payload: raw["payload"] && typeof raw["payload"] === "object" ? (raw["payload"] as Record<string, unknown>) : {},
+    state: str(raw["state"]),
+    issuedBy: str(raw["issued_by"]),
+    idempotencyKey: strOrNull(raw["idempotency_key"]),
+    attempts: typeof raw["attempts"] === "number" ? raw["attempts"] : 0,
+    maxAttempts: typeof raw["max_attempts"] === "number" ? raw["max_attempts"] : 0,
+    timeoutSeconds: typeof raw["timeout_seconds"] === "number" ? raw["timeout_seconds"] : 0,
+    createdAt: date(raw["created_at"]),
+    updatedAt: date(raw["updated_at"]),
+    expiresAt: date(raw["expires_at"]),
+    completedAt: date(raw["completed_at"]),
+    result: raw["result"] && typeof raw["result"] === "object" ? (raw["result"] as Record<string, unknown>) : null,
+    error: strOrNull(raw["error"]),
+  };
+}

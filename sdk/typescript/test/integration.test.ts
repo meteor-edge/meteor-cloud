@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   AuthenticationError,
+  CommandError,
   MeteorCloud,
   PermissionDeniedError,
   PublishError,
@@ -20,8 +21,13 @@ describe.skipIf(skipIntegration)("against the real data plane", () => {
 
   beforeAll(async () => {
     plane = await Plane.start();
-    await plane.addApp("meter", { publish: ["energy.**", "alerts.*"], read: ["energy.**", "alerts.*"] });
-    await plane.addApp("dashboard", { read: ["energy.**"] });
+    await plane.addApp("meter", {
+      publish: ["energy.**", "alerts.*"],
+      read: ["energy.**", "alerts.*"],
+      subscribe: ["energy.**"],
+      receive_commands: true,
+    });
+    await plane.addApp("dashboard", { read: ["energy.**"], subscribe: ["energy.**"], send_commands: ["meter"] });
   }, 120_000);
 
   afterAll(async () => {
@@ -82,6 +88,44 @@ describe.skipIf(skipIntegration)("against the real data plane", () => {
     await expect(dash.telemetry.query("alerts.door")).rejects.toBeInstanceOf(PermissionDeniedError);
     await expect(dash.telemetry.query("energy.house1", { limit: 100000 })).rejects.toBeInstanceOf(ValidationError);
   });
+
+  it("live subscriptions get events as they are stored", async () => {
+    const dash = client(await plane.token("dashboard"));
+    const sub = await dash.telemetry.subscribe("energy.*", { deviceId: "dev-live" });
+    const meter = client(await plane.token("meter", "dev-live"));
+    const other = client(await plane.token("meter", "dev-other"));
+    await other.telemetry.publish("energy.live", { n: 0 });
+    for (let n = 1; n <= 3; n++) await meter.telemetry.publish("energy.live", { n });
+    const got: unknown[] = [];
+    for (let i = 0; i < 3; i++) got.push((await sub.next(AbortSignal.timeout(5000))).data["n"]);
+    expect(got).toEqual([1, 2, 3]);
+    await expect(dash.telemetry.subscribe("alerts.door")).rejects.toBeInstanceOf(PermissionDeniedError);
+    sub.close();
+  });
+
+  it("commands go from sender to handler and back", async () => {
+    const meter = client(await plane.token("meter", "dev-cmd"));
+    meter.commands.handle("set_setpoint", (cmd) => ({ setpoint_c: cmd.payload["setpoint_c"] }));
+    meter.commands.handle("explode", () => {
+      throw new Error("valve stuck");
+    });
+    meter.start();
+    const dash = client(await plane.token("dashboard"));
+    const deadline = Date.now() + 5000;
+    while (!meter.connected && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    expect(await dash.commands.call("meter", "set_setpoint", { setpoint_c: 21 }, { deviceId: "dev-cmd", timeoutSeconds: 10 })).toEqual({
+      setpoint_c: 21,
+    });
+    const err = await dash.commands.call("meter", "explode", {}, { timeoutSeconds: 10 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CommandError);
+    expect(err).toMatchObject({ code: "failed" });
+    expect(String((err as CommandError).message)).toContain("valve stuck");
+    const sent = await dash.commands.send("meter", "set_setpoint", { setpoint_c: 19 }, { idempotencyKey: "k-1" });
+    const again = await dash.commands.send("meter", "set_setpoint", { setpoint_c: 19 }, { idempotencyKey: "k-1" });
+    expect(again.id).toBe(sent.id);
+    expect((await dash.commands.wait(sent.id, { timeoutSeconds: 10 })).state).toBe("SUCCEEDED");
+    await expect(meter.commands.send("dashboard", "x")).rejects.toBeInstanceOf(PermissionDeniedError);
+  }, 30_000);
 
   it("a revoked token fails with AuthenticationError", async () => {
     const token = await plane.token("meter");
