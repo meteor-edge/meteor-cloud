@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -140,6 +141,10 @@ func (l *live) connectOnce(attempt *int) (string, bool) {
 	// waits on it, so a connection that dies meanwhile is noticed.
 	connCtx, endConn := context.WithCancel(l.ctx)
 	defer endConn()
+	// delivering is set while the read loop waits for room in a full buffer.
+	// Then a pong cannot be read, so a missing one says nothing; MeteorCloud
+	// ends a reader that stays too slow with 4008.
+	var delivering atomic.Bool
 	// Our own pings find a connection that died without a close.
 	pingCtx, stopPing := context.WithCancel(connCtx)
 	defer stopPing()
@@ -151,10 +156,13 @@ func (l *live) connectOnce(attempt *int) (string, bool) {
 			case <-pingCtx.Done():
 				return
 			case <-t.C:
+				if delivering.Load() {
+					continue
+				}
 				pctx, cancel := context.WithTimeout(pingCtx, 20*time.Second)
 				err := ws.Ping(pctx)
 				cancel()
-				if err != nil && pingCtx.Err() == nil {
+				if err != nil && pingCtx.Err() == nil && !delivering.Load() {
 					endConn()
 					_ = ws.CloseNow()
 					return
@@ -203,7 +211,13 @@ func (l *live) connectOnce(attempt *int) (string, bool) {
 				continue
 			}
 			var ev Event
-			if json.Unmarshal(frame.Event, &ev) == nil && !sub.deliver(connCtx, ev) && connCtx.Err() != nil {
+			if json.Unmarshal(frame.Event, &ev) != nil {
+				continue
+			}
+			delivering.Store(true)
+			ok := sub.deliver(connCtx, ev)
+			delivering.Store(false)
+			if !ok && connCtx.Err() != nil {
 				return "connection lost while a subscription buffer was full", false
 			}
 		case "command":

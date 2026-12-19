@@ -560,7 +560,8 @@ class AsyncCommands:
         Only a clear refusal stops the command. When the answer is lost the service
         may already have recorded the receipt and will not send the command again, so
         the command runs and its result is reported. When the answer shows the command
-        already moved past RECEIVED (another instance took it, or it ended), it does not run.
+        already moved past RECEIVED (an instance is executing or finished it, or it
+        timed out), it does not run.
         """
         try:
             answer = await self._ack(command.id, "received")
