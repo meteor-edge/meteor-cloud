@@ -43,7 +43,7 @@ res, err := c.Telemetry.Publish(ctx, "heating.metrics", reading)
 
 // Own id (safe to repeat after a crash), time, sequence number or type:
 c.Events.PublishMessage(ctx, "heating.events", meteorcloud.Message{
-	Data: map[string]string{"type": "compressor_start"}, Type: "compressor_start", Time: at, ID: "dev-1/" + at.String()})
+	Data: map[string]string{"type": "compressor_start"}, Type: "compressor_start", Time: at, ID: "dev-1:" + at.UTC().Format("20060102T150405Z")})
 
 // Many at once, 500 per request; one result per message, check r.OK():
 results, err := c.Telemetry.PublishMany(ctx, "heating.metrics", messages)

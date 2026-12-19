@@ -67,6 +67,10 @@ func TestConfigErrors(t *testing.T) {
 	if _, err := New(Config{Endpoint: "https://x", Token: "t", CAFile: "/does/not/exist"}); !errors.Is(err, ErrConfiguration) {
 		t.Fatalf("missing CA file: %v", err)
 	}
+	c0, err := ConfigFromMap(map[string]string{"METEORCLOUD_ENDPOINT": "https://x", "METEORCLOUD_TOKEN": "t", "METEORCLOUD_RETRY_TIME": "0"})
+	if err != nil || c0.RetryTime != 0 {
+		t.Fatalf("METEORCLOUD_RETRY_TIME=0 means no retries: %v %v", err, c0.RetryTime)
+	}
 	c, err := New(Config{Endpoint: "https://x", Token: "t", RetryTime: -1})
 	if err != nil || c.Config().RetryTime != 0 {
 		t.Fatalf("negative RetryTime means no retries: %v %v", err, c.Config().RetryTime)

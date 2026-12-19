@@ -47,6 +47,19 @@
           "retry_time": 7
         }
       }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "https://data.example.com",
+        "METEORCLOUD_TOKEN": "t",
+        "METEORCLOUD_RETRY_TIME": "0"
+      },
+      "expect": {
+        "value": {
+          "retry_time": 0
+        }
+      }
     }
   ]
 }

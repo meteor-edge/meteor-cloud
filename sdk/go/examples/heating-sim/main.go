@@ -337,6 +337,10 @@ func main() {
 		log.Error("PUBLISH_INTERVAL_SECONDS must be a positive number")
 		os.Exit(2)
 	}
+	if *backfillStep <= 0 {
+		log.Error("--backfill-step must be a positive number of seconds")
+		os.Exit(2)
+	}
 	if *backfill < 0 || *backfill > 24*29 {
 		log.Error("--backfill is 0 to 696 hours (the data API refuses readings older than 30 days)")
 		os.Exit(2)

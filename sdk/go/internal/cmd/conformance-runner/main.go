@@ -200,7 +200,7 @@ func (r *runner) op(s step, outcome map[string]any) (any, error) {
 			return nil, err
 		}
 		return map[string]any{"endpoint": cfg.Endpoint, "token_file": nilIfEmpty(cfg.TokenFile), "has_token": cfg.Token != "",
-			"timeout": defaultSeconds(cfg.Timeout, 10), "retry_time": defaultSeconds(cfg.RetryTime, 30), "allow_insecure": cfg.AllowInsecure}, nil
+			"timeout": cfg.Timeout.Seconds(), "retry_time": cfg.RetryTime.Seconds(), "allow_insecure": cfg.AllowInsecure}, nil
 	case "whoami":
 		me, err := r.client(s.str("client")).Whoami(ctx)
 		if err != nil {
@@ -338,13 +338,6 @@ func (r *runner) extraOp(s step, outcome map[string]any) (any, error) {
 		return fn(r, s, outcome)
 	}
 	panic(unsupported(s.str("op")))
-}
-
-func defaultSeconds(d time.Duration, def float64) float64 {
-	if d == 0 {
-		return def
-	}
-	return d.Seconds()
 }
 
 func main() {

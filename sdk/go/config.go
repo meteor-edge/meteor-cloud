@@ -94,6 +94,9 @@ func ConfigFromLookup(lookup func(string) (string, bool)) (Config, error) {
 		}
 		*s.dst = time.Duration(secs * float64(time.Second))
 	}
+	if c.RetryTime == 0 && get("METEORCLOUD_RETRY_TIME") != "" {
+		c.RetryTime = -1 // an explicit 0 means no retries; a zero field means the default
+	}
 	if err := c.normalize(); err != nil {
 		return Config{}, err
 	}
