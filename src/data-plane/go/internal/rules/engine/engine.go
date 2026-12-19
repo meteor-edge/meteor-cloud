@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -125,6 +126,35 @@ type Engine struct {
 	locks   *stripes
 	commits *committer
 	counted firingSet
+	started startedSet
+}
+
+// startedSet remembers which application absence rules were already checked on
+// which devices for the current snapshot (a new snapshot checks again).
+type startedSet struct {
+	mu      sync.Mutex
+	version string
+	seen    map[state.Key]bool
+}
+
+const maxStarted = 200000
+
+func (s *startedSet) has(rs *RuleSet, r *Rule, device string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.version != rs.Version {
+		return false
+	}
+	return s.seen[state.Key{RuleID: r.ID, DeviceID: device}]
+}
+
+func (s *startedSet) add(rs *RuleSet, r *Rule, device string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen == nil || s.version != rs.Version || len(s.seen) >= maxStarted {
+		s.version, s.seen = rs.Version, map[state.Key]bool{}
+	}
+	s.seen[state.Key{RuleID: r.ID, DeviceID: device}] = true
 }
 
 // New creates an engine. Call Close to stop its committer.
@@ -164,6 +194,20 @@ func (e *Engine) Apply(rs *RuleSet) *RuleSet {
 	return old
 }
 
+// WantsStream reports whether an enabled rule reads the stream for the
+// organization, or an absence rule waits for the application (any of its events
+// starts it); an event it does not want is counted as dropped ("no_rules").
+// Before the first snapshot it says yes, so Handle reports ErrNotReady.
+func (e *Engine) WantsStream(orgID, applicationID, stream string) bool {
+	rs := e.rules.Load()
+	if rs == nil || rs.ReadsStream(orgID, stream) || len(rs.AppAbsenceRules(orgID, applicationID)) > 0 {
+		return true
+	}
+	e.metrics.EventsReceived.Inc()
+	e.metrics.EventsDropped.WithLabelValues("no_rules").Inc()
+	return false
+}
+
 // Handle evaluates one event. nil means the event is fully processed (or was a
 // duplicate, or is not relevant) and may be acknowledged. An error wrapping
 // ErrPermanent must not be retried; any other error should be retried later.
@@ -177,6 +221,25 @@ func (e *Engine) Handle(ctx context.Context, ev *eval.Event) error {
 		e.metrics.EventsDropped.WithLabelValues("invalid").Inc()
 		return fmt.Errorf("%w: event id, organization, device and time are required", ErrPermanent)
 	}
+	err := e.handleLocked(ctx, ev)
+	if err == nil {
+		err = e.startAppAbsence(ctx, ev)
+	}
+	if err != nil {
+		if errors.Is(err, ErrStale) {
+			return err
+		}
+		e.metrics.StateErrors.WithLabelValues("commit").Inc()
+		e.log.Error("rule evaluation not committed", "organization_id", logSafe(ev.OrgID), "device_id", logSafe(ev.DeviceID),
+			"event_id", logSafe(ev.ID), "error", logSafe(err.Error()))
+		return err
+	}
+	e.metrics.EventsEvaluated.Inc()
+	e.metrics.EvalLatency.Observe(time.Since(start).Seconds())
+	return nil
+}
+
+func (e *Engine) handleLocked(ctx context.Context, ev *eval.Event) error {
 	unlock := e.locks.lock(ev.DeviceID)
 	defer unlock()
 	var err error
@@ -192,17 +255,51 @@ func (e *Engine) Handle(ctx context.Context, ev *eval.Event) error {
 		}
 		e.metrics.Conflicts.Inc()
 	}
-	if err != nil {
-		if errors.Is(err, ErrStale) {
+	return err
+}
+
+// StartAppAbsence starts the event's application absence rules on its device
+// without evaluating the event (for an event whose payload cannot be read).
+func (e *Engine) StartAppAbsence(ctx context.Context, ev *eval.Event) error {
+	if e.rules.Load() == nil {
+		return ErrNotReady
+	}
+	if ev.ID == "" || ev.OrgID == "" || ev.DeviceID == "" || ev.ApplicationID == "" {
+		return nil
+	}
+	return e.startAppAbsence(ctx, ev)
+}
+
+// startAppAbsence starts the absence rules for the event's application on its
+// device: an application's absence is watched only where the application runs,
+// from its first event there (on any stream) after the rule exists. Each rule and
+// device is checked once per snapshot; Tick creates the state.
+func (e *Engine) startAppAbsence(ctx context.Context, ev *eval.Event) error {
+	rs := e.rules.Load()
+	rules := rs.AppAbsenceRules(ev.OrgID, ev.ApplicationID)
+	if len(rules) == 0 {
+		return nil
+	}
+	dev, ok := rs.Device(ev.DeviceID)
+	if !ok || dev.OrganizationID != ev.OrgID {
+		return nil
+	}
+	for _, r := range rules {
+		if !r.Matches(dev) || e.started.has(rs, r, dev.ID) {
+			continue
+		}
+		states, err := e.store.LoadStates(ctx, dev.ID, []string{r.ID})
+		if err != nil {
+			e.metrics.StateErrors.WithLabelValues("load").Inc()
 			return err
 		}
-		e.metrics.StateErrors.WithLabelValues("commit").Inc()
-		e.log.Error("rule evaluation not committed", "organization_id", logSafe(ev.OrgID), "device_id", logSafe(ev.DeviceID),
-			"event_id", logSafe(ev.ID), "error", logSafe(err.Error()))
-		return err
+		if st := states[r.ID]; st == nil || st.Retired() {
+			if err := e.Tick(ctx, state.Timer{RuleID: r.ID, DeviceID: dev.ID, OrgID: dev.OrganizationID, Due: e.clock.Now()}); err != nil {
+				return err
+			}
+		}
+		e.started.add(rs, r, dev.ID)
 	}
-	e.metrics.EventsEvaluated.Inc()
-	e.metrics.EvalLatency.Observe(time.Since(start).Seconds())
 	return nil
 }
 
@@ -221,7 +318,7 @@ func (e *Engine) candidates(rs *RuleSet, ev *eval.Event) (*Device, []*Rule) {
 			"device_id", logSafe(ev.DeviceID), "event_id", logSafe(ev.ID))
 		return nil, nil
 	}
-	cands := rs.Candidates(dev, ev.Stream)
+	cands := rs.Candidates(dev, ev.Stream, ev.ApplicationID)
 	if len(cands) == 0 {
 		e.metrics.EventsDropped.WithLabelValues("no_rules").Inc()
 	}
@@ -237,7 +334,7 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 	if cur == nil {
 		cur = &state.Cursor{DeviceID: ev.DeviceID, OrgID: ev.OrgID}
 	}
-	if cur.Seen(ev.ID) {
+	if cur.SeenFrom(ev.ApplicationID, ev.ID) {
 		e.metrics.EventsDropped.WithLabelValues("duplicate").Inc()
 		return nil
 	}
@@ -250,16 +347,20 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 		e.metrics.StateErrors.WithLabelValues("load").Inc()
 		return err
 	}
-	ooo := ev.Time.Before(cur.Watermark)
-	frontier := ev.Time
-	if ooo {
-		frontier = cur.Watermark
-	}
 	wall := e.clock.Now()
 	batch := &state.Batch{Cursor: cur}
 	var trans []pending
 	for _, r := range cands {
-		if ev.Time.Before(cur.Watermark.Add(-r.Def.LateBy())) {
+		// Lateness is measured against the event's own stream (an app's clock never
+		// makes the agent's metrics late, or the other way round); the rule's clock
+		// (newest of every stream it reads) never moves back.
+		ref := r.reference(cur)
+		ooo := ev.Time.Before(ref)
+		frontier := ev.Time
+		if ooo {
+			frontier = ref
+		}
+		if ev.Time.Before(r.streamReference(cur, ev.Stream).Add(-r.Def.LateBy())) {
 			e.metrics.EventsDropped.WithLabelValues("late").Inc()
 			continue
 		}
@@ -286,11 +387,7 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 			trans = append(trans, pending{r, st, t})
 		}
 	}
-	cur.Remember(ev.ID)
-	if ev.Time.After(cur.Watermark) {
-		cur.Watermark = ev.Time
-	}
-	cur.LastSeen = wall
+	cur.Record(ev.ApplicationID, ev.Stream, ev.ID, ev.Time, wall)
 	e.enqueue(batch, trans)
 	if err := e.commits.commit(ctx, batch); err != nil {
 		return err

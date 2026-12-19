@@ -87,6 +87,8 @@ services:
       DATA_PLANE_INTERNAL_TOKEN: ${DATA_PLANE_INTERNAL_TOKEN:-}
       # Rule processor internal API (rule tests, evaluation status; profile nats).
       RULES_ENGINE_URL: ${RULES_ENGINE_URL:-http://rule-processor:8095}
+      # Same switch as the data API's: rules on application streams only warn while it is off.
+      RULES_APP_EVENTS: ${DATAPLANE_APP_EVENTS_NATS:-false}
       MQTT_BROKER_HOST: ${MQTT_BROKER_HOST:-emqx}
       # Interpolated like the broker's copy so the broker and API always agree.
       MQTT_INTERNAL_TOKEN: ${MQTT_INTERNAL_TOKEN:-}

@@ -268,7 +268,10 @@ class RuleService:
         return ValidationResult(
             valid=not problems,
             problems=[ProblemResponse(path=p.path, message=p.message) for p in problems],
-            warnings=[ProblemResponse(path=w.path, message=w.message) for w in stream_warnings(definition)],
+            warnings=[
+                ProblemResponse(path=w.path, message=w.message)
+                for w in stream_warnings(definition, app_events=self.settings.rules_app_events)
+            ],
             condition_hash=None if problems else condition_hash(definition),
         )
 

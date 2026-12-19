@@ -49,6 +49,9 @@ type SimResult struct {
 // MaxSimEvents bounds one rule test.
 const MaxSimEvents = 1000
 
+// simApplication stands in for the sending application when a simulated rule names none.
+const simApplication = "test-application"
+
 // Simulate evaluates a rule over sample events in an isolated engine (in-memory
 // state, fake clock). It never touches real state and never runs actions.
 func Simulate(ctx context.Context, req SimRequest, lim dsl.Limits, allowPlatform bool) (*SimResult, error) {
@@ -174,7 +177,18 @@ func Simulate(ctx context.Context, req SimRequest, lim dsl.Limits, allowPlatform
 		if err != nil {
 			return nil, fmt.Errorf("events[%d]: %v", i, err)
 		}
-		ev := &eval.Event{ID: id, OrgID: org, DeviceID: dev.ID, Kind: "telemetry", Stream: stream, Time: se.Time.UTC(), Fields: fields}
+		// Application streams are tested as events from an application (the rule's,
+		// or a stand-in), so ordering and duplicates work as in production; platform
+		// streams (meteor.*) only ever carry the device's own events.
+		app := ""
+		if !dsl.PlatformStream(stream) {
+			app = def.Scope.ApplicationID
+			if app == "" {
+				app = simApplication
+			}
+		}
+		ev := &eval.Event{ID: id, OrgID: org, DeviceID: dev.ID, ApplicationID: app, Kind: "telemetry",
+			Stream: stream, Time: se.Time.UTC(), Fields: fields}
 		skipped := ""
 		if r, _ := rs.Rule("rule"); !r.Prog.Reads(stream) {
 			skipped = "the rule does not read this stream"

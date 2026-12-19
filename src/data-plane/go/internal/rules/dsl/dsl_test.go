@@ -1,6 +1,7 @@
 package dsl
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -184,5 +185,34 @@ func TestHashUsesEffectiveAlerting(t *testing.T) {
 	}
 	if hash("") == hash(`,"alerting":{"mode":"per_event"}`) || hash(`,"alerting":{"mode":"per_event"}`) == hash(`,"alerting":{"mode":"per_event","max_active":3}`) {
 		t.Error("a different setting kept the hash")
+	}
+}
+
+func TestApplicationScope(t *testing.T) {
+	ok := `{"schema_version":1,"name":"x","scope":{"type":"organization","application_id":"app-1"},"source":{"streams":["heating.metrics"]},"condition":{"type":"comparison","field":"a","operator":"exists"}}`
+	r, err := ParseAndValidate([]byte(ok), DefaultLimits(), false)
+	if err != nil || r.Scope.ApplicationID != "app-1" {
+		t.Fatalf("%v %+v", err, r)
+	}
+	bad := strings.Replace(ok, `"app-1"`, `"app 1/x"`, 1)
+	if _, err := ParseAndValidate([]byte(bad), DefaultLimits(), false); err == nil || !strings.Contains(err.Error(), "scope.application_id") {
+		t.Fatalf("invalid id accepted: %v", err)
+	}
+	// An application never publishes meteor.* streams (the default source included).
+	for _, def := range []string{
+		strings.Replace(ok, `"source":{"streams":["heating.metrics"]},`, ``, 1),
+		strings.Replace(ok, `"heating.metrics"`, `"heating.metrics","meteor.device.status"`, 1),
+	} {
+		if _, err := ParseAndValidate([]byte(def), DefaultLimits(), false); err == nil || !strings.Contains(err.Error(), "device stream") {
+			t.Fatalf("app rule on a device stream accepted: %v", err)
+		}
+	}
+	// Rules without the field keep their hash: their state survives the upgrade.
+	plain, _ := ParseAndValidate([]byte(strings.Replace(ok, `,"application_id":"app-1"`, ``, 1)), DefaultLimits(), false)
+	if ConditionHash(plain) == ConditionHash(r) {
+		t.Fatal("the application is part of the condition hash")
+	}
+	if b, _ := json.Marshal(plain.Scope); strings.Contains(string(b), "application_id") {
+		t.Fatalf("an unset application must not change the hashed scope: %s", b)
 	}
 }

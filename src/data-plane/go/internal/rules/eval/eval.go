@@ -54,10 +54,13 @@ type Event struct {
 	ID       string
 	OrgID    string
 	DeviceID string
-	Kind     string
-	Stream   string
-	Time     time.Time
-	Fields   map[string]Value
+	// ApplicationID is set for an application's (SDK) events, empty for the
+	// device's own.
+	ApplicationID string
+	Kind          string
+	Stream        string
+	Time          time.Time
+	Fields        map[string]Value
 }
 
 // FlattenJSON turns a JSON object into dotted scalar fields ({"net":{"rx":1}} ->

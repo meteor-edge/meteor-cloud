@@ -33,7 +33,7 @@ func FromEnvelope(ev *envelope.Event) (*eval.Event, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", engine.ErrPermanent, err)
 	}
-	return &eval.Event{ID: ev.ID, OrgID: ev.OrganizationID, DeviceID: ev.DeviceID, Kind: ev.Kind,
+	return &eval.Event{ID: ev.ID, OrgID: ev.OrganizationID, DeviceID: ev.DeviceID, ApplicationID: ev.ApplicationID, Kind: ev.Kind,
 		Stream: ev.Stream, Time: ev.Time.UTC(), Fields: fields}, nil
 }
 
@@ -47,11 +47,34 @@ type Processor struct {
 // Handle converts and evaluates one event.
 func (p *Processor) Handle(ctx context.Context, ev *envelope.Event) error {
 	if ev != nil && ev.DeviceID == "" {
-		return nil // application events without a device are not evaluated yet
+		return nil // events without a device (cloud instances) are not evaluated
+	}
+	if ev != nil && ev.ApplicationID != "" {
+		// Cheap checks before decoding: most app streams have no rule.
+		if !p.Engine.WantsStream(ev.OrganizationID, ev.ApplicationID, ev.Stream) {
+			return nil
+		}
+		if rs := p.Engine.Rules(); rs != nil && !rs.ReadsStream(ev.OrganizationID, ev.Stream) {
+			// Only absence rules of the application want it (to start on the device):
+			// the payload is never read, so it is not decoded either.
+			return p.Engine.Handle(ctx, bare(ev))
+		}
 	}
 	e, err := FromEnvelope(ev)
 	if err != nil {
+		if ev != nil && ev.ApplicationID != "" {
+			// A payload no rule can read still shows the application runs there.
+			if serr := p.Engine.StartAppAbsence(ctx, bare(ev)); serr != nil {
+				return serr // retried; the payload error ends it on a later delivery
+			}
+		}
 		return err
 	}
 	return p.Engine.Handle(ctx, e)
+}
+
+// bare is the event without its payload.
+func bare(ev *envelope.Event) *eval.Event {
+	return &eval.Event{ID: ev.ID, OrgID: ev.OrganizationID, DeviceID: ev.DeviceID,
+		ApplicationID: ev.ApplicationID, Kind: ev.Kind, Stream: ev.Stream, Time: ev.Time.UTC()}
 }

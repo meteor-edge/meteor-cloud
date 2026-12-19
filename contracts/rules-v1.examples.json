@@ -216,5 +216,29 @@
         "value": "offline"
       }
     }
+  },
+  {
+    "schema_version": 1,
+    "name": "Heating too hot",
+    "severity": "warning",
+    "scope": {
+      "type": "organization",
+      "application_id": "6f1c2d3e-0000-4000-8000-000000000001"
+    },
+    "source": {
+      "streams": [
+        "heating.metrics"
+      ]
+    },
+    "condition": {
+      "type": "duration",
+      "duration": "5m",
+      "condition": {
+        "type": "comparison",
+        "field": "temperature_c",
+        "operator": "gt",
+        "value": 30
+      }
+    }
   }
 ]

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -41,6 +42,15 @@ const ErrInjected = memErr("injected commit failure")
 func copyCursor(c *Cursor) *Cursor {
 	out := *c
 	out.Recent = slices.Clone(c.Recent)
+	if c.Apps != nil {
+		out.Apps = make(map[string]*SourceCursor, len(c.Apps))
+		for k, v := range c.Apps {
+			s := *v
+			s.Recent = slices.Clone(v.Recent)
+			s.Streams = maps.Clone(v.Streams)
+			out.Apps[k] = &s
+		}
+	}
 	return &out
 }
 

@@ -97,14 +97,134 @@ func (s *RuleState) Clone() *RuleState {
 const RecentIDs = 64
 
 // Cursor is per-device progress shared by every rule: the event-time watermark and
-// the most recent event ids, for out-of-order and duplicate handling.
+// the most recent event ids, for out-of-order and duplicate handling. Watermark and
+// Recent are the device's own events; each application on the device has its own
+// in Apps, so a busy app or one with another clock never makes the agent's metrics
+// late or pushes their ids out of the duplicate window (and the other way round).
 type Cursor struct {
-	DeviceID  string    `json:"device_id"`
-	OrgID     string    `json:"organization_id"`
-	Watermark time.Time `json:"watermark"`
-	LastSeen  time.Time `json:"last_seen"`
-	Recent    []string  `json:"recent"`
-	Version   int64     `json:"version"`
+	DeviceID  string                   `json:"device_id"`
+	OrgID     string                   `json:"organization_id"`
+	Watermark time.Time                `json:"watermark"`
+	LastSeen  time.Time                `json:"last_seen"`
+	Recent    []string                 `json:"recent"`
+	Apps      map[string]*SourceCursor `json:"apps,omitempty"`
+	Version   int64                    `json:"version"`
+}
+
+// SourceCursor is one application's progress on the device. Streams holds the
+// newest event time per stream, so a rule is late only against the streams it
+// reads (an app's busy debug stream never makes its readings look late).
+type SourceCursor struct {
+	Watermark time.Time            `json:"watermark"`
+	LastSeen  time.Time            `json:"last_seen"`
+	Recent    []string             `json:"recent"`
+	Streams   map[string]time.Time `json:"streams,omitempty"`
+}
+
+// MaxApps bounds the applications tracked per device; past it the one heard from
+// least recently is forgotten (its next event starts it over). MaxStreams bounds
+// the streams tracked per application the same way.
+const (
+	MaxApps    = 32
+	MaxStreams = 32
+)
+
+// SeenFrom reports whether an event id was already processed for the source
+// (app "" is the device itself).
+func (c *Cursor) SeenFrom(app, id string) bool {
+	if app == "" {
+		return c.Seen(id)
+	}
+	s := c.Apps[app]
+	return s != nil && slices.Contains(s.Recent, id)
+}
+
+// WatermarkOf is the newest event time of the source (app "" is the device).
+func (c *Cursor) WatermarkOf(app string) time.Time {
+	if app == "" {
+		return c.Watermark
+	}
+	if s := c.Apps[app]; s != nil {
+		return s.Watermark
+	}
+	return time.Time{}
+}
+
+// AppStreamWatermark is the newest event time on an application stream: from
+// that application, or from any application on the device when app is "".
+func (c *Cursor) AppStreamWatermark(app, stream string) time.Time {
+	if app != "" {
+		if s := c.Apps[app]; s != nil {
+			return s.Streams[stream]
+		}
+		return time.Time{}
+	}
+	var out time.Time
+	for _, s := range c.Apps {
+		if t := s.Streams[stream]; t.After(out) {
+			out = t
+		}
+	}
+	return out
+}
+
+// Record notes a processed event of the source on stream at event time t, seen at wall.
+func (c *Cursor) Record(app, stream, id string, t, wall time.Time) {
+	c.LastSeen = wall
+	if app == "" {
+		c.Remember(id)
+		if t.After(c.Watermark) {
+			c.Watermark = t
+		}
+		return
+	}
+	s := c.Apps[app]
+	if s == nil {
+		if c.Apps == nil {
+			c.Apps = map[string]*SourceCursor{}
+		}
+		if len(c.Apps) >= MaxApps {
+			oldest := ""
+			for k, v := range c.Apps {
+				if oldest == "" || v.LastSeen.Before(c.Apps[oldest].LastSeen) {
+					oldest = k
+				}
+			}
+			delete(c.Apps, oldest)
+		}
+		s = &SourceCursor{}
+		c.Apps[app] = s
+	}
+	s.LastSeen = wall
+	s.Recent = appendRecent(s.Recent, id)
+	if t.After(s.Watermark) {
+		s.Watermark = t
+	}
+	if _, ok := s.Streams[stream]; !ok {
+		if s.Streams == nil {
+			s.Streams = map[string]time.Time{}
+		}
+		if len(s.Streams) >= MaxStreams {
+			oldest := ""
+			for k, v := range s.Streams {
+				if oldest == "" || v.Before(s.Streams[oldest]) {
+					oldest = k
+				}
+			}
+			delete(s.Streams, oldest)
+		}
+	}
+	if old, ok := s.Streams[stream]; !ok || t.After(old) {
+		s.Streams[stream] = t
+	}
+}
+
+func appendRecent(list []string, id string) []string {
+	list = append(list, id)
+	if len(list) > RecentIDs {
+		list = append([]string(nil), list[len(list)-RecentIDs:]...)
+	}
+	return list
 }
 
 // Seen reports whether an event id was already processed.
@@ -118,12 +238,7 @@ func (c *Cursor) Seen(id string) bool {
 }
 
 // Remember records an event id, keeping the last RecentIDs.
-func (c *Cursor) Remember(id string) {
-	c.Recent = append(c.Recent, id)
-	if len(c.Recent) > RecentIDs {
-		c.Recent = append([]string(nil), c.Recent[len(c.Recent)-RecentIDs:]...)
-	}
-}
+func (c *Cursor) Remember(id string) { c.Recent = appendRecent(c.Recent, id) }
 
 // Timer asks for a re-evaluation of one rule on one device at Due.
 type Timer struct {
