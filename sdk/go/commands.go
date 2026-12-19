@@ -272,6 +272,14 @@ func (cm *Commands) execute(cmd *Command) {
 			return
 		}
 		defer func() { <-cm.slots }()
+		cm.mu.Lock()
+		closing := cm.closing
+		cm.mu.Unlock()
+		if closing {
+			// Leave a command that waited for a slot unacknowledged, so
+			// MeteorCloud delivers it to the next connection.
+			return
+		}
 		if !cm.received(cmd) {
 			return
 		}
@@ -327,8 +335,8 @@ func (cm *Commands) remember(o outcome) {
 // received tells MeteorCloud the command arrived; false means do not run it.
 // Only a clear refusal stops the command. When the answer is lost the service
 // may have recorded the receipt and will not send the command again, so it runs.
-// When the answer shows the command already moved past RECEIVED (another
-// instance took it, or it ended), it does not run.
+// When the answer shows the command already moved past RECEIVED (an instance
+// is executing or finished it, or it timed out), it does not run.
 func (cm *Commands) received(cmd *Command) bool {
 	var answer Command
 	err := cm.ackErr(cmd.ID, "received", nil, "", &answer)
@@ -370,12 +378,15 @@ func (cm *Commands) ackErr(id, status string, result json.RawMessage, errText st
 		}
 		body["error"] = errText
 	}
-	return cm.c.http.request(cm.ctx, http.MethodPost, "/v1/commands/"+url.PathEscape(id)+"/ack", nil, body, out)
+	// Not cancelled by the drain: a handler that finishes while the client
+	// closes still reports its result; the retry time bounds the call.
+	return cm.c.http.request(context.WithoutCancel(cm.ctx), http.MethodPost, "/v1/commands/"+url.PathEscape(id)+"/ack", nil, body, out)
 }
 
 // drain stops taking commands, waits up to timeout for running handlers, then
-// cancels the ones still running. Their commands stay unfinished on the
-// service, which delivers them again or times them out.
+// cancels the context of the ones still running and gives them 5 s more to
+// report. A command whose handler never reports ends in TIMEOUT on the service
+// (it is not delivered again once received).
 func (cm *Commands) drain(timeout time.Duration) {
 	cm.mu.Lock()
 	cm.closing = true
