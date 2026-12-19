@@ -168,7 +168,8 @@ make backend-test
 make data-api-test       # Go data plane: go vet + go test -race (set DATAPLANE_TEST_DATABASE_URL for the PostgreSQL suite)
 make sdk-test            # Python SDK against the real data plane binary (needs Go)
 make sdk-go-test         # Go SDK: gofmt, vet, go test -race (integration tests build the data plane)
-make sdk-conformance     # shared SDK conformance cases (sdk/conformance) for each SDK in SDKS (needs Go)
+make sdk-ts-test         # TypeScript SDK: typecheck, vitest (needs Node 22; integration tests build the data plane)
+make sdk-conformance     # shared SDK conformance cases (sdk/conformance) for each SDK in SDKS (needs Go and Node)
 make agent-test          # Go meteorcli: gofmt, vet, go test -race (same as agent-go-test)
 make agent-contract-test # Go meteorcli against contracts/device-agent-v1.md (needs Go, and Docker for Mosquitto)
 make console-test

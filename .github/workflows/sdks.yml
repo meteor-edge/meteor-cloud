@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   conformance:
-    name: Conformance (harness, Python and Go SDKs)
+    name: Conformance (harness, Python, Go and TypeScript SDKs)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -46,13 +46,18 @@ jobs:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: sdk/python/pyproject.toml
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
       - name: Install the Python SDK
         run: python -m pip install -e "sdk/python[dev]"
       - name: Format (gofmt)
         working-directory: sdk/conformance
         run: test -z "$(gofmt -l .)"
       - name: Conformance
-        run: make sdk-conformance SDKS="python go"
+        run: make sdk-conformance SDKS="python go typescript"
 
   go:
     name: Go SDK (go test -race against the data plane)
@@ -69,3 +74,25 @@ jobs:
             sdk/go/go.sum
       - name: Test (gofmt, vet, race; integration tests build the data plane)
         run: make sdk-go-test
+
+  typescript:
+    name: TypeScript SDK (typecheck, vitest against the data plane)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/data-plane/go/go.mod
+          cache-dependency-path: src/data-plane/go/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - name: Install
+        working-directory: sdk/typescript
+        run: npm ci
+      - name: Test (typecheck, build, unit, integration and example tests)
+        run: make sdk-ts-test
