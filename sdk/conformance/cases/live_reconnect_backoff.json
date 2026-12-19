@@ -1,0 +1,112 @@
+{
+  "name": "live_reconnect_backoff",
+  "description": "A refused reconnect is retried with a pause, then subscriptions are restored.",
+  "server": "fake",
+  "requires": [
+    "live"
+  ],
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "ws": [
+      [
+        {
+          "send": {
+            "type": "ready",
+            "identity": {
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application": "meter"
+            }
+          }
+        },
+        {
+          "await": "subscribe",
+          "reply": "subscribed"
+        },
+        {
+          "close": 1001,
+          "reason": "shutting_down"
+        }
+      ],
+      [
+        {
+          "refuse": 503
+        }
+      ],
+      [
+        {
+          "send": {
+            "type": "ready",
+            "identity": {
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application": "meter"
+            }
+          }
+        },
+        {
+          "await": "subscribe",
+          "reply": "subscribed"
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-0",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "power": 1200
+              }
+            }
+          }
+        }
+      ]
+    ]
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/v1/stream",
+      "count": {
+        "min": 3
+      },
+      "gap": {
+        "between": [
+          1,
+          2
+        ],
+        "min_ms": 300
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "subscribe",
+      "client": "app",
+      "stream": "energy.metrics",
+      "count": 1,
+      "timeout_ms": 15000,
+      "expect": {
+        "value": {
+          "events": {
+            "$len": 1
+          }
+        }
+      }
+    }
+  ]
+}

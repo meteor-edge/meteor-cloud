@@ -1,0 +1,177 @@
+{
+  "name": "real_live",
+  "description": "Subscriptions receive what is published, filtered by pattern and device.",
+  "server": "real",
+  "requires": [
+    "live"
+  ],
+  "clients": {
+    "meter": {
+      "app": "meter",
+      "device_id": "dev-1"
+    },
+    "meter2": {
+      "app": "meter",
+      "device_id": "dev-2"
+    },
+    "dashboard": {
+      "app": "dashboard"
+    }
+  },
+  "apps": [
+    {
+      "slug": "meter",
+      "publish": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "subscribe": [
+        "energy.**"
+      ],
+      "read": [
+        "energy.**",
+        "heating.**"
+      ],
+      "receive_commands": true
+    },
+    {
+      "slug": "dashboard",
+      "subscribe": [
+        "energy.**",
+        "alerts.*"
+      ],
+      "read": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "send_commands": [
+        "meter"
+      ]
+    },
+    {
+      "slug": "viewer",
+      "read": [
+        "energy.**"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "subscribe",
+      "client": "dashboard",
+      "stream": "energy.*",
+      "count": 3,
+      "timeout_ms": 10000,
+      "during": [
+        {
+          "op": "publish",
+          "client": "meter",
+          "stream": "energy.metrics",
+          "data": {
+            "n": 0
+          }
+        },
+        {
+          "op": "publish",
+          "client": "meter",
+          "stream": "energy.metrics",
+          "data": {
+            "n": 1
+          }
+        },
+        {
+          "op": "publish",
+          "client": "meter",
+          "stream": "energy.metrics",
+          "data": {
+            "n": 2
+          }
+        },
+        {
+          "op": "publish",
+          "client": "meter",
+          "stream": "energy.a.b",
+          "data": {
+            "n": 99
+          }
+        }
+      ],
+      "expect": {
+        "value": {
+          "events": [
+            {
+              "data": {
+                "n": 0
+              },
+              "application": "meter",
+              "device_id": "dev-1"
+            },
+            {
+              "data": {
+                "n": 1
+              }
+            },
+            {
+              "data": {
+                "n": 2
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "subscribe",
+      "client": "dashboard",
+      "stream": "energy.**",
+      "device_id": "dev-2",
+      "count": 1,
+      "timeout_ms": 10000,
+      "during": [
+        {
+          "op": "publish",
+          "client": "meter",
+          "stream": "energy.metrics",
+          "data": {
+            "from": "dev-1"
+          }
+        },
+        {
+          "op": "publish",
+          "client": "meter2",
+          "stream": "energy.metrics",
+          "data": {
+            "from": "dev-2"
+          }
+        }
+      ],
+      "hold_ms": 300,
+      "expect": {
+        "value": {
+          "events": [
+            {
+              "data": {
+                "from": "dev-2"
+              },
+              "device_id": "dev-2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "subscribe",
+      "client": "meter",
+      "stream": "alerts.fire",
+      "count": 1,
+      "expect": {
+        "error": {
+          "class": "permission",
+          "code": "forbidden_stream"
+        }
+      }
+    }
+  ]
+}

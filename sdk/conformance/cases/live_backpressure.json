@@ -1,0 +1,743 @@
+{
+  "name": "live_backpressure",
+  "description": "A slow reader with a small buffer still gets every event, in order.",
+  "server": "fake",
+  "requires": [
+    "live"
+  ],
+  "clients": {
+    "app": {
+      "app": "app",
+      "buffer": 2
+    }
+  },
+  "fake": {
+    "ws": [
+      [
+        {
+          "send": {
+            "type": "ready",
+            "identity": {
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application": "meter"
+            }
+          }
+        },
+        {
+          "await": "subscribe",
+          "reply": "subscribed"
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-0",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 0
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-1",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 1
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-2",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 2
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-3",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 3
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-4",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 4
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-5",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 5
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-6",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 6
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-7",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 7
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-8",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 8
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-9",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 9
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-10",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 10
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-11",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 11
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-12",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 12
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-13",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 13
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-14",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 14
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-15",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 15
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-16",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 16
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-17",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 17
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-18",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 18
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-19",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 19
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-20",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 20
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-21",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 21
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-22",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 22
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-23",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 23
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-24",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 24
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-25",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 25
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-26",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 26
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-27",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 27
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-28",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 28
+              }
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "event",
+            "subscription": "$sub",
+            "event": {
+              "id": "ev-29",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "i": 29
+              }
+            }
+          }
+        }
+      ]
+    ]
+  },
+  "steps": [
+    {
+      "op": "subscribe",
+      "client": "app",
+      "stream": "energy.metrics",
+      "count": 30,
+      "timeout_ms": 15000,
+      "read_delay_ms": 10,
+      "expect": {
+        "value": {
+          "events": {
+            "$len": 30,
+            "$each": {
+              "stream": "energy.metrics"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

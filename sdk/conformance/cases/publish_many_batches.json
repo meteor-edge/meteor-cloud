@@ -1,0 +1,52 @@
+{
+  "name": "publish_many_batches",
+  "description": "publish_many splits 501 messages into requests of 500 and 1.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "stored"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "batch_sizes": [
+        500,
+        1
+      ],
+      "message_id_pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish_many",
+      "client": "app",
+      "stream": "heating.metrics",
+      "generate": {
+        "count": 501,
+        "data": {
+          "t": 20
+        }
+      },
+      "expect": {
+        "value": {
+          "count": 501,
+          "statuses": {
+            "stored": 501
+          }
+        }
+      }
+    }
+  ]
+}

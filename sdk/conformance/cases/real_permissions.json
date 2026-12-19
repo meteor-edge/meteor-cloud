@@ -1,0 +1,128 @@
+{
+  "name": "real_permissions",
+  "description": "The service's refusals surface as publish, permission and validation errors.",
+  "server": "real",
+  "clients": {
+    "meter": {
+      "app": "meter",
+      "device_id": "dev-1"
+    },
+    "viewer": {
+      "app": "viewer"
+    }
+  },
+  "apps": [
+    {
+      "slug": "meter",
+      "publish": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "subscribe": [
+        "energy.**"
+      ],
+      "read": [
+        "energy.**",
+        "heating.**"
+      ],
+      "receive_commands": true
+    },
+    {
+      "slug": "dashboard",
+      "subscribe": [
+        "energy.**",
+        "alerts.*"
+      ],
+      "read": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "send_commands": [
+        "meter"
+      ]
+    },
+    {
+      "slug": "viewer",
+      "read": [
+        "energy.**"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "meter",
+      "stream": "billing.invoices",
+      "data": {
+        "x": 1
+      },
+      "expect": {
+        "error": {
+          "class": "publish",
+          "code": "forbidden_stream"
+        }
+      }
+    },
+    {
+      "op": "publish",
+      "client": "meter",
+      "stream": "Bad Stream",
+      "data": {
+        "x": 1
+      },
+      "expect": {
+        "error": {
+          "class": "publish",
+          "code": "invalid_stream"
+        }
+      }
+    },
+    {
+      "op": "query",
+      "client": "meter",
+      "stream": "alerts.fire",
+      "expect": {
+        "error": {
+          "class": "permission",
+          "code": "forbidden_stream"
+        }
+      }
+    },
+    {
+      "op": "aggregate",
+      "client": "meter",
+      "stream": "energy.metrics",
+      "field": "power",
+      "bucket": "nonsense",
+      "expect": {
+        "error": {
+          "class": "validation"
+        }
+      }
+    },
+    {
+      "op": "send_command",
+      "client": "viewer",
+      "application": "meter",
+      "name": "set_mode",
+      "expect": {
+        "error": {
+          "class": "permission",
+          "code": "forbidden_command"
+        }
+      }
+    },
+    {
+      "op": "get_command",
+      "client": "meter",
+      "id": "does-not-exist",
+      "expect": {
+        "error": {
+          "class": "not_found"
+        }
+      }
+    }
+  ]
+}

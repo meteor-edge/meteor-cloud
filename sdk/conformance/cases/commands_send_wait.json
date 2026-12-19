@@ -1,0 +1,158 @@
+{
+  "name": "commands_send_wait",
+  "description": "send posts the command with an idempotency key; wait polls until a final state.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/commands",
+        "status": 202,
+        "body": {
+          "id": "cmd-1",
+          "organization_id": "11111111-1111-1111-1111-111111111111",
+          "application_id": "app-id",
+          "application": "meter",
+          "name": "set_mode",
+          "payload": {
+            "mode": "eco"
+          },
+          "state": "PENDING",
+          "issued_by": "app:dashboard",
+          "attempts": 1,
+          "max_attempts": 0,
+          "timeout_seconds": 30,
+          "created_at": "2026-12-19T10:00:00Z",
+          "updated_at": "2026-12-19T10:00:00Z",
+          "expires_at": "2026-12-19T11:00:00Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/commands/cmd-1",
+        "times": 2,
+        "body": {
+          "id": "cmd-1",
+          "organization_id": "11111111-1111-1111-1111-111111111111",
+          "application_id": "app-id",
+          "application": "meter",
+          "name": "set_mode",
+          "payload": {
+            "mode": "eco"
+          },
+          "state": "EXECUTING",
+          "issued_by": "app:dashboard",
+          "attempts": 1,
+          "max_attempts": 0,
+          "timeout_seconds": 30,
+          "created_at": "2026-12-19T10:00:00Z",
+          "updated_at": "2026-12-19T10:00:00Z",
+          "expires_at": "2026-12-19T11:00:00Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/commands/cmd-1",
+        "body": {
+          "id": "cmd-1",
+          "organization_id": "11111111-1111-1111-1111-111111111111",
+          "application_id": "app-id",
+          "application": "meter",
+          "name": "set_mode",
+          "payload": {
+            "mode": "eco"
+          },
+          "state": "SUCCEEDED",
+          "issued_by": "app:dashboard",
+          "attempts": 1,
+          "max_attempts": 0,
+          "timeout_seconds": 30,
+          "created_at": "2026-12-19T10:00:00Z",
+          "updated_at": "2026-12-19T10:00:00Z",
+          "expires_at": "2026-12-19T11:00:00Z",
+          "result": {
+            "mode": "eco"
+          }
+        }
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/commands",
+      "bodies": {
+        "equals": [
+          {
+            "application": "meter",
+            "name": "set_mode",
+            "payload": {
+              "mode": "eco"
+            },
+            "device_id": "dev-1",
+            "timeout_seconds": 30,
+            "idempotency_key": {
+              "$pattern": "^.{8,128}$"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/commands/cmd-1",
+      "count": {
+        "min": 4,
+        "max": 4
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "send_command",
+      "client": "app",
+      "application": "meter",
+      "name": "set_mode",
+      "payload": {
+        "mode": "eco"
+      },
+      "device_id": "dev-1",
+      "timeout_s": 30,
+      "expect": {
+        "value": {
+          "id": "cmd-1",
+          "state": "PENDING",
+          "name": "set_mode"
+        }
+      }
+    },
+    {
+      "op": "wait_command",
+      "client": "app",
+      "timeout_ms": 10000,
+      "expect": {
+        "value": {
+          "state": "SUCCEEDED",
+          "result": {
+            "mode": "eco"
+          }
+        }
+      }
+    },
+    {
+      "op": "get_command",
+      "client": "app",
+      "expect": {
+        "value": {
+          "state": "SUCCEEDED"
+        }
+      }
+    }
+  ]
+}

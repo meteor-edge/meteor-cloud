@@ -1,0 +1,52 @@
+{
+  "name": "retry_network_error",
+  "description": "A lost answer is retried with the same ids; the retry may be reported duplicate, which is success.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "times": 2,
+        "drop": true
+      },
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "duplicate"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "count": {
+        "min": 3,
+        "max": 3
+      },
+      "same_message_ids": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "value": {
+          "status": "duplicate"
+        }
+      }
+    }
+  ]
+}

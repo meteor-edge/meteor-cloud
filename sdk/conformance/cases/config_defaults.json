@@ -1,0 +1,52 @@
+{
+  "name": "config_defaults",
+  "description": "Settings come from METEORCLOUD_* variables with the documented defaults.",
+  "server": "none",
+  "steps": [
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "https://data.example.com/"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "https://data.example.com",
+          "token_file": "/run/secrets/meteorcloud-token",
+          "has_token": false,
+          "timeout": 10,
+          "retry_time": 30,
+          "allow_insecure": false
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "https://data.example.com",
+        "METEORCLOUD_TOKEN": "mca_x"
+      },
+      "expect": {
+        "value": {
+          "has_token": true,
+          "token_file": null
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "https://data.example.com",
+        "METEORCLOUD_TOKEN_FILE": "/tmp/tok",
+        "METEORCLOUD_TIMEOUT": "2.5",
+        "METEORCLOUD_RETRY_TIME": "7"
+      },
+      "expect": {
+        "value": {
+          "token_file": "/tmp/tok",
+          "timeout": 2.5,
+          "retry_time": 7
+        }
+      }
+    }
+  ]
+}

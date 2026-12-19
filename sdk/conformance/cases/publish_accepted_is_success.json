@@ -1,0 +1,35 @@
+{
+  "name": "publish_accepted_is_success",
+  "description": "accepted (queued durably) is success, like stored.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "accepted"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "value": {
+          "status": "accepted"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+name: SDKs
+
+# The shared conformance suite (sdk/conformance) and the SDKs it checks. Runs only
+# when an SDK, the suite, the data plane or its contract changes.
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "sdk/**"
+      - "src/data-plane/go/**"
+      - "contracts/data-plane-v1.md"
+      - ".github/workflows/sdks.yml"
+      - "Makefile"
+  pull_request:
+    paths:
+      - "sdk/**"
+      - "src/data-plane/go/**"
+      - "contracts/data-plane-v1.md"
+      - ".github/workflows/sdks.yml"
+      - "Makefile"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdks-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    name: Conformance (harness + Python SDK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/data-plane/go/go.mod
+          cache-dependency-path: |
+            src/data-plane/go/go.sum
+            sdk/conformance/go.sum
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: sdk/python/pyproject.toml
+      - name: Install the Python SDK
+        run: python -m pip install -e "sdk/python[dev]"
+      - name: Format (gofmt)
+        working-directory: sdk/conformance
+        run: test -z "$(gofmt -l .)"
+      - name: Conformance
+        run: make sdk-conformance SDKS=python

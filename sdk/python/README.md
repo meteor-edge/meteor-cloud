@@ -74,7 +74,7 @@ Options:
 
 - `time=` when the reading was taken (a `datetime` or RFC 3339 string). Default is now. Late and out of order data is fine.
 - `seq=` your own sequence number, stored with the message.
-- `id=` your own message id. Publishing the same id again stores nothing twice, so a publish is safe to repeat after a crash. Without it the SDK generates one and reuses it for its own retries.
+- `id=` your own message id. Publishing the same id again stores nothing twice, so a publish is safe to repeat after a crash. Without it the SDK generates one (a UUIDv7) and reuses it for its own retries.
 
 Many at once:
 

@@ -1,0 +1,71 @@
+{
+  "name": "retry_503_retry_after",
+  "description": "503 with Retry-After 2 waits 2 s, then the retry carries the same ids.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "times": 1,
+        "status": 503,
+        "headers": {
+          "Retry-After": "2"
+        },
+        "body": {
+          "error": {
+            "code": "overloaded",
+            "message": "overloaded"
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "stored"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "count": {
+        "min": 2,
+        "max": 2
+      },
+      "same_message_ids": true,
+      "gap": {
+        "between": [
+          0,
+          1
+        ],
+        "min_ms": 1900
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "value": {
+          "status": "stored"
+        },
+        "elapsed_ms": {
+          "$gte": 1900
+        }
+      }
+    }
+  ]
+}

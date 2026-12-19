@@ -1,0 +1,115 @@
+{
+  "name": "commands_handler_failure",
+  "description": "A handler that raises acknowledges failed with the error text.",
+  "server": "fake",
+  "requires": [
+    "ws_commands"
+  ],
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/commands/cmd-1/ack",
+        "body": {
+          "id": "cmd-1",
+          "organization_id": "11111111-1111-1111-1111-111111111111",
+          "application_id": "app-id",
+          "application": "meter",
+          "name": "set_mode",
+          "payload": {
+            "mode": "eco"
+          },
+          "state": "RECEIVED",
+          "issued_by": "app:dashboard",
+          "attempts": 1,
+          "max_attempts": 0,
+          "timeout_seconds": 30,
+          "created_at": "2026-12-19T10:00:00Z",
+          "updated_at": "2026-12-19T10:00:00Z",
+          "expires_at": "2026-12-19T11:00:00Z"
+        }
+      }
+    ],
+    "ws": [
+      [
+        {
+          "send": {
+            "type": "ready",
+            "identity": {
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application": "meter"
+            }
+          }
+        },
+        {
+          "send": {
+            "type": "command",
+            "command": {
+              "id": "cmd-1",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "name": "set_mode",
+              "payload": {
+                "mode": "eco"
+              },
+              "state": "DISPATCHED",
+              "issued_by": "app:dashboard",
+              "attempts": 1,
+              "max_attempts": 0,
+              "timeout_seconds": 30,
+              "created_at": "2026-12-19T10:00:00Z",
+              "updated_at": "2026-12-19T10:00:00Z",
+              "expires_at": "2026-12-19T11:00:00Z"
+            }
+          }
+        }
+      ]
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/commands/cmd-1/ack",
+      "bodies": {
+        "subsequence": [
+          {
+            "status": "received"
+          },
+          {
+            "status": "failed",
+            "error": {
+              "$pattern": "valve stuck"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "handle_commands",
+      "client": "app",
+      "handlers": {
+        "set_mode": {
+          "fail": "valve stuck"
+        }
+      },
+      "count": 1,
+      "hold_ms": 500,
+      "expect": {
+        "value": {
+          "calls": {
+            "$len": 1
+          }
+        }
+      }
+    }
+  ]
+}

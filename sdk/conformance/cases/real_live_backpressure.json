@@ -1,0 +1,84 @@
+{
+  "name": "real_live_backpressure",
+  "description": "A slow subscriber with a small buffer gets every event.",
+  "server": "real",
+  "requires": [
+    "live"
+  ],
+  "clients": {
+    "meter": {
+      "app": "meter",
+      "device_id": "dev-1"
+    },
+    "dashboard": {
+      "app": "dashboard",
+      "buffer": 2
+    }
+  },
+  "apps": [
+    {
+      "slug": "meter",
+      "publish": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "subscribe": [
+        "energy.**"
+      ],
+      "read": [
+        "energy.**",
+        "heating.**"
+      ],
+      "receive_commands": true
+    },
+    {
+      "slug": "dashboard",
+      "subscribe": [
+        "energy.**",
+        "alerts.*"
+      ],
+      "read": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "send_commands": [
+        "meter"
+      ]
+    },
+    {
+      "slug": "viewer",
+      "read": [
+        "energy.**"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "subscribe",
+      "client": "dashboard",
+      "stream": "energy.metrics",
+      "count": 40,
+      "timeout_ms": 20000,
+      "read_delay_ms": 15,
+      "during": [
+        {
+          "op": "publish_many",
+          "client": "meter",
+          "stream": "energy.metrics",
+          "generate": {
+            "count": 40
+          }
+        }
+      ],
+      "expect": {
+        "value": {
+          "events": {
+            "$len": 40
+          }
+        }
+      }
+    }
+  ]
+}

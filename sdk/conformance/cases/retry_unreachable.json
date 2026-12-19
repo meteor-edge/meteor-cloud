@@ -1,0 +1,38 @@
+{
+  "name": "retry_unreachable",
+  "description": "A server that never answers raises unavailable once retry_time is spent.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 1.5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "drop": true
+      }
+    ]
+  },
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "error": {
+          "class": "unavailable"
+        },
+        "elapsed_ms": {
+          "$lte": 5000
+        }
+      }
+    }
+  ]
+}

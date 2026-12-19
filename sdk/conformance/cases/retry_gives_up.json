@@ -1,0 +1,54 @@
+{
+  "name": "retry_gives_up",
+  "description": "Retrying stops after retry_time and raises unavailable.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 1.5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "status": 503,
+        "body": {
+          "error": {
+            "code": "overloaded",
+            "message": "overloaded"
+          }
+        }
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "count": {
+        "min": 2
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "error": {
+          "class": "unavailable",
+          "code": "overloaded"
+        },
+        "elapsed_ms": {
+          "$lte": 4500
+        }
+      }
+    }
+  ]
+}
