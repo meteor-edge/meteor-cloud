@@ -29,6 +29,7 @@ import {
   formProblems,
   fromDefinition,
   newCondition,
+  readsAppData,
   sampleEvents,
   summary,
   toDefinition,
@@ -86,7 +87,10 @@ function parse<T>(text: string): { value?: T; error?: string } {
   }
 }
 
-/** A new rule's form; filters from the device health page come as ?c=field:operator:value:max. */
+/**
+ * A new rule's form; filters from the device health page come as
+ * ?c=field:operator:value:max, a chart of app data adds &app=<application id>&stream=<stream>.
+ */
 function initialForm(params: URLSearchParams): RuleForm {
   const conditions: FormCondition[] = params
     .getAll("c")
@@ -95,8 +99,16 @@ function initialForm(params: URLSearchParams): RuleForm {
     .map(([field, operator, value, max = ""]) =>
       newCondition({ field, operator: operator as FormOperator, value, max }),
     );
-  if (conditions.length === 0) return emptyForm();
+  const stream = params.get("stream");
+  const app = stream
+    ? {
+        scope: { ...emptyForm().scope, application_id: params.get("app") ?? "" },
+        streams: [stream],
+      }
+    : {};
+  if (conditions.length === 0) return emptyForm(app);
   const form = emptyForm({
+    ...app,
     conditions,
     match: params.get("match") === "any" ? "any" : "all",
   });
@@ -137,6 +149,8 @@ export function RuleEditorPage() {
   const [text, setText] = useState("");
   const [eventsText, setEventsText] = useState(() => pretty(sampleEvents(form)));
   const metrics = useMetrics(organizationId);
+  // App fields are shown by their own names, not as device metrics with units.
+  const readingMetrics = readsAppData(form) ? {} : metrics.byField;
   const [problems, setProblems] = useState<Problem[] | null>(null);
   // From the last check or save, cleared by an edit; before any of those, the saved rule's.
   const [checkedWarnings, setWarnings] = useState<Problem[] | null>(null);
@@ -531,7 +545,7 @@ export function RuleEditorPage() {
                     )}
                   </td>
                   <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
-                    {formatReadings(step.values, metrics.byField)}
+                    {formatReadings(step.values, readingMetrics)}
                   </td>
                 </tr>
               ))}
@@ -577,7 +591,7 @@ export function RuleEditorPage() {
                     <td className="px-3 py-2">{device.phase}</td>
                     <td className="px-3 py-2">{new Date(device.phase_since).toLocaleString()}</td>
                     <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
-                      {formatReadings(device.last_values, metrics.byField)}
+                      {formatReadings(device.last_values, readingMetrics)}
                     </td>
                   </tr>
                 ))}
