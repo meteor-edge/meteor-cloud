@@ -226,6 +226,9 @@ export class Commands {
       // "received", so it must not run out while the command waits for a slot.
       if (!(await this.slot())) return;
       try {
+        // Closing: leave a command that waited for a slot unacknowledged, so
+        // MeteorCloud delivers it to the next connection.
+        if (this.closing) return;
         if (!(await this.received(cmd))) return;
         await this.ack(cmd.id, "executing");
         outcome = await this.call_(handler, cmd);
@@ -260,14 +263,15 @@ export class Commands {
    * Tells MeteorCloud the command arrived; false means do not run it. Only a
    * clear refusal stops the command. When the answer is lost the service may
    * have recorded the receipt and will not send the command again, so it runs.
-   * When the answer shows the command already moved past RECEIVED (another
-   * instance took it, or it ended), it does not run.
+   * When the answer shows the command already moved past RECEIVED (an instance
+   * is executing it or finished it, or it timed out), it does not run.
    */
   private async received(cmd: Command): Promise<boolean> {
     let answer: Record<string, unknown> | undefined;
     try {
       answer = await this.ackRaw(cmd.id, "received");
     } catch (err) {
+      if (this.abort.signal.aborted) return false; // the client is closing
       for (const refusal of [AuthenticationError, PermissionDeniedError, NotFoundError, ValidationError]) {
         if (err instanceof refusal) {
           this.host.log.warn("command refused by MeteorCloud; not running it", { command_id: cmd.id, error: err.code });
@@ -300,7 +304,9 @@ export class Commands {
     const body: Record<string, unknown> = { status };
     if (result !== undefined) body["result"] = result;
     if (error) body["error"] = error.slice(0, 2000);
-    return this.host.http.request("POST", `/v1/commands/${encodeURIComponent(id)}/ack`, undefined, body, this.abort.signal);
+    // No abort signal: a handler that finishes while the client closes still
+    // reports its result; the retry time bounds the call.
+    return this.host.http.request("POST", `/v1/commands/${encodeURIComponent(id)}/ack`, undefined, body);
   }
 
   /** @internal Whether any handler is registered. */
@@ -310,8 +316,9 @@ export class Commands {
 
   /**
    * @internal Stops taking commands, waits up to timeoutMs for running handlers,
-   * then aborts the ones still running. Their commands stay unfinished on the
-   * service, which delivers them again or times them out.
+   * then aborts the signal of the ones still running and gives them 5 s more to
+   * report. A command whose handler never reports ends in TIMEOUT on the
+   * service (it is not delivered again once received).
    */
   async drain(timeoutMs: number): Promise<void> {
     this.closing = true;

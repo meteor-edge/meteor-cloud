@@ -95,6 +95,8 @@ export class Live {
     try {
       token = this.host.tokens.get();
     } catch (err) {
+      // No token yet (missing or empty file): a waiting subscribe learns why.
+      if (err instanceof MeteorCloudError) this.refuseWaiting(err);
       return (err as Error).message;
     }
     const cfg = this.host.http.config;
@@ -123,6 +125,11 @@ export class Live {
         return err.message;
       }
       return `cannot reach MeteorCloud: ${(err as Error).message}`;
+    }
+    if (this.stop.signal.aborted) {
+      // close() ran while the upgrade finished.
+      ws.close(1000, "client closing");
+      return "closed";
     }
     this.ws = ws;
     // ws.gone ends a delivery that waits for a full buffer when the connection goes.

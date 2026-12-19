@@ -71,6 +71,7 @@ export class WsConnection {
   private resolveClosed!: (info: CloseInfo) => void;
   private pingTimer: NodeJS.Timeout | undefined;
   private awaitingPong = false;
+  private paused = false;
   private readonly maxMessageBytes: number;
 
   constructor(socket: Duplex, head: Buffer, maxMessageBytes: number, pingMs: number) {
@@ -84,6 +85,10 @@ export class WsConnection {
     socket.on("end", () => this.finish());
     if (pingMs > 0) {
       this.pingTimer = setInterval(() => {
+        // While reading is paused for backpressure a pong cannot be read, so a
+        // missing one says nothing; MeteorCloud ends a reader that stays too
+        // slow with 4008, which the SDK sees once it reads again.
+        if (this.paused) return;
         if (this.awaitingPong) {
           // No pong since the last ping: the connection died without a close.
           this.destroy();
@@ -103,7 +108,9 @@ export class WsConnection {
    */
   set onMessage(fn: MessageHandler) {
     this.handler = fn;
-    if (!this.draining && this.queue.length > 0) void this.drain();
+    if (this.draining) return;
+    if (this.queue.length > 0) void this.drain();
+    else if (this.ended) this.resolveClosed(this.closeInfo);
   }
 
   /** Sends a text message. Returns false when the connection is already closing. */
@@ -225,7 +232,10 @@ export class WsConnection {
 
   private enqueue(text: string): void {
     this.queue.push(text);
-    if (this.queue.length >= 16) this.socket.pause();
+    if (this.queue.length >= 16 && !this.paused) {
+      this.paused = true;
+      this.socket.pause();
+    }
     if (!this.draining && this.handler) void this.drain();
   }
 
@@ -238,7 +248,11 @@ export class WsConnection {
       } catch {
         // a handler error must not stop the connection
       }
-      if (this.queue.length < 4 && !this.ended) this.socket.resume();
+      if (this.paused && this.queue.length < 4 && !this.ended) {
+        this.paused = false;
+        this.awaitingPong = false;
+        this.socket.resume();
+      }
     }
     this.draining = false;
     if (this.ended) this.resolveClosed(this.closeInfo);
@@ -256,10 +270,11 @@ export class WsConnection {
     this.ended = true;
     clearInterval(this.pingTimer);
     this.goneCtl.abort();
-    if (!this.handler) this.queue = [];
-    // Messages already received are still handed over; drain resolves closed then.
-    if (!this.draining && this.queue.length === 0) this.resolveClosed(this.closeInfo);
-    else if (!this.draining) void this.drain();
+    // Messages already received are still handed over (once onMessage is set);
+    // drain resolves closed then.
+    if (this.draining) return;
+    if (this.queue.length === 0) this.resolveClosed(this.closeInfo);
+    else if (this.handler) void this.drain();
   }
 }
 

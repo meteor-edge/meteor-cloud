@@ -57,6 +57,7 @@ export class ServerConn {
       } else if (op === 9) {
         this.raw(0xa, payload);
       } else if (op === 8) {
+        this.raw(8, payload.subarray(0, 2));
         this.socket.end();
       }
     }
