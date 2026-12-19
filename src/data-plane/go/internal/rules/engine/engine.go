@@ -258,6 +258,18 @@ func (e *Engine) handleLocked(ctx context.Context, ev *eval.Event) error {
 	return err
 }
 
+// StartAppAbsence starts the event's application absence rules on its device
+// without evaluating the event (for an event whose payload cannot be read).
+func (e *Engine) StartAppAbsence(ctx context.Context, ev *eval.Event) error {
+	if e.rules.Load() == nil {
+		return ErrNotReady
+	}
+	if ev.ID == "" || ev.OrgID == "" || ev.DeviceID == "" || ev.ApplicationID == "" {
+		return nil
+	}
+	return e.startAppAbsence(ctx, ev)
+}
+
 // startAppAbsence starts the absence rules for the event's application on its
 // device: an application's absence is watched only where the application runs,
 // from its first event there (on any stream) after the rule exists. Each rule and
