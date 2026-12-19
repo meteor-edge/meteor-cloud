@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   conformance:
-    name: Conformance (harness + Python SDK)
+    name: Conformance (harness, Python and Go SDKs)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -40,6 +40,7 @@ jobs:
           cache-dependency-path: |
             src/data-plane/go/go.sum
             sdk/conformance/go.sum
+            sdk/go/go.mod
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -51,4 +52,20 @@ jobs:
         working-directory: sdk/conformance
         run: test -z "$(gofmt -l .)"
       - name: Conformance
-        run: make sdk-conformance SDKS=python
+        run: make sdk-conformance SDKS="python go"
+
+  go:
+    name: Go SDK (go test -race against the data plane)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/data-plane/go/go.mod
+          cache-dependency-path: |
+            src/data-plane/go/go.sum
+            sdk/go/go.mod
+      - name: Test (gofmt, vet, race; integration tests build the data plane)
+        run: make sdk-go-test
