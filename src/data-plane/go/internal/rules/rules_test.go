@@ -70,3 +70,27 @@ func TestProcessorSkipsUnusedAppStreams(t *testing.T) {
 		t.Fatalf("outbox %d, want 1 firing", n)
 	}
 }
+
+// An event that only starts an application's absence rules is never decoded: even a
+// payload the engine could not read starts them.
+func TestProcessorStartsAppAbsenceWithoutDecoding(t *testing.T) {
+	store := state.NewMemory()
+	e := engine.New(engine.Config{CommitLinger: time.Millisecond}, store, nil, nil, nil)
+	defer e.Close()
+	e.Apply(engine.CompileSnapshot(&engine.Snapshot{
+		Devices: []engine.Device{{ID: "dev-1", OrganizationID: "org-1"}},
+		Rules: []engine.RuleRecord{{ID: "r1", OrganizationID: "org-1", Version: 1, Definition: json.RawMessage(
+			`{"schema_version":1,"name":"Silent","scope":{"type":"organization","application_id":"app-1"},"source":{"streams":["heartbeat"]},
+			  "condition":{"type":"absence","duration":"10m"}}`)}},
+	}, dsl.DefaultLimits()))
+	p := &Processor{Engine: e}
+	ev := &envelope.Event{ID: "d1", SchemaVersion: 1, Kind: envelope.KindTelemetry, Stream: "debug", OrganizationID: "org-1",
+		DeviceID: "dev-1", ApplicationID: "app-1", Time: time.Now(), ReceivedAt: time.Now(), Data: json.RawMessage(`{"v":1e309}`)}
+	if err := p.Handle(context.Background(), ev); err != nil {
+		t.Fatal(err)
+	}
+	states, err := store.LoadStates(context.Background(), "dev-1", []string{"r1"})
+	if err != nil || states["r1"] == nil {
+		t.Fatalf("absence rule not started: %v %v", states, err)
+	}
+}

@@ -151,7 +151,7 @@ func (s *startedSet) has(rs *RuleSet, r *Rule, device string) bool {
 func (s *startedSet) add(rs *RuleSet, r *Rule, device string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.version != rs.Version || len(s.seen) >= maxStarted {
+	if s.seen == nil || s.version != rs.Version || len(s.seen) >= maxStarted {
 		s.version, s.seen = rs.Version, map[state.Key]bool{}
 	}
 	s.seen[state.Key{RuleID: r.ID, DeviceID: device}] = true

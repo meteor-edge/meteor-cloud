@@ -54,6 +54,12 @@ func (p *Processor) Handle(ctx context.Context, ev *envelope.Event) error {
 		if !p.Engine.WantsStream(ev.OrganizationID, ev.ApplicationID, ev.Stream) {
 			return nil
 		}
+		if rs := p.Engine.Rules(); rs != nil && !rs.ReadsStream(ev.OrganizationID, ev.Stream) {
+			// Only absence rules of the application want it (to start on the device):
+			// the payload is never read, so it is not decoded either.
+			return p.Engine.Handle(ctx, &eval.Event{ID: ev.ID, OrgID: ev.OrganizationID, DeviceID: ev.DeviceID,
+				ApplicationID: ev.ApplicationID, Kind: ev.Kind, Stream: ev.Stream, Time: ev.Time.UTC()})
+		}
 	}
 	e, err := FromEnvelope(ev)
 	if err != nil {
