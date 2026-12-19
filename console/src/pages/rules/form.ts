@@ -18,12 +18,16 @@ export type FormScope = {
   device_type_id: string;
   device_ids: string[];
   labels?: unknown;
+  /** One application's events only ("" any). */
+  application_id?: string;
 };
 export type RuleForm = {
   name: string;
   description: string;
   severity: Severity;
   scope: FormScope;
+  /** Streams the rule reads; [] is the device's own metrics. */
+  streams: string[];
   match: "all" | "any";
   conditions: FormCondition[];
   hold: string; // "" fires at once
@@ -76,6 +80,7 @@ export const emptyForm = (over: Partial<RuleForm> = {}): RuleForm => ({
   description: "",
   severity: "warning",
   scope: { type: "organization", group_id: "", device_type_id: "", device_ids: [] },
+  streams: [],
   match: "all",
   conditions: [newCondition()],
   hold: "5m",
@@ -143,6 +148,17 @@ export const TEMPLATES: { id: string; label: string; hint: string; form: Partial
   },
 ];
 
+/** Platform streams (meteor.*) carry the device's own data; every other stream is an app's. */
+export const isPlatformStream = (stream: string) =>
+  stream === "meteor" || stream.startsWith("meteor.");
+const STREAM = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
+
+/** The rule reads application data (streams other than the device's own). */
+/** True when the rule reads app data: an app (or "any app", the empty id) is chosen, or a stream
+ * outside meteor.* is listed. */
+export const readsAppData = (form: RuleForm) =>
+  form.scope.application_id !== undefined || form.streams.some((s) => !isPlatformStream(s));
+
 const num = (text: string): number => Number(text);
 const isNumber = (text: string) => text.trim() !== "" && Number.isFinite(Number(text));
 
@@ -180,6 +196,7 @@ export function toDefinition(form: RuleForm): RuleDefinition {
   if (form.scope.type === "device_type") scope.device_type_id = form.scope.device_type_id;
   if (form.scope.type === "device") scope.device_ids = form.scope.device_ids;
   if (form.scope.labels !== undefined) scope.labels = form.scope.labels;
+  if (form.scope.application_id) scope.application_id = form.scope.application_id;
   const actions = [
     ...(form.alert ? [form.alert] : []),
     ...form.channels.map((c) => ({ type: c.type, integration_id: c.integration_id, on: c.on })),
@@ -192,6 +209,7 @@ export function toDefinition(form: RuleForm): RuleDefinition {
     ...(form.description.trim() ? { description: form.description.trim() } : {}),
     severity: form.severity,
     scope,
+    ...(form.streams.length ? { source: { streams: form.streams } } : {}),
     condition,
     ...(form.resolveValue !== "" && canSetResolve(form)
       ? {
@@ -216,6 +234,15 @@ export function formProblems(form: RuleForm): string[] {
     out.push("Choose a device type.");
   if (form.scope.type === "device" && form.scope.device_ids.length === 0)
     out.push("Choose at least one device.");
+  if (form.scope.application_id !== undefined || form.streams.length) {
+    const bad = form.streams.filter((s) => !STREAM.test(s));
+    if (readsAppData(form) && form.streams.length === 0)
+      out.push("Enter the stream the app publishes, for example heating.metrics.");
+    if (bad.length)
+      out.push(`Stream names use letters, digits, - and _, joined by dots: ${bad.join(", ")}.`);
+    if (form.scope.application_id && form.streams.some(isPlatformStream))
+      out.push("A rule for one app reads only that app's streams, not meteor.* device streams.");
+  }
   form.conditions.forEach((c, i) => {
     const at = form.conditions.length > 1 ? `Condition ${i + 1}: ` : "";
     if (c.kind === "absence") return;
@@ -354,6 +381,18 @@ export function fromDefinition(definition: RuleDefinition): RuleForm | null {
     else otherActions.push(action);
   }
   const s = scope as Json;
+  // source with only a list of stream names is the form's; anything else stays as is.
+  let streams: string[] = [];
+  const source = (rest as Json).source;
+  if (
+    isObject(source) &&
+    Object.keys(source).every((k) => k === "streams") &&
+    Array.isArray(source.streams) &&
+    source.streams.every((x) => typeof x === "string")
+  ) {
+    streams = source.streams as string[];
+    delete (rest as Json).source;
+  }
   const form: RuleForm = {
     name: String(name ?? ""),
     description: String(description ?? ""),
@@ -364,7 +403,9 @@ export function fromDefinition(definition: RuleDefinition): RuleForm | null {
       device_type_id: String(s.device_type_id ?? ""),
       device_ids: Array.isArray(s.device_ids) ? s.device_ids.map(String) : [],
       ...(s.labels !== undefined ? { labels: s.labels } : {}),
+      ...(s.application_id !== undefined ? { application_id: String(s.application_id) } : {}),
     },
+    streams,
     match,
     conditions: conditions as FormCondition[],
     hold,
@@ -402,8 +443,17 @@ export type MetricMap = Record<string, Metric>;
 export const withUnit = (value: number | string, unit: string | undefined) =>
   unit ? `${value}${unit === "%" ? "" : " "}${unit}` : String(value);
 
-export function conditionText(c: FormCondition, metrics: MetricMap): string {
-  if (c.kind === "absence") return `the device sends no data for ${durationText(c.window)}`;
+export function conditionText(
+  c: FormCondition,
+  metrics: MetricMap,
+  streams: string[] = [],
+): string {
+  if (c.kind === "absence") {
+    const app = streams.filter((s) => !isPlatformStream(s));
+    return app.length
+      ? `no data arrives on ${app.join(" or ")} for ${durationText(c.window)}`
+      : `the device sends no data for ${durationText(c.window)}`;
+  }
   const metric = metrics[c.field];
   const name = metric?.label ?? (c.field || "a metric");
   const limit =
@@ -420,7 +470,7 @@ export function conditionText(c: FormCondition, metrics: MetricMap): string {
 
 export function summary(form: RuleForm, metrics: MetricMap): string {
   const joined = form.conditions
-    .map((c) => conditionText(c, metrics))
+    .map((c) => conditionText(c, metrics, form.streams))
     .join(form.match === "all" ? " and " : " or ");
   const hold = form.hold ? `, for at least ${durationText(form.hold)}` : "";
   const what = [

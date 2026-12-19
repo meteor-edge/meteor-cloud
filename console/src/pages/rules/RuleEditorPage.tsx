@@ -86,7 +86,10 @@ function parse<T>(text: string): { value?: T; error?: string } {
   }
 }
 
-/** A new rule's form; filters from the device health page come as ?c=field:operator:value:max. */
+/**
+ * A new rule's form; filters from the device health page come as
+ * ?c=field:operator:value:max, a chart of app data adds &app=<application id>&stream=<stream>.
+ */
 function initialForm(params: URLSearchParams): RuleForm {
   const conditions: FormCondition[] = params
     .getAll("c")
@@ -95,8 +98,16 @@ function initialForm(params: URLSearchParams): RuleForm {
     .map(([field, operator, value, max = ""]) =>
       newCondition({ field, operator: operator as FormOperator, value, max }),
     );
-  if (conditions.length === 0) return emptyForm();
+  const stream = params.get("stream");
+  const app = stream
+    ? {
+        scope: { ...emptyForm().scope, application_id: params.get("app") ?? "" },
+        streams: [stream],
+      }
+    : {};
+  if (conditions.length === 0) return emptyForm(app);
   const form = emptyForm({
+    ...app,
     conditions,
     match: params.get("match") === "any" ? "any" : "all",
   });
