@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -144,7 +145,7 @@ func TestAbsenceRuleNarrowedToOneApplication(t *testing.T) {
 		"condition":{"type":"absence","duration":"10m"}}`))
 	h.sendApp("a1", appHeating, "dev-a", "heating.metrics", time.Minute, `{"temperature_c":20}`)
 	h.advance(30 * time.Minute)
-	h.expect(tr{"dev-a", "firing", ""}, tr{"dev-b", "firing", ""})
+	h.expectPerDevice(tr{"dev-a", "firing", ""}, tr{"dev-b", "firing", ""})
 	narrowed := rule("r1", "org-1", `{"schema_version":1,"name":"Silent","scope":{"type":"organization","application_id":"app-heating"},
 		"source":{"streams":["heating.metrics"]},
 		"condition":{"type":"absence","duration":"10m"}}`)
@@ -152,7 +153,8 @@ func TestAbsenceRuleNarrowedToOneApplication(t *testing.T) {
 	h.update(narrowed)
 	h.advance(40 * time.Minute)
 	// dev-a goes on under the new condition (a changed rule starts a new episode).
-	h.expect(tr{"dev-a", "firing", ""}, tr{"dev-b", "firing", ""},
+	// Devices are reconciled in parallel: compare each device's own sequence.
+	h.expectPerDevice(tr{"dev-a", "firing", ""}, tr{"dev-b", "firing", ""},
 		tr{"dev-a", "resolved", ReasonUpdated}, tr{"dev-b", "resolved", ReasonNoDevice}, tr{"dev-a", "firing", ""})
 }
 
@@ -224,6 +226,23 @@ func TestPlatformAppAbsenceStartsWithAnyEventOfTheApplication(t *testing.T) {
 	h.sendApp("a1", appHeating, "dev-a", "heating.debug", time.Minute, `{"msg":"boot"}`)
 	h.advance(30 * time.Minute)
 	h.expect(tr{"dev-a", "firing", ""})
+}
+
+// expectPerDevice compares the alert transitions of each device in order, but not
+// their interleaving across devices.
+func (h *harness) expectPerDevice(want ...tr) {
+	h.t.Helper()
+	by := func(list []tr) map[string][]tr {
+		out := map[string][]tr{}
+		for _, x := range list {
+			out[x.device] = append(out[x.device], x)
+		}
+		return out
+	}
+	got := h.transitions(dsl.ActionAlert)
+	if fmt.Sprint(by(got)) != fmt.Sprint(by(want)) {
+		h.t.Fatalf("alert transitions:\n got %v\nwant %v", got, want)
+	}
 }
 
 func TestReadsStream(t *testing.T) {
