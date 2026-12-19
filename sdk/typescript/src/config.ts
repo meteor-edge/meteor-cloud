@@ -106,7 +106,8 @@ function positive(name: string, v: number | undefined, def: number, allowZero: b
 
 /** Checks options and fills in defaults. Throws {@link ConfigurationError}. */
 export function resolveConfig(o: ConfigOptions): Config {
-  const endpoint = (o.endpoint ?? "").trim().replace(/\/+$/, "");
+  let endpoint = (o.endpoint ?? "").trim();
+  while (endpoint.endsWith("/")) endpoint = endpoint.slice(0, -1);
   if (endpoint === "") {
     throw new ConfigurationError("No endpoint. Set METEORCLOUD_ENDPOINT, for example https://data.example.com", {
       code: "no_endpoint",
