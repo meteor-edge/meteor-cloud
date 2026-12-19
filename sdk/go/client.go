@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"time"
 )
 
 // Option changes how [New] builds a client.
@@ -44,6 +45,10 @@ type Client struct {
 	Telemetry *Streams
 	Events    *Streams
 	Inference *Streams
+	// Commands sends commands and handles the ones sent to this application.
+	Commands *Commands
+
+	live *live
 
 	mu     sync.Mutex
 	closed bool
@@ -76,6 +81,8 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	c.Telemetry = &Streams{c: c, kind: "telemetry"}
 	c.Events = &Streams{c: c, kind: "event"}
 	c.Inference = &Streams{c: c, kind: "inference"}
+	c.Commands = newCommands(c)
+	c.live = newLive(c)
 	return c, nil
 }
 
@@ -103,7 +110,43 @@ func (c *Client) checkOpen() error {
 	return nil
 }
 
-// Close releases the client's connections. Calls after Close return ErrClosed.
+// Connected reports whether the live connection (subscriptions and commands) is up.
+func (c *Client) Connected() bool { return c.live.isConnected() }
+
+// Start opens the live connection and starts handling commands registered with
+// Commands.Handle, without blocking. Subscribe starts the connection by itself.
+func (c *Client) Start() error {
+	if err := c.checkOpen(); err != nil {
+		return err
+	}
+	if c.Commands.hasHandlers() {
+		c.live.mu.Lock()
+		c.live.onCommand = c.Commands.onCommand
+		c.live.mu.Unlock()
+	}
+	return c.live.start()
+}
+
+// Run starts like Start, blocks until ctx is done, then closes the client.
+//
+//	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+//	defer stop()
+//	c.Run(ctx)
+func (c *Client) Run(ctx context.Context) error {
+	if err := c.Start(); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return c.Close()
+}
+
+// DrainTimeout is how long Close lets running command handlers finish.
+const DrainTimeout = 10 * time.Second
+
+// Close shuts down: running command handlers get DrainTimeout to finish, then
+// subscriptions and connections close. Calls after Close return ErrClosed.
+// Do not call Close from a command handler: it would wait for that handler.
+// Stop a client from a handler by cancelling the context given to Run.
 func (c *Client) Close() error {
 	c.mu.Lock()
 	if c.closed {
@@ -112,6 +155,8 @@ func (c *Client) Close() error {
 	}
 	c.closed = true
 	c.mu.Unlock()
+	c.Commands.drain(DrainTimeout)
+	c.live.close()
 	c.http.client.CloseIdleConnections()
 	return nil
 }
