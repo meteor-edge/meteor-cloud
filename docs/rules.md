@@ -147,15 +147,20 @@ publish `meteor.*` streams, so such a rule is refused.
 - **Upgrading** the rule processor to this version: stop every old replica before a new
   one starts (Helm uses `strategy: Recreate`; Compose restarts the one container). Old and
   new replicas share one consumer and one cursor per device and must not run together.
+  Rolling back to an older version: first delete or disable rules with
+  `scope.application_id` (an older processor cannot read them and resolves their alerts
+  as removed); per-application progress is dropped and rebuilt by new events.
 - **Time.** Each application on a device has its own duplicate window and a watermark per
   stream. An event is late only against its own stream: on device metrics the agent's
   clock, on an application stream the newest event on that stream (from the rule's
   application only, when it names one). A busy debug stream or an app whose clock is far
   from the agent's never makes another stream late. A rule without an application on a
   stream that several apps use takes the newest of them, so an app far behind counts as late.
-- **Absence** in a rule for one application starts on a device with that application's
-  first event there; devices that never ran the application never alert (editing a rule to
-  name an application resolves it on those devices). Without an application, an absence on
+- **Absence** in a rule for one application starts on a device with the application's
+  first event there after the rule exists, on any of its streams; devices that never ran
+  the application never alert. Editing a rule to name an application resolves it on
+  devices that never sent that application's events (except on a device whose list of 32
+  tracked applications is full, where the application may have been forgotten). Without an application, an absence on
   an application stream watches every device in scope, and the rule is saved with a warning.
 - **Cost.** App events on a stream that no enabled rule of the organization reads are
   skipped before decoding. How much an application may send is limited where it enters,

@@ -141,6 +141,9 @@ func (e *Engine) tick(ctx context.Context, t state.Timer) error {
 		e.metrics.StateErrors.WithLabelValues("load").Inc()
 		return err
 	}
+	if st != nil && st.RuleVersion > r.Version {
+		return ErrStale // the lease expires and a later pass has the newer snapshot
+	}
 	if app := r.Def.Scope.ApplicationID; app != "" && st != nil && !st.Retired() && st.ConditionHash != r.Hash &&
 		(cur == nil || (cur.Apps[app] == nil && len(cur.Apps) < state.MaxApps)) {
 		// The rule was changed to one application that this device has never sent
@@ -160,9 +163,6 @@ func (e *Engine) tick(ctx context.Context, t state.Timer) error {
 	isNew := false
 	if st == nil {
 		st, isNew = e.newState(r, dev, wall), true
-	}
-	if st.RuleVersion > r.Version {
-		return ErrStale // the lease expires and a later pass has the newer snapshot
 	}
 	before := snapshotOf(st)
 	ts := e.reconcileVersion(st, r, now)

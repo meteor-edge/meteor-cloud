@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -125,6 +126,35 @@ type Engine struct {
 	locks   *stripes
 	commits *committer
 	counted firingSet
+	started startedSet
+}
+
+// startedSet remembers which application absence rules were already checked on
+// which devices for the current snapshot (a new snapshot checks again).
+type startedSet struct {
+	mu      sync.Mutex
+	version string
+	seen    map[state.Key]bool
+}
+
+const maxStarted = 200000
+
+func (s *startedSet) has(rs *RuleSet, r *Rule, device string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.version != rs.Version {
+		return false
+	}
+	return s.seen[state.Key{RuleID: r.ID, DeviceID: device}]
+}
+
+func (s *startedSet) add(rs *RuleSet, r *Rule, device string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.version != rs.Version || len(s.seen) >= maxStarted {
+		s.version, s.seen = rs.Version, map[state.Key]bool{}
+	}
+	s.seen[state.Key{RuleID: r.ID, DeviceID: device}] = true
 }
 
 // New creates an engine. Call Close to stop its committer.
@@ -165,11 +195,12 @@ func (e *Engine) Apply(rs *RuleSet) *RuleSet {
 }
 
 // WantsStream reports whether an enabled rule reads the stream for the
-// organization; an event it does not want is counted as dropped ("no_rules").
+// organization, or an absence rule waits for the application (any of its events
+// starts it); an event it does not want is counted as dropped ("no_rules").
 // Before the first snapshot it says yes, so Handle reports ErrNotReady.
-func (e *Engine) WantsStream(orgID, stream string) bool {
+func (e *Engine) WantsStream(orgID, applicationID, stream string) bool {
 	rs := e.rules.Load()
-	if rs == nil || rs.ReadsStream(orgID, stream) {
+	if rs == nil || rs.ReadsStream(orgID, stream) || len(rs.AppAbsenceRules(orgID, applicationID)) > 0 {
 		return true
 	}
 	e.metrics.EventsReceived.Inc()
@@ -190,6 +221,25 @@ func (e *Engine) Handle(ctx context.Context, ev *eval.Event) error {
 		e.metrics.EventsDropped.WithLabelValues("invalid").Inc()
 		return fmt.Errorf("%w: event id, organization, device and time are required", ErrPermanent)
 	}
+	err := e.handleLocked(ctx, ev)
+	if err == nil {
+		err = e.startAppAbsence(ctx, ev)
+	}
+	if err != nil {
+		if errors.Is(err, ErrStale) {
+			return err
+		}
+		e.metrics.StateErrors.WithLabelValues("commit").Inc()
+		e.log.Error("rule evaluation not committed", "organization_id", logSafe(ev.OrgID), "device_id", logSafe(ev.DeviceID),
+			"event_id", logSafe(ev.ID), "error", logSafe(err.Error()))
+		return err
+	}
+	e.metrics.EventsEvaluated.Inc()
+	e.metrics.EvalLatency.Observe(time.Since(start).Seconds())
+	return nil
+}
+
+func (e *Engine) handleLocked(ctx context.Context, ev *eval.Event) error {
 	unlock := e.locks.lock(ev.DeviceID)
 	defer unlock()
 	var err error
@@ -205,17 +255,39 @@ func (e *Engine) Handle(ctx context.Context, ev *eval.Event) error {
 		}
 		e.metrics.Conflicts.Inc()
 	}
-	if err != nil {
-		if errors.Is(err, ErrStale) {
+	return err
+}
+
+// startAppAbsence starts the absence rules for the event's application on its
+// device: an application's absence is watched only where the application runs,
+// from its first event there (on any stream) after the rule exists. Each rule and
+// device is checked once per snapshot; Tick creates the state.
+func (e *Engine) startAppAbsence(ctx context.Context, ev *eval.Event) error {
+	rs := e.rules.Load()
+	rules := rs.AppAbsenceRules(ev.OrgID, ev.ApplicationID)
+	if len(rules) == 0 {
+		return nil
+	}
+	dev, ok := rs.Device(ev.DeviceID)
+	if !ok || dev.OrganizationID != ev.OrgID {
+		return nil
+	}
+	for _, r := range rules {
+		if !r.Matches(dev) || e.started.has(rs, r, dev.ID) {
+			continue
+		}
+		states, err := e.store.LoadStates(ctx, dev.ID, []string{r.ID})
+		if err != nil {
+			e.metrics.StateErrors.WithLabelValues("load").Inc()
 			return err
 		}
-		e.metrics.StateErrors.WithLabelValues("commit").Inc()
-		e.log.Error("rule evaluation not committed", "organization_id", logSafe(ev.OrgID), "device_id", logSafe(ev.DeviceID),
-			"event_id", logSafe(ev.ID), "error", logSafe(err.Error()))
-		return err
+		if st := states[r.ID]; st == nil || st.Retired() {
+			if err := e.Tick(ctx, state.Timer{RuleID: r.ID, DeviceID: dev.ID, OrgID: dev.OrganizationID, Due: e.clock.Now()}); err != nil {
+				return err
+			}
+		}
+		e.started.add(rs, r, dev.ID)
 	}
-	e.metrics.EventsEvaluated.Inc()
-	e.metrics.EvalLatency.Observe(time.Since(start).Seconds())
 	return nil
 }
 

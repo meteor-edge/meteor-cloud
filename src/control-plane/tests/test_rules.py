@@ -658,7 +658,12 @@ def test_stream_warnings_with_app_events_on_only_flag_unknown_platform_streams()
 
 
 def test_app_absence_without_application_warns_when_app_events_are_on():
-    from app.rules.definition import APP_ABSENCE_EVERY_DEVICE, stream_warnings
+    from app.rules.definition import (
+        APP_ABSENCE_EVERY_DEVICE,
+        UNRECEIVED_APP_ABSENCE,
+        UNRECEIVED_APP_STREAM,
+        stream_warnings,
+    )
 
     absence = {"type": "absence", "duration": "10m"}
     on_sources = _definition(source={"streams": ["heating.metrics"]}, condition=absence)
@@ -672,6 +677,12 @@ def test_app_absence_without_application_warns_when_app_events_are_on():
     # With an application the absence watches only devices that run it.
     scoped = {**on_sources, "scope": {"type": "organization", "application_id": "app-1"}}
     assert stream_warnings(scoped, app_events=True) == []
+    # An empty stream list is the same as none: the absence waits for the sources.
+    empty = _definition(source={"streams": ["heating.metrics"]}, condition={**absence, "streams": []})
+    assert [w.message for w in stream_warnings(empty, app_events=True)] == [APP_ABSENCE_EVERY_DEVICE]
+    # App events off: an absence for one application never starts, so it never fires everywhere.
+    assert [w.message for w in stream_warnings(scoped)] == [UNRECEIVED_APP_STREAM]
+    assert [w.message for w in stream_warnings(on_sources)] == [UNRECEIVED_APP_ABSENCE]
     # Not an absence: nothing to warn about.
     assert stream_warnings(_definition(source={"streams": ["heating.metrics"]}), app_events=True) == []
 

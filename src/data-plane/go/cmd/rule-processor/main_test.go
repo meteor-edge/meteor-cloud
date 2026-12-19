@@ -11,6 +11,7 @@ import (
 // (the default before app events) never breaks the consumer.
 func TestRuleSubjects(t *testing.T) {
 	e := &natsjs.Env{}
+	t.Setenv("RULES_APP_EVENTS", "false")
 	if got := ruleSubjects(e); !slices.Equal(got, natsjs.DeviceSubjects) {
 		t.Fatalf("off: %v", got)
 	}

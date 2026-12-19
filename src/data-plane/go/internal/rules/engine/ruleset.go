@@ -129,7 +129,9 @@ type RuleSet struct {
 	devices  map[string]*Device
 	// streams read by each organization's rules; key "" holds platform rules'.
 	streams map[string]map[string]bool
-	Errors  []RuleError
+	// appAbsence: absence rules for one application, by organization and application.
+	appAbsence map[string]map[string][]*Rule
+	Errors     []RuleError
 }
 
 // ReadsStream reports whether any enabled rule that can see the organization's
@@ -138,11 +140,21 @@ func (rs *RuleSet) ReadsStream(orgID, stream string) bool {
 	return rs.streams[orgID][stream] || rs.streams[""][stream]
 }
 
+// AppAbsenceRules are the organization's absence rules for one application. Any
+// event of the application on a device starts them there, whatever its stream.
+func (rs *RuleSet) AppAbsenceRules(orgID, applicationID string) []*Rule {
+	if applicationID == "" {
+		return nil
+	}
+	return rs.appAbsence[orgID][applicationID]
+}
+
 // CompileSnapshot builds a RuleSet. A rule that fails validation is skipped and
 // reported, never half-loaded; the rest still load.
 func CompileSnapshot(s *Snapshot, lim dsl.Limits) *RuleSet {
 	rs := &RuleSet{Version: s.Version, byID: map[string]*Rule{}, byOrg: map[string][]*Rule{},
-		devices: make(map[string]*Device, len(s.Devices)), streams: map[string]map[string]bool{}}
+		devices: make(map[string]*Device, len(s.Devices)), streams: map[string]map[string]bool{},
+		appAbsence: map[string]map[string][]*Rule{}}
 	for i := range s.Devices {
 		d := s.Devices[i]
 		d.Labels = maps.Clone(d.Labels)
@@ -163,6 +175,12 @@ func CompileSnapshot(s *Snapshot, lim dsl.Limits) *RuleSet {
 		}
 		for _, st := range r.Def.Streams() {
 			rs.streams[r.OrgID][st] = true
+		}
+		if app := r.Def.Scope.ApplicationID; app != "" && r.Prog.HasAbsence() {
+			if rs.appAbsence[r.OrgID] == nil {
+				rs.appAbsence[r.OrgID] = map[string][]*Rule{}
+			}
+			rs.appAbsence[r.OrgID][app] = append(rs.appAbsence[r.OrgID][app], r)
 		}
 		if r.OrgID == "" {
 			rs.platform = append(rs.platform, r)

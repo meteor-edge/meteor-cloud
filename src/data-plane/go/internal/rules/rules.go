@@ -51,7 +51,7 @@ func (p *Processor) Handle(ctx context.Context, ev *envelope.Event) error {
 	}
 	if ev != nil && ev.ApplicationID != "" {
 		// Cheap checks before decoding: most app streams have no rule.
-		if !p.Engine.WantsStream(ev.OrganizationID, ev.Stream) {
+		if !p.Engine.WantsStream(ev.OrganizationID, ev.ApplicationID, ev.Stream) {
 			return nil
 		}
 	}

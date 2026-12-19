@@ -198,6 +198,23 @@ func TestNarrowedRuleKeepsStateWhenApplicationsWereForgotten(t *testing.T) {
 	}
 }
 
+// An absence rule for one application starts with any of its events on the device,
+// also on a stream the rule does not read, and also after the rule was created
+// when the device had sent the application's events before.
+func TestAppAbsenceStartsWithAnyEventOfTheApplication(t *testing.T) {
+	h := newHarness(t)
+	h.update(rule("r1", "org-1", `{"schema_version":1,"name":"No heartbeat","scope":{"type":"organization","application_id":"app-heating"},
+		"source":{"streams":["heating.heartbeat"]},
+		"condition":{"type":"absence","duration":"10m"}}`))
+	if !h.e.WantsStream("org-1", appHeating, "heating.debug") || h.e.WantsStream("org-1", appOther, "heating.debug") {
+		t.Fatal("events of the application must reach the engine to start its absence rules")
+	}
+	h.sendApp("a1", appHeating, "dev-a", "heating.debug", time.Minute, `{"msg":"boot"}`)
+	h.sendApp("o1", appOther, "dev-b", "heating.debug", time.Minute, `{"msg":"boot"}`)
+	h.advance(30 * time.Minute)
+	h.expect(tr{"dev-a", "firing", ""})
+}
+
 func TestReadsStream(t *testing.T) {
 	rs := CompileSnapshot(&Snapshot{Version: "v", Devices: testDevices, Rules: []RuleRecord{rule("r1", "org-1", heatingRule)}}, dsl.DefaultLimits())
 	if !rs.ReadsStream("org-1", "heating.metrics") || rs.ReadsStream("org-2", "heating.metrics") || rs.ReadsStream("org-1", "other") {
@@ -205,11 +222,11 @@ func TestReadsStream(t *testing.T) {
 	}
 	e := New(Config{}, state.NewMemory(), nil, nil, nil)
 	defer e.Close()
-	if !e.WantsStream("org-1", "other") {
+	if !e.WantsStream("org-1", "", "other") {
 		t.Fatal("before a snapshot the engine must take events (and report not ready)")
 	}
 	e.Apply(rs)
-	if e.WantsStream("org-1", "other") || !e.WantsStream("org-1", "heating.metrics") {
+	if e.WantsStream("org-1", "", "other") || !e.WantsStream("org-1", "", "heating.metrics") {
 		t.Fatal("WantsStream")
 	}
 }

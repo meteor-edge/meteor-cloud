@@ -575,16 +575,19 @@ def stream_warnings(definition: Any, *, app_events: bool = False) -> list[Proble
     ]
     source = definition.get("source")
     source_streams = source.get("streams") if isinstance(source, dict) else None
-    # An absence without its own streams waits for the rule's sources.
-    absence_on_sources = any("streams" not in n for _, n in absences)
+    scope = definition.get("scope")
+    has_app = isinstance(scope, dict) and bool(scope.get("application_id"))
+    # An absence for one application starts only with that application's events, so
+    # while they never arrive it never fires (and never fires everywhere).
+    app_absence_message = UNRECEIVED_APP_STREAM if has_app else UNRECEIVED_APP_ABSENCE
+    # An absence without its own streams (or with an empty list) waits for the rule's sources.
+    absence_on_sources = any(not n.get("streams") for _, n in absences)
     for i, app in unreceived(source_streams):
         if app:
-            message = UNRECEIVED_APP_ABSENCE if absence_on_sources else UNRECEIVED_APP_STREAM
+            message = app_absence_message if absence_on_sources else UNRECEIVED_APP_STREAM
         else:
             message = UNRECEIVED_ABSENCE if absence_on_sources else UNRECEIVED_STREAM
         found.append(Problem(f"source.streams[{i}]", message))
-    scope = definition.get("scope")
-    has_app = isinstance(scope, dict) and bool(scope.get("application_id"))
 
     def app_streams(items: Any) -> list[int]:
         """Indexes of application streams the engine receives (app events on)."""
@@ -599,7 +602,7 @@ def stream_warnings(definition: Any, *, app_events: bool = False) -> list[Proble
         for i in app_streams(n.get("streams")):
             found.append(Problem(f"{path}.streams[{i}]", APP_ABSENCE_EVERY_DEVICE))
         for i, app in unreceived(n.get("streams")):
-            found.append(Problem(f"{path}.streams[{i}]", UNRECEIVED_APP_ABSENCE if app else UNRECEIVED_ABSENCE))
+            found.append(Problem(f"{path}.streams[{i}]", app_absence_message if app else UNRECEIVED_ABSENCE))
     return found
 
 
