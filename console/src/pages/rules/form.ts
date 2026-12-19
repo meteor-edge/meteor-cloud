@@ -247,7 +247,7 @@ export function formProblems(form: RuleForm): string[] {
     if (readsAppData(form) && form.streams.length === 0)
       out.push("Enter the stream the app publishes, for example heating.metrics.");
     if (bad.length)
-      out.push(`Stream names are up to 8 dot-separated parts of lowercase letters, digits, - and _, each starting with a letter or digit: ${bad.join(", ")}.`);
+      out.push(`Stream names are up to 8 dot-separated parts (128 characters in all), each 1 to 63 lowercase letters, digits, - and _, starting with a letter or digit: ${bad.join(", ")}.`);
     if (form.scope.application_id && form.streams.some(isPlatformStream))
       out.push("A rule for one app reads only that app's streams, not meteor.* device streams.");
   }
