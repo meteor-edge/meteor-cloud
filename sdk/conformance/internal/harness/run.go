@@ -63,9 +63,9 @@ func Capabilities(ctx context.Context, runner []string) (map[string]bool, error)
 }
 
 // Run runs one case with the runner.
-func Run(ctx context.Context, c *Case, caps map[string]bool, opts Options) Result {
+func Run(ctx context.Context, c *Case, caps map[string]bool, opts Options) (res Result) {
 	start := time.Now()
-	res := Result{Case: c.Name}
+	res = Result{Case: c.Name}
 	for _, need := range c.Requires {
 		if !caps[need] {
 			res.Skipped = "runner lacks capability " + need

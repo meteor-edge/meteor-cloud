@@ -38,6 +38,7 @@ type realServer struct {
 	mu    sync.Mutex
 	apps  map[string]map[string]any // slug -> application
 	creds []map[string]any
+	nextCred int // credential ids only go up, so a rotation never reuses one
 	defs  map[string]ClientDef
 }
 
@@ -131,8 +132,9 @@ func (s *realServer) addCredential(client, token string) {
 		device = def.DeviceID
 	}
 	sum := sha256.Sum256([]byte(token))
+	s.nextCred++
 	s.creds = append(s.creds, map[string]any{
-		"id":              fmt.Sprintf("cccccccc-0000-0000-0000-%012d", len(s.creds)+1),
+		"id":              fmt.Sprintf("cccccccc-0000-0000-0000-%012d", s.nextCred),
 		"organization_id": app["organization_id"],
 		"application_id":  app["id"],
 		"device_id":       device,

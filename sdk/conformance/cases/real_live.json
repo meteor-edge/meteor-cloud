@@ -68,6 +68,14 @@
         {
           "op": "publish",
           "client": "meter",
+          "stream": "energy.a.b",
+          "data": {
+            "n": 99
+          }
+        },
+        {
+          "op": "publish",
+          "client": "meter",
           "stream": "energy.metrics",
           "data": {
             "n": 0
@@ -87,14 +95,6 @@
           "stream": "energy.metrics",
           "data": {
             "n": 2
-          }
-        },
-        {
-          "op": "publish",
-          "client": "meter",
-          "stream": "energy.a.b",
-          "data": {
-            "n": 99
           }
         }
       ],
