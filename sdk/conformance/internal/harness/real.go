@@ -35,11 +35,11 @@ type realServer struct {
 	logf   string
 	exited chan struct{}
 
-	mu    sync.Mutex
-	apps  map[string]map[string]any // slug -> application
-	creds []map[string]any
+	mu       sync.Mutex
+	apps     map[string]map[string]any // slug -> application
+	creds    []map[string]any
 	nextCred int // credential ids only go up, so a rotation never reuses one
-	defs  map[string]ClientDef
+	defs     map[string]ClientDef
 }
 
 func newRealServer(binary, dir string, c *Case, tok *tokens) (*realServer, error) {
