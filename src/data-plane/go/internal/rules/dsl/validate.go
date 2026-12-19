@@ -77,6 +77,16 @@ func Validate(r *Rule, lim Limits, allowPlatform bool) error {
 			v.add("resolve", "absence cannot be used in a resolve condition")
 		}
 	}
+	if r.Scope.ApplicationID != "" {
+		// An application never publishes meteor.* streams: such a rule could never match
+		// (and an absence on them would fire everywhere).
+		for _, st := range r.Streams() {
+			if PlatformStream(st) {
+				v.add("scope.application_id", "a rule for one application reads only that application's streams; %q is a device stream (set source.streams)", st)
+				break
+			}
+		}
+	}
 	if r.Cooldown < 0 || r.Cooldown.D() > lim.MaxWindow {
 		v.add("cooldown", "must be between 0s and %s", lim.MaxWindow)
 	}
@@ -142,6 +152,9 @@ func (v *validator) scope(s Scope, allowPlatform bool) {
 		}
 	default:
 		v.add("scope.type", "must be device, group, device_type, organization or platform")
+	}
+	if s.has("application_id") && !validRef(s.ApplicationID) {
+		v.add("scope.application_id", "is not a valid id")
 	}
 	if s.Type != ScopeDevice && s.has("device_ids") {
 		v.add("scope.device_ids", "applies only to a device scope")

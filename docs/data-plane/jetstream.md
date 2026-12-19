@@ -117,7 +117,7 @@ Settings use a prefix per consumer: `RULES_CONSUMER_*` and `CLICKHOUSE_WRITER_CO
 | Suffix | Rule processor | ClickHouse writer | Meaning |
 | --- | --- | --- | --- |
 | `_DURABLE` | `rule-processor` | `clickhouse-writer` | Durable name (the NATS permissions name it, see below) |
-| `_FILTER_SUBJECTS` | the three device subjects | the three device subjects | Comma-separated subject filters (`app.v1.>` is not read yet) |
+| `_FILTER_SUBJECTS` | the three device subjects, plus `app.v1.>` with `RULES_APP_EVENTS=true` | the three device subjects | Comma-separated subject filters |
 | `_ACK_WAIT` | `30s` | `1m` | Redelivery after this long without an ack |
 | `_MAX_DELIVER` | `10` | `-1` (forever) | Delivery attempts; storage never gives up while the stream still holds the message |
 | `_BACKOFF` | none | none | Server-side redelivery delays after ack timeouts, e.g. `5s,30s,2m` |
@@ -155,7 +155,7 @@ Device telemetry is MQTT QoS 1 between the agent and the broker, and MQTT shared
 
 ## App events
 
-Turn on with `DATAPLANE_APP_EVENTS_NATS=true` on the data API (Compose: `.env`; Helm: `dataApi.appEventsNats: true`, needs `nats.enabled`). Upgrade `device-ingest` first: it adds `app.v1.>` to the stream at start-up. The rule processor does not read `app.v1` yet (next change, issue #139), so for now this only fills the stream.
+Turn on with `DATAPLANE_APP_EVENTS_NATS=true` on the data API (Compose: `.env`; Helm: `dataApi.appEventsNats: true`, needs `nats.enabled`). Upgrade `device-ingest` first: it adds `app.v1.>` to the stream at start-up. The rule processor reads `app.v1` when its `RULES_APP_EVENTS` is `true` (Compose and Helm set it from the same switch; see [rules on application data](../rules.md#rules-on-application-data)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

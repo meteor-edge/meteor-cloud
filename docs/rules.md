@@ -76,11 +76,11 @@ Under **Monitoring** in the sidebar:
   (for example nested conditions) is edited as JSON, so nothing is ever dropped. Also
   *Validate*, *Preview devices*, *Run test* (sample events through the engine with a
   virtual clock), the status per device, and earlier versions.
-  A rule on a stream the engine does not receive (anything outside `meteor.device.metrics`,
-  `.status`, `.events` and `.logs`, such as an app's own stream) is saved with a warning:
-  until app events reach the engine (#139), a condition on it never matches, and an
-  *absence* on it fires on every device in scope once its duration passes. Rules return the
-  same `warnings[]`.
+  A rule on a stream the engine does not receive is saved with a warning: a misspelt
+  `meteor.*` stream, or an application's own stream while app events are off (see
+  [Rules on application data](#rules-on-application-data)). A condition on it never matches,
+  and an *absence* on it fires on every device in scope once its duration passes. Rules
+  return the same `warnings[]`.
 - **Notifications**: email, Telegram, Slack and webhook channels with *Send test*.
 
 Members limited to device groups see only those devices, their metrics and their alerts.
@@ -122,10 +122,49 @@ admin or owner role, and acknowledging or silencing also works for operators.
 - **Members limited to device groups** manage only rules whose scope is one of their
   groups or devices in them, and preview, acknowledge and silence only their devices. A
   silence without a device needs organization-wide access.
-- **Duplicates.** The engine remembers the last 64 event ids per device. An event that is
-  redelivered after more than 64 newer ones of the same device can count twice.
+- **Duplicates.** The engine remembers the last 64 event ids per device and source (the
+  device itself, or one application on it). An event that is redelivered after more than
+  64 newer ones from the same source can count twice.
 - **Acknowledged and silenced** are states of the alert record. They never change what
   the engine evaluates. A silence holds notifications; the alert is still recorded.
+
+## Rules on application data
+
+Applications on devices (the SDK) publish their own streams, such as `heating.metrics`
+with `{"temperature_c": 21.5}`. A rule reads them like device metrics: name the stream in
+`source.streams` and the field in the condition (nested objects become dotted paths,
+`{"zone": {"temp": 21}}` is `zone.temp`). Add `scope.application_id` to read one
+application only; without it, every application on the device that uses that stream name
+counts. A rule for one application must name its streams in `source.streams`: apps never
+publish `meteor.*` streams, so such a rule is refused.
+
+- **Turn it on** with `DATAPLANE_APP_EVENTS_NATS=true` (Compose `.env`, Helm
+  `dataApi.appEventsNats`). The data API then sends app events to the rule engine
+  ([JetStream](data-plane/jetstream.md#app-events)), the rule processor reads `app.v1.>`,
+  and the control plane stops warning about application streams (Compose and Helm set
+  `RULES_APP_EVENTS` on both from the same switch). Events from cloud instances (no
+  device) are not evaluated.
+- **Upgrading** the rule processor to this version: stop every old replica before a new
+  one starts (Helm uses `strategy: Recreate`; Compose restarts the one container). Old and
+  new replicas share one consumer and one cursor per device and must not run together.
+  Rolling back to an older version: first delete or disable rules with
+  `scope.application_id` (an older processor cannot read them and resolves their alerts
+  as removed); per-application progress is dropped and rebuilt by new events.
+- **Time.** Each application on a device has its own duplicate window and a watermark per
+  stream. An event is late only against its own stream: on device metrics the agent's
+  clock, on an application stream the newest event on that stream (from the rule's
+  application only, when it names one). A busy debug stream or an app whose clock is far
+  from the agent's never makes another stream late. A rule without an application on a
+  stream that several apps use takes the newest of them, so an app far behind counts as late.
+- **Absence** in a rule for one application starts on a device with the application's
+  first event there after the rule exists, on any of its streams; devices that never ran
+  the application never alert. Editing a rule to name an application resolves it on
+  devices that never sent that application's events (except on a device whose list of 32
+  tracked applications is full, where the application may have been forgotten). Without an application, an absence on
+  an application stream watches every device in scope, and the rule is saved with a warning.
+- **Cost.** App events on a stream that no enabled rule of the organization reads are
+  skipped before decoding. How much an application may send is limited where it enters,
+  by the data API's [per-application rate limits](data-plane/applications.md).
 
 ## Running it
 
@@ -148,6 +187,7 @@ The engine runs inside the `rule-processor` service (Compose profile `nats`, see
 | `RULES_CONSOLE_URL` | empty | Adds a link to the alerts page to messages |
 | `RULES_NOTIFY_GROUP_WAIT` | `10s` | How long messages wait for other devices to join (see grouping); `0s` sends at once |
 | `RULES_COMMIT_BATCH`, `RULES_COMMIT_LINGER`, `RULES_TIMER_INTERVAL`, `RULES_TIMER_WORKERS` | `64`, `2ms`, `1s`, `16` | Group commit and timer tuning |
+| `RULES_APP_EVENTS` | `false` | Read application events (`app.v1.>`); the stream must capture them |
 
 Any number of replicas can run: per-device locks plus compare-and-swap on the state
 rows keep evaluations consistent, timers and outbox rows are claimed with leases

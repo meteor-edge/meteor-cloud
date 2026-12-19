@@ -141,18 +141,28 @@ func (e *Engine) tick(ctx context.Context, t state.Timer) error {
 		e.metrics.StateErrors.WithLabelValues("load").Inc()
 		return err
 	}
+	if st != nil && st.RuleVersion > r.Version {
+		return ErrStale // the lease expires and a later pass has the newer snapshot
+	}
+	if app := r.Def.Scope.ApplicationID; app != "" && st != nil && !st.Retired() && st.ConditionHash != r.Hash &&
+		(cur == nil || (cur.Apps[app] == nil && len(cur.Apps) < state.MaxApps)) {
+		// The rule was changed to one application that this device has never sent
+		// events for (an absence rule seeded on every device before the edit): the
+		// device is out of the rule now, as it would never have been seeded. With
+		// MaxApps tracked the application may have been forgotten, so state stays.
+		return e.retire(ctx, st, r, ReasonNoDevice)
+	}
 	wall := e.clock.Now()
 	now := wall
-	if cur != nil && cur.Watermark.After(now) {
-		// The device clock runs ahead: time must not move back behind its newest event.
-		now = cur.Watermark
+	if cur != nil {
+		if ref := r.reference(cur); ref.After(now) {
+			// The source's clock runs ahead: time must not move back behind its newest event.
+			now = ref
+		}
 	}
 	isNew := false
 	if st == nil {
 		st, isNew = e.newState(r, dev, wall), true
-	}
-	if st.RuleVersion > r.Version {
-		return ErrStale // the lease expires and a later pass has the newer snapshot
 	}
 	before := snapshotOf(st)
 	ts := e.reconcileVersion(st, r, now)
@@ -298,6 +308,10 @@ func (e *Engine) eachState(ctx context.Context, ruleID string, workers int, fn f
 }
 
 func (e *Engine) seedAbsence(ctx context.Context, rs *RuleSet, r *Rule) error {
+	if r.Def.Scope.ApplicationID != "" {
+		// Only devices that run the application: its state starts with its first event.
+		return nil
+	}
 	known := map[string]bool{}
 	if err := e.eachState(ctx, r.ID, 1, func(st *state.RuleState) error {
 		known[st.DeviceID] = st.ConditionHash == r.Hash

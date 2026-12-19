@@ -113,6 +113,10 @@ metadata:
     {{- include "meteorcloud.componentLabels" (dict "ctx" . "component" "rule-processor") | nindent 4 }}
 spec:
   replicas: {{ .Values.nats.ruleProcessor.replicaCount }}
+  # All replicas share one durable consumer and the per-device cursor: an upgrade
+  # stops every old replica before a new one starts, so versions never mix.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "meteorcloud.selectorLabels" (dict "ctx" . "component" "rule-processor") | nindent 6 }}
@@ -166,6 +170,9 @@ spec:
                 secretKeyRef: { name: {{ $secretName }}, key: DATAPLANE_DATABASE_URL }
             - name: RULES_CONSOLE_URL
               value: {{ .Values.config.publicUrl | quote }}
+            # Rules on application events (app.v1.>), on when the data API publishes them.
+            - name: RULES_APP_EVENTS
+              value: {{ and .Values.dataApi.enabled .Values.dataApi.appEventsNats | toString | quote }}
           readinessProbe:
             exec: { command: ["rule-processor", "healthcheck"] }
             periodSeconds: 10

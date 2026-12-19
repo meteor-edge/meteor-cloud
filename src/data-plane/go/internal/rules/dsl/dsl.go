@@ -167,6 +167,9 @@ type Scope struct {
 	GroupID      string            `json:"group_id,omitempty"`
 	DeviceTypeID string            `json:"device_type_id,omitempty"`
 	Labels       map[string]string `json:"labels,omitempty"`
+	// ApplicationID limits the rule to one application's events (any scope type).
+	// Empty: events from any source on the rule's streams.
+	ApplicationID string `json:"application_id,omitempty"`
 
 	// keys are the JSON keys the scope was written with (nil when built in code).
 	keys map[string]bool
@@ -187,6 +190,10 @@ func (s Scope) has(name string) bool {
 	}
 	return false
 }
+
+// PlatformStream reports whether a stream is the platform's own (meteor.*): only
+// the device agent publishes those; every other stream comes from applications.
+func PlatformStream(s string) bool { return s == "meteor" || strings.HasPrefix(s, "meteor.") }
 
 // Source names the event streams that feed a rule.
 type Source struct {
@@ -351,7 +358,7 @@ func Parse(raw []byte) (*Rule, error) {
 var (
 	topKeys = keySet("schema_version", "name", "description", "enabled", "severity", "scope", "source",
 		"condition", "resolve", "cooldown", "alerting", "actions", "late_tolerance")
-	scopeKeys    = keySet("type", "device_ids", "group_id", "device_type_id", "labels")
+	scopeKeys    = keySet("type", "device_ids", "group_id", "device_type_id", "labels", "application_id")
 	sourceKeys   = keySet("streams")
 	alertingKeys = keySet("mode", "max_active")
 	actionKeys   = keySet("type", "on", "severity", "integration_id", "command", "params", "timeout")

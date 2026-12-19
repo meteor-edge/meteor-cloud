@@ -74,6 +74,16 @@ func loadSMTP(e *natsjs.Env) *dispatch.SMTP {
 		From: e.String("RULES_SMTP_FROM", ""), TLS: e.String("RULES_SMTP_TLS", "starttls")}
 }
 
+// ruleSubjects are the subjects the rules read: device events, plus application
+// events when RULES_APP_EVENTS is true (the data API publishes them with
+// DATAPLANE_APP_EVENTS_NATS=true, and the stream must capture app.v1.>).
+func ruleSubjects(e *natsjs.Env) []string {
+	if e.String("RULES_APP_EVENTS", "false") == "true" {
+		return natsjs.DefaultSubjects
+	}
+	return natsjs.DeviceSubjects
+}
+
 // maxConns bounds the pool size to what PostgreSQL could ever accept.
 func maxConns(n int) int32 {
 	const most = 10000
@@ -188,7 +198,7 @@ func run() error {
 	connCfg := natsjs.LoadConnConfig(e, "rule-processor", "NATS_RULES")
 	consCfg := natsjs.LoadConsumerConfig(e, "RULES_CONSUMER", natsjs.ConsumerConfig{
 		Durable:        "rule-processor",
-		FilterSubjects: natsjs.DeviceSubjects,
+		FilterSubjects: ruleSubjects(e),
 		AckWait:        30 * time.Second,
 		MaxDeliver:     10,
 		MaxAckPending:  2000,

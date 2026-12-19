@@ -88,6 +88,9 @@ data:
   {{- if .Values.nats.enabled }}
   # Rule processor internal API (ClusterIP only; never on the ingress).
   RULES_ENGINE_URL: {{ printf "http://%s-rule-processor:8095" $fullname | quote }}
+  {{- if and .Values.dataApi.enabled .Values.dataApi.appEventsNats }}
+  RULES_APP_EVENTS: "true"
+  {{- end }}
   {{- end }}
   {{- range $key, $value := .Values.config.extraEnv }}
   {{- if eq $key "METRICS_ENABLED" }}

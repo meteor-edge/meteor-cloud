@@ -39,6 +39,21 @@ UNRECEIVED_ABSENCE = (
     "The rule engine does not receive this stream yet, so an absence on it fires on every device in scope "
     "once the duration passes. Today it receives the device's own metrics, status, events and logs (meteor.device.*)."
 )
+# Application (SDK) streams reach the engine only when the data API publishes app events
+# (DATAPLANE_APP_EVENTS_NATS=true; the control plane reads the same switch as RULES_APP_EVENTS).
+APP_EVENTS_OFF = (
+    "Application streams reach the rule engine only when app events are turned on (DATAPLANE_APP_EVENTS_NATS=true)"
+)
+UNRECEIVED_APP_STREAM = f"{APP_EVENTS_OFF}, so until then the rule never matches this stream's events."
+UNRECEIVED_APP_ABSENCE = (
+    f"{APP_EVENTS_OFF}, so until then an absence on this stream fires on every device in scope "
+    "once the duration passes."
+)
+APP_ABSENCE_EVERY_DEVICE = (
+    "Without an application in the scope, an absence on an application stream watches every device "
+    "in scope, so it fires on devices that never run the application once the duration passes. "
+    "Set scope.application_id to watch only devices that send that application's events."
+)
 
 MAX_DEPTH = 8
 MAX_NODES = 64
@@ -100,7 +115,7 @@ OPERANDS = {
     "between": {"min", "max"},
     **dict.fromkeys(("exists", "not_exists"), set()),
 }
-SCOPE_KEYS = {"type", "device_ids", "group_id", "device_type_id", "labels"}
+SCOPE_KEYS = {"type", "device_ids", "group_id", "device_type_id", "labels", "application_id"}
 ACTION_KEYS = {"type", "on", "severity", "integration_id", "command", "params", "timeout"}
 
 # Matched with fullmatch: "$" would also match before a trailing newline.
@@ -175,6 +190,7 @@ class _Validator:
         self.problems: list[Problem] = []
         self.nodes = 0
         self.absence_seen = False
+        self.read_streams: list[Any] = []  # streams named by absence nodes
 
     def add(self, path: str, message: str) -> None:
         self.problems.append(Problem(path, message))
@@ -216,6 +232,7 @@ class _Validator:
             self.add("condition", "is required")
         else:
             self.node("condition", d["condition"], 1)
+        self.application_streams(d)
         if d.get("resolve") is not None:
             self.absence_seen = False
             self.node("resolve", d["resolve"], 1)
@@ -257,6 +274,8 @@ class _Validator:
                 self.add("scope.type", "platform rules are for platform administrators only")
         else:
             self.add("scope.type", "must be device, group, device_type, organization or platform")
+        if "application_id" in s and not _valid_ref(s.get("application_id")):
+            self.add("scope.application_id", "is not a valid id")
         if t != "device" and "device_ids" in s:
             self.add("scope.device_ids", "applies only to a device scope")
         if t != "group" and "group_id" in s:
@@ -353,6 +372,26 @@ class _Validator:
             self.window(f"{path}.duration", n.get("duration"))
             if "streams" in n:
                 self.streams(f"{path}.streams", n["streams"])
+                if isinstance(n["streams"], list):
+                    self.read_streams += n["streams"]
+
+    def application_streams(self, d: dict[str, Any]) -> None:
+        """A rule for one application reads only that application's streams: apps never
+        publish meteor.* streams, so such a rule could never match (as the engine checks too)."""
+        scope = d.get("scope")
+        if not isinstance(scope, dict) or "application_id" not in scope:
+            return
+        src = d.get("source")
+        sources = src.get("streams") if isinstance(src, dict) else None
+        streams = (sources if isinstance(sources, list) and sources else [DEFAULT_STREAM]) + self.read_streams
+        for s in streams:
+            if isinstance(s, str) and (s == "meteor" or s.startswith("meteor.")):
+                self.add(
+                    "scope.application_id",
+                    f"a rule for one application reads only that application's streams; "
+                    f"{s!r} is a device stream (set source.streams)",
+                )
+                return
 
     def comparison(self, path: str, n: dict[str, Any]) -> None:
         if not _valid_field(n.get("field")):
@@ -470,7 +509,7 @@ def normalize_definition(definition: dict[str, Any]) -> dict[str, Any]:
     out = dict(definition)
     if isinstance(out.get("scope"), dict):
         scope = out["scope"] = dict(out["scope"])
-        for key in ("group_id", "device_type_id"):
+        for key in ("group_id", "device_type_id", "application_id"):
             if key in scope:
                 scope[key] = _canonical(scope[key])
         if isinstance(scope.get("device_ids"), list):
@@ -492,21 +531,30 @@ def scope_problems(scope: Any) -> list[Problem]:
     return v.problems
 
 
-def stream_warnings(definition: Any) -> list[Problem]:
+def stream_warnings(definition: Any, *, app_events: bool = False) -> list[Problem]:
     """Streams the definition names that the rule engine does not receive.
 
     A warning, not an error: the rule is valid and saved, it just cannot work as
     written yet. Only the places that name streams are read (source.streams and
-    absence nodes), to the validator's depth.
+    absence nodes), to the validator's depth. ``app_events``: application streams
+    (any name outside ``meteor.*``) reach the engine.
     """
     if not isinstance(definition, dict):
         return []
     found: list[Problem] = []
 
-    def unreceived(items: Any) -> list[int]:
+    def is_app(s: str) -> bool:
+        return s != "meteor" and not s.startswith("meteor.")
+
+    def unreceived(items: Any) -> list[tuple[int, bool]]:
+        """(index, is an application stream) of each stream the engine does not receive."""
         if not isinstance(items, list):
             return []
-        return [i for i, s in enumerate(items) if isinstance(s, str) and s not in ENGINE_STREAMS]
+        return [
+            (i, is_app(s))
+            for i, s in enumerate(items)
+            if isinstance(s, str) and s not in ENGINE_STREAMS and not (app_events and is_app(s))
+        ]
 
     def nodes(path: str, n: Any, depth: int) -> list[tuple[str, dict[str, Any]]]:
         if not isinstance(n, dict) or depth > MAX_DEPTH:
@@ -527,13 +575,34 @@ def stream_warnings(definition: Any) -> list[Problem]:
     ]
     source = definition.get("source")
     source_streams = source.get("streams") if isinstance(source, dict) else None
-    # An absence without its own streams waits for the rule's sources.
-    absence_on_sources = any("streams" not in n for _, n in absences)
-    for i in unreceived(source_streams):
-        found.append(Problem(f"source.streams[{i}]", UNRECEIVED_ABSENCE if absence_on_sources else UNRECEIVED_STREAM))
+    scope = definition.get("scope")
+    has_app = isinstance(scope, dict) and bool(scope.get("application_id"))
+    # An absence for one application starts only with that application's events, so
+    # while they never arrive it never fires (and never fires everywhere).
+    app_absence_message = UNRECEIVED_APP_STREAM if has_app else UNRECEIVED_APP_ABSENCE
+    # An absence without its own streams (or with an empty list) waits for the rule's sources.
+    absence_on_sources = any(not n.get("streams") for _, n in absences)
+    for i, app in unreceived(source_streams):
+        if app:
+            message = app_absence_message if absence_on_sources else UNRECEIVED_APP_STREAM
+        else:
+            message = UNRECEIVED_ABSENCE if absence_on_sources else UNRECEIVED_STREAM
+        found.append(Problem(f"source.streams[{i}]", message))
+
+    def app_streams(items: Any) -> list[int]:
+        """Indexes of application streams the engine receives (app events on)."""
+        if not app_events or has_app or not isinstance(items, list):
+            return []
+        return [i for i, s in enumerate(items) if isinstance(s, str) and is_app(s)]
+
+    if absence_on_sources:
+        for i in app_streams(source_streams):
+            found.append(Problem(f"source.streams[{i}]", APP_ABSENCE_EVERY_DEVICE))
     for path, n in absences:
-        for i in unreceived(n.get("streams")):
-            found.append(Problem(f"{path}.streams[{i}]", UNRECEIVED_ABSENCE))
+        for i in app_streams(n.get("streams")):
+            found.append(Problem(f"{path}.streams[{i}]", APP_ABSENCE_EVERY_DEVICE))
+        for i, app in unreceived(n.get("streams")):
+            found.append(Problem(f"{path}.streams[{i}]", app_absence_message if app else UNRECEIVED_ABSENCE))
     return found
 
 
