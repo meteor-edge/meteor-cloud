@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -51,6 +52,24 @@ std::string str(const Json& s, const char* k) {
 }
 
 Json or_null(const std::string& v) { return v.empty() ? Json(nullptr) : Json(v); }
+
+Json command_map(const meteorcloud::Command& c) {
+  return {{"id", c.id},
+          {"name", c.name},
+          {"payload", c.payload},
+          {"state", c.state},
+          {"application", c.application},
+          {"device_id", or_null(c.device_id)},
+          {"result", c.result ? *c.result : Json(nullptr)},
+          {"error", or_null(c.error)},
+          {"attempts", c.attempts}};
+}
+
+std::chrono::seconds whole_seconds(const Json& s, const char* k) {
+  auto it = s.find(k);
+  if (it == s.end() || !it->is_number()) return std::chrono::seconds(0);
+  return std::chrono::seconds(std::max<long long>(1, static_cast<long long>(it->get<double>())));
+}
 
 double secs(std::chrono::milliseconds d) { return static_cast<double>(d.count()) / 1000.0; }
 
@@ -144,6 +163,13 @@ class Runner {
     return c.telemetry();
   }
 
+  std::string command_id(const Json& s) const {
+    auto id = str(s, "id");
+    return id.empty() || id == "$last" ? last_command_ : id;
+  }
+
+  Json nested(const Json& s) { return s.contains("during") && s["during"].is_array() ? run(s["during"]) : Json::array(); }
+
   Json run_step(const Json& s) {
     Json outcome = {{"op", s.value("op", "")}};
     auto start = std::chrono::steady_clock::now();
@@ -155,6 +181,10 @@ class Runner {
       outcome["error"] = {{"class", class_of(e.kind())}, {"code", e.code()}, {"message", e.what()}};
     } catch (const std::exception& e) {
       outcome["error"] = {{"class", "other"}, {"code", ""}, {"message", e.what()}};
+    }
+    if (during_.count(&s)) {
+      outcome["during"] = during_[&s];
+      during_.erase(&s);
     }
     outcome["elapsed_ms"] = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     return outcome;
@@ -207,12 +237,13 @@ class Runner {
           msgs.push_back(std::move(m));
         }
       }
-      for (const auto& it : s.value("items", Json::array())) {
+      const Json items = s.value("items", Json::array()), list_in = s.value("messages", Json::array());
+      for (const auto& it : items) {
         meteorcloud::Message m;
         m.data = it;
         msgs.push_back(std::move(m));
       }
-      for (const auto& it : s.value("messages", Json::array())) msgs.push_back(message_of(it));
+      for (const auto& it : list_in) msgs.push_back(message_of(it));
       auto results = streams(s).publish_many(str(s, "stream"), msgs);
       Json statuses = Json::object();
       Json list = Json::array();
@@ -267,6 +298,35 @@ class Runner {
       }
       return {{"buckets", buckets}};
     }
+    if (name == "send_command") {
+      meteorcloud::SendOptions o;
+      o.device_id = str(s, "device_id");
+      o.timeout = whole_seconds(s, "timeout_s");
+      o.expires_in = whole_seconds(s, "expires_in_s");
+      o.max_attempts = s.value("max_attempts", 0);
+      o.idempotency_key = str(s, "idempotency_key");
+      auto c = client(str(s, "client")).commands().send(str(s, "application"), str(s, "name"),
+                                                        s.value("payload", Json::object()), o);
+      last_command_ = c.id;
+      return command_map(c);
+    }
+    if (name == "get_command") return command_map(client(str(s, "client")).commands().get(command_id(s)));
+    if (name == "wait_command") {
+      std::optional<std::chrono::milliseconds> timeout;
+      if (s.contains("timeout_ms") && s["timeout_ms"].is_number()) {
+        timeout = std::chrono::milliseconds(s["timeout_ms"].get<long long>());
+      }
+      return command_map(client(str(s, "client")).commands().wait(command_id(s), timeout));
+    }
+    if (name == "call_command") {
+      meteorcloud::CallOptions o;
+      o.device_id = str(s, "device_id");
+      auto t = whole_seconds(s, "timeout_s");
+      if (t.count() > 0) o.timeout = t;
+      return {{"result", client(str(s, "client")).commands().call(str(s, "application"), str(s, "name"),
+                                                                   s.value("payload", Json::object()), o)}};
+    }
+    if (name == "handle_commands") return handle_commands(s);
     if (name == "harness") return harness(s);
     if (name == "sleep") {
       std::this_thread::sleep_for(std::chrono::milliseconds(s.value("ms", 0)));
@@ -281,6 +341,51 @@ class Runner {
       return nullptr;
     }
     throw Unsupported(name);
+  }
+
+  Json handle_commands(const Json& s) {
+    const std::string name = str(s, "client");
+    auto& c = client(name);
+    auto calls = std::make_shared<std::vector<Json>>();
+    auto mu = std::make_shared<std::mutex>();
+    const Json handlers = s.value("handlers", Json::object());
+    for (const auto& [cmd_name, raw] : handlers.items()) {
+      Json spec = raw;
+      c.commands().handle(cmd_name, [calls, mu, spec](const meteorcloud::Command& cmd) -> Json {
+        {
+          std::lock_guard<std::mutex> lock(*mu);
+          calls->push_back({{"name", cmd.name}, {"id", cmd.id}, {"payload", cmd.payload}});
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(spec.value("sleep_ms", 0)));
+        if (spec.contains("fail")) {
+          throw std::runtime_error(spec["fail"].is_string() ? spec["fail"].get<std::string>() : spec["fail"].dump());
+        }
+        if (spec.value("echo", false)) return cmd.payload;
+        return spec.value("result", Json());
+      });
+    }
+    c.start();
+    auto count = [&] {
+      std::lock_guard<std::mutex> lock(*mu);
+      return calls->size();
+    };
+    try {
+      during_[&s] = nested(s);
+      auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(s.value("timeout_ms", 5000));
+      auto want = static_cast<std::size_t>(s.value("count", 1));
+      while (std::chrono::steady_clock::now() < deadline && count() < want) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(s.value("hold_ms", 0)));
+    } catch (...) {
+      c.close();
+      clients_.erase(name);
+      throw;
+    }
+    c.close();
+    clients_.erase(name);
+    std::lock_guard<std::mutex> lock(*mu);
+    return {{"calls", *calls}};
   }
 
   Json harness(const Json& s) {
@@ -309,13 +414,15 @@ class Runner {
   Json specs_;
   std::map<std::string, std::unique_ptr<meteorcloud::Client>> clients_;
   std::string last_cursor_;
+  std::string last_command_;
+  std::map<const Json*, Json> during_;
 };
 
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string(argv[1]) == "--capabilities") {
-    std::cout << Json::array().dump() << "\n";
+    std::cout << Json::array({"commands"}).dump() << "\n";
     return 0;
   }
   if (argc != 3) {

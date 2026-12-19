@@ -17,6 +17,7 @@ find_package(Threads REQUIRED)
 
 add_library(meteorcloud
   src/client.cpp
+  src/commands.cpp
   src/config.cpp
   src/errors.cpp
   src/models.cpp
@@ -61,6 +62,8 @@ endif()
 if(METEORCLOUD_BUILD_EXAMPLES)
   add_executable(heating-sim examples/heating-sim/main.cpp examples/heating-sim/sim.cpp)
   target_link_libraries(heating-sim PRIVATE meteorcloud)
+  add_executable(thermostat examples/thermostat/main.cpp)
+  target_link_libraries(thermostat PRIVATE meteorcloud)
 endif()
 
 if(METEORCLOUD_BUILD_TESTS)
@@ -70,6 +73,7 @@ if(METEORCLOUD_BUILD_TESTS)
     tests/config_test.cpp
     tests/token_test.cpp
     tests/client_test.cpp
+    tests/commands_test.cpp
     tests/fake_server.cpp
   )
   target_link_libraries(meteorcloud-unit-tests PRIVATE meteorcloud GTest::gtest_main Threads::Threads)
@@ -89,5 +93,9 @@ if(METEORCLOUD_BUILD_TESTS)
     target_link_libraries(heating-sim-test PRIVATE meteorcloud GTest::gtest_main)
     add_test(NAME heating-sim COMMAND heating-sim-test)
     set_tests_properties(heating-sim PROPERTIES LABELS unit)
+    add_executable(thermostat-test examples/thermostat/thermostat_test.cpp)
+    target_link_libraries(thermostat-test PRIVATE meteorcloud GTest::gtest_main)
+    add_test(NAME thermostat COMMAND thermostat-test)
+    set_tests_properties(thermostat PROPERTIES LABELS unit)
   endif()
 endif()

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "meteorcloud/commands.hpp"
 #include "meteorcloud/config.hpp"
 #include "meteorcloud/errors.hpp"
 #include "meteorcloud/models.hpp"
@@ -115,10 +116,28 @@ class Client {
   Streams& events();
   Streams& inference();
 
+  /** Sends commands and handles the ones sent to this application. */
+  Commands& commands();
+
   /** Who the token acts as, with its permissions. */
   Identity whoami();
 
-  /** Closes connections; a call waiting to retry ends with ClosedError. Calls after close throw ClosedError. */
+  /** Starts taking commands for the registered handlers, in the background. Returns at once. */
+  void start();
+  /**
+   * Starts taking commands and blocks until close() is called from another
+   * thread or, with handle_signals, until SIGINT or SIGTERM; then closes the client.
+   */
+  void run(bool handle_signals = true);
+
+  /**
+   * Stops taking commands, gives running handlers 10 s to finish (they can still
+   * use the client), then closes connections: a call waiting to retry ends with
+   * ClosedError. Blocks until the handlers have returned; a second caller waits
+   * for the first. Called from a command handler it only asks for the close
+   * (run() then returns, or the destructor finishes it). Calls after close throw
+   * ClosedError.
+   */
   void close();
 
   /** @internal */
