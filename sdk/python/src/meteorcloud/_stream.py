@@ -188,8 +188,13 @@ class Stream:
                 status = err.response.status_code
                 reason = f"refused with HTTP {status}"
                 if status == 401:
-                    self._refresh_token()
                     reason = "token refused"
+                    if not self._refresh_token():
+                        self._refuse_waiting(exc.AuthenticationError(
+                            "MeteorCloud refused the token for the live connection", code="unauthorized", status=401))
+                elif status == 403:
+                    self._refuse_waiting(exc.PermissionDeniedError(
+                        "This application may not open a live connection", code="forbidden", status=403))
             except ConnectionClosed as err:
                 if err.rcvd is not None and err.rcvd.code == CLOSE_UNAUTHORIZED:
                     self._refresh_token()
@@ -212,13 +217,24 @@ class Stream:
                         extra={"meteorcloud": {"reason": reason, "retry_in_seconds": round(delay, 2)}})
             await asyncio.sleep(delay)
 
-    def _refresh_token(self) -> None:
-        """Read the token again. A token file that is empty or missing right now must
-        not end the reconnect loop: the next attempt reads it again."""
+    def _refresh_token(self) -> bool:
+        """Read the token again and report whether it changed. A token file that is
+        empty or missing right now must not end the reconnect loop: the next attempt
+        reads it again."""
         try:
-            self._http.refresh_token()
+            return self._http.refresh_token()
         except exc.ConfigurationError as err:
             log.warning("token could not be read; retrying", extra={"meteorcloud": {"reason": err.message}})
+            return False
+
+    def _refuse_waiting(self, error: exc.MeteorCloudError) -> None:
+        """The connection itself was refused: a subscribe call still waiting for its
+        confirmation raises this error instead of waiting until it times out. Confirmed
+        subscriptions keep reconnecting, so a token that is fixed later still works."""
+        log.error("live connection refused", extra={"meteorcloud": {"code": error.code, "status": error.status}})
+        for sub in list(self._subs.values()):
+            if sub.waiting and sub.confirmed is not None and not sub.confirmed.done():
+                sub.confirmed.set_exception(error)
 
     async def _dispatch(self, frame: dict[str, Any]) -> None:
         kind = frame.get("type")

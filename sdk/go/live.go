@@ -32,7 +32,6 @@ type live struct {
 	connected bool
 	started   bool
 	closed    bool
-	onCommand func(Command)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -110,8 +109,16 @@ func (l *live) connectOnce(attempt *int) (string, bool) {
 	cancel()
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			l.c.tokens.refresh()
+			if !l.c.tokens.refresh() {
+				l.refuseWaiting(newError(ErrAuthentication, "unauthorized",
+					"MeteorCloud refused the token for the live connection", http.StatusUnauthorized))
+			}
 			return "token refused", false
+		}
+		if resp != nil && resp.StatusCode == http.StatusForbidden {
+			l.refuseWaiting(newError(ErrPermission, "forbidden",
+				"This application may not open a live connection", http.StatusForbidden))
+			return "refused with HTTP " + resp.Status, false
 		}
 		if resp != nil {
 			return "refused with HTTP " + resp.Status, false
@@ -129,8 +136,12 @@ func (l *live) connectOnce(attempt *int) (string, bool) {
 		_ = ws.CloseNow()
 	}()
 
+	// connCtx ends with this connection. A delivery waiting for a full buffer
+	// waits on it, so a connection that dies meanwhile is noticed.
+	connCtx, endConn := context.WithCancel(l.ctx)
+	defer endConn()
 	// Our own pings find a connection that died without a close.
-	pingCtx, stopPing := context.WithCancel(l.ctx)
+	pingCtx, stopPing := context.WithCancel(connCtx)
 	defer stopPing()
 	go func() {
 		t := time.NewTicker(20 * time.Second)
@@ -144,6 +155,7 @@ func (l *live) connectOnce(attempt *int) (string, bool) {
 				err := ws.Ping(pctx)
 				cancel()
 				if err != nil && pingCtx.Err() == nil {
+					endConn()
 					_ = ws.CloseNow()
 					return
 				}
@@ -191,16 +203,13 @@ func (l *live) connectOnce(attempt *int) (string, bool) {
 				continue
 			}
 			var ev Event
-			if json.Unmarshal(frame.Event, &ev) == nil {
-				sub.deliver(l.ctx, ev)
+			if json.Unmarshal(frame.Event, &ev) == nil && !sub.deliver(connCtx, ev) && connCtx.Err() != nil {
+				return "connection lost while a subscription buffer was full", false
 			}
 		case "command":
 			var cmd Command
-			l.mu.Lock()
-			handler := l.onCommand
-			l.mu.Unlock()
-			if handler != nil && json.Unmarshal(frame.Command, &cmd) == nil {
-				handler(cmd)
+			if json.Unmarshal(frame.Command, &cmd) == nil {
+				l.c.Commands.onCommand(cmd)
 			}
 		case "error":
 			e := newError(ErrValidation, frame.Code, frame.Message, 0)
@@ -243,6 +252,22 @@ func (l *live) sendLocked(ws *websocket.Conn, frame any) {
 	defer cancel()
 	if err := ws.Write(ctx, websocket.MessageText, raw); err != nil {
 		_ = ws.CloseNow()
+	}
+}
+
+// refuseWaiting hands err to every Subscribe call still waiting for its
+// confirmation, after the connection itself was refused. Confirmed
+// subscriptions keep reconnecting, so a token fixed later still works.
+func (l *live) refuseWaiting(err *Error) {
+	l.c.log.Error("meteorcloud: live connection refused", "code", err.Code, "status", err.Status)
+	l.mu.Lock()
+	subs := make([]*Subscription, 0, len(l.subs))
+	for _, s := range l.subs {
+		subs = append(subs, s)
+	}
+	l.mu.Unlock()
+	for _, s := range subs {
+		s.confirmWaiting(err)
 	}
 }
 
@@ -315,8 +340,9 @@ type SubscribeOptions struct {
 
 // Subscription receives events of one stream pattern as they are stored.
 // Read it with Next or All. A full buffer makes the SDK stop reading the
-// connection, so no event is dropped by the SDK; a reader that stays too slow
-// is disconnected by MeteorCloud (close 4008) and the SDK reconnects.
+// connection, so no event is dropped by the SDK; while it is full, the other
+// subscriptions and commands on the client wait too. A reader that stays too
+// slow is disconnected by MeteorCloud (close 4008) and the SDK reconnects.
 type Subscription struct {
 	ID     string
 	Stream string
@@ -367,7 +393,22 @@ func (s *Streams) Subscribe(ctx context.Context, stream string, opts SubscribeOp
 	case <-timer.C:
 		sub.confMu.Lock()
 		sub.confirmCh = nil // a refusal from now on ends the subscription instead
+		var pending error
+		answered := false
+		select {
+		case pending = <-wait: // answered just as the timer fired
+			answered = true
+		default:
+		}
 		sub.confMu.Unlock()
+		if answered {
+			if pending != nil {
+				l.remove(sub.ID)
+				sub.fail(pending)
+				return nil, pending
+			}
+			return sub, nil
+		}
 		s.c.log.Warn("meteorcloud: subscription not confirmed yet; it becomes active when MeteorCloud is reachable", "stream", stream)
 	case <-ctx.Done():
 		l.remove(sub.ID)
@@ -390,12 +431,27 @@ func (s *Subscription) confirm(err error) bool {
 	return true
 }
 
-func (s *Subscription) deliver(ctx context.Context, ev Event) {
+// confirmWaiting answers a Subscribe that still waits; confirmed
+// subscriptions are left alone.
+func (s *Subscription) confirmWaiting(err error) {
+	s.confMu.Lock()
+	defer s.confMu.Unlock()
+	if s.confirmCh != nil {
+		s.confirmCh <- err
+		s.confirmCh = nil
+	}
+}
+
+// deliver blocks while the buffer is full. It reports false when the event was
+// not buffered because the subscription or ctx ended.
+func (s *Subscription) deliver(ctx context.Context, ev Event) bool {
 	select {
 	case s.events <- ev:
+		return true
 	case <-s.done:
 	case <-ctx.Done():
 	}
+	return false
 }
 
 func (s *Subscription) fail(err error) {

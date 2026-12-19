@@ -487,13 +487,13 @@ class AsyncCommands:
         self._handlers[name] = fn
         self._client._wants_stream = True
 
-    async def _ack(self, command_id: str, status: str, result: dict[str, Any] | None = None, error: str = "") -> None:
+    async def _ack(self, command_id: str, status: str, result: dict[str, Any] | None = None, error: str = "") -> Any:
         body: dict[str, Any] = {"status": status}
         if result is not None:
             body["result"] = result
         if error:
             body["error"] = error[:2000]
-        await self._client._http.request("POST", f"/v1/commands/{command_id}/ack", json=body)
+        return await self._client._http.request("POST", f"/v1/commands/{command_id}/ack", json=body)
 
     async def _on_command(self, raw: dict[str, Any]) -> None:
         command = Command.from_dict(raw)
@@ -559,10 +559,11 @@ class AsyncCommands:
 
         Only a clear refusal stops the command. When the answer is lost the service
         may already have recorded the receipt and will not send the command again, so
-        the command runs and its result is reported.
+        the command runs and its result is reported. When the answer shows the command
+        already moved past RECEIVED (another instance took it, or it ended), it does not run.
         """
         try:
-            await self._ack(command.id, "received")
+            answer = await self._ack(command.id, "received")
         except (exc.AuthenticationError, exc.PermissionDeniedError, exc.NotFoundError, exc.ValidationError) as err:
             log.warning("command refused by MeteorCloud; not running it",
                         extra={"meteorcloud": {"command_id": command.id, "error": err.code}})
@@ -570,6 +571,12 @@ class AsyncCommands:
         except exc.MeteorCloudError as err:
             log.warning("command receipt not confirmed; running it anyway",
                         extra={"meteorcloud": {"command_id": command.id, "error": err.code}})
+            return True
+        state = answer.get("state") if isinstance(answer, dict) else None
+        if state and state != "RECEIVED":
+            log.warning("command already %s on MeteorCloud; not running it", state,
+                        extra={"meteorcloud": {"command_id": command.id, "state": state}})
+            return False
         return True
 
     async def _drain(self, timeout: float) -> None:

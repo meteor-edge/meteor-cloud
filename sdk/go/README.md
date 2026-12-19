@@ -86,7 +86,7 @@ for ev, err := range sub.All(ctx) {
 }
 ```
 
-`*` matches one name segment, a trailing `**` one or more. All subscriptions share one WebSocket, which reconnects with backoff and subscribes again by itself; after close 4401 it reads the token file again first. Events published while it was down are not replayed: read them with `Query`. Each subscription buffers `Config.SubscriptionBuffer` events (1000); when the buffer is full the SDK stops reading instead of dropping, and a reader that stays too slow is disconnected by MeteorCloud (4008) and reconnects.
+`*` matches one name segment, a trailing `**` one or more. All subscriptions share one WebSocket, which reconnects with backoff and subscribes again by itself; after close 4401 it reads the token file again first. Events published while it was down are not replayed: read them with `Query`. Each subscription buffers `Config.SubscriptionBuffer` events (1000); when the buffer is full the SDK stops reading instead of dropping. While it is full the other subscriptions and commands of the client wait too, so read every subscription promptly. A reader that stays too slow is disconnected by MeteorCloud (4008), and the SDK reconnects.
 
 ## Commands
 
@@ -110,7 +110,7 @@ c.Commands.Handle("set_setpoint", func(ctx context.Context, cmd *meteorcloud.Com
 c.Run(ctx) // handles commands until ctx ends, then closes the client
 ```
 
-The SDK acknowledges `received` before a handler runs and `succeeded` or `failed` after it. A command can be delivered more than once, so handlers must be safe to repeat; a command that already finished in this process is acknowledged again without running twice. At most 8 handlers run at once. `Close` gives running handlers 10 s to finish. `Call` returns an `ErrCommand` error (Code `failed` or `timeout`) when the command does not succeed, and `Wait` an `ErrCommandTimeout` error when it runs out of time.
+The SDK acknowledges `received` before a handler runs and `succeeded` or `failed` after it. A command can be delivered more than once, so handlers must be safe to repeat; a command that already finished in this process is acknowledged again without running twice. When the answer to `received` shows the command already moved on (another instance took it, or it timed out), the handler does not run. Register handlers before the live connection opens (`Start`, `Run` or the first `Subscribe`). At most 8 handlers run at once. `Close` gives running handlers 10 s to finish. `Call` returns an `ErrCommand` error (Code `failed` or `timeout`) when the command does not succeed, and `Wait` an `ErrCommandTimeout` error when it runs out of time.
 
 ## Errors
 

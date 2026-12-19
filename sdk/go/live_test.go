@@ -20,15 +20,16 @@ import (
 
 // wsFake serves /v1/stream with a script per connection and answers acks.
 type wsFake struct {
-	t       *testing.T
-	srv     *httptest.Server
-	conns   atomic.Int32
-	script  func(ctx context.Context, n int, ws *wsConn)
-	mu      sync.Mutex
-	acks    []map[string]any
-	tokens  []string
-	refuse  map[int]int
-	ackCode int
+	t        *testing.T
+	srv      *httptest.Server
+	conns    atomic.Int32
+	script   func(ctx context.Context, n int, ws *wsConn)
+	mu       sync.Mutex
+	acks     []map[string]any
+	tokens   []string
+	refuse   map[int]int
+	ackCode  int
+	ackState string // state in the answer to an ack, RECEIVED by default
 }
 
 type wsConn struct {
@@ -67,13 +68,16 @@ func newWSFake(t *testing.T, script func(ctx context.Context, n int, ws *wsConn)
 			body["id"] = strings.Split(r.URL.Path, "/")[3]
 			f.mu.Lock()
 			f.acks = append(f.acks, body)
-			code := f.ackCode
+			code, state := f.ackCode, f.ackState
 			f.mu.Unlock()
 			if code != 0 {
 				writeJSON(w, code, errBody("refused"))
 				return
 			}
-			writeJSON(w, 200, map[string]any{"id": body["id"], "state": "RECEIVED"})
+			if state == "" {
+				state = "RECEIVED"
+			}
+			writeJSON(w, 200, map[string]any{"id": body["id"], "state": state})
 			return
 		}
 		if r.URL.Path != "/v1/stream" {
@@ -416,5 +420,84 @@ func TestCallFailed(t *testing.T) {
 	var e *Error
 	if !errors.Is(err, ErrCommand) || errors.Is(err, ErrCommandTimeout) || !errors.As(err, &e) || e.Code != "failed" || e.Message != "valve stuck" {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestReceiptShowingEndedCommandDoesNotRun(t *testing.T) {
+	f := newWSFake(t, func(ctx context.Context, n int, c *wsConn) {
+		c.send(ctx, map[string]any{"type": "command", "command": map[string]any{"id": "c1", "name": "x", "state": "DISPATCHED"}})
+	})
+	f.ackState = "TIMEOUT"
+	c := f.client(t, nil)
+	var ran atomic.Bool
+	c.Commands.Handle("*", func(ctx context.Context, cmd *Command) (any, error) { ran.Store(true); return nil, nil })
+	_ = c.Start()
+	time.Sleep(500 * time.Millisecond)
+	if ran.Load() {
+		t.Fatal("a command that already ended must not run")
+	}
+	if acks := f.ackList(); len(acks) != 1 || acks[0]["status"] != "received" {
+		t.Fatalf("only the receipt is sent: %v", acks)
+	}
+}
+
+func TestCommandsHandledWhenSubscribeOpensTheConnection(t *testing.T) {
+	f := newWSFake(t, func(ctx context.Context, n int, c *wsConn) {
+		sub := c.await(ctx, "subscribe")
+		c.send(ctx, map[string]any{"type": "subscribed", "id": sub["id"]})
+		c.send(ctx, map[string]any{"type": "command", "command": map[string]any{"id": "c1", "name": "x", "state": "DISPATCHED"}})
+	})
+	c := f.client(t, nil)
+	ran := make(chan struct{})
+	c.Commands.Handle("x", func(ctx context.Context, cmd *Command) (any, error) { close(ran); return nil, nil })
+	if _, err := c.Telemetry.Subscribe(context.Background(), "energy.metrics", SubscribeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ran:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a command that arrives before Start must reach its handler")
+	}
+}
+
+func TestHandlerMayUseClientWhileClosing(t *testing.T) {
+	f := newWSFake(t, func(ctx context.Context, n int, c *wsConn) {
+		c.send(ctx, map[string]any{"type": "command", "command": map[string]any{"id": "c1", "name": "slow", "state": "DISPATCHED"}})
+	})
+	c := f.client(t, nil)
+	started := make(chan struct{})
+	var callErr error
+	c.Commands.Handle("slow", func(ctx context.Context, cmd *Command) (any, error) {
+		close(started)
+		time.Sleep(200 * time.Millisecond) // Close is draining by now
+		_, callErr = c.Whoami(ctx)
+		return nil, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-started; cancel() }()
+	if err := c.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if errors.Is(callErr, ErrClosed) {
+		t.Fatal("a running handler must still be able to use the client during the drain")
+	}
+	if _, err := c.Whoami(context.Background()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("after close: %v", err)
+	}
+}
+
+func TestSubscribeFailsWhenConnectionRefused(t *testing.T) {
+	f := newWSFake(t, func(ctx context.Context, n int, c *wsConn) {})
+	for i := 1; i <= 5; i++ {
+		f.refuse[i] = 401
+	}
+	c := f.client(t, func(cfg *Config) { cfg.Timeout = 4 * time.Second })
+	start := time.Now()
+	_, err := c.Telemetry.Subscribe(context.Background(), "energy.metrics", SubscribeOptions{})
+	if !errors.Is(err, ErrAuthentication) {
+		t.Fatalf("want ErrAuthentication, got %v", err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("Subscribe waited %v instead of failing at once", time.Since(start))
 	}
 }

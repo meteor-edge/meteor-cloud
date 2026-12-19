@@ -50,8 +50,9 @@ type Client struct {
 
 	live *live
 
-	mu     sync.Mutex
-	closed bool
+	mu      sync.Mutex
+	closing bool // Close was called
+	closed  bool // calls are refused
 }
 
 // FromEnv creates a client from the METEORCLOUD_* environment variables.
@@ -119,11 +120,6 @@ func (c *Client) Start() error {
 	if err := c.checkOpen(); err != nil {
 		return err
 	}
-	if c.Commands.hasHandlers() {
-		c.live.mu.Lock()
-		c.live.onCommand = c.Commands.onCommand
-		c.live.mu.Unlock()
-	}
 	return c.live.start()
 }
 
@@ -149,13 +145,18 @@ const DrainTimeout = 10 * time.Second
 // Stop a client from a handler by cancelling the context given to Run.
 func (c *Client) Close() error {
 	c.mu.Lock()
-	if c.closed {
+	if c.closing {
 		c.mu.Unlock()
 		return nil
 	}
+	c.closing = true
+	c.mu.Unlock()
+	// Handlers still running may use the client (publish a result, query), so
+	// calls are refused only after the drain.
+	c.Commands.drain(DrainTimeout)
+	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
-	c.Commands.drain(DrainTimeout)
 	c.live.close()
 	c.http.client.CloseIdleConnections()
 	return nil

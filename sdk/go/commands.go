@@ -200,24 +200,26 @@ func (cm *Commands) Call(ctx context.Context, application, name string, payload 
 }
 
 // Handle registers the handler for commands called name. "*" handles every
-// command without a handler of its own. Handling starts with Client.Start or
-// Client.Run.
+// command without a handler of its own. Commands are taken once the live
+// connection is up (Client.Start, Client.Run, or a Subscribe); register
+// handlers before that. Until a handler exists, commands are left to
+// MeteorCloud, which delivers them again.
 func (cm *Commands) Handle(name string, fn HandlerFunc) {
 	cm.mu.Lock()
 	cm.handlers[name] = fn
 	cm.mu.Unlock()
 }
 
-func (cm *Commands) hasHandlers() bool {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
-	return len(cm.handlers) > 0
-}
-
 // onCommand is called by the live connection for each delivered command. It
 // must not block the connection.
 func (cm *Commands) onCommand(cmd Command) {
 	cm.mu.Lock()
+	if len(cm.handlers) == 0 {
+		// Nothing registered (yet): leave it unacknowledged, MeteorCloud
+		// delivers it again.
+		cm.mu.Unlock()
+		return
+	}
 	if cm.closing || cm.running[cmd.ID] {
 		// Closing: a new command is left unacknowledged and MeteorCloud delivers
 		// it again to the next connection.
@@ -325,9 +327,16 @@ func (cm *Commands) remember(o outcome) {
 // received tells MeteorCloud the command arrived; false means do not run it.
 // Only a clear refusal stops the command. When the answer is lost the service
 // may have recorded the receipt and will not send the command again, so it runs.
+// When the answer shows the command already moved past RECEIVED (another
+// instance took it, or it ended), it does not run.
 func (cm *Commands) received(cmd *Command) bool {
-	err := cm.ackErr(cmd.ID, "received", nil, "")
+	var answer Command
+	err := cm.ackErr(cmd.ID, "received", nil, "", &answer)
 	if err == nil {
+		if answer.State != "" && answer.State != StateReceived {
+			cm.c.log.Warn("meteorcloud: command already "+answer.State+" on MeteorCloud; not running it", "command_id", cmd.ID)
+			return false
+		}
 		return true
 	}
 	for _, refusal := range []error{ErrAuthentication, ErrPermission, ErrNotFound, ErrValidation} {
@@ -341,12 +350,16 @@ func (cm *Commands) received(cmd *Command) bool {
 }
 
 func (cm *Commands) ack(id, status string, result json.RawMessage, errText string) {
-	if err := cm.ackErr(id, status, result, errText); err != nil {
+	if err := cm.ackErr(id, status, result, errText, nil); err != nil {
 		cm.c.log.Warn("meteorcloud: command acknowledgement failed", "command_id", id, "status", status, "error", err)
 	}
 }
 
-func (cm *Commands) ackErr(id, status string, result json.RawMessage, errText string) error {
+func (cm *Commands) ackErr(id, status string, result json.RawMessage, errText string, answer *Command) error {
+	var out any // stays an untyped nil without an answer
+	if answer != nil {
+		out = answer
+	}
 	body := map[string]any{"status": status}
 	if result != nil {
 		body["result"] = result
@@ -357,7 +370,7 @@ func (cm *Commands) ackErr(id, status string, result json.RawMessage, errText st
 		}
 		body["error"] = errText
 	}
-	return cm.c.http.request(cm.ctx, http.MethodPost, "/v1/commands/"+url.PathEscape(id)+"/ack", nil, body, nil)
+	return cm.c.http.request(cm.ctx, http.MethodPost, "/v1/commands/"+url.PathEscape(id)+"/ack", nil, body, out)
 }
 
 // drain stops taking commands, waits up to timeout for running handlers, then
