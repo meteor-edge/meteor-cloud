@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -311,5 +312,22 @@ func TestLoadCaseRefusesNegativeGapIndexes(t *testing.T) {
 	}
 	if _, err := LoadCase(p); err == nil || !strings.Contains(err.Error(), "between") {
 		t.Fatalf("want an error about gap.between, got %v", err)
+	}
+}
+
+func TestWaitTokenStopsAtTheCaseDeadline(t *testing.T) {
+	stall := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-stall }))
+	defer srv.Close()
+	defer close(stall)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	s := &realServer{direct: srv.URL, ctx: ctx}
+	start := time.Now()
+	if err := s.waitToken("t", true); err == nil {
+		t.Fatal("want an error from a stalled probe")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("waitToken ran %s past a 300ms case deadline", d)
 	}
 }
