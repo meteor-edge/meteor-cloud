@@ -4,7 +4,7 @@ The data plane lets applications publish data, subscribe to live data, query his
 
 | I want to | Read |
 | --- | --- |
-| Write an application | [SDK guide](../../sdk/python/README.md) |
+| Write an application, pick a language, release an SDK | [SDKs](sdks.md) |
 | Register applications, permissions and credentials | [Applications and credentials](applications.md) |
 | Run, configure, monitor and troubleshoot it | [Operations](operations.md) |
 | Understand how device MQTT reaches the control plane (`data-plane` service, shared subscription, backpressure) | [MQTT forwarder](mqtt-forwarder.md) |
