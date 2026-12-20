@@ -50,7 +50,7 @@ These folders have their own `AGENTS.md`: read it before you work there. `src/co
 | `sdk/go/` | Public Go SDK (own `go.mod`, standard library first). Same rules as `sdk/python/`. |
 | `sdk/typescript/` | Public Node.js SDK `@meteorcloud/sdk` (Node 22, no runtime dependencies). Same rules as `sdk/python/`. |
 | `sdk/cpp/` | Public C++17 SDK for Linux (CMake; libcurl and nlohmann/json only). Same rules as `sdk/python/`. |
-| `sdk/conformance/` | Shared cases every SDK must pass (`make sdk-conformance`). A behaviour change in one SDK gets a case here and a runner change in every SDK. |
+| `sdk/conformance/` | Shared cases every SDK must pass (`make sdk-conformance`). A behaviour change in one SDK gets a case here and a runner change in every SDK. Releases: tag `sdk/<go\|typescript\|cpp>/v<version>` from master, never marked latest ([SDKs](docs/data-plane/sdks.md)). |
 | `src/device-plane/agent-go/` | `meteorcli` on the device (Go, the released agent from 0.5.0). Contract: `contracts/device-agent-v1.md`. Standard library first; no imports from `src/data-plane/go/internal`. First-boot and OS image scripts in `packaging/firstboot/`; A/B OS images (Mender default, Kairos optional) in `packaging/os-image/` and `scripts/os-image/` ([OS updates](docs/fleet/os-updates.md)). See `docs/meteorcli.md` and `docs/meteorcli-go.md`. |
 | `src/device-plane/gateway/` | Host process: poll `/internal/connectivity/*`, `wg set`. HTTP only. |
 | `deploy/` | Images, Compose, Ansible, Helm, env. Not business logic. |

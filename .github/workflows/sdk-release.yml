@@ -1,0 +1,249 @@
+# Release an SDK when its tag is pushed. One tag per SDK and version:
+#
+#   sdk/go/v0.1.0          Go module (the tag is the release; proxy.golang.org is warmed)
+#   sdk/typescript/v0.1.0  npm package @meteorcloud/sdk, published with signed provenance
+#   sdk/cpp/v0.1.0         source tarball meteorcloud-cpp-0.1.0.tar.gz + SHA256SUMS
+#
+# Each also gets a GitHub Release that is never marked "latest": devices download the
+# agent from releases/latest/download, so that marker stays on the agent-v* releases.
+#
+# Before tagging, bump the version in every place scripts/sdk_versions.py lists (CI
+# checks they agree) and merge to master. Then, from master:
+#   git tag sdk/go/v0.1.0 && git push origin sdk/go/v0.1.0
+# The tag must be on master and match the files, and the SDK's tests and conformance
+# cases must pass, or nothing is published. Go and TypeScript versions with a suffix
+# (0.2.0-rc.1) are pre-releases (npm dist-tag "next"); C++ has none. Steps for the first npm release: docs/data-plane/sdks.md.
+name: SDK release
+
+on:
+  push:
+    tags:
+      - "sdk/go/v*"
+      - "sdk/typescript/v*"
+      - "sdk/cpp/v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    outputs:
+      sdk: ${{ steps.tag.outputs.sdk }}
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Tag matches the files and is on master
+        id: tag
+        run: |
+          python3 scripts/sdk_versions.py --tag "$GITHUB_REF_NAME" > tag.txt
+          cat tag.txt && cat tag.txt >> "$GITHUB_OUTPUT"
+          case "$GITHUB_REF_NAME" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "error: $GITHUB_REF_NAME ($GITHUB_SHA) is not on master" >&2
+            exit 1
+          fi
+
+  test:
+    name: Test ${{ needs.check.outputs.sdk }} ${{ needs.check.outputs.version }}
+    needs: check
+    runs-on: ubuntu-latest
+    env:
+      SDK: ${{ needs.check.outputs.sdk }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/data-plane/go/go.mod
+          cache-dependency-path: |
+            src/data-plane/go/go.sum
+            sdk/conformance/go.sum
+            sdk/go/go.sum
+      - uses: actions/setup-node@v7
+        if: needs.check.outputs.sdk == 'typescript'
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - name: Install the C++ build tools
+        if: needs.check.outputs.sdk == 'cpp'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake libcurl4-openssl-dev nlohmann-json3-dev libgtest-dev
+      - name: SDK tests
+        run: |
+          case "$SDK" in
+            go) make sdk-go-test ;;
+            typescript) (cd sdk/typescript && npm ci) && make sdk-ts-test ;;
+            cpp) make sdk-cpp-test ;;
+          esac
+      - name: Conformance cases
+        run: make sdk-conformance SDKS="$SDK"
+
+  go:
+    name: Release the Go module
+    needs: [check, test]
+    if: needs.check.outputs.sdk == 'go'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+    steps:
+      - name: GitHub Release (not latest)
+        run: |
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+          else
+            flags=(--latest=false)
+            [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
+            gh release create "$TAG" -R "$REPO" --verify-tag "${flags[@]}" --title "Go SDK $VERSION" --notes \
+              "go get github.com/${REPO,,}/sdk/go@v$VERSION
+
+          Guide: https://github.com/$REPO/blob/$TAG/sdk/go/README.md"
+          fi
+      - name: Make the version known to proxy.golang.org
+        run: |
+          # The proxy fetches the module from GitHub on the first request for it.
+          for i in 1 2 3 4 5; do
+            if curl -fsS "https://proxy.golang.org/github.com/${REPO,,}/sdk/go/@v/v$VERSION.info"; then exit 0; fi
+            sleep $((i * 10))
+          done
+          echo "::warning::proxy.golang.org does not list v$VERSION yet; go get still works and fetches it on demand"
+
+  npm-pack:
+    name: Pack @meteorcloud/sdk
+    needs: [check, test]
+    if: needs.check.outputs.sdk == 'typescript'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/typescript
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Build and pack
+        # Here, not in the publish job: no dependency code runs where the OIDC token can be minted.
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          cp ../../LICENSE .
+          npm pack --json > ../pack.json
+          node -e 'const [p] = require("../pack.json"); console.log(p.files.map(f => f.path).join("\n")); if (!p.files.some(f => f.path === "dist/index.js")) process.exit(1)'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: sdk/typescript/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  npm:
+    name: Publish @meteorcloud/sdk to npm
+    needs: [check, npm-pack]
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write # npm trusted publishing and provenance
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          registry-url: https://registry.npmjs.org
+      - name: npm 11.5.1 or newer (trusted publishing)
+        run: npm install -g --ignore-scripts npm@11.21.3 && npm --version
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+      - name: Publish
+        env:
+          # Only for the very first publish, before the trusted publisher is set up on
+          # npmjs.com (docs/data-plane/sdks.md). Without it npm uses this workflow's OIDC token.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          pkg="$(ls ./*.tgz)"
+          name="$(tar -xOzf "$pkg" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')"
+          if [[ "$(npm view "$name@$VERSION" version 2>/dev/null)" == "$VERSION" ]]; then
+            echo "$name@$VERSION is already on npm"
+            exit 0
+          fi
+          dist_tag=latest
+          [[ "$PRERELEASE" == "true" ]] && dist_tag=next
+          npm publish "$pkg" --provenance --access public --tag "$dist_tag"
+      - name: GitHub Release (not latest)
+        run: |
+          flags=(--latest=false)
+          [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$REPO" --clobber ./*.tgz
+          else
+            gh release create "$TAG" -R "$REPO" --verify-tag "${flags[@]}" --title "TypeScript SDK $VERSION" --notes \
+              "npm install @meteorcloud/sdk@$VERSION
+
+          Guide: https://github.com/$REPO/blob/$TAG/sdk/typescript/README.md" ./*.tgz
+          fi
+
+  cpp:
+    name: Release the C++ source tarball
+    needs: [check, test]
+    if: needs.check.outputs.sdk == 'cpp'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.check.outputs.version }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the tarball
+        run: scripts/sdk-cpp-tarball.sh "$VERSION" dist
+      - name: Build and test from the tarball
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake libcurl4-openssl-dev nlohmann-json3-dev libgtest-dev
+          mkdir /tmp/unpacked && tar -xzf "dist/meteorcloud-cpp-$VERSION.tar.gz" -C /tmp/unpacked
+          src="/tmp/unpacked/meteorcloud-cpp-$VERSION"
+          cmake -S "$src" -B /tmp/build -DCMAKE_BUILD_TYPE=Release -DMETEORCLOUD_WERROR=ON
+          cmake --build /tmp/build -j"$(nproc)"
+          METEORCLOUD_SKIP_INTEGRATION=1 ctest --test-dir /tmp/build --output-on-failure
+          sudo cmake --install /tmp/build
+      - name: GitHub Release (not latest)
+        run: |
+          flags=(--latest=false)
+          [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$REPO" --clobber dist/*
+          else
+            gh release create "$TAG" -R "$REPO" --verify-tag "${flags[@]}" --title "C++ SDK $VERSION" --notes \
+              "Source tarball for CMake (\`find_package(meteorcloud)\`). Check it with \`sha256sum -c SHA256SUMS\`.
+
+          Guide: https://github.com/$REPO/blob/$TAG/sdk/cpp/README.md" dist/*
+          fi

@@ -1,4 +1,4 @@
-.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test sdk-test sdk-go-test sdk-ts-test sdk-cpp-test sdk-conformance console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
+.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test sdk-test sdk-go-test sdk-ts-test sdk-cpp-test sdk-versions sdk-conformance console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
 
 COMPOSE_DIR := deploy/compose
 # Bundled broker service the dev targets restart: mosquitto (default), emqx, or vernemq.
@@ -245,6 +245,9 @@ sdk-cpp-test: ## Run C++ SDK tests (CMake build, unit, example and integration t
 		-DMETEORCLOUD_BUILD_TESTS=ON -DMETEORCLOUD_BUILD_EXAMPLES=ON -DMETEORCLOUD_BUILD_CONFORMANCE=ON
 	cmake --build $(CPP_BUILD) -j
 	ctest --test-dir $(CPP_BUILD) --output-on-failure
+
+sdk-versions: ## Check that every place naming an SDK version agrees (scripts/sdk_versions.py)
+	python scripts/sdk_versions.py
 
 sdk-conformance: ## Run the shared SDK conformance cases for each SDK in SDKS (default: python go typescript cpp; needs Go, Node and the C++ build tools)
 	cd $(CONFORMANCE_DIR) && go vet ./... && go test -race ./...

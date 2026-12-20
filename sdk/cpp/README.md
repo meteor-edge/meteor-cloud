@@ -5,9 +5,12 @@ Publish, query, aggregate and subscribe to application data and exchange command
 - C++17, Linux (x86_64, arm64 and armv7 are built and tested in CI). CMake 3.16 or newer.
 - Dependencies: [libcurl](https://curl.se/libcurl/) for HTTP and TLS (CI tests 7.88 and 8.5), [nlohmann/json](https://github.com/nlohmann/json) 3.9+ for JSON. Tests use GoogleTest.
 
+Download `meteorcloud-cpp-<version>.tar.gz` and `SHA256SUMS` from a `sdk/cpp/v<version>` [release](https://github.com/meteor-edge/meteor-cloud/releases) ([how SDKs are released](../../docs/data-plane/sdks.md#releasing-an-sdk)), or use `sdk/cpp` from a checkout:
+
 ```bash
 sudo apt-get install cmake g++ libcurl4-openssl-dev nlohmann-json3-dev   # Debian, Ubuntu, Raspberry Pi OS
-cmake -S sdk/cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release -DMETEORCLOUD_BUILD_TESTS=OFF
+sha256sum -c SHA256SUMS && tar -xzf meteorcloud-cpp-0.1.0.tar.gz        # or: cd into a checkout and use sdk/cpp
+cmake -S meteorcloud-cpp-0.1.0 -B build/cpp -DCMAKE_BUILD_TYPE=Release -DMETEORCLOUD_BUILD_TESTS=OFF
 cmake --build build/cpp -j && sudo cmake --install build/cpp
 ```
 

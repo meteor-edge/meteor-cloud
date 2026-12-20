@@ -9,6 +9,8 @@ Publish, query, aggregate and subscribe to application data and exchange command
 npm install @meteorcloud/sdk
 ```
 
+Releases are tags `sdk/typescript/v<version>`, published to npm with provenance ([how SDKs are released](../../docs/data-plane/sdks.md#releasing-an-sdk)). Before the first one is out, build from a checkout: `cd sdk/typescript && npm ci && npm run build && npm pack`, then `npm install ./meteorcloud-sdk-0.1.0.tgz` in your project.
+
 ## Quick start
 
 ```ts

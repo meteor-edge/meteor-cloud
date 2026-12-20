@@ -6,8 +6,10 @@ Publish, query, aggregate and subscribe to application data and exchange command
 - One dependency: [`github.com/coder/websocket`](https://github.com/coder/websocket) (ISC) for the live connection.
 
 ```bash
-go get github.com/meteor-edge/meteor-cloud/sdk/go
+go get github.com/meteor-edge/meteor-cloud/sdk/go@latest
 ```
+
+Releases are tags `sdk/go/v<version>` ([how SDKs are released](../../docs/data-plane/sdks.md#releasing-an-sdk)).
 
 ## Quick start
 
