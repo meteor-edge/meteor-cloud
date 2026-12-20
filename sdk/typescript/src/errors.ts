@@ -3,6 +3,7 @@
  * test the class with `instanceof`. Errors that came from the service carry its
  * machine-readable `code` (for example `forbidden_stream`) and the HTTP `status`.
  */
+import type { Command } from "./models.js";
 
 export interface ErrorOptions {
   code?: string;
@@ -61,3 +62,16 @@ export function errorFromResponse(status: number, code: string, message: string)
   if (status >= 500) return new UnavailableError(text, options);
   return new ValidationError(text, options);
 }
+
+/** A command ended in a state other than SUCCEEDED (`code` is that state in lower case). */
+export class CommandError extends MeteorCloudError {
+  /** The command as last seen. */
+  readonly command: Command | undefined;
+  constructor(message: string, options: ErrorOptions & { command?: Command } = {}) {
+    super(message, options);
+    this.command = options.command;
+  }
+}
+
+/** Waiting for a command took longer than allowed. It is also a CommandError. */
+export class CommandTimeoutError extends CommandError {}

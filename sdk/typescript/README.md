@@ -1,10 +1,9 @@
 # MeteorCloud SDK for TypeScript and Node.js
 
-Publish, query and aggregate application data from Node.js programs on edge devices and in the cloud. It speaks the same protocol ([data plane v1](../../contracts/data-plane-v1.md)) and passes the same [conformance cases](../conformance/README.md) as the Python and Go SDKs.
+Publish, query, aggregate and subscribe to application data and exchange commands from Node.js programs on edge devices and in the cloud. It speaks the same protocol ([data plane v1](../../contracts/data-plane-v1.md)) and passes the same [conformance cases](../conformance/README.md) as the Python and Go SDKs.
 
 - Package `@meteorcloud/sdk`, ES module with type definitions, Node.js 22 or newer.
 - No runtime dependencies: only the Node.js standard library.
-- Live subscriptions and commands come in the next release.
 
 ```bash
 npm install @meteorcloud/sdk
@@ -69,6 +68,40 @@ const buckets = await client.telemetry.aggregate("heating.metrics", {
 
 Events have `id, stream, kind, type, time, seq, deviceId, application, environment, data` (camelCase; `data` is the published object).
 
+## Live data
+
+```ts
+const sub = await client.telemetry.subscribe("heating.*", { deviceId: "dev-1" }); // PermissionDeniedError when not allowed
+for await (const ev of sub) {
+  console.log(ev.deviceId, ev.stream, ev.data);
+}
+// or: const ev = await sub.next(AbortSignal.timeout(5000));
+sub.close();
+```
+
+`*` matches one name segment, a trailing `**` one or more. All subscriptions share one WebSocket, which reconnects with backoff and subscribes again by itself; after close 4401 it reads the token file again first. Events published while it was down are not replayed: read them with `query`. Each subscription buffers `subscriptionBuffer` events (1000); when the buffer is full the SDK stops reading instead of dropping. While it is full the other subscriptions and commands of the client wait too, so read every subscription promptly. A reader that stays too slow is disconnected by MeteorCloud (4008), and the SDK reconnects. A refusal after a reconnect (the permission was removed) ends the subscription with that error.
+
+## Commands
+
+```ts
+// Send and wait for the result:
+const result = await client.commands.call("thermostat", "set_setpoint", { setpoint_c: 21 }, { timeoutSeconds: 30 });
+
+// Or in two steps:
+const cmd = await client.commands.send("thermostat", "set_setpoint", { setpoint_c: 21 }, { deviceId: "dev-1" });
+const done = await client.commands.wait(cmd.id, { timeoutSeconds: 60 });
+
+// Handle commands sent to this application (it needs receive_commands):
+client.commands.handle("set_setpoint", (cmd) => {
+  const c = cmd.payload["setpoint_c"];
+  if (typeof c !== "number") throw new Error("setpoint_c must be a number"); // the command ends FAILED with this text
+  return { setpoint_c: c }; // the command result
+});
+await client.run(); // handles commands until Ctrl+C (or run({ signal })), then closes the client
+```
+
+The SDK acknowledges `received` before a handler runs and `succeeded` or `failed` after it. A command can be delivered more than once, so handlers must be safe to repeat; a command that already finished in this process is acknowledged again without running twice. When the answer to `received` shows the command already moved on (an instance is executing or finished it, or it timed out), the handler does not run. Without a `deviceId`, every connected instance of the application gets the command, and instances that receive it at the same moment may each run it: target one device, or make the handler safe to run twice. Register handlers before the live connection opens (`start`, `run` or the first `subscribe`). At most 8 handlers run at once. `close` gives running handlers 10 s to finish, and they can still use the client meanwhile. `call` throws `CommandError` (code `failed` or `timeout`) when the command does not succeed, and `wait` throws `CommandTimeoutError` when it runs out of time.
+
 ## Errors
 
 Every error is a `MeteorCloudError` with the service's `code` and the HTTP `status`. Test the class with `instanceof`:
@@ -77,19 +110,23 @@ Every error is a `MeteorCloudError` with the service's `code` and the HTTP `stat
 | --- | --- |
 | `ConfigurationError` | Endpoint or token missing, malformed or unreadable |
 | `AuthenticationError` | Token invalid, expired or revoked (401) |
-| `PermissionDeniedError` | Not allowed on this stream (403) |
+| `PermissionDeniedError` | Not allowed on this stream or command (403) |
 | `ValidationError` | Refused as invalid; repeating it will not help (400, 413) |
 | `NotFoundError` | 404 |
 | `RateLimitedError` | 429 until the retry time ran out |
 | `UnavailableError` | Unreachable, 5xx or 503 until the retry time ran out. Publishing again is safe |
 | `PublishError` | One message rejected; `code` says why |
-| `ClosedError` | The client was closed |
+| `CommandError`, `CommandTimeoutError` | A command did not succeed, or waiting for it ran out of time |
+| `ClosedError` | The client or subscription was closed |
 
 Network errors, 429, 502, 503 and 504 are retried with exponential backoff and full jitter, honouring `Retry-After` (at most 30 s), until the retry time runs out. A 401 right after the token was loaded or changed is retried for up to 15 s, because a new token can take a moment to reach the data plane.
 
 ## Examples
 
 - [`examples/heating-sim`](examples/heating-sim): the TypeScript version of the Python heating simulator, heat pumps publishing `heating.metrics` and `heating.events` so the console's App data charts can be checked.
+- [`examples/thermostat`](examples/thermostat/thermostat.ts): subscribes to `heating.metrics` live and answers `set_setpoint` commands.
+
+The live connection uses a small built-in WebSocket client (`src/ws.ts`) instead of the Node.js global `WebSocket`, because that one cannot send the `Authorization` header, use `METEORCLOUD_CA_FILE` or report the HTTP status of a refused upgrade.
 
 ## Tests
 

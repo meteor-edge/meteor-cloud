@@ -1,6 +1,7 @@
 import { PublishError, UnavailableError, ValidationError } from "./errors.js";
 import { messageId } from "./ids.js";
 import { eventFromWire, type Bucket, type Event, type Message, type Page, type PublishResult } from "./models.js";
+import type { Live, SubscribeOptions, Subscription } from "./live.js";
 import type { Query, Transport } from "./transport.js";
 
 /** Most messages in one publish request; publishMany splits longer lists. */
@@ -59,6 +60,7 @@ interface WireMessage {
 /** Internal view of the client the streams need. */
 export interface StreamsHost {
   readonly http: Transport;
+  readonly live: Live;
   checkOpen(): void;
 }
 
@@ -233,6 +235,24 @@ export class Streams {
       if (!page.nextCursor) return;
       cursor = page.nextCursor;
     }
+  }
+
+  /**
+   * Receives messages as they are stored. `stream` may be a pattern: `*` matches
+   * one name segment and a trailing `**` one or more (`energy.*`, `alerts.**`).
+   * Resolves once MeteorCloud confirms the subscription; a refusal throws
+   * PermissionDeniedError or ValidationError, and a refused connection
+   * AuthenticationError. If MeteorCloud cannot be reached in time the
+   * subscription is returned anyway and becomes active once it is.
+   *
+   * ```ts
+   * const sub = await client.telemetry.subscribe("heating.*", { deviceId: "dev-1" });
+   * for await (const ev of sub) console.log(ev.data);
+   * ```
+   */
+  async subscribe(stream: string, options: SubscribeOptions = {}): Promise<Subscription> {
+    this.host.checkOpen();
+    return this.host.live.subscribe(this.kind, stream, options);
   }
 
   /** Aggregates a field over time buckets. Empty buckets are left out. */
