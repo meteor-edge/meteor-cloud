@@ -1,6 +1,6 @@
 # Application data plane
 
-The data plane lets applications publish data, subscribe to live data, query history and exchange commands. Applications use an SDK ([Python](../../sdk/python/README.md), [Go](../../sdk/go/README.md)) and never see a broker, a database or a topic.
+The data plane lets applications publish data, subscribe to live data, query history and exchange commands. Applications use an SDK ([Python](../../sdk/python/README.md), [Go](../../sdk/go/README.md), [TypeScript](../../sdk/typescript/README.md)) and never see a broker, a database or a topic.
 
 | I want to | Read |
 | --- | --- |

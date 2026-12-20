@@ -67,6 +67,8 @@ jobs:
           cache-dependency-path: src/data-plane/go/go.sum
       - name: Console (npm production packages)
         run: python scripts/check_licenses.py --npm console/package-lock.json
+      - name: TypeScript SDK (npm production packages; it has none)
+        run: python scripts/check_licenses.py --npm sdk/typescript/package-lock.json
       - name: Python services and SDK
         run: |
           python -m venv /tmp/licences
