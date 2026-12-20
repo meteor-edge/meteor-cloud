@@ -189,4 +189,33 @@ Identity Identity::from_json(const Json& j) {
   return id;
 }
 
+Command Command::from_json(const Json& j) {
+  Command c;
+  if (!j.is_object()) return c;
+  c.id = str(j, "id");
+  c.organization_id = str(j, "organization_id");
+  c.application_id = str(j, "application_id");
+  c.application = str(j, "application");
+  c.device_id = str(j, "device_id");
+  c.name = str(j, "name");
+  if (auto it = j.find("payload"); it != j.end() && it->is_object()) c.payload = *it;
+  c.state = str(j, "state");
+  c.issued_by = str(j, "issued_by");
+  c.idempotency_key = str(j, "idempotency_key");
+  auto num = [&](const char* k) {
+    auto it = j.find(k);
+    return it != j.end() && it->is_number_integer() ? it->get<int>() : 0;
+  };
+  c.attempts = num("attempts");
+  c.max_attempts = num("max_attempts");
+  c.timeout_seconds = num("timeout_seconds");
+  c.created_at = time_of(j, "created_at");
+  c.updated_at = time_of(j, "updated_at");
+  c.expires_at = time_of(j, "expires_at");
+  c.completed_at = time_of(j, "completed_at");
+  if (auto it = j.find("result"); it != j.end() && it->is_object()) c.result = *it;
+  c.error = str(j, "error");
+  return c;
+}
+
 }  // namespace meteorcloud

@@ -97,4 +97,31 @@ struct Identity {
   static Identity from_json(const Json& j);
 };
 
+/** A command as MeteorCloud reports it. States: PENDING, DISPATCHED, RECEIVED, EXECUTING, SUCCEEDED, FAILED, TIMEOUT. */
+struct Command {
+  std::string id;
+  std::string organization_id;
+  std::string application_id;
+  /** The target application. */
+  std::string application;
+  std::string device_id;  // empty when not for one device
+  std::string name;
+  Json payload = Json::object();
+  std::string state;
+  std::string issued_by;
+  std::string idempotency_key;
+  int attempts = 0;
+  int max_attempts = 0;
+  int timeout_seconds = 0;
+  std::optional<Time> created_at, updated_at, expires_at, completed_at;
+  /** Set once it SUCCEEDED with a result. */
+  std::optional<Json> result;
+  /** Why it FAILED. */
+  std::string error;
+
+  /** Whether it reached a final state: SUCCEEDED, FAILED or TIMEOUT. */
+  bool done() const { return state == "SUCCEEDED" || state == "FAILED" || state == "TIMEOUT"; }
+  static Command from_json(const Json& j);
+};
+
 }  // namespace meteorcloud

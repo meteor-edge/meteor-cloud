@@ -1,6 +1,6 @@
 # MeteorCloud SDK for C++
 
-Publish, query and aggregate application data from C++17 programs on Linux edge devices and in the cloud. It speaks the same protocol ([data plane v1](../../contracts/data-plane-v1.md)) and passes the same [conformance cases](../conformance/README.md) as the Python, Go and TypeScript SDKs.
+Publish, query and aggregate application data and exchange commands from C++17 programs on Linux edge devices and in the cloud. It speaks the same protocol ([data plane v1](../../contracts/data-plane-v1.md)) and passes the same [conformance cases](../conformance/README.md) as the Python, Go and TypeScript SDKs.
 
 - C++17, Linux (x86_64, arm64 and armv7 are built and tested in CI). CMake 3.16 or newer.
 - Dependencies: [libcurl](https://curl.se/libcurl/) for HTTP and TLS (CI tests 7.88 and 8.5), [nlohmann/json](https://github.com/nlohmann/json) 3.9+ for JSON. Tests use GoogleTest.
@@ -90,6 +90,32 @@ auto buckets = client.telemetry().aggregate("heating.metrics", a);
 
 Events have `id, stream, kind, type, time, seq, device_id, application, environment, data` (`data` is the published object; a missing `device_id` or `environment` is an empty string).
 
+## Commands
+
+```cpp
+// Send and wait for the result (throws CommandError unless it SUCCEEDED):
+meteorcloud::CallOptions o;
+o.timeout = std::chrono::seconds(30);
+meteorcloud::Json result = client.commands().call("thermostat", "set_setpoint", {{"setpoint_c", 21}}, o);
+
+// Or in two steps:
+meteorcloud::SendOptions s;
+s.device_id = "dev-1";
+auto cmd = client.commands().send("thermostat", "set_setpoint", {{"setpoint_c", 21}}, s);
+auto done = client.commands().wait(cmd.id, std::chrono::seconds(60));  // CommandTimeoutError after 60 s
+
+// Handle commands sent to this application (it needs receive_commands):
+client.commands().handle("set_setpoint", [](const meteorcloud::Command& cmd) -> meteorcloud::Json {
+  auto c = cmd.payload.find("setpoint_c");
+  if (c == cmd.payload.end() || !c->is_number()) throw std::invalid_argument("setpoint_c must be a number");  // FAILED with this text
+  return {{"setpoint_c", *c}};  // the command result
+});
+client.run();  // handles commands until Ctrl+C or SIGTERM, then closes the client
+// or client.start() to handle them in the background while this thread does other work
+```
+
+Handlers get commands by polling `GET /v1/commands/pending` every `config.poll_interval` (2 s). The SDK acknowledges `received` before a handler runs and `succeeded` or `failed` after it. A command can be delivered more than once, so handlers must be safe to repeat; a command that already finished in this process is acknowledged again without running twice. When the answer to `received` shows the command already moved on (an instance is executing or finished it, or it timed out), the handler does not run. Without a `device_id`, any instance of the application may take the command, and instances that poll at the same moment may each run it: target one device, or make the handler safe to run twice. Up to 8 handlers run at once, each on its own thread. `close()` stops taking commands and gives running handlers 10 s to finish (they can still use the client, and `commands().closing()` tells them to hurry); it returns once they have.
+
 ## Errors
 
 Every error is a `meteorcloud::Error` with the service's `code()`, the HTTP `status()` and a `kind()`. Catch a subclass:
@@ -98,12 +124,13 @@ Every error is a `meteorcloud::Error` with the service's `code()`, the HTTP `sta
 | --- | --- |
 | `ConfigurationError` | Endpoint or token missing, malformed or unreadable |
 | `AuthenticationError` | Token invalid, expired or revoked (401) |
-| `PermissionDeniedError` | Not allowed on this stream (403) |
+| `PermissionDeniedError` | Not allowed on this stream or command (403) |
 | `ValidationError` | Refused as invalid; repeating it will not help (400, 413) |
 | `NotFoundError` | 404 |
 | `RateLimitedError` | 429 until the retry time ran out |
 | `UnavailableError` | Unreachable, 5xx or 503 until the retry time ran out. Publishing again is safe |
 | `PublishError` | One message rejected; `code()` says why |
+| `CommandError`, `CommandTimeoutError` | A command did not succeed (`code()` is `failed` or `timeout`, `command()` holds it), or waiting for it ran out of time |
 | `ClosedError` | The client was closed |
 
 Network errors, 429, 502, 503 and 504 are retried with exponential backoff and full jitter, honouring `Retry-After` (at most 30 s), until the retry time runs out. A 401 right after the token was loaded or changed is retried for up to 15 s, because a new token can take a moment to reach the data plane.
@@ -111,6 +138,7 @@ Network errors, 429, 502, 503 and 504 are retried with exponential backoff and f
 ## Examples
 
 - [`examples/heating-sim`](examples/heating-sim/README.md): the C++ version of the Python heating simulator, heat pumps publishing `heating.metrics` and `heating.events` so the console's App data charts can be checked.
+- [`examples/thermostat`](examples/thermostat/main.cpp): answers `set_setpoint` commands and warns about cold rooms in the latest `heating.metrics`.
 
 ## Tests
 

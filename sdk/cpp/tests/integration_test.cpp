@@ -19,6 +19,8 @@ class Integration : public ::testing::Test {
     plane = new Plane();
     plane->add_app("heating", {{"publish", {"heating.*"}}, {"read", {"heating.*"}}});
     plane->add_app("viewer", {{"read", {"heating.*"}}});
+    plane->add_app("meter", {{"receive_commands", true}});
+    plane->add_app("dashboard", {{"send_commands", {"meter"}}});
   }
   static void TearDownTestSuite() {
     delete plane;
@@ -33,6 +35,7 @@ class Integration : public ::testing::Test {
     c.endpoint = plane->endpoint();
     c.token = token;
     c.retry_time = seconds(3);
+    c.poll_interval = milliseconds(200);
     return std::make_unique<meteorcloud::Client>(c, meteorcloud::silent_logger());
   }
 
@@ -130,6 +133,36 @@ TEST_F(Integration, RefusesWhatTheApplicationMayNotDo) {
   meteorcloud::QueryOptions q;
   q.limit = 100000;
   EXPECT_THROW(heater->telemetry().query(heating::kMetricsStream, q), meteorcloud::ValidationError);
+}
+
+TEST_F(Integration, CommandsGoFromSenderToHandlerAndBack) {
+  auto meter = client(plane->token("meter", "dev-cmd"));
+  meter->commands().handle("set_setpoint", [](const meteorcloud::Command& c) -> Json {
+    return {{"setpoint_c", c.payload["setpoint_c"]}};
+  });
+  meter->commands().handle("explode", [](const meteorcloud::Command&) -> Json { throw std::runtime_error("valve stuck"); });
+  meter->start();
+  auto dash = client(plane->token("dashboard"));
+  meteorcloud::CallOptions o;
+  o.device_id = "dev-cmd";
+  o.timeout = seconds(10);
+  EXPECT_EQ(dash->commands().call("meter", "set_setpoint", {{"setpoint_c", 21}}, o), Json({{"setpoint_c", 21}}));
+  try {
+    dash->commands().call("meter", "explode", Json::object(), o);
+    FAIL() << "the command succeeded";
+  } catch (const meteorcloud::CommandError& e) {
+    EXPECT_EQ(e.code(), "failed");
+    EXPECT_NE(std::string(e.what()).find("valve stuck"), std::string::npos);
+  }
+  meteorcloud::SendOptions s;
+  s.idempotency_key = "k-1";
+  auto sent = dash->commands().send("meter", "set_setpoint", {{"setpoint_c", 19}}, s);
+  auto again = dash->commands().send("meter", "set_setpoint", {{"setpoint_c", 19}}, s);
+  EXPECT_EQ(again.id, sent.id);
+  EXPECT_EQ(dash->commands().wait(sent.id, seconds(10)).state, "SUCCEEDED");
+  EXPECT_THROW(meter->commands().send("dashboard", "x"), meteorcloud::PermissionDeniedError);
+  EXPECT_THROW(dash->commands().get("00000000-0000-0000-0000-000000000000"), meteorcloud::NotFoundError);
+  meter->close();
 }
 
 TEST_F(Integration, ARevokedTokenFailsWithAuthenticationError) {
