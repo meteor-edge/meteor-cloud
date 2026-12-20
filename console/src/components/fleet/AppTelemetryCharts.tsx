@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 
 import {
   getDeviceAppStreams,
@@ -11,7 +12,7 @@ import { ApiError } from "@/api/http";
 import { MetricChart, RangePicker } from "@/components/fleet/DeviceTelemetryCharts";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
-import { fieldSpec } from "@/lib/telemetry";
+import { createAlertLink, fieldSpec } from "@/lib/telemetry";
 
 /** The control plane serves at most this many fields per request. */
 const MAX_CHARTS_PER_STREAM = 16;
@@ -95,15 +96,23 @@ function StreamCharts({
           {fields.map((field) => {
             const series = byName.get(field) ?? { name: field, points: [] };
             return (
-              <MetricChart
-                key={field}
-                spec={fieldSpec(field, series)}
-                series={series}
-                start={data.start}
-                end={data.end}
-                bucketSeconds={data.bucket_seconds}
-                range={range}
-              />
+              <div key={field} className="space-y-1">
+                <MetricChart
+                  spec={fieldSpec(field, series)}
+                  series={series}
+                  start={data.start}
+                  end={data.end}
+                  bucketSeconds={data.bucket_seconds}
+                  range={range}
+                />
+                <Link
+                  to={createAlertLink(organizationId, stream, field, series)}
+                  className="text-xs text-meteor-cyan hover:underline"
+                  aria-label={`Create alert on ${stream.stream} ${field}`}
+                >
+                  Create alert
+                </Link>
+              </div>
             );
           })}
         </div>
