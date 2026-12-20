@@ -74,7 +74,10 @@ func match(path string, expected, actual any, diffs *[]string) {
 		}
 	case float64:
 		act, ok := actual.(float64)
-		if !ok || math.Abs(act-exp) > 1e-9*math.Max(1, math.Abs(exp)) {
+		// Whole numbers (sequence numbers, counts) compare exactly; others allow
+		// for rounding in computed values such as averages.
+		whole := exp == math.Trunc(exp) && act == math.Trunc(act)
+		if !ok || (whole && act != exp) || math.Abs(act-exp) > 1e-9*math.Max(1, math.Abs(exp)) {
 			fail("want %v, got %s", exp, short(actual))
 		}
 	default:
@@ -219,8 +222,6 @@ func length(v any) (int, bool) {
 		return len(x), true
 	case string:
 		return len(x), true
-	case nil:
-		return 0, true
 	}
 	return 0, false
 }
