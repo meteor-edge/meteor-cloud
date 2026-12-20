@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.applications.models import Application
 from app.audit.models import AuditEvent
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -202,6 +203,11 @@ class RuleService:
             device_type = self.session.get(DeviceType, type_id) if type_id else None
             if device_type is None or device_type.organization_id != organization_id:
                 problems.append(Problem("scope.device_type_id", "device type is not in this organization"))
+        if scope.get("application_id"):
+            app_id = _as_uuid(scope["application_id"])
+            application = self.session.get(Application, app_id) if app_id else None
+            if application is None or application.organization_id != organization_id:
+                problems.append(Problem("scope.application_id", "application is not in this organization"))
         for index, action in enumerate(definition.get("actions") or []):
             if action.get("type") == "command" and action.get("command") not in COMMAND_PERMISSIONS:
                 problems.append(

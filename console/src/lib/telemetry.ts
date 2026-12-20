@@ -100,3 +100,21 @@ export function fieldSpec(field: string, series: TelemetrySeries | undefined): M
     tickDigits: Math.min(6, stepDigits + 1),
   };
 }
+
+/** The rule editor, filled in for an alarm on one field of an app stream. */
+export function createAlertLink(
+  organizationId: string,
+  stream: { application_id: string; stream: string },
+  field: string,
+  series?: TelemetrySeries,
+): string {
+  const highs = (series?.points ?? []).map((p) => p.max).filter(Number.isFinite);
+  // Start just above the highest value seen in the range; the person adjusts it.
+  const value = highs.length ? String(Math.ceil(Math.max(...highs))) : "";
+  const params = new URLSearchParams({
+    app: stream.application_id,
+    stream: stream.stream,
+    c: `${field}:gt:${value}`,
+  });
+  return `/organizations/${organizationId}/rules/new?${params}`;
+}
