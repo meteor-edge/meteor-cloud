@@ -169,7 +169,8 @@ make data-api-test       # Go data plane: go vet + go test -race (set DATAPLANE_
 make sdk-test            # Python SDK against the real data plane binary (needs Go)
 make sdk-go-test         # Go SDK: gofmt, vet, go test -race (integration tests build the data plane)
 make sdk-ts-test         # TypeScript SDK: typecheck, vitest (needs Node 22; integration tests build the data plane)
-make sdk-conformance     # shared SDK conformance cases (sdk/conformance) for each SDK in SDKS (needs Go and Node)
+make sdk-cpp-test        # C++ SDK: CMake build, GoogleTest via ctest (needs cmake, libcurl, nlohmann/json, GoogleTest)
+make sdk-conformance     # shared SDK conformance cases (sdk/conformance) for each SDK in SDKS (needs Go, Node and the C++ build tools)
 make agent-test          # Go meteorcli: gofmt, vet, go test -race (same as agent-go-test)
 make agent-contract-test # Go meteorcli against contracts/device-agent-v1.md (needs Go, and Docker for Mosquitto)
 make console-test

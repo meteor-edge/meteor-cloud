@@ -1,4 +1,4 @@
-.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test sdk-test sdk-go-test sdk-ts-test sdk-conformance console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
+.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test sdk-test sdk-go-test sdk-ts-test sdk-cpp-test sdk-conformance console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
 
 COMPOSE_DIR := deploy/compose
 # Bundled broker service the dev targets restart: mosquitto (default), emqx, or vernemq.
@@ -31,7 +31,7 @@ SDK_DIR := sdk/python
 CONFORMANCE_DIR := sdk/conformance
 CONFORMANCE_BUILD := $(CURDIR)/build/conformance
 # SDKs checked by sdk-conformance, and the command that starts each one's runner.
-SDKS ?= python go typescript
+SDKS ?= python go typescript cpp
 # Every SDK must run every case (-require-all). An SDK still being built sets
 # CONFORMANCE_PARTIAL_<sdk> := 1 to allow skips.
 CONFORMANCE_RUNNER_python := python $(CURDIR)/sdk/python/tests/conformance_runner.py
@@ -39,6 +39,10 @@ CONFORMANCE_RUNNER_go := $(CONFORMANCE_BUILD)/runner-go
 GO_SDK_DIR := sdk/go
 TS_SDK_DIR := sdk/typescript
 CONFORMANCE_RUNNER_typescript := node $(CURDIR)/sdk/typescript/build/conformance/main.js
+CPP_SDK_DIR := sdk/cpp
+CPP_BUILD := $(CURDIR)/build/cpp
+CONFORMANCE_RUNNER_cpp := $(CONFORMANCE_BUILD)/cpp/meteorcloud-conformance-runner
+CONFORMANCE_PARTIAL_cpp := 1 # commands and live data come in the next PRs
 CONSOLE_DIR := console
 INSTALLER_DIR := infrastructure/installer
 INFRA_DIR := infrastructure
@@ -237,12 +241,20 @@ sdk-go-test: ## Run Go SDK tests (gofmt, vet, go test -race; integration tests b
 sdk-ts-test: ## Run TypeScript SDK tests (typecheck, vitest; integration tests build the data plane)
 	cd $(TS_SDK_DIR) && (test -d node_modules || npm ci) && npm run typecheck && npm test
 
-sdk-conformance: ## Run the shared SDK conformance cases for each SDK in SDKS (default: python go typescript; needs Go and Node)
+sdk-cpp-test: ## Run C++ SDK tests (CMake build, unit, example and integration tests; needs libcurl, nlohmann/json, GoogleTest)
+	cmake -S $(CPP_SDK_DIR) -B $(CPP_BUILD) -DCMAKE_BUILD_TYPE=Debug -DMETEORCLOUD_WERROR=ON \
+		-DMETEORCLOUD_BUILD_TESTS=ON -DMETEORCLOUD_BUILD_EXAMPLES=ON -DMETEORCLOUD_BUILD_CONFORMANCE=ON
+	cmake --build $(CPP_BUILD) -j
+	ctest --test-dir $(CPP_BUILD) --output-on-failure
+
+sdk-conformance: ## Run the shared SDK conformance cases for each SDK in SDKS (default: python go typescript cpp; needs Go, Node and the C++ build tools)
 	cd $(CONFORMANCE_DIR) && go vet ./... && go test -race ./...
 	cd $(DATA_API_DIR) && go build -o $(CONFORMANCE_BUILD)/dataplane ./cmd/dataplane
 	cd $(CONFORMANCE_DIR) && go build -o $(CONFORMANCE_BUILD)/conformance ./cmd/conformance
 	$(if $(filter go,$(SDKS)),cd $(GO_SDK_DIR) && go build -o $(CONFORMANCE_BUILD)/runner-go ./internal/cmd/conformance-runner)
 	$(if $(filter typescript,$(SDKS)),cd $(TS_SDK_DIR) && (test -d node_modules || npm ci) && npm run build:runner)
+	$(if $(filter cpp,$(SDKS)),cmake -S $(CPP_SDK_DIR) -B $(CONFORMANCE_BUILD)/cpp -DMETEORCLOUD_BUILD_TESTS=OFF -DMETEORCLOUD_BUILD_EXAMPLES=OFF && \
+		cmake --build $(CONFORMANCE_BUILD)/cpp -j --target meteorcloud-conformance-runner)
 	cd $(CONFORMANCE_DIR) && $(foreach sdk,$(SDKS),echo "== conformance: $(sdk)" && \
 		$(CONFORMANCE_BUILD)/conformance -dataplane $(CONFORMANCE_BUILD)/dataplane -runner "$(CONFORMANCE_RUNNER_$(sdk))" -v \
 		$(if $(CONFORMANCE_PARTIAL_$(sdk)),,-require-all) &&) true

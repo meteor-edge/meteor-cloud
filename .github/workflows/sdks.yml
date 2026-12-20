@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   conformance:
-    name: Conformance (harness, Python, Go and TypeScript SDKs)
+    name: Conformance (harness, Python, Go, TypeScript and C++ SDKs)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -51,13 +51,15 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: sdk/typescript/package-lock.json
-      - name: Install the Python SDK
-        run: python -m pip install -e "sdk/python[dev]"
+      - name: Install the Python SDK and the C++ build tools
+        run: |
+          python -m pip install -e "sdk/python[dev]"
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake libcurl4-openssl-dev nlohmann-json3-dev
       - name: Format (gofmt)
         working-directory: sdk/conformance
         run: test -z "$(gofmt -l .)"
       - name: Conformance
-        run: make sdk-conformance SDKS="python go typescript"
+        run: make sdk-conformance SDKS="python go typescript cpp"
 
   go:
     name: Go SDK (go test -race against the data plane)
@@ -96,3 +98,39 @@ jobs:
         run: npm ci
       - name: Test (typecheck, build, unit, integration and example tests)
         run: make sdk-ts-test
+
+  cpp:
+    name: C++ SDK (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86_64 runs every test against the data plane. arm64 and armv7 build and run the unit
+        # and example tests in an emulated Debian container (the data plane is not built there).
+        arch: [x86_64, arm64, armv7]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        if: matrix.arch == 'x86_64'
+        with:
+          go-version-file: src/data-plane/go/go.mod
+          cache-dependency-path: src/data-plane/go/go.sum
+      - name: Test (build with -Werror, unit, example and integration tests)
+        if: matrix.arch == 'x86_64'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake libcurl4-openssl-dev nlohmann-json3-dev libgtest-dev
+          make sdk-cpp-test
+      - uses: docker/setup-qemu-action@v4
+        if: matrix.arch != 'x86_64'
+      - name: Test under emulation (unit and example tests)
+        if: matrix.arch != 'x86_64'
+        env:
+          PLATFORM: ${{ matrix.arch == 'arm64' && 'linux/arm64' || 'linux/arm/v7' }}
+        run: |
+          docker run --rm --platform "$PLATFORM" -v "$PWD/sdk/cpp:/src:ro" -e METEORCLOUD_SKIP_INTEGRATION=1 debian:bookworm-slim sh -ec '
+            apt-get update && apt-get install -y --no-install-recommends cmake g++ make libcurl4-openssl-dev nlohmann-json3-dev libgtest-dev
+            cmake -S /src -B /tmp/build -DCMAKE_BUILD_TYPE=Release -DMETEORCLOUD_WERROR=ON
+            cmake --build /tmp/build -j"$(nproc)"
+            ctest --test-dir /tmp/build --output-on-failure'

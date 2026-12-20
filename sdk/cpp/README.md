@@ -1,0 +1,122 @@
+# MeteorCloud SDK for C++
+
+Publish, query and aggregate application data from C++17 programs on Linux edge devices and in the cloud. It speaks the same protocol ([data plane v1](../../contracts/data-plane-v1.md)) and passes the same [conformance cases](../conformance/README.md) as the Python, Go and TypeScript SDKs.
+
+- C++17, Linux (x86_64, arm64 and armv7 are built and tested in CI). CMake 3.16 or newer.
+- Dependencies: [libcurl](https://curl.se/libcurl/) for HTTP and TLS (CI tests 7.88 and 8.5), [nlohmann/json](https://github.com/nlohmann/json) 3.9+ for JSON. Tests use GoogleTest.
+
+```bash
+sudo apt-get install cmake g++ libcurl4-openssl-dev nlohmann-json3-dev   # Debian, Ubuntu, Raspberry Pi OS
+cmake -S sdk/cpp -B build/cpp -DCMAKE_BUILD_TYPE=Release -DMETEORCLOUD_BUILD_TESTS=OFF
+cmake --build build/cpp -j && sudo cmake --install build/cpp
+```
+
+Then in your project's `CMakeLists.txt`:
+
+```cmake
+find_package(meteorcloud 0.1 REQUIRED)   # or add_subdirectory() on a copy of sdk/cpp
+target_link_libraries(app PRIVATE meteorcloud::meteorcloud)
+```
+
+## Quick start
+
+```cpp
+#include <meteorcloud/meteorcloud.hpp>
+
+int main() {
+  auto client = meteorcloud::Client::from_env();  // METEORCLOUD_ENDPOINT, METEORCLOUD_TOKEN_FILE, ...
+  client.telemetry().publish("heating.metrics", {{"temperature_c", 21.5}});
+}
+```
+
+On a device MeteorCloud sets the variables and mounts the token. Elsewhere set them yourself:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `METEORCLOUD_ENDPOINT` | required | Data API base URL. `http://` only to localhost, a private address or a single-label host, unless `METEORCLOUD_ALLOW_INSECURE=true` |
+| `METEORCLOUD_TOKEN_FILE` | `/run/secrets/meteorcloud-token` | Token file. Read again when it changes, so rotation needs no restart |
+| `METEORCLOUD_TOKEN` | | The token itself, instead of the file |
+| `METEORCLOUD_CA_FILE` | | CA bundle for a private certificate authority |
+| `METEORCLOUD_TIMEOUT` | `10` | Seconds for one HTTP request |
+| `METEORCLOUD_RETRY_TIME` | `30` | Seconds a call keeps retrying network errors, 429 and 503 (`0`: no retries) |
+
+Or fill a `meteorcloud::Config` (`endpoint`, `token_file`, `timeout`, `retry_time`, ...) and pass it to `Client`. `Config::from_map` reads the same names from a map. A second argument, a `meteorcloud::Logger`, sends retry warnings somewhere other than stderr (`silent_logger()` drops them).
+
+One `Client` per process is enough: it is safe to use from several threads and reuses connections. Calls block; each throws a `meteorcloud::Error` subclass when it fails.
+
+## Publish
+
+```cpp
+// data is a JSON object (no NaN or infinity).
+auto res = client.telemetry().publish("heating.metrics", reading);
+
+// Own id (safe to repeat after a crash), time, sequence number or type:
+meteorcloud::PublishOptions o;
+o.type = "compressor_start";
+o.time = at;
+o.id = "dev-1:" + meteorcloud::format_time(at);
+client.events().publish("heating.events", {{"type", "compressor_start"}}, o);
+
+// Many at once, 500 per request; one result per message, check r.ok():
+std::vector<meteorcloud::Message> batch(readings.size());
+for (std::size_t i = 0; i < readings.size(); i++) batch[i].data = readings[i];
+auto results = client.telemetry().publish_many("heating.metrics", batch);
+```
+
+`telemetry()`, `events()` and `inference()` are the three kinds of data; they behave the same. `publish` returns once the message is durably stored (`stored`) or queued (`accepted`); both are success, and a rejected message throws `PublishError`. Without an `id` the SDK generates a UUIDv7 before the first try and reuses it for its retries, so a retry is reported `duplicate`, never stored twice. `client.close()` (also from another thread) ends a call that waits to retry with `ClosedError`.
+
+## Query and aggregate
+
+```cpp
+meteorcloud::QueryOptions q;
+q.start = std::chrono::system_clock::now() - std::chrono::hours(1);
+q.device_id = "dev-1";
+q.where = {{"heating", true}};
+auto page = client.telemetry().query("heating.metrics", q);
+q.cursor = page.next_cursor;  // empty on the last page
+auto next = client.telemetry().query("heating.metrics", q);
+
+client.telemetry().query_all("heating.metrics", [](const meteorcloud::Event& ev) {
+  std::cout << meteorcloud::format_time(ev.time) << " " << ev.data["room_temperature_c"] << "\n";
+  return true;  // false stops
+});
+
+meteorcloud::AggregateOptions a;
+a.field = "room_temperature_c";
+a.function = "avg";
+a.bucket = "5m";
+auto buckets = client.telemetry().aggregate("heating.metrics", a);
+```
+
+Events have `id, stream, kind, type, time, seq, device_id, application, environment, data` (`data` is the published object; a missing `device_id` or `environment` is an empty string).
+
+## Errors
+
+Every error is a `meteorcloud::Error` with the service's `code()`, the HTTP `status()` and a `kind()`. Catch a subclass:
+
+| Class | When |
+| --- | --- |
+| `ConfigurationError` | Endpoint or token missing, malformed or unreadable |
+| `AuthenticationError` | Token invalid, expired or revoked (401) |
+| `PermissionDeniedError` | Not allowed on this stream (403) |
+| `ValidationError` | Refused as invalid; repeating it will not help (400, 413) |
+| `NotFoundError` | 404 |
+| `RateLimitedError` | 429 until the retry time ran out |
+| `UnavailableError` | Unreachable, 5xx or 503 until the retry time ran out. Publishing again is safe |
+| `PublishError` | One message rejected; `code()` says why |
+| `ClosedError` | The client was closed |
+
+Network errors, 429, 502, 503 and 504 are retried with exponential backoff and full jitter, honouring `Retry-After` (at most 30 s), until the retry time runs out. A 401 right after the token was loaded or changed is retried for up to 15 s, because a new token can take a moment to reach the data plane.
+
+## Examples
+
+- [`examples/heating-sim`](examples/heating-sim/README.md): the C++ version of the Python heating simulator, heat pumps publishing `heating.metrics` and `heating.events` so the console's App data charts can be checked.
+
+## Tests
+
+```bash
+make sdk-cpp-test               # build with -Werror, unit tests, example tests, integration tests against the real data plane (needs Go and libgtest-dev)
+make sdk-conformance SDKS=cpp   # the shared conformance cases
+```
+
+`METEORCLOUD_DATAPLANE_BIN` points the integration tests at a built data plane; `METEORCLOUD_SKIP_INTEGRATION=1` skips them.

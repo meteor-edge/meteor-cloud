@@ -1,0 +1,143 @@
+// Runs the SDK against the real data plane (in-memory storage).
+#include <gtest/gtest.h>
+
+#include <memory>
+
+#include "../examples/heating-sim/sim.hpp"
+#include "plane.hpp"
+#include <meteorcloud/meteorcloud.hpp>
+
+using meteorcloud::Json;
+using namespace std::chrono;
+
+namespace {
+
+class Integration : public ::testing::Test {
+ protected:
+  static void SetUpTestSuite() {
+    if (Plane::skip()) return;
+    plane = new Plane();
+    plane->add_app("heating", {{"publish", {"heating.*"}}, {"read", {"heating.*"}}});
+    plane->add_app("viewer", {{"read", {"heating.*"}}});
+  }
+  static void TearDownTestSuite() {
+    delete plane;
+    plane = nullptr;
+  }
+  void SetUp() override {
+    if (Plane::skip()) GTEST_SKIP() << "METEORCLOUD_SKIP_INTEGRATION is set";
+  }
+
+  static std::unique_ptr<meteorcloud::Client> client(const std::string& token) {
+    meteorcloud::Config c;
+    c.endpoint = plane->endpoint();
+    c.token = token;
+    c.retry_time = seconds(3);
+    return std::make_unique<meteorcloud::Client>(c, meteorcloud::silent_logger());
+  }
+
+  static Plane* plane;
+};
+Plane* Integration::plane = nullptr;
+
+TEST_F(Integration, PublishesQueriesAndAggregates) {
+  auto c = client(plane->token("heating", "dev-1"));
+  auto base = time_point_cast<seconds>(system_clock::now()) - minutes(30);
+  std::vector<meteorcloud::Message> msgs;
+  for (int i = 0; i < 12; i++) {
+    meteorcloud::Message m;
+    m.data = {{"room_temperature_c", 20 + i * 0.5}, {"heating", i % 2 == 0}};
+    m.time = base + minutes(i);
+    m.seq = i;
+    m.id = heating::message_id("dev-1", heating::kMetricsStream, *m.time);
+    msgs.push_back(m);
+  }
+  auto results = c->telemetry().publish_many(heating::kMetricsStream, msgs);
+  ASSERT_EQ(results.size(), 12u);
+  for (const auto& r : results) EXPECT_TRUE(r.ok()) << r.status << " " << r.error_code;
+  // The same ids again are stored once.
+  auto again = c->telemetry().publish_many(heating::kMetricsStream, msgs);
+  for (const auto& r : again) EXPECT_TRUE(r.ok());
+
+  meteorcloud::QueryOptions q;
+  q.limit = 5;
+  auto page = c->telemetry().query(heating::kMetricsStream, q);
+  ASSERT_EQ(page.events.size(), 5u);
+  EXPECT_FALSE(page.next_cursor.empty());
+  EXPECT_EQ(page.events[0].device_id, "dev-1");
+  EXPECT_EQ(page.events[0].application, "heating");
+  EXPECT_EQ(page.events[0].seq, 0);
+
+  std::size_t n = 0;
+  q.where = {{"heating", true}};
+  c->telemetry().query_all(heating::kMetricsStream, [&](const meteorcloud::Event& e) {
+    EXPECT_EQ(e.data["heating"], true);
+    n++;
+    return true;
+  }, q);
+  EXPECT_EQ(n, 6u);
+
+  meteorcloud::AggregateOptions a;
+  a.field = "room_temperature_c";
+  a.function = "max";
+  a.bucket = "1h";
+  a.start = base - minutes(1);
+  auto buckets = c->telemetry().aggregate(heating::kMetricsStream, a);
+  ASSERT_FALSE(buckets.empty());
+  double max = 0;
+  std::int64_t count = 0;
+  for (const auto& b : buckets) {
+    if (b.value) max = std::max(max, *b.value);
+    count += b.count;
+  }
+  EXPECT_DOUBLE_EQ(max, 25.5);
+  EXPECT_EQ(count, 12);
+}
+
+TEST_F(Integration, EventsKeepTheirType) {
+  auto c = client(plane->token("heating", "dev-2"));
+  meteorcloud::PublishOptions o;
+  o.type = "compressor_start";
+  c->events().publish(heating::kEventsStream, {{"type", "compressor_start"}}, o);
+  meteorcloud::QueryOptions q;
+  q.device_id = "dev-2";
+  auto page = c->events().query(heating::kEventsStream, q);
+  ASSERT_EQ(page.events.size(), 1u);
+  EXPECT_EQ(page.events[0].kind, "event");
+  EXPECT_EQ(page.events[0].type, "compressor_start");
+}
+
+TEST_F(Integration, WhoamiShowsTheIdentity) {
+  auto me = client(plane->token("heating", "dev-3"))->whoami();
+  EXPECT_EQ(me.organization_id, kOrg);
+  EXPECT_EQ(me.application, "heating");
+  EXPECT_EQ(me.device_id, "dev-3");
+  EXPECT_EQ(me.environment, "test");
+  EXPECT_EQ(me.permissions.publish, std::vector<std::string>{"heating.*"});
+}
+
+TEST_F(Integration, RefusesWhatTheApplicationMayNotDo) {
+  auto viewer = client(plane->token("viewer"));
+  try {
+    viewer->telemetry().publish(heating::kMetricsStream, {{"a", 1}});
+    FAIL() << "publish without permission succeeded";
+  } catch (const meteorcloud::Error& e) {
+    // Refused per message (PublishError) or for the whole request (PermissionDeniedError).
+    EXPECT_TRUE(e.kind() == meteorcloud::ErrorKind::Publish || e.kind() == meteorcloud::ErrorKind::Permission) << e.what();
+  }
+  auto heater = client(plane->token("heating"));
+  EXPECT_THROW(heater->telemetry().query("energy.meter"), meteorcloud::PermissionDeniedError);
+  meteorcloud::QueryOptions q;
+  q.limit = 100000;
+  EXPECT_THROW(heater->telemetry().query(heating::kMetricsStream, q), meteorcloud::ValidationError);
+}
+
+TEST_F(Integration, ARevokedTokenFailsWithAuthenticationError) {
+  auto token = plane->token("heating");
+  auto c = client(token);
+  c->whoami();
+  plane->revoke(token);
+  EXPECT_THROW(c->whoami(), meteorcloud::AuthenticationError);
+}
+
+}  // namespace
