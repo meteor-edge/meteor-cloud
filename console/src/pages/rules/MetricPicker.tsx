@@ -75,7 +75,7 @@ export function MetricPicker({
         aria-autocomplete="list"
         aria-activedescendant={open && found[cursor] ? `${id}-${cursor}` : undefined}
         disabled={disabled}
-        placeholder="Search metrics…"
+        placeholder={metrics.length ? "Search metrics…" : "Type a field, e.g. temperature_c"}
         value={open ? search : (current?.label ?? value)}
         onFocus={() => {
           setOpen(true);
