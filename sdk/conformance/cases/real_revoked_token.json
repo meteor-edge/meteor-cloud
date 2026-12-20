@@ -1,0 +1,79 @@
+{
+  "name": "real_revoked_token",
+  "description": "A revoked token raises an authentication error.",
+  "server": "real",
+  "clients": {
+    "meter": {
+      "app": "meter",
+      "device_id": "dev-1",
+      "retry_time": 2
+    }
+  },
+  "apps": [
+    {
+      "slug": "meter",
+      "publish": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "subscribe": [
+        "energy.**"
+      ],
+      "read": [
+        "energy.**",
+        "heating.**"
+      ],
+      "receive_commands": true
+    },
+    {
+      "slug": "dashboard",
+      "subscribe": [
+        "energy.**",
+        "alerts.*"
+      ],
+      "read": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "send_commands": [
+        "meter"
+      ]
+    },
+    {
+      "slug": "viewer",
+      "read": [
+        "energy.**"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "meter",
+      "stream": "energy.metrics",
+      "data": {
+        "n": 1
+      }
+    },
+    {
+      "op": "harness",
+      "action": "revoke_token",
+      "client": "meter"
+    },
+    {
+      "op": "publish",
+      "client": "meter",
+      "stream": "energy.metrics",
+      "data": {
+        "n": 2
+      },
+      "expect": {
+        "error": {
+          "class": "authentication"
+        }
+      }
+    }
+  ]
+}

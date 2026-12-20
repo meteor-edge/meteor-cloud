@@ -1,0 +1,91 @@
+{
+  "name": "aggregate_buckets",
+  "description": "aggregate sends function, field and bucket and returns buckets, empty ones with a null value.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "GET",
+        "path": "/v1/streams/heating.metrics/data",
+        "body": {
+          "stream": "heating.metrics",
+          "aggregate": {
+            "function": "max",
+            "field": "temperature_c",
+            "bucket_seconds": 300
+          },
+          "start": "2026-12-19T10:00:00Z",
+          "end": "2026-12-19T10:15:00Z",
+          "buckets": [
+            {
+              "start": "2026-12-19T10:00:00Z",
+              "value": null,
+              "count": 0
+            },
+            {
+              "start": "2026-12-19T10:05:00Z",
+              "value": 21.5,
+              "count": 2
+            },
+            {
+              "start": "2026-12-19T10:10:00Z",
+              "value": 22,
+              "count": 1
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/v1/streams/heating.metrics/data",
+      "queries": [
+        {
+          "aggregate": "max",
+          "field": "temperature_c",
+          "bucket": "5m",
+          "kind": "telemetry",
+          "start": "$now-15m"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "aggregate",
+      "client": "app",
+      "stream": "heating.metrics",
+      "field": "temperature_c",
+      "function": "max",
+      "bucket": "5m",
+      "start": "$now-15m",
+      "end": "$now",
+      "expect": {
+        "value": {
+          "buckets": [
+            {
+              "value": null,
+              "count": 0
+            },
+            {
+              "value": 21.5,
+              "count": 2
+            },
+            {
+              "value": 22,
+              "count": 1
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

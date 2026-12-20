@@ -1,0 +1,46 @@
+{
+  "name": "publish_rejected_raises",
+  "description": "A rejected single publish raises a publish error with the service's code.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "rejected"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "count": {
+        "min": 1,
+        "max": 1
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "error": {
+          "class": "publish",
+          "code": "forbidden_stream"
+        }
+      }
+    }
+  ]
+}

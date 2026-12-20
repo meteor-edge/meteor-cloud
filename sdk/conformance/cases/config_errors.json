@@ -1,0 +1,56 @@
+{
+  "name": "config_errors",
+  "description": "Missing or malformed settings raise a configuration error.",
+  "server": "none",
+  "steps": [
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "error": {
+          "class": "configuration"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "ftp://data.example.com",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "error": {
+          "class": "configuration"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "https://data.example.com",
+        "METEORCLOUD_TOKEN": "t",
+        "METEORCLOUD_TIMEOUT": "soon"
+      },
+      "expect": {
+        "error": {
+          "class": "configuration"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "https://data.example.com",
+        "METEORCLOUD_TOKEN": "t",
+        "METEORCLOUD_RETRY_TIME": "x"
+      },
+      "expect": {
+        "error": {
+          "class": "configuration"
+        }
+      }
+    }
+  ]
+}

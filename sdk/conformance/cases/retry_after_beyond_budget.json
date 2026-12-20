@@ -1,0 +1,57 @@
+{
+  "name": "retry_after_beyond_budget",
+  "description": "A Retry-After longer than the remaining budget fails at once instead of sleeping.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 3
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "status": 503,
+        "headers": {
+          "Retry-After": "120"
+        },
+        "body": {
+          "error": {
+            "code": "overloaded",
+            "message": "overloaded"
+          }
+        }
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "count": {
+        "min": 1,
+        "max": 1
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "error": {
+          "class": "unavailable"
+        },
+        "elapsed_ms": {
+          "$lt": 1500
+        }
+      }
+    }
+  ]
+}

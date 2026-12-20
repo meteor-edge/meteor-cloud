@@ -86,6 +86,7 @@ To go back to neutral icons, change `icon` in `console/src/lib/deviceFamilies.ts
 | NATS Server | `deploy/compose/data-plane.yml` → `nats:2.15.3-alpine` | `nats.enabled` (image `nats:2.15.3-alpine`) |
 | Data API base images | `src/data-plane/go/Dockerfile` → `golang:1.27-alpine`, `alpine:3.24` | not in the chart |
 | Data API Go modules | `src/data-plane/go/go.mod` | same |
+| SDK conformance harness (test only, `coder/websocket` ISC) | `sdk/conformance/go.mod` | not shipped |
 | Go meteorcli systemd test (test only) | `src/device-plane/agent-go/test/systemd/Dockerfile` → `debian:12.8-slim` | not in the chart |
 | CNCF Distribution | `deploy/compose/control-plane.yml` → `registry:3.1.2` (`REGISTRY_IMAGE`) | `registry.image` |
 | MinIO (dev) | `deploy/compose/control-plane.yml` (`MINIO_IMAGE`) | not in the chart |

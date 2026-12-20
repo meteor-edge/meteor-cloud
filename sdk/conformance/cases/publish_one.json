@@ -1,0 +1,76 @@
+{
+  "name": "publish_one",
+  "description": "One publish sends one message with a UUIDv7 id, the token and an SDK User-Agent.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "stored"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "count": {
+        "min": 1,
+        "max": 1
+      },
+      "message_id_pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "header": {
+        "name": "User-Agent",
+        "pattern": "^meteorcloud-(python|go|typescript|cpp)/\\d"
+      },
+      "bodies": {
+        "equals": [
+          {
+            "messages": [
+              {
+                "kind": "telemetry",
+                "stream": "heating.metrics",
+                "data": {
+                  "temperature_c": 21.5
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "header": {
+        "name": "Authorization",
+        "pattern": "^Bearer mca_conf_app_1$"
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "value": {
+          "status": "stored",
+          "id": {
+            "$pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          }
+        }
+      }
+    }
+  ]
+}

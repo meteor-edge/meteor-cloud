@@ -1,0 +1,190 @@
+{
+  "name": "query_paging",
+  "description": "query returns next_cursor; query_all follows it page after page.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "GET",
+        "path": "/v1/streams/energy.metrics/data",
+        "query": {
+          "cursor": ""
+        },
+        "body": {
+          "stream": "energy.metrics",
+          "events": [
+            {
+              "id": "ev-0",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "power": 1
+              }
+            },
+            {
+              "id": "ev-1",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "power": 2
+              }
+            }
+          ],
+          "next_cursor": "c2"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/streams/energy.metrics/data",
+        "query": {
+          "cursor": "c2"
+        },
+        "body": {
+          "stream": "energy.metrics",
+          "events": [
+            {
+              "id": "ev-2",
+              "schema_version": 1,
+              "kind": "telemetry",
+              "type": "energy.metrics",
+              "stream": "energy.metrics",
+              "organization_id": "11111111-1111-1111-1111-111111111111",
+              "application_id": "app-id",
+              "application": "meter",
+              "device_id": "dev-1",
+              "environment": "test",
+              "time": "2026-12-19T10:00:00.000Z",
+              "received_at": "2026-12-19T10:00:00.100Z",
+              "data": {
+                "power": 3
+              }
+            }
+          ],
+          "next_cursor": null
+        }
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/v1/streams/energy.metrics/data",
+      "count": {
+        "min": 5,
+        "max": 5
+      },
+      "queries": [
+        {
+          "limit": "2",
+          "kind": "telemetry",
+          "cursor": null
+        },
+        {
+          "cursor": "c2"
+        },
+        {
+          "limit": "2",
+          "cursor": null
+        },
+        {
+          "cursor": "c2"
+        },
+        {
+          "cursor": null
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "query",
+      "client": "app",
+      "stream": "energy.metrics",
+      "limit": 2,
+      "expect": {
+        "value": {
+          "events": [
+            {
+              "id": "ev-0",
+              "data": {
+                "power": 1
+              },
+              "device_id": "dev-1",
+              "application": "meter"
+            },
+            {
+              "id": "ev-1"
+            }
+          ],
+          "next_cursor": "c2"
+        }
+      }
+    },
+    {
+      "op": "query",
+      "client": "app",
+      "stream": "energy.metrics",
+      "limit": 2,
+      "cursor": "$last",
+      "expect": {
+        "value": {
+          "events": {
+            "$len": 1
+          },
+          "next_cursor": null
+        }
+      }
+    },
+    {
+      "op": "query_all",
+      "client": "app",
+      "stream": "energy.metrics",
+      "page_size": 2,
+      "expect": {
+        "value": {
+          "events": {
+            "$len": 3
+          }
+        }
+      }
+    },
+    {
+      "op": "query_all",
+      "client": "app",
+      "stream": "energy.metrics",
+      "page_size": 2,
+      "max_events": 1,
+      "expect": {
+        "value": {
+          "events": {
+            "$len": 1
+          }
+        }
+      }
+    }
+  ]
+}

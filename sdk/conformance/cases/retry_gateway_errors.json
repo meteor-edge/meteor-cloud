@@ -1,0 +1,70 @@
+{
+  "name": "retry_gateway_errors",
+  "description": "502 and 504 are retried.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "times": 1,
+        "status": 502,
+        "body": {
+          "error": {
+            "code": "bad_gateway",
+            "message": "bad_gateway"
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "times": 1,
+        "status": 504,
+        "body": {
+          "error": {
+            "code": "gateway_timeout",
+            "message": "gateway_timeout"
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "stored"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "count": {
+        "min": 3,
+        "max": 3
+      },
+      "same_message_ids": true
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "value": {
+          "status": "stored"
+        }
+      }
+    }
+  ]
+}

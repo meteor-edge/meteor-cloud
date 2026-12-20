@@ -1,0 +1,68 @@
+{
+  "name": "retry_429",
+  "description": "429 is retried after Retry-After with the same ids.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "times": 1,
+        "status": 429,
+        "headers": {
+          "Retry-After": "1"
+        },
+        "body": {
+          "error": {
+            "code": "rate_limited",
+            "message": "rate_limited"
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "stored"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "count": {
+        "min": 2,
+        "max": 2
+      },
+      "same_message_ids": true,
+      "gap": {
+        "between": [
+          0,
+          1
+        ],
+        "min_ms": 900
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "value": {
+          "status": "stored"
+        }
+      }
+    }
+  ]
+}

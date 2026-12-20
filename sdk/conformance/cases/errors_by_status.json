@@ -1,0 +1,111 @@
+{
+  "name": "errors_by_status",
+  "description": "Each HTTP error maps to its error class; client errors are not retried.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 1
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "status": 400,
+        "body": {
+          "error": {
+            "code": "invalid_stream",
+            "message": "invalid_stream"
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/streams/secret.data/data",
+        "status": 403,
+        "body": {
+          "error": {
+            "code": "forbidden_stream",
+            "message": "forbidden_stream"
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/whoami",
+        "status": 500,
+        "body": {
+          "error": {
+            "code": "internal",
+            "message": "internal"
+          }
+        }
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "count": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/streams/*",
+      "count": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/whoami",
+      "count": {
+        "min": 1,
+        "max": 1
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "bad",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "error": {
+          "class": "validation",
+          "code": "invalid_stream"
+        }
+      }
+    },
+    {
+      "op": "query",
+      "client": "app",
+      "stream": "secret.data",
+      "expect": {
+        "error": {
+          "class": "permission",
+          "code": "forbidden_stream"
+        }
+      }
+    },
+    {
+      "op": "whoami",
+      "client": "app",
+      "expect": {
+        "error": {
+          "class": "unavailable",
+          "code": "internal"
+        }
+      }
+    }
+  ]
+}

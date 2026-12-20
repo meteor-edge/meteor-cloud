@@ -1,0 +1,91 @@
+{
+  "name": "publish_fields",
+  "description": "Kind, time, seq, type and an own id are sent as given.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "stored"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/messages",
+      "bodies": {
+        "equals": [
+          {
+            "messages": [
+              {
+                "id": "my-id-1",
+                "kind": "event",
+                "stream": "heating.alarms",
+                "data": {
+                  "level": "high"
+                },
+                "time": "$now-1m",
+                "seq": 7,
+                "type": "alarm"
+              }
+            ]
+          },
+          {
+            "messages": [
+              {
+                "kind": "inference",
+                "stream": "heating.model",
+                "data": {
+                  "score": 0.9
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "kind": "event",
+      "stream": "heating.alarms",
+      "data": {
+        "level": "high"
+      },
+      "id": "my-id-1",
+      "time": "$now-1m",
+      "seq": 7,
+      "type": "alarm",
+      "expect": {
+        "value": {
+          "id": "my-id-1",
+          "status": "stored"
+        }
+      }
+    },
+    {
+      "op": "publish",
+      "client": "app",
+      "kind": "inference",
+      "stream": "heating.model",
+      "data": {
+        "score": 0.9
+      },
+      "expect": {
+        "value": {
+          "status": "stored"
+        }
+      }
+    }
+  ]
+}

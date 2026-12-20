@@ -1,0 +1,286 @@
+{
+  "name": "real_live_backpressure",
+  "description": "A slow subscriber with a small buffer gets every event.",
+  "server": "real",
+  "requires": [
+    "live"
+  ],
+  "clients": {
+    "meter": {
+      "app": "meter",
+      "device_id": "dev-1"
+    },
+    "dashboard": {
+      "app": "dashboard",
+      "buffer": 2
+    }
+  },
+  "apps": [
+    {
+      "slug": "meter",
+      "publish": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "subscribe": [
+        "energy.**"
+      ],
+      "read": [
+        "energy.**",
+        "heating.**"
+      ],
+      "receive_commands": true
+    },
+    {
+      "slug": "dashboard",
+      "subscribe": [
+        "energy.**",
+        "alerts.*"
+      ],
+      "read": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "send_commands": [
+        "meter"
+      ]
+    },
+    {
+      "slug": "viewer",
+      "read": [
+        "energy.**"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "subscribe",
+      "client": "dashboard",
+      "stream": "energy.metrics",
+      "count": 40,
+      "timeout_ms": 20000,
+      "read_delay_ms": 15,
+      "during": [
+        {
+          "op": "publish_many",
+          "client": "meter",
+          "stream": "energy.metrics",
+          "generate": {
+            "count": 40
+          }
+        }
+      ],
+      "expect": {
+        "value": {
+          "events": {
+            "$len": 40,
+            "$contains": [
+              {
+                "data": {
+                  "i": 0
+                }
+              },
+              {
+                "data": {
+                  "i": 1
+                }
+              },
+              {
+                "data": {
+                  "i": 2
+                }
+              },
+              {
+                "data": {
+                  "i": 3
+                }
+              },
+              {
+                "data": {
+                  "i": 4
+                }
+              },
+              {
+                "data": {
+                  "i": 5
+                }
+              },
+              {
+                "data": {
+                  "i": 6
+                }
+              },
+              {
+                "data": {
+                  "i": 7
+                }
+              },
+              {
+                "data": {
+                  "i": 8
+                }
+              },
+              {
+                "data": {
+                  "i": 9
+                }
+              },
+              {
+                "data": {
+                  "i": 10
+                }
+              },
+              {
+                "data": {
+                  "i": 11
+                }
+              },
+              {
+                "data": {
+                  "i": 12
+                }
+              },
+              {
+                "data": {
+                  "i": 13
+                }
+              },
+              {
+                "data": {
+                  "i": 14
+                }
+              },
+              {
+                "data": {
+                  "i": 15
+                }
+              },
+              {
+                "data": {
+                  "i": 16
+                }
+              },
+              {
+                "data": {
+                  "i": 17
+                }
+              },
+              {
+                "data": {
+                  "i": 18
+                }
+              },
+              {
+                "data": {
+                  "i": 19
+                }
+              },
+              {
+                "data": {
+                  "i": 20
+                }
+              },
+              {
+                "data": {
+                  "i": 21
+                }
+              },
+              {
+                "data": {
+                  "i": 22
+                }
+              },
+              {
+                "data": {
+                  "i": 23
+                }
+              },
+              {
+                "data": {
+                  "i": 24
+                }
+              },
+              {
+                "data": {
+                  "i": 25
+                }
+              },
+              {
+                "data": {
+                  "i": 26
+                }
+              },
+              {
+                "data": {
+                  "i": 27
+                }
+              },
+              {
+                "data": {
+                  "i": 28
+                }
+              },
+              {
+                "data": {
+                  "i": 29
+                }
+              },
+              {
+                "data": {
+                  "i": 30
+                }
+              },
+              {
+                "data": {
+                  "i": 31
+                }
+              },
+              {
+                "data": {
+                  "i": 32
+                }
+              },
+              {
+                "data": {
+                  "i": 33
+                }
+              },
+              {
+                "data": {
+                  "i": 34
+                }
+              },
+              {
+                "data": {
+                  "i": 35
+                }
+              },
+              {
+                "data": {
+                  "i": 36
+                }
+              },
+              {
+                "data": {
+                  "i": 37
+                }
+              },
+              {
+                "data": {
+                  "i": 38
+                }
+              },
+              {
+                "data": {
+                  "i": 39
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -47,6 +47,7 @@ These folders have their own `AGENTS.md`: read it before you work there. `src/co
 | `src/data-plane/` | MQTT ingest (Go MQTT forwarder, `go/cmd/mqtt-forwarder`) and the Mosquitto image; HTTP to the control plane only. |
 | `src/data-plane/go/` | Application data plane (Go): `meteor/v1/...` topics, `/v1` API. Reads control-plane state only through the policy snapshot. Contract: `contracts/data-plane-v1.md`. |
 | `sdk/python/` | Public SDK. Talks to the data plane API only; no imports from `src/`. |
+| `sdk/conformance/` | Shared cases every SDK must pass (`make sdk-conformance`). A behaviour change in one SDK gets a case here and a runner change in every SDK. |
 | `src/device-plane/agent-go/` | `meteorcli` on the device (Go, the released agent from 0.5.0). Contract: `contracts/device-agent-v1.md`. Standard library first; no imports from `src/data-plane/go/internal`. First-boot and OS image scripts in `packaging/firstboot/`; A/B OS images (Mender default, Kairos optional) in `packaging/os-image/` and `scripts/os-image/` ([OS updates](docs/fleet/os-updates.md)). See `docs/meteorcli.md` and `docs/meteorcli-go.md`. |
 | `src/device-plane/gateway/` | Host process: poll `/internal/connectivity/*`, `wg set`. HTTP only. |
 | `deploy/` | Images, Compose, Ansible, Helm, env. Not business logic. |
@@ -57,7 +58,7 @@ These folders have their own `AGENTS.md`: read it before you work there. `src/co
 - Preserve existing HTTP/MQTT compatibility unless a breaking change is explicitly requested.
 - Add or update tests for behavior changes.
 - When install, config, contracts, CLI, or operator workflows change, update the matching page under `docs/` ([docs/README.md](docs/README.md)) in the same change. Keep it short and actionable. Edit an existing page rather than adding one. Leave refactors and internal renames out of docs.
-- Run the relevant tests (`make test`, or `make backend-test` / `data-api-test` / `sdk-test` / `agent-test` / `agent-contract-test` / `console-test` / `make check-plane-imports`). Report exactly what ran and what did not.
+- Run the relevant tests (`make test`, or `make backend-test` / `data-api-test` / `sdk-test` / `sdk-conformance` / `agent-test` / `agent-contract-test` / `console-test` / `make check-plane-imports`). Report exactly what ran and what did not.
 - Do not claim tests, deploys, or installs succeeded unless they actually ran and passed.
 
 ## Keeping these instructions useful

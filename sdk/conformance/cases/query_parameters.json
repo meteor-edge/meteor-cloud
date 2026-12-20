@@ -1,0 +1,67 @@
+{
+  "name": "query_parameters",
+  "description": "Filters, window, order and kind are sent as query parameters.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "GET",
+        "path": "/v1/streams/energy.alerts/data",
+        "body": {
+          "stream": "energy.alerts",
+          "events": [],
+          "next_cursor": null
+        }
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/v1/streams/energy.alerts/data",
+      "queries": [
+        {
+          "kind": "event",
+          "limit": "10",
+          "order": "desc",
+          "start": "$now-1h",
+          "end": "$now",
+          "device_id": "dev-1",
+          "application": "meter",
+          "filter": {
+            "$pattern": "^\\{\\s*\"severity\"\\s*:\\s*\"warning\"\\s*\\}$"
+          }
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "query",
+      "client": "app",
+      "kind": "event",
+      "stream": "energy.alerts",
+      "limit": 10,
+      "order": "desc",
+      "start": "$now-1h",
+      "end": "$now",
+      "device_id": "dev-1",
+      "application": "meter",
+      "where": {
+        "severity": "warning"
+      },
+      "expect": {
+        "value": {
+          "events": [],
+          "next_cursor": null
+        }
+      }
+    }
+  ]
+}

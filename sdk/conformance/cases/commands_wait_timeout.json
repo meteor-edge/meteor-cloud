@@ -1,0 +1,57 @@
+{
+  "name": "commands_wait_timeout",
+  "description": "wait raises command_timeout when the command does not finish in time.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "GET",
+        "path": "/v1/commands/cmd-1",
+        "body": {
+          "id": "cmd-1",
+          "organization_id": "11111111-1111-1111-1111-111111111111",
+          "application_id": "app-id",
+          "application": "meter",
+          "name": "set_mode",
+          "payload": {
+            "mode": "eco"
+          },
+          "state": "RECEIVED",
+          "issued_by": "app:dashboard",
+          "attempts": 1,
+          "max_attempts": 0,
+          "timeout_seconds": 30,
+          "created_at": "2026-12-19T10:00:00Z",
+          "updated_at": "2026-12-19T10:00:00Z",
+          "expires_at": "2026-12-19T11:00:00Z"
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "op": "wait_command",
+      "client": "app",
+      "id": "cmd-1",
+      "timeout_ms": 800,
+      "expect": {
+        "error": {
+          "class": "command_timeout"
+        },
+        "elapsed_ms": {
+          "$gte": 400,
+          "$lte": 3000
+        }
+      }
+    }
+  ],
+  "requires": [
+    "commands"
+  ]
+}

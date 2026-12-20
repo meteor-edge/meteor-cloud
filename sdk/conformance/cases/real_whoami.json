@@ -1,0 +1,88 @@
+{
+  "name": "real_whoami",
+  "description": "whoami returns the identity the token stands for.",
+  "server": "real",
+  "clients": {
+    "meter": {
+      "app": "meter",
+      "device_id": "dev-1"
+    },
+    "dashboard": {
+      "app": "dashboard"
+    }
+  },
+  "apps": [
+    {
+      "slug": "meter",
+      "publish": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "subscribe": [
+        "energy.**"
+      ],
+      "read": [
+        "energy.**",
+        "heating.**"
+      ],
+      "receive_commands": true
+    },
+    {
+      "slug": "dashboard",
+      "subscribe": [
+        "energy.**",
+        "alerts.*"
+      ],
+      "read": [
+        "energy.**",
+        "alerts.*",
+        "heating.**"
+      ],
+      "send_commands": [
+        "meter"
+      ]
+    },
+    {
+      "slug": "viewer",
+      "read": [
+        "energy.**"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "op": "whoami",
+      "client": "meter",
+      "expect": {
+        "value": {
+          "organization_id": "11111111-1111-1111-1111-111111111111",
+          "application": "meter",
+          "device_id": "dev-1",
+          "environment": "test",
+          "application_id": {
+            "$exists": true
+          },
+          "permissions": {
+            "publish": [
+              "energy.**",
+              "alerts.*",
+              "heating.**"
+            ],
+            "receive_commands": true
+          }
+        }
+      }
+    },
+    {
+      "op": "whoami",
+      "client": "dashboard",
+      "expect": {
+        "value": {
+          "application": "dashboard",
+          "device_id": null
+        }
+      }
+    }
+  ]
+}

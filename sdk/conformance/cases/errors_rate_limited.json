@@ -1,0 +1,42 @@
+{
+  "name": "errors_rate_limited",
+  "description": "429 until the budget runs out raises rate_limited.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 1
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "status": 429,
+        "body": {
+          "error": {
+            "code": "rate_limited",
+            "message": "rate_limited"
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "op": "publish",
+      "client": "app",
+      "stream": "heating.metrics",
+      "data": {
+        "temperature_c": 21.5
+      },
+      "expect": {
+        "error": {
+          "class": "rate_limited",
+          "code": "rate_limited"
+        }
+      }
+    }
+  ]
+}

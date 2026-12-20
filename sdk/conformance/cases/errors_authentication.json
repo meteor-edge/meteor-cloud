@@ -1,0 +1,41 @@
+{
+  "name": "errors_authentication",
+  "description": "401 raises an authentication error.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 1
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "GET",
+        "path": "/v1/whoami",
+        "status": 401,
+        "body": {
+          "error": {
+            "code": "invalid_credentials",
+            "message": "invalid_credentials"
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "op": "whoami",
+      "client": "app",
+      "expect": {
+        "error": {
+          "class": "authentication",
+          "code": "invalid_credentials"
+        },
+        "elapsed_ms": {
+          "$lte": 4000
+        }
+      }
+    }
+  ]
+}

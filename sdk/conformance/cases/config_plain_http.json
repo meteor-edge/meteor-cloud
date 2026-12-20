@@ -1,0 +1,141 @@
+{
+  "name": "config_plain_http",
+  "description": "http:// is refused to a public address unless METEORCLOUD_ALLOW_INSECURE is set.",
+  "server": "none",
+  "steps": [
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://localhost:8082",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "http://localhost:8082"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://127.0.0.1:8082",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "http://127.0.0.1:8082"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://10.1.2.3",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "http://10.1.2.3"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://192.168.1.5:8082",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "http://192.168.1.5:8082"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://172.16.0.9",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "http://172.16.0.9"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://dataplane:8082",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "http://dataplane:8082"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://[::1]:8082",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "http://[::1]:8082"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://app.localhost",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "http://app.localhost"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://data.example.com",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "error": {
+          "class": "configuration"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://8.8.8.8",
+        "METEORCLOUD_TOKEN": "t"
+      },
+      "expect": {
+        "error": {
+          "class": "configuration"
+        }
+      }
+    },
+    {
+      "op": "configure",
+      "env": {
+        "METEORCLOUD_ENDPOINT": "http://data.example.com",
+        "METEORCLOUD_TOKEN": "t",
+        "METEORCLOUD_ALLOW_INSECURE": "true"
+      },
+      "expect": {
+        "value": {
+          "endpoint": "http://data.example.com",
+          "allow_insecure": true
+        }
+      }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test sdk-test console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
+.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test sdk-test sdk-conformance console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
 
 COMPOSE_DIR := deploy/compose
 # Bundled broker service the dev targets restart: mosquitto (default), emqx, or vernemq.
@@ -28,6 +28,13 @@ CONSOLE_COMPOSE := docker compose -p meteorcloud-console -f $(COMPOSE_DIR)/conso
 BACKEND_DIR := src/control-plane
 DATA_API_DIR := src/data-plane/go
 SDK_DIR := sdk/python
+CONFORMANCE_DIR := sdk/conformance
+CONFORMANCE_BUILD := $(CURDIR)/build/conformance
+# SDKs checked by sdk-conformance, and the command that starts each one's runner.
+SDKS ?= python
+# Every SDK must run every case (-require-all). An SDK still being built sets
+# CONFORMANCE_PARTIAL_<sdk> := 1 to allow skips.
+CONFORMANCE_RUNNER_python := python $(CURDIR)/sdk/python/tests/conformance_runner.py
 CONSOLE_DIR := console
 INSTALLER_DIR := infrastructure/installer
 INFRA_DIR := infrastructure
@@ -219,6 +226,14 @@ data-api-test: ## Run data plane (Go) tests; DATAPLANE_TEST_DATABASE_URL, DATAPL
 
 sdk-test: ## Run Python SDK tests against the real data plane binary (needs Go)
 	cd $(SDK_DIR) && python -m pytest -q
+
+sdk-conformance: ## Run the shared SDK conformance cases for each SDK in SDKS (default: python; needs Go)
+	cd $(CONFORMANCE_DIR) && go vet ./... && go test -race ./...
+	cd $(DATA_API_DIR) && go build -o $(CONFORMANCE_BUILD)/dataplane ./cmd/dataplane
+	cd $(CONFORMANCE_DIR) && go build -o $(CONFORMANCE_BUILD)/conformance ./cmd/conformance
+	cd $(CONFORMANCE_DIR) && $(foreach sdk,$(SDKS),echo "== conformance: $(sdk)" && \
+		$(CONFORMANCE_BUILD)/conformance -dataplane $(CONFORMANCE_BUILD)/dataplane -runner "$(CONFORMANCE_RUNNER_$(sdk))" -v \
+		$(if $(CONFORMANCE_PARTIAL_$(sdk)),,-require-all) &&) true
 
 console-test: ## Run console tests
 	@test -d $(CONSOLE_DIR)/node_modules || (echo "Console deps missing. Run: make install-console" && exit 1)

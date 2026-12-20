@@ -7,6 +7,7 @@ import contextvars
 import inspect
 import json
 import logging
+import os
 import signal
 import time
 import uuid
@@ -36,6 +37,15 @@ _CLOSED = object()
 
 def _new_id() -> str:
     return uuid.uuid4().hex
+
+
+def _message_id() -> str:
+    """A UUIDv7 (RFC 9562): time ordered, like the ids the data plane generates."""
+    ms = time.time_ns() // 1_000_000
+    rand = int.from_bytes(os.urandom(10), "big")
+    value = ((ms & ((1 << 48) - 1)) << 80) | (0x7 << 76) | (((rand >> 62) & 0xFFF) << 64) | (0b10 << 62) \
+        | (rand & ((1 << 62) - 1))
+    return str(uuid.UUID(int=value))
 
 
 def _check_data(data: Any) -> dict[str, Any]:
@@ -186,7 +196,7 @@ class AsyncStreams:
 
     def _message(self, stream: str, data: Any, time: datetime | str | None, id: str | None, seq: int | None,
                  type: str | None) -> dict[str, Any]:
-        message: dict[str, Any] = {"id": id or _new_id(), "kind": self._kind, "stream": stream,
+        message: dict[str, Any] = {"id": id or _message_id(), "kind": self._kind, "stream": stream,
                                    "data": _check_data(data)}
         if time is not None:
             message["time"] = format_time(time)

@@ -1,0 +1,53 @@
+{
+  "name": "publish_many_rejections",
+  "description": "Rejected items in publish_many are reported per item, not raised.",
+  "server": "fake",
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5
+    }
+  },
+  "fake": {
+    "http": [
+      {
+        "method": "POST",
+        "path": "/v1/messages",
+        "publish": "rejected"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "op": "publish_many",
+      "client": "app",
+      "stream": "heating.metrics",
+      "items": [
+        {
+          "t": 1
+        },
+        {
+          "t": 2
+        }
+      ],
+      "expect": {
+        "value": {
+          "count": 2,
+          "statuses": {
+            "rejected": 2
+          },
+          "results": [
+            {
+              "status": "rejected",
+              "error_code": "forbidden_stream"
+            },
+            {
+              "status": "rejected",
+              "error_code": "forbidden_stream"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
