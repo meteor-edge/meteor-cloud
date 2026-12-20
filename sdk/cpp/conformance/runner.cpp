@@ -327,6 +327,27 @@ class Runner {
                                                                    s.value("payload", Json::object()), o)}};
     }
     if (name == "handle_commands") return handle_commands(s);
+    if (name == "subscribe") {
+      meteorcloud::SubscribeOptions o;
+      o.device_id = str(s, "device_id");
+      o.application = str(s, "application");
+      auto sub = streams(s).subscribe(str(s, "stream"), o);
+      during_[&s] = nested(s);
+      auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(s.value("timeout_ms", 5000));
+      auto want = static_cast<std::size_t>(s.value("count", 1));
+      Json events = Json::array();
+      while (events.size() < want) {
+        auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        if (left.count() <= 0) break;
+        auto ev = sub.next(left);
+        if (!ev) break;
+        events.push_back(event_map(*ev));
+        std::this_thread::sleep_for(std::chrono::milliseconds(s.value("read_delay_ms", 0)));
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(s.value("hold_ms", 0)));
+      sub.close();
+      return {{"events", events}};
+    }
     if (name == "harness") return harness(s);
     if (name == "sleep") {
       std::this_thread::sleep_for(std::chrono::milliseconds(s.value("ms", 0)));
@@ -422,7 +443,7 @@ class Runner {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string(argv[1]) == "--capabilities") {
-    std::cout << Json::array({"commands"}).dump() << "\n";
+    std::cout << Json::array({"commands", "live", "ws_commands"}).dump() << "\n";
     return 0;
   }
   if (argc != 3) {

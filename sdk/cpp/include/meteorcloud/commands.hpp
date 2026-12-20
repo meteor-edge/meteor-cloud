@@ -67,6 +67,7 @@ class Client;
 namespace detail {
 struct ClientImpl;
 struct CommandsState;
+class Live;
 }  // namespace detail
 
 /** client.commands(). Safe to use from several threads. */
@@ -92,8 +93,8 @@ class Commands {
   /**
    * Registers the handler for commands called name; "*" handles every command
    * without a handler of its own. Register handlers before client.start() or
-   * client.run(), which begin taking commands (by polling every
-   * config.poll_interval).
+   * client.run(), which begin taking commands: over the live connection, and by
+   * polling every config.poll_interval while that connection is down.
    */
   void handle(const std::string& name, CommandHandler handler);
 
@@ -103,9 +104,12 @@ class Commands {
  private:
   friend struct detail::ClientImpl;
   friend class Client;
+  friend class detail::Live;
   explicit Commands(detail::ClientImpl* impl);
   void start();
   void stop();
+  /** A command delivered over the live connection. */
+  void deliver(const Json& raw);
   void drain(std::chrono::milliseconds timeout);
   void join();
 

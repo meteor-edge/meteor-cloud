@@ -148,6 +148,11 @@ void Streams::query_all(const std::string& stream, const std::function<bool(cons
   }
 }
 
+Subscription Streams::subscribe(const std::string& stream, const SubscribeOptions& options) {
+  impl_->check_open();
+  return impl_->live->subscribe(kind_, stream, options);
+}
+
 std::vector<Bucket> Streams::aggregate(const std::string& stream, const AggregateOptions& options) {
   impl_->check_open();
   auto q = filters(options);

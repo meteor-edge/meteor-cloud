@@ -19,12 +19,14 @@ add_library(meteorcloud
   src/client.cpp
   src/commands.cpp
   src/config.cpp
+  src/live.cpp
   src/errors.cpp
   src/models.cpp
   src/streams.cpp
   src/token.cpp
   src/transport.cpp
   src/util.cpp
+  src/ws.cpp
 )
 add_library(meteorcloud::meteorcloud ALIAS meteorcloud)
 target_include_directories(meteorcloud PUBLIC
@@ -74,6 +76,8 @@ if(METEORCLOUD_BUILD_TESTS)
     tests/token_test.cpp
     tests/client_test.cpp
     tests/commands_test.cpp
+    tests/live_test.cpp
+    tests/ws_fake.cpp
     tests/fake_server.cpp
   )
   target_link_libraries(meteorcloud-unit-tests PRIVATE meteorcloud GTest::gtest_main Threads::Threads)

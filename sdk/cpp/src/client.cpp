@@ -36,7 +36,8 @@ ClientImpl::ClientImpl(Config c, Logger l)
       telemetry(this, "telemetry"),
       events(this, "event"),
       inference(this, "inference"),
-      commands(this) {}
+      commands(this),
+      live(std::make_shared<Live>(this)) {}
 
 void ClientImpl::close() {
   if (on_handler_thread()) {
@@ -50,6 +51,7 @@ void ClientImpl::close() {
   // Running handlers get time to finish and can still use the client meanwhile.
   commands.drain(kDrainTimeout);
   closed.store(true);
+  live->close();
   http.close();
   commands.join();
   close_done = true;
@@ -79,7 +81,10 @@ Commands& Client::commands() { return impl_->commands; }
 void Client::start() {
   impl_->check_open();
   impl_->commands.start();
+  impl_->live->start();
 }
+
+bool Client::connected() const { return impl_->live->connected(); }
 
 void Client::run(bool handle_signals) {
   start();
