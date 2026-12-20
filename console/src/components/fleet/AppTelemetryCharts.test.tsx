@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as appApi from "@/api/fleet/appTelemetry";
@@ -36,9 +37,11 @@ function stream(overrides: Partial<appApi.AppStream> = {}): appApi.AppStream {
 function renderCharts() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={client}>
-      <AppTelemetryCharts token="t" organizationId="org" deviceId="dev" />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <AppTelemetryCharts token="t" organizationId="org" deviceId="dev" />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -87,6 +90,19 @@ describe("AppTelemetryCharts", () => {
     );
     expect(screen.getAllByRole("img", { name: /phases.l1: no data/ })).toHaveLength(2);
     expect(screen.getByText("1 older stream not shown.")).toBeInTheDocument();
+    // Each chart offers an alert, starting just above the highest value in the range.
+    expect(
+      screen.getAllByRole("link", { name: "Create alert on energy.metrics soc_percent" })[0],
+    ).toHaveAttribute(
+      "href",
+      "/organizations/org/rules/new?app=app-1&stream=energy.metrics&c=soc_percent%3Agt%3A88",
+    );
+    expect(
+      screen.getAllByRole("link", { name: "Create alert on energy.metrics phases.l1" })[0],
+    ).toHaveAttribute(
+      "href",
+      "/organizations/org/rules/new?app=app-1&stream=energy.metrics&c=phases.l1%3Agt%3A",
+    );
     expect(vi.mocked(appApi.getDeviceAppTelemetry).mock.calls[0][3]).toEqual({
       applicationId: "app-1",
       stream: "energy.metrics",
