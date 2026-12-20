@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { listDeviceGroups } from "@/api/fleet/deviceGroups";
+import { listApplications, publishedStreams } from "@/api/fleet/applications";
 import { listDeviceTypes } from "@/api/fleet/deviceTypes";
 import {
   getChannelCapabilities,
@@ -22,7 +24,9 @@ import { DevicePicker } from "./DevicePicker";
 import {
   canSetResolve,
   emptyForm,
+  isPlatformStream,
   newCondition,
+  readsAppData,
   summary,
   TEMPLATES,
   type FormScope,
@@ -31,7 +35,48 @@ import {
 import { selectClass, useDebounced, useMetrics } from "./shared";
 
 /** Current readings the conditions can be checked against; null when there are none. */
+const parseStreams = (text: string) =>
+  text
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/** Comma-separated stream names. The text is kept as typed (a trailing comma stays while you type),
+ * and the form gets the parsed list. */
+function StreamsInput({
+  streams,
+  disabled,
+  onChange,
+}: {
+  streams: string[];
+  disabled?: boolean;
+  onChange: (streams: string[]) => void;
+}) {
+  const [text, setText] = useState(() => streams.join(", "));
+  const [seen, setSeen] = useState(streams);
+  if (seen !== streams) {
+    // Changed from outside (template, source switch): show the new list.
+    setSeen(streams);
+    if (parseStreams(text).join(",") !== streams.join(",")) setText(streams.join(", "));
+  }
+  return (
+    <Input
+      aria-label="Streams"
+      list="rule-app-streams"
+      placeholder="Stream, for example heating.metrics"
+      value={text}
+      disabled={disabled}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parseStreams(e.target.value));
+      }}
+      onBlur={() => setText(parseStreams(text).join(", "))}
+    />
+  );
+}
+
 function liveQuery(form: RuleForm): LiveQuery | null {
+  if (readsAppData(form)) return null; // current readings are the device's own metrics
   const usable = form.conditions.filter((c) => c.kind !== "absence" && c.field);
   if (usable.length !== form.conditions.length) return null;
   if (
@@ -115,6 +160,14 @@ export function RuleFormFields({
     queryFn: () => listDeviceTypes(token!, organizationId),
     enabled: enabled && form.scope.type === "device_type",
   });
+  const appSource = readsAppData(form);
+  const applications = useQuery({
+    queryKey: ["applications", organizationId, token],
+    queryFn: () => listApplications(token!, organizationId),
+    enabled: enabled && appSource,
+  });
+  const app = (applications.data ?? []).find((a) => a.id === form.scope.application_id);
+  const suggested = publishedStreams(app).filter((s) => !form.streams.includes(s));
   const integrations = useQuery({
     queryKey: ["notification-integrations", organizationId, token],
     queryFn: () => listIntegrations(token!, organizationId),
@@ -146,7 +199,7 @@ export function RuleFormFields({
                   onChange(
                     emptyForm({
                       ...t.form,
-                      scope: form.scope,
+                      scope: { ...form.scope, application_id: undefined },
                       channels: form.channels,
                       rest: form.rest,
                     }),
@@ -268,6 +321,71 @@ export function RuleFormFields({
         )}
       </fieldset>
 
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-semibold">Data from</legend>
+        <div className="grid gap-3 md:grid-cols-3">
+          <select
+            aria-label="Data from"
+            className={selectClass}
+            value={appSource ? (form.scope.application_id ?? "") || "*" : "device"}
+            disabled={disabled}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === "device") {
+                set({
+                  scope: { ...form.scope, application_id: undefined },
+                  streams: form.streams.filter(isPlatformStream),
+                });
+              } else {
+                set({
+                  scope: { ...form.scope, application_id: v === "*" ? "" : v },
+                  streams: form.streams.filter((s) => !isPlatformStream(s)),
+                });
+              }
+            }}
+          >
+            <option value="device">Device metrics (CPU, memory, disk…)</option>
+            {(applications.data ?? []).map((a) => (
+              <option key={a.id} value={a.id}>
+                App: {a.name}
+              </option>
+            ))}
+            {!appSource && <option value="*">App data…</option>}
+            {appSource && <option value="*">Any app, by stream name</option>}
+            {appSource && form.scope.application_id && !app && (
+              <option value={form.scope.application_id}>App {form.scope.application_id}</option>
+            )}
+          </select>
+          {appSource && (
+            <div className="md:col-span-2">
+              <StreamsInput
+                streams={form.streams}
+                disabled={disabled}
+                onChange={(streams) => set({ streams })}
+              />
+              <datalist id="rule-app-streams">
+                {suggested.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
+          )}
+        </div>
+        {appSource && (
+          <p className="text-xs text-muted-foreground">
+            {form.scope.application_id
+              ? "Only this app's events count. "
+              : "Events of every app that uses these stream names count. "}
+            Fields are the keys of what the app publishes; nested objects use dots (
+            <code>zone.temp</code>). App data reaches rules when app events are turned on (
+            <Link to="/docs/rules.md#rules-on-application-data" className="underline">
+              rules on application data
+            </Link>
+            ).
+          </p>
+        )}
+      </fieldset>
+
       <fieldset className="space-y-3">
         <legend className="text-sm font-semibold">Alarm when</legend>
         {form.conditions.length > 1 && (
@@ -287,7 +405,7 @@ export function RuleFormFields({
             key={index}
             index={index}
             condition={condition}
-            metrics={metrics.list}
+            metrics={appSource ? [] : metrics.list}
             disabled={disabled}
             onChange={(next) =>
               set({ conditions: form.conditions.map((c, i) => (i === index ? next : c)) })
@@ -457,7 +575,7 @@ export function RuleFormFields({
 
       <div className="rounded-md border border-border bg-secondary p-3">
         <p className="text-sm font-medium" data-testid="rule-summary">
-          {summary(form, metrics.byField)}
+          {summary(form, appSource ? {} : metrics.byField)}
         </p>
         <LiveMatches organizationId={organizationId} form={form} />
       </div>

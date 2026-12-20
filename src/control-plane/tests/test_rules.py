@@ -14,6 +14,7 @@ from jsonschema import Draft202012Validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.applications.models import Application
 from app.audit.models import AuditEvent
 from app.core.config import get_settings
 from app.core.secretbox import unseal
@@ -267,6 +268,23 @@ def test_scope_references_must_belong_to_the_organization(client: TestClient, db
         assert response.status_code == 422, scope
     hook = _definition(actions=[{"type": "webhook", "integration_id": str(uuid.uuid4())}])
     assert client.post(base, headers=headers, json={"definition": hook}).status_code == 422
+
+
+def test_scope_application_must_belong_to_the_organization(client: TestClient, db_session: Session) -> None:
+    org, headers = _org(client, db_session)
+    other, _ = _org(client, db_session, email="other@example.com")
+    ours = Application(organization_id=org.id, slug="heating", name="Heating")
+    theirs = Application(organization_id=other.id, slug="heating", name="Heating")
+    db_session.add_all([ours, theirs])
+    db_session.commit()
+    base = f"/api/v1/organizations/{org.id}/rules"
+    source = {"streams": ["heating.metrics"]}
+    for app_id, status in ((ours.id, 201), (theirs.id, 422), (uuid.uuid4(), 422)):
+        scope = {"type": "organization", "application_id": str(app_id)}
+        response = client.post(base, headers=headers, json={"definition": _definition(scope=scope, source=source)})
+        assert response.status_code == status, (app_id, response.json())
+        if status == 422:
+            assert "scope.application_id" in response.text
 
 
 def test_preview_devices_applies_scope_and_labels(client: TestClient, db_session: Session) -> None:

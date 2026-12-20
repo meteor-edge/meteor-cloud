@@ -153,3 +153,93 @@ describe("rule form conversion", () => {
     expect(span).toBeGreaterThan(5 * 60_000);
   });
 });
+
+describe("app data in the form", () => {
+  const appForm = () =>
+    emptyForm({
+      name: "Heating too hot",
+      scope: {
+        type: "organization",
+        group_id: "",
+        device_type_id: "",
+        device_ids: [],
+        application_id: "app-1",
+      },
+      streams: ["heating.metrics"],
+      conditions: [newCondition({ field: "temperature_c", value: "30" })],
+    });
+
+  it("writes the application and streams and reads them back", () => {
+    const definition = toDefinition(appForm());
+    expect(definition.scope).toEqual({ type: "organization", application_id: "app-1" });
+    expect(definition.source).toEqual({ streams: ["heating.metrics"] });
+    const back = fromDefinition(definition);
+    expect(back?.scope.application_id).toBe("app-1");
+    expect(back?.streams).toEqual(["heating.metrics"]);
+    expect(back?.rest).toEqual({});
+  });
+
+  it("edits the streams of a source that has other keys and keeps those keys", () => {
+    const definition = { ...toDefinition(emptyForm()), source: { streams: ["a.b"], other: 1 } };
+    const form = fromDefinition(definition);
+    expect(form?.streams).toEqual(["a.b"]);
+    expect(form?.rest).toEqual({ source: { other: 1 } });
+    expect(toDefinition(form!).source).toEqual({ streams: ["a.b"], other: 1 });
+    expect(toDefinition({ ...form!, streams: ["c.d"] }).source).toEqual({
+      streams: ["c.d"],
+      other: 1,
+    });
+  });
+
+  it("reopens an any-app rule as any app, so clearing the stream is refused", () => {
+    const saved = toDefinition({
+      ...appForm(),
+      scope: { ...appForm().scope, application_id: "" },
+    });
+    expect(saved.scope).toEqual({ type: "organization" });
+    const back = fromDefinition(saved)!;
+    expect(back.scope.application_id).toBe("");
+    expect(toDefinition(back)).toEqual(saved);
+    expect(formProblems({ ...back, streams: [] })).toContain(
+      "Enter the stream the app publishes, for example heating.metrics.",
+    );
+  });
+
+  it("refuses stream names the server would refuse", () => {
+    const problems = formProblems({ ...appForm(), streams: ["Heating.metrics"] });
+    expect(problems.some((p) => p.startsWith("Stream names are up to 8"))).toBe(true);
+    expect(formProblems({ ...appForm(), streams: ["a.b.c.d.e.f.g.h.i"] }).length).toBe(1);
+  });
+
+  it("does not describe app fields with device metric labels", () => {
+    const form = {
+      ...appForm(),
+      conditions: [newCondition({ field: "cpu_percent", value: "50" })],
+    };
+    const metrics = { cpu_percent: { field: "cpu_percent", label: "CPU usage", unit: "%" } };
+    expect(summary(form, metrics as never)).toContain("cpu_percent is above 50");
+    expect(summary(form, metrics as never)).not.toContain("CPU usage");
+  });
+
+  it("asks for a stream and refuses device streams for one app", () => {
+    expect(formProblems(appForm())).toEqual([]);
+    expect(formProblems({ ...appForm(), streams: [] })).toContain(
+      "Enter the stream the app publishes, for example heating.metrics.",
+    );
+    // "Any app, by stream name" is an empty application id: it still needs a stream.
+    const anyApp = { ...appForm(), streams: [] };
+    anyApp.scope = { ...anyApp.scope, application_id: "" };
+    expect(formProblems(anyApp)).toContain(
+      "Enter the stream the app publishes, for example heating.metrics.",
+    );
+    expect(formProblems({ ...appForm(), streams: ["meteor.device.metrics"] })).toContain(
+      "A rule for one app reads only that app's streams, not meteor.* device streams.",
+    );
+    expect(formProblems({ ...appForm(), streams: ["bad stream"] })[0]).toMatch(/Stream names/);
+  });
+
+  it("says where data is missing for an app absence", () => {
+    const form = { ...appForm(), conditions: [newCondition({ kind: "absence", window: "10m" })] };
+    expect(summary(form, {})).toMatch(/^When no data arrives on heating.metrics for 10 minutes/);
+  });
+});
