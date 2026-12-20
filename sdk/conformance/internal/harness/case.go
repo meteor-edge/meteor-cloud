@@ -107,17 +107,17 @@ type RequestAssertion struct {
 	// Bodies: "equals" (one matcher per request) or "subsequence" (in order, gaps allowed).
 	Bodies *BodyCheck `json:"bodies,omitempty"`
 	// Queries: one query-parameter matcher per request, in order (subset).
-	Queries []map[string]any `json:"queries,omitempty"`
+	Queries []map[string]any `json:"queries"`
 	// SameMessageIDs: every selected POST /v1/messages carried the same message ids.
 	SameMessageIDs bool `json:"same_message_ids,omitempty"`
 	// MessageIDPattern: every message id matches this regular expression.
 	MessageIDPattern string `json:"message_id_pattern,omitempty"`
 	// BatchSizes: number of messages in each selected request.
-	BatchSizes []int `json:"batch_sizes,omitempty"`
+	BatchSizes []int `json:"batch_sizes"`
 	// Gap: time between two selected requests (indexes) in milliseconds.
 	Gap *GapCheck `json:"gap,omitempty"`
 	// Tokens: the distinct bearer tokens, in the order they first appeared.
-	Tokens []string `json:"tokens,omitempty"`
+	Tokens []string `json:"tokens"`
 	// Header: a header every selected request carries, matched by a regular expression.
 	Header *HeaderCheck `json:"header,omitempty"`
 }
@@ -128,8 +128,8 @@ type Bounds struct {
 }
 
 type BodyCheck struct {
-	Equals      []any `json:"equals,omitempty"`
-	Subsequence []any `json:"subsequence,omitempty"`
+	Equals      []any `json:"equals"`
+	Subsequence []any `json:"subsequence"`
 }
 
 type GapCheck struct {
@@ -197,6 +197,11 @@ func LoadCase(path string) (*Case, error) {
 	}
 	if len(c.Steps) == 0 {
 		return nil, fmt.Errorf("%s: no steps", path)
+	}
+	for i, a := range c.Requests {
+		if a.Gap != nil && (a.Gap.Between[0] < 0 || a.Gap.Between[1] < 0) {
+			return nil, fmt.Errorf("%s: requests[%d].gap.between needs indexes >= 0", path, i)
+		}
 	}
 	return &c, nil
 }
