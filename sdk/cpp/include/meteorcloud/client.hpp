@@ -11,6 +11,7 @@
 #include "meteorcloud/commands.hpp"
 #include "meteorcloud/config.hpp"
 #include "meteorcloud/errors.hpp"
+#include "meteorcloud/live.hpp"
 #include "meteorcloud/models.hpp"
 
 namespace meteorcloud {
@@ -82,6 +83,16 @@ class Streams {
   /** Aggregates a field over time buckets. Empty buckets are left out. */
   std::vector<Bucket> aggregate(const std::string& stream, const AggregateOptions& options = {});
 
+  /**
+   * Receives messages as they are stored. stream may be a pattern: "*" matches
+   * one name segment and a trailing "**" one or more ("energy.*", "alerts.**").
+   * Returns once MeteorCloud confirms the subscription; a refusal throws
+   * PermissionDeniedError or ValidationError, and a refused connection
+   * AuthenticationError. If MeteorCloud cannot be reached within config.timeout
+   * the subscription is returned anyway and becomes active once it is.
+   */
+  Subscription subscribe(const std::string& stream, const SubscribeOptions& options = {});
+
  private:
   friend struct detail::ClientImpl;
   Streams(detail::ClientImpl* impl, std::string kind) : impl_(impl), kind_(std::move(kind)) {}
@@ -122,8 +133,10 @@ class Client {
   /** Who the token acts as, with its permissions. */
   Identity whoami();
 
-  /** Starts taking commands for the registered handlers, in the background. Returns at once. */
+  /** Opens the live connection and takes commands for the registered handlers, in the background. Returns at once. */
   void start();
+  /** Whether the live connection is up. */
+  bool connected() const;
   /**
    * Starts taking commands and blocks until close() is called from another
    * thread or, with handle_signals, until SIGINT or SIGTERM; then closes the client.

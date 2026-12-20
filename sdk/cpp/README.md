@@ -1,6 +1,6 @@
 # MeteorCloud SDK for C++
 
-Publish, query and aggregate application data and exchange commands from C++17 programs on Linux edge devices and in the cloud. It speaks the same protocol ([data plane v1](../../contracts/data-plane-v1.md)) and passes the same [conformance cases](../conformance/README.md) as the Python, Go and TypeScript SDKs.
+Publish, query, aggregate and subscribe to application data and exchange commands from C++17 programs on Linux edge devices and in the cloud. It speaks the same protocol ([data plane v1](../../contracts/data-plane-v1.md)) and passes the same [conformance cases](../conformance/README.md) as the Python, Go and TypeScript SDKs.
 
 - C++17, Linux (x86_64, arm64 and armv7 are built and tested in CI). CMake 3.16 or newer.
 - Dependencies: [libcurl](https://curl.se/libcurl/) for HTTP and TLS (CI tests 7.88 and 8.5), [nlohmann/json](https://github.com/nlohmann/json) 3.9+ for JSON. Tests use GoogleTest.
@@ -90,6 +90,22 @@ auto buckets = client.telemetry().aggregate("heating.metrics", a);
 
 Events have `id, stream, kind, type, time, seq, device_id, application, environment, data` (`data` is the published object; a missing `device_id` or `environment` is an empty string).
 
+## Live data
+
+```cpp
+meteorcloud::SubscribeOptions o;
+o.device_id = "dev-1";
+auto sub = client.telemetry().subscribe("heating.*", o);  // PermissionDeniedError when not allowed
+while (auto ev = sub.next(std::chrono::seconds(30))) {      // nullopt after 30 s without an event
+  std::cout << ev->device_id << " " << ev->stream << " " << ev->data << "\n";
+}
+sub.close();  // or let it go out of scope
+```
+
+`*` matches one name segment, a trailing `**` one or more. All subscriptions share one WebSocket, run by a background thread, which reconnects with backoff and subscribes again by itself; after close 4401 it reads the token file again first. Events published while it was down are not replayed: read them with `query`. Each subscription buffers `subscription_buffer` events (1000); when the buffer is full the SDK stops reading instead of dropping. While it is full the other subscriptions and commands of the client wait too, so read every subscription promptly. A reader that stays too slow is disconnected by MeteorCloud (4008), and the SDK reconnects. A refusal after a reconnect (the permission was removed) ends the subscription: `next` throws that error after the buffered events.
+
+The WebSocket client is built in (`src/ws.cpp`, RFC 6455 over libcurl's connect-only mode), so TLS, `METEORCLOUD_CA_FILE` and proxies behave as for every other request and no WebSocket library is needed.
+
 ## Commands
 
 ```cpp
@@ -114,7 +130,7 @@ client.run();  // handles commands until Ctrl+C or SIGTERM, then closes the clie
 // or client.start() to handle them in the background while this thread does other work
 ```
 
-Handlers get commands by polling `GET /v1/commands/pending` every `config.poll_interval` (2 s). The SDK acknowledges `received` before a handler runs and `succeeded` or `failed` after it. A command can be delivered more than once, so handlers must be safe to repeat; a command that already finished in this process is acknowledged again without running twice. When the answer to `received` shows the command already moved on (an instance is executing or finished it, or it timed out), the handler does not run. Without a `device_id`, any instance of the application may take the command, and instances that poll at the same moment may each run it: target one device, or make the handler safe to run twice. Up to 8 handlers run at once, each on its own thread. `close()` stops taking commands and gives running handlers 10 s to finish (they can still use the client, and `commands().closing()` tells them to hurry); it returns once they have.
+Handlers get commands over the live connection, which `start()` and `run()` open; while it is down they poll `GET /v1/commands/pending` every `config.poll_interval` (2 s). The SDK acknowledges `received` before a handler runs and `succeeded` or `failed` after it. A command can be delivered more than once, so handlers must be safe to repeat; a command that already finished in this process is acknowledged again without running twice. When the answer to `received` shows the command already moved on (an instance is executing or finished it, or it timed out), the handler does not run. Without a `device_id`, any instance of the application may take the command, and instances that poll at the same moment may each run it: target one device, or make the handler safe to run twice. Up to 8 handlers run at once, each on its own thread. `close()` stops taking commands and gives running handlers 10 s to finish (they can still use the client, and `commands().closing()` tells them to hurry); it returns once they have.
 
 ## Errors
 
@@ -138,7 +154,7 @@ Network errors, 429, 502, 503 and 504 are retried with exponential backoff and f
 ## Examples
 
 - [`examples/heating-sim`](examples/heating-sim/README.md): the C++ version of the Python heating simulator, heat pumps publishing `heating.metrics` and `heating.events` so the console's App data charts can be checked.
-- [`examples/thermostat`](examples/thermostat/main.cpp): answers `set_setpoint` commands and warns about cold rooms in the latest `heating.metrics`.
+- [`examples/thermostat`](examples/thermostat/main.cpp): subscribes to `heating.metrics` live and answers `set_setpoint` commands.
 
 ## Tests
 

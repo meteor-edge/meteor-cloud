@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <thread>
 
 #include "../examples/heating-sim/sim.hpp"
 #include "plane.hpp"
@@ -17,7 +18,7 @@ class Integration : public ::testing::Test {
   static void SetUpTestSuite() {
     if (Plane::skip()) return;
     plane = new Plane();
-    plane->add_app("heating", {{"publish", {"heating.*"}}, {"read", {"heating.*"}}});
+    plane->add_app("heating", {{"publish", {"heating.*"}}, {"read", {"heating.*"}}, {"subscribe", {"heating.*"}}});
     plane->add_app("viewer", {{"read", {"heating.*"}}});
     plane->add_app("meter", {{"receive_commands", true}});
     plane->add_app("dashboard", {{"send_commands", {"meter"}}});
@@ -135,6 +136,24 @@ TEST_F(Integration, RefusesWhatTheApplicationMayNotDo) {
   EXPECT_THROW(heater->telemetry().query(heating::kMetricsStream, q), meteorcloud::ValidationError);
 }
 
+TEST_F(Integration, LiveSubscriptionsGetEventsAsTheyAreStored) {
+  auto c = client(plane->token("heating", "dev-live"));
+  meteorcloud::SubscribeOptions o;
+  o.device_id = "dev-live";
+  auto sub = c->telemetry().subscribe("heating.*", o);
+  for (int i = 1; i <= 3; i++) c->telemetry().publish("heating.live", {{"n", i}});
+  for (int i = 1; i <= 3; i++) {
+    auto ev = sub.next(seconds(5));
+    ASSERT_TRUE(ev.has_value()) << i;
+    EXPECT_EQ(ev->data["n"], i);
+    EXPECT_EQ(ev->stream, "heating.live");
+    EXPECT_EQ(ev->device_id, "dev-live");
+  }
+  EXPECT_THROW(c->telemetry().subscribe("energy.meter"), meteorcloud::PermissionDeniedError);
+  auto viewer = client(plane->token("viewer"));
+  EXPECT_THROW(viewer->telemetry().subscribe("heating.*"), meteorcloud::PermissionDeniedError);
+}
+
 TEST_F(Integration, CommandsGoFromSenderToHandlerAndBack) {
   auto meter = client(plane->token("meter", "dev-cmd"));
   meter->commands().handle("set_setpoint", [](const meteorcloud::Command& c) -> Json {
@@ -142,6 +161,8 @@ TEST_F(Integration, CommandsGoFromSenderToHandlerAndBack) {
   });
   meter->commands().handle("explode", [](const meteorcloud::Command&) -> Json { throw std::runtime_error("valve stuck"); });
   meter->start();
+  for (int i = 0; i < 100 && !meter->connected(); i++) std::this_thread::sleep_for(milliseconds(50));
+  EXPECT_TRUE(meter->connected());  // commands come over the live connection
   auto dash = client(plane->token("dashboard"));
   meteorcloud::CallOptions o;
   o.device_id = "dev-cmd";

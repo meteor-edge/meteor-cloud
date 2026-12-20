@@ -38,6 +38,7 @@ struct CommandsState {
   std::deque<std::string> finished_order;
   bool started = false;
   bool closing = false;
+  bool catch_up = false;  // poll once: commands sent after "ready" were dropped before start
   int running = 0;
   std::thread poller;
   std::vector<std::thread> workers;
@@ -162,6 +163,8 @@ using detail::Outcome;
 
 /** The runtime of the handlers: polling, the work queue and acknowledgements. */
 class Engine {
+  struct Skip {};
+
  public:
   Engine(detail::ClientImpl* impl, detail::CommandsState& st) : impl_(impl), st_(st) {}
 
@@ -172,10 +175,19 @@ class Engine {
         if (st_.closing) return;
       }
       try {
+        // Commands arrive over the live connection; polling only covers the time it is down.
+        bool once;
+        {
+          std::lock_guard<std::mutex> lock(st_.mu);
+          once = st_.catch_up;
+          st_.catch_up = false;
+        }
+        if (!once && !impl_->live->down()) throw Skip{};
         Json answer = impl_->http.request("GET", "/v1/commands/pending");
         if (answer.is_object() && answer.contains("commands") && answer["commands"].is_array()) {
           for (const auto& raw : answer["commands"]) offer(Command::from_json(raw));
         }
+      } catch (const Skip&) {
       } catch (const ClosedError&) {
         return;
       } catch (const Error& e) {
@@ -362,9 +374,23 @@ void Commands::start() {
   std::lock_guard<std::mutex> lock(state_->mu);
   if (state_->started || state_->closing || state_->handlers.empty()) return;
   state_->started = true;
+  state_->catch_up = impl_->live->connected();
   auto engine = std::make_shared<Engine>(impl_, *state_);
   state_->poller = std::thread([engine] { engine->poll(); });
   for (int i = 0; i < detail::kMaxRunning; i++) state_->workers.emplace_back([engine] { engine->work(); });
+}
+
+void Commands::deliver(const Json& raw) {
+  Command cmd = Command::from_json(raw);
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    // Not taking commands (no handlers, not started, or closing): MeteorCloud delivers them again.
+    if (!state_->started || state_->closing || state_->handlers.empty()) return;
+    if (cmd.id.empty() || state_->busy.count(cmd.id)) return;
+    state_->busy.insert(cmd.id);
+    state_->queue.push_back(std::move(cmd));
+  }
+  state_->cv.notify_all();
 }
 
 void Commands::stop() {

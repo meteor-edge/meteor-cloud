@@ -7,6 +7,7 @@
 
 #include "meteorcloud/client.hpp"
 #include "meteorcloud/commands.hpp"
+#include "live.hpp"
 #include "token.hpp"
 #include "transport.hpp"
 
@@ -17,6 +18,9 @@ inline constexpr std::chrono::milliseconds kDrainTimeout{10000};
 
 struct ClientImpl {
   ClientImpl(Config c, Logger l);
+  ~ClientImpl() { close(); }
+  ClientImpl(const ClientImpl&) = delete;
+  ClientImpl& operator=(const ClientImpl&) = delete;
 
   void check_open() const {
     if (closed.load()) throw ClosedError("closed", "The client is closed");
@@ -30,6 +34,7 @@ struct ClientImpl {
   Streams events;
   Streams inference;
   Commands commands;
+  std::shared_ptr<Live> live;
   std::atomic<bool> closing{false};
   std::atomic<bool> closed{false};
   std::mutex close_mu;

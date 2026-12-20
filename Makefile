@@ -42,7 +42,6 @@ CONFORMANCE_RUNNER_typescript := node $(CURDIR)/sdk/typescript/build/conformance
 CPP_SDK_DIR := sdk/cpp
 CPP_BUILD := $(CURDIR)/build/cpp
 CONFORMANCE_RUNNER_cpp := $(CONFORMANCE_BUILD)/cpp/meteorcloud-conformance-runner
-CONFORMANCE_PARTIAL_cpp := 1 # commands and live data come in the next PRs
 CONSOLE_DIR := console
 INSTALLER_DIR := infrastructure/installer
 INFRA_DIR := infrastructure
