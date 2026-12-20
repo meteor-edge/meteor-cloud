@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +32,7 @@ type realServer struct {
 	tok    *tokens
 	proc   *exec.Cmd
 	proxy  *httptest.Server
+	direct string // the data plane itself, for probes that must not be recorded
 	policy string
 	logf   string
 	exited chan struct{}
@@ -42,7 +44,7 @@ type realServer struct {
 	defs     map[string]ClientDef
 }
 
-func newRealServer(binary, dir string, c *Case, tok *tokens) (*realServer, error) {
+func newRealServer(ctx context.Context, binary, dir string, c *Case, tok *tokens) (*realServer, error) {
 	s := &realServer{tok: tok, policy: filepath.Join(dir, "policy.json"), logf: filepath.Join(dir, "dataplane.log"),
 		apps: map[string]map[string]any{}, defs: c.Clients}
 	for i, a := range c.Apps {
@@ -99,11 +101,17 @@ func newRealServer(binary, dir string, c *Case, tok *tokens) (*realServer, error
 	s.exited = make(chan struct{})
 	go func() { _ = s.proc.Wait(); logFile.Close(); close(s.exited) }()
 	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
-	if err := waitHealthy(target.String()+"/healthz", 15*time.Second); err != nil {
+	s.direct = target.String()
+	if err := waitHealthy(ctx, s.direct+"/healthz", 15*time.Second); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("%w; log: %s", err, tail(s.logf, 2000))
 	}
-	time.Sleep(2 * policyPoll) // first policy load
+	for name := range c.Clients { // first policy load
+		if err := s.waitToken(tok.currentToken(name), true); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
 	rp := httputil.NewSingleHostReverseProxy(target)
 	rp.FlushInterval = -1 // stream WebSocket and long answers through at once
 	s.proxy = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -172,13 +180,30 @@ func (s *realServer) writePolicy() error {
 	return writeAtomic(s.policy, string(raw))
 }
 
-// apply writes the policy and waits until the data plane has read it.
-func (s *realServer) apply() error {
-	if err := s.writePolicy(); err != nil {
-		return err
+// waitToken waits until the data plane accepts (or refuses) a token, which shows
+// it has read the policy file. It asks the data plane directly, so the probe is
+// not among the recorded requests.
+func (s *realServer) waitToken(token string, accepted bool) error {
+	want := http.StatusOK
+	if !accepted {
+		want = http.StatusUnauthorized
 	}
-	time.Sleep(3 * policyPoll)
-	return nil
+	deadline := time.Now().Add(10 * time.Second)
+	client := &http.Client{Timeout: 2 * time.Second}
+	last := 0
+	for time.Now().Before(deadline) {
+		req, _ := http.NewRequest(http.MethodGet, s.direct+"/v1/whoami", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if resp, err := client.Do(req); err == nil {
+			resp.Body.Close()
+			last = resp.StatusCode
+			if last == want {
+				return nil
+			}
+		}
+		time.Sleep(policyPoll / 3)
+	}
+	return fmt.Errorf("data plane did not apply the policy: whoami answered %d, want %d", last, want)
 }
 
 func (s *realServer) URL() string { return s.proxy.URL }
@@ -200,7 +225,10 @@ func (s *realServer) Action(name, client, content string) error {
 			return fmt.Errorf("client %q has no more tokens", client)
 		}
 		s.addCredential(client, next)
-		if err := s.apply(); err != nil {
+		if err := s.writePolicy(); err != nil {
+			return err
+		}
+		if err := s.waitToken(next, true); err != nil {
 			return err
 		}
 		old, _, err := s.tok.rotate(client)
@@ -208,10 +236,17 @@ func (s *realServer) Action(name, client, content string) error {
 			return err
 		}
 		s.removeCredential(old)
-		return s.apply()
+		if err := s.writePolicy(); err != nil {
+			return err
+		}
+		return s.waitToken(old, false)
 	case "revoke_token":
-		s.removeCredential(s.tok.currentToken(client))
-		return s.apply()
+		old := s.tok.currentToken(client)
+		s.removeCredential(old)
+		if err := s.writePolicy(); err != nil {
+			return err
+		}
+		return s.waitToken(old, false)
 	}
 	return errUnknownAction(name)
 }
@@ -251,17 +286,24 @@ func freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-func waitHealthy(u string, limit time.Duration) error {
-	deadline := time.Now().Add(limit)
-	for time.Now().Before(deadline) {
-		resp, err := http.Get(u)
+func waitHealthy(ctx context.Context, u string, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for ctx.Err() == nil {
+		attempt, stop := context.WithTimeout(ctx, 2*time.Second)
+		req, _ := http.NewRequestWithContext(attempt, http.MethodGet, u, nil)
+		resp, err := http.DefaultClient.Do(req)
+		stop()
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
 				return nil
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	return fmt.Errorf("data plane not healthy within %s", limit)
 }

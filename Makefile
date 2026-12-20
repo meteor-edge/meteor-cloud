@@ -32,6 +32,8 @@ CONFORMANCE_DIR := sdk/conformance
 CONFORMANCE_BUILD := $(CURDIR)/build/conformance
 # SDKs checked by sdk-conformance, and the command that starts each one's runner.
 SDKS ?= python go typescript cpp
+# Every SDK must run every case (-require-all). An SDK still being built sets
+# CONFORMANCE_PARTIAL_<sdk> := 1 to allow skips.
 CONFORMANCE_RUNNER_python := python $(CURDIR)/sdk/python/tests/conformance_runner.py
 CONFORMANCE_RUNNER_go := $(CONFORMANCE_BUILD)/runner-go
 GO_SDK_DIR := sdk/go
@@ -256,7 +258,8 @@ sdk-conformance: ## Run the shared SDK conformance cases for each SDK in SDKS (d
 	$(if $(filter cpp,$(SDKS)),cmake -S $(CPP_SDK_DIR) -B $(CONFORMANCE_BUILD)/cpp -DMETEORCLOUD_BUILD_TESTS=OFF -DMETEORCLOUD_BUILD_EXAMPLES=OFF && \
 		cmake --build $(CONFORMANCE_BUILD)/cpp -j --target meteorcloud-conformance-runner)
 	cd $(CONFORMANCE_DIR) && $(foreach sdk,$(SDKS),echo "== conformance: $(sdk)" && \
-		$(CONFORMANCE_BUILD)/conformance -dataplane $(CONFORMANCE_BUILD)/dataplane -runner "$(CONFORMANCE_RUNNER_$(sdk))" -v &&) true
+		$(CONFORMANCE_BUILD)/conformance -dataplane $(CONFORMANCE_BUILD)/dataplane -runner "$(CONFORMANCE_RUNNER_$(sdk))" -v \
+		$(if $(CONFORMANCE_PARTIAL_$(sdk)),,-require-all) &&) true
 
 console-test: ## Run console tests
 	@test -d $(CONSOLE_DIR)/node_modules || (echo "Console deps missing. Run: make install-console" && exit 1)
