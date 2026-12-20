@@ -1,9 +1,9 @@
 # MeteorCloud SDK for Go
 
-Publish, query and aggregate application data from Go programs on edge devices and in the cloud. It speaks the same protocol ([data plane v1](../../contracts/data-plane-v1.md)) and passes the same [conformance cases](../conformance/README.md) as the Python SDK.
+Publish, query, aggregate and subscribe to application data and exchange commands from Go programs on edge devices and in the cloud. It speaks the same protocol ([data plane v1](../../contracts/data-plane-v1.md)) and passes the same [conformance cases](../conformance/README.md) as the Python SDK.
 
 - Module `github.com/meteor-edge/meteor-cloud/sdk/go`, package `meteorcloud`, Go 1.23 or newer.
-- Standard library only.
+- One dependency: [`github.com/coder/websocket`](https://github.com/coder/websocket) (ISC) for the live connection.
 
 ```bash
 go get github.com/meteor-edge/meteor-cloud/sdk/go
@@ -70,6 +70,48 @@ buckets, err := c.Telemetry.Aggregate(ctx, "heating.metrics", meteorcloud.Aggreg
 	Field: "room_temperature_c", Function: "avg", Bucket: "5m", Start: time.Now().Add(-6 * time.Hour)})
 ```
 
+## Live data
+
+```go
+sub, err := c.Telemetry.Subscribe(ctx, "heating.*", meteorcloud.SubscribeOptions{DeviceID: "dev-1"})
+if err != nil {
+	return err // ErrPermission when the application may not subscribe there
+}
+defer sub.Close()
+for ev, err := range sub.All(ctx) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(ev.DeviceID, ev.Stream, string(ev.Data))
+}
+```
+
+`*` matches one name segment, a trailing `**` one or more. All subscriptions share one WebSocket, which reconnects with backoff and subscribes again by itself; after close 4401 it reads the token file again first. Events published while it was down are not replayed: read them with `Query`. Each subscription buffers `Config.SubscriptionBuffer` events (1000); when the buffer is full the SDK stops reading instead of dropping. While it is full the other subscriptions and commands of the client wait too, so read every subscription promptly. A reader that stays too slow is disconnected by MeteorCloud (4008), and the SDK reconnects.
+
+## Commands
+
+```go
+// Send and wait for the result:
+result, err := c.Commands.Call(ctx, "thermostat", "set_setpoint", map[string]float64{"setpoint_c": 21},
+	meteorcloud.CallOptions{Timeout: 30 * time.Second})
+
+// Or in two steps:
+cmd, err := c.Commands.Send(ctx, "thermostat", "set_setpoint", payload, meteorcloud.SendOptions{DeviceID: "dev-1"})
+cmd, err = c.Commands.Wait(ctx, cmd.ID, time.Minute)
+
+// Handle commands sent to this application (it needs receive_commands):
+c.Commands.Handle("set_setpoint", func(ctx context.Context, cmd *meteorcloud.Command) (any, error) {
+	var p struct{ SetpointC float64 `json:"setpoint_c"` }
+	if err := cmd.Decode(&p); err != nil {
+		return nil, err // the command ends FAILED with this text
+	}
+	return map[string]float64{"setpoint_c": p.SetpointC}, nil // the command result
+})
+c.Run(ctx) // handles commands until ctx ends, then closes the client
+```
+
+The SDK acknowledges `received` before a handler runs and `succeeded` or `failed` after it. A command can be delivered more than once, so handlers must be safe to repeat; a command that already finished in this process is acknowledged again without running twice. When the answer to `received` shows the command already moved on (an instance is executing or finished it, or it timed out), the handler does not run. Without a `DeviceID`, every connected instance of the application gets the command, and instances that receive it at the same moment may each run it: target one device, or make the handler safe to run twice. Register handlers before the live connection opens (`Start`, `Run` or the first `Subscribe`). At most 8 handlers run at once. `Close` gives running handlers 10 s to finish. `Call` returns an `ErrCommand` error (Code `failed` or `timeout`) when the command does not succeed, and `Wait` an `ErrCommandTimeout` error when it runs out of time.
+
 ## Errors
 
 Every error is a `*meteorcloud.Error` with the service's `Code`. Test its kind with `errors.Is`:
@@ -84,13 +126,15 @@ Every error is a `*meteorcloud.Error` with the service's `Code`. Test its kind w
 | `ErrRateLimited` | 429 until `RetryTime` ran out |
 | `ErrUnavailable` | Unreachable, 5xx or 503 until `RetryTime` ran out. Publishing again is safe |
 | `ErrPublish` | One message rejected; `Code` says why |
-| `ErrClosed` | The client was closed |
+| `ErrCommand`, `ErrCommandTimeout` | A command did not succeed, or waiting for it ran out of time |
+| `ErrClosed` | The client or subscription was closed |
 
 Network errors, 429, 502, 503 and 504 are retried with exponential backoff and full jitter, honouring `Retry-After` (at most 30 s), until `RetryTime` runs out. A context that ends stops the retries.
 
-## Example
+## Examples
 
-[`examples/heating-sim`](examples/heating-sim): the Go version of the Python heating simulator, five heat pumps publishing `heating.metrics` and `heating.events` so the console's App data charts can be checked.
+- [`examples/heating-sim`](examples/heating-sim): the Go version of the Python heating simulator, five heat pumps publishing `heating.metrics` and `heating.events` so the console's App data charts can be checked.
+- [`examples/thermostat`](examples/thermostat): subscribes to `heating.metrics` live and answers `set_setpoint` commands.
 
 ## Tests
 

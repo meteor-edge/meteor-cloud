@@ -192,3 +192,99 @@ func TestIntegrationTokenFileRotationAndRevocation(t *testing.T) {
 		t.Fatalf("revoked: %v", err)
 	}
 }
+
+func TestIntegrationLiveSubscribe(t *testing.T) {
+	p := startPlane(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	meter := newClient(t, meteorcloud.Config{Endpoint: p.Endpoint, Token: p.Token("meter", "dev-1")})
+	meter2 := newClient(t, meteorcloud.Config{Endpoint: p.Endpoint, Token: p.Token("meter", "dev-2")})
+	dash := newClient(t, meteorcloud.Config{Endpoint: p.Endpoint, Token: p.Token("dashboard", ""), SubscriptionBuffer: 2})
+
+	sub, err := dash.Telemetry.Subscribe(ctx, "energy.*", meteorcloud.SubscribeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	only2, err := dash.Telemetry.Subscribe(ctx, "energy.**", meteorcloud.SubscribeOptions{DeviceID: "dev-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := meter.Telemetry.Publish(ctx, "energy.a.b", map[string]int{"n": -1}); err != nil { // not energy.*
+		t.Fatal(err)
+	}
+	msgs := make([]meteorcloud.Message, 30)
+	for i := range msgs {
+		msgs[i] = meteorcloud.Message{Data: map[string]int{"n": i}}
+	}
+	if _, err := meter.Telemetry.PublishMany(ctx, "energy.metrics", msgs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := meter2.Telemetry.Publish(ctx, "energy.metrics", map[string]string{"from": "dev-2"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 30; i++ {
+		ev, err := sub.Next(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d struct{ N int }
+		_ = ev.Decode(&d)
+		if d.N != i || ev.DeviceID != "dev-1" || ev.Application != "meter" {
+			t.Fatalf("event %d: %+v", i, ev)
+		}
+		time.Sleep(5 * time.Millisecond) // a slow reader with a buffer of 2 still gets everything
+	}
+	ev, err := only2.Next(ctx)
+	if err != nil || ev.DeviceID != "dev-2" {
+		t.Fatalf("device filter: %+v %v", ev, err)
+	}
+	if _, err := meter.Telemetry.Subscribe(ctx, "billing.x", meteorcloud.SubscribeOptions{}); !errors.Is(err, meteorcloud.ErrPermission) {
+		t.Fatalf("forbidden subscribe: %v", err)
+	}
+}
+
+func TestIntegrationCommands(t *testing.T) {
+	p := startPlane(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	meter := newClient(t, meteorcloud.Config{Endpoint: p.Endpoint, Token: p.Token("meter", "dev-1")})
+	dash := newClient(t, meteorcloud.Config{Endpoint: p.Endpoint, Token: p.Token("dashboard", "")})
+	meter.Commands.Handle("set_mode", func(ctx context.Context, cmd *meteorcloud.Command) (any, error) {
+		var p map[string]any
+		_ = cmd.Decode(&p)
+		return p, nil
+	})
+	meter.Commands.Handle("broken", func(ctx context.Context, cmd *meteorcloud.Command) (any, error) {
+		return nil, errors.New("valve stuck")
+	})
+	if err := meter.Start(); err != nil {
+		t.Fatal(err)
+	}
+	res, err := dash.Commands.Call(ctx, "meter", "set_mode", map[string]string{"mode": "eco"}, meteorcloud.CallOptions{Timeout: 15 * time.Second})
+	if err != nil || string(res) != `{"mode":"eco"}` {
+		t.Fatalf("call: %s %v", res, err)
+	}
+	_, err = dash.Commands.Call(ctx, "meter", "broken", nil, meteorcloud.CallOptions{Timeout: 15 * time.Second})
+	var e *meteorcloud.Error
+	if !errors.As(err, &e) || !errors.Is(err, meteorcloud.ErrCommand) || e.Code != "failed" || e.Command.Error == "" {
+		t.Fatalf("broken: %v", err)
+	}
+	cmd, err := dash.Commands.Send(ctx, "meter", "set_mode", map[string]string{"mode": "away"}, meteorcloud.SendOptions{DeviceID: "dev-1", IdempotencyKey: "k-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := dash.Commands.Send(ctx, "meter", "set_mode", map[string]string{"mode": "away"}, meteorcloud.SendOptions{DeviceID: "dev-1", IdempotencyKey: "k-1"})
+	if err != nil || again.ID != cmd.ID {
+		t.Fatalf("idempotency key: %v %v", again, err)
+	}
+	done, err := dash.Commands.Wait(ctx, cmd.ID, 15*time.Second)
+	if err != nil || !done.Succeeded() || string(done.Result) != `{"mode":"away"}` {
+		t.Fatalf("wait: %+v %v", done, err)
+	}
+	if _, err := meter.Commands.Send(ctx, "dashboard", "x", nil, meteorcloud.SendOptions{}); !errors.Is(err, meteorcloud.ErrPermission) {
+		t.Fatalf("forbidden send: %v", err)
+	}
+	if _, err := dash.Commands.Get(ctx, "nope"); !errors.Is(err, meteorcloud.ErrNotFound) {
+		t.Fatalf("unknown command: %v", err)
+	}
+}

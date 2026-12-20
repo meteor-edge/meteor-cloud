@@ -36,7 +36,6 @@ SDKS ?= python go
 # CONFORMANCE_PARTIAL_<sdk> := 1 to allow skips.
 CONFORMANCE_RUNNER_python := python $(CURDIR)/sdk/python/tests/conformance_runner.py
 CONFORMANCE_RUNNER_go := $(CONFORMANCE_BUILD)/runner-go
-CONFORMANCE_PARTIAL_go := 1 # live and commands come in the next PR
 GO_SDK_DIR := sdk/go
 CONSOLE_DIR := console
 INSTALLER_DIR := infrastructure/installer

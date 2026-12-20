@@ -1,0 +1,50 @@
+{
+  "name": "live_subscribe_connection_refused",
+  "description": "When the live connection itself is refused with 401 and the token did not change, subscribe raises an authentication error at once instead of waiting for its timeout.",
+  "server": "fake",
+  "requires": [
+    "live"
+  ],
+  "clients": {
+    "app": {
+      "app": "app",
+      "retry_time": 5,
+      "timeout": 4
+    }
+  },
+  "fake": {
+    "ws": [
+      [
+        {
+          "refuse": 401
+        }
+      ],
+      [
+        {
+          "refuse": 401
+        }
+      ],
+      [
+        {
+          "refuse": 401
+        }
+      ]
+    ]
+  },
+  "steps": [
+    {
+      "op": "subscribe",
+      "client": "app",
+      "stream": "energy.meter",
+      "count": 1,
+      "expect": {
+        "error": {
+          "class": "authentication"
+        },
+        "elapsed_ms": {
+          "$lte": 2500
+        }
+      }
+    }
+  ]
+}

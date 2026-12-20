@@ -40,7 +40,7 @@ jobs:
           cache-dependency-path: |
             src/data-plane/go/go.sum
             sdk/conformance/go.sum
-            sdk/go/go.mod
+            sdk/go/go.sum
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -66,6 +66,6 @@ jobs:
           go-version-file: src/data-plane/go/go.mod
           cache-dependency-path: |
             src/data-plane/go/go.sum
-            sdk/go/go.mod
+            sdk/go/go.sum
       - name: Test (gofmt, vet, race; integration tests build the data plane)
         run: make sdk-go-test
