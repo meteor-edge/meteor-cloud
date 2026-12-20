@@ -26,6 +26,7 @@ func main() {
 	verbose := flag.Bool("v", false, "print runner output of failed cases")
 	keep := flag.Bool("keep", false, "keep the work directory of failed cases")
 	timeout := flag.Duration("timeout", 2*time.Minute, "time limit per case")
+	requireAll := flag.Bool("require-all", false, "fail if any selected case is skipped (missing capability or data plane binary)")
 	flag.Parse()
 	if *runner == "" {
 		fmt.Fprintln(os.Stderr, "conformance: -runner is required")
@@ -80,6 +81,10 @@ func main() {
 		}
 	}
 	fmt.Printf("\n%d passed, %d failed, %d skipped\n", passed, failed, skipped)
+	if *requireAll && skipped > 0 {
+		fmt.Printf("-require-all: %d case(s) skipped\n", skipped)
+		os.Exit(1)
+	}
 	if failed > 0 || passed == 0 {
 		os.Exit(1)
 	}
