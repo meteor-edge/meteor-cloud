@@ -10,9 +10,9 @@ make sdk-conformance SDKS=python  # one SDK
 By hand:
 
 ```bash
-cd src/data-plane/go && go build -o /tmp/dataplane ./cmd/dataplane
+(cd src/data-plane/go && go build -o /tmp/dataplane ./cmd/dataplane)
 cd sdk/conformance && go run ./cmd/conformance -dataplane /tmp/dataplane \
-  -runner "python ../python/tests/conformance_runner.py" [-run 'retry_.*'] [-v] [-keep]
+  -runner "python ../python/tests/conformance_runner.py" [-run 'retry_.*'] [-v] [-keep] [-require-all]
 ```
 
 ## How it works
@@ -47,7 +47,7 @@ All comparison happens in the harness, so a runner is a thin driver and every SD
 | Field | Meaning |
 | --- | --- |
 | `server` | `fake`, `real` or `none` (configuration only) |
-| `requires` | Runner capabilities: `commands` (send, get, wait, call, handle), `live` (subscribe), `ws_commands` (commands delivered over the WebSocket). Cases a runner cannot run are skipped |
+| `requires` | Runner capabilities: `commands` (send, get, wait, call, handle), `live` (subscribe), `ws_commands` (commands delivered over the WebSocket). Cases a runner cannot run are skipped; `-require-all` (what `make sdk-conformance` passes) turns a skip into a failure, so CI cannot stay green on a partial run |
 | `apps` | Real server only: applications with `publish`, `subscribe`, `read`, `receive_commands`, `send_commands`; `"org": "other"` for a second organization |
 | `clients` | Name to `{app, device_id?, environment?, token_file?, retry_time? (5), timeout? (5), buffer?, poll_interval?}` |
 | `fake.http` | Rules tried in order: `{method, path ("*" suffix = prefix), query? ("" = absent), times?, status?, headers?, body?, publish? (answer every message with this status), drop? (reset the connection), delay_ms?}` |

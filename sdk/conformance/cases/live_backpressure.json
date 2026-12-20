@@ -730,12 +730,218 @@
       "read_delay_ms": 10,
       "expect": {
         "value": {
-          "events": {
-            "$len": 30,
-            "$each": {
-              "stream": "energy.metrics"
+          "events": [
+            {
+              "id": "ev-0",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 0
+              }
+            },
+            {
+              "id": "ev-1",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 1
+              }
+            },
+            {
+              "id": "ev-2",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 2
+              }
+            },
+            {
+              "id": "ev-3",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 3
+              }
+            },
+            {
+              "id": "ev-4",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 4
+              }
+            },
+            {
+              "id": "ev-5",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 5
+              }
+            },
+            {
+              "id": "ev-6",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 6
+              }
+            },
+            {
+              "id": "ev-7",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 7
+              }
+            },
+            {
+              "id": "ev-8",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 8
+              }
+            },
+            {
+              "id": "ev-9",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 9
+              }
+            },
+            {
+              "id": "ev-10",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 10
+              }
+            },
+            {
+              "id": "ev-11",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 11
+              }
+            },
+            {
+              "id": "ev-12",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 12
+              }
+            },
+            {
+              "id": "ev-13",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 13
+              }
+            },
+            {
+              "id": "ev-14",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 14
+              }
+            },
+            {
+              "id": "ev-15",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 15
+              }
+            },
+            {
+              "id": "ev-16",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 16
+              }
+            },
+            {
+              "id": "ev-17",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 17
+              }
+            },
+            {
+              "id": "ev-18",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 18
+              }
+            },
+            {
+              "id": "ev-19",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 19
+              }
+            },
+            {
+              "id": "ev-20",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 20
+              }
+            },
+            {
+              "id": "ev-21",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 21
+              }
+            },
+            {
+              "id": "ev-22",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 22
+              }
+            },
+            {
+              "id": "ev-23",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 23
+              }
+            },
+            {
+              "id": "ev-24",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 24
+              }
+            },
+            {
+              "id": "ev-25",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 25
+              }
+            },
+            {
+              "id": "ev-26",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 26
+              }
+            },
+            {
+              "id": "ev-27",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 27
+              }
+            },
+            {
+              "id": "ev-28",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 28
+              }
+            },
+            {
+              "id": "ev-29",
+              "stream": "energy.metrics",
+              "data": {
+                "i": 29
+              }
             }
-          }
+          ]
         }
       }
     }

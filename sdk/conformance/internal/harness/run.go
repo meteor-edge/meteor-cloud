@@ -95,6 +95,13 @@ func Run(ctx context.Context, c *Case, caps map[string]bool, opts Options) (res 
 }
 
 func run(ctx context.Context, c *Case, caps map[string]bool, opts Options, dir string) ([]string, string) {
+	// The time limit covers the whole case, data plane start included.
+	timeout := opts.Timeout
+	if timeout == 0 {
+		timeout = 2 * time.Minute
+	}
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	tok, err := newTokens(dir, c)
 	if err != nil {
 		return []string{err.Error()}, ""
@@ -105,7 +112,7 @@ func run(ctx context.Context, c *Case, caps map[string]bool, opts Options, dir s
 	case "fake":
 		be = newFakeServer(c.Fake, tok)
 	case "real":
-		rs, err := newRealServer(opts.DataPlane, dir, c, tok)
+		rs, err := newRealServer(rctx, opts.DataPlane, dir, c, tok)
 		if err != nil {
 			return []string{err.Error()}, ""
 		}
@@ -155,12 +162,6 @@ func run(ctx context.Context, c *Case, caps map[string]bool, opts Options, dir s
 		return []string{err.Error()}, ""
 	}
 
-	timeout := opts.Timeout
-	if timeout == 0 {
-		timeout = 2 * time.Minute
-	}
-	rctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	cmd := exec.CommandContext(rctx, opts.Runner[0], append(opts.Runner[1:], casePath, resultPath)...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -389,7 +390,7 @@ func checkRequests(a RequestAssertion, all []Recorded) []string {
 	}
 	if a.Gap != nil {
 		i, j := a.Gap.Between[0], a.Gap.Between[1]
-		if i >= len(sel) || j >= len(sel) {
+		if i < 0 || j < 0 || i >= len(sel) || j >= len(sel) {
 			failf("gap needs requests %d and %d, got %d requests", i, j, len(sel))
 		} else {
 			gap := sel[j].At.Sub(sel[i].At).Milliseconds()

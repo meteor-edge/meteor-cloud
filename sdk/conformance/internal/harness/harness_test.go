@@ -50,6 +50,11 @@ func TestMatch(t *testing.T) {
 		{`"1"`, `1`, false},
 		{`true`, `true`, true},
 		{`2.5`, `2.5`, true},
+		{`{"seq":1000000000}`, `{"seq":1000000001}`, false},
+		{`{"avg":21}`, `{"avg":21.000000000000004}`, true},
+		{`{"events":{"$len":0}}`, `{"events":[]}`, true},
+		{`{"events":{"$len":0}}`, `{}`, false},
+		{`{"events":{"$len":0}}`, `{"events":null}`, false},
 	}
 	for _, c := range cases {
 		diffs := Match(decode(t, c.want), decode(t, c.got))
@@ -269,5 +274,42 @@ func TestLoadCases(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "bad.json"), []byte(`{"server":"real","steps":[{}],"surprise":1}`), 0o600)
 	if _, err := LoadCases(dir); err == nil {
 		t.Fatal("unknown fields must be refused")
+	}
+}
+
+func TestEmptyRequestChecksAreKept(t *testing.T) {
+	var a RequestAssertion
+	if err := json.Unmarshal([]byte(`{"method":"POST","path":"/v1/messages","bodies":{"equals":[]},"tokens":[],"batch_sizes":[]}`), &a); err != nil {
+		t.Fatal(err)
+	}
+	r := &resolver{now: time.Now()}
+	resolved, err := r.copy(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back RequestAssertion
+	raw, _ := json.Marshal(resolved)
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Bodies.Equals == nil || back.Tokens == nil || back.BatchSizes == nil {
+		t.Fatalf("empty checks were lost: %s", raw)
+	}
+	recorded := []Recorded{{Method: "POST", Path: "/v1/messages", Body: map[string]any{"messages": []any{map[string]any{"id": "m1"}}}, At: time.Now()}}
+	if problems := checkRequests(back, recorded); len(problems) == 0 {
+		t.Fatal("an empty expectation matched a recorded request")
+	}
+}
+
+func TestLoadCaseRefusesNegativeGapIndexes(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "bad.json")
+	body := `{"server":"fake","steps":[{"op":"whoami","client":"a"}],` +
+		`"requests":[{"method":"GET","path":"/v1/whoami","gap":{"between":[-1,0],"min_ms":1}}]}`
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadCase(p); err == nil || !strings.Contains(err.Error(), "between") {
+		t.Fatalf("want an error about gap.between, got %v", err)
 	}
 }
