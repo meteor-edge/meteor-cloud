@@ -74,10 +74,14 @@ func match(path string, expected, actual any, diffs *[]string) {
 		}
 	case float64:
 		act, ok := actual.(float64)
-		// Whole numbers (sequence numbers, counts) compare exactly; others allow
-		// for rounding in computed values such as averages.
-		whole := exp == math.Trunc(exp) && act == math.Trunc(act)
-		if !ok || (whole && act != exp) || math.Abs(act-exp) > 1e-9*math.Max(1, math.Abs(exp)) {
+		// An expected whole number (sequence number, count) must match exactly. An
+		// expected fraction (a measurement, a computed average) allows rounding.
+		if exp == math.Trunc(exp) {
+			ok = ok && act == exp
+		} else {
+			ok = ok && math.Abs(act-exp) <= 1e-9*math.Abs(exp)
+		}
+		if !ok {
 			fail("want %v, got %s", exp, short(actual))
 		}
 	default:
