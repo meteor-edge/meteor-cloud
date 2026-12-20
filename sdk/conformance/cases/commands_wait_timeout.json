@@ -45,6 +45,7 @@
           "class": "command_timeout"
         },
         "elapsed_ms": {
+          "$gte": 400,
           "$lte": 3000
         }
       }

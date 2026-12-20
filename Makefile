@@ -32,8 +32,11 @@ CONFORMANCE_DIR := sdk/conformance
 CONFORMANCE_BUILD := $(CURDIR)/build/conformance
 # SDKs checked by sdk-conformance, and the command that starts each one's runner.
 SDKS ?= python go
+# Every SDK must run every case (-require-all). An SDK still being built sets
+# CONFORMANCE_PARTIAL_<sdk> := 1 to allow skips.
 CONFORMANCE_RUNNER_python := python $(CURDIR)/sdk/python/tests/conformance_runner.py
 CONFORMANCE_RUNNER_go := $(CONFORMANCE_BUILD)/runner-go
+CONFORMANCE_PARTIAL_go := 1 # live and commands come in the next PR
 GO_SDK_DIR := sdk/go
 CONSOLE_DIR := console
 INSTALLER_DIR := infrastructure/installer
@@ -236,7 +239,8 @@ sdk-conformance: ## Run the shared SDK conformance cases for each SDK in SDKS (d
 	cd $(CONFORMANCE_DIR) && go build -o $(CONFORMANCE_BUILD)/conformance ./cmd/conformance
 	$(if $(filter go,$(SDKS)),cd $(GO_SDK_DIR) && go build -o $(CONFORMANCE_BUILD)/runner-go ./internal/cmd/conformance-runner)
 	cd $(CONFORMANCE_DIR) && $(foreach sdk,$(SDKS),echo "== conformance: $(sdk)" && \
-		$(CONFORMANCE_BUILD)/conformance -dataplane $(CONFORMANCE_BUILD)/dataplane -runner "$(CONFORMANCE_RUNNER_$(sdk))" -v &&) true
+		$(CONFORMANCE_BUILD)/conformance -dataplane $(CONFORMANCE_BUILD)/dataplane -runner "$(CONFORMANCE_RUNNER_$(sdk))" -v \
+		$(if $(CONFORMANCE_PARTIAL_$(sdk)),,-require-all) &&) true
 
 console-test: ## Run console tests
 	@test -d $(CONSOLE_DIR)/node_modules || (echo "Console deps missing. Run: make install-console" && exit 1)
