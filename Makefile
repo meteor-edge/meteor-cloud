@@ -39,7 +39,6 @@ CONFORMANCE_RUNNER_go := $(CONFORMANCE_BUILD)/runner-go
 GO_SDK_DIR := sdk/go
 TS_SDK_DIR := sdk/typescript
 CONFORMANCE_RUNNER_typescript := node $(CURDIR)/sdk/typescript/build/conformance/main.js
-CONFORMANCE_PARTIAL_typescript := 1 # live and commands come in the next PR
 CONSOLE_DIR := console
 INSTALLER_DIR := infrastructure/installer
 INFRA_DIR := infrastructure
