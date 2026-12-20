@@ -32,7 +32,8 @@ type realServer struct {
 	tok    *tokens
 	proc   *exec.Cmd
 	proxy  *httptest.Server
-	direct string // the data plane itself, for probes that must not be recorded
+	direct string          // the data plane itself, for probes that must not be recorded
+	ctx    context.Context // the case deadline
 	policy string
 	logf   string
 	exited chan struct{}
@@ -46,7 +47,7 @@ type realServer struct {
 
 func newRealServer(ctx context.Context, binary, dir string, c *Case, tok *tokens) (*realServer, error) {
 	s := &realServer{tok: tok, policy: filepath.Join(dir, "policy.json"), logf: filepath.Join(dir, "dataplane.log"),
-		apps: map[string]map[string]any{}, defs: c.Clients}
+		apps: map[string]map[string]any{}, defs: c.Clients, ctx: ctx}
 	for i, a := range c.Apps {
 		org := orgID
 		if a.Org == "other" {
@@ -188,20 +189,25 @@ func (s *realServer) waitToken(token string, accepted bool) error {
 	if !accepted {
 		want = http.StatusUnauthorized
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	client := &http.Client{Timeout: 2 * time.Second}
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
 	last := 0
-	for time.Now().Before(deadline) {
-		req, _ := http.NewRequest(http.MethodGet, s.direct+"/v1/whoami", nil)
+	for ctx.Err() == nil {
+		attempt, stop := context.WithTimeout(ctx, 2*time.Second)
+		req, _ := http.NewRequestWithContext(attempt, http.MethodGet, s.direct+"/v1/whoami", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
-		if resp, err := client.Do(req); err == nil {
+		if resp, err := http.DefaultClient.Do(req); err == nil {
 			resp.Body.Close()
 			last = resp.StatusCode
-			if last == want {
-				return nil
-			}
 		}
-		time.Sleep(policyPoll / 3)
+		stop()
+		if last == want {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(policyPoll / 3):
+		}
 	}
 	return fmt.Errorf("data plane did not apply the policy: whoami answered %d, want %d", last, want)
 }
