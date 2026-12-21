@@ -1,0 +1,22 @@
+# Run the dashboard on your laptop against a MeteorCloud install.
+#
+#   cp ~/Downloads/token ./dashboard.token     # the application token, never committed
+#   METEORCLOUD_ENDPOINT=http://meteorcloud:8081 docker compose up --build
+#   open http://localhost:8080
+services:
+  dashboard:
+    build:
+      context: ../..                # sdk/python, so the SDK from this checkout is installed
+      dockerfile: examples/live-dashboard/Dockerfile
+    environment:
+      METEORCLOUD_ENDPOINT: ${METEORCLOUD_ENDPOINT:-http://meteorcloud:8081}
+      METEORCLOUD_TOKEN_FILE: /run/secrets/meteorcloud-token
+      DASHBOARD_STREAM: ${DASHBOARD_STREAM:-demo.metrics}
+      DEMO_PUBLISH: ${DEMO_PUBLISH:-true}
+    volumes:
+      - ./dashboard.token:/run/secrets/meteorcloud-token:ro
+    ports: ["127.0.0.1:8080:8080"]
+    # "meteorcloud" = this machine, for a MeteorCloud running locally. A single-word
+    # host name is one the SDK accepts over plain http; use https:// for a real install.
+    extra_hosts: ["meteorcloud:host-gateway"]
+    restart: unless-stopped

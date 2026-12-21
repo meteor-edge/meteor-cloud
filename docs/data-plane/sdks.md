@@ -27,6 +27,8 @@ Differences between languages are only in style: Go takes a `context.Context`, T
 
 Each SDK has a heating example (`examples/heating-sim`) that publishes the same readings as the Python one, for checking the App data charts by hand.
 
+To show an app's data **in the app itself** (live charts and a CSV export on its own web page), see the container example [`sdk/python/examples/live-dashboard`](../../sdk/python/examples/live-dashboard/README.md): the service reads its data back with `aggregate`, `subscribe` and `query_all` and keeps the token out of the browser.
+
 ## Versions
 
 Each SDK has its own version (`MAJOR.MINOR.PATCH`). Before 1.0.0 a minor version may change the API; a patch does not. `python scripts/sdk_versions.py` prints them and fails if the places that name one version disagree (CI runs it).

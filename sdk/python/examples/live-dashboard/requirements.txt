@@ -1,0 +1,4 @@
+# The MeteorCloud SDK: from a checkout use `pip install ../..`, or from GitHub:
+#   meteorcloud @ git+https://github.com/meteor-edge/meteor-cloud#subdirectory=sdk/python
+fastapi==0.168.4   # MIT
+uvicorn==0.58.0    # BSD-3-Clause
