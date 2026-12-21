@@ -25,6 +25,11 @@ spec:
     metadata:
       labels:
         {{- include "meteorcloud.selectorLabels" (dict "ctx" . "component" "export-worker") | nindent 8 }}
+      {{- if not .Values.secrets.existingSecret }}
+      annotations:
+        # A new EXPORT_WORKER_TOKEN restarts the worker together with the backend.
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
@@ -71,6 +76,7 @@ spec:
               value: {{ $ex.allowPrivateEndpoints | quote }}
             - name: EXPORT_ALLOW_CIDRS
               value: {{ join "," $ex.allowCIDRs | quote }}
+            # The same retention as clickhouse-writer: older windows get "complete": false.
             {{- include "meteorcloud.retentionEnv" . | nindent 12 }}
           readinessProbe:
             exec: { command: ["export-worker", "healthcheck"] }

@@ -355,6 +355,10 @@ def test_worker_progress_and_failure(client: TestClient, db_session: Session, wo
         json={"exported_until": (until - timedelta(hours=5)).isoformat(), "rows": 1, "bytes": 1, "files": 1},
     )
     assert client.get(get_url, headers=headers).json()["exported_until"].startswith("2026-12-21T09:00:00")
+    # The same report again (the worker lost the answer) is not counted twice.
+    again = {"exported_until": until.isoformat(), "rows": 120, "bytes": 4096, "files": 2}
+    client.post(f"{base}/progress", headers=INTERNAL, json=again)
+    assert client.get(get_url, headers=headers).json()["rows_total"] == 120
     assert _audit_count(db_session, "export.failing") == 1
     assert _audit_count(db_session, "export.recovered") == 1
 
@@ -532,7 +536,8 @@ def test_schedule_is_locked_once_files_are_written(
     client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=nine)
     daily = client.patch(url, headers=headers, json={"schedule": "daily"}).json()
     assert daily["exported_until"].startswith("2026-12-22T00:00:00")  # whole days again
-    progress = {"exported_until": until, "rows": 1, "bytes": 1, "files": 1}
+    next_day = datetime(2026, 12, 23, tzinfo=UTC).isoformat()
+    progress = {"exported_until": next_day, "rows": 1, "bytes": 1, "files": 1}
     client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=progress)
     locked = client.patch(url, headers=headers, json={"schedule": "hourly"})
     assert locked.status_code == 409 and locked.json()["error"]["code"] == "export_schedule_locked"
