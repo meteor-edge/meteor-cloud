@@ -5,15 +5,21 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 from app.applications.streams import StreamPatternError, validate_stream_pattern
 
 ExportSchedule = Literal["hourly", "daily"]
 ExportState = Literal["draft", "active", "paused", "failing"]
+# Stripped before the length check, so "   " is refused rather than stored empty.
+Name = Annotated[
+    str,
+    BeforeValidator(lambda v: v.strip() if isinstance(v, str) else v),
+    Field(min_length=1, max_length=120),
+]
 
 # S3 bucket naming rules (the strict ones: no upper case, no underscores).
 BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
@@ -123,13 +129,13 @@ class DestinationConnection(BaseModel):
 
 
 class DestinationCreate(DestinationConnection):
-    name: str = Field(min_length=1, max_length=120)
+    name: Name
 
 
 class DestinationUpdate(BaseModel):
     """Omitted fields keep their value; the secret key is kept unless a new one is given."""
 
-    name: str | None = Field(default=None, min_length=1, max_length=120)
+    name: Name | None = None
     endpoint_url: str | None = Field(default=None, min_length=1, max_length=2048)
     region: str | None = Field(default=None, max_length=64)
     bucket: str | None = Field(default=None, min_length=3, max_length=63)
@@ -229,7 +235,7 @@ def _columns(values: list[ExportColumn]) -> list[ExportColumn]:
 
 
 class ExportCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: Name
     destination_id: uuid.UUID
     application_ids: list[uuid.UUID] = Field(default_factory=list)
     streams: list[str] = Field(default_factory=list)
@@ -260,7 +266,7 @@ class ExportCreate(BaseModel):
 
 
 class ExportUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=120)
+    name: Name | None = None
     destination_id: uuid.UUID | None = None
     application_ids: list[uuid.UUID] | None = None
     streams: list[str] | None = None

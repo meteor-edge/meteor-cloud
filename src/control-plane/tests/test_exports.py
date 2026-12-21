@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.audit.models import AuditEvent
 from app.core.config import get_settings
 from app.exports.dependencies import get_export_worker_client
-from app.exports.models import ExportDestination
+from app.exports.models import DataExport, ExportDestination
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
 
@@ -403,6 +403,39 @@ def test_worker_report_does_not_undo_a_pause(client: TestClient, db_session: Ses
     row = client.get(f"/api/v1/organizations/{org.id}/exports/{export['id']}", headers=headers).json()
     assert row["state"] == "paused"
     assert row["rows_total"] == 1
+    assert row["last_error"] is None  # a late failure for a paused export is not kept
+
+
+def test_progress_clears_an_old_error_on_an_active_export(
+    client: TestClient, db_session: Session, worker: FakeWorker
+) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    export = _export(client, org, headers, destination["id"], activate=True)
+    url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
+    client.post(f"/internal/exports/{export['id']}/failure", headers=INTERNAL, json={"error": "timeout"})
+    client.post(f"{url}/pause", headers=headers)
+    activated = client.post(f"{url}/activate", headers=headers).json()
+    assert activated["state"] == "active" and activated["last_error"] is None
+    row = db_session.get(DataExport, uuid.UUID(export["id"]))
+    row.last_error = "left over"
+    db_session.commit()
+    until = datetime(2026, 12, 21, 9, tzinfo=UTC).isoformat()
+    progress = {"exported_until": until, "rows": 1, "bytes": 1, "files": 1}
+    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=progress)
+    assert client.get(url, headers=headers).json()["last_error"] is None
+
+
+def test_names_of_only_spaces_are_refused(client: TestClient, db_session: Session, worker: FakeWorker) -> None:
+    org, headers = _org(client, db_session)
+    base = f"/api/v1/organizations/{org.id}"
+    destination = _destination(client, org, headers)
+    export = _export(client, org, headers, destination["id"])
+    assert client.patch(f"{base}/exports/{export['id']}", headers=headers, json={"name": "   "}).status_code == 422
+    dest_url = f"{base}/export-destinations/{destination['id']}"
+    assert client.patch(dest_url, headers=headers, json={"name": " "}).status_code == 422
+    renamed = client.patch(f"{base}/exports/{export['id']}", headers=headers, json={"name": "  daily  "})
+    assert renamed.json()["name"] == "daily"
 
 
 def test_running_export_cannot_move_to_an_untested_destination(
@@ -428,8 +461,12 @@ def test_unreadable_key_shows_the_export_as_failing(
     export = _export(client, org, headers, destination["id"], activate=True)
     row = db_session.get(ExportDestination, uuid.UUID(destination["id"]))
     row.secret_sealed = b"\x01" + b"0" * 40  # as after SECRETS_ENCRYPTION_KEY changed
+    paused = _export(client, org, headers, destination["id"], name="paused", activate=True)
+    client.post(f"/api/v1/organizations/{org.id}/exports/{paused['id']}/pause", headers=headers)
     db_session.commit()
     assert _snapshot(client)["exports"] == []
+    kept = client.get(f"/api/v1/organizations/{org.id}/exports/{paused['id']}", headers=headers).json()
+    assert kept["state"] == "paused"
     shown = client.get(f"/api/v1/organizations/{org.id}/exports/{export['id']}", headers=headers).json()
     assert shown["state"] == "failing" and "secret key" in shown["last_error"]
     dest = client.get(f"/api/v1/organizations/{org.id}/export-destinations/{destination['id']}", headers=headers)
@@ -458,6 +495,9 @@ def test_deleting_an_application_narrows_or_pauses_exports(
     assert narrowed["application_ids"] == [apps[1]["id"]] and narrowed["state"] == "active"
     paused = client.get(f"{base}/{only_a['id']}", headers=headers).json()
     assert paused["state"] == "paused" and "deleted" in paused["last_error"]
+    # It cannot be switched back on while every application on it is gone.
+    refused = client.post(f"{base}/{only_a['id']}/activate", headers=headers)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "export_applications_deleted"
     # Sending the stored list back (with the deleted id) is not refused.
     again = client.patch(f"{base}/{only_a['id']}", headers=headers, json={"application_ids": paused["application_ids"]})
     assert again.status_code == 200
@@ -472,6 +512,14 @@ def test_schedule_is_locked_once_files_are_written(
     url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
     assert client.patch(url, headers=headers, json={"schedule": "daily"}).json()["schedule"] == "daily"
     until = datetime(2026, 12, 22, tzinfo=UTC).isoformat()
+    # A window with no rows writes no file, so the schedule can still change.
+    empty = {"exported_until": until, "rows": 0, "bytes": 0, "files": 0}
+    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=empty)
+    assert client.patch(url, headers=headers, json={"schedule": "hourly"}).status_code == 200
+    nine = {"exported_until": datetime(2026, 12, 22, 9, tzinfo=UTC).isoformat(), "rows": 0, "bytes": 0, "files": 0}
+    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=nine)
+    daily = client.patch(url, headers=headers, json={"schedule": "daily"}).json()
+    assert daily["exported_until"].startswith("2026-12-22T00:00:00")  # whole days again
     progress = {"exported_until": until, "rows": 1, "bytes": 1, "files": 1}
     client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=progress)
     locked = client.patch(url, headers=headers, json={"schedule": "hourly"})
@@ -515,6 +563,23 @@ def test_reexport_moves_the_watermark_back_and_ignores_old_reports(
     client.post(progress_url, headers=INTERNAL, json=current)
     assert client.get(url, headers=headers).json()["exported_until"].startswith("2026-12-21T03:00:00")
     assert _audit_count(db_session, "export.reexport") == 1
+
+
+def test_editing_what_is_exported_ignores_windows_started_before(
+    client: TestClient, db_session: Session, worker: FakeWorker
+) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    other = _destination(client, org, headers, name="other")
+    export = _export(client, org, headers, destination["id"], activate=True)
+    url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
+    assert client.patch(url, headers=headers, json={"name": "renamed"}).json()["generation"] == 0
+    moved = client.patch(url, headers=headers, json={"destination_id": other["id"]}).json()
+    assert moved["generation"] == 1
+    assert client.patch(url, headers=headers, json={"streams": ["sensors.*"]}).json()["generation"] == 2
+    late = {"exported_until": "2026-12-21T03:00:00Z", "rows": 1, "bytes": 1, "files": 1, "generation": 1}
+    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=late)
+    assert client.get(url, headers=headers).json()["files_total"] == 0
 
 
 def test_unreadable_key_still_holds_retention(client: TestClient, db_session: Session, worker: FakeWorker) -> None:
