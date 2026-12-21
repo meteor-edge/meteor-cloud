@@ -278,6 +278,9 @@ func (c *ClickHouse) AppMetrics(ctx context.Context, q AppMetricsQuery) ([]Metri
 // AppMetricsCSV writes one row per event with the requested fields as columns.
 // Field names match appMetricsFieldName (A-Z a-z 0-9 _ - and one '.'), so they
 // are safe as quoted column names; their values still go in as query parameters.
+// Only events with at least one of the fields are rows (an all-empty row says
+// nothing). The LIMIT keeps events that arrive after checkDownloadSize from
+// pushing the file past the cap.
 // The inner query uses its own aliases (c0, c1, ...) so a field called "value"
 // or "ts" cannot shadow a column of app_metrics.
 func (c *ClickHouse) AppMetricsCSV(ctx context.Context, q AppMetricsQuery, fn func(io.Reader) error) error {
@@ -308,7 +311,7 @@ func (c *ClickHouse) AppMetricsCSV(ctx context.Context, q AppMetricsQuery, fn fu
 	sql := `SELECT t AS time, ` + strings.Join(outer, ", ") + ` FROM (
 		SELECT ts AS t, event_hash AS h, ` + strings.Join(inner, ", ") + ` ` + where + `
 		GROUP BY ts, event_hash
-	) ORDER BY t, h FORMAT CSVWithNames`
+	) ORDER BY t, h LIMIT ` + strconv.Itoa(AppMetricsDownloadMaxRows) + ` FORMAT CSVWithNames`
 	settings := map[string]string{
 		"readonly":                           "2",
 		"format_csv_null_representation":     "",

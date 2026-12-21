@@ -156,6 +156,10 @@ func (s *Server) handleInternalAppMetricsCSV(w http.ResponseWriter, r *http.Requ
 	defer cancel()
 	wrote := false
 	err := storage.AppMetricsCSV(ctx, s.store, q, func(body io.Reader) error {
+		// The context does not interrupt a write the receiver stopped reading.
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+		}
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)

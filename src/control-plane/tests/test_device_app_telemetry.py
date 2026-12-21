@@ -241,3 +241,15 @@ def test_adapter_csv_download_streams_and_maps_errors(monkeypatch: pytest.Monkey
     with pytest.raises(AppError) as err:
         api.open_device_app_metrics_csv(organization_id=uuid.uuid4(), device_id=uuid.uuid4(), params={})
     assert err.value.status_code == 413 and "shorter range" in str(err.value)
+
+
+def test_adapter_csv_download_fails_cleanly_before_the_first_byte(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Broken(io.BytesIO):
+        def read(self, *_):
+            raise ConnectionResetError("reset")
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: Broken())
+    api = DataPlaneHttpApi(SimpleNamespace(data_plane_api_url="http://data-plane:8092", data_plane_internal_token="t"))
+    with pytest.raises(AppError) as err:
+        api.open_device_app_metrics_csv(organization_id=uuid.uuid4(), device_id=uuid.uuid4(), params={})
+    assert err.value.status_code == 503

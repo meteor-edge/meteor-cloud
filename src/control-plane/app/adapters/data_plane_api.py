@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -76,11 +77,23 @@ class DataPlaneHttpApi:
         except (urllib.error.URLError, TimeoutError) as exc:
             raise AppError("data_plane_unreachable", "The data plane is unreachable.", status_code=503) from exc
 
+        # Read the first chunk here, so a failure before any byte reaches the
+        # console is an AppError (a proper error status), not a cut-off file.
+        try:
+            first = response.read(64 * 1024)
+        except (OSError, http.client.HTTPException) as exc:
+            response.close()
+            raise AppError(
+                "data_plane_unreachable", "The data plane stopped sending the file.", status_code=503
+            ) from exc
+
         def chunks() -> Iterator[bytes]:
-            # A body cut off by the data plane raises here, so the client's download fails too.
+            # A body cut off later raises here, so the client's download fails too.
             with response:
-                while chunk := response.read(64 * 1024):
+                chunk = first
+                while chunk:
                     yield chunk
+                    chunk = response.read(64 * 1024)
 
         return chunks()
 
