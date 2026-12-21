@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -520,6 +520,7 @@ class ExportService:
             .values(state="active", last_error=None)
             .returning(DataExport.organization_id, DataExport.name)
         ).first()
+        moves = or_(DataExport.exported_until.is_(None), DataExport.exported_until < payload.exported_until)
         self.session.execute(
             update(DataExport)
             .where(DataExport.id == export_id)
@@ -530,9 +531,11 @@ class ExportService:
                 exported_until=func.greatest(
                     func.coalesce(DataExport.exported_until, payload.exported_until), payload.exported_until
                 ),
-                rows_total=DataExport.rows_total + payload.rows,
-                bytes_total=DataExport.bytes_total + payload.bytes,
-                files_total=DataExport.files_total + payload.files,
+                # Counted only when the window moves the watermark: a report sent again (its
+                # answer was lost) or an older window written again is not counted twice.
+                rows_total=DataExport.rows_total + case((moves, payload.rows), else_=0),
+                bytes_total=DataExport.bytes_total + case((moves, payload.bytes), else_=0),
+                files_total=DataExport.files_total + case((moves, payload.files), else_=0),
                 last_success_at=_now(),
             )
         )

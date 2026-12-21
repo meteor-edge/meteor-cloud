@@ -9,9 +9,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -91,9 +94,10 @@ func run() error {
 		Setting: "EXPORT_ALLOW_PRIVATE_ENDPOINTS", MaxIdleConnsPerHost: 8}.Client()
 	newClient := func(d exporter.Destination) (*objstore.Client, error) {
 		// The keys and the customer's data travel over this connection: plain HTTP only
-		// where private endpoints are allowed (LAN installs, MinIO in development).
-		if u, err := url.Parse(d.EndpointURL); err == nil && u.Scheme == "http" && !allowPrivate {
-			return nil, exporter.BucketError(errors.New("the endpoint must use https:// (plain http only where the operator allows private endpoints)"))
+		// to endpoints the operator allowed as private (LAN installs, MinIO in development).
+		if u, err := url.Parse(d.EndpointURL); err == nil && u.Scheme == "http" && !allowPrivate &&
+			!onlyIn(u.Hostname(), allowCIDRs) {
+			return nil, exporter.BucketError(errors.New("the endpoint must use https:// (plain http only for private endpoints the operator allowed)"))
 		}
 		c, err := objstore.New(objstore.Config{Endpoint: d.EndpointURL, Region: d.Region, Bucket: d.Bucket, Prefix: d.Prefix,
 			PathStyle: d.PathStyle, AccessKeyID: d.AccessKeyID, SecretAccessKey: d.SecretAccessKey}, bucketHTTP)
@@ -150,4 +154,22 @@ func run() error {
 	defer cancel()
 	_ = ops.Shutdown(sctx)
 	return err
+}
+
+// onlyIn reports whether host (an address or a name) resolves only to addresses in
+// cidrs. The dialer checks every address again when it connects.
+func onlyIn(host string, cidrs []netip.Prefix) bool {
+	if len(cidrs) == 0 || host == "" {
+		return false
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(context.Background(), "ip", host)
+	if err != nil || len(ips) == 0 {
+		return false
+	}
+	for _, ip := range ips {
+		if !slices.ContainsFunc(cidrs, func(p netip.Prefix) bool { return p.Contains(ip.Unmap()) }) {
+			return false
+		}
+	}
+	return true
 }

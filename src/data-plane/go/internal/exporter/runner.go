@@ -267,16 +267,6 @@ func (r *Runner) runExport(ctx context.Context, e *Export) {
 			r.fail(ctx, e, st, err)
 			return
 		}
-		if res.Complete {
-			r.Metrics.windows.WithLabelValues("written").Inc()
-		} else {
-			r.Metrics.windows.WithLabelValues("incomplete").Inc()
-			r.Log.Warn("export window older than app retention, rows may be missing", "export_id", e.ID,
-				"organization_id", e.OrganizationID, "window_start", w.Start, "retention_days", r.Cfg.RetentionDays)
-		}
-		r.Metrics.rows.Add(float64(res.Rows))
-		r.Metrics.bytes.Add(float64(res.Bytes))
-		r.Metrics.files.Add(float64(len(res.Files)))
 		// The watermark moves only once the control plane has the report: a lost report
 		// means the window is written again later (same names) and reported again.
 		if err := r.Reporter.Progress(ctx, e.ID, w.End, res.Rows, res.Bytes, int64(len(res.Files))); err != nil {
@@ -293,6 +283,17 @@ func (r *Runner) runExport(ctx context.Context, e *Export) {
 		r.mu.Lock()
 		st.until, st.failures, st.retryAt = w.End, 0, time.Time{}
 		r.mu.Unlock()
+		// Counted once the window is accepted (a window written again is not counted twice).
+		if res.Complete {
+			r.Metrics.windows.WithLabelValues("written").Inc()
+		} else {
+			r.Metrics.windows.WithLabelValues("incomplete").Inc()
+			r.Log.Warn("export window older than app retention, rows may be missing", "export_id", e.ID,
+				"organization_id", e.OrganizationID, "window_start", w.Start, "retention_days", r.Cfg.RetentionDays)
+		}
+		r.Metrics.rows.Add(float64(res.Rows))
+		r.Metrics.bytes.Add(float64(res.Bytes))
+		r.Metrics.files.Add(float64(len(res.Files)))
 		r.Log.Info("export window written", "export_id", e.ID, "organization_id", e.OrganizationID,
 			"window_start", w.Start, "window_end", w.End, "rows", res.Rows, "files", len(res.Files))
 	}
