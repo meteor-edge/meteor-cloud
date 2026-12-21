@@ -212,6 +212,11 @@ class ApplicationService:
     def delete_application(self, *, actor: User, organization_id: uuid.UUID, application_id: uuid.UUID) -> None:
         self._authorize(actor, organization_id, "application.delete")
         row = self._get(organization_id, application_id)
+        # Waits for an export edit that is adding this application (it holds FOR SHARE on the row),
+        # so the cleanup below sees that edit's list.
+        self.session.execute(
+            select(Application.id).where(Application.id == row.id).with_for_update()
+        )
         self.audit.record(
             action="application.delete",
             resource_type="application",
