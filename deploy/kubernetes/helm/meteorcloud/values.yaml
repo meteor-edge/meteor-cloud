@@ -42,7 +42,8 @@ config:
 #   DATA_PLANE_INTERNAL_TOKEN                        dataApi.enabled or nats.enabled
 #   DATAPLANE_DATABASE_URL                           dataApi.storage=postgres or nats.enabled (postgres://..., not +psycopg; also RULES_DATABASE_URL)
 #   DATAPLANE_MQTT_JWT_SECRET                        dataApi.mqtt.direct (32+ characters)
-#   CLICKHOUSE_PASSWORD                              clickhouse.enabled or nats.enabled
+#   CLICKHOUSE_PASSWORD                              clickhouse.enabled, nats.enabled or exports.enabled
+#   EXPORT_WORKER_TOKEN                              exports.enabled
 #   NATS_*_PASSWORD                                  nats.enabled
 #   EDGE_PLATFORM_ADMIN_EMAIL/PASSWORD               optional first administrator
 #   CONNECTIVITY_INTERNAL_TOKEN                      connectivity.provider=wireguard
@@ -54,6 +55,8 @@ secrets:
   # Shared with the WireGuard gateway agent (EDGE_PLATFORM_CONNECTIVITY_INTERNAL_TOKEN).
   # Empty: generated once; read it back from the Secret for the gateway.
   connectivityInternalToken: ""
+  # Shared only by the API and the export-worker (exports.enabled). Empty: generated.
+  exportWorkerToken: ""
   admin:
     email: ""
     password: ""
@@ -481,6 +484,24 @@ nats:
     resources:
       requests: { cpu: 50m, memory: 64Mi }
       limits: { memory: 256Mi }
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 512Mi }
+
+# --- Data exports (optional) ----------------------------------------------
+# export-worker: app data to customer-owned S3-compatible buckets as Parquet
+# (docs/data-plane/exports.md). Needs ClickHouse (bundled or external); image
+# from dataApi.image. Off: exports can be saved in the console but not activated.
+exports:
+  enabled: false
+  # A window is exported this long after it ends (late events still land in it).
+  closeDelay: 15m
+  # Exports worked on at the same time.
+  concurrency: 2
+  # Buckets on private or loopback addresses are refused unless allowed.
+  allowPrivateEndpoints: false
+  # Or allow only these private ranges, e.g. [10.20.0.0/16].
+  allowCIDRs: []
   resources:
     requests: { cpu: 50m, memory: 64Mi }
     limits: { memory: 512Mi }

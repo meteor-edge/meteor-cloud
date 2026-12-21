@@ -2,14 +2,14 @@
 # One image, several entrypoints: dataplane (application data API, the default),
 # mqtt-forwarder (device MQTT -> control plane, the "data-plane" service),
 # device-ingest, rule-processor and clickhouse-writer (device event path over
-# NATS JetStream). Compose and Helm pick the binary with `entrypoint`.
+# NATS JetStream) and export-worker (app data to customer buckets as Parquet). Compose and Helm pick the binary with `entrypoint`.
 FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN for c in dataplane mqtt-forwarder device-ingest rule-processor clickhouse-writer; do \
+RUN for c in dataplane mqtt-forwarder device-ingest rule-processor clickhouse-writer export-worker; do \
       CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/$c ./cmd/$c || exit 1; \
     done
 
@@ -20,6 +20,7 @@ USER 10001
 # 8082: application API (public). 8092: metrics, readiness and the internal API (private).
 # 8081: mqtt-forwarder publish/watch API and metrics (private, control plane only).
 # 8093-8095: metrics and readiness of device-ingest, rule-processor, clickhouse-writer (private).
+# 8096: export-worker metrics, readiness and destination test (private, control plane only).
 EXPOSE 8082 8092
 HEALTHCHECK --interval=10s --timeout=5s --retries=10 CMD ["dataplane", "healthcheck"]
 ENTRYPOINT ["dataplane"]

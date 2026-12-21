@@ -85,6 +85,10 @@ data:
   DATA_PLANE_API_URL: {{ printf "http://%s-data-api:8092" $fullname | quote }}
   DATA_PLANE_PUBLIC_URL: {{ .Values.config.publicUrl | quote }}
   {{- end }}
+  {{- if .Values.exports.enabled }}
+  # export-worker: destination tests (ClusterIP only; never on the ingress).
+  EXPORT_WORKER_URL: {{ printf "http://%s-export-worker:8096" $fullname | quote }}
+  {{- end }}
   {{- if .Values.nats.enabled }}
   # Rule processor internal API (ClusterIP only; never on the ingress).
   RULES_ENGINE_URL: {{ printf "http://%s-rule-processor:8095" $fullname | quote }}

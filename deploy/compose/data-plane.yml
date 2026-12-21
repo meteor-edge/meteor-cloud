@@ -433,3 +433,46 @@ services:
         required: false
     networks:
       - meteorcloud
+
+  # Data exports (docs/data-plane/exports.md): app data to customer buckets as Parquet.
+  # Profile "export"; the backend needs EXPORT_WORKER_URL and the same EXPORT_WORKER_TOKEN.
+  export-worker:
+    image: ${DATA_API_IMAGE:-meteorcloud/data-api:dev}
+    build:
+      context: ${METEORCLOUD_SOURCE_DIR:-../..}/src/data-plane/go
+    profiles: [export]
+    entrypoint: ["export-worker"]
+    environment:
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      EXPORT_WORKER_ADDR: ":8096"
+      # Secret shared only with the control plane (the snapshot holds bucket keys). Empty: the worker does not start.
+      EXPORT_WORKER_TOKEN: ${EXPORT_WORKER_TOKEN:-}
+      CONTROL_PLANE_URL: ${CONTROL_PLANE_URL:-http://backend:8000}
+      CLICKHOUSE_URL: ${DATAPLANE_CLICKHOUSE_URL:-http://clickhouse:8123}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-meteorcloud}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-meteorcloud}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      EXPORT_CLOSE_DELAY: ${EXPORT_CLOSE_DELAY:-15m}
+      EXPORT_CONCURRENCY: ${EXPORT_CONCURRENCY:-2}
+      # Buckets on private or loopback addresses are refused unless allowed (LAN-only installs, MinIO for tests).
+      EXPORT_ALLOW_PRIVATE_ENDPOINTS: ${EXPORT_ALLOW_PRIVATE_ENDPOINTS:-false}
+      EXPORT_ALLOW_CIDRS: ${EXPORT_ALLOW_CIDRS:-}
+      EXPORT_MAX_WINDOWS_PER_PASS: ${EXPORT_MAX_WINDOWS_PER_PASS:-24}
+      EXPORT_ROWS_PER_FILE: ${EXPORT_ROWS_PER_FILE:-1000000}
+      EXPORT_POLL_INTERVAL: ${EXPORT_POLL_INTERVAL:-30s}
+      EXPORT_RETRY_MIN: ${EXPORT_RETRY_MIN:-1m}
+      EXPORT_RETRY_MAX: ${EXPORT_RETRY_MAX:-1h}
+      EXPORT_PART_SIZE_MIB: ${EXPORT_PART_SIZE_MIB:-16}
+      # The same as clickhouse-writer: windows older than this get "complete": false.
+      DATAPLANE_RETENTION_APP_DAYS: ${DATAPLANE_RETENTION_APP_DAYS:-}
+    healthcheck:
+      test: ["CMD", "export-worker", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+        required: false
+    networks:
+      - meteorcloud
