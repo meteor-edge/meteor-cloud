@@ -476,6 +476,12 @@ def test_unreadable_key_shows_the_export_as_failing(
     assert shown["state"] == "failing" and "secret key" in shown["last_error"]
     dest = client.get(f"/api/v1/organizations/{org.id}/export-destinations/{destination['id']}", headers=headers)
     assert dest.json()["last_test_ok"] is False
+    # Entering the key again lets the next good window bring it back.
+    dest_url = f"/api/v1/organizations/{org.id}/export-destinations/{destination['id']}"
+    assert client.patch(dest_url, headers=headers, json={"secret_access_key": "new-secret"}).status_code == 200
+    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=late)
+    back = client.get(f"/api/v1/organizations/{org.id}/exports/{export['id']}", headers=headers).json()
+    assert back["state"] == "active" and back["last_error"] is None
 
 
 def test_deleting_an_application_narrows_or_pauses_exports(

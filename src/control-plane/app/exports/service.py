@@ -39,6 +39,8 @@ READ = "export.read"
 MANAGE = "export.manage"
 # What the worker runs. Paused and draft exports are left alone (and retention no longer waits for them).
 RUNNING_STATES = ("active", "failing")
+# Set by the snapshot; only saving the destination's key again clears it.
+UNREADABLE_KEY_ERROR = "The destination's secret key cannot be read. Enter it again."
 _CONNECTION_FIELDS = ("endpoint_url", "region", "bucket", "prefix", "path_style", "access_key_id", "secret_access_key")
 
 
@@ -221,6 +223,13 @@ class ExportService:
                 setattr(row, name, getattr(connection, name))
             self._seal(row, connection.secret_access_key)
             row.last_tested_at, row.last_test_ok, row.last_test_error = _now(), True, None
+            # The key works again: the worker's next good window brings its exports back to active.
+            self.session.execute(
+                update(DataExport)
+                .where(DataExport.destination_id == row.id, DataExport.last_error == UNREADABLE_KEY_ERROR)
+                .values(last_error=None)
+                .execution_options(synchronize_session=False)
+            )
         if payload.name is not None:
             row.name = payload.name.strip()
         try:
@@ -459,7 +468,7 @@ class ExportService:
                     .where(DataExport.id == export.id, DataExport.state.in_(RUNNING_STATES))
                     .values(
                         state="failing",
-                        last_error="The destination's secret key cannot be read. Enter it again.",
+                        last_error=UNREADABLE_KEY_ERROR,
                         last_error_at=_now(),
                     )
                     .execution_options(synchronize_session=False)
@@ -506,9 +515,7 @@ class ExportService:
                 DataExport.id == export_id,
                 DataExport.state == "failing",
                 # A key that cannot be read stays an error until someone enters it again.
-                select(ExportDestination.last_test_ok)
-                .where(ExportDestination.id == DataExport.destination_id)
-                .scalar_subquery(),
+                DataExport.last_error.is_distinct_from(UNREADABLE_KEY_ERROR),
             )
             .values(state="active", last_error=None)
             .returning(DataExport.organization_id, DataExport.name)
