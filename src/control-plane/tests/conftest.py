@@ -22,6 +22,8 @@ os.environ.setdefault("APPS_BASE_DOMAIN", "meteor-edge.com")
 os.environ.setdefault("CONNECTIVITY_INTERNAL_TOKEN", "test-connectivity-internal")
 if not os.environ.get("DATA_PLANE_INTERNAL_TOKEN"):  # also when it is set but empty
     os.environ["DATA_PLANE_INTERNAL_TOKEN"] = "test-data-plane-internal"
+if not os.environ.get("EXPORT_WORKER_TOKEN"):
+    os.environ["EXPORT_WORKER_TOKEN"] = "test-export-worker"
 
 import pytest
 from fastapi.testclient import TestClient
@@ -55,6 +57,7 @@ from app.devices.dependencies import (
 from app.devices.models import Device
 from app.devices.rate_limit import InMemoryRateLimiter
 from app.endpoints import models as _endpoint_models  # noqa: F401
+from app.exports import models as _export_models  # noqa: F401
 from app.history import models as _history_models  # noqa: F401
 from app.identity import models as _identity_models  # noqa: F401
 from app.identity.dependencies import get_login_email_rate_limiter, get_login_ip_rate_limiter

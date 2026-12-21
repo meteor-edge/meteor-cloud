@@ -41,6 +41,8 @@ from app.devices.router import router as fleet_router
 from app.endpoints.certificates import checks_enabled, run_certificate_checks
 from app.endpoints.router import router as endpoints_router
 from app.endpoints.routing import router as routing_internal_router
+from app.exports.internal_router import router as exports_internal_router
+from app.exports.router import router as exports_router
 from app.history import recorder as history_recorder
 from app.history.relay import run_relay
 from app.identity.router import router as identity_router
@@ -141,6 +143,8 @@ def create_app() -> FastAPI:
     application.include_router(applications_router)
     application.include_router(applications_agent_router)
     application.include_router(applications_internal_router)
+    application.include_router(exports_router)
+    application.include_router(exports_internal_router)
     application.include_router(rules_router)
     application.include_router(rules_internal_router)
     application.include_router(network_router)

@@ -33,6 +33,7 @@ from app.core.exceptions import AppError, ConflictError, NotFoundError, Validati
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
 from app.devices.tokens import hash_token
+from app.exports.models import DataExport
 from app.identity.models import User
 from app.ports.data_plane import DataPlaneApi
 
@@ -185,9 +186,37 @@ class ApplicationService:
         self.session.refresh(row)
         return row
 
+    def _drop_from_exports(self, row: Application) -> None:
+        """Take a deleted application out of exports that name it.
+
+        An export left with no application would mean "every application", so it is paused instead.
+        """
+        exports = self.session.scalars(
+            select(DataExport).where(
+                DataExport.organization_id == row.organization_id,
+                DataExport.application_ids.contains([str(row.id)]),
+            )
+            # Locked until commit: two deletions, or a deletion and an export edit, run one after the other.
+            # Ordered by id, like the snapshot, so two lockers never wait on each other in a circle.
+            .order_by(DataExport.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+        for export in exports:
+            export.application_ids = [a for a in export.application_ids if a != str(row.id)]
+            if not export.application_ids:
+                export.state = "paused" if export.state != "draft" else export.state
+                export.application_ids = [str(row.id)]  # keep it narrow until someone edits it
+                export.last_error = f"Application {row.slug} was deleted; edit the export's applications."
+
     def delete_application(self, *, actor: User, organization_id: uuid.UUID, application_id: uuid.UUID) -> None:
         self._authorize(actor, organization_id, "application.delete")
         row = self._get(organization_id, application_id)
+        # Waits for an export edit that is adding this application (it holds FOR SHARE on the row),
+        # so the cleanup below sees that edit's list.
+        self.session.execute(
+            select(Application.id).where(Application.id == row.id).with_for_update()
+        )
         self.audit.record(
             action="application.delete",
             resource_type="application",
@@ -196,6 +225,7 @@ class ApplicationService:
             resource_id=row.id,
             metadata={"slug": row.slug},
         )
+        self._drop_from_exports(row)
         self.session.delete(row)
         self.session.commit()
 

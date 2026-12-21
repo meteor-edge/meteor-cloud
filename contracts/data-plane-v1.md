@@ -250,3 +250,14 @@ Only enabled applications and usable credentials (not revoked, not expired, devi
 **Platform history** (ops listener, same header): `POST /internal/v1/events` stores control-plane events (only `meteor.deployments`; ids are outbox ids, so retries are stored once); `GET /internal/v1/organizations/{org}/events?stream=meteor.*&device_id&start&end&order&limit&cursor&filter&q&previous=1` reads a platform stream; `GET /internal/v1/organizations/{org}/devices/online?start&end&bucket` counts distinct devices with metrics per bucket. Devices publish app lifecycle events and journal warnings on `devices/<id>/events`; events of type `log` are stored in `meteor.device.logs`. Details: [platform history](../docs/data-plane/platform-history.md).
 
 **Agent credential minting** (device agent to control plane): `POST /api/v1/agent/applications/credentials` with the device token and `{"workload_key": "..."}`. Answers a device-scoped token only when the device's desired release for that workload is bound to an application: `{token, credential_id, expires_at, refresh_after, endpoint, application, application_id, organization_id, device_id, environment}`.
+
+**Data exports** (export-worker and control plane). Every call carries `X-Export-Worker-Token` (`EXPORT_WORKER_TOKEN`), a secret only these two share: the snapshot holds customers' bucket keys, so `DATA_PLANE_INTERNAL_TOKEN` does not open it. The worker pulls `GET {CONTROL_PLANE_URL}/internal/exports/snapshot` (`If-None-Match` answers 304): the running exports (state `active` or `failing`) with their destination, keys included:
+
+```json
+{"version": "...", "generated_at": "...",
+ "exports": [{"id", "organization_id", "destination_id", "application_ids": [], "streams": [], "schedule": "hourly" | "daily",
+              "state", "start_at", "exported_until" | null,
+              "destination": {"endpoint_url", "region", "bucket", "prefix", "path_style", "access_key_id", "secret_access_key"}}]}
+```
+
+After each finished window it reports `POST /internal/exports/{id}/progress` with `{exported_until, rows, bytes, files}` (the watermark only moves forward; a failing export becomes active again), and after a failed one `POST /internal/exports/{id}/failure` with `{error}` (an active export becomes failing). The control plane tests a bucket before saving it with `POST {EXPORT_WORKER_URL}/internal/exports/test-destination` and `{organization_id, destination: {...}}`, answered `{ok, error}` (a short error, no response bodies). The worker connects only to public addresses unless the operator allows private ones (`EXPORT_ALLOW_PRIVATE_ENDPOINTS`, for an on-premises store or MinIO in development), checked when it dials, without redirects. Details: [data exports](../docs/data-plane/exports.md).
