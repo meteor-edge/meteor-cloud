@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live dashboard · MeteorCloud example</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --fg: #15181d; --muted: #667085; --line: #e4e7ec; --accent: #0e9fbf; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1216; --card: #171b21; --fg: #e8eaed; --muted: #98a2b3; --line: #2a3039; --accent: #3cc4e0; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+  h1 { font-size: 16px; margin: 0; }
+  h1 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  .status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #98a2b3; }
+  .dot.live { background: #12b76a; box-shadow: 0 0 0 3px rgba(18, 183, 106, .2); }
+  select, button, a.button { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; text-decoration: none; }
+  a.button { background: var(--accent); border-color: var(--accent); color: #fff; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; padding: 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .card h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+  .card h2 label { font-weight: 400; font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
+  .value { font-size: 28px; font-weight: 650; margin: 4px 0 8px; font-variant-numeric: tabular-nums; }
+  svg { width: 100%; height: 120px; display: block; }
+  .axis { fill: var(--muted); font-size: 10px; }
+  .empty { color: var(--muted); padding: 24px; }
+  footer { color: var(--muted); font-size: 12px; padding: 0 24px 24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Live dashboard<small id="stream"></small></h1>
+  <div class="controls">
+    <span class="status"><span class="dot" id="dot"></span><span id="status">connecting…</span></span>
+    <select id="range" aria-label="Time range">
+      <option value="15">Last 15 minutes</option>
+      <option value="60" selected>Last hour</option>
+      <option value="360">Last 6 hours</option>
+      <option value="1440">Last 24 hours</option>
+    </select>
+    <a class="button" id="export" href="#">Export CSV</a>
+  </div>
+</header>
+<main id="cards"><p class="empty">Loading…</p></main>
+<footer>Charts start from the stored history (SDK <code>aggregate</code>) and then follow every new message live (SDK <code>subscribe</code>). The export reads the raw messages (SDK <code>query_all</code>). The MeteorCloud token stays in the service; this page only talks to it.</footer>
+<script>
+const charts = new Map(); // field -> {points: [{t, v}], el, valueEl, checkbox}
+const rangeEl = document.getElementById("range");
+const exportEl = document.getElementById("export");
+let fields = [];
+
+function minutes() { return Number(rangeEl.value); }
+
+function fmt(v) { return Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2); }
+
+function updateExport() {
+  const chosen = fields.filter((f) => charts.get(f)?.checkbox.checked);
+  const q = new URLSearchParams({ minutes: String(minutes()), fields: chosen.join(",") });
+  exportEl.href = `/api/export.csv?${q}`;
+  exportEl.style.pointerEvents = chosen.length ? "" : "none";
+  exportEl.style.opacity = chosen.length ? "" : ".5";
+}
+
+// Live points are folded into buckets of 1/300 of the range, so a chart left open on a
+// busy stream keeps a bounded number of points.
+function addLive(c, t, v) {
+  const width = (minutes() * 60_000) / 300;
+  const last = c.points[c.points.length - 1];
+  if (last && last.n && Math.floor(last.t / width) === Math.floor(t / width)) {
+    last.v = (last.v * last.n + v) / (last.n + 1);
+    last.n += 1;
+  } else {
+    c.points.push({ t, v, n: 1 });
+  }
+}
+
+function draw(field) {
+  const c = charts.get(field);
+  const since = Date.now() - minutes() * 60_000;
+  c.points = c.points.filter((p) => p.t >= since);
+  const pts = c.points;
+  const w = Math.max(200, c.el.clientWidth), h = 120, pad = 14;
+  if (!pts.length) { c.el.innerHTML = `<text x="8" y="60" class="axis">No data in this range yet</text>`; return; }
+  let lo = Infinity, hi = -Infinity;
+  for (const p of pts) { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; }
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const x = (t) => 40 + ((t - since) / (Date.now() - since)) * (w - 44);
+  const y = (v) => h - pad - ((v - lo) / (hi - lo)) * (h - 2 * pad);
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+  c.el.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  c.el.innerHTML =
+    `<line x1="40" x2="${w}" y1="${y(hi)}" y2="${y(hi)}" stroke="var(--line)"/>` +
+    `<line x1="40" x2="${w}" y1="${y(lo)}" y2="${y(lo)}" stroke="var(--line)"/>` +
+    `<text x="34" y="${y(hi) + 4}" text-anchor="end" class="axis">${fmt(hi)}</text>` +
+    `<text x="34" y="${y(lo) + 4}" text-anchor="end" class="axis">${fmt(lo)}</text>` +
+    `<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>`;
+  c.valueEl.textContent = fmt(pts[pts.length - 1].v);
+}
+
+async function loadHistory(field) {
+  const r = await fetch(`/api/history?field=${encodeURIComponent(field)}&minutes=${minutes()}`);
+  if (!r.ok) return;
+  const body = await r.json();
+  charts.get(field).points = body.points.map((p) => ({ t: Date.parse(p.t), v: p.v }));
+  draw(field);
+}
+
+function card(field) {
+  const el = document.createElement("section");
+  el.className = "card";
+  el.innerHTML = `<h2><span></span><label><input type="checkbox" checked> in export</label></h2><div class="value">–</div><svg role="img"></svg>`;
+  el.querySelector("h2 span").textContent = field;
+  el.querySelector("svg").setAttribute("aria-label", `${field} over time`);
+  const checkbox = el.querySelector("input");
+  checkbox.addEventListener("change", updateExport);
+  charts.set(field, { points: [], el: el.querySelector("svg"), valueEl: el.querySelector(".value"), checkbox });
+  return el;
+}
+
+async function start() {
+  const r = await fetch("/api/config");
+  const main = document.getElementById("cards");
+  if (!r.ok) { main.innerHTML = `<p class="empty">MeteorCloud is not reachable: ${r.status}</p>`; return; }
+  const cfg = await r.json();
+  document.getElementById("stream").textContent = cfg.stream;
+  fields = cfg.fields;
+  main.textContent = "";
+  if (!fields.length) {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = `No messages on ${cfg.stream} yet. Waiting for the first one…`;
+    main.appendChild(p);
+  }
+  for (const f of fields) { main.appendChild(card(f)); loadHistory(f); }
+  updateExport();
+}
+
+function live() {
+  const dot = document.getElementById("dot"), status = document.getElementById("status");
+  const source = new EventSource("/api/live");
+  source.onopen = () => { dot.classList.add("live"); status.textContent = "live"; };
+  source.onerror = () => { dot.classList.remove("live"); status.textContent = "reconnecting…"; };
+  source.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (!fields.length) { start(); return; } // the first message ever: build the cards
+    for (const f of fields) {
+      const v = msg.data[f];
+      if (typeof v === "number" && charts.has(f)) { addLive(charts.get(f), Date.parse(msg.t), v); draw(f); }
+    }
+  };
+}
+
+window.addEventListener("resize", () => fields.forEach(draw));
+rangeEl.addEventListener("change", () => { fields.forEach(loadHistory); updateExport(); });
+start().then(live);
+</script>
+</body>
+</html>

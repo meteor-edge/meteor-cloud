@@ -1,0 +1,6 @@
+# Tokens never enter the build context, let alone the image.
+**/tokens
+**/*.token
+**/__pycache__
+**/.venv
+tests

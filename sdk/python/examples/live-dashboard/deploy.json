@@ -1,0 +1,29 @@
+{
+  "artifact_id": "<id of the pushed live-dashboard:1.0.0 image>",
+  "target": {
+    "device_ids": [
+      "<device id>"
+    ]
+  },
+  "overrides": {
+    "ports": [
+      "8080:8080"
+    ],
+    "env": {
+      "DASHBOARD_STREAM": "demo.metrics",
+      "DEMO_PUBLISH": "true"
+    },
+    "meteorcloud": {
+      "application": "live-dashboard",
+      "environment": "production"
+    },
+    "health_check": {
+      "http_url": "http://127.0.0.1:8080/healthz",
+      "timeout_seconds": 90,
+      "stable_seconds": 10
+    }
+  },
+  "secrets": {
+    "DASHBOARD_PASSWORD": "<choose a password>"
+  }
+}
