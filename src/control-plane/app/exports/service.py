@@ -1,0 +1,488 @@
+"""Data export destinations and exports, and what the export-worker reads and reports."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.applications.models import Application
+from app.audit.service import AuditRecorder
+from app.authorization.service import AuthzService
+from app.core.config import Settings, get_settings
+from app.core.exceptions import AppError, ConflictError, NotFoundError, ValidationAppError
+from app.core.secretbox import SecretBoxError, seal, unseal
+from app.exports.models import DataExport, ExportDestination
+from app.exports.schemas import (
+    ConnectionTestResult,
+    DestinationConnection,
+    DestinationCreate,
+    DestinationUpdate,
+    ExportCreate,
+    ExportFailure,
+    ExportProgress,
+    ExportsSnapshot,
+    ExportUpdate,
+    WorkerDestination,
+    WorkerExport,
+)
+from app.exports.worker_client import ExportWorkerClient
+from app.identity.models import User
+
+READ = "export.read"
+MANAGE = "export.manage"
+# What the worker runs. Paused and draft exports are left alone (and retention no longer waits for them).
+RUNNING_STATES = ("active", "failing")
+_CONNECTION_FIELDS = ("endpoint_url", "region", "bucket", "prefix", "path_style", "access_key_id", "secret_access_key")
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _short(error: str | None, limit: int = 2000) -> str | None:
+    return None if error is None else error[:limit]
+
+
+class ExportService:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        settings: Settings | None = None,
+        worker: ExportWorkerClient | None = None,
+    ) -> None:
+        self.session = session
+        self.settings = settings or get_settings()
+        self.worker = worker or ExportWorkerClient(self.settings)
+        self.authz = AuthzService(session)
+        self.audit = AuditRecorder(session)
+
+    # ---- helpers ------------------------------------------------------------
+
+    def _authorize(self, actor: User, organization_id: uuid.UUID, permission: str) -> None:
+        membership = self.authz.require_membership(user_id=actor.id, organization_id=organization_id)
+        self.authz.require(membership, permission)
+
+    def _destination(self, organization_id: uuid.UUID, destination_id: uuid.UUID) -> ExportDestination:
+        row = self.session.get(ExportDestination, destination_id)
+        if row is None or row.organization_id != organization_id:
+            raise NotFoundError("export_destination_not_found", "Export destination was not found.")
+        return row
+
+    def _export(self, organization_id: uuid.UUID, export_id: uuid.UUID) -> DataExport:
+        row = self.session.get(DataExport, export_id)
+        if row is None or row.organization_id != organization_id:
+            raise NotFoundError("export_not_found", "Export was not found.")
+        return row
+
+    def _seal(self, row: ExportDestination, secret: str) -> None:
+        row.secret_sealed = seal(self.settings, secret, context=f"export-destination:{row.id}")
+
+    def _secret(self, row: ExportDestination) -> str:
+        try:
+            return unseal(self.settings, row.secret_sealed, context=f"export-destination:{row.id}")
+        except SecretBoxError as exc:
+            raise AppError(
+                "export_destination_secret_unreadable",
+                "The stored secret key cannot be read (was SECRETS_ENCRYPTION_KEY changed?). Enter it again.",
+                status_code=409,
+            ) from exc
+
+    def _connection(self, row: ExportDestination, secret: str | None = None) -> DestinationConnection:
+        return DestinationConnection(
+            endpoint_url=row.endpoint_url,
+            region=row.region,
+            bucket=row.bucket,
+            prefix=row.prefix,
+            path_style=row.path_style,
+            access_key_id=row.access_key_id,
+            secret_access_key=secret if secret is not None else self._secret(row),
+        )
+
+    def _run_test(self, organization_id: uuid.UUID, connection: DestinationConnection) -> ConnectionTestResult:
+        result = self.worker.test_destination(
+            {"organization_id": str(organization_id), "destination": connection.model_dump()}
+        )
+        return ConnectionTestResult(ok=bool(result.get("ok")), error=_short(result.get("error")))
+
+    def _check_applications(self, organization_id: uuid.UUID, application_ids: list[uuid.UUID]) -> None:
+        if not application_ids:
+            return
+        known = set(
+            self.session.scalars(
+                select(Application.id).where(
+                    Application.organization_id == organization_id, Application.id.in_(application_ids)
+                )
+            )
+        )
+        missing = [str(a) for a in application_ids if a not in known]
+        if missing:
+            raise ValidationAppError(
+                "unknown_application", f"These applications are not in the organization: {', '.join(missing)}"
+            )
+
+    def _record(self, action: str, actor: User, row: ExportDestination | DataExport, **metadata: Any) -> None:
+        self.audit.record(
+            action=action,
+            resource_type="export_destination" if isinstance(row, ExportDestination) else "data_export",
+            actor=actor,
+            organization_id=row.organization_id,
+            resource_id=row.id,
+            metadata={"name": row.name, **metadata},
+        )
+
+    def capabilities(self, *, actor: User, organization_id: uuid.UUID) -> bool:
+        self._authorize(actor, organization_id, READ)
+        return self.worker.configured
+
+    # ---- destinations ---------------------------------------------------------
+
+    def list_destinations(self, *, actor: User, organization_id: uuid.UUID) -> list[ExportDestination]:
+        self._authorize(actor, organization_id, READ)
+        return list(
+            self.session.scalars(
+                select(ExportDestination)
+                .where(ExportDestination.organization_id == organization_id)
+                .order_by(ExportDestination.name)
+            )
+        )
+
+    def get_destination(
+        self, *, actor: User, organization_id: uuid.UUID, destination_id: uuid.UUID
+    ) -> ExportDestination:
+        self._authorize(actor, organization_id, READ)
+        return self._destination(organization_id, destination_id)
+
+    def test_connection(
+        self, *, actor: User, organization_id: uuid.UUID, payload: DestinationConnection
+    ) -> ConnectionTestResult:
+        """Test a bucket before saving it. Nothing is stored."""
+        self._authorize(actor, organization_id, MANAGE)
+        return self._run_test(organization_id, payload)
+
+    def create_destination(
+        self, *, actor: User, organization_id: uuid.UUID, payload: DestinationCreate
+    ) -> ExportDestination:
+        """Save a destination only once the worker could write to it."""
+        self._authorize(actor, organization_id, MANAGE)
+        result = self._run_test(organization_id, payload)
+        if not result.ok:
+            raise ValidationAppError("destination_test_failed", f"Could not write to the bucket: {result.error}")
+        row = ExportDestination(
+            id=uuid.uuid4(),
+            organization_id=organization_id,
+            name=payload.name.strip(),
+            endpoint_url=payload.endpoint_url,
+            region=payload.region,
+            bucket=payload.bucket,
+            prefix=payload.prefix,
+            path_style=payload.path_style,
+            access_key_id=payload.access_key_id,
+            last_tested_at=_now(),
+            last_test_ok=True,
+            created_by_user_id=actor.id,
+        )
+        self._seal(row, payload.secret_access_key)
+        self.session.add(row)
+        try:
+            self.session.flush()
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ConflictError("export_destination_exists", "A destination with this name already exists.") from exc
+        self._record("export_destination.create", actor, row, bucket=row.bucket)
+        self.session.commit()
+        self.session.refresh(row)
+        return row
+
+    def update_destination(
+        self, *, actor: User, organization_id: uuid.UUID, destination_id: uuid.UUID, payload: DestinationUpdate
+    ) -> ExportDestination:
+        """A change to how the bucket is reached is tested before it is saved."""
+        self._authorize(actor, organization_id, MANAGE)
+        row = self._destination(organization_id, destination_id)
+        sent = {name for name in payload.model_fields_set if getattr(payload, name) is not None}
+        if sent & set(_CONNECTION_FIELDS):
+            current = self._connection(row, payload.secret_access_key).model_dump()
+            current.update({name: getattr(payload, name) for name in sent & set(_CONNECTION_FIELDS)})
+            connection = DestinationConnection(**current)
+            result = self._run_test(organization_id, connection)
+            if not result.ok:
+                raise ValidationAppError("destination_test_failed", f"Could not write to the bucket: {result.error}")
+            for name in ("endpoint_url", "region", "bucket", "prefix", "path_style", "access_key_id"):
+                setattr(row, name, getattr(connection, name))
+            self._seal(row, connection.secret_access_key)
+            row.last_tested_at, row.last_test_ok, row.last_test_error = _now(), True, None
+        if payload.name is not None:
+            row.name = payload.name.strip()
+        try:
+            self.session.flush()
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ConflictError("export_destination_exists", "A destination with this name already exists.") from exc
+        # The secret's value is never audited, only that it changed.
+        self._record("export_destination.update", actor, row, fields=sorted(sent))
+        self.session.commit()
+        self.session.refresh(row)
+        return row
+
+    def retest_destination(
+        self, *, actor: User, organization_id: uuid.UUID, destination_id: uuid.UUID
+    ) -> ConnectionTestResult:
+        self._authorize(actor, organization_id, MANAGE)
+        row = self._destination(organization_id, destination_id)
+        result = self._run_test(organization_id, self._connection(row))
+        row.last_tested_at, row.last_test_ok, row.last_test_error = _now(), result.ok, result.error
+        self.audit.record(
+            action="export_destination.test",
+            resource_type="export_destination",
+            actor=actor,
+            organization_id=organization_id,
+            resource_id=row.id,
+            outcome="success" if result.ok else "failure",
+            metadata={"name": row.name},
+        )
+        self.session.commit()
+        return result
+
+    def delete_destination(self, *, actor: User, organization_id: uuid.UUID, destination_id: uuid.UUID) -> None:
+        self._authorize(actor, organization_id, MANAGE)
+        row = self._destination(organization_id, destination_id)
+        used = self.session.scalar(
+            select(func.count()).select_from(DataExport).where(DataExport.destination_id == row.id)
+        )
+        if used:
+            raise ConflictError(
+                "export_destination_in_use", f"{used} export(s) write to this destination. Delete them first."
+            )
+        self._record("export_destination.delete", actor, row)
+        self.session.delete(row)
+        self.session.commit()
+
+    # ---- exports --------------------------------------------------------------
+
+    def list_exports(
+        self, *, actor: User, organization_id: uuid.UUID, application_id: uuid.UUID | None = None
+    ) -> list[DataExport]:
+        """All exports, or those that include one application (every export with no list includes it)."""
+        self._authorize(actor, organization_id, READ)
+        rows = list(
+            self.session.scalars(
+                select(DataExport).where(DataExport.organization_id == organization_id).order_by(DataExport.name)
+            )
+        )
+        if application_id is not None:
+            rows = [r for r in rows if not r.application_ids or str(application_id) in r.application_ids]
+        return rows
+
+    def get_export(self, *, actor: User, organization_id: uuid.UUID, export_id: uuid.UUID) -> DataExport:
+        self._authorize(actor, organization_id, READ)
+        return self._export(organization_id, export_id)
+
+    def _activate(self, row: DataExport) -> None:
+        destination = self.session.get(ExportDestination, row.destination_id)
+        if destination is None or not destination.last_test_ok:
+            raise ConflictError(
+                "export_destination_untested",
+                "The destination's last connection test failed. Fix it and test it again before activating.",
+            )
+        if not self.worker.configured:
+            raise AppError(
+                "export_worker_not_configured",
+                "Data export is not set up on this installation (EXPORT_WORKER_URL).",
+                status_code=503,
+            )
+        row.state = "active"
+
+    def create_export(self, *, actor: User, organization_id: uuid.UUID, payload: ExportCreate) -> DataExport:
+        self._authorize(actor, organization_id, MANAGE)
+        self._destination(organization_id, payload.destination_id)
+        self._check_applications(organization_id, payload.application_ids)
+        now = _now()
+        start_at = payload.start_at or now
+        if start_at.tzinfo is None:
+            raise ValidationAppError(
+                "invalid_start_at", "start_at needs a time zone, for example 2026-12-01T00:00:00Z."
+            )
+        if start_at > now:
+            raise ValidationAppError("invalid_start_at", "start_at must not be in the future.")
+        row = DataExport(
+            id=uuid.uuid4(),
+            organization_id=organization_id,
+            destination_id=payload.destination_id,
+            name=payload.name.strip(),
+            application_ids=[str(a) for a in payload.application_ids],
+            streams=payload.streams,
+            schedule=payload.schedule,
+            state="draft",
+            start_at=start_at,
+            created_by_user_id=actor.id,
+        )
+        if payload.activate:
+            self._activate(row)
+        self.session.add(row)
+        try:
+            self.session.flush()
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ConflictError("export_exists", "An export with this name already exists.") from exc
+        self._record("export.create", actor, row, state=row.state, schedule=row.schedule)
+        self.session.commit()
+        self.session.refresh(row)
+        return row
+
+    def update_export(
+        self, *, actor: User, organization_id: uuid.UUID, export_id: uuid.UUID, payload: ExportUpdate
+    ) -> DataExport:
+        """Changes apply from the next window; files already written stay as they are."""
+        self._authorize(actor, organization_id, MANAGE)
+        row = self._export(organization_id, export_id)
+        if payload.destination_id is not None and payload.destination_id != row.destination_id:
+            self._destination(organization_id, payload.destination_id)
+            row.destination_id = payload.destination_id
+        if payload.application_ids is not None:
+            self._check_applications(organization_id, payload.application_ids)
+            row.application_ids = [str(a) for a in payload.application_ids]
+        if payload.streams is not None:
+            row.streams = payload.streams
+        if payload.schedule is not None:
+            row.schedule = payload.schedule
+        if payload.name is not None:
+            row.name = payload.name.strip()
+        try:
+            self.session.flush()
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ConflictError("export_exists", "An export with this name already exists.") from exc
+        self._record("export.update", actor, row, fields=sorted(payload.model_fields_set))
+        self.session.commit()
+        self.session.refresh(row)
+        return row
+
+    def activate_export(self, *, actor: User, organization_id: uuid.UUID, export_id: uuid.UUID) -> DataExport:
+        """Switch on a draft, or resume a paused export where it stopped."""
+        self._authorize(actor, organization_id, MANAGE)
+        row = self._export(organization_id, export_id)
+        if row.state in RUNNING_STATES:
+            return row
+        previous = row.state
+        self._activate(row)
+        self._record("export.activate", actor, row, previous=previous)
+        self.session.commit()
+        self.session.refresh(row)
+        return row
+
+    def pause_export(self, *, actor: User, organization_id: uuid.UUID, export_id: uuid.UUID) -> DataExport:
+        self._authorize(actor, organization_id, MANAGE)
+        row = self._export(organization_id, export_id)
+        if row.state == "draft":
+            raise ConflictError("export_not_active", "A draft export is not running; activate it first.")
+        if row.state == "paused":
+            return row
+        row.state = "paused"
+        self._record("export.pause", actor, row)
+        self.session.commit()
+        self.session.refresh(row)
+        return row
+
+    def delete_export(self, *, actor: User, organization_id: uuid.UUID, export_id: uuid.UUID) -> None:
+        """Stops the export. Files already in the bucket are the customer's and stay there."""
+        self._authorize(actor, organization_id, MANAGE)
+        row = self._export(organization_id, export_id)
+        self._record("export.delete", actor, row)
+        self.session.delete(row)
+        self.session.commit()
+
+    # ---- export-worker (internal) ---------------------------------------------
+
+    def snapshot(self) -> ExportsSnapshot:
+        """Running exports with their destinations' keys. Only for the worker (internal token)."""
+        rows = self.session.execute(
+            select(DataExport, ExportDestination)
+            .join(ExportDestination, ExportDestination.id == DataExport.destination_id)
+            .where(DataExport.state.in_(RUNNING_STATES))
+            .order_by(DataExport.id)
+        ).all()
+        exports: list[WorkerExport] = []
+        for export, destination in rows:
+            try:
+                secret = self._secret(destination)
+            except AppError:
+                continue  # unreadable key: the export cannot run until someone enters it again
+            exports.append(
+                WorkerExport(
+                    id=export.id,
+                    organization_id=export.organization_id,
+                    destination_id=destination.id,
+                    application_ids=[uuid.UUID(a) for a in export.application_ids],
+                    streams=list(export.streams),
+                    schedule=export.schedule,
+                    state=export.state,
+                    start_at=export.start_at,
+                    exported_until=export.exported_until,
+                    destination=WorkerDestination(
+                        endpoint_url=destination.endpoint_url,
+                        region=destination.region,
+                        bucket=destination.bucket,
+                        prefix=destination.prefix,
+                        path_style=destination.path_style,
+                        access_key_id=destination.access_key_id,
+                        secret_access_key=secret,
+                    ),
+                )
+            )
+        # The version covers what the worker acts on, progress excluded (it reports that itself).
+        digest = hashlib.sha256()
+        for item in exports:
+            digest.update(json.dumps(item.model_dump(mode="json", exclude={"exported_until"}), sort_keys=True).encode())
+        return ExportsSnapshot(version=digest.hexdigest()[:32], generated_at=_now(), exports=exports)
+
+    def report_progress(self, export_id: uuid.UUID, payload: ExportProgress) -> None:
+        row = self.session.get(DataExport, export_id)
+        if row is None:
+            raise NotFoundError("export_not_found", "Export was not found.")
+        if row.exported_until is None or payload.exported_until > row.exported_until:
+            row.exported_until = payload.exported_until
+        row.rows_total += payload.rows
+        row.bytes_total += payload.bytes
+        row.files_total += payload.files
+        row.last_success_at = _now()
+        if row.state == "failing":
+            row.state = "active"
+            row.last_error = None
+            self.audit.record(
+                action="export.recovered",
+                resource_type="data_export",
+                organization_id=row.organization_id,
+                resource_id=row.id,
+                actor_type="service",
+                actor_id="export-worker",
+                metadata={"name": row.name},
+            )
+        self.session.commit()
+
+    def report_failure(self, export_id: uuid.UUID, payload: ExportFailure) -> None:
+        row = self.session.get(DataExport, export_id)
+        if row is None:
+            raise NotFoundError("export_not_found", "Export was not found.")
+        row.last_error = payload.error
+        row.last_error_at = _now()
+        if row.state == "active":
+            row.state = "failing"
+            self.audit.record(
+                action="export.failing",
+                resource_type="data_export",
+                organization_id=row.organization_id,
+                resource_id=row.id,
+                outcome="failure",
+                actor_type="service",
+                actor_id="export-worker",
+                metadata={"name": row.name, "error": payload.error[:300]},
+            )
+        self.session.commit()

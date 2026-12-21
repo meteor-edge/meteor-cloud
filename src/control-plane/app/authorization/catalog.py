@@ -146,6 +146,15 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "Add, change and remove the webhooks rules deliver to, including their signing secrets.",
     ),
     PermissionDef("mqtt", "test", "Use MQTT test tools", "Publish and listen in the organization MQTT test UI."),
+    PermissionDef(
+        "export", "read", "View data exports", "See where app data is exported, and each export's status."
+    ),
+    PermissionDef(
+        "export",
+        "manage",
+        "Manage data exports",
+        "Add buckets with their keys, and create, switch on, pause and delete exports of app data.",
+    ),
 )
 
 PERMISSION_BY_ID: dict[str, PermissionDef] = {item.id: item for item in PERMISSIONS}
@@ -167,6 +176,7 @@ _VIEWER = frozenset(
         "application.read",
         "rule.read",
         "alert.read",
+        "export.read",
     }
 )
 _DEVELOPER = _VIEWER | frozenset(

@@ -205,6 +205,9 @@ class Settings(BaseSettings):
     data_plane_internal_token: str = Field(default="", alias="DATA_PLANE_INTERNAL_TOKEN")
     # Internal API of the rule processor (rule tests, evaluation status). Empty: those routes answer 503.
     rules_engine_url: str = Field(default="", alias="RULES_ENGINE_URL")
+    # Internal API of the data plane's export-worker (destination tests). Empty: data export is
+    # not offered (the console hides it, creating destinations answers 503).
+    export_worker_url: str = Field(default="", alias="EXPORT_WORKER_URL")
     # True when the data API publishes app events to JetStream (DATAPLANE_APP_EVENTS_NATS), so
     # rules on application streams work; false only adds a warning to such rules.
     rules_app_events: bool = Field(default=False, alias="RULES_APP_EVENTS")
