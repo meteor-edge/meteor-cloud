@@ -10,7 +10,7 @@ Status: the control-plane API, the `export-worker`, retention that waits for exp
 
 ## Set up an export (API)
 
-Owners and admins (`export.manage`) manage exports; every member with `export.read` (all system roles) sees them. `EXPORT_WORKER_URL` must point at the export-worker and `EXPORT_WORKER_TOKEN` must be set to the same random value on both, otherwise `GET /api/v1/organizations/{org}/exports/capabilities` answers `{"available": false}` and saving a destination answers 503. `available` only means both are set: a worker that is down or holds another token shows up as a failed connection test (502).
+Owners and admins (`export.manage`) manage exports; every member with `export.read` (all system roles) sees them. `EXPORT_WORKER_URL` must point at the export-worker and `EXPORT_WORKER_TOKEN` must be set to the same random value on both, otherwise `GET /api/v1/organizations/{org}/exports/capabilities` answers `{"available": false}` and saving a destination answers 503. `available` only means both are set, not that the worker answers: when testing or saving a bucket, a worker that rejects the token answers 502 (`export_worker_error`) and one that cannot be reached answers 503 (`export_worker_unreachable`).
 
 1. **Destination** (the bucket). The worker writes and deletes a small check object first; the destination is saved only when that works. The secret key is sealed and never returned.
 
