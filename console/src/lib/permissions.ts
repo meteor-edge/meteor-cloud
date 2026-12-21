@@ -25,6 +25,11 @@ export function canUpdateOrganization(role: string | undefined): boolean {
   return role === "owner" || role === "admin";
 }
 
+/** export.manage: owners and admins add buckets and run data exports. */
+export function canManageExports(role: string | undefined): boolean {
+  return role === "owner" || role === "admin";
+}
+
 export function canDeleteOrganization(role: string | undefined): boolean {
   return role === "owner";
 }

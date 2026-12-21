@@ -138,6 +138,9 @@ export function OrganizationSettingsPage() {
         <Button variant="secondary" asChild>
           <Link to={`/organizations/${organizationId}/registry`}>Registry</Link>
         </Button>
+        <Button variant="secondary" asChild>
+          <Link to={`/organizations/${organizationId}/data-export`}>Data export</Link>
+        </Button>
       </div>
 
       {canUpdate ? (

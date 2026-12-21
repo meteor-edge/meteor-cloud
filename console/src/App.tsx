@@ -22,6 +22,7 @@ import { DevicesPage } from "@/pages/fleet/DevicesPage";
 import { DeviceTypeDetailPage } from "@/pages/fleet/DeviceTypeDetailPage";
 import { DeviceTypesPage } from "@/pages/fleet/DeviceTypesPage";
 import { ApiKeysPage } from "@/pages/fleet/ApiKeysPage";
+import { DataExportPage } from "@/pages/organizations/DataExportPage";
 import { MqttTestPage } from "@/pages/fleet/MqttTestPage";
 import { OrganizationCreatePage } from "@/pages/organizations/OrganizationCreatePage";
 import { OrganizationListPage } from "@/pages/organizations/OrganizationListPage";
@@ -285,6 +286,14 @@ export function App() {
           element={
             <ProtectedRoute>
               <MqttTestPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="organizations/:organizationId/data-export"
+          element={
+            <ProtectedRoute>
+              <DataExportPage />
             </ProtectedRoute>
           }
         />

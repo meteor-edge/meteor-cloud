@@ -2,7 +2,11 @@
 
 An organization can export what its applications send (app SDK data) to **Parquet files in its own S3-compatible bucket**, hourly or daily. Analysts load or query the files in any warehouse or query engine, and data scientists train models on them. Exports are off until an owner or admin turns one on.
 
-Status: the control-plane API, the `export-worker`, retention that waits for exports and re-export are in place. The console page and typed columns follow (issue #271).
+Status: the control-plane API, the `export-worker`, retention that waits for exports, re-export and the console page are in place. Typed columns and PII rules follow (issue #271).
+
+## Set up an export (console)
+
+**Settings → Data export** (owners and admins; other members see the exports read-only). Add a bucket (**Test connection** first, then **Save bucket**), then **Create an export**: bucket, every hour or day, optional start time, streams and applications. Each export shows its state, how far it got, rows, files and size, and the bucket's error when it fails. **Pause**, **Switch on**, **Delete** and **Re-export** from a time are on the same row. Times in the form are in your browser's time zone; windows are cut in UTC.
 
 ## Set up an export (API)
 
