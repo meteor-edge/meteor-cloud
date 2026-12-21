@@ -196,6 +196,11 @@ class ApplicationService:
                 DataExport.organization_id == row.organization_id,
                 DataExport.application_ids.contains([str(row.id)]),
             )
+            # Locked until commit: two deletions, or a deletion and an export edit, run one after the other.
+            # Ordered by id, like the snapshot, so two lockers never wait on each other in a circle.
+            .order_by(DataExport.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).all()
         for export in exports:
             export.application_ids = [a for a in export.application_ids if a != str(row.id)]
