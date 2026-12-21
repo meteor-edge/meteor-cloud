@@ -16,8 +16,10 @@ from app.core.database import get_db
 from app.deployments.software_dependencies import DeviceSoftwareSvc
 from app.deployments.software_schemas import DeviceSoftwareDetailResponse, DeviceSoftwareResponse
 from app.devices.app_telemetry import (
+    FIELDS_PARAM_MAX,
     DeviceAppStreamsResponse,
     DeviceAppTelemetryResponse,
+    download_device_app_telemetry_csv,
     get_device_app_telemetry,
     list_device_app_streams,
     parse_fields,
@@ -487,7 +489,7 @@ def get_device_app_telemetry_history(
     data_plane: Annotated[DataPlaneApi | None, Depends(get_data_plane_api)],
     application_id: uuid.UUID,
     stream: Annotated[str, Query(min_length=1, max_length=128)],
-    fields: Annotated[str, Query(min_length=1, max_length=1100)],
+    fields: Annotated[str, Query(min_length=1, max_length=FIELDS_PARAM_MAX)],
     range_: Annotated[TelemetryRange, Query(alias="range")] = "24h",
 ) -> DeviceAppTelemetryResponse:
     """History of fields of one application stream on the device, bucketed for charts."""
@@ -502,6 +504,43 @@ def get_device_app_telemetry_history(
         fields=parse_fields(fields),
         range_=range_,
         now=datetime.now(UTC),
+    )
+
+
+@router.get(
+    "/devices/{device_id}/app-telemetry.csv",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/csv": {}}}},
+)
+def download_device_app_telemetry(
+    organization_id: uuid.UUID,
+    device_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: FleetSvc,
+    applications: ApplicationSvc,
+    data_plane: Annotated[DataPlaneApi | None, Depends(get_data_plane_api)],
+    application_id: uuid.UUID,
+    stream: Annotated[str, Query(min_length=1, max_length=128)],
+    fields: Annotated[str, Query(min_length=1, max_length=FIELDS_PARAM_MAX)],
+    range_: Annotated[TelemetryRange, Query(alias="range")] = "24h",
+) -> StreamingResponse:
+    """Raw values of the chosen fields of one application stream as CSV (one row per event)."""
+    service.get_device(actor=current_user, organization_id=organization_id, device_id=device_id)
+    applications.authorize_read(actor=current_user, organization_id=organization_id)
+    name, body = download_device_app_telemetry_csv(
+        data_plane,
+        organization_id=organization_id,
+        device_id=device_id,
+        application_id=application_id,
+        stream=stream,
+        fields=parse_fields(fields),
+        range_=range_,
+        now=datetime.now(UTC),
+    )
+    return StreamingResponse(
+        body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
     )
 
 

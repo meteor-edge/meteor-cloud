@@ -1,4 +1,5 @@
-import { apiRequest } from "@/api/http";
+import { ApiError, apiRequest, type ApiErrorBody } from "@/api/http";
+import { resolveApiBaseUrl } from "@/lib/apiBase";
 import type { TelemetryRange, TelemetrySeries } from "@/api/fleet/telemetry";
 
 export type AppStream = {
@@ -62,4 +63,42 @@ export function getDeviceAppTelemetry(
     `/api/v1/organizations/${organizationId}/devices/${deviceId}/app-telemetry?${query}`,
     { token },
   );
+}
+
+/**
+ * Raw values of fields of one application stream as a CSV file: a `time`
+ * column (UTC), then one column per field, one row per event in the range.
+ */
+export async function downloadDeviceAppTelemetryCsv(
+  token: string,
+  organizationId: string,
+  deviceId: string,
+  params: { applicationId: string; stream: string; fields: string[]; range: TelemetryRange },
+): Promise<{ blob: Blob; fileName: string }> {
+  const query = new URLSearchParams({
+    application_id: params.applicationId,
+    stream: params.stream,
+    fields: params.fields.join(","),
+    range: params.range,
+  });
+  const response = await fetch(
+    `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/devices/${deviceId}/app-telemetry.csv?${query}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok) {
+    let body: ApiErrorBody | null = null;
+    try {
+      body = (await response.json()) as ApiErrorBody;
+    } catch {
+      // not JSON
+    }
+    throw new ApiError(
+      response.status,
+      body?.error?.code ?? "download_failed",
+      body?.error?.message ?? `Download failed with status ${response.status}`,
+    );
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const fileName = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `${params.stream}.csv`;
+  return { blob: await response.blob(), fileName };
 }

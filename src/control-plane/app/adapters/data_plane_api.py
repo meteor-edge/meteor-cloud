@@ -7,10 +7,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Iterator
 from typing import Any
 
 from app.core.config import Settings
 from app.core.exceptions import AppError
+
+# A download may take a while: the data plane counts the rows, then streams them.
+DOWNLOAD_TIMEOUT_SECONDS = 120.0
 
 
 class DataPlaneHttpApi:
@@ -57,6 +61,29 @@ class DataPlaneHttpApi:
         assert result is not None
         return result
 
+    def open_device_app_metrics_csv(
+        self, *, organization_id: uuid.UUID, device_id: uuid.UUID, params: dict[str, str]
+    ) -> Iterator[bytes]:
+        query = urllib.parse.urlencode(params)
+        path = f"/internal/v1/organizations/{organization_id}/devices/{device_id}/app-metrics.csv?{query}"
+        request = urllib.request.Request(
+            f"{self._base}{path}", method="GET", headers={"X-Data-Plane-Internal-Token": self._token}
+        )
+        try:
+            response = urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS)
+        except urllib.error.HTTPError as exc:
+            raise self._error(exc, not_supported_ok=True) from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise AppError("data_plane_unreachable", "The data plane is unreachable.", status_code=503) from exc
+
+        def chunks() -> Iterator[bytes]:
+            # A body cut off by the data plane raises here, so the client's download fails too.
+            with response:
+                while chunk := response.read(64 * 1024):
+                    yield chunk
+
+        return chunks()
+
     def write_events(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         result = self._request("POST", "/internal/v1/events", {"events": events})
         assert result is not None
@@ -95,21 +122,21 @@ class DataPlaneHttpApi:
         except urllib.error.HTTPError as exc:
             if exc.code == 404 and missing_ok:
                 return None
-            detail = ""
-            try:
-                detail = json.loads(exc.read().decode("utf-8")).get("error", {}).get("message", "")
-            except Exception:
-                pass
-            if exc.code == 501 and not_supported_ok:
-                # The data plane's store lacks the feature (app charts without ClickHouse).
-                raise AppError(
-                    "data_plane_not_supported",
-                    detail or "The data plane does not support this.",
-                    status_code=501,
-                ) from exc
-            status = exc.code if 400 <= exc.code < 500 else 502
-            raise AppError(
-                "data_plane_error", detail or f"The data plane returned HTTP {exc.code}.", status_code=status
-            ) from exc
+            raise self._error(exc, not_supported_ok=not_supported_ok) from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise AppError("data_plane_unreachable", "The data plane is unreachable.", status_code=503) from exc
+
+    @staticmethod
+    def _error(exc: urllib.error.HTTPError, *, not_supported_ok: bool) -> AppError:
+        detail = ""
+        try:
+            detail = json.loads(exc.read().decode("utf-8")).get("error", {}).get("message", "")
+        except Exception:
+            pass
+        if exc.code == 501 and not_supported_ok:
+            # The data plane's store lacks the feature (app charts without ClickHouse).
+            return AppError(
+                "data_plane_not_supported", detail or "The data plane does not support this.", status_code=501
+            )
+        status = exc.code if 400 <= exc.code < 500 else 502
+        return AppError("data_plane_error", detail or f"The data plane returned HTTP {exc.code}.", status_code=status)

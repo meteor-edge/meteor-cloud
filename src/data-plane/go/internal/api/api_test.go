@@ -1093,6 +1093,21 @@ func TestInternalAppMetricsValidationAndPostgresStore(t *testing.T) {
 			t.Fatalf("%s must be refused: %d", q, code)
 		}
 	}
+	csv := base + "/app-metrics.csv?application_id=" + app + "&stream=energy.metrics&fields=soc_percent"
+	if code, body := e.internal("GET", csv, internalTok, nil); code != 501 || body["error"].(map[string]any)["code"] != "not_supported" {
+		t.Fatalf("unsupported store, download: %d %v", code, body)
+	}
+	for _, q := range []string{
+		"&start=2026-01-01T00:00:00Z&end=2026-03-01T00:00:00Z", // more than 31 days
+		"&end=yesterday",
+	} {
+		if code, _ := e.internal("GET", csv+q, internalTok, nil); code != 400 {
+			t.Fatalf("download %s must be refused: %d", q, code)
+		}
+	}
+	if code, _ := e.internal("GET", base+"/app-metrics.csv?application_id="+app+"&stream=energy.metrics&fields=a.b.c", internalTok, nil); code != 400 {
+		t.Fatalf("download with a bad field must be refused: %d", code)
+	}
 	if code, _ := e.internal("GET", base+"/app-streams?since=yesterday", internalTok, nil); code != 400 {
 		t.Fatalf("since must be a time: %d", code)
 	}

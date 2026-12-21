@@ -40,6 +40,10 @@ class _FakeDataPlane:
             ],
         }
 
+    def open_device_app_metrics_csv(self, *, organization_id, device_id, params):
+        self.calls.append({"kind": "csv", "organization_id": organization_id, "device_id": device_id, **params})
+        return iter([b'"time","soc_percent"\n', b'"2026-12-21 06:00:00.000000",87\n'])
+
 
 def _device(client: TestClient, db_session: Session):
     owner = create_user(db_session, email="owner@example.com")
@@ -180,3 +184,60 @@ def test_adapter_passes_not_supported_through(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(AppError) as err:
         api.list_events(organization_id=uuid.uuid4(), params={})
     assert err.value.status_code == 502
+
+
+def test_app_telemetry_csv_download(client: TestClient, db_session: Session) -> None:
+    org, headers, device_id = _device(client, db_session)
+    fake = _FakeDataPlane()
+    client.app.dependency_overrides[get_data_plane_api] = lambda: fake
+    app_id = str(uuid.uuid4())
+    url = f"/api/v1/organizations/{org.id}/devices/{device_id}/app-telemetry.csv"
+    query = f"?application_id={app_id}&stream=energy.metrics&fields=soc_percent,phases.l1&range=7d"
+
+    response = client.get(url + query, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/csv")
+    disposition = response.headers["content-disposition"]
+    assert disposition.startswith('attachment; filename="energy.metrics-') and disposition.endswith('-7d.csv"')
+    assert response.text == '"time","soc_percent"\n"2026-12-21 06:00:00.000000",87\n'
+    call = fake.calls[-1]
+    assert call["kind"] == "csv" and call["fields"] == "soc_percent,phases.l1" and call["application_id"] == app_id
+    assert "bucket" not in call and call["start"].endswith("Z") and call["end"].endswith("Z")
+
+    # Same checks as the chart: viewers may download, strangers and bad streams never reach the data plane.
+    viewer = create_user(db_session, email="viewer@example.com")
+    add_member(db_session, org, viewer, OrganizationRole.VIEWER)
+    assert client.get(url + query, headers=auth_header(client, "viewer@example.com")).status_code == 200
+    create_user(db_session, email="stranger@example.com")
+    calls = len(fake.calls)
+    assert client.get(url + query, headers=auth_header(client, "stranger@example.com")).status_code in (403, 404)
+    bad = f"?application_id={app_id}&stream=meteor.device.metrics&fields=cpu_percent"
+    assert client.get(url + bad, headers=headers).status_code == 422
+    assert client.get(url + query.replace("7d", "90d"), headers=headers).status_code == 422
+    assert len(fake.calls) == calls
+
+
+def test_adapter_csv_download_streams_and_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = DataPlaneHttpApi(SimpleNamespace(data_plane_api_url="http://data-plane:8092", data_plane_internal_token="t"))
+    seen = {}
+
+    def ok(request, timeout):
+        seen["url"], seen["token"] = request.full_url, request.get_header("X-data-plane-internal-token")
+        return io.BytesIO(b"time,a\n1,2\n")
+
+    monkeypatch.setattr("urllib.request.urlopen", ok)
+    body = api.open_device_app_metrics_csv(organization_id=uuid.uuid4(), device_id=uuid.uuid4(), params={"fields": "a"})
+    assert b"".join(body) == b"time,a\n1,2\n"
+    assert "/app-metrics.csv?fields=a" in seen["url"] and seen["token"] == "t"
+
+    # Too many rows: the data plane's 413 and its message reach the console before any byte is sent.
+    too_many = json.dumps({"error": {"code": "too_many_rows", "message": "pick a shorter range"}}).encode()
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda request, timeout: (_ for _ in ()).throw(
+            urllib.error.HTTPError(request.full_url, 413, "Too Large", {}, io.BytesIO(too_many))
+        ),
+    )
+    with pytest.raises(AppError) as err:
+        api.open_device_app_metrics_csv(organization_id=uuid.uuid4(), device_id=uuid.uuid4(), params={})
+    assert err.value.status_code == 413 and "shorter range" in str(err.value)

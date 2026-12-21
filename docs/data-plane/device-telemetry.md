@@ -104,9 +104,13 @@ GET /internal/v1/organizations/{org}/devices/{device}/app-streams?since=2026-12-
 GET /internal/v1/organizations/{org}/devices/{device}/app-metrics
     ?application_id=<uuid>&stream=energy.metrics&fields=soc_percent,phases.l1
     &start=...&end=...&bucket=15m
+GET /internal/v1/organizations/{org}/devices/{device}/app-metrics.csv
+    ?application_id=<uuid>&stream=energy.metrics&fields=soc_percent,phases.l1&start=...&end=...
 ```
 
-`app-streams` lists `{application_id, application, stream, fields, more_fields, last_seen}` seen since `since` (default 7 days, at most 90), most recent first, at most 20 streams of 32 fields (`more_streams` and `more_fields` count the rest). `app-metrics` answers like `metrics` above, one series per field, up to 16. With `DATAPLANE_STORAGE=postgres` or `memory` both answer `501 not_supported`.
+`app-streams` lists `{application_id, application, stream, fields, more_fields, last_seen}` seen since `since` (default 7 days, at most 90), most recent first, at most 20 streams of 32 fields (`more_streams` and `more_fields` count the rest). `app-metrics` answers like `metrics` above, one series per field, up to 16. With `DATAPLANE_STORAGE=postgres` or `memory` all three answer `501 not_supported`.
+
+**Download** (`app-metrics.csv`, console *Download CSV*, control plane `GET /api/v1/organizations/{org}/devices/{id}/app-telemetry.csv?application_id&stream&fields&range`): the raw values, not buckets. Header row, then one row per event in time order: `time` (UTC, `2026-12-21 06:00:00.000000`), then one column per field (a field named `time` becomes `field_time`), empty where that event did not send the field. At most 31 days and 1,000,000 rows; more answers `413 too_many_rows` before any byte is sent. For whole streams on a schedule use [data exports](exports.md).
 
 ## Requirements
 
