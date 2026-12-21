@@ -582,6 +582,23 @@ def test_reexport_moves_the_watermark_back_and_ignores_old_reports(
     assert _audit_count(db_session, "export.reexport") == 1
 
 
+def test_reexport_from_inside_the_first_window_is_allowed(
+    client: TestClient, db_session: Session, worker: FakeWorker
+) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    start = datetime(2026, 12, 20, 2, 30, tzinfo=UTC)
+    export = _export(client, org, headers, destination["id"], activate=True, start_at=start.isoformat())
+    url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
+    progress = {"exported_until": "2026-12-20T09:00:00Z", "rows": 1, "bytes": 1, "files": 1, "generation": 0}
+    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=progress)
+    # 02:45 is after the start; the window holding it starts at 02:00, before it.
+    again = client.post(f"{url}/reexport", headers=headers, json={"from": "2026-12-20T02:45:00Z"})
+    assert again.status_code == 200 and again.json()["exported_until"].startswith("2026-12-20T02:00:00")
+    early = client.post(f"{url}/reexport", headers=headers, json={"from": "2026-12-20T02:15:00Z"})
+    assert early.status_code == 409 and early.json()["error"]["code"] == "export_before_start"
+
+
 def test_editing_what_is_exported_ignores_windows_started_before(
     client: TestClient, db_session: Session, worker: FakeWorker
 ) -> None:

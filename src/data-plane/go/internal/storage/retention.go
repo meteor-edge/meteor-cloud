@@ -135,7 +135,11 @@ func RetentionFromEnv(getenv func(string) string) (Retention, error) {
 		}
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			return Retention{}, fmt.Errorf("%s must be 0 (keep forever) or a number of days, not %q", s.key, v)
+			meaning := "keep forever"
+			if s.dst == &r.ExportGraceDays {
+				meaning = "no extra time for unexported data"
+			}
+			return Retention{}, fmt.Errorf("%s must be 0 (%s) or a number of days, not %q", s.key, meaning, v)
 		}
 		*s.dst = n
 	}
