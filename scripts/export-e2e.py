@@ -139,6 +139,15 @@ def main() -> None:
             time.sleep(0.5)
         else:
             check(False, "worker ready (log: %s)" % log.name)
+        # Ready means serving; the ClickHouse schema can come a moment later.
+        for _ in range(60):
+            try:
+                clickhouse(args.clickhouse, args.clickhouse_password, f"SELECT 1 FROM {DB}.events LIMIT 0")
+                break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            check(False, "ClickHouse schema created (log: %s)" % log.name)
         check(True, "worker started and created the ClickHouse schema")
 
         destination = {
