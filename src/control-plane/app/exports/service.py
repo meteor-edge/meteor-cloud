@@ -645,7 +645,11 @@ class ExportService:
         # A late failure for a paused or draft export is dropped: it would outlive the next good run.
         self.session.execute(
             update(DataExport)
-            .where(DataExport.id == export_id, DataExport.state.in_(RUNNING_STATES))
+            .where(
+                DataExport.id == export_id,
+                DataExport.state.in_(RUNNING_STATES),
+                DataExport.last_error.is_distinct_from(UNREADABLE_KEY_ERROR),
+            )
             .values(last_error=payload.error, last_error_at=_now())
         )
         # Only an active export becomes failing; the WHERE makes a concurrent pause win.
