@@ -118,9 +118,10 @@ class ExportService:
             return
         known = set(
             self.session.scalars(
-                select(Application.id).where(
-                    Application.organization_id == organization_id, Application.id.in_(application_ids)
-                )
+                select(Application.id)
+                .where(Application.organization_id == organization_id, Application.id.in_(application_ids))
+                # Held until commit: a deletion of one of them waits, then sees this edit.
+                .with_for_update(read=True)
             )
         )
         missing = [str(a) for a in application_ids if a not in known]
@@ -501,7 +502,14 @@ class ExportService:
         # Only a failing export goes back to active; a paused one stays paused.
         recovered = self.session.execute(
             update(DataExport)
-            .where(DataExport.id == export_id, DataExport.state == "failing")
+            .where(
+                DataExport.id == export_id,
+                DataExport.state == "failing",
+                # A key that cannot be read stays an error until someone enters it again.
+                select(ExportDestination.last_test_ok)
+                .where(ExportDestination.id == DataExport.destination_id)
+                .scalar_subquery(),
+            )
             .values(state="active", last_error=None)
             .returning(DataExport.organization_id, DataExport.name)
         ).first()
@@ -509,8 +517,8 @@ class ExportService:
             update(DataExport)
             .where(DataExport.id == export_id)
             .values(
-                # A running export that writes again has no error left; a paused one keeps its note.
-                last_error=case((DataExport.state.in_(RUNNING_STATES), None), else_=DataExport.last_error),
+                # An active export that writes again has no error left; paused and failing ones keep theirs.
+                last_error=case((DataExport.state == "active", None), else_=DataExport.last_error),
                 # The watermark only moves forward (a re-exported old window leaves it).
                 exported_until=func.greatest(
                     func.coalesce(DataExport.exported_until, payload.exported_until), payload.exported_until

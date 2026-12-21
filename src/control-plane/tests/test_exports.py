@@ -467,6 +467,11 @@ def test_unreadable_key_shows_the_export_as_failing(
     assert _snapshot(client)["exports"] == []
     kept = client.get(f"/api/v1/organizations/{org.id}/exports/{paused['id']}", headers=headers).json()
     assert kept["state"] == "paused"
+    # A late report of a window written before the key broke does not hide the error.
+    late = {"exported_until": datetime(2026, 12, 21, 9, tzinfo=UTC).isoformat(), "rows": 1, "bytes": 1, "files": 1}
+    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=late)
+    still = client.get(f"/api/v1/organizations/{org.id}/exports/{export['id']}", headers=headers).json()
+    assert still["state"] == "failing" and "secret key" in still["last_error"]
     shown = client.get(f"/api/v1/organizations/{org.id}/exports/{export['id']}", headers=headers).json()
     assert shown["state"] == "failing" and "secret key" in shown["last_error"]
     dest = client.get(f"/api/v1/organizations/{org.id}/export-destinations/{destination['id']}", headers=headers)
