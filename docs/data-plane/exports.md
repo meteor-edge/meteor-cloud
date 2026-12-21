@@ -1,12 +1,12 @@
 # Data exports
 
-An organization can export what its applications send (app SDK data) to **Parquet files in its own S3-compatible bucket**, hourly or daily. Analysts load or query the files in any warehouse or query engine, and data scientists train models on them. Exports are off until an owner or admin turns one on.
+An organization can export what its applications send (app SDK data) to **Parquet or CSV files in its own S3-compatible bucket**, hourly or daily. Analysts load or query the files in any warehouse or query engine, and data scientists train models on them. Exports are off until an owner or admin turns one on.
 
 Built in issue #271: API and console, the `export-worker`, typed and hashed columns, retention that waits for exports, re-export. [Load the files](#load-the-files) has recipes for analysts and data scientists.
 
 ## Set up an export (console)
 
-**Settings → Data export** (owners and admins; other members see the exports read-only). Add a bucket (**Test connection** first, then **Save bucket**), then **Create an export**: bucket, every hour or day, optional start time, streams and applications. Each export shows its state, how far it got, rows, files and size, and the bucket's error when it fails. **Pause**, **Switch on**, **Delete** and **Re-export** from a time are on the same row. Times in the form are in your browser's time zone; windows are cut in UTC.
+**Settings → Data export** (owners and admins; other members see the exports read-only). Add a bucket (**Test connection** first, then **Save bucket**), then **Create an export**: bucket, every hour or day, file format (Parquet or CSV), optional start time, streams and applications. Each export shows its state, how far it got, rows, files and size, and the bucket's error when it fails. **Pause**, **Switch on**, **Delete** and **Re-export** from a time are on the same row. Times in the form are in your browser's time zone; windows are cut in UTC.
 
 ## Set up an export (API)
 
@@ -30,6 +30,8 @@ Owners and admins (`export.manage`) manage exports; every member with `export.re
    {"name": "hourly-all", "destination_id": "...", "schedule": "hourly", "streams": [], "activate": true}
    ```
 
+   `"format": "csv"` writes gzipped CSV instead of Parquet (default `"parquet"`); see [CSV files](#csv-files).
+
 3. **Control it:** `POST .../exports/{id}/activate` (draft or paused to active), `POST .../exports/{id}/pause`, `PATCH .../exports/{id}`, `DELETE .../exports/{id}`. Files already in the bucket stay there. A destination in use cannot be deleted.
 
 4. **Re-export** (after fixing data, or to fill a bucket that lost files): `POST .../exports/{id}/reexport` with `{"from": "2026-12-01T00:00:00Z"}` moves `exported_until` back; the worker writes every window from then on again, replacing those files (same names). `from` must be after `start_at` and before `exported_until`. Windows older than app retention are written with what is left (`"complete": false`). If a stream had more files in a window before, the extra old part files stay; the window's manifest lists the current ones.
@@ -48,7 +50,7 @@ The `export-worker` binary is in the data-api image. It needs ClickHouse (it rea
 | `EXPORT_CLOSE_DELAY` | `15m` | A window is exported this long after it ends, so late events land in it |
 | `EXPORT_CONCURRENCY` | `2` | Exports worked on at the same time |
 | `EXPORT_MAX_WINDOWS_PER_PASS` | `24` | Windows per export per pass (backfills catch up over several passes) |
-| `EXPORT_ROWS_PER_FILE` | `1000000` | Rows per Parquet file |
+| `EXPORT_ROWS_PER_FILE` | `1000000` | Rows per data file (Parquet or CSV) |
 | `EXPORT_POLL_INTERVAL` | `30s` | How often the worker reads the export list |
 | `EXPORT_RETRY_MIN` / `EXPORT_RETRY_MAX` | `1m` / `1h` | Backoff after a failed window |
 | `EXPORT_PART_SIZE_MIB` | `16` | Multipart upload part size (5 to 512) |
@@ -67,6 +69,14 @@ Each window (one UTC hour or day of `received_at`) is exported once it has close
 ```
 
 Columns: `event_id`, `organization_id`, `application_id`, `application`, `device_id` (null for cloud applications), `environment`, `stream`, `type`, `ts`, `received_at`, `seq`, `schema_version`, `data` (the payload as a JSON string), then one `data_<name>` per typed column. Files are zstd-compressed, timestamps are UTC with microseconds. File names are fixed per export and window, so a retried window overwrites its own files. Old part files can stay behind when a window is written again with fewer files or after an edit of applications or streams, and two exports to the same prefix share folders: the window's manifest is the list of its current files.
+
+### CSV files
+
+With `"format": "csv"` each data file is `part-…-000.csv.gz` (gzip, content type `application/gzip`) in the same folders, with the same columns in the same order and a header row. Strings are quoted; a null is an empty field, so an empty string is `""`. Timestamps look like `2026-12-21 06:00:00.000000` (UTC), and `data` is the payload as a JSON string. CSV has no column types: tell your loader the types (the manifest's `columns` and `fields`), or use Parquet. Manifests say `"file_format": "csv"`.
+
+The format is fixed once files are written (code `export_format_locked`): readers pick files by folder or extension, so formats never mix in one export. Create another export, ideally with its own bucket prefix, for the other format. An export-worker older than this feature ignores `format` and writes Parquet; upgrade it first.
+
+Quick read in DuckDB: `SELECT * FROM read_csv('s3://acme-iot/meteorcloud/meteorcloud/v1/app_events/**/*.csv.gz', hive_partitioning = true)`. pandas: `pd.read_csv("part-….csv.gz")` (gzip is detected from the name).
 
 ### Typed columns and personal data
 

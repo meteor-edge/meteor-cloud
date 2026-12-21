@@ -3,14 +3,40 @@ package exporter
 import (
 	"fmt"
 	"time"
+
+	"meteorcloud/dataplane/internal/storage"
 )
 
 // Root is where every export file goes below the destination's prefix. The
 // version lets a later layout live next to this one.
 const Root = "meteorcloud/v1"
 
-// ParquetContentType is the media type of the data files.
+// ParquetContentType is the media type of Parquet data files.
 const ParquetContentType = "application/vnd.apache.parquet"
+
+// ContentType is the media type of data files in a format. CSV files are
+// gzipped objects, not text served with Content-Encoding.
+func ContentType(format string) string {
+	if format == storage.ExportCSV {
+		return "application/gzip"
+	}
+	return ParquetContentType
+}
+
+// FileFormat is the export's data file format (parquet when not set).
+func (e *Export) FileFormat() string {
+	if e.Format == storage.ExportCSV {
+		return storage.ExportCSV
+	}
+	return storage.ExportParquet
+}
+
+func extension(format string) string {
+	if format == storage.ExportCSV {
+		return ".csv.gz"
+	}
+	return ".parquet"
+}
 
 // Window is one export period [Start, End) of arrival time (received_at), UTC.
 type Window struct {
@@ -49,8 +75,9 @@ func windowTag(w Window, schedule string) string {
 // relative to the destination prefix. The same window always gives the same
 // names, so writing a window again replaces its files instead of adding copies.
 func DataKey(e *Export, w Window, applicationID, stream string, n int) string {
-	return fmt.Sprintf("%s/app_events/org=%s/app=%s/stream=%s/%s/part-%s-%s-%03d.parquet",
-		Root, e.OrganizationID, applicationID, stream, partition(w, e.Schedule), shortID(e.ID), windowTag(w, e.Schedule), n)
+	return fmt.Sprintf("%s/app_events/org=%s/app=%s/stream=%s/%s/part-%s-%s-%03d%s",
+		Root, e.OrganizationID, applicationID, stream, partition(w, e.Schedule), shortID(e.ID), windowTag(w, e.Schedule), n,
+		extension(e.FileFormat()))
 }
 
 // ManifestKey is written last for every window, empty windows included.

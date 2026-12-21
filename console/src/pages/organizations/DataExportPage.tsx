@@ -19,6 +19,7 @@ import {
   type DataExport,
   type Destination,
   type DestinationConnection,
+  type ExportFormat,
   type ExportSchedule,
   type ExportState,
 } from "@/api/exports";
@@ -222,7 +223,9 @@ function ExportRow({
           <span className={`rounded-full border px-2 py-0.5 text-xs ${STATE_CLASS[item.state]}`}>
             {item.state}
           </span>{" "}
-          <span className="text-xs text-muted-foreground">{item.schedule}</span>
+          <span className="text-xs text-muted-foreground">
+            {item.schedule} · {item.format === "csv" ? "CSV" : "Parquet"}
+          </span>
           <div className="text-muted-foreground">
             To {destination ? destination.name : "a deleted bucket"} ·{" "}
             {item.application_ids.length === 0
@@ -540,6 +543,7 @@ function ExportForm({
   const [name, setName] = useState("");
   const [destinationId, setDestinationId] = useState(destinations[0]?.id ?? "");
   const [schedule, setSchedule] = useState<ExportSchedule>("hourly");
+  const [format, setFormat] = useState<ExportFormat>("parquet");
   const [apps, setApps] = useState<string[]>([]);
   const [streams, setStreams] = useState("");
   const [startAt, setStartAt] = useState("");
@@ -565,6 +569,7 @@ function ExportForm({
         application_ids: apps,
         streams: streams.split(/[\s,]+/).filter(Boolean),
         schedule,
+        format,
         columns: parsed.columns,
         include_data: includeData,
         ...(startAt ? { start_at: new Date(startAt).toISOString() } : {}),
@@ -626,6 +631,21 @@ function ExportForm({
             <option value="hourly">Every hour (about 15 minutes after it ends)</option>
             <option value="daily">Every day (UTC)</option>
           </select>
+        </div>
+        <div>
+          <Label htmlFor="export-format">File format</Label>
+          <select
+            id="export-format"
+            className={selectClass}
+            value={format}
+            onChange={(e) => setFormat(e.target.value as ExportFormat)}
+          >
+            <option value="parquet">Parquet (typed, smaller; for warehouses)</option>
+            <option value="csv">CSV, gzipped (spreadsheets and simple tools)</option>
+          </select>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Fixed once files are written. CSV has no column types.
+          </p>
         </div>
         <div>
           <Label htmlFor="export-start">Start from (optional)</Label>

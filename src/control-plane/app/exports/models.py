@@ -86,6 +86,8 @@ class DataExport(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Stream patterns (app.applications.streams); empty = every stream.
     streams: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     schedule: Mapped[str] = mapped_column(String(16), nullable=False, default="hourly", server_default="hourly")
+    # parquet | csv (gzipped, header row).
+    format: Mapped[str] = mapped_column(String(16), nullable=False, default="parquet", server_default="parquet")
     # Typed columns from payload fields ([{name, path, type, hash}]) and whether the raw payload goes too.
     columns: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     include_data: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))

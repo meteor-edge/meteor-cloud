@@ -256,6 +256,41 @@ def main() -> None:
                 "OR stream LIKE 'meteor.%' OR stream = 'logs.debug'"
             ).fetchone()[0]
             check(leaked == 0, "no other organization, platform stream or unselected stream")
+
+        # The same data as gzipped CSV, to its own prefix.
+        csv_destination = {**destination, "prefix": destination["prefix"] + "-csv"}
+        ControlPlane.progress.clear()
+        ControlPlane.snapshot = {"version": "2", "exports": [{
+            **ControlPlane.snapshot["exports"][0], "id": str(uuid.uuid4()), "format": "csv",
+            "destination": csv_destination,
+        }]}
+        deadline = time.time() + 60
+        while time.time() < deadline and len(ControlPlane.progress) < 3:
+            time.sleep(0.5)
+        check(len(ControlPlane.progress) == 3 and not ControlPlane.failures, f"CSV export: {ControlPlane.progress}")
+        keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket=args.bucket, Prefix=csv_destination["prefix"] + "/")["Contents"])
+        csv_keys = [k for k in keys if k.endswith(".csv.gz")]
+        check(len(csv_keys) == 4 and not any(k.endswith(".parquet") for k in keys), "4 gzipped CSV files, no Parquet")
+        manifest = json.loads(s3.get_object(Bucket=args.bucket, Key=[k for k in keys if k.endswith("manifest.json")][0])["Body"].read())
+        check(manifest["file_format"] == "csv" and manifest["files"][0]["key"].endswith(".csv.gz"), "manifest says csv")
+        with tempfile.TemporaryDirectory() as tmp:
+            for k in csv_keys:
+                path = os.path.join(tmp, k)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                s3.download_file(args.bucket, k, path)
+            con = duckdb.connect()
+            glob = os.path.join(tmp, "**", "*.csv.gz")
+            rows = con.execute(f"SELECT count(*) FROM read_csv('{glob}', hive_partitioning = true)").fetchone()[0]
+            check(rows == 58, f"DuckDB reads 58 CSV rows, got {rows}")
+            cloud = con.execute(
+                f"SELECT count(*) FROM read_csv('{glob}') WHERE stream = 'jobs.done' AND device_id IS NULL"
+            ).fetchone()[0]
+            check(cloud == 1, "CSV: cloud application rows have an empty device_id")
+            avg = con.execute(
+                f"SELECT round(avg(CAST(json_extract(data, '$.temp') AS DOUBLE)), 2) FROM read_csv('{glob}') "
+                "WHERE stream = 'sensors.temp'"
+            ).fetchone()[0]
+            check(avg is not None and 20 < avg < 30, f"CSV: payload JSON is queryable (avg temp {avg})")
         print("all checks passed")
     finally:
         proc.terminate()

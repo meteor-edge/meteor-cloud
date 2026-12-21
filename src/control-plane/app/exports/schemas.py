@@ -13,6 +13,8 @@ from pydantic import BaseModel, BeforeValidator, Field, field_validator
 from app.applications.streams import StreamPatternError, validate_stream_pattern
 
 ExportSchedule = Literal["hourly", "daily"]
+# File format: Parquet (typed, compressed) or gzipped CSV with a header row.
+ExportFormat = Literal["parquet", "csv"]
 ExportState = Literal["draft", "active", "paused", "failing"]
 # Stripped before the length check, so "   " is refused rather than stored empty.
 Name = Annotated[
@@ -240,6 +242,7 @@ class ExportCreate(BaseModel):
     application_ids: list[uuid.UUID] = Field(default_factory=list)
     streams: list[str] = Field(default_factory=list)
     schedule: ExportSchedule = "hourly"
+    format: ExportFormat = "parquet"
     # Payload fields as typed columns, and whether the whole payload (``data``, JSON) is written too.
     columns: list[ExportColumn] = Field(default_factory=list)
     include_data: bool = True
@@ -271,6 +274,7 @@ class ExportUpdate(BaseModel):
     application_ids: list[uuid.UUID] | None = None
     streams: list[str] | None = None
     schedule: ExportSchedule | None = None
+    format: ExportFormat | None = None
     columns: list[ExportColumn] | None = None
     include_data: bool | None = None
 
@@ -298,6 +302,7 @@ class ExportResponse(BaseModel):
     application_ids: list[uuid.UUID]
     streams: list[str]
     schedule: ExportSchedule
+    format: ExportFormat
     columns: list[ExportColumn]
     include_data: bool
     state: ExportState
@@ -344,6 +349,7 @@ class WorkerExport(BaseModel):
     start_at: datetime
     exported_until: datetime | None
     generation: int = 0
+    format: ExportFormat = "parquet"
     columns: list[ExportColumn] = Field(default_factory=list)
     include_data: bool = True
     # Salt for hashed columns: fixed per export, so a value hashes the same in every file.

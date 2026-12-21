@@ -28,6 +28,8 @@ export type Destination = Omit<DestinationConnection, "secret_access_key"> & {
 export type ConnectionTestResult = { ok: boolean; error: string | null };
 
 export type ExportSchedule = "hourly" | "daily";
+/** Data file format: Parquet, or gzipped CSV with a header row. */
+export type ExportFormat = "parquet" | "csv";
 export type ExportState = "draft" | "active" | "paused" | "failing";
 export type ColumnType = "string" | "int64" | "float64" | "bool" | "timestamp";
 
@@ -42,6 +44,7 @@ export type DataExport = {
   application_ids: string[];
   streams: string[];
   schedule: ExportSchedule;
+  format: ExportFormat;
   columns: ExportColumn[];
   include_data: boolean;
   state: ExportState;
@@ -64,6 +67,7 @@ export type ExportCreate = {
   application_ids: string[];
   streams: string[];
   schedule: ExportSchedule;
+  format: ExportFormat;
   columns: ExportColumn[];
   include_data: boolean;
   start_at?: string;

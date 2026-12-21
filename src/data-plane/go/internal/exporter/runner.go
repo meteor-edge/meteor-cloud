@@ -20,7 +20,7 @@ import (
 // Source reads the rows of a window (storage.ClickHouse).
 type Source interface {
 	ExportGroups(ctx context.Context, w storage.ExportWindow) ([]storage.ExportGroup, error)
-	ExportParquet(ctx context.Context, w storage.ExportWindow, shape storage.ExportShape, applicationID, stream string,
+	ExportFile(ctx context.Context, w storage.ExportWindow, shape storage.ExportShape, applicationID, stream string,
 		offset, limit int64, timeout time.Duration, fn func(io.Reader) error) error
 	// SetExportHold tells retention to keep app events received from until on (nil: no hold).
 	SetExportHold(ctx context.Context, until *time.Time) error
@@ -210,14 +210,16 @@ func (r *Runner) current(ctx context.Context, e *Export) bool {
 
 // Shape is which columns the export writes.
 func (e *Export) Shape() storage.ExportShape {
-	return storage.ExportShape{Fields: e.Columns, OmitData: e.IncludeData != nil && !*e.IncludeData, HashSalt: e.HashSalt}
+	return storage.ExportShape{Fields: e.Columns, OmitData: e.IncludeData != nil && !*e.IncludeData, HashSalt: e.HashSalt,
+		Format: e.FileFormat()}
 }
 
 func sameDefinition(a, b *Export) bool {
 	return a.OrganizationID == b.OrganizationID && a.DestinationID == b.DestinationID &&
 		a.Schedule == b.Schedule && a.StartAt.Equal(b.StartAt) && a.Destination == b.Destination && a.Generation == b.Generation &&
 		slices.Equal(a.ApplicationIDs, b.ApplicationIDs) && slices.Equal(a.Streams, b.Streams) &&
-		slices.Equal(a.Columns, b.Columns) && a.Shape().OmitData == b.Shape().OmitData && a.HashSalt == b.HashSalt
+		slices.Equal(a.Columns, b.Columns) && a.Shape().OmitData == b.Shape().OmitData && a.HashSalt == b.HashSalt &&
+		a.FileFormat() == b.FileFormat()
 }
 
 func (r *Runner) forget(running []Export) {
@@ -397,6 +399,7 @@ type ManifestFile struct {
 // Manifest is written after a window's data files: loaders wait for it.
 type Manifest struct {
 	FormatVersion int      `json:"format_version"`
+	FileFormat    string   `json:"file_format"` // parquet | csv (gzipped)
 	Schema        string   `json:"schema"`
 	Columns       []string `json:"columns"`
 	// Fields says where each data_<name> column comes from (and whether it is hashed).
@@ -426,7 +429,7 @@ func (r *Runner) exportWindow(ctx context.Context, e *Export, bucket Bucket, w W
 		return nil, fmt.Errorf("list window: %w", err)
 	}
 	shape := e.Shape()
-	m := &Manifest{FormatVersion: 1, Schema: "meteorcloud.app_events.v1", Columns: shape.Columns(), Fields: e.Columns,
+	m := &Manifest{FormatVersion: 1, FileFormat: shape.Format, Schema: "meteorcloud.app_events.v1", Columns: shape.Columns(), Fields: e.Columns,
 		ExportID: e.ID, OrganizationID: e.OrganizationID, Schedule: e.Schedule, WindowStart: w.Start, WindowEnd: w.End,
 		Files: []ManifestFile{}, Complete: true}
 	if days := r.Cfg.RetentionDays; days > 0 && w.Start.Before(r.Now().UTC().Add(-time.Duration(days)*24*time.Hour)) {
@@ -443,10 +446,10 @@ func (r *Runner) exportWindow(ctx context.Context, e *Export, bucket Bucket, w W
 		for n, offset := 0, int64(0); offset < g.Rows; n, offset = n+1, offset+per {
 			key := bucket.Key(DataKey(e, w, g.ApplicationID, g.Stream, n))
 			var written int64
-			err := r.Source.ExportParquet(ctx, sel, shape, g.ApplicationID, g.Stream, offset, per, r.Cfg.QueryTimeout,
+			err := r.Source.ExportFile(ctx, sel, shape, g.ApplicationID, g.Stream, offset, per, r.Cfg.QueryTimeout,
 				func(body io.Reader) error {
 					var uerr error
-					written, uerr = bucket.Upload(ctx, key, body, ParquetContentType)
+					written, uerr = bucket.Upload(ctx, key, body, ContentType(shape.Format))
 					if uerr != nil {
 						return &bucketError{err: uerr}
 					}
