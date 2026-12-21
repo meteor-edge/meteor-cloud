@@ -149,6 +149,10 @@ describe("DataExportPage", () => {
     fireEvent.change(screen.getByLabelText("Typed columns (optional)"), {
       target: { value: "temp temp float64\nemail user.email hash" },
     });
+    expect(
+      screen.getByText(/Hashed columns need the whole payload turned off/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create export" })).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/Include the whole payload/));
     fireEvent.click(await screen.findByLabelText("Thermostat"));
     fireEvent.click(screen.getByRole("button", { name: "Create export" }));

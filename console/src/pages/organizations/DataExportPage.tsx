@@ -547,6 +547,7 @@ function ExportForm({
   const [columnText, setColumnText] = useState("");
   const [includeData, setIncludeData] = useState(true);
   const parsed = parseColumns(columnText);
+  const hashWithPayload = includeData && parsed.columns.some((c) => c.hash);
   // A bucket deleted meanwhile falls back to the first one left.
   const chosen = destinations.some((d) => d.id === destinationId)
     ? destinationId
@@ -700,6 +701,11 @@ function ExportForm({
         Include the whole payload as JSON (the <code>data</code> column). Turn this off so hashed or
         unlisted personal data does not leave.
       </label>
+      {hashWithPayload && (
+        <p className="text-sm text-destructive" role="alert">
+          Hashed columns need the whole payload turned off: it would still hold the values.
+        </p>
+      )}
       <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -714,7 +720,10 @@ function ExportForm({
           {errorText(save.error, "Could not create the export.")}
         </p>
       )}
-      <Button type="submit" disabled={save.isPending || !chosen || Boolean(parsed.error)}>
+      <Button
+        type="submit"
+        disabled={save.isPending || !chosen || Boolean(parsed.error) || hashWithPayload}
+      >
         Create export
       </Button>
     </form>

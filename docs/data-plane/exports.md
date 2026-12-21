@@ -80,7 +80,8 @@ An export can pull payload fields into their own typed columns, so analysts don'
 
 - `path` is keys separated by dots (up to 8 levels); `type` is `string`, `int64`, `float64`, `bool` or `timestamp` (an ISO 8601 string). A missing field or a value of another type is written as null, never an error. Up to 50 columns.
 - `hash: true` writes `hex(SHA-256(salt + value))` instead of the value. The salt is fixed per export (never shown), so the same value hashes the same in every file and rows can still be joined or counted per user, but the value can't be looked up in public tables.
-- `include_data: false` leaves out the raw `data` column. Do this whenever a hashed or unlisted field is personal data: the raw payload would still contain it.
+- `include_data: false` leaves out the raw `data` column. It is off by default when a column is hashed, and an export with hashed columns and `include_data: true` is refused: the raw payload would still contain the value. Turn it off too when an unlisted field is personal data.
+- Upgrade the export-worker together with, or before, the control plane: an older worker ignores `columns` and `include_data` and writes the whole payload.
 - Columns can change on a running export; the next window uses them. Read files of both shapes with `union_by_name = true` (DuckDB) or schema merging (Spark). Each manifest lists its `columns` and `fields`. Files are zstd-compressed. File names are fixed per window, so a retried window overwrites the same files and is never duplicated; read a window only once its manifest exists.
 
 Limits worth knowing:

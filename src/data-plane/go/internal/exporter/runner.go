@@ -380,19 +380,19 @@ type ManifestFile struct {
 
 // Manifest is written after a window's data files: loaders wait for it.
 type Manifest struct {
-	FormatVersion  int            `json:"format_version"`
-	Schema         string         `json:"schema"`
-	Columns        []string       `json:"columns"`
+	FormatVersion int      `json:"format_version"`
+	Schema        string   `json:"schema"`
+	Columns       []string `json:"columns"`
 	// Fields says where each data_<name> column comes from (and whether it is hashed).
-	Fields []storage.ExportField `json:"fields,omitempty"`
-	ExportID       string         `json:"export_id"`
-	OrganizationID string         `json:"organization_id"`
-	Schedule       string         `json:"schedule"`
-	WindowStart    time.Time      `json:"window_start"`
-	WindowEnd      time.Time      `json:"window_end"`
-	Rows           int64          `json:"rows"`
-	Bytes          int64          `json:"bytes"`
-	Files          []ManifestFile `json:"files"`
+	Fields         []storage.ExportField `json:"fields,omitempty"`
+	ExportID       string                `json:"export_id"`
+	OrganizationID string                `json:"organization_id"`
+	Schedule       string                `json:"schedule"`
+	WindowStart    time.Time             `json:"window_start"`
+	WindowEnd      time.Time             `json:"window_end"`
+	Rows           int64                 `json:"rows"`
+	Bytes          int64                 `json:"bytes"`
+	Files          []ManifestFile        `json:"files"`
 	// Complete is false when the window is older than the app retention period
 	// when it was written: rows may have been deleted before they were exported.
 	Complete  bool      `json:"complete"`

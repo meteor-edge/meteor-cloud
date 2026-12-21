@@ -207,14 +207,14 @@ class ExportColumn(BaseModel):
     @field_validator("name")
     @classmethod
     def _n(cls, value: str) -> str:
-        if not _COLUMN_NAME.match(value):
+        if not _COLUMN_NAME.fullmatch(value):
             raise ValueError("column name: lower-case letters, digits and '_', starting with a letter (max 63)")
         return value
 
     @field_validator("path")
     @classmethod
     def _p(cls, value: str) -> str:
-        if not _FIELD_PATH.match(value):
+        if not _FIELD_PATH.fullmatch(value):
             raise ValueError("field path: keys of letters, digits, '_' or '-', separated by '.' (max 8 levels)")
         return value
 

@@ -556,7 +556,23 @@ def test_typed_columns_and_hashed_fields(client: TestClient, db_session: Session
         [{"name": "t", "path": "a..b"}],
         [{"name": "t", "path": "a", "type": "decimal"}],
         [{"name": "t", "path": "a"}, {"name": "t", "path": "b"}],
+        [{"name": "temp\n", "path": "temp"}],
+        [{"name": "t", "path": "temp\n"}],
     ):
         body = {"name": "bad", "destination_id": destination["id"], "columns": bad}
         response = client.post(base, headers=headers, json=body)
         assert response.status_code == 422, bad
+
+
+def test_hashed_columns_keep_the_raw_payload_out(client: TestClient, db_session: Session, worker: FakeWorker) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    hashed = [{"name": "email", "path": "user.email", "hash": True}]
+    export = _export(client, org, headers, destination["id"], columns=hashed)
+    assert export["include_data"] is False  # defaulted off
+    base = f"/api/v1/organizations/{org.id}/exports"
+    both = {"name": "both", "destination_id": destination["id"], "columns": hashed, "include_data": True}
+    refused = client.post(base, headers=headers, json=both)
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "export_hashed_with_payload"
+    patched = client.patch(f"{base}/{export['id']}", headers=headers, json={"include_data": True})
+    assert patched.status_code == 422

@@ -45,6 +45,14 @@ RUNNING_STATES = ("active", "failing")
 _CONNECTION_FIELDS = ("endpoint_url", "region", "bucket", "prefix", "path_style", "access_key_id", "secret_access_key")
 
 
+def _check_pii(row: DataExport) -> None:
+    if row.include_data and any(c.get("hash") for c in row.columns):
+        raise ValidationAppError(
+            "export_hashed_with_payload",
+            "Hashed columns need include_data false: the raw payload would still hold the values.",
+        )
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -324,12 +332,16 @@ class ExportService:
             streams=payload.streams,
             schedule=payload.schedule,
             columns=[c.model_dump() for c in payload.columns],
-            include_data=payload.include_data,
+            # Hashed fields keep the raw payload out unless the request says otherwise (then refused below).
+            include_data=payload.include_data
+            if "include_data" in payload.model_fields_set
+            else not any(c.hash for c in payload.columns),
             hash_salt=secrets.token_hex(16),
             state="draft",
             start_at=start_at,
             created_by_user_id=actor.id,
         )
+        _check_pii(row)
         if payload.activate:
             self._activate(row)
         self.session.add(row)
@@ -369,6 +381,7 @@ class ExportService:
             row.columns = [c.model_dump() for c in payload.columns]
         if payload.include_data is not None:
             row.include_data = payload.include_data
+        _check_pii(row)
         if payload.schedule is not None and payload.schedule != row.schedule:
             if row.exported_until is not None:
                 # Hourly and daily files use different partition folders (hour=HH): mixing

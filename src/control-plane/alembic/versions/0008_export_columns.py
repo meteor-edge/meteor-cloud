@@ -28,7 +28,7 @@ def upgrade() -> None:
     op.add_column("data_exports", sa.Column("include_data", sa.Boolean(), nullable=False, server_default=sa.true()))
     op.add_column("data_exports", sa.Column("hash_salt", sa.String(64), nullable=False, server_default=""))
     # Existing exports get their own salt now, so hashes never change once written.
-    op.execute("UPDATE data_exports SET hash_salt = md5(random()::text || id::text) WHERE hash_salt = ''")
+    op.execute("UPDATE data_exports SET hash_salt = replace(gen_random_uuid()::text, '-', '') WHERE hash_salt = ''")
 
 
 def downgrade() -> None:
