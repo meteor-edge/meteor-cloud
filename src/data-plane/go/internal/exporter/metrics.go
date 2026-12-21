@@ -4,7 +4,7 @@ import "github.com/prometheus/client_golang/prometheus"
 
 // Metrics of the export-worker. Labels are bounded: never an organization or export id.
 type Metrics struct {
-	windows        *prometheus.CounterVec // result: written|failed
+	windows        *prometheus.CounterVec // result: written|failed|incomplete
 	rows           prometheus.Counter
 	bytes          prometheus.Counter
 	files          prometheus.Counter
@@ -32,5 +32,9 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Help: "Destination connection tests by result."}, []string{"result"}),
 	}
 	reg.MustRegister(m.windows, m.rows, m.bytes, m.files, m.running, m.maxLag, m.snapshotErrors, m.tests)
+	// Present from the start, so increase() sees the first incomplete window.
+	for _, result := range []string{"written", "failed", "incomplete"} {
+		m.windows.WithLabelValues(result)
+	}
 	return m
 }
