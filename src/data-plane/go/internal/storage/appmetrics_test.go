@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -320,5 +322,65 @@ func TestClickHouseAppMetricsLayoutCheck(t *testing.T) {
 	}
 	if ok, err := ch.appMetricsCurrent(ctx); err != nil || !ok {
 		t.Fatalf("after repair: %v %v", ok, err)
+	}
+}
+
+func TestClickHouseAppMetricsCSV(t *testing.T) {
+	ch := openTestClickHouse(t, "dataplane_app_metrics_csv_test")
+	ctx := context.Background()
+	org, dev, app, other := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
+	batch := []*envelope.Event{
+		appEvent(org, dev, app, "energy", "a1", "energy.metrics", base, `{"soc":80.5,"time":7,"phases":{"l1":230}}`),
+		appEvent(org, dev, app, "energy", "a2", "energy.metrics", base.Add(time.Second), `{"soc":81}`),
+		// Two events at the same time stay two rows.
+		appEvent(org, dev, app, "energy", "a3", "energy.metrics", base.Add(time.Second), `{"phases":{"l1":231}}`),
+		// Another application, a copy of a1, and an event outside the window must not show.
+		appEvent(org, dev, other, "solar", "b1", "energy.metrics", base, `{"soc":1}`),
+		appEvent(org, dev, app, "energy", "a1", "energy.metrics", base, `{"soc":80.5,"time":7,"phases":{"l1":230}}`),
+		appEvent(org, dev, app, "energy", "a4", "energy.metrics", base.Add(2*time.Hour), `{"soc":99}`),
+	}
+	if _, err := ch.InsertEvents(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	q := AppMetricsQuery{OrganizationID: org, DeviceID: dev, ApplicationID: app, Stream: "energy.metrics",
+		Fields: []string{"soc", "phases.l1", "time"}, Start: base, End: base.Add(time.Hour)}
+	read := func(q AppMetricsQuery) string {
+		t.Helper()
+		var got string
+		if err := AppMetricsCSV(ctx, ch, q, func(r io.Reader) error {
+			b, err := io.ReadAll(r)
+			got = string(b)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := read(q)
+	ts := func(d time.Duration) string { return base.Add(d).Format("2006-01-02 15:04:05.000000") }
+	lines := strings.Split(strings.TrimSpace(got), "\n")
+	if len(lines) != 4 || lines[0] != `"time","soc","phases.l1","field_time"` || lines[1] != `"`+ts(0)+`",80.5,230,7` {
+		t.Fatalf("csv:\n%s", got)
+	}
+	// The two events at the same second, in either order, each with only its own field.
+	rest := []string{lines[2], lines[3]}
+	slices.Sort(rest)
+	if rest[0] != `"`+ts(time.Second)+`",,231,` || rest[1] != `"`+ts(time.Second)+`",81,,` {
+		t.Fatalf("csv:\n%s", got)
+	}
+	// Fields named like app_metrics columns, and a field that is already "field_time".
+	batch = []*envelope.Event{appEvent(org, dev, app, "energy", "v1", "names.metrics", base,
+		`{"value":3,"ts":4,"field":5,"event_hash":6,"time":7,"field_time":8}`)}
+	if _, err := ch.InsertEvents(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	q.Stream, q.Fields = "names.metrics", []string{"value", "ts", "field", "event_hash", "time", "field_time"}
+	if got := read(q); got != `"time","value","ts","field","event_hash","field_field_time","field_time"`+"\n"+
+		`"`+ts(0)+`",3,4,5,6,7,8`+"\n" {
+		t.Fatalf("csv:\n%s", got)
+	}
+	if err := AppMetricsCSV(ctx, NewMemory(), q, func(io.Reader) error { return nil }); !errors.Is(err, ErrAppMetricsUnsupported) {
+		t.Fatalf("memory store: %v", err)
 	}
 }

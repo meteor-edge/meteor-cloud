@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 )
 
@@ -98,4 +99,55 @@ func (s *Split) AppStreams(ctx context.Context, q AppStreamsQuery) (AppStreamsRe
 // AppMetrics lets a Split store use its event store's app metrics table.
 func (s *Split) AppMetrics(ctx context.Context, q AppMetricsQuery) ([]MetricSeries, error) {
 	return QueryAppMetrics(ctx, s.Events, q)
+}
+
+// AppMetricsDownloadMaxRows is the most rows one download returns.
+const AppMetricsDownloadMaxRows = 1_000_000
+
+// ErrTooManyRows means a download would return more than AppMetricsDownloadMaxRows.
+var ErrTooManyRows = errors.New("too many rows")
+
+// AppMetricsCSVReader is implemented by stores that can write raw app metric
+// values as CSV (ClickHouse).
+type AppMetricsCSVReader interface {
+	AppMetricsCSV(ctx context.Context, q AppMetricsQuery, fn func(io.Reader) error) error
+}
+
+// AppMetricsCSV writes the raw values of q's fields (q.Bucket is ignored) as CSV
+// with a header row to fn: one row per event, a "time" column, then one column
+// per field, empty where the event did not have it. It refuses with
+// ErrTooManyRows before writing anything when the window holds more than
+// AppMetricsDownloadMaxRows events.
+func AppMetricsCSV(ctx context.Context, store EventStore, q AppMetricsQuery, fn func(io.Reader) error) error {
+	r, ok := store.(AppMetricsCSVReader)
+	if !ok {
+		return ErrAppMetricsUnsupported
+	}
+	return r.AppMetricsCSV(ctx, q, fn)
+}
+
+// AppMetricsCSV lets a Split store use its event store's app metrics table.
+func (s *Split) AppMetricsCSV(ctx context.Context, q AppMetricsQuery, fn func(io.Reader) error) error {
+	return AppMetricsCSV(ctx, s.Events, q, fn)
+}
+
+// appMetricsCSVColumns names the CSV columns of fields: each field's own name,
+// prefixed with "field_" as often as needed so none clashes with the "time"
+// column or another field's column.
+func appMetricsCSVColumns(fields []string) []string {
+	used := map[string]bool{"time": true}
+	for _, f := range fields {
+		used[f] = true
+	}
+	out := make([]string, len(fields))
+	taken := map[string]bool{"time": true}
+	for i, f := range fields {
+		name := f
+		for taken[name] || (name != f && used[name]) {
+			name = "field_" + name
+		}
+		taken[name] = true
+		out[i] = name
+	}
+	return out
 }

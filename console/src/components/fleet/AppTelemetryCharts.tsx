@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
 import {
+  downloadDeviceAppTelemetryCsv,
   getDeviceAppStreams,
   getDeviceAppTelemetry,
   type AppStream,
@@ -69,6 +70,50 @@ function StreamCharts({
   });
   const data = query.data;
   const byName = new Map((data?.series ?? []).map((s) => [s.name, s]));
+  // Fields left out of the download (all charted fields are in by default).
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const selected = fields.filter((f) => !excluded.has(f));
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  function toggle(field: string) {
+    setExcluded((current) => {
+      const next = new Set(current);
+      if (next.has(field)) next.delete(field);
+      else next.add(field);
+      return next;
+    });
+  }
+
+  async function download() {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const { blob, fileName } = await downloadDeviceAppTelemetryCsv(
+        token,
+        organizationId,
+        deviceId,
+        {
+          applicationId: stream.application_id,
+          stream: stream.stream,
+          fields: selected,
+          range,
+        },
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setDownloadError(
+        error instanceof ApiError ? error.message : "The download failed. Try again.",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   return (
     <section
@@ -81,10 +126,30 @@ function StreamCharts({
           <span className="font-normal text-muted-foreground"> · </span>
           <code className="text-sm font-medium">{stream.stream}</code>
         </h3>
-        <span className="text-xs text-muted-foreground">
-          Last data {new Date(stream.last_seen).toLocaleString()}
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs text-muted-foreground">
+            Last data {new Date(stream.last_seen).toLocaleString()}
+          </span>
+          {fields.length > 0 ? (
+            <button
+              type="button"
+              onClick={download}
+              disabled={downloading || selected.length === 0}
+              className="rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-field disabled:opacity-50"
+              title="Raw values of the selected fields in this range, one row per message"
+            >
+              {downloading
+                ? "Preparing…"
+                : `Download CSV (${selected.length} field${selected.length === 1 ? "" : "s"})`}
+            </button>
+          ) : null}
+        </div>
       </header>
+      {downloadError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {downloadError}
+        </p>
+      ) : null}
       {fields.length === 0 ? (
         <p className="text-sm text-muted-foreground">This stream has no numeric fields to chart.</p>
       ) : query.isLoading ? (
@@ -105,13 +170,24 @@ function StreamCharts({
                   bucketSeconds={data.bucket_seconds}
                   range={range}
                 />
-                <Link
-                  to={createAlertLink(organizationId, stream, field, series)}
-                  className="text-xs text-meteor-cyan hover:underline"
-                  aria-label={`Create alert on ${stream.stream} ${field}`}
-                >
-                  Create alert
-                </Link>
+                <div className="flex flex-wrap items-center gap-4">
+                  <Link
+                    to={createAlertLink(organizationId, stream, field, series)}
+                    className="text-xs text-meteor-cyan hover:underline"
+                    aria-label={`Create alert on ${stream.stream} ${field}`}
+                  >
+                    Create alert
+                  </Link>
+                  <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      checked={!excluded.has(field)}
+                      onChange={() => toggle(field)}
+                      aria-label={`Include ${field} in the download`}
+                    />
+                    In download
+                  </label>
+                </div>
               </div>
             );
           })}

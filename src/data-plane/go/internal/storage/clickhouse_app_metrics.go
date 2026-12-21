@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -270,3 +274,84 @@ func (c *ClickHouse) AppMetrics(ctx context.Context, q AppMetricsQuery) ([]Metri
 		GROUP BY name, bucket ORDER BY name, bucket`, width, width, c.database)
 	return c.readSeries(ctx, sql, params)
 }
+
+// AppMetricsCSV writes one row per event with the requested fields as columns.
+// Field names match appMetricsFieldName (A-Z a-z 0-9 _ - and one '.'), so they
+// are safe as quoted column names; their values still go in as query parameters.
+// Only events with at least one of the fields are rows (an all-empty row says
+// nothing). The LIMIT keeps events that arrive after checkDownloadSize from
+// pushing the file past the cap.
+// The inner query uses its own aliases (c0, c1, ...) so a field called "value"
+// or "ts" cannot shadow a column of app_metrics.
+func (c *ClickHouse) AppMetricsCSV(ctx context.Context, q AppMetricsQuery, fn func(io.Reader) error) error {
+	params := map[string]string{
+		"org": chString(q.OrganizationID), "dev": chString(q.DeviceID), "app": chString(q.ApplicationID),
+		"stream": chString(q.Stream), "fields": chArray(q.Fields), "start": chTime(q.Start), "end": chTime(q.End),
+	}
+	where := `FROM ` + c.database + `.app_metrics
+		WHERE organization_id = {org:String} AND device_id = {dev:String} AND application_id = {app:String}
+			AND stream = {stream:String} AND field IN {fields:Array(String)}
+			AND ts >= {start:DateTime64(6, 'UTC')} AND ts < {end:DateTime64(6, 'UTC')}`
+
+	if err := c.checkDownloadSize(ctx, where, params); err != nil {
+		return err
+	}
+
+	inner := make([]string, 0, len(q.Fields))
+	outer := make([]string, 0, len(q.Fields))
+	for i, name := range appMetricsCSVColumns(q.Fields) {
+		if !appMetricsFieldName.MatchString(q.Fields[i]) {
+			return fmt.Errorf("invalid field %q", q.Fields[i])
+		}
+		p := fmt.Sprintf("f%d", i)
+		params[p] = chString(q.Fields[i])
+		inner = append(inner, fmt.Sprintf("anyIfOrNull(value, field = {%s:String}) AS c%d", p, i))
+		outer = append(outer, fmt.Sprintf("c%d AS `%s`", i, name))
+	}
+	sql := `SELECT t AS time, ` + strings.Join(outer, ", ") + ` FROM (
+		SELECT ts AS t, event_hash AS h, ` + strings.Join(inner, ", ") + ` ` + where + `
+		GROUP BY ts, event_hash
+	) ORDER BY t, h LIMIT ` + strconv.Itoa(AppMetricsDownloadMaxRows) + ` FORMAT CSVWithNames`
+	settings := map[string]string{
+		"readonly":                           "2",
+		"format_csv_null_representation":     "",
+		"output_format_csv_crlf_end_of_line": "0",
+		"max_execution_time":                 strconv.FormatFloat(max(c.queryTimeout, appMetricsDownloadQueryTime).Seconds(), 'f', 3, 64),
+	}
+	resp, err := c.do(ctx, sql, params, settings, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	return fn(resp.Body)
+}
+
+// appMetricsDownloadQueryTime is the least time the CSV query may run: it
+// writes up to AppMetricsDownloadMaxRows rows, more than a chart ever reads.
+const appMetricsDownloadQueryTime = time.Minute
+
+// checkDownloadSize returns ErrTooManyRows when the window holds more than
+// AppMetricsDownloadMaxRows events. Values are counted first (cheap, and never
+// fewer than events); events are only counted, up to the cap, when that is over.
+func (c *ClickHouse) checkDownloadSize(ctx context.Context, where string, params map[string]string) error {
+	if c.queryTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.queryTimeout)
+		defer cancel()
+	}
+	values, err := c.queryInt(ctx, `SELECT count() AS n `+where, params)
+	if err != nil || values <= AppMetricsDownloadMaxRows {
+		return err
+	}
+	events, err := c.queryInt(ctx, fmt.Sprintf(`SELECT count() AS n FROM (SELECT 1 %s GROUP BY ts, event_hash LIMIT %d)`,
+		where, AppMetricsDownloadMaxRows+1), params)
+	if err != nil {
+		return err
+	}
+	if events > AppMetricsDownloadMaxRows {
+		return ErrTooManyRows
+	}
+	return nil
+}
+
+var appMetricsFieldName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64})?$`)

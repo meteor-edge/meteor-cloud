@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Iterator
 from datetime import datetime
 
 from pydantic import BaseModel
@@ -25,6 +26,8 @@ from app.ports.data_plane import DataPlaneApi
 FIELD = re.compile(r"^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64})?$")
 STREAM = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}(\.[a-z0-9][a-z0-9_-]{0,62}){0,7}$")
 MAX_FIELDS = 16
+# Longest "fields" query value: MAX_FIELDS paths of 64 + "." + 64, comma-separated.
+FIELDS_PARAM_MAX = MAX_FIELDS * 129 + MAX_FIELDS - 1
 REMOVED_APP = "Removed app"
 
 
@@ -135,6 +138,11 @@ def parse_fields(raw: str) -> list[str]:
     return fields
 
 
+def _check_stream(stream: str) -> None:
+    if len(stream) > 128 or not STREAM.fullmatch(stream) or stream == "meteor" or stream.startswith("meteor."):
+        raise AppError("invalid_stream", f"{stream!r} is not an application stream.", status_code=422)
+
+
 def get_device_app_telemetry(
     data_plane: DataPlaneApi | None,
     *,
@@ -152,8 +160,7 @@ def get_device_app_telemetry(
     organization's applications.
     """
     api = _require(data_plane)
-    if len(stream) > 128 or not STREAM.fullmatch(stream) or stream == "meteor" or stream.startswith("meteor."):
-        raise AppError("invalid_stream", f"{stream!r} is not an application stream.", status_code=422)
+    _check_stream(stream)
     window, bucket = RANGES[range_]
     end = now.replace(microsecond=0)
     start = end - window
@@ -179,3 +186,40 @@ def get_device_app_telemetry(
         bucket_seconds=int(body.get("bucket_seconds", 0)),
         series=[TelemetrySeries.model_validate(item) for item in body.get("series", [])],
     )
+
+
+def download_device_app_telemetry_csv(
+    data_plane: DataPlaneApi | None,
+    *,
+    organization_id: uuid.UUID,
+    device_id: uuid.UUID,
+    application_id: uuid.UUID,
+    stream: str,
+    fields: list[str],
+    range_: TelemetryRange,
+    now: datetime,
+) -> tuple[str, Iterator[bytes]]:
+    """Raw values of fields of one application stream as CSV: file name and body.
+
+    One row per event: ``time`` (UTC), then one column per field, empty where
+    the event did not carry it. Same window as the chart range. Caller must
+    already have checked that the user may read the device and the
+    organization's applications.
+    """
+    api = _require(data_plane)
+    _check_stream(stream)
+    window, _ = RANGES[range_]
+    end = now.replace(microsecond=0)
+    start = end - window
+    body = api.open_device_app_metrics_csv(
+        organization_id=organization_id,
+        device_id=device_id,
+        params={
+            "application_id": str(application_id),
+            "stream": stream,
+            "fields": ",".join(fields),
+            "start": _iso(start),
+            "end": _iso(end),
+        },
+    )
+    return f"{stream}-{end.strftime('%Y%m%dT%H%MZ')}-{range_}.csv", body

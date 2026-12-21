@@ -11,6 +11,7 @@ import { fieldSpec, formatAxisValue } from "@/lib/telemetry";
 vi.mock("@/api/fleet/appTelemetry", () => ({
   getDeviceAppStreams: vi.fn(),
   getDeviceAppTelemetry: vi.fn(),
+  downloadDeviceAppTelemetryCsv: vi.fn(),
 }));
 
 const start = "2026-12-18T10:00:00Z";
@@ -49,6 +50,7 @@ describe("AppTelemetryCharts", () => {
   beforeEach(() => {
     vi.mocked(appApi.getDeviceAppStreams).mockReset();
     vi.mocked(appApi.getDeviceAppTelemetry).mockReset();
+    vi.mocked(appApi.downloadDeviceAppTelemetryCsv).mockReset();
   });
   afterEach(cleanup);
 
@@ -209,5 +211,59 @@ describe("fieldSpec", () => {
     expect(new Set(labels).size).toBe(3);
     const big = fieldSpec("f", series(1_000_000, 1_250_000));
     expect(formatAxisValue(big.domain![1], big).length).toBeLessThanOrEqual(5);
+  });
+
+  it("downloads the selected fields as CSV and shows a refusal", async () => {
+    vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
+      device_id: "dev",
+      range: "24h",
+      since: start,
+      streams: [stream()],
+      more_streams: 0,
+    });
+    vi.mocked(appApi.getDeviceAppTelemetry).mockImplementation(async (_t, _o, _d, params) => ({
+      device_id: "dev",
+      application_id: params.applicationId,
+      stream: params.stream,
+      range: params.range,
+      start,
+      end,
+      bucket_seconds: 60,
+      series: [{ name: "soc_percent", points: [point(0, 80)] }],
+    }));
+    vi.mocked(appApi.downloadDeviceAppTelemetryCsv).mockResolvedValueOnce({
+      blob: new Blob(["time,soc_percent\n"]),
+      fileName: "energy.metrics.csv",
+    });
+    const createObjectURL = vi.fn(() => "blob:csv");
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    renderCharts();
+
+    const button = await screen.findByRole("button", { name: "Download CSV (2 fields)" });
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Include phases.l1 in the download" }),
+    );
+    expect(button).toHaveTextContent("Download CSV (1 field)");
+    fireEvent.click(button);
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(appApi.downloadDeviceAppTelemetryCsv).toHaveBeenCalledWith("t", "org", "dev", {
+      applicationId: "app-1",
+      stream: "energy.metrics",
+      fields: ["soc_percent"],
+      range: "24h",
+    });
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:csv");
+
+    vi.mocked(appApi.downloadDeviceAppTelemetryCsv).mockRejectedValueOnce(
+      new ApiError(413, "too_many_rows", "Pick a shorter range."),
+    );
+    fireEvent.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pick a shorter range.");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include soc_percent in the download" }));
+    expect(screen.getByRole("button", { name: "Download CSV (0 fields)" })).toBeDisabled();
+    click.mockRestore();
   });
 });
