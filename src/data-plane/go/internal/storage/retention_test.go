@@ -272,7 +272,8 @@ func TestClickHouseMigratesOldTables(t *testing.T) {
 		}
 	}
 	org := uuid.NewString()
-	recent := time.Now().UTC().Add(-time.Hour).Truncate(time.Minute)
+	// Whole hour, so the reading below at +1 minute falls in the same hourly bucket.
+	recent := time.Now().UTC().Add(-time.Hour).Truncate(time.Hour)
 	batch := append(retentionEvents(org), metricEvent(org, "dev-1", "recent", recent, `{"cpu_percent":40,"agent_errors":0}`))
 	if _, err := old.InsertEvents(ctx, batch); err != nil {
 		t.Fatal(err)
