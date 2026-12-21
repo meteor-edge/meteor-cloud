@@ -107,3 +107,68 @@ func (c *ClickHouse) ExportParquet(ctx context.Context, w ExportWindow, applicat
 	defer resp.Body.Close()
 	return fn(resp.Body)
 }
+
+// Retention and exports: the export-worker records, after every pass, the
+// oldest point any running export has not written yet (nil: no export runs).
+// Expire keeps app events received from then on (dropExpired).
+
+const exportHoldKey = "export-worker"
+
+func clickhouseExportHoldDDL(db string) string {
+	return `CREATE TABLE IF NOT EXISTS ` + db + `.export_hold (
+	worker     LowCardinality(String),
+	hold_until Nullable(DateTime64(6, 'UTC')),
+	updated_at DateTime64(6, 'UTC')
+) ENGINE = ReplacingMergeTree(updated_at)
+ORDER BY worker`
+}
+
+// SetExportHold records that app events received at or after until are not
+// exported yet. nil clears the hold.
+func (c *ClickHouse) SetExportHold(ctx context.Context, until *time.Time) error {
+	value := "NULL"
+	params := map[string]string{"worker": exportHoldKey}
+	if until != nil {
+		value = "{until:DateTime64(6, 'UTC')}"
+		params["until"] = chTime(*until)
+	}
+	return c.exec(ctx, "INSERT INTO "+c.database+".export_hold (worker, hold_until, updated_at) VALUES ({worker:String}, "+
+		value+", now64(6))", params, nil)
+}
+
+// exportHold returns the recorded hold, nil when there is none or it was last
+// written before notBefore (the export-worker was removed or has stopped: a hold
+// must not keep data longer for ever).
+func (c *ClickHouse) exportHold(ctx context.Context, notBefore time.Time) (*time.Time, error) {
+	var out *time.Time
+	err := c.query(ctx, `SELECT toInt64(toUnixTimestamp64Micro(assumeNotNull(h))) AS us, isNull(h) AS none
+		FROM (SELECT argMax(tuple(hold_until), updated_at).1 AS h, max(updated_at) AS at, count() AS n FROM `+c.database+`.export_hold)
+		WHERE n > 0 AND at >= {since:DateTime64(6, 'UTC')}`,
+		map[string]string{"since": chTime(notBefore)}, func(line []byte) error {
+			var r struct {
+				US   int64 `json:"us"`
+				None uint8 `json:"none"`
+			}
+			if err := json.Unmarshal(line, &r); err != nil {
+				return err
+			}
+			if r.None == 0 {
+				t := time.UnixMicro(r.US).UTC()
+				out = &t
+			}
+			return nil
+		})
+	return out, err
+}
+
+// newestReceived is the latest received_at of exportable app events in one
+// events partition (zero when it has none).
+func (c *ClickHouse) newestReceived(ctx context.Context, partitionID string) (time.Time, error) {
+	us, err := c.queryInt(ctx, `SELECT toInt64(toUnixTimestamp64Micro(max(received_at))) AS n FROM `+c.database+
+		`.events WHERE _partition_id = {pid:String} AND application_id != '' AND NOT startsWith(stream, 'meteor.')`,
+		map[string]string{"pid": partitionID})
+	if err != nil || us <= 0 {
+		return time.Time{}, err
+	}
+	return time.UnixMicro(us).UTC(), nil
+}

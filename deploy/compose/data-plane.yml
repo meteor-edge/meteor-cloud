@@ -418,6 +418,7 @@ services:
       DATAPLANE_RETENTION_DEVICE_LOGS_DAYS: ${DATAPLANE_RETENTION_DEVICE_LOGS_DAYS:-}
       DATAPLANE_RETENTION_HISTORY_DAYS: ${DATAPLANE_RETENTION_HISTORY_DAYS:-}
       DATAPLANE_RETENTION_APP_DAYS: ${DATAPLANE_RETENTION_APP_DAYS:-}
+      DATAPLANE_EXPORT_DELETE_GRACE_DAYS: ${DATAPLANE_EXPORT_DELETE_GRACE_DAYS:-}
       CLICKHOUSE_WRITER_BATCH_SIZE: ${CLICKHOUSE_WRITER_BATCH_SIZE:-1000}
       CLICKHOUSE_WRITER_FLUSH_INTERVAL: ${CLICKHOUSE_WRITER_FLUSH_INTERVAL:-1s}
     healthcheck:
@@ -454,6 +455,8 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
       EXPORT_CLOSE_DELAY: ${EXPORT_CLOSE_DELAY:-15m}
       EXPORT_CONCURRENCY: ${EXPORT_CONCURRENCY:-2}
+      # Same as clickhouse-writer: older windows are marked incomplete in their manifest.
+      DATAPLANE_RETENTION_APP_DAYS: ${DATAPLANE_RETENTION_APP_DAYS:-}
       # Buckets on private or loopback addresses are refused unless allowed (LAN-only installs, MinIO for tests).
       EXPORT_ALLOW_PRIVATE_ENDPOINTS: ${EXPORT_ALLOW_PRIVATE_ENDPOINTS:-false}
       EXPORT_ALLOW_CIDRS: ${EXPORT_ALLOW_CIDRS:-}
@@ -463,8 +466,6 @@ services:
       EXPORT_RETRY_MIN: ${EXPORT_RETRY_MIN:-1m}
       EXPORT_RETRY_MAX: ${EXPORT_RETRY_MAX:-1h}
       EXPORT_PART_SIZE_MIB: ${EXPORT_PART_SIZE_MIB:-16}
-      # The same as clickhouse-writer: windows older than this get "complete": false.
-      DATAPLANE_RETENTION_APP_DAYS: ${DATAPLANE_RETENTION_APP_DAYS:-}
     healthcheck:
       test: ["CMD", "export-worker", "healthcheck"]
       interval: 10s

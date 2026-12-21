@@ -222,4 +222,6 @@ How long the data plane keeps each kind of data (docs/data-plane/operations.md#d
   value: {{ $r.historyDays | int | toString | quote }}
 - name: DATAPLANE_RETENTION_APP_DAYS
   value: {{ $r.appDays | int | toString | quote }}
+- name: DATAPLANE_EXPORT_DELETE_GRACE_DAYS
+  value: {{ (hasKey $r "exportGraceDays" | ternary $r.exportGraceDays 7) | int | toString | quote }}
 {{- end }}

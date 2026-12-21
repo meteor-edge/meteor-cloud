@@ -2,7 +2,7 @@
 
 An organization can export what its applications send (app SDK data) to **Parquet files in its own S3-compatible bucket**, hourly or daily. Analysts load or query the files in any warehouse or query engine, and data scientists train models on them. Exports are off until an owner or admin turns one on.
 
-Status: the control-plane API and the `export-worker` are in place. The retention check, backfill of a range, the console page and typed columns follow (issue #271).
+Status: the control-plane API, the `export-worker`, retention that waits for exports and re-export are in place. The console page and typed columns follow (issue #271).
 
 ## Set up an export (API)
 
@@ -28,6 +28,8 @@ Owners and admins (`export.manage`) manage exports; every member with `export.re
 
 3. **Control it:** `POST .../exports/{id}/activate` (draft or paused to active), `POST .../exports/{id}/pause`, `PATCH .../exports/{id}`, `DELETE .../exports/{id}`. Files already in the bucket stay there. A destination in use cannot be deleted.
 
+4. **Re-export** (after fixing data, or to fill a bucket that lost files): `POST .../exports/{id}/reexport` with `{"from": "2026-12-01T00:00:00Z"}` moves `exported_until` back; the worker writes every window from then on again, replacing those files (same names). `from` must be after `start_at` and before `exported_until`. Windows older than app retention are written with what is left (`"complete": false`). If a stream had more files in a window before, the extra old part files stay; the window's manifest lists the current ones.
+
 States: `draft` (saved, not running), `active`, `paused`, `failing` (the last window failed; `last_error` says why, and the worker keeps retrying). `exported_until`, `rows_total`, `bytes_total` and `files_total` show progress. Every change is in the audit log.
 
 ## Run the export-worker (operators)
@@ -49,7 +51,7 @@ The `export-worker` binary is in the data-api image. It needs ClickHouse (it rea
 | `EXPORT_ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow buckets on private or loopback addresses and plain `http://` endpoints (LAN installs, MinIO for tests); otherwise endpoints must use `https://`, except ones inside `EXPORT_ALLOW_CIDRS` |
 | `EXPORT_ALLOW_CIDRS` | empty | Or allow only these private ranges, comma separated |
 
-Metrics on `:8096/metrics` (no organization labels): `meteorcloud_export_windows_total`, `_rows_total`, `_bytes_total`, `_files_total`, `_running`, `_max_lag_seconds` (oldest closed window not yet exported), `_snapshot_errors_total`, `_destination_tests_total`.
+Metrics on `:8096/metrics` (no organization labels): `meteorcloud_export_windows_total`, `_rows_total`, `_bytes_total`, `_files_total`, `_running`, `_max_overdue_seconds` (how long the oldest due window has waited; 0 when up to date), `_snapshot_errors_total`, `_destination_tests_total`.
 
 ## What lands in the bucket
 
@@ -67,6 +69,7 @@ Limits worth knowing:
 - Rows that reach ClickHouse more than `EXPORT_CLOSE_DELAY` after their window ended are not exported (the window is already written). Raise the delay if ingestion can lag that much.
 - A window older than the app retention period (`DATAPLANE_RETENTION_APP_DAYS`) when it is written, for example a backfill or an export that failed for weeks, is still written, but its manifest has `"complete": false`: some rows may have been deleted first.
 - If rows arrive in a window while it is written, the worker writes it again later (same file names).
+- Retention waits for exports: app events a running export has not written are kept up to `DATAPLANE_EXPORT_DELETE_GRACE_DAYS` (7) past `DATAPLANE_RETENTION_APP_DAYS`, for every organization (retention is per installation). Alerts `DataExportBehind` and `DataExportIncomplete` ([runbooks](../observability.md#dataexportbehind)).
 - A pause, delete or edit (bucket, keys, applications, streams) takes effect after the window in progress. While the worker cannot reach the control plane it starts no new window.
 - The schedule cannot change once files are written (the partition layout differs); create a new export instead.
 

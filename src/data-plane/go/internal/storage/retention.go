@@ -80,11 +80,14 @@ type Retention struct {
 	DeviceLogsDays      int
 	HistoryDays         int
 	AppDays             int
+	// ExportGraceDays is how long past AppDays app events wait for data exports
+	// that have not written them yet (DATAPLANE_EXPORT_DELETE_GRACE_DAYS).
+	ExportGraceDays int
 }
 
 // DefaultRetention is what a fresh install keeps (docs/data-plane/operations.md).
 func DefaultRetention() Retention {
-	return Retention{MetricsDays: 30, Metrics1hDays: 730, MetricSnapshotsDays: 7, DeviceLogsDays: 30, HistoryDays: 365, AppDays: 90}
+	return Retention{MetricsDays: 30, Metrics1hDays: 730, MetricSnapshotsDays: 7, DeviceLogsDays: 30, HistoryDays: 365, AppDays: 90, ExportGraceDays: 7}
 }
 
 // Days returns the period of a class.
@@ -124,6 +127,7 @@ func RetentionFromEnv(getenv func(string) string) (Retention, error) {
 		{&r.DeviceLogsDays, "DATAPLANE_RETENTION_DEVICE_LOGS_DAYS"},
 		{&r.HistoryDays, "DATAPLANE_RETENTION_HISTORY_DAYS"},
 		{&r.AppDays, "DATAPLANE_RETENTION_APP_DAYS"},
+		{&r.ExportGraceDays, "DATAPLANE_EXPORT_DELETE_GRACE_DAYS"},
 	} {
 		v := strings.TrimSpace(getenv(s.key))
 		if v == "" {
@@ -131,7 +135,11 @@ func RetentionFromEnv(getenv func(string) string) (Retention, error) {
 		}
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			return Retention{}, fmt.Errorf("%s must be 0 (keep forever) or a number of days, not %q", s.key, v)
+			meaning := "keep forever"
+			if s.dst == &r.ExportGraceDays {
+				meaning = "no extra time for unexported data"
+			}
+			return Retention{}, fmt.Errorf("%s must be 0 (%s) or a number of days, not %q", s.key, meaning, v)
 		}
 		*s.dst = n
 	}
@@ -165,6 +173,10 @@ type ExpireResult struct {
 	// RolledUntil is the end of the newest hour summarized into hourly metrics
 	// (ClickHouse). Zero for stores without them.
 	RolledUntil time.Time
+	// HeldForExport counts expired app partitions kept because data exports
+	// have not written them yet; DroppedUnexported those dropped anyway after
+	// the grace period (ClickHouse).
+	HeldForExport, DroppedUnexported int
 }
 
 // Expirer deletes stored data past its retention period.
@@ -250,6 +262,10 @@ func RunRetention(ctx context.Context, e Expirer, r Retention, every time.Durati
 			log.Warn("retention run failed", "error", err.Error(), "removed", res.String())
 		case len(res.Removed) > 0:
 			log.Info("retention removed old data", "removed", res.String())
+		}
+		if res.DroppedUnexported > 0 {
+			log.Warn("retention dropped app data that data exports had not written (grace period over)",
+				"partitions", res.DroppedUnexported)
 		}
 	}
 }

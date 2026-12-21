@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,5 +80,56 @@ func TestClickHouseExport(t *testing.T) {
 				t.Fatalf("file %d: column %s missing from the schema", i, col)
 			}
 		}
+	}
+}
+
+func TestClickHouseRetentionWaitsForExports(t *testing.T) {
+	ch := clickhouseDB(t, "dataplane_export_hold_test", true)
+	ctx := context.Background()
+	org := uuid.NewString()
+	if _, err := ch.InsertEvents(ctx, retentionEvents(org)); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := ch.exportHold(ctx, time.Now().Add(-time.Hour)); err != nil || h != nil {
+		t.Fatalf("no hold yet: %v %v", h, err)
+	}
+	// app-old (received Aug 1) is not exported yet; a long grace keeps its week.
+	notYet := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	if err := ch.SetExportHold(ctx, &notYet); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := ch.exportHold(ctx, time.Now().Add(-time.Hour)); err != nil || h == nil || !h.Equal(notYet) {
+		t.Fatalf("hold %v %v", h, err)
+	}
+	r := DefaultRetention()
+	r.ExportGraceDays = 200
+	res, err := ch.Expire(ctx, r, retentionNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.HeldForExport != 1 || res.DroppedUnexported != 0 {
+		t.Fatalf("held %d dropped %d", res.HeldForExport, res.DroppedUnexported)
+	}
+	if got := fmt.Sprint(remaining(t, ch, org)); !strings.Contains(got, "app-old") {
+		t.Fatalf("app-old dropped while held: %s", got)
+	}
+	// Past the grace period it goes anyway, and is counted.
+	r.ExportGraceDays = 7
+	if res, err = ch.Expire(ctx, r, retentionNow); err != nil || res.DroppedUnexported != 1 || res.HeldForExport != 0 {
+		t.Fatalf("after grace: %+v %v", res, err)
+	}
+	if got := fmt.Sprint(remaining(t, ch, org)); strings.Contains(got, "app-old") {
+		t.Fatalf("app-old kept past grace: %s", got)
+	}
+	// A hold not refreshed within the grace period is ignored (worker removed).
+	if h, err := ch.exportHold(ctx, time.Now().Add(time.Hour)); err != nil || h != nil {
+		t.Fatalf("stale hold still used: %v %v", h, err)
+	}
+	// A cleared hold (no export runs).
+	if err := ch.SetExportHold(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := ch.exportHold(ctx, time.Now().Add(-time.Hour)); err != nil || h != nil {
+		t.Fatalf("cleared hold: %v %v", h, err)
 	}
 }

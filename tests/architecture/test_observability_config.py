@@ -23,6 +23,7 @@ METRIC_SOURCES = [
     REPO / "src" / "control-plane" / "app" / "core" / "metrics.py",
     REPO / "src" / "control-plane" / "app" / "devices" / "fleet_metrics.py",
     REPO / "src" / "data-plane" / "go" / "internal" / "mqttfwd" / "metrics.go",
+    REPO / "src" / "data-plane" / "go" / "internal" / "exporter" / "metrics.go",
 ]
 
 # Exporters we do not own: node_exporter, Prometheus' own `up`.

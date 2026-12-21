@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"meteorcloud/dataplane/internal/objstore"
 	"meteorcloud/dataplane/internal/storage"
@@ -30,6 +31,7 @@ type fakeSource struct {
 	queries []string
 	fail    error
 	grow    bool // every listing finds one row more (rows arriving during the export)
+	holds   []string
 }
 
 func (s *fakeSource) ExportGroups(_ context.Context, w storage.ExportWindow) ([]storage.ExportGroup, error) {
@@ -53,6 +55,17 @@ func (s *fakeSource) ExportParquet(_ context.Context, w storage.ExportWindow, ap
 	s.queries = append(s.queries, fmt.Sprintf("parquet %s %s %d+%d", app, stream, offset, limit))
 	s.mu.Unlock()
 	return fn(strings.NewReader(fmt.Sprintf("PAR1 %s %s %d", app, stream, offset)))
+}
+
+func (s *fakeSource) SetExportHold(_ context.Context, until *time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if until == nil {
+		s.holds = append(s.holds, "none")
+	} else {
+		s.holds = append(s.holds, until.Format("01-02T15"))
+	}
+	return nil
 }
 
 type fakeBucket struct {
@@ -99,7 +112,7 @@ func (r *fakeReporter) Snapshot(context.Context) (*Snapshot, error) {
 	}
 	return r.snap, nil
 }
-func (r *fakeReporter) Progress(_ context.Context, id string, until time.Time, rows, _, files int64) error {
+func (r *fakeReporter) Progress(_ context.Context, id string, _ int64, until time.Time, rows, _, files int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.progErr != nil {
@@ -324,6 +337,13 @@ func TestControlPlaneClient(t *testing.T) {
 			return
 		}
 		got = append(got, r.Method+" "+r.URL.Path+" "+r.Header.Get("If-None-Match"))
+		if r.URL.Path == "/internal/exports/e1/progress" {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["generation"] != float64(2) || body["rows"] != float64(1) {
+				t.Errorf("progress body %v", body)
+			}
+		}
 		switch {
 		case r.URL.Path == "/internal/exports/snapshot" && r.Header.Get("If-None-Match") == `"v1"`:
 			w.WriteHeader(304)
@@ -347,10 +367,10 @@ func TestControlPlaneClient(t *testing.T) {
 	if err != nil || s2 != s1 {
 		t.Fatalf("304 should keep the snapshot: %v", err)
 	}
-	if err := cp.Progress(context.Background(), "e1", t0, 1, 2, 3); err != nil {
+	if err := cp.Progress(context.Background(), "e1", 2, t0, 1, 2, 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := cp.Progress(context.Background(), "gone", t0, 1, 2, 3); !errors.Is(err, ErrExportGone) {
+	if err := cp.Progress(context.Background(), "gone", 0, t0, 1, 2, 3); !errors.Is(err, ErrExportGone) {
 		t.Fatalf("gone: %v", err)
 	}
 	if got[1] != `GET /internal/exports/snapshot "v1"` {
@@ -385,11 +405,12 @@ func TestPauseOrChangeStopsAPassAfterTheCurrentWindow(t *testing.T) {
 			}
 		})
 	}
-	// Unchanged: the whole backlog in one pass, and the snapshot is not re-read for every window.
+	// Unchanged: the whole backlog in one pass, and the snapshot is not re-read for
+	// every window (once at the start, once for the final hold).
 	r, src, _, rep := setup(t0.Add(6*time.Hour), export("exp-00000001", t0))
 	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
 	r.Pass(context.Background())
-	if len(rep.progress) != 5 || rep.snaps != 1 {
+	if len(rep.progress) != 5 || rep.snaps != 2 {
 		t.Fatalf("progress %v, snapshot reads %d", rep.progress, rep.snaps)
 	}
 }
@@ -428,6 +449,95 @@ func TestWindowsOlderThanRetentionAreMarkedIncomplete(t *testing.T) {
 	}
 	if fmt.Sprint(complete) != "[false false true]" {
 		t.Fatalf("complete flags %v", complete)
+	}
+}
+
+func TestHoldIsTheOldestUnexportedPoint(t *testing.T) {
+	r, src, _, _ := setup(t0.Add(3*time.Hour), export("exp-00000001", t0), export("exp-00000002", t0.Add(-5*time.Hour)))
+	r.Cfg.MaxWindowsPerPass = 1
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background())
+	// Before: the older export's start; after: it wrote one window.
+	if fmt.Sprint(src.holds) != "[12-21T03 12-21T04]" {
+		t.Fatalf("holds %v", src.holds)
+	}
+	rep := r.Reporter.(*fakeReporter)
+	rep.snap = &Snapshot{}
+	r.Pass(context.Background())
+	if src.holds[len(src.holds)-1] != "none" {
+		t.Fatalf("no export runs, hold %v", src.holds)
+	}
+}
+
+func TestReexportStartsAgainFromTheMovedWatermark(t *testing.T) {
+	r, src, _, rep := setup(t0.Add(3*time.Hour), export("exp-00000001", t0))
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background())
+	if len(rep.progress) != 2 {
+		t.Fatalf("progress %v", rep.progress)
+	}
+	// The control plane moves the watermark back to 08:00 with a new generation.
+	e := export("exp-00000001", t0)
+	until := t0
+	e.ExportedUntil, e.Generation = &until, 1
+	rep.snap = &Snapshot{Exports: []Export{e}}
+	rep.progress = nil
+	r.Pass(context.Background())
+	if fmt.Sprint(rep.progress) != "[exp-00000001 09:00 rows=1 files=1 exp-00000001 10:00 rows=1 files=1]" {
+		t.Fatalf("after re-export: %v", rep.progress)
+	}
+}
+
+func TestTheFinalHoldFollowsAReexportMadeDuringThePass(t *testing.T) {
+	r, src, _, rep := setup(t0.Add(3*time.Hour), export("exp-00000001", t0))
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	// After the first window's report the control plane moves the watermark back
+	// to two days ago with a new generation (the old generation's report is ignored).
+	rep.onProgress = func(rep *fakeReporter) {
+		e := export("exp-00000001", t0.Add(-48*time.Hour))
+		until := t0.Add(-48 * time.Hour)
+		e.ExportedUntil, e.Generation = &until, 1
+		rep.snap = &Snapshot{Exports: []Export{e}}
+		rep.onProgress = nil
+	}
+	r.Pass(context.Background())
+	if last := src.holds[len(src.holds)-1]; last != "12-19T08" {
+		t.Fatalf("holds %v", src.holds)
+	}
+}
+
+func TestHoldIncludesExportsTheWorkerCannotRun(t *testing.T) {
+	r, src, _, rep := setup(t0.Add(3*time.Hour), export("exp-00000001", t0))
+	rep.snap.Holds = []Hold{{ID: "exp-unreadable", Since: t0.Add(-48 * time.Hour)}}
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background())
+	if last := src.holds[len(src.holds)-1]; last != "12-19T08" {
+		t.Fatalf("holds %v", src.holds)
+	}
+}
+
+func TestOverdueIsZeroForAHealthyDailyExport(t *testing.T) {
+	gauge := func(r *Runner) float64 {
+		return testutil.ToFloat64(r.Metrics.maxLag)
+	}
+	day := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	daily := export("exp-00000001", day.Add(-24*time.Hour))
+	daily.Schedule = "daily"
+	// Noon: yesterday is written, today is not due yet.
+	r, src, _, _ := setup(day.Add(12*time.Hour), daily)
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background())
+	if got := gauge(r); got != 0 {
+		t.Fatalf("healthy daily export overdue %v", got)
+	}
+	// Nothing written since the start (the bucket fails): the first day closed at
+	// 00:15 two days ago, 49 hours before now.
+	r, src, bucket, _ := setup(day.Add(48*time.Hour+15*time.Minute+time.Hour), daily)
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	bucket.fail = errors.New("down")
+	r.Pass(context.Background())
+	if got := gauge(r); got != (49 * time.Hour).Seconds() {
+		t.Fatalf("overdue %v", got)
 	}
 }
 

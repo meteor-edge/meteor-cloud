@@ -6,9 +6,11 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import true as sa_true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -31,6 +33,7 @@ from app.exports.schemas import (
     ExportUpdate,
     WorkerDestination,
     WorkerExport,
+    WorkerHold,
 )
 from app.exports.worker_client import ExportWorkerClient
 from app.identity.models import User
@@ -369,6 +372,9 @@ class ExportService:
         """Changes apply from the next window; files already written stay as they are."""
         self._authorize(actor, organization_id, MANAGE)
         row = self._export(organization_id, export_id, lock=True)
+        before = SimpleNamespace(
+            destination_id=row.destination_id, application_ids=list(row.application_ids), streams=list(row.streams)
+        )
         if payload.destination_id is not None and payload.destination_id != row.destination_id:
             destination = self._destination(organization_id, payload.destination_id)
             if row.state in RUNNING_STATES and not destination.last_test_ok:
@@ -384,6 +390,14 @@ class ExportService:
             row.application_ids = [str(a) for a in payload.application_ids]
         if payload.streams is not None:
             row.streams = payload.streams
+        if (
+            row.destination_id != before.destination_id
+            or list(row.application_ids) != before.application_ids
+            or list(row.streams) != before.streams
+        ):
+            # A window the worker started with the old settings is ignored when it reports, and is
+            # written again with the new ones.
+            row.generation = row.generation + 1
         if payload.schedule is not None and payload.schedule != row.schedule:
             if row.files_total > 0:
                 # Hourly and daily files use different partition folders (hour=HH): mixing
@@ -434,6 +448,42 @@ class ExportService:
         self.session.refresh(row)
         return row
 
+    def reexport(
+        self, *, actor: User, organization_id: uuid.UUID, export_id: uuid.UUID, from_time: datetime
+    ) -> DataExport:
+        """Moves the watermark back: the worker writes every window from ``from_time`` on again.
+
+        File names are fixed per window, so rewritten windows replace their files. Data older than
+        app retention is no longer stored; those windows are written with what is left.
+        """
+        self._authorize(actor, organization_id, MANAGE)
+        # Locked: a second re-export or a worker report waits, then sees this one's watermark.
+        row = self._export(organization_id, export_id, lock=True)
+        if from_time.tzinfo is None:
+            from_time = from_time.replace(tzinfo=UTC)
+        from_time = from_time.astimezone(UTC)
+        if from_time < row.start_at:
+            raise ConflictError("export_before_start", "That is before the export's start time.")
+        # Files are named per whole window: start at the window that holds from_time.
+        from_time = from_time.replace(minute=0, second=0, microsecond=0)
+        if row.schedule == "daily":
+            from_time = from_time.replace(hour=0)
+        if row.exported_until is None or from_time >= row.exported_until:
+            raise ConflictError(
+                "export_nothing_to_reexport",
+                "Nothing has been exported from that time yet; the export will get there by itself.",
+            )
+        generation = self.session.execute(
+            update(DataExport)
+            .where(DataExport.id == row.id)
+            .values(exported_until=from_time, generation=DataExport.generation + 1)
+            .returning(DataExport.generation)
+        ).scalar_one()
+        self._record("export.reexport", actor, row, from_time=from_time.isoformat(), generation=generation)
+        self.session.commit()
+        self.session.refresh(row)
+        return row
+
     def delete_export(self, *, actor: User, organization_id: uuid.UUID, export_id: uuid.UUID) -> None:
         """Stops the export. Files already in the bucket are the customer's and stay there."""
         self._authorize(actor, organization_id, MANAGE)
@@ -453,6 +503,7 @@ class ExportService:
             .order_by(DataExport.id)
         ).all()
         exports: list[WorkerExport] = []
+        holds: list[WorkerHold] = []
         unreadable: set[uuid.UUID] = set()
         for export, destination in rows:
             try:
@@ -460,6 +511,7 @@ class ExportService:
             except AppError:
                 # The export cannot run until someone enters the key again: say so where users look.
                 unreadable.add(export.id)
+                holds.append(WorkerHold(id=export.id, since=export.exported_until or export.start_at))
                 destination.last_test_ok = False
                 destination.last_test_error = "The stored secret key cannot be read. Enter it again."
                 # Conditional, so a pause committed since the SELECT above is kept.
@@ -485,6 +537,7 @@ class ExportService:
                     state=export.state,
                     start_at=export.start_at,
                     exported_until=export.exported_until,
+                    generation=export.generation,
                     destination=WorkerDestination(
                         endpoint_url=destination.endpoint_url,
                         region=destination.region,
@@ -500,20 +553,28 @@ class ExportService:
         digest = hashlib.sha256()
         for item in exports:
             digest.update(json.dumps(item.model_dump(mode="json", exclude={"exported_until"}), sort_keys=True).encode())
+        for hold in holds:
+            digest.update(json.dumps(hold.model_dump(mode="json"), sort_keys=True).encode())
         if unreadable:
             self.session.commit()
-        return ExportsSnapshot(version=digest.hexdigest()[:32], generated_at=_now(), exports=exports)
+        return ExportsSnapshot(version=digest.hexdigest()[:32], generated_at=_now(), exports=exports, holds=holds)
 
     def report_progress(self, export_id: uuid.UUID, payload: ExportProgress) -> None:
         """Conditional statements, so a pause at the same moment is never overwritten."""
         if self.session.get(DataExport, export_id) is None:
             raise NotFoundError("export_not_found", "Export was not found.")
+        # A window from before a re-export is ignored: those files are being written again. The
+        # generation is also in each WHERE, so a re-export committed meanwhile is never undone.
+        same = (
+            DataExport.generation == payload.generation if payload.generation is not None else sa_true()
+        )
         # Only a failing export goes back to active; a paused one stays paused.
         recovered = self.session.execute(
             update(DataExport)
             .where(
                 DataExport.id == export_id,
                 DataExport.state == "failing",
+                same,
                 # A key that cannot be read stays an error until someone enters it again.
                 DataExport.last_error.is_distinct_from(UNREADABLE_KEY_ERROR),
             )
@@ -523,7 +584,7 @@ class ExportService:
         moves = or_(DataExport.exported_until.is_(None), DataExport.exported_until < payload.exported_until)
         self.session.execute(
             update(DataExport)
-            .where(DataExport.id == export_id)
+            .where(DataExport.id == export_id, same)
             .values(
                 # An active export that writes again has no error left; paused and failing ones keep theirs.
                 last_error=case((DataExport.state == "active", None), else_=DataExport.last_error),

@@ -36,8 +36,11 @@ import (
 // Version 3 adds app_metrics, the numeric fields of app events, with its view.
 // The retention job copies the app events kept from before it
 // (clickhouse_app_metrics.go).
+//
+// Version 4 adds export_hold: how far data exports got, so retention keeps app
+// events until they are exported (clickhouse_export.go).
 
-const clickhouseSchemaVersion = 3
+const clickhouseSchemaVersion = 4
 
 // retentionClassExpr is StreamClass in SQL. It is only the column default, for
 // rows copied by a migration: InsertEvents sets the class itself, so changing
@@ -213,6 +216,14 @@ func (c *ClickHouse) migrate(ctx context.Context, from int) error {
 			return fmt.Errorf("schema version 3: %w", err)
 		}
 		if err := c.exec(ctx, "INSERT INTO "+c.database+".schema_migrations (version, applied_at) VALUES (3, now64(6))", nil, nil); err != nil {
+			return err
+		}
+	}
+	if from < 4 {
+		if err := c.exec(ctx, clickhouseExportHoldDDL(c.database), nil, nil); err != nil {
+			return fmt.Errorf("schema version 4: %w", err)
+		}
+		if err := c.exec(ctx, "INSERT INTO "+c.database+".schema_migrations (version, applied_at) VALUES (4, now64(6))", nil, nil); err != nil {
 			return err
 		}
 	}
@@ -410,7 +421,14 @@ func (c *ClickHouse) Expire(ctx context.Context, r Retention, now time.Time) (Ex
 	if rerr != nil {
 		rerr = fmt.Errorf("hourly metrics: %w", rerr)
 	}
-	res, err := c.dropExpired(ctx, r, now, rolled)
+	// A hold the worker has not refreshed for the grace period is ignored.
+	hold, herr := c.exportHold(ctx, now.Add(-time.Duration(max(r.ExportGraceDays, 1))*24*time.Hour))
+	if herr != nil {
+		// Unknown: keep app events this run rather than drop something not exported.
+		herr = fmt.Errorf("export hold: %w", herr)
+		hold = &time.Time{} // everything counts as not exported
+	}
+	res, err := c.dropExpired(ctx, r, now, rolled, hold)
 	res.RolledUntil = rolled
 	var ferr error
 	if err == nil {
@@ -418,12 +436,16 @@ func (c *ClickHouse) Expire(ctx context.Context, r Retention, now time.Time) (Ex
 			ferr = fmt.Errorf("app metrics history: %w", ferr)
 		}
 	}
-	return res, errors.Join(rerr, err, ferr)
+	return res, errors.Join(rerr, herr, err, ferr)
 }
 
 // dropExpired drops the expired partitions. A raw metrics partition goes only
 // once all its hours are before rolled, the watermark of the hourly summaries.
-func (c *ClickHouse) dropExpired(ctx context.Context, r Retention, now, rolled time.Time) (ExpireResult, error) {
+//
+// App events received at or after hold (data exports have not written them yet)
+// stay until ExportGraceDays past their period; then they go anyway and count as
+// DroppedUnexported.
+func (c *ClickHouse) dropExpired(ctx context.Context, r Retention, now, rolled time.Time, hold *time.Time) (ExpireResult, error) {
 	type part struct {
 		Table     string `json:"table"`
 		ID        string `json:"partition_id"`
@@ -455,6 +477,21 @@ func (c *ClickHouse) dropExpired(ctx context.Context, r Retention, now, rolled t
 		if class == ClassMetrics && end.After(rolled) {
 			expires = false // hours not in the hourly summaries yet
 		}
+		unexported := false
+		if expires && !end.After(before) && class == ClassApp && p.Table == "events" && hold != nil {
+			newest, err := c.newestReceived(ctx, p.ID)
+			if err != nil {
+				return res, fmt.Errorf("export hold check %s: %w", p.Partition, err)
+			}
+			if !newest.Before(*hold) {
+				if end.After(before.Add(-time.Duration(r.ExportGraceDays) * 24 * time.Hour)) {
+					expires = false // still inside the grace period: wait for the exports
+					res.HeldForExport++
+				} else {
+					unexported = true
+				}
+			}
+		}
 		if !expires || end.After(before) {
 			if o, seen := res.Oldest[class]; !seen || start.Before(o) {
 				res.Oldest[class] = start
@@ -463,6 +500,9 @@ func (c *ClickHouse) dropExpired(ctx context.Context, r Retention, now, rolled t
 		}
 		if err := c.exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s DROP PARTITION ID '%s'", c.database, p.Table, p.ID), nil, nil); err != nil {
 			return res, fmt.Errorf("drop %s partition %s: %w", p.Table, p.Partition, err)
+		}
+		if unexported {
+			res.DroppedUnexported++
 		}
 		key := string(class) + "/" + p.Table
 		e := removed[key]

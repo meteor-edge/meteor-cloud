@@ -77,8 +77,9 @@ Stored data is deleted after a period that depends on what it is. The data API c
 | `DATAPLANE_RETENTION_DEVICE_LOGS_DAYS` | `30` | Journal warnings from devices (`meteor.device.logs`) |
 | `DATAPLANE_RETENTION_HISTORY_DAYS` | `365` | What happened to devices and deployments: online/offline (`meteor.device.status`), app lifecycle (`meteor.device.events`), deployment status (`meteor.deployments`), workload health (`meteor.software`) |
 | `DATAPLANE_RETENTION_APP_DAYS` | `90` | Everything else: what applications send, the numbers charted from it (`app_metrics`), and their connect/disconnect (`meteor.lifecycle`) |
+| `DATAPLANE_EXPORT_DELETE_GRACE_DAYS` | `7` | With [data exports](exports.md): app events a running export has not written yet are kept up to this much longer. Past it they go anyway (`retention_export_dropped_partitions_total`, a warning in the log) |
 
-Set them in `.env` (Compose), `retention.*` (Helm) or `dataplane_retention` (Ansible); the data API and `clickhouse-writer` read the same settings. The old single `DATAPLANE_RETENTION_DAYS` is refused at startup; replace it with the settings above.
+Set them in `.env` (Compose), `retention.*` (Helm, `retention.exportGraceDays` for the grace) or `dataplane_retention` (Ansible, `dataplane_export_delete_grace_days` for the grace); the data API and `clickhouse-writer` read the same settings. The old single `DATAPLANE_RETENTION_DAYS` is refused at startup; replace it with the settings above.
 
 - **When:** ClickHouse keeps data in weekly partitions and drops a whole week once its newest day is past the period, so data stays up to 7 days longer than the setting. Hourly summaries are kept in monthly partitions (up to a month longer). PostgreSQL deletes row by row (10,000 rows per statement).
 - **Hourly summaries first:** each run summarizes finished hours before it deletes, and a week of per-minute metrics is dropped only once all its hours are summarized. If summarizing fails (logged; `retention_rollup_lag_seconds` grows), per-minute metrics are kept until it works again; other kinds are still deleted.

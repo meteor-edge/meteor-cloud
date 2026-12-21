@@ -249,6 +249,7 @@ class ExportResponse(BaseModel):
     rows_total: int
     bytes_total: int
     files_total: int
+    generation: int
     created_at: datetime
     updated_at: datetime
 
@@ -282,7 +283,14 @@ class WorkerExport(BaseModel):
     state: Literal["active", "failing"]
     start_at: datetime
     exported_until: datetime | None
+    generation: int = 0
     destination: WorkerDestination
+
+
+class WorkerHold(BaseModel):
+    id: uuid.UUID
+    # Everything received before this is exported.
+    since: datetime
 
 
 class ExportsSnapshot(BaseModel):
@@ -291,6 +299,8 @@ class ExportsSnapshot(BaseModel):
     version: str
     generated_at: datetime
     exports: list[WorkerExport]
+    # Running exports the worker cannot run now (unreadable key): retention still waits for them.
+    holds: list[WorkerHold] = Field(default_factory=list)
 
 
 class ExportProgress(BaseModel):
@@ -300,6 +310,16 @@ class ExportProgress(BaseModel):
     rows: int = Field(ge=0)
     bytes: int = Field(ge=0)
     files: int = Field(ge=0)
+    # The snapshot generation the window was exported under; older ones are ignored after a re-export.
+    generation: int | None = None
+
+
+class ExportReexport(BaseModel):
+    """Write everything received from ``from_time`` on again (same file names, so files are replaced)."""
+
+    from_time: datetime = Field(alias="from")
+
+    model_config = {"populate_by_name": True}
 
 
 class ExportFailure(BaseModel):

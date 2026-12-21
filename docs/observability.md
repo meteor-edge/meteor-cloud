@@ -366,6 +366,24 @@ A filesystem is over 90% full for 10 minutes. Usual suspects: Docker images
 At the trend of the last 6 hours, a filesystem fills within 24 hours. Same causes as
 [HostDiskFull](#hostdiskfull); act before it fires.
 
+### DataExportBehind
+
+A window of some data export closed more than 6 hours ago and is still not written
+(`meteorcloud_export_max_overdue_seconds`; 0 when every export is up to date). Right after a
+re-export from far back it fires until the worker has caught up (24 windows per pass). Look at the exports in the console or `GET .../exports`:
+a `failing` export shows the bucket's error in `last_error` (wrong keys, bucket gone, quota).
+If none is failing, check the worker's logs and `meteorcloud_export_windows_total{result="failed"}`;
+ClickHouse trouble shows there. Retention keeps app data an extra
+`DATAPLANE_EXPORT_DELETE_GRACE_DAYS` (7) for exports that are behind
+([data exports](data-plane/exports.md)).
+
+### DataExportIncomplete
+
+An export wrote windows older than `DATAPLANE_RETENTION_APP_DAYS`: rows may have been deleted
+before they were exported, and those manifests say `"complete": false`. Usually an export
+that was failing for longer than retention plus the grace period, or a re-export from too far
+back. Fix the export, then tell the customer which days are affected (the manifests list them).
+
 ### Watchdog
 
 Always firing, on purpose. If your receiver stops getting it, the alert pipeline (Prometheus

@@ -386,6 +386,8 @@ retention:
   deviceLogsDays: 30       # journal warnings from devices
   historyDays: 365         # online/offline, app lifecycle, deployments, workload health
   appDays: 90              # everything applications send
+  # App data that data exports (exports.enabled) have not written yet waits this many days longer.
+  exportGraceDays: 7
 
 dataApi:
   enabled: false
