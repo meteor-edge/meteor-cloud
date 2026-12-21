@@ -478,3 +478,39 @@ def test_schedule_is_locked_once_files_are_written(
     assert locked.status_code == 409 and locked.json()["error"]["code"] == "export_schedule_locked"
     assert client.patch(url, headers=headers, json={"schedule": "daily", "name": "same"}).status_code == 200
 
+
+
+def test_reexport_moves_the_watermark_back_and_ignores_old_reports(
+    client: TestClient, db_session: Session, worker: FakeWorker
+) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    start = datetime(2026, 12, 20, tzinfo=UTC)
+    export = _export(client, org, headers, destination["id"], activate=True, start_at=start.isoformat())
+    url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
+    progress_url = f"/internal/exports/{export['id']}/progress"
+
+    nothing = client.post(f"{url}/reexport", headers=headers, json={"from": start.isoformat()})
+    assert nothing.status_code == 409 and nothing.json()["error"]["code"] == "export_nothing_to_reexport"
+
+    until = datetime(2026, 12, 21, 9, tzinfo=UTC)
+    first = {"exported_until": until.isoformat(), "rows": 5, "bytes": 1, "files": 1, "generation": 0}
+    client.post(progress_url, headers=INTERNAL, json=first)
+    early = client.post(f"{url}/reexport", headers=headers, json={"from": (start - timedelta(days=1)).isoformat()})
+    assert early.status_code == 409 and early.json()["error"]["code"] == "export_before_start"
+
+    again = client.post(f"{url}/reexport", headers=headers, json={"from": "2026-12-21T02:00:00Z"})
+    assert again.status_code == 200
+    body = again.json()
+    assert body["generation"] == 1 and body["exported_until"].startswith("2026-12-21T02:00:00")
+    assert [e["generation"] for e in _snapshot(client)["exports"]] == [1]
+
+    # A late report from before the re-export changes nothing; a current one moves on.
+    stale = {"exported_until": until.isoformat(), "rows": 9, "bytes": 1, "files": 1, "generation": 0}
+    assert client.post(progress_url, headers=INTERNAL, json=stale).status_code == 204
+    row = client.get(url, headers=headers).json()
+    assert row["exported_until"].startswith("2026-12-21T02:00:00") and row["rows_total"] == 5
+    current = {"exported_until": "2026-12-21T03:00:00Z", "rows": 1, "bytes": 1, "files": 1, "generation": 1}
+    client.post(progress_url, headers=INTERNAL, json=current)
+    assert client.get(url, headers=headers).json()["exported_until"].startswith("2026-12-21T03:00:00")
+    assert _audit_count(db_session, "export.reexport") == 1

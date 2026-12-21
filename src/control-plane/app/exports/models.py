@@ -17,6 +17,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     LargeBinary,
     String,
     Text,
@@ -90,6 +91,8 @@ class DataExport(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # Everything received before this is exported (end of the last finished window).
     exported_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Raised by a re-export (watermark moved back); worker reports from an older generation are ignored.
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

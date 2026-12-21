@@ -196,6 +196,26 @@ groups:
           description: "At the current rate {{ $labels.mountpoint }} runs out of space within a day."
           runbook: "docs/observability.md#hostdiskfillingup"
 
+  - name: meteorcloud-data-exports
+    rules:
+      - alert: DataExportBehind
+        expr: max(meteorcloud_export_max_lag_seconds) > 6 * 3600
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A data export is more than 6 hours behind"
+          description: "The oldest app data not exported yet is {{ $value | humanizeDuration }} old."
+          runbook: "docs/observability.md#dataexportbehind"
+      - alert: DataExportIncomplete
+        expr: sum(increase(meteorcloud_export_windows_total{result="incomplete"}[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A data export wrote windows older than app retention"
+          description: "Some app data may have been deleted before it was exported; those manifests say complete: false."
+          runbook: "docs/observability.md#dataexportincomplete"
+
   - name: meteorcloud-meta
     rules:
       - alert: Watchdog

@@ -38,6 +38,7 @@ type Export struct {
 	State          string      `json:"state"`    // active | failing
 	StartAt        time.Time   `json:"start_at"`
 	ExportedUntil  *time.Time  `json:"exported_until"`
+	Generation     int64       `json:"generation"` // raised by a re-export (watermark moved back)
 	Destination    Destination `json:"destination"`
 }
 
@@ -92,9 +93,10 @@ func (c *ControlPlane) Snapshot(ctx context.Context) (*Snapshot, error) {
 }
 
 // Progress reports one finished window.
-func (c *ControlPlane) Progress(ctx context.Context, exportID string, until time.Time, rows, bytes, files int64) error {
+func (c *ControlPlane) Progress(ctx context.Context, exportID string, generation int64, until time.Time, rows, bytes, files int64) error {
 	return c.post(ctx, "/internal/exports/"+exportID+"/progress",
-		map[string]any{"exported_until": until.UTC().Format(time.RFC3339Nano), "rows": rows, "bytes": bytes, "files": files})
+		map[string]any{"exported_until": until.UTC().Format(time.RFC3339Nano), "rows": rows, "bytes": bytes, "files": files,
+			"generation": generation})
 }
 
 // Failure reports a window that could not be written; message is shown to users.

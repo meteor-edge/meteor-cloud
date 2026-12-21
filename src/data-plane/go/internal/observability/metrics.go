@@ -65,6 +65,10 @@ type RetentionMetrics struct {
 	Partitions *prometheus.CounterVec // class
 	Oldest     *prometheus.GaugeVec   // class
 	RollupLag  prometheus.Gauge
+	// ExportHeld and ExportDropped: app partitions kept for data exports, and
+	// dropped past the grace period before an export wrote them.
+	ExportHeld    prometheus.Gauge
+	ExportDropped prometheus.Counter
 }
 
 // NewRetentionMetrics registers the retention metrics under namespace.
@@ -80,8 +84,12 @@ func NewRetentionMetrics(reg prometheus.Registerer, namespace string) *Retention
 			Help: "Age of the oldest data kept, per retention class (ClickHouse only)."}, []string{"class"}),
 		RollupLag: prometheus.NewGauge(prometheus.GaugeOpts{Namespace: namespace, Name: "retention_rollup_lag_seconds",
 			Help: "Time since the end of the newest hour summarized into hourly device metrics (ClickHouse only)."}),
+		ExportHeld: prometheus.NewGauge(prometheus.GaugeOpts{Namespace: namespace, Name: "retention_export_held_partitions",
+			Help: "Expired app partitions kept because data exports have not written them yet."}),
+		ExportDropped: prometheus.NewCounter(prometheus.CounterOpts{Namespace: namespace, Name: "retention_export_dropped_partitions_total",
+			Help: "App partitions dropped after the export grace period although a data export had not written them."}),
 	}
-	reg.MustRegister(m.Runs, m.Rows, m.Partitions, m.Oldest, m.RollupLag)
+	reg.MustRegister(m.Runs, m.Rows, m.Partitions, m.Oldest, m.RollupLag, m.ExportHeld, m.ExportDropped)
 	return m
 }
 
@@ -170,10 +178,12 @@ func (m *RetentionMetrics) RetentionRun(res storage.ExpireResult, err error, now
 	if !res.RolledUntil.IsZero() {
 		m.RollupLag.Set(now.Sub(res.RolledUntil).Seconds())
 	}
+	m.ExportDropped.Add(float64(res.DroppedUnexported))
 	if err != nil {
 		m.Runs.WithLabelValues("error").Inc()
 		return
 	}
+	m.ExportHeld.Set(float64(res.HeldForExport))
 	m.Runs.WithLabelValues("ok").Inc()
 }
 

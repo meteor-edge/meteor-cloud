@@ -385,3 +385,27 @@ tests:
         exp_samples:
           - labels: 'meteorcloud:http_5xx:ratio5m{scope="public"}'
             value: 0
+
+  # A data export 7 hours behind warns after 30 minutes; 2 hours behind does not.
+  - interval: 1m
+    input_series:
+      - series: 'meteorcloud_export_max_lag_seconds{job="export-worker"}'
+        values: '25200x40'
+      - series: 'meteorcloud_export_windows_total{job="export-worker",result="incomplete"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DataExportBehind
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: DataExportBehind
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "A data export is more than 6 hours behind"
+              description: "The oldest app data not exported yet is 7h 0m 0s old."
+              runbook: "docs/observability.md#dataexportbehind"
+      - eval_time: 35m
+        alertname: DataExportIncomplete
+        exp_alerts: []

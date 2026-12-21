@@ -71,6 +71,7 @@ spec:
               value: {{ $ex.allowPrivateEndpoints | quote }}
             - name: EXPORT_ALLOW_CIDRS
               value: {{ join "," $ex.allowCIDRs | quote }}
+            {{- include "meteorcloud.retentionEnv" . | nindent 12 }}
           readinessProbe:
             exec: { command: ["export-worker", "healthcheck"] }
             periodSeconds: 10

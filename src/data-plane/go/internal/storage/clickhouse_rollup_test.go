@@ -194,7 +194,7 @@ func TestClickHouseKeepsRawMetricsUntilRolledUp(t *testing.T) {
 	}
 	raw := "SELECT count() AS n FROM " + ch.database + ".device_metrics"
 	for i, rolled := range []time.Time{{}, time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC)} {
-		res, err := ch.dropExpired(ctx, DefaultRetention(), retentionNow, rolled)
+		res, err := ch.dropExpired(ctx, DefaultRetention(), retentionNow, rolled, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

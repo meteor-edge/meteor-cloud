@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select, update
+from sqlalchemy import true as sa_true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -405,6 +406,32 @@ class ExportService:
         self.session.refresh(row)
         return row
 
+    def reexport(
+        self, *, actor: User, organization_id: uuid.UUID, export_id: uuid.UUID, from_time: datetime
+    ) -> DataExport:
+        """Moves the watermark back: the worker writes every window from ``from_time`` on again.
+
+        File names are fixed per window, so rewritten windows replace their files. Data older than
+        app retention is no longer stored; those windows are written with what is left.
+        """
+        self._authorize(actor, organization_id, MANAGE)
+        row = self._export(organization_id, export_id)
+        if from_time.tzinfo is None:
+            from_time = from_time.replace(tzinfo=UTC)
+        if row.exported_until is None or from_time >= row.exported_until:
+            raise ConflictError(
+                "export_nothing_to_reexport",
+                "Nothing has been exported from that time yet; the export will get there by itself.",
+            )
+        if from_time < row.start_at:
+            raise ConflictError("export_before_start", "That is before the export's start time.")
+        row.exported_until = from_time
+        row.generation = row.generation + 1
+        self._record("export.reexport", actor, row, from_time=from_time.isoformat(), generation=row.generation)
+        self.session.commit()
+        self.session.refresh(row)
+        return row
+
     def delete_export(self, *, actor: User, organization_id: uuid.UUID, export_id: uuid.UUID) -> None:
         """Stops the export. Files already in the bucket are the customer's and stay there."""
         self._authorize(actor, organization_id, MANAGE)
@@ -448,6 +475,7 @@ class ExportService:
                     state=export.state,
                     start_at=export.start_at,
                     exported_until=export.exported_until,
+                    generation=export.generation,
                     destination=WorkerDestination(
                         endpoint_url=destination.endpoint_url,
                         region=destination.region,
@@ -471,16 +499,21 @@ class ExportService:
         """Conditional statements, so a pause at the same moment is never overwritten."""
         if self.session.get(DataExport, export_id) is None:
             raise NotFoundError("export_not_found", "Export was not found.")
+        # A window from before a re-export is ignored: those files are being written again. The
+        # generation is also in each WHERE, so a re-export committed meanwhile is never undone.
+        same = (
+            DataExport.generation == payload.generation if payload.generation is not None else sa_true()
+        )
         # Only a failing export goes back to active; a paused one stays paused.
         recovered = self.session.execute(
             update(DataExport)
-            .where(DataExport.id == export_id, DataExport.state == "failing")
+            .where(DataExport.id == export_id, DataExport.state == "failing", same)
             .values(state="active", last_error=None)
             .returning(DataExport.organization_id, DataExport.name)
         ).first()
         self.session.execute(
             update(DataExport)
-            .where(DataExport.id == export_id)
+            .where(DataExport.id == export_id, same)
             .values(
                 # The watermark only moves forward (a re-exported old window leaves it).
                 exported_until=func.greatest(

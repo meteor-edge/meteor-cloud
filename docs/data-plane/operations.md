@@ -77,6 +77,7 @@ Stored data is deleted after a period that depends on what it is. The data API c
 | `DATAPLANE_RETENTION_DEVICE_LOGS_DAYS` | `30` | Journal warnings from devices (`meteor.device.logs`) |
 | `DATAPLANE_RETENTION_HISTORY_DAYS` | `365` | What happened to devices and deployments: online/offline (`meteor.device.status`), app lifecycle (`meteor.device.events`), deployment status (`meteor.deployments`), workload health (`meteor.software`) |
 | `DATAPLANE_RETENTION_APP_DAYS` | `90` | Everything else: what applications send, the numbers charted from it (`app_metrics`), and their connect/disconnect (`meteor.lifecycle`) |
+| `DATAPLANE_EXPORT_DELETE_GRACE_DAYS` | `7` | With [data exports](exports.md): app events a running export has not written yet are kept up to this much longer. Past it they go anyway (`retention_export_dropped_partitions_total`, a warning in the log) |
 
 Set them in `.env` (Compose), `retention.*` (Helm) or `dataplane_retention` (Ansible); the data API and `clickhouse-writer` read the same settings. The old single `DATAPLANE_RETENTION_DAYS` is refused at startup; replace it with the settings above.
 

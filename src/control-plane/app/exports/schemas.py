@@ -243,6 +243,7 @@ class ExportResponse(BaseModel):
     rows_total: int
     bytes_total: int
     files_total: int
+    generation: int
     created_at: datetime
     updated_at: datetime
 
@@ -276,6 +277,7 @@ class WorkerExport(BaseModel):
     state: Literal["active", "failing"]
     start_at: datetime
     exported_until: datetime | None
+    generation: int = 0
     destination: WorkerDestination
 
 
@@ -294,6 +296,16 @@ class ExportProgress(BaseModel):
     rows: int = Field(ge=0)
     bytes: int = Field(ge=0)
     files: int = Field(ge=0)
+    # The snapshot generation the window was exported under; older ones are ignored after a re-export.
+    generation: int | None = None
+
+
+class ExportReexport(BaseModel):
+    """Write everything received from ``from_time`` on again (same file names, so files are replaced)."""
+
+    from_time: datetime = Field(alias="from")
+
+    model_config = {"populate_by_name": True}
 
 
 class ExportFailure(BaseModel):

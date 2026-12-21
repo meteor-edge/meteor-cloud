@@ -15,6 +15,7 @@ from app.exports.schemas import (
     DestinationUpdate,
     ExportCapabilities,
     ExportCreate,
+    ExportReexport,
     ExportResponse,
     ExportUpdate,
 )
@@ -121,6 +122,20 @@ def activate_export(
     organization_id: uuid.UUID, export_id: uuid.UUID, current_user: CurrentUser, service: ExportSvc
 ):
     return service.activate_export(actor=current_user, organization_id=organization_id, export_id=export_id)
+
+
+@router.post("/exports/{export_id}/reexport", response_model=ExportResponse)
+def reexport(
+    organization_id: uuid.UUID,
+    export_id: uuid.UUID,
+    payload: ExportReexport,
+    current_user: CurrentUser,
+    service: ExportSvc,
+):
+    """Write every window from a past time on again (replaces those files in the bucket)."""
+    return service.reexport(
+        actor=current_user, organization_id=organization_id, export_id=export_id, from_time=payload.from_time
+    )
 
 
 @router.post("/exports/{export_id}/pause", response_model=ExportResponse)

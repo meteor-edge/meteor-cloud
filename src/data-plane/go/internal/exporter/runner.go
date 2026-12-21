@@ -22,6 +22,8 @@ type Source interface {
 	ExportGroups(ctx context.Context, w storage.ExportWindow) ([]storage.ExportGroup, error)
 	ExportParquet(ctx context.Context, w storage.ExportWindow, applicationID, stream string,
 		offset, limit int64, timeout time.Duration, fn func(io.Reader) error) error
+	// SetExportHold tells retention to keep app events received from until on (nil: no hold).
+	SetExportHold(ctx context.Context, until *time.Time) error
 }
 
 // Bucket writes files (objstore.Client).
@@ -34,7 +36,7 @@ type Bucket interface {
 // Reporter tells the control plane how far an export got (ControlPlane).
 type Reporter interface {
 	Snapshot(ctx context.Context) (*Snapshot, error)
-	Progress(ctx context.Context, exportID string, until time.Time, rows, bytes, files int64) error
+	Progress(ctx context.Context, exportID string, generation int64, until time.Time, rows, bytes, files int64) error
 	Failure(ctx context.Context, exportID, message string) error
 }
 
@@ -81,6 +83,7 @@ type Runner struct {
 
 type exportState struct {
 	until    time.Time // everything received before this is exported (local, may be ahead of the snapshot)
+	gen      int64     // the export's generation the local watermark belongs to
 	failures int
 	retryAt  time.Time
 }
@@ -112,6 +115,7 @@ func (r *Runner) Pass(ctx context.Context) {
 	sort.Slice(exports, func(i, j int) bool { return exports[i].ID < exports[j].ID })
 	r.forget(exports)
 	r.Metrics.running.Set(float64(len(exports)))
+	r.setHold(ctx, exports)
 
 	workers := max(r.Cfg.Concurrency, 1)
 	sem := make(chan struct{}, workers)
@@ -133,6 +137,26 @@ func (r *Runner) Pass(ctx context.Context) {
 	}
 	wg.Wait()
 	r.updateLag(exports)
+	r.setHold(ctx, exports)
+}
+
+// setHold records the oldest data a running export has not written, so the
+// retention job keeps it (up to its grace period). A failed write only delays
+// the hold's update; the next pass writes it again.
+func (r *Runner) setHold(ctx context.Context, exports []Export) {
+	var hold *time.Time
+	for i := range exports {
+		st := r.stateOf(&exports[i])
+		r.mu.Lock()
+		until := st.until
+		r.mu.Unlock()
+		if hold == nil || until.Before(*hold) {
+			hold = &until
+		}
+	}
+	if err := r.Source.SetExportHold(ctx, hold); err != nil && ctx.Err() == nil {
+		r.Log.Warn("export hold", "error", err.Error())
+	}
 }
 
 // snapshot returns the control plane's snapshot, read again when the last read is
@@ -176,7 +200,7 @@ func (r *Runner) current(ctx context.Context, e *Export) bool {
 
 func sameDefinition(a, b *Export) bool {
 	return a.OrganizationID == b.OrganizationID && a.DestinationID == b.DestinationID &&
-		a.Schedule == b.Schedule && a.StartAt.Equal(b.StartAt) && a.Destination == b.Destination &&
+		a.Schedule == b.Schedule && a.StartAt.Equal(b.StartAt) && a.Destination == b.Destination && a.Generation == b.Generation &&
 		slices.Equal(a.ApplicationIDs, b.ApplicationIDs) && slices.Equal(a.Streams, b.Streams)
 }
 
@@ -208,6 +232,10 @@ func (r *Runner) stateOf(e *Export) *exportState {
 	from := Floor(e.StartAt, e.Schedule)
 	if e.ExportedUntil != nil && e.ExportedUntil.After(from) {
 		from = e.ExportedUntil.UTC()
+	}
+	if st.gen != e.Generation {
+		// Re-export: the control plane moved the watermark back on purpose.
+		*st = exportState{until: from, gen: e.Generation}
 	}
 	if from.After(st.until) {
 		st.until = from
@@ -281,7 +309,7 @@ func (r *Runner) runExport(ctx context.Context, e *Export) {
 		r.mu.Unlock()
 		// The files are written; a lost report only means the window is written again later
 		// (same names, same content).
-		if err := r.Reporter.Progress(ctx, e.ID, w.End, res.Rows, res.Bytes, int64(len(res.Files))); err != nil {
+		if err := r.Reporter.Progress(ctx, e.ID, e.Generation, w.End, res.Rows, res.Bytes, int64(len(res.Files))); err != nil {
 			if errors.Is(err, ErrExportGone) {
 				return
 			}
