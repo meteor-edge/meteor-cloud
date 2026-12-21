@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -76,8 +76,9 @@ class ExportService:
             raise NotFoundError("export_destination_not_found", "Export destination was not found.")
         return row
 
-    def _export(self, organization_id: uuid.UUID, export_id: uuid.UUID) -> DataExport:
-        row = self.session.get(DataExport, export_id)
+    def _export(self, organization_id: uuid.UUID, export_id: uuid.UUID, *, lock: bool = False) -> DataExport:
+        # lock: row lock until commit, so worker reports and application deletion wait for an edit.
+        row = self.session.get(DataExport, export_id, with_for_update=lock, populate_existing=lock)
         if row is None or row.organization_id != organization_id:
             raise NotFoundError("export_not_found", "Export was not found.")
         return row
@@ -298,7 +299,22 @@ class ExportService:
                 "Data export is not set up on this installation (EXPORT_WORKER_URL).",
                 status_code=503,
             )
+        if row.application_ids:
+            live = self.session.scalar(
+                select(func.count())
+                .select_from(Application)
+                .where(
+                    Application.organization_id == row.organization_id,
+                    Application.id.in_([uuid.UUID(a) for a in row.application_ids]),
+                )
+            )
+            if not live:
+                raise ConflictError(
+                    "export_applications_deleted",
+                    "Every application on this export was deleted. Choose applications before activating.",
+                )
         row.state = "active"
+        row.last_error = None
 
     def create_export(self, *, actor: User, organization_id: uuid.UUID, payload: ExportCreate) -> DataExport:
         self._authorize(actor, organization_id, MANAGE)
@@ -342,7 +358,7 @@ class ExportService:
     ) -> DataExport:
         """Changes apply from the next window; files already written stay as they are."""
         self._authorize(actor, organization_id, MANAGE)
-        row = self._export(organization_id, export_id)
+        row = self._export(organization_id, export_id, lock=True)
         if payload.destination_id is not None and payload.destination_id != row.destination_id:
             destination = self._destination(organization_id, payload.destination_id)
             if row.state in RUNNING_STATES and not destination.last_test_ok:
@@ -359,13 +375,16 @@ class ExportService:
         if payload.streams is not None:
             row.streams = payload.streams
         if payload.schedule is not None and payload.schedule != row.schedule:
-            if row.exported_until is not None:
+            if row.files_total > 0:
                 # Hourly and daily files use different partition folders (hour=HH): mixing
                 # them in one tree breaks readers that infer partitions.
                 raise ConflictError(
                     "export_schedule_locked",
                     "The schedule cannot change once files are written. Create a new export instead.",
                 )
+            if row.exported_until is not None and payload.schedule == "daily":
+                # Only empty windows so far: start again at midnight so daily windows stay whole days.
+                row.exported_until = row.exported_until.replace(hour=0, minute=0, second=0, microsecond=0)
             row.schedule = payload.schedule
         if payload.name is not None:
             row.name = payload.name.strip()
@@ -433,9 +452,17 @@ class ExportService:
                 unreadable.add(export.id)
                 destination.last_test_ok = False
                 destination.last_test_error = "The stored secret key cannot be read. Enter it again."
-                export.state = "failing"
-                export.last_error = "The destination's secret key cannot be read. Enter it again."
-                export.last_error_at = _now()
+                # Conditional, so a pause committed since the SELECT above is kept.
+                self.session.execute(
+                    update(DataExport)
+                    .where(DataExport.id == export.id, DataExport.state.in_(RUNNING_STATES))
+                    .values(
+                        state="failing",
+                        last_error="The destination's secret key cannot be read. Enter it again.",
+                        last_error_at=_now(),
+                    )
+                    .execution_options(synchronize_session=False)
+                )
                 continue
             exports.append(
                 WorkerExport(
@@ -482,6 +509,8 @@ class ExportService:
             update(DataExport)
             .where(DataExport.id == export_id)
             .values(
+                # A running export that writes again has no error left; a paused one keeps its note.
+                last_error=case((DataExport.state.in_(RUNNING_STATES), None), else_=DataExport.last_error),
                 # The watermark only moves forward (a re-exported old window leaves it).
                 exported_until=func.greatest(
                     func.coalesce(DataExport.exported_until, payload.exported_until), payload.exported_until
@@ -507,9 +536,10 @@ class ExportService:
     def report_failure(self, export_id: uuid.UUID, payload: ExportFailure) -> None:
         if self.session.get(DataExport, export_id) is None:
             raise NotFoundError("export_not_found", "Export was not found.")
+        # A late failure for a paused or draft export is dropped: it would outlive the next good run.
         self.session.execute(
             update(DataExport)
-            .where(DataExport.id == export_id)
+            .where(DataExport.id == export_id, DataExport.state.in_(RUNNING_STATES))
             .values(last_error=payload.error, last_error_at=_now())
         )
         # Only an active export becomes failing; the WHERE makes a concurrent pause win.
