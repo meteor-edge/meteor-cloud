@@ -316,3 +316,42 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// The bucket completed the upload but the answer was lost: the retry sees
+// NoSuchUpload, and the object being there makes it a success.
+func TestLostCompleteAnswerIsASuccess(t *testing.T) {
+	f, srv := newFake(t)
+	defer srv.Close()
+	inner := srv.Config.Handler
+	completes := 0
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Query().Get("uploadId") != "" {
+			completes++
+			if completes == 1 {
+				inner.ServeHTTP(httptest.NewRecorder(), r) // completes, then the connection drops
+				hj, _ := w.(http.Hijacker)
+				conn, _, _ := hj.Hijack()
+				conn.Close()
+				return
+			}
+			writeErr(w, 404, "NoSuchUpload")
+			return
+		}
+		if r.Method == http.MethodHead {
+			f.mu.Lock()
+			_, ok := f.objects[strings.TrimPrefix(r.URL.Path, "/lake/")]
+			f.mu.Unlock()
+			if !ok {
+				w.WriteHeader(404)
+			}
+			return
+		}
+		inner.ServeHTTP(w, r)
+	})
+	c := client(t, srv)
+	data := bytes.Repeat([]byte("y"), 2500)
+	n, err := c.Upload(context.Background(), c.Key("lost.parquet"), bytes.NewReader(data), "")
+	if err != nil || n != 2500 || completes != 2 {
+		t.Fatalf("Upload = %d, %v (completes %d)", n, err, completes)
+	}
+}

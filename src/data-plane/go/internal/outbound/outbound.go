@@ -25,7 +25,7 @@ type Options struct {
 	Setting string
 	// What names the target in the refusal, for example "webhook" or "bucket".
 	What string
-	// DialTimeout bounds connecting (default 10 s); ResponseHeaderTimeout bounds waiting for an answer.
+	// DialTimeout bounds connecting (default 10 s); ResponseHeaderTimeout bounds waiting for an answer (default 1 min).
 	DialTimeout           time.Duration
 	ResponseHeaderTimeout time.Duration
 	MaxIdleConnsPerHost   int
@@ -81,10 +81,15 @@ func (o Options) Client() *http.Client {
 	if idle <= 0 {
 		idle = 4
 	}
+	// A target that accepts the connection and then never answers must not hang the caller.
+	headerTimeout := o.ResponseHeaderTimeout
+	if headerTimeout <= 0 {
+		headerTimeout = time.Minute
+	}
 	return &http.Client{
 		Transport: &http.Transport{DialContext: o.Dialer().DialContext, Proxy: nil, MaxIdleConnsPerHost: idle,
 			IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
-			ResponseHeaderTimeout: o.ResponseHeaderTimeout},
+			ResponseHeaderTimeout: headerTimeout},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }

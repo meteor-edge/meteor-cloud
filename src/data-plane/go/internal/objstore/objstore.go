@@ -217,6 +217,11 @@ func (c *Client) uploadParts(ctx context.Context, key, uploadID string, first []
 	}
 	resp, err := c.send(ctx, "complete multipart upload", http.MethodPost, key,
 		url.Values{"uploadId": {uploadID}}, nil, body)
+	var se *Error
+	if errors.As(err, &se) && se.Code == "NoSuchUpload" && c.exists(ctx, key) {
+		// A retry after an answer that got lost: the first attempt completed the upload.
+		return total, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -227,6 +232,16 @@ func (c *Client) uploadParts(ctx context.Context, key, uploadID string, first []
 		return 0, &Error{Op: "complete multipart upload", Status: resp.StatusCode, Code: code}
 	}
 	return total, nil
+}
+
+// exists reports whether key is there (HEAD answered 2xx).
+func (c *Client) exists(ctx context.Context, key string) bool {
+	resp, err := c.send(ctx, "head", http.MethodHead, key, nil, nil, nil)
+	if err != nil {
+		return false
+	}
+	drain(resp)
+	return true
 }
 
 func (c *Client) createMultipart(ctx context.Context, key, contentType string) (string, error) {
