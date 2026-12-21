@@ -29,6 +29,10 @@ export type ConnectionTestResult = { ok: boolean; error: string | null };
 
 export type ExportSchedule = "hourly" | "daily";
 export type ExportState = "draft" | "active" | "paused" | "failing";
+export type ColumnType = "string" | "int64" | "float64" | "bool" | "timestamp";
+
+/** A payload field written as its own column `data_<name>`; `hash` writes a salted SHA-256 instead. */
+export type ExportColumn = { name: string; path: string; type: ColumnType; hash: boolean };
 
 export type DataExport = {
   id: string;
@@ -38,6 +42,8 @@ export type DataExport = {
   application_ids: string[];
   streams: string[];
   schedule: ExportSchedule;
+  columns: ExportColumn[];
+  include_data: boolean;
   state: ExportState;
   start_at: string;
   exported_until: string | null;
@@ -58,6 +64,8 @@ export type ExportCreate = {
   application_ids: string[];
   streams: string[];
   schedule: ExportSchedule;
+  columns: ExportColumn[];
+  include_data: boolean;
   start_at?: string;
   activate: boolean;
 };

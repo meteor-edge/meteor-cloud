@@ -49,7 +49,7 @@ func (s *fakeSource) ExportGroups(_ context.Context, w storage.ExportWindow) ([]
 	return s.groups, nil
 }
 
-func (s *fakeSource) ExportParquet(_ context.Context, w storage.ExportWindow, app, stream string, offset, limit int64,
+func (s *fakeSource) ExportParquet(_ context.Context, w storage.ExportWindow, _ storage.ExportShape, app, stream string, offset, limit int64,
 	_ time.Duration, fn func(io.Reader) error) error {
 	s.mu.Lock()
 	s.queries = append(s.queries, fmt.Sprintf("parquet %s %s %d+%d", app, stream, offset, limit))
@@ -511,5 +511,31 @@ func TestOverdueIsZeroForAHealthyDailyExport(t *testing.T) {
 	r.Pass(context.Background())
 	if got := gauge(r); got != (49 * time.Hour).Seconds() {
 		t.Fatalf("overdue %v", got)
+	}
+}
+
+func TestManifestListsTypedColumns(t *testing.T) {
+	e := export("exp-00000001", t0)
+	off := false
+	e.Columns = []storage.ExportField{{Name: "email", Path: "user.email", Type: "string", Hash: true}}
+	e.IncludeData, e.HashSalt = &off, "salt"
+	r, src, bucket, _ := setup(t0.Add(75*time.Minute), e)
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background())
+	var m Manifest
+	if err := json.Unmarshal(bucket.objects["lake/meteorcloud/v1/_manifests/export=exp-00000001/dt=2026-12-21/hour=08/manifest.json"], &m); err != nil {
+		t.Fatal(err)
+	}
+	cols := strings.Join(m.Columns, ",")
+	if strings.Contains(cols, ",data,") || !strings.HasSuffix(cols, ",schema_version,data_email") || len(m.Fields) != 1 || !m.Fields[0].Hash {
+		t.Fatalf("manifest columns %s fields %+v", cols, m.Fields)
+	}
+	if !sameDefinition(&e, &e) {
+		t.Fatal("same export differs")
+	}
+	other := e
+	other.Columns = nil
+	if sameDefinition(&e, &other) {
+		t.Fatal("a column change must stop the pass")
 	}
 }

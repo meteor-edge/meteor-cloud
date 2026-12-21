@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -322,6 +323,9 @@ class ExportService:
             application_ids=[str(a) for a in payload.application_ids],
             streams=payload.streams,
             schedule=payload.schedule,
+            columns=[c.model_dump() for c in payload.columns],
+            include_data=payload.include_data,
+            hash_salt=secrets.token_hex(16),
             state="draft",
             start_at=start_at,
             created_by_user_id=actor.id,
@@ -360,6 +364,11 @@ class ExportService:
             row.application_ids = [str(a) for a in payload.application_ids]
         if payload.streams is not None:
             row.streams = payload.streams
+        if payload.columns is not None:
+            # From the next window on; readers merge files by column name (union_by_name).
+            row.columns = [c.model_dump() for c in payload.columns]
+        if payload.include_data is not None:
+            row.include_data = payload.include_data
         if payload.schedule is not None and payload.schedule != row.schedule:
             if row.exported_until is not None:
                 # Hourly and daily files use different partition folders (hour=HH): mixing
@@ -488,6 +497,9 @@ class ExportService:
                     start_at=export.start_at,
                     exported_until=export.exported_until,
                     generation=export.generation,
+                    columns=list(export.columns),
+                    include_data=export.include_data,
+                    hash_salt=export.hash_salt,
                     destination=WorkerDestination(
                         endpoint_url=destination.endpoint_url,
                         region=destination.region,

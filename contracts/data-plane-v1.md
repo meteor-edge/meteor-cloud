@@ -257,6 +257,7 @@ Only enabled applications and usable credentials (not revoked, not expired, devi
 {"version": "...", "generated_at": "...",
  "exports": [{"id", "organization_id", "destination_id", "application_ids": [], "streams": [], "schedule": "hourly" | "daily",
               "state", "start_at", "exported_until" | null, "generation",
+              "columns": [{"name", "path", "type", "hash"}], "include_data", "hash_salt",
               "destination": {"endpoint_url", "region", "bucket", "prefix", "path_style", "access_key_id", "secret_access_key"}}],
  "holds": [{"id", "since"}]}
 ```

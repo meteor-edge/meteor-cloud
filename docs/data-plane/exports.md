@@ -2,7 +2,7 @@
 
 An organization can export what its applications send (app SDK data) to **Parquet files in its own S3-compatible bucket**, hourly or daily. Analysts load or query the files in any warehouse or query engine, and data scientists train models on them. Exports are off until an owner or admin turns one on.
 
-Status: the control-plane API, the `export-worker`, retention that waits for exports, re-export and the console page are in place. Typed columns and PII rules follow (issue #271).
+Status: the control-plane API, the `export-worker`, retention that waits for exports, re-export and the console page are in place. Typed columns and hashed (PII) fields are in place. Loading guides follow (issue #271).
 
 ## Set up an export (console)
 
@@ -66,7 +66,22 @@ Each window (one UTC hour or day of `received_at`) is exported once it has close
 <prefix>/meteorcloud/v1/_manifests/export=<export>/dt=2026-12-21/hour=06/manifest.json
 ```
 
-Columns: `event_id`, `organization_id`, `application_id`, `application`, `device_id` (null for cloud applications), `environment`, `stream`, `type`, `ts`, `received_at`, `seq`, `schema_version`, `data` (the payload as a JSON string). Files are zstd-compressed. File names are fixed per window, so a retried window overwrites the same files and is never duplicated; read a window only once its manifest exists.
+Columns: `event_id`, `organization_id`, `application_id`, `application`, `device_id` (null for cloud applications), `environment`, `stream`, `type`, `ts`, `received_at`, `seq`, `schema_version`, `data` (the payload as a JSON string), then one `data_<name>` per typed column.
+
+### Typed columns and personal data
+
+An export can pull payload fields into their own typed columns, so analysts don't parse JSON, and keep personal data out of the bucket:
+
+```json
+{"columns": [{"name": "temp", "path": "temp", "type": "float64"},
+             {"name": "email", "path": "user.email", "type": "string", "hash": true}],
+ "include_data": false}
+```
+
+- `path` is keys separated by dots (up to 8 levels); `type` is `string`, `int64`, `float64`, `bool` or `timestamp` (an ISO 8601 string). A missing field or a value of another type is written as null, never an error. Up to 50 columns.
+- `hash: true` writes `hex(SHA-256(salt + value))` instead of the value. The salt is fixed per export (never shown), so the same value hashes the same in every file and rows can still be joined or counted per user, but the value can't be looked up in public tables.
+- `include_data: false` leaves out the raw `data` column. Do this whenever a hashed or unlisted field is personal data: the raw payload would still contain it.
+- Columns can change on a running export; the next window uses them. Read files of both shapes with `union_by_name = true` (DuckDB) or schema merging (Spark). Each manifest lists its `columns` and `fields`. Files are zstd-compressed. File names are fixed per window, so a retried window overwrites the same files and is never duplicated; read a window only once its manifest exists.
 
 Limits worth knowing:
 

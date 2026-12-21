@@ -86,6 +86,11 @@ class DataExport(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Stream patterns (app.applications.streams); empty = every stream.
     streams: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     schedule: Mapped[str] = mapped_column(String(16), nullable=False, default="hourly", server_default="hourly")
+    # Typed columns from payload fields ([{name, path, type, hash}]) and whether the raw payload goes too.
+    columns: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    include_data: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    # Salt of hashed columns (not a credential: it only keeps hashes from being looked up in public tables).
+    hash_salt: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
     state: Mapped[str] = mapped_column(String(16), nullable=False, default="draft", server_default="draft")
     # First data to export (received at or after). Older than retention = what is still stored.
     start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

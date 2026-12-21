@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"meteorcloud/dataplane/internal/storage"
 )
 
 // Destination is where an export writes (an S3-compatible bucket).
@@ -39,6 +41,10 @@ type Export struct {
 	StartAt        time.Time   `json:"start_at"`
 	ExportedUntil  *time.Time  `json:"exported_until"`
 	Generation     int64       `json:"generation"` // raised by a re-export (watermark moved back)
+	// Columns are payload fields written as typed columns; IncludeData nil means true.
+	Columns     []storage.ExportField `json:"columns"`
+	IncludeData *bool                 `json:"include_data"`
+	HashSalt    string                `json:"hash_salt"`
 	Destination    Destination `json:"destination"`
 }
 
