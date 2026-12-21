@@ -84,6 +84,7 @@ type Runner struct {
 type exportState struct {
 	until    time.Time // everything received before this is exported (local, may be ahead of the snapshot)
 	gen      int64     // the export's generation the local watermark belongs to
+	schedule string    // a schedule change starts again from the control plane's watermark
 	failures int
 	retryAt  time.Time
 }
@@ -105,11 +106,10 @@ func (r *Runner) Run(ctx context.Context, interval time.Duration) {
 // Pass refreshes the snapshot and exports what is due.
 func (r *Runner) Pass(ctx context.Context) {
 	snap, err := r.snapshot(ctx, 0)
-	if err != nil {
-		if snap == nil {
-			return
-		}
-		// keep running what we knew
+	if err != nil || snap == nil {
+		// No new windows while the control plane can't be asked: a pause, delete or
+		// edit made meanwhile must not be missed.
+		return
 	}
 	exports := append([]Export(nil), snap.Exports...)
 	sort.Slice(exports, func(i, j int) bool { return exports[i].ID < exports[j].ID })
@@ -193,7 +193,7 @@ func (r *Runner) current(ctx context.Context, e *Export) bool {
 	}
 	snap, err := r.snapshot(ctx, every)
 	if err != nil || snap == nil {
-		return true // control plane unreachable: keep going with what we know
+		return false // control plane unreachable: stop, the next pass asks again
 	}
 	for i := range snap.Exports {
 		if snap.Exports[i].ID == e.ID {
@@ -230,8 +230,8 @@ func (r *Runner) stateOf(e *Export) *exportState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	st := r.state[e.ID]
-	if st == nil {
-		st = &exportState{}
+	if st == nil || st.schedule != e.Schedule {
+		st = &exportState{schedule: e.Schedule}
 		r.state[e.ID] = st
 	}
 	from := Floor(e.StartAt, e.Schedule)
@@ -240,7 +240,7 @@ func (r *Runner) stateOf(e *Export) *exportState {
 	}
 	if st.gen != e.Generation {
 		// Re-export: the control plane moved the watermark back on purpose.
-		*st = exportState{until: from, gen: e.Generation}
+		*st = exportState{until: from, gen: e.Generation, schedule: e.Schedule}
 	}
 	if from.After(st.until) {
 		st.until = from
@@ -279,14 +279,15 @@ func (r *Runner) runExport(ctx context.Context, e *Export) {
 	}
 	bucket, err := r.NewBucket(e.Destination)
 	if err != nil {
-		r.fail(ctx, e, st, now, err)
+		r.fail(ctx, e, st, err)
 		return
 	}
-	for i, w := range windows {
+	for _, w := range windows {
 		if ctx.Err() != nil {
 			return
 		}
-		if i > 0 && !r.current(ctx, e) {
+		// Also before the first window: the export may have waited for a free slot.
+		if !r.current(ctx, e) {
 			r.Log.Info("export changed or stopped, ending its pass", "export_id", e.ID)
 			return
 		}
@@ -296,9 +297,26 @@ func (r *Runner) runExport(ctx context.Context, e *Export) {
 				return
 			}
 			r.Metrics.windows.WithLabelValues("failed").Inc()
-			r.fail(ctx, e, st, now, err)
+			r.fail(ctx, e, st, err)
 			return
 		}
+		// The watermark moves only once the control plane has the report: a lost report
+		// means the window is written again later (same names) and reported again.
+		if err := r.Reporter.Progress(ctx, e.ID, e.Generation, w.End, res.Rows, res.Bytes, int64(len(res.Files))); err != nil {
+			if errors.Is(err, ErrExportGone) {
+				r.mu.Lock()
+				delete(r.state, e.ID)
+				r.mu.Unlock()
+				return
+			}
+			r.Log.Warn("export progress report", "export_id", e.ID, "error", err.Error())
+			r.fail(ctx, e, st, fmt.Errorf("progress report: %w", err))
+			return
+		}
+		r.mu.Lock()
+		st.until, st.failures, st.retryAt = w.End, 0, time.Time{}
+		r.mu.Unlock()
+		// Counted once the window is accepted (a window written again is not counted twice).
 		if res.Complete {
 			r.Metrics.windows.WithLabelValues("written").Inc()
 		} else {
@@ -309,23 +327,13 @@ func (r *Runner) runExport(ctx context.Context, e *Export) {
 		r.Metrics.rows.Add(float64(res.Rows))
 		r.Metrics.bytes.Add(float64(res.Bytes))
 		r.Metrics.files.Add(float64(len(res.Files)))
-		r.mu.Lock()
-		st.until, st.failures, st.retryAt = w.End, 0, time.Time{}
-		r.mu.Unlock()
-		// The files are written; a lost report only means the window is written again later
-		// (same names, same content).
-		if err := r.Reporter.Progress(ctx, e.ID, e.Generation, w.End, res.Rows, res.Bytes, int64(len(res.Files))); err != nil {
-			if errors.Is(err, ErrExportGone) {
-				return
-			}
-			r.Log.Warn("export progress report", "export_id", e.ID, "error", err.Error())
-		}
 		r.Log.Info("export window written", "export_id", e.ID, "organization_id", e.OrganizationID,
 			"window_start", w.Start, "window_end", w.End, "rows", res.Rows, "files", len(res.Files))
 	}
 }
 
-func (r *Runner) fail(ctx context.Context, e *Export, st *exportState, now time.Time, err error) {
+func (r *Runner) fail(ctx context.Context, e *Export, st *exportState, err error) {
+	now := r.Now().UTC() // the backoff starts now, not when the pass started
 	r.mu.Lock()
 	st.failures++
 	wait := r.Cfg.RetryMin << min(st.failures-1, 10)
@@ -355,6 +363,9 @@ func UserMessage(err error) string {
 	}
 	return "Reading the data to export failed on the MeteorCloud side. It is retried automatically."
 }
+
+// BucketError marks err as being about the customer's bucket settings, so users see it.
+func BucketError(err error) error { return &bucketError{err: err} }
 
 // bucketError marks an error reaching the bucket (network, refused address).
 type bucketError struct{ err error }
