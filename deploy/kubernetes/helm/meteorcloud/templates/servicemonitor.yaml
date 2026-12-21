@@ -3,6 +3,7 @@
 {{- $components := list (dict "name" "backend" "port" "http") }}
 {{- if .Values.mqtt.enabled }}{{ $components = append $components (dict "name" "data-plane" "port" "http") }}{{ end }}
 {{- if .Values.dataApi.enabled }}{{ $components = append $components (dict "name" "data-api" "port" "ops") }}{{ end }}
+{{- if .Values.exports.enabled }}{{ $components = append $components (dict "name" "export-worker" "port" "api") }}{{ end }}
 {{- range $component := $components }}
 ---
 # job="{{ $component.name }}" matches the bundled rules and dashboards.

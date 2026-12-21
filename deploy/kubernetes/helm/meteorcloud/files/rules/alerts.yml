@@ -199,13 +199,13 @@ groups:
   - name: meteorcloud-data-exports
     rules:
       - alert: DataExportBehind
-        expr: max(meteorcloud_export_max_lag_seconds) > 6 * 3600
+        expr: max(meteorcloud_export_max_overdue_seconds) > 6 * 3600
         for: 30m
         labels:
           severity: warning
         annotations:
           summary: "A data export is more than 6 hours behind"
-          description: "The oldest app data not exported yet is {{ $value | humanizeDuration }} old."
+          description: "The oldest due window has waited {{ $value | humanizeDuration }} past its close."
           runbook: "docs/observability.md#dataexportbehind"
       - alert: DataExportIncomplete
         expr: sum(increase(meteorcloud_export_windows_total{result="incomplete"}[1h])) > 0

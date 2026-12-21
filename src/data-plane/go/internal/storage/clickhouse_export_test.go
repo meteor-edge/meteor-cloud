@@ -90,7 +90,7 @@ func TestClickHouseRetentionWaitsForExports(t *testing.T) {
 	if _, err := ch.InsertEvents(ctx, retentionEvents(org)); err != nil {
 		t.Fatal(err)
 	}
-	if h, err := ch.exportHold(ctx); err != nil || h != nil {
+	if h, err := ch.exportHold(ctx, time.Now().Add(-time.Hour)); err != nil || h != nil {
 		t.Fatalf("no hold yet: %v %v", h, err)
 	}
 	// app-old (received Aug 1) is not exported yet; a long grace keeps its week.
@@ -98,7 +98,7 @@ func TestClickHouseRetentionWaitsForExports(t *testing.T) {
 	if err := ch.SetExportHold(ctx, &notYet); err != nil {
 		t.Fatal(err)
 	}
-	if h, err := ch.exportHold(ctx); err != nil || h == nil || !h.Equal(notYet) {
+	if h, err := ch.exportHold(ctx, time.Now().Add(-time.Hour)); err != nil || h == nil || !h.Equal(notYet) {
 		t.Fatalf("hold %v %v", h, err)
 	}
 	r := DefaultRetention()
@@ -121,11 +121,15 @@ func TestClickHouseRetentionWaitsForExports(t *testing.T) {
 	if got := fmt.Sprint(remaining(t, ch, org)); strings.Contains(got, "app-old") {
 		t.Fatalf("app-old kept past grace: %s", got)
 	}
-	// A cleared hold (no export runs) and a hold past the data change nothing else.
+	// A hold not refreshed within the grace period is ignored (worker removed).
+	if h, err := ch.exportHold(ctx, time.Now().Add(time.Hour)); err != nil || h != nil {
+		t.Fatalf("stale hold still used: %v %v", h, err)
+	}
+	// A cleared hold (no export runs).
 	if err := ch.SetExportHold(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if h, err := ch.exportHold(ctx); err != nil || h != nil {
+	if h, err := ch.exportHold(ctx, time.Now().Add(-time.Hour)); err != nil || h != nil {
 		t.Fatalf("cleared hold: %v %v", h, err)
 	}
 }

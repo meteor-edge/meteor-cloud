@@ -136,12 +136,15 @@ func (c *ClickHouse) SetExportHold(ctx context.Context, until *time.Time) error 
 		value+", now64(6))", params, nil)
 }
 
-// exportHold returns the recorded hold, nil when there is none.
-func (c *ClickHouse) exportHold(ctx context.Context) (*time.Time, error) {
+// exportHold returns the recorded hold, nil when there is none or it was last
+// written before notBefore (the export-worker was removed or has stopped: a hold
+// must not keep data longer for ever).
+func (c *ClickHouse) exportHold(ctx context.Context, notBefore time.Time) (*time.Time, error) {
 	var out *time.Time
 	err := c.query(ctx, `SELECT toInt64(toUnixTimestamp64Micro(assumeNotNull(h))) AS us, isNull(h) AS none
-		FROM (SELECT argMax(tuple(hold_until), updated_at).1 AS h, count() AS n FROM `+c.database+`.export_hold) WHERE n > 0`,
-		nil, func(line []byte) error {
+		FROM (SELECT argMax(tuple(hold_until), updated_at).1 AS h, max(updated_at) AS at, count() AS n FROM `+c.database+`.export_hold)
+		WHERE n > 0 AND at >= {since:DateTime64(6, 'UTC')}`,
+		map[string]string{"since": chTime(notBefore)}, func(line []byte) error {
 			var r struct {
 				US   int64 `json:"us"`
 				None uint8 `json:"none"`

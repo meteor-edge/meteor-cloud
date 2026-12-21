@@ -51,7 +51,7 @@ The `export-worker` binary is in the data-api image. It needs ClickHouse (it rea
 | `EXPORT_ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow buckets on private or loopback addresses (LAN installs, MinIO for tests) |
 | `EXPORT_ALLOW_CIDRS` | empty | Or allow only these private ranges, comma separated |
 
-Metrics on `:8096/metrics` (no organization labels): `meteorcloud_export_windows_total`, `_rows_total`, `_bytes_total`, `_files_total`, `_running`, `_max_lag_seconds` (oldest closed window not yet exported), `_snapshot_errors_total`, `_destination_tests_total`.
+Metrics on `:8096/metrics` (no organization labels): `meteorcloud_export_windows_total`, `_rows_total`, `_bytes_total`, `_files_total`, `_running`, `_max_overdue_seconds` (how long the oldest due window has waited; 0 when up to date), `_snapshot_errors_total`, `_destination_tests_total`.
 
 ## What lands in the bucket
 

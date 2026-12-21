@@ -32,6 +32,7 @@ from app.exports.schemas import (
     ExportUpdate,
     WorkerDestination,
     WorkerExport,
+    WorkerHold,
 )
 from app.exports.worker_client import ExportWorkerClient
 from app.identity.models import User
@@ -418,6 +419,10 @@ class ExportService:
         row = self._export(organization_id, export_id)
         if from_time.tzinfo is None:
             from_time = from_time.replace(tzinfo=UTC)
+        # Files are named per whole window: start at the window that holds from_time.
+        from_time = from_time.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        if row.schedule == "daily":
+            from_time = from_time.replace(hour=0)
         if row.exported_until is None or from_time >= row.exported_until:
             raise ConflictError(
                 "export_nothing_to_reexport",
@@ -425,9 +430,14 @@ class ExportService:
             )
         if from_time < row.start_at:
             raise ConflictError("export_before_start", "That is before the export's start time.")
-        row.exported_until = from_time
-        row.generation = row.generation + 1
-        self._record("export.reexport", actor, row, from_time=from_time.isoformat(), generation=row.generation)
+        # One statement: two re-exports at once each get their own generation.
+        generation = self.session.execute(
+            update(DataExport)
+            .where(DataExport.id == row.id)
+            .values(exported_until=from_time, generation=DataExport.generation + 1)
+            .returning(DataExport.generation)
+        ).scalar_one()
+        self._record("export.reexport", actor, row, from_time=from_time.isoformat(), generation=generation)
         self.session.commit()
         self.session.refresh(row)
         return row
@@ -451,6 +461,7 @@ class ExportService:
             .order_by(DataExport.id)
         ).all()
         exports: list[WorkerExport] = []
+        holds: list[WorkerHold] = []
         unreadable: set[uuid.UUID] = set()
         for export, destination in rows:
             try:
@@ -458,6 +469,7 @@ class ExportService:
             except AppError:
                 # The export cannot run until someone enters the key again: say so where users look.
                 unreadable.add(export.id)
+                holds.append(WorkerHold(id=export.id, since=export.exported_until or export.start_at))
                 destination.last_test_ok = False
                 destination.last_test_error = "The stored secret key cannot be read. Enter it again."
                 export.state = "failing"
@@ -491,9 +503,11 @@ class ExportService:
         digest = hashlib.sha256()
         for item in exports:
             digest.update(json.dumps(item.model_dump(mode="json", exclude={"exported_until"}), sort_keys=True).encode())
+        for hold in holds:
+            digest.update(json.dumps(hold.model_dump(mode="json"), sort_keys=True).encode())
         if unreadable:
             self.session.commit()
-        return ExportsSnapshot(version=digest.hexdigest()[:32], generated_at=_now(), exports=exports)
+        return ExportsSnapshot(version=digest.hexdigest()[:32], generated_at=_now(), exports=exports, holds=holds)
 
     def report_progress(self, export_id: uuid.UUID, payload: ExportProgress) -> None:
         """Conditional statements, so a pause at the same moment is never overwritten."""

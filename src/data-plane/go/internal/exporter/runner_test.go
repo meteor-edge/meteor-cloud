@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"meteorcloud/dataplane/internal/objstore"
 	"meteorcloud/dataplane/internal/storage"
@@ -475,5 +476,40 @@ func TestReexportStartsAgainFromTheMovedWatermark(t *testing.T) {
 	r.Pass(context.Background())
 	if fmt.Sprint(rep.progress) != "[exp-00000001 09:00 rows=1 files=1 exp-00000001 10:00 rows=1 files=1]" {
 		t.Fatalf("after re-export: %v", rep.progress)
+	}
+}
+
+func TestHoldIncludesExportsTheWorkerCannotRun(t *testing.T) {
+	r, src, _, rep := setup(t0.Add(3*time.Hour), export("exp-00000001", t0))
+	rep.snap.Holds = []Hold{{ID: "exp-unreadable", Since: t0.Add(-48 * time.Hour)}}
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background())
+	if last := src.holds[len(src.holds)-1]; last != "12-19T08" {
+		t.Fatalf("holds %v", src.holds)
+	}
+}
+
+func TestOverdueIsZeroForAHealthyDailyExport(t *testing.T) {
+	gauge := func(r *Runner) float64 {
+		return testutil.ToFloat64(r.Metrics.maxLag)
+	}
+	day := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	daily := export("exp-00000001", day.Add(-24*time.Hour))
+	daily.Schedule = "daily"
+	// Noon: yesterday is written, today is not due yet.
+	r, src, _, _ := setup(day.Add(12*time.Hour), daily)
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background())
+	if got := gauge(r); got != 0 {
+		t.Fatalf("healthy daily export overdue %v", got)
+	}
+	// Nothing written since the start (the bucket fails): the first day closed at
+	// 00:15 two days ago, 49 hours before now.
+	r, src, bucket, _ := setup(day.Add(48*time.Hour+15*time.Minute+time.Hour), daily)
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	bucket.fail = errors.New("down")
+	r.Pass(context.Background())
+	if got := gauge(r); got != (49 * time.Hour).Seconds() {
+		t.Fatalf("overdue %v", got)
 	}
 }

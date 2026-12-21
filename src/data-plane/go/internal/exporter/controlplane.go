@@ -46,6 +46,15 @@ type Export struct {
 type Snapshot struct {
 	Version string   `json:"version"`
 	Exports []Export `json:"exports"`
+	// Holds are running exports the worker cannot run now (their key is unreadable):
+	// retention still waits for what they have not written.
+	Holds []Hold `json:"holds"`
+}
+
+// Hold is a running export the worker cannot run: everything received before Since is exported.
+type Hold struct {
+	ID    string    `json:"id"`
+	Since time.Time `json:"since"`
 }
 
 // TokenHeader carries EXPORT_WORKER_TOKEN between the control plane and the worker.

@@ -281,12 +281,20 @@ class WorkerExport(BaseModel):
     destination: WorkerDestination
 
 
+class WorkerHold(BaseModel):
+    id: uuid.UUID
+    # Everything received before this is exported.
+    since: datetime
+
+
 class ExportsSnapshot(BaseModel):
     """Exports the worker runs: active ones, and failing ones it keeps retrying."""
 
     version: str
     generated_at: datetime
     exports: list[WorkerExport]
+    # Running exports the worker cannot run now (unreadable key): retention still waits for them.
+    holds: list[WorkerHold] = Field(default_factory=list)
 
 
 class ExportProgress(BaseModel):

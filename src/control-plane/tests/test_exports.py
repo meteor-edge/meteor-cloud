@@ -499,7 +499,8 @@ def test_reexport_moves_the_watermark_back_and_ignores_old_reports(
     early = client.post(f"{url}/reexport", headers=headers, json={"from": (start - timedelta(days=1)).isoformat()})
     assert early.status_code == 409 and early.json()["error"]["code"] == "export_before_start"
 
-    again = client.post(f"{url}/reexport", headers=headers, json={"from": "2026-12-21T02:00:00Z"})
+    # Not on an hour: starts at the hour that holds it (files are named per window).
+    again = client.post(f"{url}/reexport", headers=headers, json={"from": "2026-12-21T02:30:00Z"})
     assert again.status_code == 200
     body = again.json()
     assert body["generation"] == 1 and body["exported_until"].startswith("2026-12-21T02:00:00")
@@ -514,3 +515,15 @@ def test_reexport_moves_the_watermark_back_and_ignores_old_reports(
     client.post(progress_url, headers=INTERNAL, json=current)
     assert client.get(url, headers=headers).json()["exported_until"].startswith("2026-12-21T03:00:00")
     assert _audit_count(db_session, "export.reexport") == 1
+
+
+def test_unreadable_key_still_holds_retention(client: TestClient, db_session: Session, worker: FakeWorker) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    export = _export(client, org, headers, destination["id"], activate=True)
+    row = db_session.get(ExportDestination, uuid.UUID(destination["id"]))
+    row.secret_sealed = b"\x01" + b"0" * 40
+    db_session.commit()
+    snap = _snapshot(client)
+    assert snap["exports"] == []
+    assert [h["id"] for h in snap["holds"]] == [export["id"]]

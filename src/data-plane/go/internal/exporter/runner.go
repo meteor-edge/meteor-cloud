@@ -115,7 +115,7 @@ func (r *Runner) Pass(ctx context.Context) {
 	sort.Slice(exports, func(i, j int) bool { return exports[i].ID < exports[j].ID })
 	r.forget(exports)
 	r.Metrics.running.Set(float64(len(exports)))
-	r.setHold(ctx, exports)
+	r.setHold(ctx, exports, snap.Holds)
 
 	workers := max(r.Cfg.Concurrency, 1)
 	sem := make(chan struct{}, workers)
@@ -137,14 +137,19 @@ func (r *Runner) Pass(ctx context.Context) {
 	}
 	wg.Wait()
 	r.updateLag(exports)
-	r.setHold(ctx, exports)
+	r.setHold(ctx, exports, snap.Holds)
 }
 
 // setHold records the oldest data a running export has not written, so the
 // retention job keeps it (up to its grace period). A failed write only delays
 // the hold's update; the next pass writes it again.
-func (r *Runner) setHold(ctx context.Context, exports []Export) {
+func (r *Runner) setHold(ctx context.Context, exports []Export, holds []Hold) {
 	var hold *time.Time
+	for _, h := range holds {
+		if since := h.Since.UTC(); hold == nil || since.Before(*hold) {
+			hold = &since
+		}
+	}
 	for i := range exports {
 		st := r.stateOf(&exports[i])
 		r.mu.Lock()
@@ -459,7 +464,10 @@ func (r *Runner) updateLag(exports []Export) {
 	var worst time.Duration
 	for _, e := range exports {
 		if st := r.state[e.ID]; st != nil {
-			if lag := now.Sub(st.until); lag > worst {
+			// The next window is due once it ended and closed; overdue is the wait past that
+			// (a daily export is not "behind" at noon). A re-export counts until caught up.
+			due := Floor(st.until, e.Schedule).Add(Length(e.Schedule)).Add(r.Cfg.CloseDelay)
+			if lag := now.Sub(due); lag > worst {
 				worst = lag
 			}
 		}

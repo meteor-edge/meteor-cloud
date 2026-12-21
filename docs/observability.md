@@ -368,8 +368,9 @@ At the trend of the last 6 hours, a filesystem fills within 24 hours. Same cause
 
 ### DataExportBehind
 
-The export-worker has not written app data that is more than 6 hours old (an hourly export
-is normally about 1h15m behind). Look at the exports in the console or `GET .../exports`:
+A window of some data export closed more than 6 hours ago and is still not written
+(`meteorcloud_export_max_overdue_seconds`; 0 when every export is up to date). Right after a
+re-export from far back it fires until the worker has caught up (24 windows per pass). Look at the exports in the console or `GET .../exports`:
 a `failing` export shows the bucket's error in `last_error` (wrong keys, bucket gone, quota).
 If none is failing, check the worker's logs and `meteorcloud_export_windows_total{result="failed"}`;
 ClickHouse trouble shows there. Retention keeps app data an extra

@@ -421,7 +421,8 @@ func (c *ClickHouse) Expire(ctx context.Context, r Retention, now time.Time) (Ex
 	if rerr != nil {
 		rerr = fmt.Errorf("hourly metrics: %w", rerr)
 	}
-	hold, herr := c.exportHold(ctx)
+	// A hold the worker has not refreshed for the grace period is ignored.
+	hold, herr := c.exportHold(ctx, now.Add(-time.Duration(max(r.ExportGraceDays, 1))*24*time.Hour))
 	if herr != nil {
 		// Unknown: keep app events this run rather than drop something not exported.
 		herr = fmt.Errorf("export hold: %w", herr)
