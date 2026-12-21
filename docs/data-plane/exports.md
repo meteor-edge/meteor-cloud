@@ -74,7 +74,9 @@ Columns: `event_id`, `organization_id`, `application_id`, `application`, `device
 
 With `"format": "csv"` each data file is `part-…-000.csv.gz` (gzip, content type `application/gzip`) in the same folders, with the same columns in the same order and a header row. Strings are quoted; a null is an empty field, so an empty string is `""`. Timestamps look like `2026-12-21 06:00:00.000000` (UTC), and `data` is the payload as a JSON string. CSV has no column types: tell your loader the types (the manifest's `columns` and `fields`), or use Parquet. Manifests say `"file_format": "csv"`.
 
-The format is fixed once files are written (code `export_format_locked`): readers pick files by folder or extension, so formats never mix in one export. Create another export, ideally with its own bucket prefix, for the other format. An export-worker older than this feature ignores `format` and writes Parquet; upgrade it first.
+The format can only change while the export is a draft (code `export_format_locked`): readers pick files by folder or extension, so formats never mix in one export. Create another export, ideally with its own bucket prefix, for the other format. An export-worker older than this feature ignores `format` and writes Parquet; upgrade it first.
+
+Values are written as sent: a string from a device that starts with `=`, `+`, `-` or `@` can run as a formula when the file is opened in a spreadsheet. Open untrusted exports in a spreadsheet only through its import dialog with text columns.
 
 Quick read in DuckDB: `SELECT * FROM read_csv('s3://acme-iot/meteorcloud/meteorcloud/v1/app_events/**/*.csv.gz', hive_partitioning = true)`. pandas: `pd.read_csv("part-….csv.gz")` (gzip is detected from the name).
 

@@ -440,15 +440,15 @@ class ExportService:
                 row.exported_until = row.exported_until.replace(hour=0, minute=0, second=0, microsecond=0)
             row.schedule = payload.schedule
         if payload.format is not None and payload.format != row.format:
-            if row.files_total > 0:
-                # One format per file tree: readers pick files by folder or extension.
+            if row.state != "draft":
+                # One format per file tree: readers pick files by folder or extension. Once an export
+                # has run, a window may be on its way in the old format, so only drafts can change.
                 raise ConflictError(
                     "export_format_locked",
-                    "The file format cannot change once files are written. Create a new export instead.",
+                    "The file format can only change before the export is first switched on. "
+                    "Create a new export instead.",
                 )
             row.format = payload.format
-            # A window started in the old format is ignored when it reports, and written again.
-            row.generation = row.generation + 1
         if payload.name is not None:
             row.name = payload.name.strip()
         try:

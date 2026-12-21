@@ -692,12 +692,11 @@ def test_csv_format_reaches_the_worker_and_locks_once_files_are_written(
     url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
     bad = client.patch(url, headers=headers, json={"format": "json"})
     assert bad.status_code == 422
-    # No files yet: the format can still change, and windows already started are written again.
-    switched = client.patch(url, headers=headers, json={"format": "parquet"}).json()
-    assert switched["format"] == "parquet" and switched["generation"] == export["generation"] + 1
-    progress = {"exported_until": "2026-12-21T03:00:00Z", "rows": 1, "bytes": 1, "files": 1}
-    progress["generation"] = switched["generation"]
-    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=progress)
-    locked = client.patch(url, headers=headers, json={"format": "csv"})
+    # Switched on (a window may be on its way): the format is fixed, even with no files yet.
+    locked = client.patch(url, headers=headers, json={"format": "parquet"})
     assert locked.status_code == 409 and locked.json()["error"]["code"] == "export_format_locked"
-    assert client.patch(url, headers=headers, json={"format": "parquet"}).status_code == 200
+    assert client.patch(url, headers=headers, json={"format": "csv"}).status_code == 200
+    # A draft can still change it.
+    draft = _export(client, org, headers, destination["id"], name="draft", format="csv")
+    draft_url = f"/api/v1/organizations/{org.id}/exports/{draft['id']}"
+    assert client.patch(draft_url, headers=headers, json={"format": "parquet"}).json()["format"] == "parquet"
