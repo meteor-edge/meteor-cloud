@@ -197,6 +197,8 @@ class ApplicationService:
                 DataExport.application_ids.contains([str(row.id)]),
             )
             # Locked until commit: two deletions, or a deletion and an export edit, run one after the other.
+            # Ordered by id, like the snapshot, so two lockers never wait on each other in a circle.
+            .order_by(DataExport.id)
             .with_for_update()
             .execution_options(populate_existing=True)
         ).all()

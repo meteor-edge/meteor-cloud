@@ -299,6 +299,20 @@ class ExportService:
                 "Data export is not set up on this installation (EXPORT_WORKER_URL).",
                 status_code=503,
             )
+        if row.application_ids:
+            live = self.session.scalar(
+                select(func.count())
+                .select_from(Application)
+                .where(
+                    Application.organization_id == row.organization_id,
+                    Application.id.in_([uuid.UUID(a) for a in row.application_ids]),
+                )
+            )
+            if not live:
+                raise ConflictError(
+                    "export_applications_deleted",
+                    "Every application on this export was deleted. Choose applications before activating.",
+                )
         row.state = "active"
         row.last_error = None
 
@@ -368,6 +382,9 @@ class ExportService:
                     "export_schedule_locked",
                     "The schedule cannot change once files are written. Create a new export instead.",
                 )
+            if row.exported_until is not None and payload.schedule == "daily":
+                # Only empty windows so far: start again at midnight so daily windows stay whole days.
+                row.exported_until = row.exported_until.replace(hour=0, minute=0, second=0, microsecond=0)
             row.schedule = payload.schedule
         if payload.name is not None:
             row.name = payload.name.strip()
