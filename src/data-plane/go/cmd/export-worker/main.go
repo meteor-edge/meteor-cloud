@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"sync/atomic"
 	"time"
 
 	"meteorcloud/dataplane/internal/exporter"
@@ -62,15 +61,22 @@ func run() error {
 		return fmt.Errorf("EXPORT_ALLOW_CIDRS: %w", err)
 	}
 	chOpts := storage.ClickHouseOptions{
-		URL:          e.String("CLICKHOUSE_URL", "http://clickhouse:8123"),
-		Database:     e.String("CLICKHOUSE_DB", "meteorcloud"),
-		User:         e.String("CLICKHOUSE_USER", "default"),
-		Password:     e.Secret("CLICKHOUSE_PASSWORD"),
-		QueryTimeout: time.Minute,
+		URL:      e.String("CLICKHOUSE_URL", "http://clickhouse:8123"),
+		Database: e.String("CLICKHOUSE_DB", "meteorcloud"),
+		User:     e.String("CLICKHOUSE_USER", "default"),
+		Password: e.Secret("CLICKHOUSE_PASSWORD"),
+		// Listing a window's streams scans as much as the export itself: same limit.
+		QueryTimeout: cfg.QueryTimeout,
 	}
 	if e.Err != nil {
 		return e.Err
 	}
+	// Same setting as clickhouse-writer: windows older than this may already be gone.
+	retention, err := storage.RetentionFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	cfg.RetentionDays = retention.AppDays
 	if token == "" {
 		return errors.New("EXPORT_WORKER_TOKEN is required (the same value as on the control plane)")
 	}
@@ -94,14 +100,10 @@ func run() error {
 
 	reg := service.NewRegistry()
 	metrics := exporter.NewMetrics(reg)
-	var opened atomic.Pointer[storage.ClickHouse]
-	ops := service.Ops(addr, reg, func(ctx context.Context) map[string]error {
-		ch := opened.Load()
-		if ch == nil {
-			return map[string]error{"clickhouse": errors.New("not connected yet")}
-		}
-		return map[string]error{"clickhouse": ch.Ping(ctx)}
-	})
+	// Ready once serving: destination tests do not need ClickHouse, and ClickHouse
+	// trouble shows as failed windows (meteorcloud_export_windows_total) instead
+	// of probes restarting the worker.
+	ops := service.Ops(addr, reg, func(context.Context) map[string]error { return nil })
 	ops.Handler.(*http.ServeMux).Handle("POST /internal/exports/test-destination", &exporter.TestHandler{
 		Token: token, Metrics: metrics,
 		NewBucket: func(d exporter.Destination) (exporter.Checker, error) { return newClient(d) },
@@ -122,7 +124,6 @@ func run() error {
 		return err
 	}
 	defer ch.Close()
-	opened.Store(ch)
 
 	runner := &exporter.Runner{
 		Cfg: cfg, Source: ch, Metrics: metrics, Log: log, Now: time.Now,

@@ -29,6 +29,7 @@ type fakeSource struct {
 	groups  []storage.ExportGroup
 	queries []string
 	fail    error
+	grow    bool // every listing finds one row more (rows arriving during the export)
 }
 
 func (s *fakeSource) ExportGroups(_ context.Context, w storage.ExportWindow) ([]storage.ExportGroup, error) {
@@ -37,6 +38,11 @@ func (s *fakeSource) ExportGroups(_ context.Context, w storage.ExportWindow) ([]
 	s.queries = append(s.queries, fmt.Sprintf("groups %s %s-%s %v", w.OrganizationID, w.Start.Format("15"), w.End.Format("15"), w.ApplicationIDs))
 	if s.fail != nil {
 		return nil, s.fail
+	}
+	if s.grow {
+		out := append([]storage.ExportGroup(nil), s.groups...)
+		s.groups[0].Rows++
+		return out, nil
 	}
 	return s.groups, nil
 }
@@ -77,12 +83,23 @@ type fakeReporter struct {
 	snap     *Snapshot
 	progress []string
 	failures []string
+	snaps    int
+	// onProgress runs after each progress report (with the lock held).
+	onProgress func(r *fakeReporter)
 }
 
-func (r *fakeReporter) Snapshot(context.Context) (*Snapshot, error) { return r.snap, nil }
+func (r *fakeReporter) Snapshot(context.Context) (*Snapshot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.snaps++
+	return r.snap, nil
+}
 func (r *fakeReporter) Progress(_ context.Context, id string, until time.Time, rows, _, files int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.onProgress != nil {
+		defer r.onProgress(r)
+	}
 	r.progress = append(r.progress, fmt.Sprintf("%s %s rows=%d files=%d", id, until.Format("15:04"), rows, files))
 	return nil
 }
@@ -330,5 +347,78 @@ func TestControlPlaneClient(t *testing.T) {
 	}
 	if got[1] != `GET /internal/exports/snapshot "v1"` {
 		t.Fatalf("requests %v", got)
+	}
+}
+
+func TestPauseOrChangeStopsAPassAfterTheCurrentWindow(t *testing.T) {
+	for name, change := range map[string]func(*fakeReporter){
+		"paused": func(r *fakeReporter) { r.snap = &Snapshot{} },
+		"key rotated": func(r *fakeReporter) {
+			e := r.snap.Exports[0]
+			e.Destination.SecretAccessKey = "new"
+			r.snap = &Snapshot{Exports: []Export{e}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, src, _, rep := setup(t0.Add(6*time.Hour), export("exp-00000001", t0))
+			var clockMu sync.Mutex
+			clock := t0.Add(6 * time.Hour)
+			r.Now = func() time.Time { // a minute per call: every re-check reads the snapshot again
+				clockMu.Lock()
+				defer clockMu.Unlock()
+				clock = clock.Add(time.Minute)
+				return clock
+			}
+			src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+			rep.onProgress = change
+			r.Pass(context.Background())
+			if len(rep.progress) != 1 {
+				t.Fatalf("windows written after the change: %v", rep.progress)
+			}
+		})
+	}
+	// Unchanged: the whole backlog in one pass, and the snapshot is not re-read for every window.
+	r, src, _, rep := setup(t0.Add(6*time.Hour), export("exp-00000001", t0))
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background())
+	if len(rep.progress) != 5 || rep.snaps != 1 {
+		t.Fatalf("progress %v, snapshot reads %d", rep.progress, rep.snaps)
+	}
+}
+
+func TestRowsArrivingDuringTheExportRetryTheWindow(t *testing.T) {
+	r, src, bucket, rep := setup(t0.Add(75*time.Minute), export("exp-00000001", t0))
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 150}}
+	src.grow = true
+	r.Pass(context.Background())
+	if len(rep.progress) != 0 || len(rep.failures) != 1 {
+		t.Fatalf("progress %v failures %v", rep.progress, rep.failures)
+	}
+	for key := range bucket.objects {
+		if strings.HasSuffix(key, "manifest.json") {
+			t.Fatalf("manifest written for a changed window: %s", key)
+		}
+	}
+}
+
+func TestWindowsOlderThanRetentionAreMarkedIncomplete(t *testing.T) {
+	now := t0.Add(10 * 24 * time.Hour)
+	r, src, bucket, _ := setup(now, export("exp-00000001", now.Add(-7*24*time.Hour-2*time.Hour)))
+	r.Cfg.RetentionDays = 7
+	r.Cfg.MaxWindowsPerPass = 3
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background())
+	var complete []bool
+	for _, key := range bucket.order {
+		if strings.HasSuffix(key, "manifest.json") {
+			var m Manifest
+			if err := json.Unmarshal(bucket.objects[key], &m); err != nil {
+				t.Fatal(err)
+			}
+			complete = append(complete, m.Complete)
+		}
+	}
+	if fmt.Sprint(complete) != "[false false true]" {
+		t.Fatalf("complete flags %v", complete)
 	}
 }

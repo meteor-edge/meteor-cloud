@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -51,6 +52,12 @@ type Config struct {
 	QueryTimeout time.Duration
 	// RetryMin and RetryMax bound the wait before a failing export is tried again.
 	RetryMin, RetryMax time.Duration
+	// RetentionDays is how long app events are kept (DATAPLANE_RETENTION_APP_DAYS, 0: forever).
+	// Windows older than that are still written, but their manifest says they may be incomplete.
+	RetentionDays int
+	// RecheckEvery is how often, at most, a running export re-reads the snapshot between
+	// windows, so a pause, delete or change stops it after the current window (default 5s).
+	RecheckEvery time.Duration
 }
 
 // Runner exports due windows of every running export.
@@ -65,7 +72,11 @@ type Runner struct {
 
 	mu    sync.Mutex
 	state map[string]*exportState
-	snap  *Snapshot
+
+	snapMu  sync.Mutex // serializes snapshot reads (the client keeps the ETag)
+	snap    *Snapshot
+	snapAt  time.Time
+	snapErr error
 }
 
 type exportState struct {
@@ -90,16 +101,13 @@ func (r *Runner) Run(ctx context.Context, interval time.Duration) {
 
 // Pass refreshes the snapshot and exports what is due.
 func (r *Runner) Pass(ctx context.Context) {
-	snap, err := r.Reporter.Snapshot(ctx)
+	snap, err := r.snapshot(ctx, 0)
 	if err != nil {
-		r.Log.Warn("export snapshot", "error", err.Error())
-		r.Metrics.snapshotErrors.Inc()
-		if r.snap == nil {
+		if snap == nil {
 			return
 		}
-		snap = r.snap // keep running what we knew
+		// keep running what we knew
 	}
-	r.snap = snap
 	exports := append([]Export(nil), snap.Exports...)
 	sort.Slice(exports, func(i, j int) bool { return exports[i].ID < exports[j].ID })
 	r.forget(exports)
@@ -125,6 +133,51 @@ func (r *Runner) Pass(ctx context.Context) {
 	}
 	wg.Wait()
 	r.updateLag(exports)
+}
+
+// snapshot returns the control plane's snapshot, read again when the last read is
+// older than maxAge. On a failed read it returns the last good one with the error.
+func (r *Runner) snapshot(ctx context.Context, maxAge time.Duration) (*Snapshot, error) {
+	r.snapMu.Lock()
+	defer r.snapMu.Unlock()
+	now := r.Now()
+	if r.snap != nil && maxAge > 0 && now.Sub(r.snapAt) < maxAge {
+		return r.snap, r.snapErr
+	}
+	snap, err := r.Reporter.Snapshot(ctx)
+	r.snapAt, r.snapErr = now, err
+	if err != nil {
+		r.Log.Warn("export snapshot", "error", err.Error())
+		r.Metrics.snapshotErrors.Inc()
+		return r.snap, err
+	}
+	r.snap = snap
+	return snap, nil
+}
+
+// current reports whether e still runs unchanged: paused, deleted or edited
+// exports stop after the window in progress.
+func (r *Runner) current(ctx context.Context, e *Export) bool {
+	every := r.Cfg.RecheckEvery
+	if every <= 0 {
+		every = 5 * time.Second
+	}
+	snap, err := r.snapshot(ctx, every)
+	if err != nil || snap == nil {
+		return true // control plane unreachable: keep going with what we know
+	}
+	for i := range snap.Exports {
+		if snap.Exports[i].ID == e.ID {
+			return sameDefinition(&snap.Exports[i], e)
+		}
+	}
+	return false
+}
+
+func sameDefinition(a, b *Export) bool {
+	return a.OrganizationID == b.OrganizationID && a.DestinationID == b.DestinationID &&
+		a.Schedule == b.Schedule && a.StartAt.Equal(b.StartAt) && a.Destination == b.Destination &&
+		slices.Equal(a.ApplicationIDs, b.ApplicationIDs) && slices.Equal(a.Streams, b.Streams)
 }
 
 func (r *Runner) forget(running []Export) {
@@ -196,8 +249,12 @@ func (r *Runner) runExport(ctx context.Context, e *Export) {
 		r.fail(ctx, e, st, now, err)
 		return
 	}
-	for _, w := range windows {
+	for i, w := range windows {
 		if ctx.Err() != nil {
+			return
+		}
+		if i > 0 && !r.current(ctx, e) {
+			r.Log.Info("export changed or stopped, ending its pass", "export_id", e.ID)
 			return
 		}
 		res, err := r.exportWindow(ctx, e, bucket, w)
@@ -209,7 +266,13 @@ func (r *Runner) runExport(ctx context.Context, e *Export) {
 			r.fail(ctx, e, st, now, err)
 			return
 		}
-		r.Metrics.windows.WithLabelValues("written").Inc()
+		if res.Complete {
+			r.Metrics.windows.WithLabelValues("written").Inc()
+		} else {
+			r.Metrics.windows.WithLabelValues("incomplete").Inc()
+			r.Log.Warn("export window older than app retention, rows may be missing", "export_id", e.ID,
+				"organization_id", e.OrganizationID, "window_start", w.Start, "retention_days", r.Cfg.RetentionDays)
+		}
 		r.Metrics.rows.Add(float64(res.Rows))
 		r.Metrics.bytes.Add(float64(res.Bytes))
 		r.Metrics.files.Add(float64(len(res.Files)))
@@ -289,8 +352,15 @@ type Manifest struct {
 	Rows           int64          `json:"rows"`
 	Bytes          int64          `json:"bytes"`
 	Files          []ManifestFile `json:"files"`
-	WrittenAt      time.Time      `json:"written_at"`
+	// Complete is false when the window is older than the app retention period
+	// when it was written: rows may have been deleted before they were exported.
+	Complete  bool      `json:"complete"`
+	WrittenAt time.Time `json:"written_at"`
 }
+
+// errWindowChanged: rows arrived in a window while it was written (page
+// boundaries may have moved). Retried; the same file names are overwritten.
+var errWindowChanged = errors.New("window received rows while it was exported")
 
 func (r *Runner) exportWindow(ctx context.Context, e *Export, bucket Bucket, w Window) (*Manifest, error) {
 	sel := storage.ExportWindow{OrganizationID: e.OrganizationID, ApplicationIDs: e.ApplicationIDs, Start: w.Start, End: w.End}
@@ -300,7 +370,10 @@ func (r *Runner) exportWindow(ctx context.Context, e *Export, bucket Bucket, w W
 	}
 	m := &Manifest{FormatVersion: 1, Schema: "meteorcloud.app_events.v1", Columns: storage.ExportColumns,
 		ExportID: e.ID, OrganizationID: e.OrganizationID, Schedule: e.Schedule, WindowStart: w.Start, WindowEnd: w.End,
-		Files: []ManifestFile{}}
+		Files: []ManifestFile{}, Complete: true}
+	if days := r.Cfg.RetentionDays; days > 0 && w.Start.Before(r.Now().UTC().Add(-time.Duration(days)*24*time.Hour)) {
+		m.Complete = false
+	}
 	per := r.Cfg.RowsPerFile
 	if per <= 0 {
 		per = 1_000_000
@@ -331,6 +404,15 @@ func (r *Runner) exportWindow(ctx context.Context, e *Export, bucket Bucket, w W
 			m.Bytes += written
 		}
 	}
+	// Count again: a row inserted meanwhile shifts the pages (LIMIT/OFFSET), so a
+	// changed count means files may hold a row twice or miss one. Write it again.
+	again, err := r.Source.ExportGroups(ctx, sel)
+	if err != nil {
+		return nil, fmt.Errorf("list window: %w", err)
+	}
+	if !sameCounts(groups, again) {
+		return nil, errWindowChanged
+	}
 	m.WrittenAt = r.Now().UTC()
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
@@ -355,4 +437,10 @@ func (r *Runner) updateLag(exports []Export) {
 		}
 	}
 	r.Metrics.maxLag.Set(worst.Seconds())
+}
+
+func sameCounts(a, b []storage.ExportGroup) bool {
+	return slices.EqualFunc(a, b, func(x, y storage.ExportGroup) bool {
+		return x.ApplicationID == y.ApplicationID && x.Stream == y.Stream && x.Rows == y.Rows
+	})
 }

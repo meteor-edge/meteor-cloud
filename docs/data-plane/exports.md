@@ -62,6 +62,14 @@ Each window (one UTC hour or day of `received_at`) is exported once it has close
 
 Columns: `event_id`, `organization_id`, `application_id`, `application`, `device_id` (null for cloud applications), `environment`, `stream`, `type`, `ts`, `received_at`, `seq`, `schema_version`, `data` (the payload as a JSON string). Files are zstd-compressed. File names are fixed per window, so a retried window overwrites the same files and is never duplicated; read a window only once its manifest exists.
 
+Limits worth knowing:
+
+- Rows that reach ClickHouse more than `EXPORT_CLOSE_DELAY` after their window ended are not exported (the window is already written). Raise the delay if ingestion can lag that much.
+- A window older than the app retention period (`DATAPLANE_RETENTION_APP_DAYS`) when it is written, for example a backfill or an export that failed for weeks, is still written, but its manifest has `"complete": false`: some rows may have been deleted first.
+- If rows arrive in a window while it is written, the worker writes it again later (same file names).
+- A pause, delete or edit (bucket, keys, applications, streams) takes effect after the window in progress.
+- The schedule cannot change once files are written (the partition layout differs); create a new export instead.
+
 ```sql
 -- DuckDB
 SELECT stream, avg(CAST(json_extract(data, '$.temp') AS DOUBLE))
