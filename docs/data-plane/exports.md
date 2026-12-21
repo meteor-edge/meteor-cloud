@@ -2,7 +2,7 @@
 
 An organization can export what its applications send (app SDK data) to **Parquet files in its own S3-compatible bucket**, hourly or daily. Analysts load or query the files in any warehouse or query engine, and data scientists train models on them. Exports are off until an owner or admin turns one on.
 
-Status: the control-plane API is in place. The `export-worker` that writes the files, the retention check and the console page follow (issue #271).
+Status: the control-plane API and the `export-worker` are in place. The retention check, backfill of a range, the console page and typed columns follow (issue #271).
 
 ## Set up an export (API)
 
@@ -29,3 +29,44 @@ Owners and admins (`export.manage`) manage exports; every member with `export.re
 3. **Control it:** `POST .../exports/{id}/activate` (draft or paused to active), `POST .../exports/{id}/pause`, `PATCH .../exports/{id}`, `DELETE .../exports/{id}`. Files already in the bucket stay there. A destination in use cannot be deleted.
 
 States: `draft` (saved, not running), `active`, `paused`, `failing` (the last window failed; `last_error` says why, and the worker keeps retrying). `exported_until`, `rows_total`, `bytes_total` and `files_total` show progress. Every change is in the audit log.
+
+## Run the export-worker (operators)
+
+The `export-worker` binary is in the data-api image. It needs ClickHouse (it reads app data there) and a token shared only with the control plane.
+
+- **Compose:** set `EXPORT_WORKER_TOKEN` (random, 32+ characters) and `EXPORT_WORKER_URL=http://export-worker:8096` in `.env`, then start with the `export` profile (`COMPOSE_PROFILES=...,export`).
+- **Helm:** `exports.enabled: true` with `clickhouse.enabled` or `clickhouse.external.url`. The chart generates the token and sets `EXPORT_WORKER_URL`.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `EXPORT_CLOSE_DELAY` | `15m` | A window is exported this long after it ends, so late events land in it |
+| `EXPORT_CONCURRENCY` | `2` | Exports worked on at the same time |
+| `EXPORT_MAX_WINDOWS_PER_PASS` | `24` | Windows per export per pass (backfills catch up over several passes) |
+| `EXPORT_ROWS_PER_FILE` | `1000000` | Rows per Parquet file |
+| `EXPORT_POLL_INTERVAL` | `30s` | How often the worker reads the export list |
+| `EXPORT_RETRY_MIN` / `EXPORT_RETRY_MAX` | `1m` / `1h` | Backoff after a failed window |
+| `EXPORT_PART_SIZE_MIB` | `16` | Multipart upload part size (5 to 512) |
+| `EXPORT_ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow buckets on private or loopback addresses (LAN installs, MinIO for tests) |
+| `EXPORT_ALLOW_CIDRS` | empty | Or allow only these private ranges, comma separated |
+
+Metrics on `:8096/metrics` (no organization labels): `meteorcloud_export_windows_total`, `_rows_total`, `_bytes_total`, `_files_total`, `_running`, `_max_lag_seconds` (oldest closed window not yet exported), `_snapshot_errors_total`, `_destination_tests_total`.
+
+## What lands in the bucket
+
+Each window (one UTC hour or day of `received_at`) is exported once it has closed. Files per application and stream, Hive-style partitions, then a manifest written last:
+
+```
+<prefix>/meteorcloud/v1/app_events/org=<org>/app=<app>/stream=<stream>/dt=2026-12-21/hour=06/part-<export>-20261221T06-000.parquet
+<prefix>/meteorcloud/v1/_manifests/export=<export>/dt=2026-12-21/hour=06/manifest.json
+```
+
+Columns: `event_id`, `organization_id`, `application_id`, `application`, `device_id` (null for cloud applications), `environment`, `stream`, `type`, `ts`, `received_at`, `seq`, `schema_version`, `data` (the payload as a JSON string). Files are zstd-compressed. File names are fixed per window, so a retried window overwrites the same files and is never duplicated; read a window only once its manifest exists.
+
+```sql
+-- DuckDB
+SELECT stream, avg(CAST(json_extract(data, '$.temp') AS DOUBLE))
+FROM read_parquet('s3://acme-iot/meteorcloud/meteorcloud/v1/app_events/**/*.parquet', hive_partitioning = true)
+GROUP BY stream;
+```
+
+End-to-end check against MinIO and ClickHouse: `python3 scripts/export-e2e.py --worker <path to export-worker>` (see the script's header for the containers it expects).

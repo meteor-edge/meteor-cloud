@@ -422,6 +422,10 @@ helm-lint: ## Lint the Helm chart and render it with every values file
 		--set mqtt.enabled=true,mqtt.tls.existingSecret=ci,mqtt.publicHost=mqtt.example.com \
 		--set nats.enabled=true,clickhouse.enabled=true,dataApi.enabled=true,dataApi.appEventsNats=true | grep -q 'DATAPLANE_APP_EVENTS_NATS'
 	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml --set dataApi.enabled=true,dataApi.appEventsNats=true > /dev/null 2>&1
+	@# Data exports: export-worker rendered with ClickHouse, refused without it.
+	helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml --set exports.enabled=true,clickhouse.enabled=true \
+		| grep -q 'EXPORT_WORKER_URL'
+	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml --set exports.enabled=true > /dev/null 2>&1
 	@# Bundled PostgreSQL backup CronJob.
 	helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml --set postgresql.bundled.backup.enabled=true \
 		| grep -q 'kind: CronJob'

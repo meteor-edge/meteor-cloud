@@ -1,0 +1,146 @@
+// Command export-worker writes data exports: each running export's application
+// events, one closed time window at a time, as Parquet files in the customer's
+// S3-compatible bucket (docs/data-plane/exports.md). It reads ClickHouse and the
+// control plane's export snapshot, and serves the destination test the control
+// plane calls before it saves a bucket.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	"meteorcloud/dataplane/internal/exporter"
+	"meteorcloud/dataplane/internal/natsjs"
+	"meteorcloud/dataplane/internal/objstore"
+	"meteorcloud/dataplane/internal/observability"
+	"meteorcloud/dataplane/internal/outbound"
+	"meteorcloud/dataplane/internal/service"
+	"meteorcloud/dataplane/internal/storage"
+)
+
+const opsDefault = ":8096"
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(service.Healthcheck("EXPORT_WORKER_ADDR", opsDefault))
+	}
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "export-worker:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	e := &natsjs.Env{}
+	log := observability.NewLogger(os.Stdout, e.String("LOG_FORMAT", "json"), e.String("LOG_LEVEL", "info")).With("service", "export-worker")
+	addr := e.String("EXPORT_WORKER_ADDR", opsDefault)
+	token := e.Secret("EXPORT_WORKER_TOKEN")
+	controlPlane := e.String("CONTROL_PLANE_URL", "http://backend:8000")
+	cfg := exporter.Config{
+		CloseDelay:        e.Duration("EXPORT_CLOSE_DELAY", 15*time.Minute),
+		Concurrency:       e.Int("EXPORT_CONCURRENCY", 2),
+		MaxWindowsPerPass: e.Int("EXPORT_MAX_WINDOWS_PER_PASS", 24),
+		RowsPerFile:       e.Int64("EXPORT_ROWS_PER_FILE", 1_000_000),
+		QueryTimeout:      e.Duration("EXPORT_QUERY_TIMEOUT", 30*time.Minute),
+		RetryMin:          e.Duration("EXPORT_RETRY_MIN", time.Minute),
+		RetryMax:          e.Duration("EXPORT_RETRY_MAX", time.Hour),
+	}
+	interval := e.Duration("EXPORT_POLL_INTERVAL", 30*time.Second)
+	partMiB := e.Int("EXPORT_PART_SIZE_MIB", 16)
+	allowPrivate, err := strconv.ParseBool(e.String("EXPORT_ALLOW_PRIVATE_ENDPOINTS", "false"))
+	if err != nil {
+		return fmt.Errorf("EXPORT_ALLOW_PRIVATE_ENDPOINTS: %w", err)
+	}
+	allowCIDRs, err := outbound.ParseCIDRs(e.String("EXPORT_ALLOW_CIDRS", ""))
+	if err != nil {
+		return fmt.Errorf("EXPORT_ALLOW_CIDRS: %w", err)
+	}
+	chOpts := storage.ClickHouseOptions{
+		URL:          e.String("CLICKHOUSE_URL", "http://clickhouse:8123"),
+		Database:     e.String("CLICKHOUSE_DB", "meteorcloud"),
+		User:         e.String("CLICKHOUSE_USER", "default"),
+		Password:     e.Secret("CLICKHOUSE_PASSWORD"),
+		QueryTimeout: time.Minute,
+	}
+	if e.Err != nil {
+		return e.Err
+	}
+	if token == "" {
+		return errors.New("EXPORT_WORKER_TOKEN is required (the same value as on the control plane)")
+	}
+	if partMiB < 5 || partMiB > 512 {
+		return errors.New("EXPORT_PART_SIZE_MIB must be between 5 and 512")
+	}
+
+	// One guarded client for every bucket: customer endpoints are never private
+	// addresses unless the operator allows them.
+	bucketHTTP := outbound.Options{AllowPrivate: allowPrivate, AllowCIDRs: allowCIDRs, What: "bucket",
+		Setting: "EXPORT_ALLOW_PRIVATE_ENDPOINTS", MaxIdleConnsPerHost: 8}.Client()
+	newClient := func(d exporter.Destination) (*objstore.Client, error) {
+		c, err := objstore.New(objstore.Config{Endpoint: d.EndpointURL, Region: d.Region, Bucket: d.Bucket, Prefix: d.Prefix,
+			PathStyle: d.PathStyle, AccessKeyID: d.AccessKeyID, SecretAccessKey: d.SecretAccessKey}, bucketHTTP)
+		if err != nil {
+			return nil, err
+		}
+		c.SetPartSize(partMiB << 20)
+		return c, nil
+	}
+
+	reg := service.NewRegistry()
+	metrics := exporter.NewMetrics(reg)
+	var opened atomic.Pointer[storage.ClickHouse]
+	ops := service.Ops(addr, reg, func(ctx context.Context) map[string]error {
+		ch := opened.Load()
+		if ch == nil {
+			return map[string]error{"clickhouse": errors.New("not connected yet")}
+		}
+		return map[string]error{"clickhouse": ch.Ping(ctx)}
+	})
+	ops.Handler.(*http.ServeMux).Handle("POST /internal/exports/test-destination", &exporter.TestHandler{
+		Token: token, Metrics: metrics,
+		NewBucket: func(d exporter.Destination) (exporter.Checker, error) { return newClient(d) },
+	})
+	errs := make(chan error, 1)
+	go service.Serve(ops, errs)
+
+	ctx, stop := service.SignalContext()
+	defer stop()
+	// ClickHouse may start after this service: keep trying. Destination tests work meanwhile.
+	var ch *storage.ClickHouse
+	err = natsjs.Retry(ctx, log, "clickhouse", func(context.Context) error {
+		var err error
+		ch, err = storage.OpenClickHouse(ctx, chOpts)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	defer ch.Close()
+	opened.Store(ch)
+
+	runner := &exporter.Runner{
+		Cfg: cfg, Source: ch, Metrics: metrics, Log: log, Now: time.Now,
+		Reporter:  &exporter.ControlPlane{BaseURL: controlPlane, Token: token},
+		NewBucket: func(d exporter.Destination) (exporter.Bucket, error) { return newClient(d) },
+	}
+	log.Info("export-worker started", "addr", addr, "poll_interval", interval.String(), "close_delay", cfg.CloseDelay.String(),
+		"allow_private_endpoints", allowPrivate)
+	done := make(chan struct{})
+	go func() { runner.Run(ctx, interval); close(done) }()
+	select {
+	case <-ctx.Done():
+	case err = <-errs:
+		stop()
+	}
+	<-done
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = ops.Shutdown(sctx)
+	return err
+}

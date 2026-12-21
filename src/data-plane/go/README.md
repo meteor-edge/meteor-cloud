@@ -34,6 +34,7 @@ DATAPLANE_STORAGE=memory DATAPLANE_BUS=memory DATAPLANE_POLICY_FILE=policy.json 
 | `internal/observability` | Prometheus metrics, JSON logging |
 | `internal/outbound` | HTTP clients for customer-chosen addresses (webhooks, export buckets): no private addresses unless allowed, no redirects |
 | `internal/objstore` | S3-compatible uploads with SigV4 (standard library): put, delete, streaming multipart, connection check |
+| `internal/exporter` | `cmd/export-worker`: hourly or daily Parquet files from ClickHouse to customer buckets, manifest, progress to the control plane ([docs](../../../docs/data-plane/exports.md)) |
 
 ## Rule engine (`internal/rules`)
 
