@@ -461,3 +461,20 @@ def test_deleting_an_application_narrows_or_pauses_exports(
     # Sending the stored list back (with the deleted id) is not refused.
     again = client.patch(f"{base}/{only_a['id']}", headers=headers, json={"application_ids": paused["application_ids"]})
     assert again.status_code == 200
+
+
+def test_schedule_is_locked_once_files_are_written(
+    client: TestClient, db_session: Session, worker: FakeWorker
+) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    export = _export(client, org, headers, destination["id"], activate=True)
+    url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
+    assert client.patch(url, headers=headers, json={"schedule": "daily"}).json()["schedule"] == "daily"
+    until = datetime(2026, 12, 22, tzinfo=UTC).isoformat()
+    progress = {"exported_until": until, "rows": 1, "bytes": 1, "files": 1}
+    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=progress)
+    locked = client.patch(url, headers=headers, json={"schedule": "hourly"})
+    assert locked.status_code == 409 and locked.json()["error"]["code"] == "export_schedule_locked"
+    assert client.patch(url, headers=headers, json={"schedule": "daily", "name": "same"}).status_code == 200
+
