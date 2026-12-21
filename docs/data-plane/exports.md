@@ -46,7 +46,7 @@ The `export-worker` binary is in the data-api image. It needs ClickHouse (it rea
 | `EXPORT_POLL_INTERVAL` | `30s` | How often the worker reads the export list |
 | `EXPORT_RETRY_MIN` / `EXPORT_RETRY_MAX` | `1m` / `1h` | Backoff after a failed window |
 | `EXPORT_PART_SIZE_MIB` | `16` | Multipart upload part size (5 to 512) |
-| `EXPORT_ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow buckets on private or loopback addresses and plain `http://` endpoints (LAN installs, MinIO for tests); otherwise endpoints must use `https://` |
+| `EXPORT_ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow buckets on private or loopback addresses and plain `http://` endpoints (LAN installs, MinIO for tests); otherwise endpoints must use `https://`, except ones inside `EXPORT_ALLOW_CIDRS` |
 | `EXPORT_ALLOW_CIDRS` | empty | Or allow only these private ranges, comma separated |
 
 Metrics on `:8096/metrics` (no organization labels): `meteorcloud_export_windows_total`, `_rows_total`, `_bytes_total`, `_files_total`, `_running`, `_max_lag_seconds` (oldest closed window not yet exported), `_snapshot_errors_total`, `_destination_tests_total`.
