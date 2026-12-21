@@ -22,6 +22,8 @@ os.environ.setdefault("APPS_BASE_DOMAIN", "meteor-edge.com")
 os.environ.setdefault("CONNECTIVITY_INTERNAL_TOKEN", "test-connectivity-internal")
 if not os.environ.get("DATA_PLANE_INTERNAL_TOKEN"):  # also when it is set but empty
     os.environ["DATA_PLANE_INTERNAL_TOKEN"] = "test-data-plane-internal"
+if not os.environ.get("EXPORT_WORKER_TOKEN"):
+    os.environ["EXPORT_WORKER_TOKEN"] = "test-export-worker"
 
 import pytest
 from fastapi.testclient import TestClient

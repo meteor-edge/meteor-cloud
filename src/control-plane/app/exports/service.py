@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -46,7 +46,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _short(error: str | None, limit: int = 2000) -> str | None:
+def _short(error: str | None, limit: int = 300) -> str | None:
     return None if error is None else error[:limit]
 
 
@@ -344,10 +344,17 @@ class ExportService:
         self._authorize(actor, organization_id, MANAGE)
         row = self._export(organization_id, export_id)
         if payload.destination_id is not None and payload.destination_id != row.destination_id:
-            self._destination(organization_id, payload.destination_id)
+            destination = self._destination(organization_id, payload.destination_id)
+            if row.state in RUNNING_STATES and not destination.last_test_ok:
+                raise ConflictError(
+                    "export_destination_untested",
+                    "That destination's last connection test failed. Fix it and test it again first.",
+                )
             row.destination_id = payload.destination_id
         if payload.application_ids is not None:
-            self._check_applications(organization_id, payload.application_ids)
+            # Ids already on the export may belong to applications deleted since; only new ones are checked.
+            stored = {uuid.UUID(a) for a in row.application_ids}
+            self._check_applications(organization_id, [a for a in payload.application_ids if a not in stored])
             row.application_ids = [str(a) for a in payload.application_ids]
         if payload.streams is not None:
             row.streams = payload.streams
@@ -410,11 +417,19 @@ class ExportService:
             .order_by(DataExport.id)
         ).all()
         exports: list[WorkerExport] = []
+        unreadable: set[uuid.UUID] = set()
         for export, destination in rows:
             try:
                 secret = self._secret(destination)
             except AppError:
-                continue  # unreadable key: the export cannot run until someone enters it again
+                # The export cannot run until someone enters the key again: say so where users look.
+                unreadable.add(export.id)
+                destination.last_test_ok = False
+                destination.last_test_error = "The stored secret key cannot be read. Enter it again."
+                export.state = "failing"
+                export.last_error = "The destination's secret key cannot be read. Enter it again."
+                export.last_error_at = _now()
+                continue
             exports.append(
                 WorkerExport(
                     id=export.id,
@@ -441,48 +456,71 @@ class ExportService:
         digest = hashlib.sha256()
         for item in exports:
             digest.update(json.dumps(item.model_dump(mode="json", exclude={"exported_until"}), sort_keys=True).encode())
+        if unreadable:
+            self.session.commit()
         return ExportsSnapshot(version=digest.hexdigest()[:32], generated_at=_now(), exports=exports)
 
     def report_progress(self, export_id: uuid.UUID, payload: ExportProgress) -> None:
-        row = self.session.get(DataExport, export_id)
-        if row is None:
+        """Conditional statements, so a pause at the same moment is never overwritten."""
+        if self.session.get(DataExport, export_id) is None:
             raise NotFoundError("export_not_found", "Export was not found.")
-        if row.exported_until is None or payload.exported_until > row.exported_until:
-            row.exported_until = payload.exported_until
-        row.rows_total += payload.rows
-        row.bytes_total += payload.bytes
-        row.files_total += payload.files
-        row.last_success_at = _now()
-        if row.state == "failing":
-            row.state = "active"
-            row.last_error = None
+        # Only a failing export goes back to active; a paused one stays paused.
+        recovered = self.session.execute(
+            update(DataExport)
+            .where(DataExport.id == export_id, DataExport.state == "failing")
+            .values(state="active", last_error=None)
+            .returning(DataExport.organization_id, DataExport.name)
+        ).first()
+        self.session.execute(
+            update(DataExport)
+            .where(DataExport.id == export_id)
+            .values(
+                # The watermark only moves forward (a re-exported old window leaves it).
+                exported_until=func.greatest(
+                    func.coalesce(DataExport.exported_until, payload.exported_until), payload.exported_until
+                ),
+                rows_total=DataExport.rows_total + payload.rows,
+                bytes_total=DataExport.bytes_total + payload.bytes,
+                files_total=DataExport.files_total + payload.files,
+                last_success_at=_now(),
+            )
+        )
+        if recovered is not None:
             self.audit.record(
                 action="export.recovered",
                 resource_type="data_export",
-                organization_id=row.organization_id,
-                resource_id=row.id,
+                organization_id=recovered.organization_id,
+                resource_id=export_id,
                 actor_type="service",
                 actor_id="export-worker",
-                metadata={"name": row.name},
+                metadata={"name": recovered.name},
             )
         self.session.commit()
 
     def report_failure(self, export_id: uuid.UUID, payload: ExportFailure) -> None:
-        row = self.session.get(DataExport, export_id)
-        if row is None:
+        if self.session.get(DataExport, export_id) is None:
             raise NotFoundError("export_not_found", "Export was not found.")
-        row.last_error = payload.error
-        row.last_error_at = _now()
-        if row.state == "active":
-            row.state = "failing"
+        self.session.execute(
+            update(DataExport)
+            .where(DataExport.id == export_id)
+            .values(last_error=payload.error, last_error_at=_now())
+        )
+        # Only an active export becomes failing; the WHERE makes a concurrent pause win.
+        changed = self.session.execute(
+            update(DataExport)
+            .where(DataExport.id == export_id, DataExport.state == "active")
+            .values(state="failing")
+            .returning(DataExport.organization_id, DataExport.name)
+        ).first()
+        if changed is not None:
             self.audit.record(
                 action="export.failing",
                 resource_type="data_export",
-                organization_id=row.organization_id,
-                resource_id=row.id,
+                organization_id=changed.organization_id,
+                resource_id=export_id,
                 outcome="failure",
                 actor_type="service",
                 actor_id="export-worker",
-                metadata={"name": row.name, "error": payload.error[:300]},
+                metadata={"name": changed.name, "error": payload.error[:300]},
             )
         self.session.commit()

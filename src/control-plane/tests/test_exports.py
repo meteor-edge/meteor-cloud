@@ -18,7 +18,7 @@ from app.exports.models import ExportDestination
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
 
-INTERNAL = {"X-Data-Plane-Internal-Token": get_settings().data_plane_internal_token}
+INTERNAL = {"X-Export-Worker-Token": get_settings().export_worker_token}
 SECRET = "s3cr3t-key-never-returned"
 
 
@@ -361,7 +361,10 @@ def test_worker_progress_and_failure(client: TestClient, db_session: Session, wo
 
 def test_internal_routes_need_the_token(client: TestClient, db_session: Session) -> None:
     assert client.get("/internal/exports/snapshot").status_code == 401
-    assert client.get("/internal/exports/snapshot", headers={"X-Data-Plane-Internal-Token": "wrong"}).status_code == 401
+    assert client.get("/internal/exports/snapshot", headers={"X-Export-Worker-Token": "wrong"}).status_code == 401
+    # The token every data-plane service shares does not open the snapshot (it holds bucket keys).
+    shared = {"X-Data-Plane-Internal-Token": get_settings().data_plane_internal_token}
+    assert client.get("/internal/exports/snapshot", headers=shared).status_code == 401
     assert client.post(f"/internal/exports/{uuid.uuid4()}/failure", json={"error": "x"}).status_code == 401
 
 
@@ -386,3 +389,75 @@ def test_capabilities(client: TestClient, db_session: Session, worker: FakeWorke
     assert client.get(f"/api/v1/organizations/{org.id}/exports/capabilities", headers=headers).json() == {
         "available": False
     }
+
+
+def test_worker_report_does_not_undo_a_pause(client: TestClient, db_session: Session, worker: FakeWorker) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    export = _export(client, org, headers, destination["id"], activate=True)
+    client.post(f"/api/v1/organizations/{org.id}/exports/{export['id']}/pause", headers=headers)
+    client.post(f"/internal/exports/{export['id']}/failure", headers=INTERNAL, json={"error": "late report"})
+    until = datetime(2026, 12, 21, 9, tzinfo=UTC).isoformat()
+    progress = {"exported_until": until, "rows": 1, "bytes": 1, "files": 1}
+    client.post(f"/internal/exports/{export['id']}/progress", headers=INTERNAL, json=progress)
+    row = client.get(f"/api/v1/organizations/{org.id}/exports/{export['id']}", headers=headers).json()
+    assert row["state"] == "paused"
+    assert row["rows_total"] == 1
+
+
+def test_running_export_cannot_move_to_an_untested_destination(
+    client: TestClient, db_session: Session, worker: FakeWorker
+) -> None:
+    org, headers = _org(client, db_session)
+    good = _destination(client, org, headers, name="good")
+    bad = _destination(client, org, headers, name="bad")
+    worker.ok = False
+    client.post(f"/api/v1/organizations/{org.id}/export-destinations/{bad['id']}/test", headers=headers)
+    export = _export(client, org, headers, good["id"], activate=True)
+    url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
+    assert client.patch(url, headers=headers, json={"destination_id": bad["id"]}).status_code == 409
+    client.post(f"{url}/pause", headers=headers)
+    assert client.patch(url, headers=headers, json={"destination_id": bad["id"]}).status_code == 200
+
+
+def test_unreadable_key_shows_the_export_as_failing(
+    client: TestClient, db_session: Session, worker: FakeWorker
+) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    export = _export(client, org, headers, destination["id"], activate=True)
+    row = db_session.get(ExportDestination, uuid.UUID(destination["id"]))
+    row.secret_sealed = b"\x01" + b"0" * 40  # as after SECRETS_ENCRYPTION_KEY changed
+    db_session.commit()
+    assert _snapshot(client)["exports"] == []
+    shown = client.get(f"/api/v1/organizations/{org.id}/exports/{export['id']}", headers=headers).json()
+    assert shown["state"] == "failing" and "secret key" in shown["last_error"]
+    dest = client.get(f"/api/v1/organizations/{org.id}/export-destinations/{destination['id']}", headers=headers)
+    assert dest.json()["last_test_ok"] is False
+
+
+def test_deleting_an_application_narrows_or_pauses_exports(
+    client: TestClient, db_session: Session, worker: FakeWorker
+) -> None:
+    org, headers = _org(client, db_session)
+    apps = [
+        client.post(
+            f"/api/v1/organizations/{org.id}/applications", headers=headers, json={"slug": slug, "name": slug}
+        ).json()
+        for slug in ("app-a", "app-b")
+    ]
+    destination = _destination(client, org, headers)
+    both = _export(client, org, headers, destination["id"], name="both", application_ids=[a["id"] for a in apps])
+    only_a = _export(client, org, headers, destination["id"], name="only-a", application_ids=[apps[0]["id"]])
+    for export in (both, only_a):
+        client.post(f"/api/v1/organizations/{org.id}/exports/{export['id']}/activate", headers=headers)
+    deleted = client.delete(f"/api/v1/organizations/{org.id}/applications/{apps[0]['id']}", headers=headers)
+    assert deleted.status_code == 204
+    base = f"/api/v1/organizations/{org.id}/exports"
+    narrowed = client.get(f"{base}/{both['id']}", headers=headers).json()
+    assert narrowed["application_ids"] == [apps[1]["id"]] and narrowed["state"] == "active"
+    paused = client.get(f"{base}/{only_a['id']}", headers=headers).json()
+    assert paused["state"] == "paused" and "deleted" in paused["last_error"]
+    # Sending the stored list back (with the deleted id) is not refused.
+    again = client.patch(f"{base}/{only_a['id']}", headers=headers, json={"application_ids": paused["application_ids"]})
+    assert again.status_code == 200

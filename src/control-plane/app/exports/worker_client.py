@@ -14,7 +14,7 @@ from app.core.exceptions import AppError
 class ExportWorkerClient:
     def __init__(self, settings: Settings) -> None:
         self._base = settings.export_worker_url.rstrip("/")
-        self._token = settings.data_plane_internal_token
+        self._token = settings.export_worker_token
         self._timeout = 30.0
 
     @property
@@ -29,14 +29,14 @@ class ExportWorkerClient:
         if not self.configured:
             raise AppError(
                 "export_worker_not_configured",
-                "Data export is not set up on this installation (EXPORT_WORKER_URL).",
+                "Data export is not set up on this installation (EXPORT_WORKER_URL, EXPORT_WORKER_TOKEN).",
                 status_code=503,
             )
         request = urllib.request.Request(
             f"{self._base}{path}",
             data=json.dumps(body, default=str).encode() if body is not None else None,
             method=method,
-            headers={"Content-Type": "application/json", "X-Data-Plane-Internal-Token": self._token},
+            headers={"Content-Type": "application/json", "X-Export-Worker-Token": self._token},
         )
         try:
             with urllib.request.urlopen(request, timeout=self._timeout) as response:

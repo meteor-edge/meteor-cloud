@@ -33,6 +33,7 @@ from app.core.exceptions import AppError, ConflictError, NotFoundError, Validati
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
 from app.devices.tokens import hash_token
+from app.exports.models import DataExport
 from app.identity.models import User
 from app.ports.data_plane import DataPlaneApi
 
@@ -185,6 +186,24 @@ class ApplicationService:
         self.session.refresh(row)
         return row
 
+    def _drop_from_exports(self, row: Application) -> None:
+        """Take a deleted application out of exports that name it.
+
+        An export left with no application would mean "every application", so it is paused instead.
+        """
+        exports = self.session.scalars(
+            select(DataExport).where(
+                DataExport.organization_id == row.organization_id,
+                DataExport.application_ids.contains([str(row.id)]),
+            )
+        ).all()
+        for export in exports:
+            export.application_ids = [a for a in export.application_ids if a != str(row.id)]
+            if not export.application_ids:
+                export.state = "paused" if export.state != "draft" else export.state
+                export.application_ids = [str(row.id)]  # keep it narrow until someone edits it
+                export.last_error = f"Application {row.slug} was deleted; edit the export's applications."
+
     def delete_application(self, *, actor: User, organization_id: uuid.UUID, application_id: uuid.UUID) -> None:
         self._authorize(actor, organization_id, "application.delete")
         row = self._get(organization_id, application_id)
@@ -196,6 +215,7 @@ class ApplicationService:
             resource_id=row.id,
             metadata={"slug": row.slug},
         )
+        self._drop_from_exports(row)
         self.session.delete(row)
         self.session.commit()
 

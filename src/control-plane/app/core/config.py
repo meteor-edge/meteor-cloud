@@ -208,6 +208,10 @@ class Settings(BaseSettings):
     # Internal API of the data plane's export-worker (destination tests). Empty: data export is
     # not offered (the console hides it, creating destinations answers 503).
     export_worker_url: str = Field(default="", alias="EXPORT_WORKER_URL")
+    # Shared secret between the control plane and the export-worker only (/internal/exports/* and the
+    # worker's internal API). Separate from DATA_PLANE_INTERNAL_TOKEN: the snapshot holds customers'
+    # bucket keys, so the other data-plane services must not be able to read it.
+    export_worker_token: str = Field(default="", alias="EXPORT_WORKER_TOKEN")
     # True when the data API publishes app events to JetStream (DATAPLANE_APP_EVENTS_NATS), so
     # rules on application streams work; false only adds a warning to such rules.
     rules_app_events: bool = Field(default=False, alias="RULES_APP_EVENTS")
@@ -469,6 +473,7 @@ class Settings(BaseSettings):
         optional: dict[str, str] = {
             "SECRETS_ENCRYPTION_KEY": self.secrets_encryption_key,
             "DATA_PLANE_INTERNAL_TOKEN": self.data_plane_internal_token,
+            "EXPORT_WORKER_TOKEN": self.export_worker_token,
         }
         weak = [name for name, value in required.items() if _is_weak_secret(value)]
         weak += [name for name, value in optional.items() if value and _is_weak_secret(value)]

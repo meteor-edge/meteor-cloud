@@ -2,20 +2,33 @@
 
 from __future__ import annotations
 
+import hmac
 import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Response
 
-from app.applications.internal_router import _require_internal_token
+from app.core.config import Settings, get_settings
+from app.core.exceptions import UnauthorizedError
 from app.exports.dependencies import ExportSvc
 from app.exports.schemas import ExportFailure, ExportProgress, ExportsSnapshot
+
+
+def _require_worker_token(
+    settings: Annotated[Settings, Depends(get_settings)],
+    x_export_worker_token: Annotated[str | None, Header()] = None,
+) -> None:
+    """Only the export-worker: its own token, never the token the other data-plane services share."""
+    expected = settings.export_worker_token
+    if not expected or not hmac.compare_digest(x_export_worker_token or "", expected):
+        raise UnauthorizedError("export_worker_forbidden", "Invalid export-worker token.")
+
 
 router = APIRouter(
     prefix="/internal/exports",
     tags=["internal-exports"],
     include_in_schema=False,
-    dependencies=[Depends(_require_internal_token)],
+    dependencies=[Depends(_require_worker_token)],
 )
 
 
