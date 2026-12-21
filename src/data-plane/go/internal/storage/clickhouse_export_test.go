@@ -2,9 +2,11 @@ package storage
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -61,7 +63,7 @@ func TestClickHouseExport(t *testing.T) {
 
 	var files [][]byte
 	for _, offset := range []int64{0, 4} {
-		err := ch.ExportParquet(ctx, w, ExportShape{}, appA, "sensors.temp", offset, 4, time.Minute, func(r io.Reader) error {
+		err := ch.ExportFile(ctx, w, ExportShape{}, appA, "sensors.temp", offset, 4, time.Minute, func(r io.Reader) error {
 			data, err := io.ReadAll(r)
 			files = append(files, data)
 			return err
@@ -83,6 +85,34 @@ func TestClickHouseExport(t *testing.T) {
 				t.Fatalf("file %d: column %s missing from the schema", i, col)
 			}
 		}
+	}
+
+	// CSV: gzipped, a header row, one line per event, NULL as an empty field.
+	var csvFile []byte
+	err = ch.ExportFile(ctx, w, ExportShape{Format: ExportCSV}, appB, "jobs.done", 0, 10, time.Minute, func(r io.Reader) error {
+		zr, err := gzip.NewReader(r)
+		if err != nil {
+			return err
+		}
+		csvFile, err = io.ReadAll(zr)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(bytes.NewReader(csvFile)).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || strings.Join(rows[0], ",") != strings.Join(ExportColumns, ",") {
+		t.Fatalf("csv rows %q", rows)
+	}
+	got := map[string]string{}
+	for i, col := range rows[0] {
+		got[col] = rows[1][i]
+	}
+	if got["application_id"] != appB || got["device_id"] != "" || got["data"] != `{"ok":true}` || got["stream"] != "jobs.done" {
+		t.Fatalf("csv row %v", got)
 	}
 }
 

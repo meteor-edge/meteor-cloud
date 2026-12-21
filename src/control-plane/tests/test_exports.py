@@ -675,3 +675,28 @@ def test_hashed_columns_keep_the_raw_payload_out(client: TestClient, db_session:
     assert refused.status_code == 422 and refused.json()["error"]["code"] == "export_hashed_with_payload"
     patched = client.patch(f"{base}/{export['id']}", headers=headers, json={"include_data": True})
     assert patched.status_code == 422
+
+
+def test_csv_format_reaches_the_worker_and_locks_once_files_are_written(
+    client: TestClient, db_session: Session, worker: FakeWorker
+) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    default = _export(client, org, headers, destination["id"], name="parquet", activate=True)
+    assert default["format"] == "parquet"
+    export = _export(client, org, headers, destination["id"], name="csv", activate=True, format="csv")
+    assert export["format"] == "csv"
+    formats = {e["id"]: e["format"] for e in _snapshot(client)["exports"]}
+    assert formats == {default["id"]: "parquet", export["id"]: "csv"}
+
+    url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
+    bad = client.patch(url, headers=headers, json={"format": "json"})
+    assert bad.status_code == 422
+    # Switched on (a window may be on its way): the format is fixed, even with no files yet.
+    locked = client.patch(url, headers=headers, json={"format": "parquet"})
+    assert locked.status_code == 409 and locked.json()["error"]["code"] == "export_format_locked"
+    assert client.patch(url, headers=headers, json={"format": "csv"}).status_code == 200
+    # A draft can still change it.
+    draft = _export(client, org, headers, destination["id"], name="draft", format="csv")
+    draft_url = f"/api/v1/organizations/{org.id}/exports/{draft['id']}"
+    assert client.patch(draft_url, headers=headers, json={"format": "parquet"}).json()["format"] == "parquet"

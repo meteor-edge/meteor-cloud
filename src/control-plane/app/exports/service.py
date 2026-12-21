@@ -358,6 +358,7 @@ class ExportService:
             application_ids=[str(a) for a in payload.application_ids],
             streams=payload.streams,
             schedule=payload.schedule,
+            format=payload.format,
             columns=[c.model_dump() for c in payload.columns],
             # Hashed fields keep the raw payload out unless the request says otherwise (then refused below).
             include_data=payload.include_data
@@ -377,7 +378,7 @@ class ExportService:
         except IntegrityError as exc:
             self.session.rollback()
             raise ConflictError("export_exists", "An export with this name already exists.") from exc
-        self._record("export.create", actor, row, state=row.state, schedule=row.schedule)
+        self._record("export.create", actor, row, state=row.state, schedule=row.schedule, format=row.format)
         self.session.commit()
         self.session.refresh(row)
         return row
@@ -438,6 +439,16 @@ class ExportService:
                 # Only empty windows so far: start again at midnight so daily windows stay whole days.
                 row.exported_until = row.exported_until.replace(hour=0, minute=0, second=0, microsecond=0)
             row.schedule = payload.schedule
+        if payload.format is not None and payload.format != row.format:
+            if row.state != "draft":
+                # One format per file tree: readers pick files by folder or extension. Once an export
+                # has run, a window may be on its way in the old format, so only drafts can change.
+                raise ConflictError(
+                    "export_format_locked",
+                    "The file format can only change before the export is first switched on. "
+                    "Create a new export instead.",
+                )
+            row.format = payload.format
         if payload.name is not None:
             row.name = payload.name.strip()
         try:
@@ -566,6 +577,7 @@ class ExportService:
                     start_at=export.start_at,
                     exported_until=export.exported_until,
                     generation=export.generation,
+                    format=export.format,
                     columns=list(export.columns),
                     include_data=export.include_data,
                     hash_salt=export.hash_salt,

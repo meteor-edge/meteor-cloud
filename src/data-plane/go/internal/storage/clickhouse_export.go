@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -48,12 +49,19 @@ type ExportField struct {
 	Hash bool   `json:"hash"`
 }
 
-// ExportShape is which columns one export writes.
+// ExportShape is which columns one export writes, and in which file format.
 type ExportShape struct {
 	Fields   []ExportField
 	OmitData bool
 	HashSalt string
+	Format   string // ExportParquet (default) | ExportCSV
 }
+
+// File formats of export data files.
+const (
+	ExportParquet = "parquet"
+	ExportCSV     = "csv" // gzipped, header row, ClickHouse CSVWithNames
+)
 
 var (
 	exportFieldName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
@@ -153,14 +161,18 @@ func (c *ClickHouse) ExportGroups(ctx context.Context, w ExportWindow) ([]Export
 	return out, err
 }
 
-// ExportParquet streams rows [offset, offset+limit) of one application stream in
-// the window, as one Parquet file (ZSTD), to fn. Rows are ordered by arrival and
-// each event appears once. timeout bounds the whole query (0: no limit).
-func (c *ClickHouse) ExportParquet(ctx context.Context, w ExportWindow, shape ExportShape, applicationID, stream string,
+// ExportFile streams rows [offset, offset+limit) of one application stream in
+// the window, as one file in the shape's format (Parquet with ZSTD, or gzipped
+// CSV), to fn. Rows are ordered by arrival and each event appears once. timeout
+// bounds the whole query (0: no limit).
+func (c *ClickHouse) ExportFile(ctx context.Context, w ExportWindow, shape ExportShape, applicationID, stream string,
 	offset, limit int64, timeout time.Duration, fn func(io.Reader) error) error {
 	sql, params, err := c.exportSelect(w, shape, applicationID, stream, offset, limit)
 	if err != nil {
 		return err
+	}
+	if shape.Format == ExportCSV {
+		return c.exportCSV(ctx, sql, params, timeout, fn)
 	}
 	sql += " FORMAT Parquet"
 
@@ -182,6 +194,39 @@ func (c *ClickHouse) ExportParquet(ctx context.Context, w ExportWindow, shape Ex
 	}
 	defer resp.Body.Close()
 	return fn(resp.Body)
+}
+
+// exportCSV runs sql as CSV with a header row and gzips it on the way to fn.
+// NULL is an empty field; strings are always quoted, so an empty string is "".
+func (c *ClickHouse) exportCSV(ctx context.Context, sql string, params map[string]string, timeout time.Duration,
+	fn func(io.Reader) error) error {
+	settings := map[string]string{
+		"readonly":                           "2",
+		"format_csv_null_representation":     "",
+		"output_format_csv_crlf_end_of_line": "0",
+	}
+	if timeout > 0 {
+		settings["max_execution_time"] = strconv.FormatFloat(timeout.Seconds(), 'f', 0, 64)
+	}
+	resp, err := c.do(ctx, sql+" FORMAT CSVWithNames", params, settings, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	pr, pw := io.Pipe()
+	go func() {
+		zw := gzip.NewWriter(pw)
+		if _, err := io.Copy(zw, resp.Body); err != nil {
+			// Never io.ErrUnexpectedEOF itself: an uploader takes that as a short
+			// last part and would store a cut-off file. No gzip trailer either.
+			pw.CloseWithError(fmt.Errorf("read clickhouse csv: %w", err))
+			return
+		}
+		pw.CloseWithError(zw.Close())
+	}()
+	err = fn(pr)
+	pr.CloseWithError(io.ErrClosedPipe) // stops the copy when fn returned early
+	return err
 }
 
 // Retention and exports: the export-worker records, after every pass, the

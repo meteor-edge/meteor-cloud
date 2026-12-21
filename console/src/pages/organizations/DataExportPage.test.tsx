@@ -58,6 +58,7 @@ const hourly: DataExport = {
   application_ids: [],
   streams: [],
   schedule: "hourly",
+  format: "parquet",
   columns: [],
   include_data: true,
   state: "failing",
@@ -143,6 +144,7 @@ describe("DataExportPage", () => {
       target: { value: "temps" },
     });
     fireEvent.change(screen.getByLabelText("How often"), { target: { value: "daily" } });
+    fireEvent.change(screen.getByLabelText("File format"), { target: { value: "csv" } });
     fireEvent.change(screen.getByLabelText("Streams (optional)"), {
       target: { value: "sensors.**, jobs.done" },
     });
@@ -163,6 +165,7 @@ describe("DataExportPage", () => {
         application_ids: ["app-1"],
         streams: ["sensors.**", "jobs.done"],
         schedule: "daily",
+        format: "csv",
         columns: [
           { name: "temp", path: "temp", type: "float64", hash: false },
           { name: "email", path: "user.email", type: "string", hash: true },

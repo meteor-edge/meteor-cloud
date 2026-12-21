@@ -32,6 +32,7 @@ type fakeSource struct {
 	fail    error
 	grow    bool // every listing finds one row more (rows arriving during the export)
 	holds   []string
+	formats []string // shape format of every data file query
 }
 
 func (s *fakeSource) ExportGroups(_ context.Context, w storage.ExportWindow) ([]storage.ExportGroup, error) {
@@ -49,9 +50,10 @@ func (s *fakeSource) ExportGroups(_ context.Context, w storage.ExportWindow) ([]
 	return s.groups, nil
 }
 
-func (s *fakeSource) ExportParquet(_ context.Context, w storage.ExportWindow, _ storage.ExportShape, app, stream string, offset, limit int64,
+func (s *fakeSource) ExportFile(_ context.Context, w storage.ExportWindow, shape storage.ExportShape, app, stream string, offset, limit int64,
 	_ time.Duration, fn func(io.Reader) error) error {
 	s.mu.Lock()
+	s.formats = append(s.formats, shape.Format)
 	s.queries = append(s.queries, fmt.Sprintf("parquet %s %s %d+%d", app, stream, offset, limit))
 	s.mu.Unlock()
 	return fn(strings.NewReader(fmt.Sprintf("PAR1 %s %s %d", app, stream, offset)))
@@ -71,13 +73,20 @@ func (s *fakeSource) SetExportHold(_ context.Context, until *time.Time) error {
 type fakeBucket struct {
 	mu      sync.Mutex
 	objects map[string][]byte
+	types   map[string]string // content type of uploaded data files
 	order   []string
 	fail    error
 }
 
 func (b *fakeBucket) Key(rel string) string { return "lake/" + rel }
-func (b *fakeBucket) Upload(_ context.Context, key string, r io.Reader, _ string) (int64, error) {
+func (b *fakeBucket) Upload(_ context.Context, key string, r io.Reader, contentType string) (int64, error) {
 	data, _ := io.ReadAll(r)
+	b.mu.Lock()
+	if b.types == nil {
+		b.types = map[string]string{}
+	}
+	b.types[key] = contentType
+	b.mu.Unlock()
 	return int64(len(data)), b.PutObject(context.Background(), key, data, "")
 }
 func (b *fakeBucket) PutObject(_ context.Context, key string, body []byte, _ string) error {
@@ -150,6 +159,37 @@ func setup(now time.Time, exports ...Export) (*Runner, *fakeSource, *fakeBucket,
 
 func export(id string, start time.Time) Export {
 	return Export{ID: id, OrganizationID: "org-1", Schedule: "hourly", State: "active", StartAt: start}
+}
+
+func TestCSVExportsWriteGzippedCSVFiles(t *testing.T) {
+	e := export("exp-00000001", t0)
+	e.Format = "csv"
+	r, src, bucket, _ := setup(t0.Add(75*time.Minute), e)
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Application: "a", Stream: "s", Rows: 2}}
+	r.Pass(context.Background())
+	var manifest Manifest
+	var data []string
+	for _, key := range bucket.order {
+		if strings.HasSuffix(key, "manifest.json") {
+			if err := json.Unmarshal(bucket.objects[key], &manifest); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		data = append(data, key)
+		if bucket.types[key] != "application/gzip" {
+			t.Fatalf("%s content type %q", key, bucket.types[key])
+		}
+	}
+	if len(data) != 1 || !strings.HasSuffix(data[0], "-000.csv.gz") {
+		t.Fatalf("data files %v", data)
+	}
+	if manifest.FileFormat != "csv" || len(manifest.Files) != 1 || manifest.Files[0].Key != data[0] {
+		t.Fatalf("manifest %+v", manifest)
+	}
+	if fmt.Sprint(src.formats) != "[csv]" {
+		t.Fatalf("formats %v", src.formats)
+	}
 }
 
 func TestOnlyClosedWindowsAreExported(t *testing.T) {
