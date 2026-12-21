@@ -111,7 +111,8 @@ describe("DataExportPage", () => {
       error: "put: NoSuchBucket (HTTP 404)",
     });
     renderPage();
-    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "lake2" } });
+    await screen.findByLabelText("Send to"); // both forms are rendered
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "lake2" } });
     fireEvent.change(screen.getByLabelText("Endpoint URL"), {
       target: { value: " http://minio:9000 " },
     });
@@ -135,7 +136,7 @@ describe("DataExportPage", () => {
   it("creates an export for chosen applications and streams", async () => {
     vi.mocked(api.createExport).mockResolvedValue(hourly);
     renderPage();
-    fireEvent.change(await screen.findByLabelText("Name", { selector: "#export-name" }), {
+    fireEvent.change(await screen.findByLabelText("Export name"), {
       target: { value: "temps" },
     });
     fireEvent.change(screen.getByLabelText("How often"), { target: { value: "daily" } });
@@ -182,5 +183,24 @@ describe("DataExportPage", () => {
     expect(await screen.findByText("hourly-all")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
     expect(screen.queryByText("Add a bucket")).not.toBeInTheDocument();
+  });
+  it("falls back to a remaining bucket when the chosen one is deleted", async () => {
+    role = "owner";
+    const other = { ...lake, id: "dest-2", name: "other" };
+    vi.mocked(api.listDestinations).mockResolvedValue([lake, other]);
+    vi.mocked(api.listExports).mockResolvedValue([]);
+    vi.mocked(api.createExport).mockResolvedValue(hourly);
+    vi.mocked(api.deleteDestination).mockResolvedValue(undefined);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderPage();
+    await screen.findByLabelText("Send to");
+    vi.mocked(api.listDestinations).mockResolvedValue([other]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+    await waitFor(() => expect(screen.queryByText(lake.name)).not.toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("Export name"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create export" }));
+    await waitFor(() =>
+      expect(vi.mocked(api.createExport).mock.calls[0][2].destination_id).toBe("dest-2"),
+    );
   });
 });

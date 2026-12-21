@@ -82,8 +82,9 @@ export function DataExportPage() {
     void queryClient.invalidateQueries({ queryKey: ["export-destinations", organizationId] });
     void queryClient.invalidateQueries({ queryKey: ["exports", organizationId] });
   };
-  const available = capabilities.data?.available ?? true;
-  const error = destinations.error ?? exports.error;
+  // Unknown (loading or failed) counts as unavailable: nothing to switch on that would answer 503.
+  const available = capabilities.data?.available === true;
+  const error = destinations.error ?? exports.error ?? capabilities.error;
   const byId = Object.fromEntries((destinations.data ?? []).map((d) => [d.id, d]));
 
   return (
@@ -101,7 +102,7 @@ export function DataExportPage() {
           <Link to={`/organizations/${organizationId}/settings`}>Back</Link>
         </Button>
       </div>
-      {!available && (
+      {capabilities.isSuccess && !available && (
         <p className="text-sm text-amber-600" role="status">
           This installation does not run the export worker yet, so exports can be saved but not
           switched on. Ask your operator to enable data exports.
@@ -537,6 +538,10 @@ function ExportForm({
   const [streams, setStreams] = useState("");
   const [startAt, setStartAt] = useState("");
   const [activate, setActivate] = useState(true);
+  // A bucket deleted meanwhile falls back to the first one left.
+  const chosen = destinations.some((d) => d.id === destinationId)
+    ? destinationId
+    : (destinations[0]?.id ?? "");
   const applications = useQuery({
     queryKey: ["applications", organizationId, token],
     queryFn: () => listApplications(token!, organizationId),
@@ -546,7 +551,7 @@ function ExportForm({
     mutationFn: () =>
       createExport(token!, organizationId, {
         name: name.trim(),
-        destination_id: destinationId,
+        destination_id: chosen,
         application_ids: apps,
         streams: streams.split(/[\s,]+/).filter(Boolean),
         schedule,
@@ -572,7 +577,7 @@ function ExportForm({
       <h2 className="text-lg font-semibold">Create an export</h2>
       <div className="grid gap-3 md:grid-cols-2">
         <div>
-          <Label htmlFor="export-name">Name</Label>
+          <Label htmlFor="export-name">Export name</Label>
           <Input
             id="export-name"
             className="mt-1"
@@ -582,11 +587,11 @@ function ExportForm({
           />
         </div>
         <div>
-          <Label htmlFor="export-destination">Bucket</Label>
+          <Label htmlFor="export-destination">Send to</Label>
           <select
             id="export-destination"
             className={selectClass}
-            value={destinationId}
+            value={chosen}
             onChange={(e) => setDestinationId(e.target.value)}
           >
             {destinations.map((d) => (
@@ -667,7 +672,7 @@ function ExportForm({
           {errorText(save.error, "Could not create the export.")}
         </p>
       )}
-      <Button type="submit" disabled={save.isPending || !destinationId}>
+      <Button type="submit" disabled={save.isPending || !chosen}>
         Create export
       </Button>
     </form>
