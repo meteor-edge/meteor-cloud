@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"meteorcloud/dataplane/internal/storage"
 )
 
 // Destination is where an export writes (an S3-compatible bucket).
@@ -29,17 +31,21 @@ type Destination struct {
 
 // Export is one running export from the control plane's snapshot.
 type Export struct {
-	ID             string      `json:"id"`
-	OrganizationID string      `json:"organization_id"`
-	DestinationID  string      `json:"destination_id"`
-	ApplicationIDs []string    `json:"application_ids"`
-	Streams        []string    `json:"streams"`
-	Schedule       string      `json:"schedule"` // hourly | daily
-	State          string      `json:"state"`    // active | failing
-	StartAt        time.Time   `json:"start_at"`
-	ExportedUntil  *time.Time  `json:"exported_until"`
-	Generation     int64       `json:"generation"` // raised by a re-export (watermark moved back)
-	Destination    Destination `json:"destination"`
+	ID             string     `json:"id"`
+	OrganizationID string     `json:"organization_id"`
+	DestinationID  string     `json:"destination_id"`
+	ApplicationIDs []string   `json:"application_ids"`
+	Streams        []string   `json:"streams"`
+	Schedule       string     `json:"schedule"` // hourly | daily
+	State          string     `json:"state"`    // active | failing
+	StartAt        time.Time  `json:"start_at"`
+	ExportedUntil  *time.Time `json:"exported_until"`
+	Generation     int64      `json:"generation"` // raised by a re-export (watermark moved back)
+	// Columns are payload fields written as typed columns; IncludeData nil means true.
+	Columns     []storage.ExportField `json:"columns"`
+	IncludeData *bool                 `json:"include_data"`
+	HashSalt    string                `json:"hash_salt"`
+	Destination Destination           `json:"destination"`
 }
 
 // Snapshot is GET /internal/exports/snapshot.

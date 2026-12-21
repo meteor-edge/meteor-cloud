@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "@/api/exports";
 import type { DataExport, Destination } from "@/api/exports";
 import { DataExportPage } from "@/pages/organizations/DataExportPage";
+import { parseColumns } from "@/pages/organizations/exportColumns";
 
 let role = "owner";
 vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ token: "test-token" }) }));
@@ -57,6 +58,8 @@ const hourly: DataExport = {
   application_ids: [],
   streams: [],
   schedule: "hourly",
+  columns: [],
+  include_data: true,
   state: "failing",
   start_at: "2026-12-20T00:00:00Z",
   exported_until: "2026-12-21T08:00:00Z",
@@ -143,6 +146,14 @@ describe("DataExportPage", () => {
     fireEvent.change(screen.getByLabelText("Streams (optional)"), {
       target: { value: "sensors.**, jobs.done" },
     });
+    fireEvent.change(screen.getByLabelText("Typed columns (optional)"), {
+      target: { value: "temp temp float64\nemail user.email hash" },
+    });
+    expect(
+      screen.getByText(/Hashed columns need the whole payload turned off/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create export" })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/Include the whole payload/));
     fireEvent.click(await screen.findByLabelText("Thermostat"));
     fireEvent.click(screen.getByRole("button", { name: "Create export" }));
     await waitFor(() =>
@@ -152,6 +163,11 @@ describe("DataExportPage", () => {
         application_ids: ["app-1"],
         streams: ["sensors.**", "jobs.done"],
         schedule: "daily",
+        columns: [
+          { name: "temp", path: "temp", type: "float64", hash: false },
+          { name: "email", path: "user.email", type: "string", hash: true },
+        ],
+        include_data: false,
         activate: true,
       }),
     );
@@ -202,5 +218,19 @@ describe("DataExportPage", () => {
     await waitFor(() =>
       expect(vi.mocked(api.createExport).mock.calls[0][2].destination_id).toBe("dest-2"),
     );
+  });
+});
+
+describe("parseColumns", () => {
+  it("reads name, path, type and hash", () => {
+    expect(parseColumns("a x.y\n\n b n int64 hash ")).toEqual({
+      columns: [
+        { name: "a", path: "x.y", type: "string", hash: false },
+        { name: "b", path: "n", type: "int64", hash: true },
+      ],
+      error: null,
+    });
+    expect(parseColumns("a").error).toMatch(/Line 1/);
+    expect(parseColumns("a b decimal").error).toMatch(/type one of/);
   });
 });

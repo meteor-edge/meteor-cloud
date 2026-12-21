@@ -3,7 +3,10 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -58,7 +61,7 @@ func TestClickHouseExport(t *testing.T) {
 
 	var files [][]byte
 	for _, offset := range []int64{0, 4} {
-		err := ch.ExportParquet(ctx, w, appA, "sensors.temp", offset, 4, time.Minute, func(r io.Reader) error {
+		err := ch.ExportParquet(ctx, w, ExportShape{}, appA, "sensors.temp", offset, 4, time.Minute, func(r io.Reader) error {
 			data, err := io.ReadAll(r)
 			files = append(files, data)
 			return err
@@ -131,5 +134,69 @@ func TestClickHouseRetentionWaitsForExports(t *testing.T) {
 	}
 	if h, err := ch.exportHold(ctx, time.Now().Add(-time.Hour)); err != nil || h != nil {
 		t.Fatalf("cleared hold: %v %v", h, err)
+	}
+}
+
+func TestClickHouseExportTypedAndHashedColumns(t *testing.T) {
+	ch := clickhouseDB(t, "dataplane_export_columns_test", true)
+	ctx := context.Background()
+	org, app := uuid.NewString(), uuid.NewString()
+	base := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	payloads := []string{
+		`{"temp":21.5,"count":3,"ok":true,"at":"2026-12-21T08:00:00Z","user":{"email":"a@example.com"}}`,
+		`{"temp":"warm","user":{}}`, // wrong type and missing fields: NULL, not an error
+	}
+	var batch []*envelope.Event
+	for i, p := range payloads {
+		batch = append(batch, appEvent(org, "dev-1", app, "collector", uuid.NewString(), "s", base.Add(time.Duration(i)*time.Minute), p))
+	}
+	if _, err := ch.InsertEvents(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	shape := ExportShape{OmitData: true, HashSalt: "salt", Fields: []ExportField{
+		{Name: "temp", Path: "temp", Type: "float64"},
+		{Name: "count", Path: "count", Type: "int64"},
+		{Name: "ok", Path: "ok", Type: "bool"},
+		{Name: "at", Path: "at", Type: "timestamp"},
+		{Name: "email", Path: "user.email", Type: "string", Hash: true},
+	}}
+	w := ExportWindow{OrganizationID: org, Start: base, End: base.Add(time.Hour)}
+	sql, params, err := ch.exportSelect(w, shape, app, "s", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := ch.query(ctx, sql, params, func(line []byte) error {
+		var r map[string]any
+		rows = append(rows, r)
+		return json.Unmarshal(line, &rows[len(rows)-1])
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows %v", rows)
+	}
+	first, second := rows[0], rows[1]
+	if _, has := first["data"]; has {
+		t.Fatalf("payload written although omitted: %v", first)
+	}
+	sum := sha256.Sum256([]byte("salta@example.com"))
+	if first["data_temp"] != 21.5 || first["data_count"] != float64(3) || first["data_ok"] != true ||
+		first["data_email"] != hex.EncodeToString(sum[:]) || !strings.HasPrefix(fmt.Sprint(first["data_at"]), "2026-12-21 08:00:00") {
+		t.Fatalf("first row %v", first)
+	}
+	for _, col := range []string{"data_temp", "data_count", "data_ok", "data_at", "data_email"} {
+		if second[col] != nil {
+			t.Fatalf("%s should be NULL: %v", col, second)
+		}
+	}
+	if got := fmt.Sprint(shape.Columns()); !strings.HasSuffix(got, "schema_version data_temp data_count data_ok data_at data_email]") {
+		t.Fatalf("columns %s", got)
+	}
+	// Anything outside the validated shapes is refused before it reaches SQL.
+	for _, bad := range []ExportField{{Name: "x", Path: "a'b", Type: "string"}, {Name: "X", Path: "a", Type: "string"}, {Name: "x", Path: "a", Type: "Decimal"}} {
+		if _, _, err := ch.exportSelect(w, ExportShape{Fields: []ExportField{bad}}, app, "s", 0, 1); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
 	}
 }

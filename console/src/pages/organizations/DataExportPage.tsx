@@ -29,6 +29,8 @@ import { Label } from "@/components/ui/label";
 import { canManageExports } from "@/lib/permissions";
 import { cardClass, errorText, selectClass, useOrgRole } from "@/pages/rules/shared";
 
+import { parseColumns } from "./exportColumns";
+
 const STATE_CLASS: Record<ExportState, string> = {
   draft: "border-border text-muted-foreground",
   active: "border-emerald-500/40 text-emerald-600",
@@ -227,6 +229,10 @@ function ExportRow({
               ? "all applications"
               : `${item.application_ids.length} application(s)`}{" "}
             · {item.streams.length === 0 ? "all streams" : item.streams.join(", ")}
+            {item.columns.length > 0 &&
+              ` · ${item.columns.length} typed column(s)` +
+                (item.columns.some((c) => c.hash) ? ", some hashed" : "")}
+            {!item.include_data && " · without the raw payload"}
           </div>
           <div className="text-muted-foreground">
             Exported until {formatTime(item.exported_until)} · {item.rows_total.toLocaleString()}{" "}
@@ -538,6 +544,10 @@ function ExportForm({
   const [streams, setStreams] = useState("");
   const [startAt, setStartAt] = useState("");
   const [activate, setActivate] = useState(true);
+  const [columnText, setColumnText] = useState("");
+  const [includeData, setIncludeData] = useState(true);
+  const parsed = parseColumns(columnText);
+  const hashWithPayload = includeData && parsed.columns.some((c) => c.hash);
   // A bucket deleted meanwhile falls back to the first one left.
   const chosen = destinations.some((d) => d.id === destinationId)
     ? destinationId
@@ -555,6 +565,8 @@ function ExportForm({
         application_ids: apps,
         streams: streams.split(/[\s,]+/).filter(Boolean),
         schedule,
+        columns: parsed.columns,
+        include_data: includeData,
         ...(startAt ? { start_at: new Date(startAt).toISOString() } : {}),
         activate: activate && available,
       }),
@@ -563,6 +575,8 @@ function ExportForm({
       setApps([]);
       setStreams("");
       setStartAt("");
+      setColumnText("");
+      setIncludeData(true);
       onDone();
     },
   });
@@ -658,6 +672,40 @@ function ExportForm({
           </div>
         </fieldset>
       </div>
+      <div>
+        <Label htmlFor="export-columns">Typed columns (optional)</Label>
+        <textarea
+          id="export-columns"
+          className="mt-1 block min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm"
+          placeholder={"temp temp float64\nemail user.email string hash"}
+          value={columnText}
+          onChange={(e) => setColumnText(e.target.value)}
+        />
+        <p className="mt-1 text-xs text-muted-foreground">
+          One per line: column name, field path in the payload, type (string, int64, float64, bool,
+          timestamp) and <code>hash</code> to write a salted SHA-256 instead of the value. Each
+          becomes a column <code>data_&lt;name&gt;</code>; missing or mistyped values are empty.
+        </p>
+        {parsed.error && (
+          <p className="mt-1 text-xs text-destructive" role="alert">
+            {parsed.error}
+          </p>
+        )}
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={includeData}
+          onChange={(e) => setIncludeData(e.target.checked)}
+        />
+        Include the whole payload as JSON (the <code>data</code> column). Turn this off so hashed or
+        unlisted personal data does not leave.
+      </label>
+      {hashWithPayload && (
+        <p className="text-sm text-destructive" role="alert">
+          Hashed columns need the whole payload turned off: it would still hold the values.
+        </p>
+      )}
       <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -672,7 +720,10 @@ function ExportForm({
           {errorText(save.error, "Could not create the export.")}
         </p>
       )}
-      <Button type="submit" disabled={save.isPending || !chosen}>
+      <Button
+        type="submit"
+        disabled={save.isPending || !chosen || Boolean(parsed.error) || hashWithPayload}
+      >
         Create export
       </Button>
     </form>

@@ -191,12 +191,58 @@ class ConnectionTestResult(BaseModel):
 # ---- exports ------------------------------------------------------------------
 
 
+ColumnType = Literal["string", "int64", "float64", "bool", "timestamp"]
+# A field of the payload: keys separated by dots, no quotes or brackets.
+_FIELD_PATH = re.compile(r"^[A-Za-z0-9_\-]{1,64}(\.[A-Za-z0-9_\-]{1,64}){0,7}$")
+_COLUMN_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
+MAX_COLUMNS = 50
+
+
+class ExportColumn(BaseModel):
+    """A payload field written as its own typed Parquet column ``data_<name>``.
+
+    ``hash`` writes a salted SHA-256 (hex) instead of the value: rows stay joinable, the value does not
+    leave. Set ``include_data`` false on the export so the raw payload, which still holds it, stays home.
+    """
+
+    name: str
+    path: str
+    type: ColumnType = "string"
+    hash: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def _n(cls, value: str) -> str:
+        if not _COLUMN_NAME.fullmatch(value):
+            raise ValueError("column name: lower-case letters, digits and '_', starting with a letter (max 63)")
+        return value
+
+    @field_validator("path")
+    @classmethod
+    def _p(cls, value: str) -> str:
+        if not _FIELD_PATH.fullmatch(value):
+            raise ValueError("field path: keys of letters, digits, '_' or '-', separated by '.' (max 8 levels)")
+        return value
+
+
+def _columns(values: list[ExportColumn]) -> list[ExportColumn]:
+    if len(values) > MAX_COLUMNS:
+        raise ValueError(f"at most {MAX_COLUMNS} columns")
+    names = [c.name for c in values]
+    if len(set(names)) != len(names):
+        raise ValueError("column names must be unique")
+    return values
+
+
 class ExportCreate(BaseModel):
     name: Name
     destination_id: uuid.UUID
     application_ids: list[uuid.UUID] = Field(default_factory=list)
     streams: list[str] = Field(default_factory=list)
     schedule: ExportSchedule = "hourly"
+    # Payload fields as typed columns, and whether the whole payload (``data``, JSON) is written too.
+    columns: list[ExportColumn] = Field(default_factory=list)
+    include_data: bool = True
     # First data to export, by the time MeteorCloud received it. Omitted = from now on.
     # An earlier time backfills what is still stored (DATAPLANE_RETENTION_APP_DAYS).
     start_at: datetime | None = None
@@ -213,6 +259,11 @@ class ExportCreate(BaseModel):
     def _s(cls, value: list[str]) -> list[str]:
         return _streams(value)
 
+    @field_validator("columns")
+    @classmethod
+    def _c(cls, value: list[ExportColumn]) -> list[ExportColumn]:
+        return _columns(value)
+
 
 class ExportUpdate(BaseModel):
     name: Name | None = None
@@ -220,6 +271,8 @@ class ExportUpdate(BaseModel):
     application_ids: list[uuid.UUID] | None = None
     streams: list[str] | None = None
     schedule: ExportSchedule | None = None
+    columns: list[ExportColumn] | None = None
+    include_data: bool | None = None
 
     @field_validator("application_ids")
     @classmethod
@@ -231,6 +284,11 @@ class ExportUpdate(BaseModel):
     def _s(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else _streams(value)
 
+    @field_validator("columns")
+    @classmethod
+    def _c(cls, value: list[ExportColumn] | None) -> list[ExportColumn] | None:
+        return None if value is None else _columns(value)
+
 
 class ExportResponse(BaseModel):
     id: uuid.UUID
@@ -240,6 +298,8 @@ class ExportResponse(BaseModel):
     application_ids: list[uuid.UUID]
     streams: list[str]
     schedule: ExportSchedule
+    columns: list[ExportColumn]
+    include_data: bool
     state: ExportState
     start_at: datetime
     exported_until: datetime | None
@@ -284,6 +344,10 @@ class WorkerExport(BaseModel):
     start_at: datetime
     exported_until: datetime | None
     generation: int = 0
+    columns: list[ExportColumn] = Field(default_factory=list)
+    include_data: bool = True
+    # Salt for hashed columns: fixed per export, so a value hashes the same in every file.
+    hash_salt: str = ""
     destination: WorkerDestination
 
 

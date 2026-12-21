@@ -17,6 +17,7 @@ Needs: a built export-worker, ClickHouse and MinIO reachable, `pip install duckd
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -168,7 +169,7 @@ def main() -> None:
         # 50 readings in the first closed hour (two files of 40 + 10), 7 in the second, 1 cloud job, noise.
         for i in range(50):
             rows.append((org, app_a, "collector", "dev-1", "sensors.temp", start + timedelta(minutes=1, seconds=i),
-                         {"temp": 20 + i / 10}))
+                         {"temp": 20 + i / 10, "user": "alice@example.com"}))
         for i in range(7):
             rows.append((org, app_a, "collector", "dev-2", "sensors.temp", start + timedelta(hours=1, minutes=i),
                          {"temp": 30}))
@@ -198,6 +199,9 @@ def main() -> None:
             "id": export_id, "organization_id": org, "destination_id": str(uuid.uuid4()), "application_ids": [],
             "streams": ["sensors.**", "jobs.*"], "schedule": "hourly", "state": "active",
             "start_at": start.isoformat(), "exported_until": None, "destination": destination,
+            "columns": [{"name": "temp", "path": "temp", "type": "float64", "hash": False},
+                        {"name": "user", "path": "user", "type": "string", "hash": True}],
+            "include_data": True, "hash_salt": "e2e-salt",
         }]}
         deadline = time.time() + 60
         while time.time() < deadline and len(ControlPlane.progress) < 3:
@@ -240,6 +244,13 @@ def main() -> None:
                 f"SELECT count(*) FROM read_parquet('{glob}') WHERE stream = 'jobs.done' AND device_id IS NULL"
             ).fetchone()[0]
             check(nulls == 1, "cloud application rows have device_id NULL")
+            typed = con.execute(
+                f"SELECT round(avg(data_temp), 2), count(DISTINCT data_user), any_value(data_user) "
+                f"FROM read_parquet('{glob}', union_by_name = true) WHERE stream = 'sensors.temp' AND data_user IS NOT NULL"
+            ).fetchone()
+            want_hash = hashlib.sha256(b"e2e-salt" + b"alice@example.com").hexdigest()
+            check(schema.get("data_temp") == "DOUBLE" and abs(typed[0] - 22.45) < 0.01 and typed[1] == 1 and typed[2] == want_hash,
+                  f"typed column and salted hash ({schema.get('data_temp')}, {typed})")
             leaked = con.execute(
                 f"SELECT count(*) FROM read_parquet('{glob}') WHERE organization_id != '{org}' "
                 "OR stream LIKE 'meteor.%' OR stream = 'logs.debug'"

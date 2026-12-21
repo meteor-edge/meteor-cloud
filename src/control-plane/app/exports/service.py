@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -45,6 +46,14 @@ RUNNING_STATES = ("active", "failing")
 # Set by the snapshot; only saving the destination's key again clears it.
 UNREADABLE_KEY_ERROR = "The destination's secret key cannot be read. Enter it again."
 _CONNECTION_FIELDS = ("endpoint_url", "region", "bucket", "prefix", "path_style", "access_key_id", "secret_access_key")
+
+
+def _check_pii(row: DataExport) -> None:
+    if row.include_data and any(c.get("hash") for c in row.columns):
+        raise ValidationAppError(
+            "export_hashed_with_payload",
+            "Hashed columns need include_data false: the raw payload would still hold the values.",
+        )
 
 
 def _now() -> datetime:
@@ -349,10 +358,17 @@ class ExportService:
             application_ids=[str(a) for a in payload.application_ids],
             streams=payload.streams,
             schedule=payload.schedule,
+            columns=[c.model_dump() for c in payload.columns],
+            # Hashed fields keep the raw payload out unless the request says otherwise (then refused below).
+            include_data=payload.include_data
+            if "include_data" in payload.model_fields_set
+            else not any(c.hash for c in payload.columns),
+            hash_salt=secrets.token_hex(16),
             state="draft",
             start_at=start_at,
             created_by_user_id=actor.id,
         )
+        _check_pii(row)
         if payload.activate:
             self._activate(row)
         self.session.add(row)
@@ -373,7 +389,11 @@ class ExportService:
         self._authorize(actor, organization_id, MANAGE)
         row = self._export(organization_id, export_id, lock=True)
         before = SimpleNamespace(
-            destination_id=row.destination_id, application_ids=list(row.application_ids), streams=list(row.streams)
+            destination_id=row.destination_id,
+            application_ids=list(row.application_ids),
+            streams=list(row.streams),
+            columns=list(row.columns),
+            include_data=row.include_data,
         )
         if payload.destination_id is not None and payload.destination_id != row.destination_id:
             destination = self._destination(organization_id, payload.destination_id)
@@ -390,10 +410,18 @@ class ExportService:
             row.application_ids = [str(a) for a in payload.application_ids]
         if payload.streams is not None:
             row.streams = payload.streams
+        if payload.columns is not None:
+            # From the next window on; readers merge files by column name (union_by_name).
+            row.columns = [c.model_dump() for c in payload.columns]
+        if payload.include_data is not None:
+            row.include_data = payload.include_data
+        _check_pii(row)
         if (
             row.destination_id != before.destination_id
             or list(row.application_ids) != before.application_ids
             or list(row.streams) != before.streams
+            or list(row.columns) != before.columns
+            or row.include_data != before.include_data
         ):
             # A window the worker started with the old settings is ignored when it reports, and is
             # written again with the new ones.
@@ -538,6 +566,9 @@ class ExportService:
                     start_at=export.start_at,
                     exported_until=export.exported_until,
                     generation=export.generation,
+                    columns=list(export.columns),
+                    include_data=export.include_data,
+                    hash_salt=export.hash_salt,
                     destination=WorkerDestination(
                         endpoint_url=destination.endpoint_url,
                         region=destination.region,

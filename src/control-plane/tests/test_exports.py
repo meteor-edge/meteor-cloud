@@ -626,3 +626,52 @@ def test_unreadable_key_still_holds_retention(client: TestClient, db_session: Se
     snap = _snapshot(client)
     assert snap["exports"] == []
     assert [h["id"] for h in snap["holds"]] == [export["id"]]
+
+
+def test_typed_columns_and_hashed_fields(client: TestClient, db_session: Session, worker: FakeWorker) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    columns = [
+        {"name": "temp", "path": "temp", "type": "float64"},
+        {"name": "email", "path": "user.email", "type": "string", "hash": True},
+    ]
+    export = _export(client, org, headers, destination["id"], columns=columns, include_data=False, activate=True)
+    assert export["columns"][1] == {"name": "email", "path": "user.email", "type": "string", "hash": True}
+    assert export["include_data"] is False
+    worker_view = _snapshot(client)["exports"][0]
+    assert worker_view["columns"] == export["columns"] and worker_view["include_data"] is False
+    assert len(worker_view["hash_salt"]) == 32
+    assert "hash_salt" not in export  # only the worker sees it
+
+    url = f"/api/v1/organizations/{org.id}/exports/{export['id']}"
+    changed = client.patch(url, headers=headers, json={"columns": columns[:1], "include_data": True}).json()
+    assert [c["name"] for c in changed["columns"]] == ["temp"] and changed["include_data"] is True
+    assert _snapshot(client)["exports"][0]["hash_salt"] == worker_view["hash_salt"]  # stable
+
+    base = f"/api/v1/organizations/{org.id}/exports"
+    for bad in (
+        [{"name": "Temp", "path": "temp"}],
+        [{"name": "t", "path": "a'b"}],
+        [{"name": "t", "path": "a..b"}],
+        [{"name": "t", "path": "a", "type": "decimal"}],
+        [{"name": "t", "path": "a"}, {"name": "t", "path": "b"}],
+        [{"name": "temp\n", "path": "temp"}],
+        [{"name": "t", "path": "temp\n"}],
+    ):
+        body = {"name": "bad", "destination_id": destination["id"], "columns": bad}
+        response = client.post(base, headers=headers, json=body)
+        assert response.status_code == 422, bad
+
+
+def test_hashed_columns_keep_the_raw_payload_out(client: TestClient, db_session: Session, worker: FakeWorker) -> None:
+    org, headers = _org(client, db_session)
+    destination = _destination(client, org, headers)
+    hashed = [{"name": "email", "path": "user.email", "hash": True}]
+    export = _export(client, org, headers, destination["id"], columns=hashed)
+    assert export["include_data"] is False  # defaulted off
+    base = f"/api/v1/organizations/{org.id}/exports"
+    both = {"name": "both", "destination_id": destination["id"], "columns": hashed, "include_data": True}
+    refused = client.post(base, headers=headers, json=both)
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "export_hashed_with_payload"
+    patched = client.patch(f"{base}/{export['id']}", headers=headers, json={"include_data": True})
+    assert patched.status_code == 422
