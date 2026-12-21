@@ -46,7 +46,7 @@ The `export-worker` binary is in the data-api image. It needs ClickHouse (it rea
 | `EXPORT_POLL_INTERVAL` | `30s` | How often the worker reads the export list |
 | `EXPORT_RETRY_MIN` / `EXPORT_RETRY_MAX` | `1m` / `1h` | Backoff after a failed window |
 | `EXPORT_PART_SIZE_MIB` | `16` | Multipart upload part size (5 to 512) |
-| `EXPORT_ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow buckets on private or loopback addresses (LAN installs, MinIO for tests) |
+| `EXPORT_ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow buckets on private or loopback addresses and plain `http://` endpoints (LAN installs, MinIO for tests); otherwise endpoints must use `https://` |
 | `EXPORT_ALLOW_CIDRS` | empty | Or allow only these private ranges, comma separated |
 
 Metrics on `:8096/metrics` (no organization labels): `meteorcloud_export_windows_total`, `_rows_total`, `_bytes_total`, `_files_total`, `_running`, `_max_lag_seconds` (oldest closed window not yet exported), `_snapshot_errors_total`, `_destination_tests_total`.
@@ -67,8 +67,10 @@ Limits worth knowing:
 - Rows that reach ClickHouse more than `EXPORT_CLOSE_DELAY` after their window ended are not exported (the window is already written). Raise the delay if ingestion can lag that much.
 - A window older than the app retention period (`DATAPLANE_RETENTION_APP_DAYS`) when it is written, for example a backfill or an export that failed for weeks, is still written, but its manifest has `"complete": false`: some rows may have been deleted first.
 - If rows arrive in a window while it is written, the worker writes it again later (same file names).
-- A pause, delete or edit (bucket, keys, applications, streams) takes effect after the window in progress.
+- A pause, delete or edit (bucket, keys, applications, streams) takes effect after the window in progress. While the worker cannot reach the control plane it starts no new window.
 - The schedule cannot change once files are written (the partition layout differs); create a new export instead.
+
+A quick look (it reads every file, also those of windows still being written; a loader reads the files each manifest lists):
 
 ```sql
 -- DuckDB

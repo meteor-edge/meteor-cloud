@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"time"
@@ -89,6 +90,11 @@ func run() error {
 	bucketHTTP := outbound.Options{AllowPrivate: allowPrivate, AllowCIDRs: allowCIDRs, What: "bucket",
 		Setting: "EXPORT_ALLOW_PRIVATE_ENDPOINTS", MaxIdleConnsPerHost: 8}.Client()
 	newClient := func(d exporter.Destination) (*objstore.Client, error) {
+		// The keys and the customer's data travel over this connection: plain HTTP only
+		// where private endpoints are allowed (LAN installs, MinIO in development).
+		if u, err := url.Parse(d.EndpointURL); err == nil && u.Scheme == "http" && !allowPrivate {
+			return nil, exporter.BucketError(errors.New("the endpoint must use https:// (plain http only where the operator allows private endpoints)"))
+		}
 		c, err := objstore.New(objstore.Config{Endpoint: d.EndpointURL, Region: d.Region, Bucket: d.Bucket, Prefix: d.Prefix,
 			PathStyle: d.PathStyle, AccessKeyID: d.AccessKeyID, SecretAccessKey: d.SecretAccessKey}, bucketHTTP)
 		if err != nil {

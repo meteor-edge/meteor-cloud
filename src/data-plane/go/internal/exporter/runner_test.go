@@ -84,6 +84,8 @@ type fakeReporter struct {
 	progress []string
 	failures []string
 	snaps    int
+	snapErr  error // Snapshot answers this error
+	progErr  error // Progress answers this error (the report is not recorded)
 	// onProgress runs after each progress report (with the lock held).
 	onProgress func(r *fakeReporter)
 }
@@ -92,11 +94,17 @@ func (r *fakeReporter) Snapshot(context.Context) (*Snapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.snaps++
+	if r.snapErr != nil {
+		return nil, r.snapErr
+	}
 	return r.snap, nil
 }
 func (r *fakeReporter) Progress(_ context.Context, id string, until time.Time, rows, _, files int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.progErr != nil {
+		return r.progErr
+	}
 	if r.onProgress != nil {
 		defer r.onProgress(r)
 	}
@@ -420,5 +428,62 @@ func TestWindowsOlderThanRetentionAreMarkedIncomplete(t *testing.T) {
 	}
 	if fmt.Sprint(complete) != "[false false true]" {
 		t.Fatalf("complete flags %v", complete)
+	}
+}
+
+func TestNoWindowsWhileTheControlPlaneCannotBeAsked(t *testing.T) {
+	r, src, _, rep := setup(t0.Add(3*time.Hour), export("exp-00000001", t0))
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	r.Pass(context.Background()) // learns the export
+	rep.mu.Lock()
+	rep.progress, rep.snapErr = nil, errors.New("connection refused")
+	rep.mu.Unlock()
+	clock := t0.Add(6 * time.Hour)
+	r.Now = func() time.Time { return clock }
+	r.Pass(context.Background())
+	if len(rep.progress) != 0 {
+		t.Fatalf("windows written without a fresh snapshot: %v", rep.progress)
+	}
+}
+
+func TestALostProgressReportWritesTheWindowAgain(t *testing.T) {
+	r, src, _, rep := setup(t0.Add(75*time.Minute), export("exp-00000001", t0))
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 3}}
+	rep.progErr = errors.New("502 bad gateway")
+	r.Pass(context.Background())
+	if len(rep.failures) != 1 {
+		t.Fatalf("failures %v", rep.failures)
+	}
+	rep.mu.Lock()
+	rep.progErr = nil
+	rep.mu.Unlock()
+	clock := t0.Add(75*time.Minute + 2*time.Minute) // after the first backoff
+	r.Now = func() time.Time { return clock }
+	r.Pass(context.Background())
+	if len(rep.progress) != 1 || rep.progress[0] != "exp-00000001 09:00 rows=3 files=1" {
+		t.Fatalf("the window was not reported again with its counts: %v", rep.progress)
+	}
+}
+
+func TestAScheduleChangeStartsFromTheControlPlaneWatermark(t *testing.T) {
+	e := export("exp-00000001", t0.Add(-8*time.Hour)) // midnight
+	r, src, _, rep := setup(t0.Add(75*time.Minute), e)
+	r.Pass(context.Background()) // empty hourly windows up to 09:00
+	if got := rep.progress[len(rep.progress)-1]; got != "exp-00000001 09:00 rows=0 files=0" {
+		t.Fatalf("last hourly report %s", got)
+	}
+	// Switched to daily: the control plane moved its watermark back to midnight.
+	midnight := t0.Add(-8 * time.Hour)
+	daily := e
+	daily.Schedule, daily.ExportedUntil = "daily", &midnight
+	rep.mu.Lock()
+	rep.snap, rep.progress = &Snapshot{Exports: []Export{daily}}, nil
+	rep.mu.Unlock()
+	clock := t0.Add(17 * time.Hour) // the day is closed
+	r.Now = func() time.Time { return clock }
+	r.Pass(context.Background())
+	last := src.queries[len(src.queries)-1]
+	if len(rep.progress) != 1 || !strings.Contains(last, " 00-00 ") {
+		t.Fatalf("daily window should cover the whole day: %v, query %q", rep.progress, last)
 	}
 }
