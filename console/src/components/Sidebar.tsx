@@ -51,9 +51,9 @@ const subLinkClass = (isActive: boolean) =>
     isActive && "bg-accent text-accent-foreground",
   );
 
-// Enrollment API keys and the registry are reached from the Settings page.
+// Enrollment API keys, the registry and data export are reached from the Settings page.
 function isSettingsSection(pathname: string, orgId: string): boolean {
-  return ["api-keys", "registry"].some((page) =>
+  return ["api-keys", "registry", "data-export"].some((page) =>
     pathname.startsWith(`/organizations/${orgId}/${page}`),
   );
 }
