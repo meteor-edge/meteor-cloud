@@ -405,11 +405,12 @@ func TestPauseOrChangeStopsAPassAfterTheCurrentWindow(t *testing.T) {
 			}
 		})
 	}
-	// Unchanged: the whole backlog in one pass, and the snapshot is not re-read for every window.
+	// Unchanged: the whole backlog in one pass, and the snapshot is not re-read for
+	// every window (once at the start, once for the final hold).
 	r, src, _, rep := setup(t0.Add(6*time.Hour), export("exp-00000001", t0))
 	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
 	r.Pass(context.Background())
-	if len(rep.progress) != 5 || rep.snaps != 1 {
+	if len(rep.progress) != 5 || rep.snaps != 2 {
 		t.Fatalf("progress %v, snapshot reads %d", rep.progress, rep.snaps)
 	}
 }
@@ -484,6 +485,24 @@ func TestReexportStartsAgainFromTheMovedWatermark(t *testing.T) {
 	r.Pass(context.Background())
 	if fmt.Sprint(rep.progress) != "[exp-00000001 09:00 rows=1 files=1 exp-00000001 10:00 rows=1 files=1]" {
 		t.Fatalf("after re-export: %v", rep.progress)
+	}
+}
+
+func TestTheFinalHoldFollowsAReexportMadeDuringThePass(t *testing.T) {
+	r, src, _, rep := setup(t0.Add(3*time.Hour), export("exp-00000001", t0))
+	src.groups = []storage.ExportGroup{{ApplicationID: "app-a", Stream: "s", Rows: 1}}
+	// After the first window's report the control plane moves the watermark back
+	// to two days ago with a new generation (the old generation's report is ignored).
+	rep.onProgress = func(rep *fakeReporter) {
+		e := export("exp-00000001", t0.Add(-48*time.Hour))
+		until := t0.Add(-48 * time.Hour)
+		e.ExportedUntil, e.Generation = &until, 1
+		rep.snap = &Snapshot{Exports: []Export{e}}
+		rep.onProgress = nil
+	}
+	r.Pass(context.Background())
+	if last := src.holds[len(src.holds)-1]; last != "12-19T08" {
+		t.Fatalf("holds %v", src.holds)
 	}
 }
 

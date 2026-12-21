@@ -485,11 +485,15 @@ class ExportService:
         app retention is no longer stored; those windows are written with what is left.
         """
         self._authorize(actor, organization_id, MANAGE)
-        row = self._export(organization_id, export_id)
+        # Locked: a second re-export or a worker report waits, then sees this one's watermark.
+        row = self._export(organization_id, export_id, lock=True)
         if from_time.tzinfo is None:
             from_time = from_time.replace(tzinfo=UTC)
+        from_time = from_time.astimezone(UTC)
+        if from_time < row.start_at:
+            raise ConflictError("export_before_start", "That is before the export's start time.")
         # Files are named per whole window: start at the window that holds from_time.
-        from_time = from_time.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        from_time = from_time.replace(minute=0, second=0, microsecond=0)
         if row.schedule == "daily":
             from_time = from_time.replace(hour=0)
         if row.exported_until is None or from_time >= row.exported_until:
@@ -497,9 +501,6 @@ class ExportService:
                 "export_nothing_to_reexport",
                 "Nothing has been exported from that time yet; the export will get there by itself.",
             )
-        if from_time < row.start_at:
-            raise ConflictError("export_before_start", "That is before the export's start time.")
-        # One statement: two re-exports at once each get their own generation.
         generation = self.session.execute(
             update(DataExport)
             .where(DataExport.id == row.id)

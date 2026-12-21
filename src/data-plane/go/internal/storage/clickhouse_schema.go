@@ -498,11 +498,11 @@ func (c *ClickHouse) dropExpired(ctx context.Context, r Retention, now, rolled t
 			}
 			continue
 		}
-		if unexported {
-			res.DroppedUnexported++
-		}
 		if err := c.exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s DROP PARTITION ID '%s'", c.database, p.Table, p.ID), nil, nil); err != nil {
 			return res, fmt.Errorf("drop %s partition %s: %w", p.Table, p.Partition, err)
+		}
+		if unexported {
+			res.DroppedUnexported++
 		}
 		key := string(class) + "/" + p.Table
 		e := removed[key]
