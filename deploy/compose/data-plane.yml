@@ -466,8 +466,6 @@ services:
       EXPORT_RETRY_MIN: ${EXPORT_RETRY_MIN:-1m}
       EXPORT_RETRY_MAX: ${EXPORT_RETRY_MAX:-1h}
       EXPORT_PART_SIZE_MIB: ${EXPORT_PART_SIZE_MIB:-16}
-      # The same as clickhouse-writer: windows older than this get "complete": false.
-      DATAPLANE_RETENTION_APP_DAYS: ${DATAPLANE_RETENTION_APP_DAYS:-}
     healthcheck:
       test: ["CMD", "export-worker", "healthcheck"]
       interval: 10s
