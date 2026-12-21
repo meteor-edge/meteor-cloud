@@ -16,9 +16,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
+	"meteorcloud/dataplane/internal/outbound"
 	"meteorcloud/dataplane/internal/rules/engine"
 	"meteorcloud/dataplane/internal/rules/state"
 )
@@ -97,53 +97,11 @@ type WebhookSender struct {
 
 // NewWebhookClient returns the guarded HTTP client used for outgoing webhooks.
 func NewWebhookClient(allowPrivate bool) *http.Client {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
-		if allowPrivate {
-			return nil
-		}
-		host, _, err := net.SplitHostPort(address)
-		if err != nil {
-			return err
-		}
-		ip, err := netip.ParseAddr(host)
-		if err != nil {
-			return err
-		}
-		if blocked(ip) {
-			return fmt.Errorf("webhook address %s is not public (set RULES_WEBHOOK_ALLOW_PRIVATE=true to allow it)", ip)
-		}
-		return nil
-	}}
-	return &http.Client{
-		Transport: &http.Transport{DialContext: dialer.DialContext, Proxy: nil, MaxIdleConnsPerHost: 4,
-			IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: maxWebhookTimeout},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	return outbound.Options{AllowPrivate: allowPrivate, What: "webhook", Setting: "RULES_WEBHOOK_ALLOW_PRIVATE",
+		ResponseHeaderTimeout: maxWebhookTimeout}.Client()
 }
 
-// notPublic is what the netip predicates below do not cover: ranges that are not on the
-// internet, and IPv6 ranges that carry an IPv4 address a gateway would unwrap.
-var notPublic = func() (out []netip.Prefix) {
-	for _, p := range []string{
-		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24",
-		"203.0.113.0/24", "240.0.0.0/4",
-		"::/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/32", "2001:db8::/32", "2002::/16", "fec0::/10",
-	} {
-		out = append(out, netip.MustParsePrefix(p))
-	}
-	return out
-}()
-
-func blocked(ip netip.Addr) bool {
-	ip = ip.Unmap().WithZone("")
-	for _, p := range notPublic {
-		if p.Contains(ip) {
-			return true
-		}
-	}
-	return !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
-}
+func blocked(ip netip.Addr) bool { return outbound.Blocked(ip) }
 
 func (s *WebhookSender) Send(ctx context.Context, item state.OutboxItem, p *engine.ActionPayload) (Outcome, error) {
 	d, err := s.Resolver.Resolve(ctx, item, p)

@@ -32,6 +32,8 @@ DATAPLANE_STORAGE=memory DATAPLANE_BUS=memory DATAPLANE_POLICY_FILE=policy.json 
 | `internal/mqttgw` | Ingestion of messages published directly over MQTT; dead letters |
 | `internal/mqttfwd` | `cmd/mqtt-forwarder`: device MQTT to the control plane, publish/watch API ([docs](../../../docs/data-plane/mqtt-forwarder.md)) |
 | `internal/observability` | Prometheus metrics, JSON logging |
+| `internal/outbound` | HTTP clients for customer-chosen addresses (webhooks, export buckets): no private addresses unless allowed, no redirects |
+| `internal/objstore` | S3-compatible uploads with SigV4 (standard library): put, delete, streaming multipart, connection check |
 
 ## Rule engine (`internal/rules`)
 
