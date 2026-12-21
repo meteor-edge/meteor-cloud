@@ -2,7 +2,7 @@
 
 An organization can export what its applications send (app SDK data) to **Parquet files in its own S3-compatible bucket**, hourly or daily. Analysts load or query the files in any warehouse or query engine, and data scientists train models on them. Exports are off until an owner or admin turns one on.
 
-Status: the control-plane API, the `export-worker`, retention that waits for exports, re-export and the console page are in place. Typed columns and hashed (PII) fields are in place. Loading guides follow (issue #271).
+Built in issue #271: API and console, the `export-worker`, typed and hashed columns, retention that waits for exports, re-export. [Load the files](#load-the-files) has recipes for analysts and data scientists.
 
 ## Set up an export (console)
 
@@ -66,7 +66,7 @@ Each window (one UTC hour or day of `received_at`) is exported once it has close
 <prefix>/meteorcloud/v1/_manifests/export=<export>/dt=2026-12-21/hour=06/manifest.json
 ```
 
-Columns: `event_id`, `organization_id`, `application_id`, `application`, `device_id` (null for cloud applications), `environment`, `stream`, `type`, `ts`, `received_at`, `seq`, `schema_version`, `data` (the payload as a JSON string), then one `data_<name>` per typed column.
+Columns: `event_id`, `organization_id`, `application_id`, `application`, `device_id` (null for cloud applications), `environment`, `stream`, `type`, `ts`, `received_at`, `seq`, `schema_version`, `data` (the payload as a JSON string), then one `data_<name>` per typed column. Files are zstd-compressed, timestamps are UTC with microseconds. File names are fixed per window, so a retried or re-exported window overwrites the same files and is never duplicated; read a window only once its manifest exists.
 
 ### Typed columns and personal data
 
@@ -82,7 +82,7 @@ An export can pull payload fields into their own typed columns, so analysts don'
 - `hash: true` writes `hex(SHA-256(salt + value))` instead of the value. The salt is fixed per export (never shown), so the same value hashes the same in every file and rows can still be joined or counted per user, but the value can't be looked up in public tables.
 - `include_data: false` leaves out the raw `data` column. It is off by default when a column is hashed, and an export with hashed columns and `include_data: true` is refused: the raw payload would still contain the value. Turn it off too when an unlisted field is personal data.
 - Upgrade the export-worker together with, or before, the control plane: an older worker ignores `columns` and `include_data` and writes the whole payload.
-- Columns can change on a running export; the next window uses them. Read files of both shapes with `union_by_name = true` (DuckDB) or schema merging (Spark). Each manifest lists its `columns` and `fields`. Files are zstd-compressed. File names are fixed per window, so a retried window overwrites the same files and is never duplicated; read a window only once its manifest exists.
+- Columns can change on a running export; the next window uses them. Read files of both shapes with `union_by_name = true` (DuckDB) or schema merging (Spark). Each manifest lists its `columns` and `fields`.
 
 Limits worth knowing:
 
@@ -93,11 +93,106 @@ Limits worth knowing:
 - A pause, delete or edit (bucket, keys, applications, streams) takes effect after the window in progress.
 - The schedule cannot change once files are written (the partition layout differs); create a new export instead.
 
+## Load the files
+
+Rules for any loader:
+
+- **Manifests first.** A window is complete once `_manifests/export=<id>/dt=…[/hour=…]/manifest.json` exists. It lists the window's files and rows. Load per manifest, never by listing data files that may still be uploading.
+- **A window can be written again** (a retry, a re-export, rows that arrived late in a recount). Its manifest then has a newer `written_at`. Replace that window in your table (delete the organization's rows with `received_at` in `[window_start, window_end)`, then insert), or deduplicate on `event_id`. Keep one export per table, or add `export_id` from the manifest to the delete.
+- **Schemas can grow** when typed columns change: read with schema merging and add new columns to your tables.
+- `"complete": false` in a manifest means rows may have been deleted by retention before they were exported.
+
+Examples use bucket `acme-iot` and prefix `meteorcloud`. For MinIO or another self-hosted store, add its endpoint and path-style addressing as shown in each comment.
+
+**DuckDB** (a laptop or notebook; the payload stays queryable as JSON):
+
 ```sql
--- DuckDB
-SELECT stream, avg(CAST(json_extract(data, '$.temp') AS DOUBLE))
-FROM read_parquet('s3://acme-iot/meteorcloud/meteorcloud/v1/app_events/**/*.parquet', hive_partitioning = true)
+INSTALL httpfs; LOAD httpfs;
+CREATE SECRET (TYPE s3, KEY_ID '...', SECRET '...', REGION 'eu-central-1');
+-- MinIO: add ENDPOINT 'minio.example.com:9000', URL_STYLE 'path', USE_SSL false
+SELECT stream, count(*) AS rows, avg(data_temp) AS temp, avg(CAST(data->>'$.humidity' AS DOUBLE)) AS humidity
+FROM read_parquet('s3://acme-iot/meteorcloud/meteorcloud/v1/app_events/**/*.parquet',
+                  hive_partitioning = true, union_by_name = true)
+WHERE dt >= DATE '2026-12-01'
 GROUP BY stream;
+```
+
+**pandas / pyarrow** (training data). Partition folders become columns `org`, `app`, `stream`, `dt`, `hour`:
+
+```python
+import pyarrow.dataset as ds
+import pyarrow.fs as pafs
+
+s3 = pafs.S3FileSystem(access_key="...", secret_key="...", region="eu-central-1")
+# MinIO: pafs.S3FileSystem(..., endpoint_override="minio.example.com:9000", scheme="http")
+events = ds.dataset("acme-iot/meteorcloud/meteorcloud/v1/app_events", filesystem=s3,
+                    format="parquet", partitioning="hive")
+df = events.to_table(filter=ds.field("stream") == "sensors.temp").to_pandas()
+```
+
+**ClickHouse** (another ClickHouse, for example your analytics cluster):
+
+```sql
+INSERT INTO analytics.app_events
+SELECT * FROM s3('https://acme-iot.s3.eu-central-1.amazonaws.com/meteorcloud/meteorcloud/v1/app_events/**/*.parquet',
+                 '<key id>', '<secret>', 'Parquet');
+```
+
+**Spark** (Databricks, EMR, any Spark 3): partition discovery reads the folders.
+
+```python
+df = (spark.read.option("mergeSchema", "true")
+      .parquet("s3a://acme-iot/meteorcloud/meteorcloud/v1/app_events/"))
+df.where("stream = 'sensors.temp' AND dt >= '2026-12-01'").groupBy("app").count().show()
+```
+
+**Warehouses and query engines with external tables** (Trino, Hive, and cloud warehouses that read Parquet from S3): point an external table at `<prefix>/meteorcloud/v1/app_events/` with format Parquet and partition columns `org`, `app`, `stream`, `dt` and `hour` (hourly exports only), then refresh partitions after each load. For example in Trino:
+
+```sql
+CREATE TABLE hive.analytics.app_events (
+  event_id varchar, organization_id varchar, application_id varchar, application varchar, device_id varchar,
+  environment varchar, stream varchar, type varchar, ts timestamp(6) with time zone,
+  received_at timestamp(6) with time zone, seq bigint, schema_version integer, data varchar,
+  org varchar, app varchar, dt varchar, hour varchar)
+WITH (external_location = 's3://acme-iot/meteorcloud/meteorcloud/v1/app_events/', format = 'PARQUET',
+      partitioned_by = ARRAY['org', 'app', 'dt', 'hour']);
+CALL hive.system.sync_partition_metadata('analytics', 'app_events', 'ADD');
+```
+
+The stream folder is a partition level too; list it in `partitioned_by` (and drop `stream` from the columns) if your engine needs every folder level declared.
+
+**Incremental load from the manifests** (Python, any database; here DuckDB). Safe to run again and again: a window is loaded once, and again only when it was rewritten.
+
+```python
+import json
+import boto3
+import duckdb
+
+BUCKET, PREFIX = "acme-iot", "meteorcloud"
+s3 = boto3.client("s3")  # MinIO: boto3.client("s3", endpoint_url="http://minio.example.com:9000", ...)
+db = duckdb.connect("analytics.duckdb")
+db.execute("CREATE TABLE IF NOT EXISTS loaded_windows (manifest VARCHAR PRIMARY KEY, written_at VARCHAR)")
+has_table = lambda: db.execute(
+    "SELECT count(*) FROM information_schema.tables WHERE table_name = 'app_events'").fetchone()[0]
+
+for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=f"{PREFIX}/meteorcloud/v1/_manifests/"):
+    for obj in page.get("Contents", []):
+        m = json.loads(s3.get_object(Bucket=BUCKET, Key=obj["Key"])["Body"].read())
+        seen = db.execute("SELECT written_at FROM loaded_windows WHERE manifest = ?", [obj["Key"]]).fetchone()
+        if seen and seen[0] == m["written_at"]:
+            continue
+        db.execute("BEGIN")
+        if has_table():  # the window was written again: replace it
+            db.execute("DELETE FROM app_events WHERE organization_id = ? AND received_at >= ? AND received_at < ?",
+                       [m["organization_id"], m["window_start"], m["window_end"]])
+        for f in m["files"]:
+            s3.download_file(BUCKET, f["key"], "part.parquet")
+            if has_table():
+                db.execute("INSERT INTO app_events BY NAME SELECT * FROM read_parquet('part.parquet')")
+            else:
+                db.execute("CREATE TABLE app_events AS SELECT * FROM read_parquet('part.parquet')")
+        db.execute("INSERT OR REPLACE INTO loaded_windows VALUES (?, ?)", [obj["Key"], m["written_at"]])
+        db.execute("COMMIT")
 ```
 
 End-to-end check against MinIO and ClickHouse: `python3 scripts/export-e2e.py --worker <path to export-worker>` (see the script's header for the containers it expects).
