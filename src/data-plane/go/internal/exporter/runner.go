@@ -137,7 +137,12 @@ func (r *Runner) Pass(ctx context.Context) {
 	}
 	wg.Wait()
 	r.updateLag(exports)
-	r.setHold(ctx, exports, snap.Holds)
+	// The hold comes from a fresh snapshot: a re-export or edit made during the pass
+	// moved the watermark back (and the control plane ignored the old generation's
+	// reports). Without a fresh read the hold set at the start of the pass stays.
+	if fresh, err := r.snapshot(ctx, 0); err == nil && fresh != nil {
+		r.setHold(ctx, fresh.Exports, fresh.Holds)
+	}
 }
 
 // setHold records the oldest data a running export has not written, so the
