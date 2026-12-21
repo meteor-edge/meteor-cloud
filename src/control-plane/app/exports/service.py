@@ -358,7 +358,14 @@ class ExportService:
             row.application_ids = [str(a) for a in payload.application_ids]
         if payload.streams is not None:
             row.streams = payload.streams
-        if payload.schedule is not None:
+        if payload.schedule is not None and payload.schedule != row.schedule:
+            if row.exported_until is not None:
+                # Hourly and daily files use different partition folders (hour=HH): mixing
+                # them in one tree breaks readers that infer partitions.
+                raise ConflictError(
+                    "export_schedule_locked",
+                    "The schedule cannot change once files are written. Create a new export instead.",
+                )
             row.schedule = payload.schedule
         if payload.name is not None:
             row.name = payload.name.strip()
