@@ -122,8 +122,11 @@ import boto3
 import duckdb
 
 BUCKET, PREFIX, EXPORT_ID = "acme-iot", "meteorcloud", "<export id>"
+CSV_TYPES = {"ts": "TIMESTAMPTZ", "received_at": "TIMESTAMPTZ", "seq": "BIGINT", "schema_version": "USMALLINT"}
+FIELD_TYPES = {"string": "VARCHAR", "int64": "BIGINT", "float64": "DOUBLE", "bool": "BOOLEAN", "timestamp": "TIMESTAMPTZ"}
 s3 = boto3.client("s3")  # MinIO: boto3.client("s3", endpoint_url="http://minio.example.com:9000", ...)
 db = duckdb.connect("analytics.duckdb")
+db.execute("SET TimeZone = 'UTC'")  # CSV timestamps are UTC without a zone suffix
 db.execute("CREATE TABLE IF NOT EXISTS loaded_windows (manifest VARCHAR PRIMARY KEY, written_at VARCHAR)")
 db.execute("CREATE TABLE IF NOT EXISTS app_events (export_id VARCHAR, event_id VARCHAR, received_at TIMESTAMPTZ)")
 
@@ -138,13 +141,20 @@ for page in pages:
         db.execute("BEGIN")
         db.execute("DELETE FROM app_events WHERE export_id = ? AND received_at >= ? AND received_at < ?",
                    [m["export_id"], m["window_start"], m["window_end"]])
+        if m.get("file_format") == "csv":  # CSV has no types: take them from the manifest
+            types = {c: CSV_TYPES.get(c, "VARCHAR") for c in m["columns"]}
+            types |= {f"data_{f['name']}": "VARCHAR" if f.get("hash") else FIELD_TYPES[f["type"]]
+                      for f in m.get("fields", [])}
+            part, source = "part.csv.gz", f"read_csv('part.csv.gz', header = true, types = {types!r})"
+        else:
+            part, source = "part.parquet", "'part.parquet'"
         for f in m["files"]:
-            s3.download_file(BUCKET, f["key"], "part.parquet")
+            s3.download_file(BUCKET, f["key"], part)
             have = {r[0] for r in db.execute("DESCRIBE app_events").fetchall()}
-            for name, kind, *_ in db.execute("DESCRIBE SELECT * FROM 'part.parquet'").fetchall():
+            for name, kind, *_ in db.execute(f"DESCRIBE SELECT * FROM {source}").fetchall():
                 if name not in have:  # a new typed column: add it
                     db.execute(f'ALTER TABLE app_events ADD COLUMN "{name}" {kind}')
-            db.execute("INSERT INTO app_events BY NAME SELECT ? AS export_id, * FROM 'part.parquet'", [m["export_id"]])
+            db.execute(f"INSERT INTO app_events BY NAME SELECT ? AS export_id, * FROM {source}", [m["export_id"]])
         db.execute("INSERT OR REPLACE INTO loaded_windows VALUES (?, ?)", [obj["Key"], m["written_at"]])
         db.execute("COMMIT")
 ```

@@ -644,7 +644,8 @@ function ExportForm({
             <option value="csv">CSV, gzipped (spreadsheets and simple tools)</option>
           </select>
           <p className="mt-1 text-xs text-muted-foreground">
-            Fixed once the export is switched on. CSV has no column types.
+            Fixed once the export is switched on. CSV has no column types, and a spreadsheet runs
+            device text starting with = as a formula.
           </p>
         </div>
         <div>

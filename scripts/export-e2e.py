@@ -260,14 +260,20 @@ def main() -> None:
         # The same data as gzipped CSV, to its own prefix.
         csv_destination = {**destination, "prefix": destination["prefix"] + "-csv"}
         ControlPlane.progress.clear()
+        csv_id = str(uuid.uuid4())
         ControlPlane.snapshot = {"version": "2", "exports": [{
-            **ControlPlane.snapshot["exports"][0], "id": str(uuid.uuid4()), "format": "csv",
+            **ControlPlane.snapshot["exports"][0], "id": csv_id, "format": "csv",
             "destination": csv_destination,
         }]}
+
+        def csv_reports() -> list[dict]:
+            return [p for p in ControlPlane.progress if csv_id in p["path"]]
+
         deadline = time.time() + 60
-        while time.time() < deadline and len(ControlPlane.progress) < 3:
+        while time.time() < deadline and len(csv_reports()) < 3:
             time.sleep(0.5)
-        check(len(ControlPlane.progress) == 3 and not ControlPlane.failures, f"CSV export: {ControlPlane.progress}")
+        # At least 3: a fourth (empty) hour closes when the clock passes the hour.
+        check(len(csv_reports()) >= 3 and not ControlPlane.failures, f"CSV export: {ControlPlane.progress}")
         keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket=args.bucket, Prefix=csv_destination["prefix"] + "/")["Contents"])
         csv_keys = [k for k in keys if k.endswith(".csv.gz")]
         check(len(csv_keys) == 4 and not any(k.endswith(".parquet") for k in keys), "4 gzipped CSV files, no Parquet")

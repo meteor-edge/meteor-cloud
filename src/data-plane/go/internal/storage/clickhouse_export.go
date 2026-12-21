@@ -216,11 +216,13 @@ func (c *ClickHouse) exportCSV(ctx context.Context, sql string, params map[strin
 	pr, pw := io.Pipe()
 	go func() {
 		zw := gzip.NewWriter(pw)
-		_, err := io.Copy(zw, resp.Body)
-		if cerr := zw.Close(); err == nil {
-			err = cerr
+		if _, err := io.Copy(zw, resp.Body); err != nil {
+			// Never io.ErrUnexpectedEOF itself: an uploader takes that as a short
+			// last part and would store a cut-off file. No gzip trailer either.
+			pw.CloseWithError(fmt.Errorf("read clickhouse csv: %w", err))
+			return
 		}
-		pw.CloseWithError(err)
+		pw.CloseWithError(zw.Close())
 	}()
 	err = fn(pr)
 	pr.CloseWithError(io.ErrClosedPipe) // stops the copy when fn returned early
