@@ -162,7 +162,7 @@ def test_provider_errors_are_explained_without_their_text(provider: Provider, st
     assert "sk-key" not in caught.value.message + caplog.text
 
 
-@pytest.mark.parametrize("raw", [b"<html>", b"{}", b'{"choices": []}', b'{"choices": [{"message": null}]}', b"[]"])
+@pytest.mark.parametrize("raw", [b"<html>", b"{}", b'{"choices": []}', b'{"choices": [{"message": null}]}', b"[]", b"[" * 200_000])
 def test_unreadable_answers(provider: Provider, raw: bytes) -> None:
     provider.answer(raw)
     with pytest.raises(AppError) as caught:
