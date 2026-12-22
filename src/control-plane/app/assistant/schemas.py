@@ -14,9 +14,11 @@ def _blank_to_none(value: str | None) -> str | None:
 
 
 class AssistantStatus(BaseModel):
-    """Whether the console shows Ask AI to this member."""
+    """Whether the console shows Meteora to this member."""
 
     available: bool
+    # Whether the last request to the provider worked. Null: none yet with these settings.
+    connected: bool | None
     can_manage: bool
 
 
@@ -57,6 +59,7 @@ class SettingsUpdate(ProviderFields):
 class SettingsResponse(BaseModel):
     enabled: bool
     available: bool
+    connected: bool | None
     base_url: str | None
     model: str | None
     default_base_url: str

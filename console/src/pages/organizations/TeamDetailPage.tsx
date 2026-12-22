@@ -78,7 +78,10 @@ export function TeamDetailPage() {
   async function onAddMember(event: FormEvent) {
     event.preventDefault();
     if (!newMemberId) return;
-    await run(() => addTeamMember(token!, organizationId, teamId, newMemberId), "Could not add member.");
+    await run(
+      () => addTeamMember(token!, organizationId, teamId, newMemberId),
+      "Could not add member.",
+    );
     setNewMemberId("");
   }
 
@@ -104,7 +107,8 @@ export function TeamDetailPage() {
           <p className="text-sm text-muted-foreground">Team</p>
           <h1 className="text-3xl font-semibold tracking-tight">{team.name}</h1>
           <p className="mt-2 text-muted-foreground">
-            {team.description || `${team.member_count} ${team.member_count === 1 ? "member" : "members"}`}
+            {team.description ||
+              `${team.member_count} ${team.member_count === 1 ? "member" : "members"}`}
           </p>
         </div>
         <Button variant="secondary" asChild>

@@ -149,7 +149,9 @@ export function AuditLogPage() {
                 <td className="px-4 py-3">
                   <div>{event.resource_type}</div>
                   {event.resource_id && (
-                    <div className="font-mono text-xs text-muted-foreground">{event.resource_id}</div>
+                    <div className="font-mono text-xs text-muted-foreground">
+                      {event.resource_id}
+                    </div>
                   )}
                 </td>
                 <td className={`px-4 py-3 ${outcomeClass(event.outcome)}`}>{event.outcome}</td>
@@ -187,7 +189,8 @@ export function AuditLogPage() {
           variant="outline"
           disabled={!last || events.length < PAGE_SIZE}
           onClick={() =>
-            last && setCursors((current) => [...current, { before: last.created_at, before_id: last.id }])
+            last &&
+            setCursors((current) => [...current, { before: last.created_at, before_id: last.id }])
           }
         >
           Older

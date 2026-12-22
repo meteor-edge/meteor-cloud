@@ -13,7 +13,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.core.secretbox import SecretBoxError, unseal
 from app.tenancy.models import OrganizationRole
-from tests.assistant.fakes import ScriptedChatModel, text
+from tests.assistant.fakes import Chat, ScriptedChatModel, text
 from tests.conftest import add_member, auth_header, create_user
 
 KEY = "sk-test-0123456789abcdWXYZ"
@@ -30,7 +30,11 @@ def _save(client: TestClient, org, headers, **body):
 
 
 def test_off_until_a_key_is_saved(client: TestClient, org, owner) -> None:
-    assert client.get(_url(org, "status"), headers=owner).json() == {"available": False, "can_manage": True}
+    assert client.get(_url(org, "status"), headers=owner).json() == {
+        "available": False,
+        "connected": None,
+        "can_manage": True,
+    }
     body = client.get(_url(org), headers=owner).json()
     assert (body["enabled"], body["api_key_set"], body["default_model"]) == (False, False, "gpt-4o-mini")
 
@@ -39,6 +43,42 @@ def test_off_until_a_key_is_saved(client: TestClient, org, owner) -> None:
 
     assert _save(client, org, owner, enabled=False).json()["available"] is False
     assert client.get(_url(org), headers=owner).json()["api_key_set"] is True
+
+
+def test_status_tells_whether_the_provider_answers(client: TestClient, org, owner) -> None:
+    def connected():
+        return client.get(_url(org, "status"), headers=owner).json()["connected"]
+
+    def check(reply, **body):
+        ScriptedChatModel(reply).install(client)
+        client.post(_url(org, "settings/test"), headers=owner, json=body)
+        return connected()
+
+    refused = AppError("assistant_provider_auth", "Key refused.", status_code=502)
+    updated_at = _save(client, org, owner, api_key=KEY).json()["updated_at"]
+    assert connected() is None
+    # Settings that are only typed say nothing about the saved ones.
+    assert check(text("OK"), api_key="sk-another-0123456789") is None
+    assert check(text("OK"), model="gpt-4.1") is None
+    assert check(text("OK")) is True
+    assert check(refused) is False
+    assert client.get(_url(org), headers=owner).json()["updated_at"] == updated_at
+
+    # Questions keep it current.
+    Chat(client, org, owner).ask("Hi", text("Hello"))
+    assert connected() is True
+    ScriptedChatModel(refused).install(client)
+    assert Chat(client, org, owner).send("Hi").status_code == 502
+    assert connected() is False
+
+    assert check(text("OK")) is True
+    _save(client, org, owner, daily_token_budget=5)
+    assert connected() is True
+    _save(client, org, owner, model="gpt-4.1")
+    assert connected() is None
+    check(text("OK"), model="gpt-4.1")
+    _save(client, org, owner, enabled=False)
+    assert connected() is None
 
 
 def test_key_is_sealed_and_never_returned(client: TestClient, db_session: Session, org, owner) -> None:

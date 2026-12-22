@@ -52,7 +52,9 @@ vi.mock("@/api/audit", () => ({
 describe("AuditLogPage", () => {
   it("lists audit events with actor, action and outcome", async () => {
     render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
         <MemoryRouter initialEntries={["/organizations/org-1/audit-log"]}>
           <Routes>
             <Route path="/organizations/:organizationId/audit-log" element={<AuditLogPage />} />

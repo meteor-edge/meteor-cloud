@@ -44,6 +44,8 @@ class AssistantSettings(Base, TimestampMixin):
     api_key_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     # NULL: ASSISTANT_DAILY_TOKEN_BUDGET.
     daily_token_budget: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Whether the last request with these settings worked. NULL: none yet.
+    connected: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

@@ -16,6 +16,7 @@ import {
 import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
 import { ActionCard } from "@/components/assistant/ActionCard";
+import { ConnectionState } from "@/components/assistant/ConnectionState";
 import { Markdown } from "@/components/assistant/Markdown";
 import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { Button } from "@/components/ui/button";
@@ -23,19 +24,20 @@ import { cn } from "@/lib/utils";
 
 const EXAMPLES = [
   {
+    title: "Get started",
+    questions: [
+      "How do I add a device?",
+      "How do I create an artifact?",
+      "How do I deploy software to my devices?",
+      "What is an artifact?",
+    ],
+  },
+  {
     title: "Your devices",
     questions: [
       "How many devices do we have?",
       "Which devices are offline?",
       "Which alerts are firing now?",
-    ],
-  },
-  {
-    title: "Learn MeteorCloud",
-    questions: [
-      "How do I add a device?",
-      "What is an artifact?",
-      "How do I deploy software to my devices?",
     ],
   },
   {
@@ -64,12 +66,14 @@ type Props = {
   organizationId: string;
   /** False: no provider key yet. Only shown to people who can add one. */
   available: boolean;
+  /** Whether the AI provider answered last time. Null: not asked yet. */
+  connected: boolean | null;
   open: boolean;
   onClose: () => void;
 };
 
 /** The side panel of Meteora, the AI assistant. It stays mounted while closed, so an answer is not lost. */
-export function AskAiPanel({ organizationId, available, open, onClose }: Props) {
+export function AskAiPanel({ organizationId, available, connected, open, onClose }: Props) {
   const { token } = useAuth();
   const { pathname } = useLocation();
   const queryClient = useQueryClient();
@@ -145,6 +149,9 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
       queryClient.invalidateQueries({
         queryKey: ["assistant-conversation", token, organizationId],
       }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["assistant-status", organizationId] });
+    },
   });
 
   const messages = conversation.data?.messages ?? [];
@@ -218,7 +225,10 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
       >
         <div className="flex items-center gap-1 border-b border-border px-4 py-3">
           <Sparkles className="size-4 shrink-0 text-link" aria-hidden />
-          <h2 className="mr-auto pl-1 font-semibold">Meteora</h2>
+          <h2 className="pl-1 font-semibold">Meteora</h2>
+          <div className="mr-auto pl-2">
+            {available && <ConnectionState connected={connected} />}
+          </div>
           {available && (
             <>
               <IconButton label="New chat" disabled={ask.isPending} onClick={() => show(null)}>

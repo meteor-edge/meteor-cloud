@@ -8,19 +8,26 @@ import {
   updateAssistantSettings,
   type AssistantSettings,
   type AssistantSettingsUpdate,
+  type ProviderFields,
 } from "@/api/assistant";
 import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
+import { ConnectionState } from "@/components/assistant/ConnectionState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-const PRESETS = [
-  { name: "OpenAI", url: "", model: "" },
+const PRESETS: { name: string; url?: string; model?: string }[] = [
+  { name: "OpenAI" },
   { name: "Azure OpenAI", url: "https://YOUR-RESOURCE.openai.azure.com/openai/v1", model: "" },
   { name: "OpenRouter", url: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
   { name: "Ollama", url: "http://YOUR-SERVER:11434/v1", model: "" },
 ];
+
+function orNull(typed: string, standard: string): string | null {
+  const value = typed.trim();
+  return value && value !== standard ? value : null;
+}
 
 /** Owners and admins choose which AI provider answers Meteora, and with which key. */
 export function AssistantSettingsPage() {
@@ -76,19 +83,25 @@ function SettingsForm({
   const [loaded, setLoaded] = useState(saved);
   // Before the first save the switch is on: saving a key is meant to turn the assistant on.
   const [enabled, setEnabled] = useState(saved.enabled || saved.updated_at === null);
-  const [baseUrl, setBaseUrl] = useState(saved.base_url ?? "");
-  const [model, setModel] = useState(saved.model ?? "");
+  // Defaults are filled in, but sent as null: they then follow the server's.
+  const defaultBudget = saved.default_daily_token_budget.toString();
+  const [baseUrl, setBaseUrl] = useState(saved.base_url ?? saved.default_base_url);
+  const [model, setModel] = useState(saved.model ?? saved.default_model);
   const [apiKey, setApiKey] = useState("");
-  const [budget, setBudget] = useState(saved.daily_token_budget?.toString() ?? "");
+  const [budget, setBudget] = useState(saved.daily_token_budget?.toString() ?? defaultBudget);
 
   const provider = {
-    base_url: baseUrl.trim() || null,
-    model: model.trim() || null,
+    base_url: orNull(baseUrl, saved.default_base_url),
+    model: orNull(model, saved.default_model),
     ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
   };
 
   const test = useMutation({
-    mutationFn: () => testAssistantSettings(token!, organizationId, provider),
+    mutationFn: (fields: ProviderFields) => testAssistantSettings(token!, organizationId, fields),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["assistant-settings", organizationId] });
+      void queryClient.invalidateQueries({ queryKey: ["assistant-status", organizationId] });
+    },
   });
   const save = useMutation({
     mutationFn: (body: AssistantSettingsUpdate) =>
@@ -97,11 +110,15 @@ function SettingsForm({
       setApiKey("");
       setLoaded(result);
       setEnabled(result.enabled);
-      setBaseUrl(result.base_url ?? "");
-      setModel(result.model ?? "");
-      setBudget(result.daily_token_budget?.toString() ?? "");
+      setBaseUrl(result.base_url ?? result.default_base_url);
+      setModel(result.model ?? result.default_model);
+      setBudget(result.daily_token_budget?.toString() ?? defaultBudget);
       queryClient.setQueryData(["assistant-settings", organizationId, token], result);
       void queryClient.invalidateQueries({ queryKey: ["assistant-status", organizationId] });
+      // A new key or model: find out now whether it works, not at a member's first question.
+      if (result.available && result.connected === null) {
+        test.mutate({ base_url: result.base_url, model: result.model });
+      }
     },
   });
   const error = save.error ?? test.error;
@@ -114,7 +131,7 @@ function SettingsForm({
     event.preventDefault();
     test.reset();
     const body: AssistantSettingsUpdate = {};
-    const dailyBudget = budget === "" ? null : Number(budget);
+    const dailyBudget = budget === "" || budget === defaultBudget ? null : Number(budget);
     if (provider.api_key) body.api_key = provider.api_key;
     // A key always goes with its server: another admin may have saved a different one meanwhile.
     if (provider.api_key || provider.base_url !== loaded.base_url)
@@ -144,14 +161,17 @@ function SettingsForm({
     >
       {/* What is typed while saving would be lost: the answer fills the form again. */}
       <fieldset className="min-w-0 space-y-5" disabled={save.isPending}>
-        <label className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
-          />
-          Show Meteora to members
-        </label>
+        <div className="flex items-center justify-between gap-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(event) => setEnabled(event.target.checked)}
+            />
+            Show Meteora to members
+          </label>
+          <ConnectionState connected={saved.connected} />
+        </div>
 
         <div>
           <p className="text-sm font-medium text-foreground">Provider</p>
@@ -163,8 +183,8 @@ function SettingsForm({
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setBaseUrl(preset.url);
-                  setModel(preset.model);
+                  setBaseUrl(preset.url ?? saved.default_base_url);
+                  setModel(preset.model ?? saved.default_model);
                   clearResults();
                 }}
               >
@@ -258,7 +278,7 @@ function SettingsForm({
         )}
         {test.data?.ok && (
           <p className="text-sm text-foreground" role="status">
-            The provider answered.
+            Connected: the provider answered.
           </p>
         )}
         {save.isSuccess && (
@@ -277,7 +297,7 @@ function SettingsForm({
             disabled={test.isPending}
             onClick={() => {
               save.reset();
-              test.mutate();
+              test.mutate(provider);
             }}
           >
             {test.isPending ? "Testing…" : "Test connection"}

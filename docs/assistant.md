@@ -8,11 +8,13 @@ Owners and admins (`assistant.manage`): **Settings → AI assistant**.
 
 1. Pick a provider and paste its API key. For OpenAI, the key is all you need.
 2. **Test connection** asks the provider one short question. Nothing is saved.
-3. **Save**.
+3. **Save**. The saved settings are tested right away: **Connected** appears here and in Meteora when the provider answers.
+
+**Not connected** means that the last request to the provider failed. The error is shown under the question or by **Test connection**.
 
 | Provider | Base URL | Model |
 | --- | --- | --- |
-| OpenAI (default) | leave empty | leave empty (`gpt-4o-mini`) |
+| OpenAI (default) | filled in | filled in (`gpt-4o-mini`) |
 | Azure OpenAI | `https://<resource>.openai.azure.com/openai/v1` | your deployment's name |
 | OpenRouter | `https://openrouter.ai/api/v1` | e.g. `openai/gpt-4o-mini` |
 | Ollama, vLLM (your own server) | `http://<server>:11434/v1` | a model that supports tool calls |
@@ -45,7 +47,7 @@ It answers as the signed-in user: it sees what that member's role and device gro
 | Software | What runs on `pump-4`? Why did the last deployment fail? |
 | Alerts | What is firing now? What does the rule "High CPU" check? |
 | Organization | Who are the admins? What can my role do? Who changed the rules yesterday (owners and admins)? |
-| How-to | How do I add a device? What is an artifact? How do I deploy software to my devices? |
+| How-to | How do I add a device? How do I create an artifact? How do I deploy software to my devices? |
 
 It has no access to: the device terminal, SSH users, Wi-Fi, passwords, tokens and keys, device logs, notification addresses, or the values of a deployment's settings, environment variables and secrets.
 

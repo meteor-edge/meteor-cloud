@@ -11,6 +11,21 @@ Stacks, systemd Units, OS Images). Docker image versions come from registry push
 stack** on that tab), and systemd units and OS images are uploaded files (**Upload systemd
 unit**, **Upload OS image** on theirs). Each tab shows only the button that adds its kind.
 
+## Create an artifact
+
+Open **Software → Artifacts** and choose the tab of its kind:
+
+- **Docker image**: push it to your organization's registry with `docker push`. Every push makes
+  a version. **Registry images** has the address and the login ([Container registry](../registry.md)).
+- **Stack** (several containers): **New stack** opens the [stack builder](#stacks).
+- **systemd unit**: **Upload systemd unit**, with a name and a version.
+- **OS image**: **Upload OS image**.
+
+Then [deploy it](deployments.md#deploy-software-to-a-device). To change an artifact, add a new
+version: existing versions never change.
+
+## What artifacts are for
+
 Artifacts are the thing you deploy: pick a Docker image (`docker`), stack (`docker_compose`)
 or systemd (`systemd`) artifact version and [Deploy](deployments.md) it. Its install **spec** is the default; a Deploy can
 change settings such as ports or env for that rollout (overrides), never the content.
