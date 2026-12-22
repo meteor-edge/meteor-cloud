@@ -1,3 +1,4 @@
+import { Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { useAuth } from "@/auth/AuthContext";
@@ -8,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useOrganizationContext } from "@/context/OrganizationContext";
 import { resolveDocsBaseUrl } from "@/lib/docsUrl";
 
-export function Header() {
+export function Header({ onAskAi }: { onAskAi?: () => void }) {
   const { user, isAuthenticated, logout } = useAuth();
   const { selectedOrganization } = useOrganizationContext();
 
@@ -20,7 +21,9 @@ export function Header() {
           <BrandMark className="sm:hidden" showName={false} />
           <BrandMark className="hidden sm:inline-flex md:hidden" />
           <div className="min-w-0">
-            <p className="truncate text-xs text-nav sm:text-sm">Self-hosted Linux edge control plane</p>
+            <p className="truncate text-xs text-nav sm:text-sm">
+              Self-hosted Linux edge control plane
+            </p>
             <h2 className="text-xl font-semibold tracking-tight text-foreground">
               {isAuthenticated ? "Organizations" : "Foundation"}
             </h2>
@@ -28,6 +31,12 @@ export function Header() {
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-3">
           <ThemeToggle />
+          {onAskAi && (
+            <Button variant="secondary" size="sm" onClick={onAskAi}>
+              <Sparkles className="size-4" aria-hidden />
+              Ask AI
+            </Button>
+          )}
           <Button variant="secondary" size="sm" asChild>
             <a href={resolveDocsBaseUrl()} target="_blank" rel="noreferrer">
               Docs
@@ -38,7 +47,9 @@ export function Header() {
               className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-md border border-input bg-field px-3 py-1.5 text-sm font-medium text-foreground"
               aria-label="Selected organization"
             >
-              <span className="shrink-0 text-xs uppercase tracking-wide text-muted-foreground">Org</span>
+              <span className="shrink-0 text-xs uppercase tracking-wide text-muted-foreground">
+                Org
+              </span>
               <span className="truncate">{selectedOrganization.name}</span>
             </span>
           )}

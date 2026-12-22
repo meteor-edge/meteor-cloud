@@ -2,8 +2,6 @@
 
 **Ask AI** answers questions in the console. It uses the AI provider your organization chooses and pays for. It is off until an owner or admin sets one.
 
-> **Not in the console yet:** this version has the settings and the connection test. Asking questions follows; until then, saving a provider only stores it.
-
 ## Turn it on
 
 Owners and admins (`assistant.manage`): **Settings → AI assistant**.
@@ -30,6 +28,12 @@ ASSISTANT_ALLOWED_PRIVATE_HOSTS=ollama.internal,10.0.0.5
 ```
 
 Requests do not use `HTTPS_PROXY`.
+
+## Use it
+
+Click **Ask AI** at the top of any page. It knows which page you have open, so "why is this device offline?" works on a device's page. Under each answer it says what it looked at, and links lead to console pages and the documentation. The clock icon opens your earlier chats.
+
+The button is hidden while the assistant is off, except for owners and admins, who are taken to the settings.
 
 ## What it can answer
 
