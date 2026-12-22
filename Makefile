@@ -454,7 +454,7 @@ helm-lint: ## Lint the Helm chart and render it with every values file
 	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml | grep -q 'RULES_ENGINE_URL'
 
 images: ## Build the backend, data API (also the MQTT forwarder), MQTT broker, and console images (IMAGE_TAG=dev)
-	docker build -t meteorcloud/backend:$(IMAGE_TAG) $(BACKEND_DIR)
+	docker build --build-context docs=docs --build-context contracts=contracts -t meteorcloud/backend:$(IMAGE_TAG) $(BACKEND_DIR)
 	docker build -t meteorcloud/data-api:$(IMAGE_TAG) $(DATA_API_DIR)
 	docker build -t meteorcloud/mosquitto:$(IMAGE_TAG) src/data-plane/broker/mosquitto
 	docker build -t meteorcloud/console:$(IMAGE_TAG) --build-context docs=docs $(CONSOLE_DIR)

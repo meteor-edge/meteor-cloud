@@ -3,6 +3,9 @@ services:
   backend:
     volumes:
       - ../../src/control-plane:/app
+      # The AI assistant searches them (app/assistant/docs_index.py).
+      - ../../docs:/docs:ro
+      - ../../contracts:/contracts:ro
       # Browser SSH key. Do not use docker-compose.vpn.yml for this: it publishes
       # the API on 127.0.0.1 only, which devices on the LAN cannot reach.
       - ${SHELL_SSH_DIR:-./shell}:/run/meteorcloud/shell:ro

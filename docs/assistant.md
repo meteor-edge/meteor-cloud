@@ -29,6 +29,10 @@ ASSISTANT_ALLOWED_PRIVATE_HOSTS=ollama.internal,10.0.0.5
 
 Requests do not use `HTTPS_PROXY`.
 
+## How-to answers
+
+Answers to "how do I…?" come from this documentation and the [contracts](../contracts/), which ship in the control-plane image. A keyword search picks the best few sections, and only those are sent to the provider.
+
 ## Key and data
 
 - The API key is stored encrypted (`SECRETS_ENCRYPTION_KEY`) and never returned: the console shows its last 4 characters.

@@ -75,6 +75,9 @@ services:
     image: ${BACKEND_IMAGE:-meteorcloud/backend:dev}
     build:
       context: ${METEORCLOUD_SOURCE_DIR:-../..}/src/control-plane
+      additional_contexts:
+        docs: ${METEORCLOUD_SOURCE_DIR:-../..}/docs
+        contracts: ${METEORCLOUD_SOURCE_DIR:-../..}/contracts
     env_file:
       - ${METEORCLOUD_ENV_FILE:-.env}
     # Wiring defaults for the bundled services; each can be overridden in .env.

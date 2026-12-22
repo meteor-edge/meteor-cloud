@@ -34,9 +34,9 @@ Every status change of a device in a Deploy (pending, downloading, installing, s
 
 Each event carries `deployment_id`, `artifact_id`, `status`, `previous_status`, `activated_at`, `seconds` (from activation to a terminal status) and `error` for failures. That is enough for failure rate per artifact version, slow devices and rollout timelines.
 
-## Offline notifications (later)
+## Offline notifications
 
-Notifications are planned in issue #54. The data is already there: the broker publishes the device's last will (`{"status": "offline"}`) on `devices/<id>/status` when the connection drops, device-ingest puts it on JetStream subject `device.status.v1.<org>.<device>`, and the rule processor consumes that subject. A notification service can subscribe to the same subject (or a rule can match `status = offline`), wait a grace period for a reconnect, and send email, Telegram or Slack messages. The history in `meteor.device.status` gives "offline since" and how often a device flaps.
+A [rule](../rules.md) on `status = offline` alerts by email, Telegram, Slack or webhook when a device drops. The broker publishes the device's last will on `devices/<id>/status`, device-ingest puts it on JetStream subject `device.status.v1.<org>.<device>`, and the rule processor consumes that subject. The history in `meteor.device.status` gives "offline since" and how often a device flaps.
 
 ## APIs
 
