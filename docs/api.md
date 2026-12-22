@@ -38,6 +38,8 @@ Prefix: `/api/v1/organizations`
 | `GET` / `POST` | `/{organization_id}/teams` |
 | … | team members under `.../teams/{team_id}/members` |
 
+AI assistant routes: [AI assistant](assistant.md#api).
+
 ## Authorization
 
 | Method | Path |

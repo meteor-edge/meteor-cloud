@@ -18,6 +18,7 @@ from app.ports.cache import RateLimiter
 from app.ports.connectivity import DeviceConnectivityProvider
 from app.ports.deployment import DeploymentProvider
 from app.ports.identity import IdentityDirectory
+from app.ports.llm import ChatModel
 from app.ports.mqtt import MQTTGateway
 from app.ports.observability import Metrics
 from app.ports.registry import ContainerRegistry
@@ -90,6 +91,19 @@ def rate_limiter(
         window_seconds=window_seconds,
         prefix=prefix,
         fail_open=fail_open,
+    )
+
+
+def chat_model(settings: Settings, *, base_url: str, api_key: str, model: str) -> ChatModel:
+    """The organization's language model (its address, key and model come from its own settings)."""
+    from app.adapters.openai_compatible import OpenAICompatibleChatModel
+    from app.core.guarded_http import parse_allowed_hosts
+
+    return OpenAICompatibleChatModel(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        allowed_private_hosts=parse_allowed_hosts(settings.assistant_allowed_private_hosts),
     )
 
 

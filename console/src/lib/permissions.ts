@@ -30,6 +30,11 @@ export function canManageExports(role: string | undefined): boolean {
   return role === "owner" || role === "admin";
 }
 
+/** assistant.manage: owners and admins choose the AI provider and its key. */
+export function canManageAssistant(role: string | undefined): boolean {
+  return role === "owner" || role === "admin";
+}
+
 export function canDeleteOrganization(role: string | undefined): boolean {
   return role === "owner";
 }

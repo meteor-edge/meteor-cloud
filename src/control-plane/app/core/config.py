@@ -434,6 +434,16 @@ class Settings(BaseSettings):
             return "json"
         return text
 
+    # "Ask AI" (docs/console.md). Each organization sets its own provider key in the console.
+    # Hosts on private addresses the provider base URL may use, e.g. an Ollama server
+    # ("ollama.internal,10.0.0.5"). Plain http is accepted for these only.
+    assistant_allowed_private_hosts: str = Field(default="", alias="ASSISTANT_ALLOWED_PRIVATE_HOSTS")
+    assistant_provider_timeout_seconds: float = Field(
+        default=45.0, gt=0, le=300, alias="ASSISTANT_PROVIDER_TIMEOUT_SECONDS"
+    )
+    # Per organization and UTC day, unless its settings say otherwise.
+    assistant_daily_token_budget: int = Field(default=1_000_000, ge=0, alias="ASSISTANT_DAILY_TOKEN_BUDGET")
+
     @model_validator(mode="after")
     def _require_real_connectivity_token(self) -> Settings:
         # The gateway agent and Traefik authenticate with this token; a known default would let

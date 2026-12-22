@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.applications import models as _application_models  # noqa: F401
 from app.artifacts import models as _artifact_models  # noqa: F401
 from app.artifacts.dependencies import get_object_storage, get_public_os_image_rate_limiter
+from app.assistant import models as _assistant_models  # noqa: F401
 from app.audit import models as _audit_models  # noqa: F401
 from app.authorization import models as _authorization_models  # noqa: F401
 from app.authorization.roles import get_system_role_id
