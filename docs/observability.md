@@ -238,7 +238,7 @@ More than 1% of public API requests returned 5xx for 2 minutes (only with at lea
 2. API dashboard, "Top 5xx routes", to see whether one route or everything is failing.
 3. Everything failing usually means the database: check the `postgres` container and the
    API's connection errors. One route usually means a bug or a dependency (object storage, MQTT).
-4. If a release just went out, roll back the image tag.
+4. If a release just went out, roll it back ([Roll back a release](upgrades.md#roll-back-a-release)).
 
 ### APIErrorBurst
 
@@ -280,8 +280,8 @@ the alert stays quiet.
 
 More than 5 requests crashed with an unhandled exception in 10 minutes. A crash is a bug,
 unlike a deliberate 4xx/5xx. Logs dashboard, service `backend`, message `unhandled error`:
-the stack trace and `request_id` are in the line. If a release just went out, roll back the
-image tag.
+the stack trace and `request_id` are in the line. If a release just went out,
+[roll it back](upgrades.md#roll-back-a-release).
 
 ### DataPlaneDown
 
