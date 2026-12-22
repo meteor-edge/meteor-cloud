@@ -1,4 +1,6 @@
 # Build context: src/control-plane
+# The repository's docs/ and contracts/ are named contexts:
+#   docker build --build-context docs=docs --build-context contracts=contracts src/control-plane
 FROM python:3.15-slim
 
 WORKDIR /app
@@ -19,6 +21,10 @@ COPY alembic ./alembic
 COPY alembic.ini ./
 
 RUN pip install --no-cache-dir .
+
+# What the AI assistant searches (app/assistant/docs_index.py).
+COPY --from=docs . /docs
+COPY --from=contracts . /contracts
 
 EXPOSE 8000
 

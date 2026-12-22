@@ -315,6 +315,9 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: src/control-plane
+          build-contexts: |
+            docs=docs
+            contracts=contracts
           tags: meteorcloud/backend:ci
           load: true
           push: false

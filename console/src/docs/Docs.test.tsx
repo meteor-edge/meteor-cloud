@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
+import anchors from "./anchors.json";
 import { DOC_PAGES, findDoc, resolveRelative, searchDocs } from "./content";
 import DocsPage from "./DocsPage";
 import { docsHref, renderDoc } from "./render";
@@ -37,6 +38,11 @@ describe("docs content", () => {
       "https://github.com/meteor-edge/meteor-cloud/blob/master/contracts/mqtt-http.md",
     );
     expect(docsHref("README.md", "https://example.com").internal).toBe(false);
+  });
+
+  // The AI assistant links to headings (app/assistant/docs_index.py): both sides read this file.
+  it.each(Object.entries(anchors))("gives %s the id the assistant links to", (heading, id) => {
+    expect(renderDoc("README.md", `## ${heading}`)).toContain(`<h2 id="${id}">`);
   });
 
   it("gives headings ids that links can point to", () => {

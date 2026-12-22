@@ -1,0 +1,10 @@
+{
+  "Kind, source and spec": "kind-source-and-spec",
+  "Path A — registration token (admin creates the token)": "path-a--registration-token-admin-creates-the-token",
+  "`POST /internal/mqtt/vernemq/<hook>?token=<MQTT_INTERNAL_TOKEN>`": "post-internalmqttvernemqlthookgttokenltmqttinternaltokengt",
+  "Data plane (`DATA_PLANE_URL`)": "data-plane-dataplaneurl",
+  "See [Rules & alerts](rules.md#console)": "see-rules-amp-alerts",
+  "1. Set \"it\" up": "1-set-quotitquot-up",
+  "What the page doesn't say": "what-the-page-doesn39t-say",
+  "Größe über alles": "größe-über-alles"
+}
