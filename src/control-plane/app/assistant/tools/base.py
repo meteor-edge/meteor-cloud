@@ -77,6 +77,10 @@ class ToolContext:
         """For proposals: what the service will check, before the person sees a card that must fail."""
         self.services.authz.require(self._membership, permission, device_group_id=device_group_id)
 
+    def require_role(self, permission: str) -> None:
+        """The role only, before it is known which device group this is about."""
+        self.services.authz.require_role_permission(self._membership, permission)
+
     @property
     def sees_all_devices(self) -> bool:
         """False for a member limited to some device groups."""
@@ -275,7 +279,7 @@ def run_tool(tool: Tool | None, arguments: str, context: ToolContext) -> str | P
 # ---- finding things by the name people use -------------------------------------
 
 
-def _choose(kind: str, wanted: str, items: Iterable[Any], names: Callable[[Any], tuple[Any, ...]], hint: str) -> Any:
+def choose(kind: str, wanted: str, items: Iterable[Any], names: Callable[[Any], tuple[Any, ...]], hint: str) -> Any:
     items = list(items)
     key = wanted.casefold()
     exact = [item for item in items if key in {str(name).casefold() for name in names(item) if name}]
@@ -308,32 +312,32 @@ def find_device(ctx: ToolContext, wanted: str) -> Any:
         fleet.list_devices(**ctx.who, name=wanted, page_size=10).items
         or fleet.list_devices(**ctx.who, search=wanted, sort="name", order="asc", page_size=100).items
     )
-    return _choose(
+    return choose(
         "device", wanted, found, lambda d: (d.id, d.name, d.hostname, d.serial_number), "Search with list_devices."
     )
 
 
 def find_group(ctx: ToolContext, wanted: str) -> Any:
     groups = ctx.services.fleet.list_device_groups(**ctx.who)
-    return _choose("device group", wanted, groups, lambda g: (g.id, g.name, g.slug), "See list_device_groups.")
+    return choose("device group", wanted, groups, lambda g: (g.id, g.name, g.slug), "See list_device_groups.")
 
 
 def find_type(ctx: ToolContext, wanted: str) -> Any:
     types = ctx.services.fleet.list_device_types(**ctx.who)
-    return _choose("device type", wanted, types, lambda t: (t.id, t.name, t.slug), "See list_device_types.")
+    return choose("device type", wanted, types, lambda t: (t.id, t.name, t.slug), "See list_device_types.")
 
 
 def find_rule(ctx: ToolContext, wanted: str) -> Any:
     if rule_id := as_uuid(wanted):
         return ctx.services.rules.get_rule(**ctx.who, rule_id=rule_id)
     rules = ctx.services.rules.list_rules(**ctx.who, limit=500)
-    return _choose("rule", wanted, rules, lambda r: (r.id, r.name), "See list_rules.")
+    return choose("rule", wanted, rules, lambda r: (r.id, r.name), "See list_rules.")
 
 
 def find_channels(ctx: ToolContext, wanted: list[str]) -> list[Any]:
     channels = ctx.services.rules.list_integrations(**ctx.who)
     found = [
-        _choose("notification channel", name, channels, lambda c: (c.id, c.name), "See list_notification_channels.")
+        choose("notification channel", name, channels, lambda c: (c.id, c.name), "See list_notification_channels.")
         for name in wanted
     ]
     return list({channel.id: channel for channel in found}.values())
@@ -341,14 +345,14 @@ def find_channels(ctx: ToolContext, wanted: list[str]) -> list[Any]:
 
 def find_team(ctx: ToolContext, wanted: str) -> Any:
     teams = ctx.services.teams.list_teams(**ctx.who)
-    return _choose("team", wanted, teams, lambda t: (t.id, t.name), "See list_teams.")
+    return choose("team", wanted, teams, lambda t: (t.id, t.name), "See list_teams.")
 
 
 def find_token(ctx: ToolContext, wanted: str) -> Any:
     tokens = ctx.services.fleet.list_registration_tokens(**ctx.who)
-    return _choose("registration token", wanted, tokens, lambda t: (t.id, t.name), "See list_registration_tokens.")
+    return choose("registration token", wanted, tokens, lambda t: (t.id, t.name), "See list_registration_tokens.")
 
 
 def find_member(ctx: ToolContext, wanted: str) -> Any:
     members = ctx.services.organizations.list_members(**ctx.who)
-    return _choose("member", wanted, members, lambda m: (m.id, m.email, m.full_name), "See list_members.")
+    return choose("member", wanted, members, lambda m: (m.id, m.email, m.full_name), "See list_members.")

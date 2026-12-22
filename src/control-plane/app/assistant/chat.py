@@ -266,6 +266,14 @@ class ChatService:
                 if calls_left > 0:
                     result = run_tool(tools.get(call.name), call.arguments, context)
                     calls_left -= 1
+                    if isinstance(result, Proposal) and result.danger and round_ > 1:
+                        # What was looked up may hold text from devices or other people. The idea
+                        # for a risky change must come from the user, not from there.
+                        result = error(
+                            "ask_first",
+                            "This change is risky and you looked things up first. Tell the user exactly what you "
+                            "would do and ask. Propose it when their next message says yes.",
+                        )
                     if isinstance(result, Proposal):
                         action = new_action(
                             result,

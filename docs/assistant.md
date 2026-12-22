@@ -62,10 +62,17 @@ Ask for a change in your own words: "Warn the Ops channel when a Berlin device i
 | New devices | Create or revoke a registration token, let waiting devices join or reject them | `device.create` |
 | Members | Add someone who already has an account, change a role or the device groups | `member.invite`, `member.update` |
 | Teams | Create, rename, describe, add and remove members | `team.create`, `team.update` |
+| On a device | Reboot, shut down | `device.reboot` |
+| | Update the agent, restart one of its modules, run diagnostics | `device.update_agent` |
+| | Restart, stop or start an app | `software.manage` |
+| Deployments | Cancel, pause, resume, retry failed devices, roll back | `deployment.cancel`, `deployment.create`, `deployment.rollback` |
+| Delete | A rule, a device, an empty device group, a team | the `.delete` permission of each |
 
 - A confirmed change runs with the rights the member has at that moment. If it is no longer possible, the card says why.
 - A card is valid for 10 minutes, works once, and only for the person who asked.
 - Every confirmed change is in the [audit log](audit-log.md) under the member's name, with `"via": "assistant"`.
+- Risky changes have a red card. When the assistant looked something up first, it asks before it even prepares one, so that a text from a device cannot lead to it.
+- Orders to a device wait until it is in contact, as when given on its page. The card says when the device is not online.
 - The secret of a new registration token is shown once, to you. It is not stored in the chat, and the AI provider never gets it.
 - People without an account are added on the Members page, where they get a first password.
 - Rules on application data are made in the rule editor.

@@ -129,7 +129,7 @@ describe("proposed changes", () => {
   it("says which part was not done", async () => {
     const { user } = renderPanel();
     const view = await openWithCard(user, { ...card, status: "done", note: "1 not moved: gone" });
-    expect(view.getByRole("status")).toHaveTextContent("Done, but 1 not moved: gone");
+    expect(view.getByRole("status")).toHaveTextContent("Done. 1 not moved: gone");
   });
 
   it("says why a change was refused", async () => {

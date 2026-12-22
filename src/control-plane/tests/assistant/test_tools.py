@@ -53,7 +53,7 @@ def test_tools_are_well_formed() -> None:
 
 def test_nothing_sensitive_is_a_tool() -> None:
     names = " ".join(tool.name for tool in ALL_TOOLS)
-    for word in ("shell", "ssh", "wifi", "credential", "password", "api_key", "logs", "delete", "integration"):
+    for word in ("shell", "ssh", "wifi", "credential", "password", "api_key", "logs", "integration", "uninstall"):
         assert word not in names
 
 
@@ -85,6 +85,14 @@ def test_viewer_is_offered_less() -> None:
         "change_member_access",
         "create_team",
         "update_team",
+        "device_power",
+        "update_device_agent",
+        "restart_agent_module",
+        "run_device_diagnostics",
+        "control_software",
+        "control_deployment",
+        "rollback_deployment",
+        "delete",
     }
 
 
