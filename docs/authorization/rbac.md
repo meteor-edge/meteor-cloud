@@ -153,6 +153,8 @@ Stored as `resource` + `action` columns; id is derived.
 | `alert.acknowledge` | Acknowledge alerts | Mark firing alerts as acknowledged. |
 | `alert.silence` | Silence alerts | Hold notifications for matching alerts for a while. |
 | `integration.manage` | Manage notification integrations | Add, change and remove the webhooks rules deliver to, including their signing secrets. |
+| `assistant.use` | Use the AI assistant | Ask the AI assistant. It can only do what the member's role allows. See [AI assistant](../assistant.md). |
+| `assistant.manage` | Manage the AI assistant | Choose the AI provider and model, set its API key and the daily token budget. |
 | `mqtt.test` | Use MQTT test tools | Publish/listen in the org MQTT test UI. |
 
 **v1 rules:**
@@ -226,6 +228,8 @@ System roles: `organization_id IS NULL`, `is_system = true`, immutable via API.
 | alert.acknowledge | ✓ | ✓ | ✓ | ✓ | |
 | alert.silence | ✓ | ✓ | ✓ | ✓ | |
 | integration.manage | ✓ | ✓ | | ✓ | |
+| assistant.use | ✓ | ✓ | ✓ | ✓ | ✓ |
+| assistant.manage | ✓ | ✓ | | | |
 | mqtt.test | ✓ | ✓ | ✓ | ✓ | |
 
 **Migration of today’s enum:**

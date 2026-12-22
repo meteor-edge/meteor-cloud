@@ -26,6 +26,7 @@ import { DataExportPage } from "@/pages/organizations/DataExportPage";
 import { MqttTestPage } from "@/pages/fleet/MqttTestPage";
 import { OrganizationCreatePage } from "@/pages/organizations/OrganizationCreatePage";
 import { OrganizationListPage } from "@/pages/organizations/OrganizationListPage";
+import { AssistantSettingsPage } from "@/pages/organizations/AssistantSettingsPage";
 import { AuditLogPage } from "@/pages/organizations/AuditLogPage";
 import { MemberAccessPage } from "@/pages/organizations/MemberAccessPage";
 import { OrganizationMembersPage } from "@/pages/organizations/OrganizationMembersPage";
@@ -294,6 +295,14 @@ export function App() {
           element={
             <ProtectedRoute>
               <DataExportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="organizations/:organizationId/assistant"
+          element={
+            <ProtectedRoute>
+              <AssistantSettingsPage />
             </ProtectedRoute>
           }
         />

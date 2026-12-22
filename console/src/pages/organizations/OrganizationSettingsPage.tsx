@@ -14,7 +14,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useOrganizationContext } from "@/context/OrganizationContext";
-import { canDeleteOrganization, canUpdateOrganization } from "@/lib/permissions";
+import {
+  canDeleteOrganization,
+  canManageAssistant,
+  canUpdateOrganization,
+} from "@/lib/permissions";
 
 export function OrganizationSettingsPage() {
   const { organizationId = "" } = useParams();
@@ -141,6 +145,11 @@ export function OrganizationSettingsPage() {
         <Button variant="secondary" asChild>
           <Link to={`/organizations/${organizationId}/data-export`}>Data export</Link>
         </Button>
+        {canManageAssistant(role) && (
+          <Button variant="secondary" asChild>
+            <Link to={`/organizations/${organizationId}/assistant`}>AI assistant</Link>
+          </Button>
+        )}
       </div>
 
       {canUpdate ? (

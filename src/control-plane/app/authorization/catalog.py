@@ -155,6 +155,18 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "Manage data exports",
         "Add buckets with their keys, and create, switch on, pause and delete exports of app data.",
     ),
+    PermissionDef(
+        "assistant",
+        "use",
+        "Use the AI assistant",
+        "Ask the AI assistant. It can only do what the member's role allows.",
+    ),
+    PermissionDef(
+        "assistant",
+        "manage",
+        "Manage the AI assistant",
+        "Choose the AI provider and model, set its API key and the daily token budget.",
+    ),
 )
 
 PERMISSION_BY_ID: dict[str, PermissionDef] = {item.id: item for item in PERMISSIONS}
@@ -177,6 +189,7 @@ _VIEWER = frozenset(
         "rule.read",
         "alert.read",
         "export.read",
+        "assistant.use",
     }
 )
 _DEVELOPER = _VIEWER | frozenset(
