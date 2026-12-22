@@ -82,9 +82,30 @@ def _is_public(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return True
 
 
+def _resolve(host: str, port: int, *, deadline: float) -> list[tuple]:
+    """getaddrinfo with a deadline. It cannot be interrupted, so past the deadline its thread is left behind."""
+    found: list[tuple] = []
+    errors: list[OSError] = []
+
+    def lookup() -> None:
+        try:
+            found.extend(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+        except OSError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=lookup, name="guarded-http-dns", daemon=True)
+    thread.start()
+    thread.join(max(deadline - time.monotonic(), 0))
+    if thread.is_alive():
+        raise TimeoutError
+    if errors:
+        raise errors[0]
+    return found
+
+
 def _connect(host: str, port: int, *, allowed: bool, deadline: float) -> socket.socket:
     error: OSError | None = None
-    for *_, sockaddr in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+    for *_, sockaddr in _resolve(host, port, deadline=deadline):
         if not allowed and not _is_public(ipaddress.ip_address(sockaddr[0])):
             error = AddressNotAllowedError(f"{host} resolves to a private address")
             continue

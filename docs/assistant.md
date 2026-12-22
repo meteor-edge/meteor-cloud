@@ -2,6 +2,8 @@
 
 **Ask AI** answers questions in the console. It uses the AI provider your organization chooses and pays for. It is off until an owner or admin sets one.
 
+> **Not in the console yet:** this version has the settings and the connection test. Asking questions follows; until then, saving a provider only stores it.
+
 ## Turn it on
 
 Owners and admins (`assistant.manage`): **Settings → AI assistant**.
