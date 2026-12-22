@@ -25,6 +25,11 @@ const EXAMPLES = [
   "How do I connect a device?",
 ];
 
+/** Paths the API accepts as context. Others, such as an artifact's encoded name, are left out. */
+const PAGE = /^\/[A-Za-z0-9/_.-]{0,299}$/;
+
+type Asked = { content: string; before: number };
+
 type Props = {
   organizationId: string;
   /** False: no provider key yet. Only shown to people who can add one. */
@@ -44,17 +49,25 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
 
-  const conversationKey = (id: string | null) => ["assistant-conversation", organizationId, id];
+  // With the token: the next person to sign in must not see these from the cache.
+  const conversationsKey = ["assistant-conversations", token, organizationId];
+  const conversationKey = (id: string | null) => [
+    "assistant-conversation",
+    token,
+    organizationId,
+    id,
+  ];
   const conversation = useQuery({
     queryKey: conversationKey(conversationId),
     queryFn: () => getConversation(token!, organizationId, conversationId!),
     enabled: Boolean(token && conversationId),
     // Being answered in another tab.
-    refetchInterval: (query) => (query.state.data?.busy ? 3000 : false),
+    refetchInterval: (query) =>
+      query.state.data?.busy && !isGone(query.state.error) ? 3000 : false,
   });
 
   const ask = useMutation({
-    mutationFn: async (content: string) => {
+    mutationFn: async ({ content }: Asked) => {
       let id = conversationId;
       if (!id) {
         const created = await createConversation(token!, organizationId);
@@ -68,7 +81,7 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
       }
       const answer = await askAssistant(token!, organizationId, id, {
         content,
-        page: pathname.length <= 300 ? pathname : undefined,
+        page: PAGE.test(pathname) ? pathname : undefined,
       });
       return { id, messages: answer.messages };
     },
@@ -84,16 +97,27 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
           messages: [...old.messages.filter((message) => !added.has(message.id)), ...messages],
         };
       });
-      void queryClient.invalidateQueries({ queryKey: ["assistant-conversations", organizationId] });
+      if (!queryClient.getQueryData(conversationKey(id))) {
+        void queryClient.invalidateQueries({ queryKey: conversationKey(id) });
+      }
+      void queryClient.invalidateQueries({ queryKey: conversationsKey });
     },
-    onError: (_error, content) => {
-      // The server keeps no failed question: give it back to try again.
-      setDraft((current) => current || content);
-    },
+    // A lost connection does not stop the server: it may still be answering, or have answered.
+    onError: () =>
+      queryClient.invalidateQueries({
+        queryKey: ["assistant-conversation", token, organizationId],
+      }),
   });
 
   const messages = conversation.data?.messages ?? [];
-  const waiting = ask.isPending || Boolean(conversation.data?.busy);
+  const gone = isGone(conversation.error);
+  const waiting = ask.isPending || Boolean(conversation.data?.busy && !gone);
+  const failed =
+    ask.isError &&
+    !waiting &&
+    !messages
+      .slice(ask.variables.before)
+      .some((message) => message.role === "user" && message.content === ask.variables.content);
 
   useEffect(() => {
     if (open && available && !showHistory) input.current?.focus();
@@ -101,13 +125,13 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
 
   useEffect(() => {
     if (open && !showHistory) end.current?.scrollIntoView?.({ block: "end" });
-  }, [open, showHistory, messages.length, waiting]);
+  }, [open, showHistory, messages.length, waiting, failed]);
 
   function send(content: string) {
     const question = content.trim();
     if (!question || waiting) return;
     setDraft("");
-    ask.mutate(question);
+    ask.mutate({ content: question, before: messages.length });
   }
 
   function show(id: string | null) {
@@ -117,8 +141,9 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    // Enter also ends a word in Chinese or Japanese input: that must not send.
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    // Enter also ends a word in Chinese or Japanese input: that must not send. Safari says so with 229.
+    const composing = event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229;
+    if (event.key === "Enter" && !event.shiftKey && !composing) {
       event.preventDefault();
       send(draft);
     }
@@ -131,6 +156,11 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
       aria-label="Ask AI"
       className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-border bg-background shadow-xl sm:w-[26rem]"
       onKeyDown={(event) => event.key === "Escape" && onClose()}
+      onClick={(event) => {
+        // On a phone the panel covers the page that a link opens.
+        const link = (event.target as Element).closest('a:not([target="_blank"])');
+        if (link && window.innerWidth < 640) onClose();
+      }}
     >
       <div className="flex items-center gap-1 border-b border-border px-4 py-3">
         <Sparkles className="size-4 shrink-0 text-link" aria-hidden />
@@ -179,7 +209,7 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
             role="log"
             aria-label="Conversation"
           >
-            {conversation.isError && !messages.length && (
+            {conversation.isError && (!messages.length || gone) && (
               <p role="alert" className="text-sm text-destructive">
                 {messageOf(conversation.error)}
               </p>
@@ -187,22 +217,37 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
             {conversationId && conversation.isPending && (
               <p className="text-sm text-muted-foreground">Loading…</p>
             )}
-            {!messages.length && !waiting && !conversation.isLoading && !conversation.isError && (
-              <Welcome onPick={send} />
-            )}
+            {!messages.length &&
+              !waiting &&
+              !conversation.isLoading &&
+              !conversation.isError &&
+              !failed && <Welcome onPick={send} />}
             {messages.map((message) => (
               <Message key={message.id} message={message} />
             ))}
-            {ask.isPending && <Question text={ask.variables} />}
+            {ask.isPending && <Question text={ask.variables.content} />}
             {waiting && (
               <p className="animate-pulse text-sm text-muted-foreground" role="status">
                 Thinking…
               </p>
             )}
-            {ask.isError && (
-              <p role="alert" className="text-sm text-destructive">
-                {messageOf(ask.error)}
-              </p>
+            {failed && (
+              <>
+                <Question text={ask.variables.content} />
+                <div className="space-y-2">
+                  <p role="alert" className="text-sm text-destructive">
+                    {messageOf(ask.error)}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => send(ask.variables.content)}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              </>
             )}
             <div ref={end} />
           </div>
@@ -243,6 +288,11 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
       )}
     </aside>
   );
+}
+
+/** Deleted elsewhere, or no longer allowed. */
+function isGone(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.status === 403);
 }
 
 function messageOf(error: unknown): string {
@@ -336,7 +386,7 @@ function ConversationList({
 }) {
   const { token } = useAuth();
   const queryClient = useQueryClient();
-  const queryKey = ["assistant-conversations", organizationId];
+  const queryKey = ["assistant-conversations", token, organizationId];
   const conversations = useQuery({
     queryKey,
     queryFn: () => listConversations(token!, organizationId),

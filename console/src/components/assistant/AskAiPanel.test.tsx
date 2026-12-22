@@ -33,13 +33,16 @@ const answer = (id: string, content: string, tools: string[] = []): api.Assistan
   tools,
 });
 
-function renderPanel(props: Partial<React.ComponentProps<typeof AskAiPanel>> = {}) {
+function renderPanel(
+  props: Partial<React.ComponentProps<typeof AskAiPanel>> = {},
+  path = "/organizations/org-1/devices/d-1",
+) {
   const onClose = vi.fn();
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <MemoryRouter initialEntries={["/organizations/org-1/devices/d-1"]}>
+      <MemoryRouter initialEntries={[path]}>
         <AskAiPanel organizationId="org-1" available open onClose={onClose} {...props} />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -95,14 +98,60 @@ describe("AskAiPanel", () => {
     expect(api.createConversation).toHaveBeenCalledTimes(1);
   });
 
-  it("gives a failed question back", async () => {
+  it("keeps a failed question to try again, and what was typed since", async () => {
     vi.mocked(api.askAssistant).mockRejectedValueOnce(
       new ApiError(429, "assistant_budget_exhausted", "No tokens left today."),
     );
     const { user } = renderPanel();
     await user.click(screen.getByRole("button", { name: "Which alerts are firing now?" }));
+    await user.type(screen.getByLabelText("Your question"), "and the");
     expect(await screen.findByRole("alert")).toHaveTextContent("No tokens left today.");
-    expect(screen.getByLabelText("Your question")).toHaveValue("Which alerts are firing now?");
+    expect(screen.getByText("Which alerts are firing now?")).toBeInTheDocument();
+
+    vi.mocked(api.askAssistant).mockResolvedValueOnce({
+      messages: [question("1", "Which alerts are firing now?"), answer("2", "None.")],
+    });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("None.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("finds the answer when only the connection was lost", async () => {
+    vi.mocked(api.askAssistant).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.mocked(api.getConversation).mockResolvedValue({
+      ...summary,
+      busy: false,
+      messages: [question("1", "How many?"), answer("2", "Twelve.")],
+    });
+    const { user } = renderPanel();
+    await user.type(screen.getByLabelText("Your question"), "How many?{Enter}");
+    expect(await screen.findByText("Twelve.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows an answer even if the conversation could not be loaded", async () => {
+    vi.mocked(api.getConversation).mockRejectedValueOnce(new ApiError(502, "x", "Bad gateway"));
+    const { user } = renderPanel();
+    await user.click(screen.getByRole("button", { name: "Earlier chats" }));
+    await user.click(await screen.findByText("Old question"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Bad gateway");
+    const messages = [question("1", "Hi"), answer("2", "Hello.")];
+    vi.mocked(api.getConversation).mockResolvedValue({ ...summary, busy: false, messages });
+    vi.mocked(api.askAssistant).mockResolvedValueOnce({ messages });
+    await user.type(screen.getByLabelText("Your question"), "Hi{Enter}");
+    expect(await screen.findByText("Hello.")).toBeInTheDocument();
+  });
+
+  it("leaves out a page the API would refuse", async () => {
+    vi.mocked(api.askAssistant).mockResolvedValueOnce({ messages: [] });
+    const { user } = renderPanel({}, "/organizations/org-1/artifacts/container/acme%2Fapp");
+    await user.type(screen.getByLabelText("Your question"), "Hi{Enter}");
+    await waitFor(() =>
+      expect(api.askAssistant).toHaveBeenCalledWith("test-token", "org-1", "c1", {
+        content: "Hi",
+        page: undefined,
+      }),
+    );
   });
 
   it("starts a new line with Shift+Enter and sends nothing empty", async () => {
@@ -177,6 +226,18 @@ describe("Markdown", () => {
     );
     expect(box.querySelector("img, script, a")).toBeNull();
     expect(box).toHaveTextContent("<script>");
+  });
+
+  it("is not fooled by .. in a link", () => {
+    const box = show(
+      "[a](https://github.com/meteor-edge/meteor-cloud/../../evil/repo) [b](/docs/../api/v1/x) [c](https://github.com@evil.example/meteor-edge/meteor-cloud/)",
+    );
+    expect(box.querySelector("a")).toBeNull();
+  });
+
+  it("shows text it cannot parse", () => {
+    const stuck = ">".repeat(8000);
+    expect(show(stuck)).toHaveTextContent(stuck.slice(0, 100));
   });
 
   it("links to console pages and docs", () => {

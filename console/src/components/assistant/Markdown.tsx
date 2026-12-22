@@ -2,7 +2,7 @@ import { marked, type Token, type Tokens } from "marked";
 import { Fragment, useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-const REPO = "https://github.com/meteor-edge/meteor-cloud/";
+const REPO_PATH = "/meteor-edge/meteor-cloud/";
 
 /**
  * The model's Markdown as React elements. A model can be talked into writing anything by a
@@ -10,8 +10,15 @@ const REPO = "https://github.com/meteor-edge/meteor-cloud/";
  * carry data away), and only links into this console and its docs can be clicked.
  */
 export function Markdown({ text }: { text: string }) {
-  const tokens = useMemo(() => marked.lexer(text, { gfm: true, breaks: true }), [text]);
-  return <div className="docs-prose min-w-0 break-words text-sm leading-6">{render(tokens)}</div>;
+  const content = useMemo(() => {
+    try {
+      return render(marked.lexer(text, { gfm: true, breaks: true }));
+    } catch {
+      // Thousands of nested ">" or "-" (a model that got stuck) are too deep for the parser.
+      return <p className="whitespace-pre-wrap">{text}</p>;
+    }
+  }, [text]);
+  return <div className="docs-prose min-w-0 break-words text-sm leading-6">{content}</div>;
 }
 
 function render(tokens: Token[] | undefined): ReactNode {
@@ -96,11 +103,19 @@ function element(token: Token): ReactNode {
 
 function AnswerLink({ link }: { link: Tokens.Link }) {
   const label = render(link.tokens);
-  if (/^\/organizations(\/|$)/.test(link.href)) return <Link to={link.href}>{label}</Link>;
+  const url = parse(link.href);
+  const internal = url?.origin === window.location.origin;
+  if (url && internal && /^\/organizations(\/|$)/.test(url.pathname)) {
+    return <Link to={url.pathname + url.search + url.hash}>{label}</Link>;
+  }
   // The docs are a page of their own: a new tab keeps this conversation open.
-  if (link.href.startsWith("/docs/") || link.href.startsWith(REPO)) {
+  if (
+    url &&
+    ((internal && url.pathname.startsWith("/docs/")) ||
+      (url.origin === "https://github.com" && url.pathname.startsWith(REPO_PATH)))
+  ) {
     return (
-      <a href={link.href} target="_blank" rel="noreferrer">
+      <a href={url.href} target="_blank" rel="noreferrer">
         {label}
       </a>
     );
@@ -111,6 +126,15 @@ function AnswerLink({ link }: { link: Tokens.Link }) {
       {link.text !== link.href && ` (${link.href})`}
     </>
   );
+}
+
+/** Parsed, so that "/docs/../x" is checked as the browser would open it. */
+function parse(href: string): URL | null {
+  try {
+    return new URL(href, window.location.origin);
+  } catch {
+    return null;
+  }
 }
 
 /** Entities that models write in plain text, such as &amp; React escapes the result again. */

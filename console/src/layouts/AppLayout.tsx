@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useMatch } from "react-router-dom";
 
+import { PanelBoundary } from "@/components/assistant/PanelBoundary";
 import { useAssistantStatus } from "@/components/assistant/useAssistantStatus";
 import { Header } from "@/components/Header";
 import { Sidebar } from "@/components/Sidebar";
@@ -13,10 +14,20 @@ const AskAiPanel = lazy(() =>
 );
 
 export function AppLayout() {
-  const organizationId = useOrganizationContext().selectedOrganization?.id;
+  const { organizations, selectedOrganization } = useOrganizationContext();
+  // The organization on screen, which a link can open without selecting it.
+  const shown = useMatch("/organizations/:organizationId/*")?.params.organizationId;
+  const organizationId = (organizations.find((item) => item.id === shown) ?? selectedOrganization)
+    ?.id;
   const status = useAssistantStatus(organizationId);
   const [askAiOpen, setAskAiOpen] = useState(false);
+  const [askAiUsed, setAskAiUsed] = useState(false); // loaded on first use, then kept
   const canAskAi = Boolean(status && (status.available || status.can_manage));
+
+  function toggleAskAi() {
+    setAskAiUsed(true);
+    setAskAiOpen((open) => !open);
+  }
 
   return (
     <div className="flex min-h-screen">
@@ -28,7 +39,7 @@ export function AppLayout() {
           canAskAi && askAiOpen && "xl:pr-[26rem]",
         )}
       >
-        <Header onAskAi={canAskAi ? () => setAskAiOpen((open) => !open) : undefined} />
+        <Header onAskAi={canAskAi ? toggleAskAi : undefined} />
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8">
           <Outlet />
         </main>
@@ -56,16 +67,18 @@ export function AppLayout() {
           </div>
         </footer>
       </div>
-      {organizationId && status && canAskAi && (
-        <Suspense>
-          <AskAiPanel
-            key={organizationId}
-            organizationId={organizationId}
-            available={status.available}
-            open={askAiOpen}
-            onClose={() => setAskAiOpen(false)}
-          />
-        </Suspense>
+      {organizationId && status && canAskAi && askAiUsed && (
+        <PanelBoundary>
+          <Suspense>
+            <AskAiPanel
+              key={organizationId}
+              organizationId={organizationId}
+              available={status.available}
+              open={askAiOpen}
+              onClose={() => setAskAiOpen(false)}
+            />
+          </Suspense>
+        </PanelBoundary>
       )}
     </div>
   );
