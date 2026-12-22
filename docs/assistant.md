@@ -61,7 +61,7 @@ Answers to "how do I…?" come from this documentation and the [contracts](../co
 | `ASSISTANT_DAILY_TOKEN_BUDGET` | `1000000` | Tokens per organization and UTC day. Admins can set their own number in the console |
 | `ASSISTANT_RATE_LIMIT_PER_MINUTE` | `10` | Questions per member |
 | `ASSISTANT_RETENTION_DAYS` | `30` | Conversations without a new message for this long are deleted |
-| `ASSISTANT_PROVIDER_TIMEOUT_SECONDS` | `45` | How long one request to the provider may take |
+| `ASSISTANT_PROVIDER_TIMEOUT_SECONDS` | `45` | How long one request to the provider may take. "Test connection" waits 30 seconds at most |
 | `ASSISTANT_ALLOWED_PRIVATE_HOSTS` | empty | Private hosts the base URL may use |
 
 One question may use 10 tool calls and take 60 seconds. A list in an answer covers at most 25 rows, with the total.
