@@ -20,12 +20,12 @@ from app.assistant.tools.base import (
     find_type,
 )
 from app.core.exceptions import AppError, ConflictError, NotFoundError, ValidationAppError
+from app.devices.naming import type_kind
 from app.devices.schemas import (
     DeviceGroupCreateRequest,
     DeviceGroupUpdateRequest,
     DeviceUpdateRequest,
     EnrollmentApproveRequest,
-    EnrollmentBulkApproveRequest,
     EnrollmentBulkRejectRequest,
     RegistrationTokenCreateRequest,
 )
@@ -103,7 +103,7 @@ class RejectArgs(ToolArgs):
 def update_device(ctx: ToolContext, args: UpdateDeviceArgs) -> Proposal:
     device = find_device(ctx, args.device)
     ctx.require("device.update", device.device_group_id)
-    fields: list[tuple[str, str]] = []
+    fields: list[tuple[str, str | list[str]]] = [("Device", _which(device))]
     stored: dict[str, Any] = {"device_id": str(device.id)}
     if args.new_name and args.new_name != device.name:
         fields.append(("Name", f"{device.name} → {args.new_name}"))
@@ -116,14 +116,20 @@ def update_device(ctx: ToolContext, args: UpdateDeviceArgs) -> Proposal:
     labels = {key: value for key, value in (args.set_labels or {}).items() if device.labels.get(key) != value}
     removed = [key for key in args.remove_labels or [] if key in device.labels and key not in labels]
     if labels:
-        fields.append(("Set labels", "\n".join(f"{key}: {value}" for key, value in labels.items())))
+        fields.append(("Set labels", [f"{key}: {value}" for key, value in labels.items()]))
         stored["set_labels"] = labels
     if removed:
         fields.append(("Remove labels", ", ".join(removed)))
         stored["remove_labels"] = removed
-    if not fields:
+    if len(fields) == 1:
         raise ValidationAppError("no_change", "The device already is like that, or nothing to change was given.")
     return Proposal(title=f"Change device “{device.name}”", fields=fields, arguments=stored)
+
+
+def _which(device: Any) -> str:
+    """Names are not unique: what tells this device apart."""
+    sign = f"serial {device.serial_number}" if device.serial_number else f"ID {device.public_id}"
+    return f"{device.name} ({sign})"
 
 
 def _type_name(ctx: ToolContext, type_id: uuid.UUID | None) -> str:
@@ -154,7 +160,7 @@ def move_devices(ctx: ToolContext, args: MoveDevicesArgs) -> Proposal:
         device = find_device(ctx, wanted)
         if device.device_group_id != target:
             ctx.require("device.update", device.device_group_id)
-            moved[device.id] = f"{device.name} (from {names.get(device.device_group_id, _NO_GROUP)})"
+            moved[device.id] = f"{_which(device)}, from {names.get(device.device_group_id, _NO_GROUP)}"
     if not moved:
         raise ValidationAppError("no_change", "The devices are already there.")
     count = f"{len(moved)} device{'' if len(moved) == 1 else 's'}"
@@ -162,7 +168,7 @@ def move_devices(ctx: ToolContext, args: MoveDevicesArgs) -> Proposal:
     return Proposal(
         title=title,
         fields=[
-            ("Devices", "\n".join(moved.values())),
+            ("Devices", list(moved.values())),
             ("Effect", "Rules, deployments and members limited to a group follow the device's group."),
         ],
         arguments={"device_ids": [str(id_) for id_ in moved], "group_id": str(target) if target else None},
@@ -197,7 +203,7 @@ def set_device_enabled(ctx: ToolContext, args: DeviceSwitchArgs) -> Proposal:
     )
     return Proposal(
         title=f"{'Enable' if args.enabled else 'Disable'} device “{device.name}”",
-        fields=[("Effect", effect)],
+        fields=[("Device", _which(device)), ("Effect", effect)],
         arguments={"device_id": str(device.id), "enabled": args.enabled},
         danger=not args.enabled,
     )
@@ -301,7 +307,7 @@ def apply_create_registration_token(ctx: ToolContext, stored: dict[str, Any]) ->
     )
     return Done(
         {"token_id": created.id, "name": created.name, "expires_at": expires_at, "secret": "shown to the user only"},
-        path="/registration-tokens",
+        path="/devices",
         secret=created.token,
     )
 
@@ -313,14 +319,17 @@ def revoke_registration_token(ctx: ToolContext, args: TokenArgs) -> Proposal:
         raise ValidationAppError("no_change", "The token is already revoked.")
     return Proposal(
         title=f"Revoke registration token “{token.name}”",
-        fields=[("Effect", "No device can join with it any more. Devices that already joined keep working.")],
+        fields=[
+            ("Token", f"{token.token_prefix}…, created {token.created_at:%Y-%m-%d}, used {token.use_count} times"),
+            ("Effect", "No device can join with it any more. Devices that already joined keep working."),
+        ],
         arguments={"token_id": str(token.id)},
     )
 
 
 def apply_revoke_registration_token(ctx: ToolContext, stored: dict[str, Any]) -> Done:
     token = ctx.services.fleet.revoke_registration_token(**ctx.who, token_id=uuid.UUID(stored["token_id"]))
-    return Done({"token_id": token.id, "revoked": True}, path="/registration-tokens")
+    return Done({"token_id": token.id, "revoked": True}, path="/devices")
 
 
 def _pending(ctx: ToolContext, wanted: list[uuid.UUID]) -> list[Any]:
@@ -332,15 +341,26 @@ def _pending(ctx: ToolContext, wanted: list[uuid.UUID]) -> list[Any]:
     return [pending[id_] for id_ in dict.fromkeys(wanted)]
 
 
-def _identity(request: Any) -> str:
+def _identity(request: Any, name: str | None = None) -> str:
     """What tells this device from another. All of it is what the device says about itself."""
     parts = [
         f"serial {request.serial_number}" if request.serial_number else None,
         f"MAC {request.mac_addresses[0]}" if request.mac_addresses else None,
         request.hardware_model,
     ]
-    name = request.suggested_name or request.requested_name or request.hostname or "unnamed device"
+    name = name or request.suggested_name or request.requested_name or request.hostname or "unnamed device"
     return f"{name}: {', '.join(part for part in parts if part) or 'no serial number or MAC reported'}"
+
+
+def _seen(ctx: ToolContext, request: Any) -> dict[str, Any]:
+    """Who asks to join. The same request can be sent again by another machine, with another secret."""
+    return {
+        "serial": request.serial_number,
+        "macs": request.mac_addresses,
+        "claim": request.claim_secret_prefix,
+        "key": str(request.enrollment_key_id),
+        "replaces": ctx.services.fleet.devices_replaced_by_enrollment(**ctx.who, request_id=request.id),
+    }
 
 
 def approve_enrollments(ctx: ToolContext, args: ApproveArgs) -> Proposal:
@@ -348,38 +368,62 @@ def approve_enrollments(ctx: ToolContext, args: ApproveArgs) -> Proposal:
     if args.name and len(requests) > 1:
         raise ValidationAppError("invalid_arguments", "A name goes with a single request only.")
     group = find_group(ctx, args.group) if args.group else None
-    kind = find_type(ctx, args.type) if args.type else None
+    chosen = find_type(ctx, args.type) if args.type else None
+    types = {kind.id: kind for kind in ctx.services.fleet.list_device_types(**ctx.who)}
+    groups = {item.id: item.name for item in ctx.services.fleet.list_device_groups(**ctx.who)}
+    lines, replaced, stored = [], [], []
+    for request in requests:
+        # As the console does: without a choice, the type that fits the reported board.
+        fitting = types.get(request.device_type_id or request.suggested_device_type_id)
+        kind = chosen or fitting
+        name = args.name
+        if not name and kind and (fitting is None or kind.id != fitting.id) and request.name_suffix:
+            # A generated name follows the type.
+            name = f"{type_kind(kind.slug)}-{request.name_suffix}"
+        group_name = group.name if group else groups.get(request.device_group_id, _NO_GROUP)
+        lines.append(f"{_identity(request, name)}. Type: {kind.name if kind else 'none'}. Group: {group_name}")
+        seen = _seen(ctx, request)
+        replaced += seen["replaces"]
+        stored.append({"id": str(request.id), "device_type_id": str(kind.id) if kind else None, "seen": seen})
+    fields: list[tuple[str, str | list[str]]] = [("Devices", lines)]
+    if replaced:
+        warning = "Same serial number or MAC: the new one takes over, and the current one is locked out."
+        fields.append(("Replaces", [*replaced, warning]))
+    fields.append(("Effect", "They get credentials and join the organization. Check that you know them."))
     return Proposal(
         title=f"Let {len(requests)} device{'' if len(requests) == 1 else 's'} join",
-        fields=[
-            ("Devices", "\n".join(_identity(request) for request in requests)),
-            *([("Name", args.name)] if args.name else []),
-            *([("Group", group.name)] if group else []),
-            *([("Type", kind.name)] if kind else []),
-            ("Effect", "They get credentials and join the organization. Check that you know them."),
-        ],
-        arguments={
-            "request_ids": [str(request.id) for request in requests],
-            "name": args.name,
-            "device_group_id": str(group.id) if group else None,
-            "device_type_id": str(kind.id) if kind else None,
-        },
+        fields=fields,
+        arguments={"requests": stored, "name": args.name, "device_group_id": str(group.id) if group else None},
+        danger=bool(replaced),
     )
 
 
 def apply_approve_enrollments(ctx: ToolContext, stored: dict[str, Any]) -> Done:
-    chosen = {key: stored[key] for key in ("device_group_id", "device_type_id")}
-    if stored["name"]:
-        ctx.services.fleet.approve_enrollment_request(
-            **ctx.who,
-            request_id=uuid.UUID(stored["request_ids"][0]),
-            payload=EnrollmentApproveRequest(name=stored["name"], **chosen),
-        )
-        return Done({"approved": 1}, path="/enrollment")
-    result = ctx.services.fleet.bulk_approve_enrollment_requests(
-        **ctx.who, payload=EnrollmentBulkApproveRequest(request_ids=stored["request_ids"], **chosen)
-    )
-    return _reviewed("approved", result)
+    fleet = ctx.services.fleet
+    now = {str(item.id): item for item in fleet.list_enrollment_requests(**ctx.who, status="pending")}
+    approved, problems = 0, []
+    for item in stored["requests"]:
+        try:
+            if item["id"] not in now:
+                raise ConflictError("enrollment_request_not_pending", "It no longer waits for a decision.")
+            if _seen(ctx, now[item["id"]]) != item["seen"]:
+                raise ConflictError("enrollment_request_changed", "Another machine has sent the request since.")
+            fleet.approve_enrollment_request(
+                **ctx.who,
+                request_id=uuid.UUID(item["id"]),
+                payload=EnrollmentApproveRequest(
+                    name=stored["name"],
+                    device_group_id=stored["device_group_id"],
+                    device_type_id=item["device_type_id"],
+                ),
+            )
+            approved += 1
+        except AppError as exc:
+            problems.append(exc)
+    if not approved:
+        raise problems[0]
+    note = f"{len(problems)} not approved: {problems[0].message}" if problems else None
+    return Done({"approved": approved, "problems": note}, path="/devices", note=note)
 
 
 def reject_enrollments(ctx: ToolContext, args: RejectArgs) -> Proposal:
@@ -387,7 +431,7 @@ def reject_enrollments(ctx: ToolContext, args: RejectArgs) -> Proposal:
     return Proposal(
         title=f"Reject {len(requests)} device{'' if len(requests) == 1 else 's'}",
         fields=[
-            ("Devices", "\n".join(_identity(request) for request in requests)),
+            ("Devices", [_identity(request) for request in requests]),
             *([("Reason", args.reason)] if args.reason else []),
         ],
         arguments={"request_ids": [str(request.id) for request in requests], "reason": args.reason},
@@ -398,15 +442,11 @@ def apply_reject_enrollments(ctx: ToolContext, stored: dict[str, Any]) -> Done:
     result = ctx.services.fleet.bulk_reject_enrollment_requests(
         **ctx.who, payload=EnrollmentBulkRejectRequest(request_ids=stored["request_ids"], reason=stored["reason"])
     )
-    return _reviewed("rejected", result)
-
-
-def _reviewed(word: str, result: Any) -> Done:
     if not result.updated:
         raise ConflictError("enrollment_request_not_pending", "These requests no longer wait for a decision.")
     skipped = len(result.skipped)
-    note = f"{skipped} not {word}: no longer waiting for a decision" if skipped else None
-    return Done({word: len(result.updated), "problems": note}, path="/enrollment", note=note)
+    note = f"{skipped} not rejected: no longer waiting for a decision" if skipped else None
+    return Done({"rejected": len(result.updated), "problems": note}, path="/devices", note=note)
 
 
 TOOLS = [

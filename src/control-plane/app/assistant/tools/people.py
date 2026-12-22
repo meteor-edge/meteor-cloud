@@ -65,12 +65,19 @@ def _groups(ctx: ToolContext, wanted: list[str]) -> list[Any]:
     return list({group.id: group for group in (find_group(ctx, name) for name in wanted)}.values())
 
 
-def _access(names: list[str]) -> str:
+def _only_in(names: list[str]) -> str:
     return f"only in {', '.join(names)}" if names else "all devices"
 
 
-def _people(members: list[Any]) -> str:
-    return "\n".join(f"{member.full_name} ({member.email})" for member in members)
+def _access(scope: Any) -> str:
+    """A limit to a group that was deleted since is still a limit."""
+    if scope.mode != "organization" and not scope.device_group_names:
+        return "none (limited to deleted groups)"
+    return _only_in(scope.device_group_names)
+
+
+def _people(members: list[Any]) -> list[str]:
+    return [f"{member.full_name} ({member.email})" for member in members]
 
 
 # ---- members ------------------------------------------------------------------------
@@ -80,7 +87,7 @@ def invite_member(ctx: ToolContext, args: InviteArgs) -> Proposal:
     groups = _groups(ctx, args.device_groups or [])
     stored = {"email": args.email, "role": args.role, "device_group_ids": [str(group.id) for group in groups]}
     try:
-        account = ctx.services.organizations.check_add_member(**ctx.who, payload=_new_member(stored))
+        ctx.services.organizations.check_add_member(**ctx.who, payload=_new_member(stored))
     except ValidationAppError as exc:
         if exc.code != "member_account_details_required":
             raise
@@ -91,9 +98,9 @@ def invite_member(ctx: ToolContext, args: InviteArgs) -> Proposal:
     return Proposal(
         title=f"Add {args.email} to the organization",
         fields=[
-            ("Person", f"{account.full_name} ({account.email})"),
+            # Not the person's name: the user may not know it, and nobody was added yet.
             ("Role", args.role),
-            ("Devices", _access([group.name for group in groups])),
+            ("Devices", _only_in([group.name for group in groups])),
         ],
         arguments=stored,
         danger=args.role in _POWERFUL,
@@ -118,7 +125,7 @@ def change_member_access(ctx: ToolContext, args: MemberAccessArgs) -> Proposal:
     if args.device_groups and args.all_devices:
         raise ValidationAppError("invalid_arguments", "Use either device_groups or all_devices.")
     member = find_member(ctx, args.member)
-    fields: list[tuple[str, str]] = [("Member", f"{member.full_name} ({member.email})")]
+    fields: list[tuple[str, str | list[str]]] = [("Member", f"{member.full_name} ({member.email})")]
     change: dict[str, Any] = {}
     if args.role and args.role != member.role.value:
         fields.append(("Role", f"{member.role.value} → {args.role}"))
@@ -126,8 +133,8 @@ def change_member_access(ctx: ToolContext, args: MemberAccessArgs) -> Proposal:
     if args.device_groups or args.all_devices:
         groups = _groups(ctx, args.device_groups or [])
         if {group.id for group in groups} != set(member.scope.device_group_ids):
-            now = _access(member.scope.device_group_names)
-            fields.append(("Devices", f"{now} → {_access([group.name for group in groups])}"))
+            now = _access(member.scope)
+            fields.append(("Devices", f"{now} → {_only_in([group.name for group in groups])}"))
             change["scope"] = {"device_group_ids": [str(group.id) for group in groups]}
     if not change:
         raise ValidationAppError("no_change", "The member already has this access, or nothing to change was given.")
@@ -162,7 +169,7 @@ def apply_change_member_access(ctx: ToolContext, stored: dict[str, Any]) -> Done
         {
             "email": changed.email,
             "role": changed.role_name,
-            "devices": _access(changed.scope.device_group_names),
+            "devices": _access(changed.scope),
         },
         path="/members",
     )

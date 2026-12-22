@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -115,11 +116,24 @@ class Proposal:
     """A change that is ready to run, and what its card says. Nothing has happened yet."""
 
     title: str
-    # (label, value) lines. The person decides by these, so every effect must be in them.
-    fields: list[tuple[str, str]]
+    # (label, value or lines). The person decides by these, so every effect must be in them.
+    fields: list[tuple[str, str | list[str]]]
     # What ``apply`` gets when it is confirmed: JSON values, with ids instead of names.
     arguments: dict[str, Any]
     danger: bool = False
+
+    def card(self) -> dict[str, Any]:
+        """What the card shows. Names come from devices and other people: none may fake a line of its own."""
+        fields = [
+            (label, "\n".join(map(one_line, value)) if isinstance(value, list) else one_line(value))
+            for label, value in self.fields
+        ]
+        return {"title": one_line(self.title), "fields": fields, "danger": self.danger}
+
+
+def one_line(text: str) -> str:
+    """Without line breaks and invisible characters, which could change how the rest reads."""
+    return "".join(char for char in " ".join(text.split()) if not unicodedata.category(char).startswith("C"))
 
 
 @dataclass(frozen=True)

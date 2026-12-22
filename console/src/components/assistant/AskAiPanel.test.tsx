@@ -108,16 +108,20 @@ describe("proposed changes", () => {
     expect(api.decideAction).toHaveBeenCalledWith("test-token", "org-1", "a1", "cancel");
   });
 
-  it("shows a new token once, and Escape does not lose it", async () => {
-    vi.mocked(api.decideAction).mockResolvedValue({ ...card, status: "done", secret: "rt_once" });
-    const { user, onClose } = renderPanel();
+  it("shows a new token once, also when the card is gone by then", async () => {
+    let finish: (value: api.AssistantAction) => void = () => {};
+    vi.mocked(api.decideAction).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { user } = renderPanel();
     const view = await openWithCard(user);
     await user.click(view.getByRole("button", { name: "Confirm" }));
+    await user.click(screen.getByRole("button", { name: "New chat" }));
+    finish({ ...card, status: "done", secret: "rt_once" });
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText("rt_once")).toBeInTheDocument();
-    await user.click(dialog.getByRole("button", { name: "Copy" }));
-    await user.keyboard("{Escape}");
-    expect(onClose).not.toHaveBeenCalled();
     await user.click(dialog.getByRole("button", { name: "Done" }));
     expect(screen.queryByText("rt_once")).not.toBeInTheDocument();
   });

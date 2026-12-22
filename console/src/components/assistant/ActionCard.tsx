@@ -1,11 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { decideAction, type AssistantAction, type Conversation } from "@/api/assistant";
 import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
-import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -22,20 +20,21 @@ type Props = {
   /** Key of the conversation that holds the action. */
   queryKey: unknown[];
   action: AssistantAction;
+  /** A new token. It comes once, also when this card is no longer on screen. */
+  onSecret: (title: string, secret: string) => void;
 };
 
 /** A change the assistant prepared. It runs when the person confirms it here. */
-export function ActionCard({ organizationId, queryKey, action }: Props) {
+export function ActionCard({ organizationId, queryKey, action, onSecret }: Props) {
   const { token } = useAuth();
   const queryClient = useQueryClient();
-  // Kept here only: the conversation in the cache must not hold it.
-  const [secret, setSecret] = useState<string | null>(null);
   const decide = useMutation({
     mutationFn: (decision: "confirm" | "cancel") =>
       decideAction(token!, organizationId, action.id, decision),
     onSuccess: async ({ secret: created, ...answer }) => {
+      // Not into the cache.
       const decided = { ...answer, secret: null };
-      setSecret(created);
+      if (created) onSecret(decided.title, created);
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData<Conversation>(
         queryKey,
@@ -124,17 +123,6 @@ export function ActionCard({ organizationId, queryKey, action }: Props) {
             </>
           )}
         </p>
-      )}
-      {secret && (
-        // Escape and links in the panel close it, and the secret would be gone.
-        <div onKeyDown={(event) => event.stopPropagation()}>
-          <OneTimeSecretDialog
-            title={action.title}
-            description="Copy it now. For security it will not be shown again."
-            secret={secret}
-            onClose={() => setSecret(null)}
-          />
-        </div>
       )}
     </section>
   );

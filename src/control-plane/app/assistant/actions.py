@@ -41,7 +41,7 @@ def new_action(
         conversation_id=conversation_id,
         tool=tool,
         arguments=proposal.arguments,
-        summary={"title": proposal.title, "fields": proposal.fields, "danger": proposal.danger},
+        summary=proposal.card(),
         status="pending",
         expires_at=now + VALID_FOR,
         created_at=now,

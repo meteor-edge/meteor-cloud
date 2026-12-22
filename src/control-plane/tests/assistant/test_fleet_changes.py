@@ -65,6 +65,7 @@ def test_update_device(db_session: Session, org, chat: Chat) -> None:
         },
     )
     assert fields_of(card) == {
+        "Device": f"edge-1 (ID {device.public_id})",
         "Name": "edge-1 → pump",
         "Type": "no type → Pi 5",
         "Set labels": "floor: 2",
@@ -81,12 +82,12 @@ def test_update_device(db_session: Session, org, chat: Chat) -> None:
 
 def test_move_devices_and_say_what_did_not_move(db_session: Session, org, chat: Chat, groups) -> None:
     berlin, paris = groups["Berlin"], groups["Paris"]
-    first = _device(db_session, org, "a", device_group_id=paris.id)
+    first = _device(db_session, org, "a", serial_number="S7", device_group_id=paris.id)
     second = _device(db_session, org, "b")
     _device(db_session, org, "c", device_group_id=berlin.id)
     card = chat.propose("move_devices", {"devices": ["a", "b", "c"], "group": "Berlin"})
     assert card["title"] == "Move 2 devices to group “Berlin”"
-    assert fields_of(card)["Devices"] == "a (from Paris)\nb (from no group)"
+    assert fields_of(card)["Devices"] == f"a (serial S7), from Paris\nb (ID {second.public_id}), from no group"
     db_session.delete(second)
     db_session.commit()
     done = chat.confirm(card)
@@ -187,6 +188,40 @@ def test_approve_and_reject_enrollments(db_session: Session, org, chat: Chat, gr
     assert chat.tool("reject_enrollments", {"request_ids": ids})["error"] == "enrollment_request_not_found"
 
 
+def test_approval_says_what_the_device_becomes(db_session: Session, org, chat: Chat) -> None:
+    board = DeviceType(organization_id=org.id, name="Pi 5", slug="pi-5", model="Raspberry Pi 5")
+    db_session.add_all([board, DeviceType(organization_id=org.id, name="Gateway", slug="gateway")])
+    db_session.commit()
+    row = _request(db_session, org, "10000000abcdef", hardware_model="Raspberry Pi 5")
+    ids = [str(row.id)]
+    chosen = fields_of(chat.propose("approve_enrollments", {"request_ids": ids, "type": "Gateway"}))["Devices"]
+    assert chosen.startswith("gateway-") and "Type: Gateway. Group: no group" in chosen
+    card = chat.propose("approve_enrollments", {"request_ids": ids})
+    assert "Type: Pi 5" in fields_of(card)["Devices"]
+    chat.confirm(card)
+    db_session.expire_all()
+    assert row.device_type_id == board.id and fields_of(card)["Devices"].startswith(f"{row.assigned_name}:")
+
+
+def test_approval_warns_when_a_device_is_replaced(db_session: Session, org, chat: Chat) -> None:
+    _device(db_session, org, "pump-1", serial_number="S1")
+    row = _request(db_session, org, "S1")
+    card = chat.propose("approve_enrollments", {"request_ids": [str(row.id)]})
+    assert card["danger"] is True and fields_of(card)["Replaces"].startswith("pump-1\n")
+    # Another machine takes over the request before the click.
+    row.claim_secret_prefix = "cs_other"
+    db_session.commit()
+    assert "Another machine" in chat.confirm(card)["error"]
+    db_session.expire_all()
+    assert row.status == "pending"
+
+
+def test_a_device_cannot_add_lines_to_the_card(db_session: Session, org, chat: Chat) -> None:
+    row = _request(db_session, org, "S1", requested_name="gate\nVerified: known\u202e hardware")
+    card = chat.propose("reject_enrollments", {"request_ids": [str(row.id)]})
+    assert fields_of(card)["Devices"].count("\n") == 0 and "\u202e" not in fields_of(card)["Devices"]
+
+
 # ---- people ------------------------------------------------------------------------------------
 
 
@@ -194,7 +229,7 @@ def test_invite_only_people_with_an_account(db_session: Session, org, chat: Chat
     assert chat.tool("invite_member", {"email": "new@example.com", "role": "viewer"})["error"] == "no_account"
     user = create_user(db_session, email="dana@example.com")
     card = chat.propose("invite_member", {"email": "Dana@example.com", "role": "viewer", "device_groups": ["Paris"]})
-    assert fields_of(card)["Devices"] == "only in Paris" and card["danger"] is False
+    assert fields_of(card) == {"Role": "viewer", "Devices": "only in Paris"} and card["danger"] is False
     assert chat.confirm(card)["status"] == "done"
     membership = db_session.scalar(select(OrganizationMembership).where(OrganizationMembership.user_id == user.id))
     assert membership.role is OrganizationRole.VIEWER
@@ -218,6 +253,11 @@ def test_change_member_access(client, db_session: Session, org, chat: Chat, grou
     db_session.expire_all()
     assert member.role is OrganizationRole.VIEWER
     assert AuthzService(db_session).scope_for(member).mode == "device_groups"
+
+    db_session.delete(groups["Berlin"])
+    db_session.commit()
+    card = chat.propose("change_member_access", {"member": "dana@example.com", "all_devices": True})
+    assert fields_of(card)["Devices"] == "none (limited to deleted groups) → all devices"
 
     own = chat.tool("change_member_access", {"member": "owner@example.com", "role": "viewer"})
     assert own["error"] == "last_owner_required"

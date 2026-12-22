@@ -180,6 +180,14 @@ def _notify(channels: list[Any], old: list[dict[str, Any]]) -> list[dict[str, An
     return actions
 
 
+def _which(ctx: ToolContext, rule: Any) -> list[tuple[str, str]]:
+    """Names are not unique: with a namesake, what tells this rule apart."""
+    same = [other for other in ctx.services.rules.list_rules(**ctx.who, limit=500) if other.name == rule.name]
+    if len(same) < 2:
+        return []
+    return [("Rule", f"created {rule.created_at:%Y-%m-%d %H:%M} UTC, {'on' if rule.enabled else 'off'}")]
+
+
 def _commands(definition: dict[str, Any]) -> list[tuple[str, str]]:
     """What the rule does to devices. Only the rule editor sets it, but the card must say it."""
     commands = [action.get("command") for action in definition.get("actions", []) if action["type"] == "command"]
@@ -262,7 +270,7 @@ def update_rule(ctx: ToolContext, args: UpdateRuleArgs) -> Proposal:
     rule = find_rule(ctx, args.rule)
     old = rules.definition_of(rule)
     new = {**old, "enabled": rule.enabled}
-    fields: list[tuple[str, str]] = []
+    fields: list[tuple[str, str | list[str]]] = []
 
     def change(label: str, before: str, after: str) -> None:
         if before != after:
@@ -308,7 +316,7 @@ def update_rule(ctx: ToolContext, args: UpdateRuleArgs) -> Proposal:
     definition = rules.check_rule_change(**ctx.who, rule_id=rule.id, definition=new)
     return Proposal(
         title=f"Change rule “{rule.name}”",
-        fields=[*fields, *_commands(definition)],
+        fields=[*_which(ctx, rule), *fields, *_commands(definition)],
         danger=bool(_commands(definition)),
         arguments={"rule_id": str(rule.id), "version": rule.current_version, "definition": definition},
     )
@@ -337,7 +345,7 @@ def set_rule_enabled(ctx: ToolContext, args: RuleSwitchArgs) -> Proposal:
     )
     return Proposal(
         title=f"Turn {'on' if args.enabled else 'off'} rule “{rule.name}”",
-        fields=[("Effect", effect), *commands],
+        fields=[*_which(ctx, rule), ("Effect", effect), *commands],
         danger=bool(commands),
         arguments={"rule_id": str(rule.id), "enabled": args.enabled},
     )
@@ -363,7 +371,7 @@ def acknowledge_alerts(ctx: ToolContext, args: AcknowledgeArgs) -> Proposal:
         raise ValidationAppError("no_change", "None of these alerts is firing.")
     return Proposal(
         title=f"Acknowledge {len(ids)} alert{'' if len(ids) == 1 else 's'}",
-        fields=[("Alerts", "\n".join(lines))],
+        fields=[("Alerts", lines)],
         arguments={"alert_ids": ids},
     )
 
