@@ -222,6 +222,20 @@ def test_a_dripping_server_is_cut_off() -> None:
     assert time.monotonic() - started < 2
 
 
+def test_a_stalled_name_lookup_is_cut_off(monkeypatch) -> None:
+    release = threading.Event()
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: release.wait(10) and [])
+    model = OpenAICompatibleChatModel(
+        base_url="https://api.example.com/v1", api_key="k", model="m", allowed_private_hosts=frozenset()
+    )
+    started = time.monotonic()
+    with pytest.raises(AppError) as caught:
+        _ask(model, timeout=0.2)
+    release.set()
+    assert caught.value.code == "assistant_provider_timeout"
+    assert time.monotonic() - started < 2
+
+
 def test_redirects_are_not_followed(provider: Provider) -> None:
     provider.answer(b"", status=302, Location=provider.url)
     with pytest.raises(AppError):
