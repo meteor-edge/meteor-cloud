@@ -47,7 +47,9 @@ Answers to "how do I…?" come from this documentation and the [contracts](../co
 | `ASSISTANT_PROVIDER_TIMEOUT_SECONDS` | `45` | How long one request to the provider may take |
 | `ASSISTANT_ALLOWED_PRIVATE_HOSTS` | empty | Private hosts the base URL may use |
 
-Set them in the platform `.env` (Compose) or `config.extraEnv` (Helm).
+Set them in the platform `.env` (Compose), as variables with the same names in lower case (Ansible, which writes the `.env`) or in `config.extraEnv` (Helm).
+
+"Test connection" asks the provider one tiny question. It does not count towards the budget.
 
 ## API
 
