@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from functools import partial
 
 from fastapi import APIRouter, Depends, status
 
@@ -19,6 +20,7 @@ from app.assistant.schemas import (
     SettingsResponse,
     SettingsUpdate,
 )
+from app.assistant.stream import AnswerStream
 from app.identity.dependencies import CurrentUser
 
 router = APIRouter(prefix="/api/v1/organizations/{organization_id}/assistant", tags=["assistant"])
@@ -94,12 +96,24 @@ def ask(
     current_user: CurrentUser,
     service: ChatSvc,
     payload: QuestionRequest,
+    stream: bool = False,
 ):
-    """Ask a question and wait for the answer. A question that fails is not kept."""
-    messages = service.ask(
-        actor=current_user, organization_id=organization_id, conversation_id=conversation_id, question=payload
+    """Ask a question and wait for the answer. A question that fails is not kept.
+
+    With ``stream=1`` the answer arrives as server-sent events while it is written: ``text`` (a
+    piece of text), ``tool`` (it looks something up; text so far was not the answer), then
+    ``done`` with the same body as without streaming, or ``error``.
+    """
+    ask = partial(
+        service.ask,
+        actor=current_user,
+        organization_id=organization_id,
+        conversation_id=conversation_id,
+        question=payload,
     )
-    return AnswerResponse(messages=messages)
+    if stream:
+        return AnswerStream(lambda on_event: AnswerResponse(messages=ask(on_event=on_event)))
+    return AnswerResponse(messages=ask())
 
 
 @router.post("/actions/{action_id}/confirm", response_model=ActionView)

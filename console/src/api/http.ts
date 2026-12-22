@@ -25,10 +25,8 @@ type RequestOptions = {
   body?: unknown;
 };
 
-export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-  };
+function send(path: string, accept: string, options: RequestOptions): Promise<Response> {
+  const headers: Record<string, string> = { Accept: accept };
 
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -37,16 +35,14 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     headers.Authorization = `Bearer ${options.token}`;
   }
 
-  const response = await fetch(`${resolveApiBaseUrl()}${path}`, {
+  return fetch(`${resolveApiBaseUrl()}${path}`, {
     method: options.method ?? (options.body !== undefined ? "POST" : "GET"),
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
+}
 
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
+async function readJson(response: Response): Promise<unknown> {
   const text = await response.text();
   const data = text ? (JSON.parse(text) as unknown) : null;
 
@@ -59,5 +55,54 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     );
   }
 
-  return data as T;
+  return data;
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await send(path, "application/json", options);
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await readJson(response)) as T;
+}
+
+/** The server-sent events of a response, in order. EventSource can neither POST nor send the token. */
+export async function* apiEvents(
+  path: string,
+  options: RequestOptions = {},
+): AsyncGenerator<{ event: string; data: unknown }> {
+  const response = await send(path, "text/event-stream", options);
+  if (!response.ok || !response.body) {
+    await readJson(response);
+    return;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let rest = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      rest += decoder.decode(value, { stream: true });
+      const blocks = rest.split("\n\n");
+      rest = blocks.pop() ?? "";
+      for (const block of blocks) {
+        const parsed = parseEvent(block);
+        if (parsed) yield parsed;
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined);
+  }
+}
+
+/** Null for a comment, which only keeps the connection open. */
+function parseEvent(block: string): { event: string; data: unknown } | null {
+  let event = "message";
+  let data = "";
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event: ")) event = line.slice(7);
+    if (line.startsWith("data: ")) data += line.slice(6);
+  }
+  return data ? { event, data: JSON.parse(data) as unknown } : null;
 }

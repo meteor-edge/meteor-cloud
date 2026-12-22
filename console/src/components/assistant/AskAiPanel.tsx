@@ -9,6 +9,7 @@ import {
   deleteConversation,
   getConversation,
   listConversations,
+  type AnswerEvent,
   type AssistantMessage,
   type Conversation,
 } from "@/api/assistant";
@@ -29,6 +30,16 @@ const EXAMPLES = [
 
 /** Paths the API accepts as context. Others, such as an artifact's encoded name, are left out. */
 const PAGE = /^\/[A-Za-z0-9/_.-]{0,299}$/;
+
+/** The answer so far: its text, or what the assistant does before it writes. */
+type Progress = { text: string; doing: string };
+const THINKING: Progress = { text: "", doing: "Thinking…" };
+
+function advance(progress: Progress, event: AnswerEvent): Progress {
+  if (event.type === "text") return { ...progress, text: progress.text + event.text };
+  const doing = event.change ? "Preparing a change…" : `Looking at ${toolLabel(event.name)}…`;
+  return { text: "", doing };
+}
 
 type Asked = { content: string; before: number };
 
@@ -51,6 +62,8 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
   const [created, setCreated] = useState<{ title: string; secret: string } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const [progress, setProgress] = useState(THINKING);
 
   // With the token: the next person to sign in must not see these from the cache.
   const conversationsKey = ["assistant-conversations", token, organizationId];
@@ -70,6 +83,7 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
   });
 
   const ask = useMutation({
+    onMutate: () => setProgress(THINKING),
     mutationFn: async ({ content }: Asked) => {
       let id = conversationId;
       if (!id) {
@@ -82,10 +96,13 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
         });
         setConversationId(id);
       }
-      const answer = await askAssistant(token!, organizationId, id, {
-        content,
-        page: PAGE.test(pathname) ? pathname : undefined,
-      });
+      const answer = await askAssistant(
+        token!,
+        organizationId,
+        id,
+        { content, page: PAGE.test(pathname) ? pathname : undefined },
+        (event) => setProgress((now) => advance(now, event)),
+      );
       return { id, messages: answer.messages };
     },
     onSuccess: async ({ id, messages }) => {
@@ -129,6 +146,14 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
   useEffect(() => {
     if (open && !showHistory) end.current?.scrollIntoView?.({ block: "end" });
   }, [open, showHistory, messages.length, waiting, failed]);
+
+  // Follow the answer while it is written, unless the person scrolled up to read.
+  useEffect(() => {
+    const box = log.current;
+    if (progress.text && box && box.scrollHeight - box.scrollTop - box.clientHeight < 120) {
+      end.current?.scrollIntoView?.({ block: "end" });
+    }
+  }, [progress.text]);
 
   function send(content: string) {
     const question = content.trim();
@@ -219,6 +244,7 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
         ) : (
           <>
             <div
+              ref={log}
               className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
               role="log"
               aria-label="Conversation"
@@ -250,10 +276,17 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
                 </Message>
               ))}
               {ask.isPending && <Question text={ask.variables.content} />}
-              {waiting && (
-                <p className="animate-pulse text-sm text-muted-foreground" role="status">
-                  Thinking…
-                </p>
+              {ask.isPending && progress.text ? (
+                // Busy: a screen reader reads the finished answer, not every piece.
+                <div aria-busy="true" aria-live="off">
+                  <Markdown text={progress.text} />
+                </div>
+              ) : (
+                waiting && (
+                  <p className="animate-pulse text-sm text-muted-foreground" role="status">
+                    {ask.isPending ? progress.doing : THINKING.doing}
+                  </p>
+                )
               )}
               {failed && (
                 <>

@@ -10,6 +10,7 @@ import http.client
 import json
 import logging
 import time
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from app.core.exceptions import AppError, ValidationAppError
@@ -25,6 +26,8 @@ from app.ports.llm import ChatReply, ChatToolCall
 logger = logging.getLogger(__name__)
 
 MAX_RESPONSE_BYTES = 1_000_000
+# Every few characters come with some 200 bytes around them.
+MAX_STREAM_BYTES = 5_000_000
 # Failed Dependency, not 5xx: a customer's wrong key must not look like a broken control plane in the alerts.
 PROVIDER_FAILED = 424
 
@@ -38,21 +41,34 @@ class OpenAICompatibleChatModel:
         self._allowed_private_hosts = allowed_private_hosts
         # OpenAI's newer models refuse max_tokens; most other servers know only max_tokens.
         self._limit_field = "max_tokens"
+        # Without this a stream does not say how many tokens it took. A few servers do not know it.
+        self._stream_options: dict[str, Any] = {"stream_options": {"include_usage": True}}
 
     def complete(
-        self, *, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int, timeout: float
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_tokens: int,
+        timeout: float,
+        on_text: Callable[[str], None] | None = None,
     ) -> ChatReply:
         body: dict[str, Any] = {"model": self._model, "messages": messages}
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
         deadline = time.monotonic() + timeout
-        try:
-            data = self._post({**body, self._limit_field: max_tokens}, deadline)
-        except _LimitFieldRefused:
-            self._limit_field = "max_completion_tokens"
-            data = self._post({**body, self._limit_field: max_tokens}, deadline)
-        return _parse_reply(data)
+        while True:
+            options = {"stream": True, **self._stream_options} if on_text else {}
+            try:
+                data = self._post({**body, **options, self._limit_field: max_tokens}, deadline, on_text)
+                return _parse_reply(data)
+            except _FieldRefused as refused:
+                # Each at most once: _http_error only names a field that was sent.
+                if refused.field == "max_tokens":
+                    self._limit_field = "max_completion_tokens"
+                else:
+                    self._stream_options = {}
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "meteorcloud"}
@@ -63,7 +79,8 @@ class OpenAICompatibleChatModel:
                 headers["Authorization"] = f"Bearer {self._api_key}"
         return headers
 
-    def _post(self, body: dict[str, Any], deadline: float) -> Any:
+    def _post(self, body: dict[str, Any], deadline: float, on_text: Callable[[str], None] | None) -> Any:
+        """The answer as one JSON object, also when it came in pieces."""
         try:
             with guarded_post(
                 self._url,
@@ -73,21 +90,33 @@ class OpenAICompatibleChatModel:
                 allowed_private_hosts=self._allowed_private_hosts,
             ) as response:
                 status = response.status
-                raw = response.read(MAX_RESPONSE_BYTES + 1)
+                if status == 200 and response.headers.get_content_type() == "text/event-stream":
+                    joined = _join(_events(response), on_text)
+                    raw = b""
+                else:
+                    joined = None
+                    raw = response.read(MAX_RESPONSE_BYTES + 1)
         except (OSError, ValueError, http.client.HTTPException) as exc:
             raise _unreachable(exc) from exc
+        if joined is not None:
+            return joined
         if status != 200:
             raise self._http_error(status, raw[:4096].decode("utf-8", "replace"), body)
         if len(raw) > MAX_RESPONSE_BYTES:
             raise _bad_answer()
         try:
-            return json.loads(raw)
+            data = json.loads(raw)
         except ValueError as exc:
             raise _bad_answer() from exc
+        if on_text and (content := _parse_reply(data).content):
+            on_text(content)  # this server does not stream
+        return data
 
     def _http_error(self, status: int, detail: str, body: dict[str, Any]) -> Exception:
         if status == 400 and "max_completion_tokens" in detail and "max_tokens" in body:
-            return _LimitFieldRefused()
+            return _FieldRefused("max_tokens")
+        if status in (400, 422) and "stream_options" in detail and "stream_options" in body:
+            return _FieldRefused("stream_options")
         # Some providers repeat (part of) the key in their error text.
         logger.warning("assistant provider answered HTTP %s (%s)", status, self._host)
         if status in (401, 403):
@@ -105,8 +134,71 @@ class OpenAICompatibleChatModel:
         return _failed("assistant_provider_error", f"The AI provider answered with an error (HTTP {status}).")
 
 
-class _LimitFieldRefused(Exception):
-    """The model wants max_completion_tokens instead of max_tokens."""
+class _FieldRefused(Exception):
+    """The server does not take this field: the model wants max_completion_tokens, or it is an older server."""
+
+    def __init__(self, field: str) -> None:
+        super().__init__(field)
+        self.field = field
+
+
+def _events(response: http.client.HTTPResponse) -> Iterator[dict[str, Any]]:
+    """The JSON objects of an event stream. One that ends without [DONE] or a finish reason was cut off."""
+    size, finished = 0, False
+    while line := response.readline(MAX_RESPONSE_BYTES + 1):
+        size += len(line)
+        if size > MAX_STREAM_BYTES or len(line) > MAX_RESPONSE_BYTES:
+            raise _bad_answer()
+        if not line.startswith(b"data:"):
+            continue
+        data = line[5:].strip()
+        if data == b"[DONE]":
+            return
+        try:
+            event = json.loads(data)
+        except ValueError as exc:
+            raise _bad_answer() from exc
+        if not isinstance(event, dict) or event.get("error"):
+            raise _bad_answer()
+        yield event
+        finished = finished or any(choice.get("finish_reason") for choice in event.get("choices") or [])
+    if not finished:
+        raise http.client.IncompleteRead(b"")
+
+
+def _join(events: Iterator[dict[str, Any]], on_text: Callable[[str], None] | None) -> dict[str, Any]:
+    """The pieces of a streamed answer as the object an answer without streaming has."""
+    text: list[str] = []
+    calls: list[dict[str, Any]] = []
+    places: dict[Any, dict[str, Any]] = {}
+    usage: Any = None
+    try:
+        for event in events:
+            usage = event.get("usage") or usage
+            for choice in (event.get("choices") or [])[:1]:
+                delta = choice.get("delta") or {}
+                content = delta.get("content")
+                if content and isinstance(content, str):
+                    text.append(content)
+                    if on_text:
+                        on_text(content)
+                for piece in delta.get("tool_calls") or []:
+                    function = piece.get("function") or {}
+                    place, id_ = piece.get("index"), piece.get("id")
+                    if place is None:
+                        place = id_ or len(calls)
+                    call = places.get(place)
+                    # Some servers send whole calls, without an index or all with the same one.
+                    if call is None or (id_ and call["id"] and id_ != call["id"]):
+                        call = places[place] = {"id": None, "function": {"name": "", "arguments": ""}}
+                        calls.append(call)
+                    call["id"] = call["id"] or id_
+                    call["function"]["name"] = call["function"]["name"] or function.get("name") or ""
+                    if function.get("arguments"):
+                        call["function"]["arguments"] += _arguments(function["arguments"])
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise _bad_answer() from exc
+    return {"choices": [{"message": {"content": "".join(text), "tool_calls": calls}}], "usage": usage}
 
 
 def _failed(code: str, message: str) -> AppError:

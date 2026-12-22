@@ -1,4 +1,4 @@
-import { apiRequest } from "@/api/http";
+import { ApiError, apiEvents, apiRequest } from "@/api/http";
 
 /** Ask AI (docs/assistant.md). The provider's API key is write-only: it is never returned. */
 
@@ -136,17 +136,29 @@ export function deleteConversation(
   });
 }
 
+/** What happens while an answer is made. Text before a tool was not the answer yet. */
+export type AnswerEvent =
+  { type: "text"; text: string } | { type: "tool"; name: string; change: boolean };
+
 /** Resolves when the answer is ready, with the question and the answer. `page` is the open page's path. */
-export function askAssistant(
+export async function askAssistant(
   token: string,
   organizationId: string,
   conversationId: string,
   body: { content: string; page?: string },
+  onEvent: (event: AnswerEvent) => void,
 ): Promise<{ messages: AssistantMessage[] }> {
-  return apiRequest(`${base(organizationId)}/conversations/${conversationId}/messages`, {
-    token,
-    body,
-  });
+  const path = `${base(organizationId)}/conversations/${conversationId}/messages?stream=1`;
+  for await (const { event, data } of apiEvents(path, { token, body })) {
+    if (event === "text") onEvent({ type: "text", ...(data as { text: string }) });
+    if (event === "tool") onEvent({ type: "tool", ...(data as { name: string; change: boolean }) });
+    if (event === "done") return data as { messages: AssistantMessage[] };
+    if (event === "error") {
+      const { status, code, message } = data as { status: number; code: string; message: string };
+      throw new ApiError(status, code, message);
+    }
+  }
+  throw new TypeError("The connection ended before the answer did");
 }
 
 /** Confirming runs the change as the signed-in user. A change that was refused comes back as "failed". */

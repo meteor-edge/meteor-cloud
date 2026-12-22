@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from typing import Any
 
 from app.assistant.dependencies import get_chat_model_factory
@@ -40,11 +41,14 @@ class ScriptedChatModel:
         self.requests: list[dict[str, Any]] = []
         self.providers: list[tuple[str, str, str]] = []
 
-    def complete(self, *, messages, tools, max_tokens, timeout) -> ChatReply:
+    def complete(self, *, messages, tools, max_tokens, timeout, on_text=None) -> ChatReply:
         self.requests.append(copy.deepcopy({"messages": messages, "tools": tools, "max_tokens": max_tokens}))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
+        if on_text:
+            for piece in re.findall(r"\S+\s*", reply.content):
+                on_text(piece)
         return reply
 
     def install(self, client) -> ScriptedChatModel:

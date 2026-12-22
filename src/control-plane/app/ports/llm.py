@@ -6,6 +6,7 @@ OpenRouter, Ollama and vLLM all serve. Messages and tools use that API's shapes.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -28,7 +29,16 @@ class ChatReply:
 
 class ChatModel(Protocol):
     def complete(
-        self, *, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int, timeout: float
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        max_tokens: int,
+        timeout: float,
+        on_text: Callable[[str], None] | None = None,
     ) -> ChatReply:
-        """Raises AppError with an ``assistant_provider_*`` code when the provider fails."""
+        """The whole reply. ``on_text`` gets its text in pieces while the model writes.
+
+        Raises AppError with an ``assistant_provider_*`` code when the provider fails.
+        """
         ...
