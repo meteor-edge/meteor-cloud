@@ -223,7 +223,7 @@ def _deployment(deployment: Any) -> list[tuple[str, str]]:
 
 
 # An OS update installs the other system and starts it.
-_REBOOTS = " Each device reboots."
+REBOOTS = "Each device reboots."
 
 
 def _name(deployment: Any) -> str:
@@ -257,7 +257,7 @@ def control_deployment(ctx: ToolContext, args: DeploymentActionArgs) -> Proposal
     }[args.action]
     reboots = args.action == "retry_failed" and deployment.kind == "os_update"
     if reboots:
-        effect += _REBOOTS
+        effect += f" {REBOOTS}"
     return Proposal(
         title=f"{title} deployment “{_name(deployment)}”",
         fields=[*_deployment(deployment), ("Effect", effect)],
@@ -300,17 +300,17 @@ def rollback_deployment(ctx: ToolContext, args: RollbackArgs) -> Proposal:
         raise ConflictError(preview.blocked_code, preview.blocked_reason)
     effect = "The devices install the earlier version with its settings again, all at once."
     if deployment.kind == "os_update":
-        effect += _REBOOTS
+        effect += f" {REBOOTS}"
     lines = []
     for group in preview.groups:
         version = f"{group.artifact.name} {group.artifact.version}" if group.artifact else "an earlier version"
-        lines.append(f"{version}: {_some(group.device_names)}")
+        lines.append(f"{version}: {some(group.device_names)}")
     return Proposal(
         title=f"Roll back deployment “{_name(deployment)}”",
         fields=[
             *_deployment(deployment),
             ("Goes back to", lines),
-            *([("Stays as it is", _some([d.device_name for d in preview.skipped]))] if preview.skipped else []),
+            *([("Stays as it is", some([d.device_name for d in preview.skipped]))] if preview.skipped else []),
             ("Effect", effect),
         ],
         arguments={"deployment_id": str(deployment.id), "targets": _targets(preview)},
@@ -318,7 +318,7 @@ def rollback_deployment(ctx: ToolContext, args: RollbackArgs) -> Proposal:
     )
 
 
-def _some(names: list[str], limit: int = 10) -> str:
+def some(names: list[str], limit: int = 10) -> str:
     rest = f" and {len(names) - limit} more" if len(names) > limit else ""
     return f"{len(names)} device{'' if len(names) == 1 else 's'} ({', '.join(names[:limit])}{rest})"
 

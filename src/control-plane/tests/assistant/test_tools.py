@@ -90,6 +90,7 @@ def test_viewer_is_offered_less() -> None:
         "restart_agent_module",
         "run_device_diagnostics",
         "control_software",
+        "create_deployment",
         "control_deployment",
         "rollback_deployment",
         "delete",

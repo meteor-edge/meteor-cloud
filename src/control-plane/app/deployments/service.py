@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -28,7 +28,7 @@ from app.core.metrics import (
     inc_after_commit,
 )
 from app.deployments import uninstall
-from app.deployments.install import Install, effective_spec, install_of, workload_kind
+from app.deployments.install import Install, effective_spec, install_of, own_settings, workload_kind
 from app.deployments.kinds import WorkloadKind, docker_host_ports, version_tuple
 from app.deployments.models import (
     Deployment,
@@ -129,6 +129,17 @@ class _DeviceOutcome:
     reason: str | None
     # Skipped because it already runs this version with these settings (it can still be published).
     installed: bool = False
+
+
+@dataclass(frozen=True)
+class SettingsInUse:
+    """The Deploy a device runs an artifact from, and what it set on top of the artifact's defaults."""
+
+    device_id: uuid.UUID
+    deployment: Deployment
+    label: str
+    overrides: dict[str, Any]
+    secrets: dict[str, str] = field(repr=False)
 
 
 @dataclass
@@ -734,6 +745,47 @@ class DeploymentService:
             devices=rows,
             counts=PreviewCounts(install=installs, skip=len(rows) - installs, total=len(rows)),
         )
+
+    def settings_in_use(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID, devices: list[Device]
+    ) -> list[SettingsInUse]:
+        """What each device runs this artifact (any version) with; nothing for a device without it.
+
+        A device that runs the artifact more than once is listed once for each.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "deployment.create")
+        artifact = self._require_artifact(organization_id, artifact_id)
+        # After a failed update the device still runs what it had.
+        runs = case(
+            (
+                DeviceSoftware.sync_status.in_([SoftwareSyncStatus.FAILED.value, SoftwareSyncStatus.ROLLED_BACK.value]),
+                func.coalesce(DeviceSoftware.installed_deployment_id, DeviceSoftware.desired_deployment_id),
+            ),
+            else_=DeviceSoftware.desired_deployment_id,
+        )
+        rows = self.session.execute(
+            select(DeviceSoftware.device_id, Deployment, Artifact)
+            .join(Deployment, Deployment.id == runs)
+            .join(Artifact, Artifact.id == Deployment.artifact_id)
+            .where(
+                DeviceSoftware.organization_id == organization_id,
+                DeviceSoftware.device_id.in_([device.id for device in devices]),
+                DeviceSoftware.desired_deployment_id.is_not(None),
+                DeviceSoftware.sync_status != SoftwareSyncStatus.CANCELLED.value,
+                Artifact.kind == artifact.kind,
+                func.lower(Artifact.name) == artifact.name.lower(),
+            )
+        ).all()
+        settings: dict[uuid.UUID, tuple[dict[str, Any], dict[str, str]]] = {}
+        for _, deployment, was in rows:
+            if deployment.id not in settings:
+                secrets = DeploymentSecrets(self.session, _settings()).values(deployment.id)
+                settings[deployment.id] = (own_settings(was, deployment.overrides or {}), secrets)
+        return [
+            SettingsInUse(device_id, deployment, f"{was.name} {was.version}", *settings[deployment.id])
+            for device_id, deployment, was in rows
+        ]
 
     def create_deployment(
         self,
