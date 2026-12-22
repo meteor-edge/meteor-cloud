@@ -15,7 +15,7 @@ export class PanelBoundary extends Component<{ children: ReactNode }, { failed: 
         role="alert"
         className="fixed bottom-4 right-4 z-40 rounded-md border border-border bg-background px-4 py-3 text-sm shadow-xl"
       >
-        Ask AI could not be opened. Reload the page to try again.
+        Meteora could not be opened. Reload the page to try again.
       </p>
     );
   }

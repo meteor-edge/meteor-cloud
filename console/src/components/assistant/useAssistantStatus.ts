@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getAssistantStatus } from "@/api/assistant";
 import { useAuth } from "@/auth/AuthContext";
 
-/** Whether this organization has Ask AI, and whether the user may set it up. */
+/** Whether this organization has Meteora, the AI assistant, and whether the user may set it up. */
 export function useAssistantStatus(organizationId: string | undefined) {
   const { token } = useAuth();
   return useQuery({

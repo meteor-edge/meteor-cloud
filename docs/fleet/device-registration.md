@@ -3,6 +3,22 @@
 Devices join an organization by calling the agent registration endpoint with a
 valid registration token.
 
+## Add a device in the console
+
+Owners and admins add devices:
+
+1. **Devices → Add device**. Enter a name, choose a device type and a group if you have
+   them, and click **Create token**.
+2. The dialog shows a command with a one-time registration token. Copy it now: the token is not
+   shown again.
+3. Run the command on the device as root. It installs `meteorcli` and registers the device.
+4. The device is listed under Devices, and is online after its first heartbeat.
+
+Two other ways: **Set up a device card** on the same page makes a
+[settings file](device-settings-file.md) for a new device's SD card, and with an
+[enrollment API key](enrollment-api-keys.md) a device asks to join and you approve it
+([device-initiated enrollment](device-request-enrollment.md)).
+
 ## Endpoint
 
 ```

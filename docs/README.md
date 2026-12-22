@@ -12,7 +12,7 @@ Learn and operate MeteorCloud — from first boot to production. Website: [meteo
 | **Production**: existing Kubernetes cluster | Helm | [Kubernetes](kubernetes.md) |
 | Understand the three planes | — | [Concepts](concepts.md) · [Architecture](architecture.md) |
 | Contribute or run an AI agent | — | [CONTRIBUTING.md](../CONTRIBUTING.md) · [AGENTS.md](../AGENTS.md) |
-| Enroll a device with `meteorcli` | — | [Getting started → First device](getting-started.md#enroll-a-device) |
+| Enroll a device with `meteorcli` | — | [Getting started → First device](getting-started.md#3-enroll-a-device) |
 
 `make dev` is Compose on localhost (hot reload, seed user). `make up` is Ansible + production Compose on the server (Traefik, generated secrets, optional WireGuard). Do not mix them.
 
@@ -25,7 +25,7 @@ How to use the product day to day.
 | Users, organizations, members | [Identity and organizations](identity-and-organizations.md) |
 | Roles and access | [Authorization (RBAC)](authorization/rbac.md) |
 | Who did what (audit trail) | [Audit log](audit-log.md) |
-| Ask AI in the console: provider, key, limits | [AI assistant](assistant.md) |
+| Meteora, the AI assistant in the console: provider, key, limits | [AI assistant](assistant.md) |
 | Alerting rules, alerts, silences, webhooks | [Rules and alerts](rules.md) |
 | Device types and groups | [Device types and groups](fleet/device-types.md) |
 | Admin-initiated enroll | [Registration tokens](fleet/registration-tokens.md) · [Device registration](fleet/device-registration.md) |

@@ -65,7 +65,7 @@ describe("AssistantSettingsPage", () => {
     fireEvent.change(key, { target: { value: " sk-abc " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("Saved. Ask AI is on.")).toBeInTheDocument();
+    expect(await screen.findByText("Saved. Meteora is on.")).toBeInTheDocument();
     expect(api.updateAssistantSettings).toHaveBeenCalledWith("test-token", "org-1", {
       api_key: "sk-abc",
       base_url: null,
@@ -77,7 +77,7 @@ describe("AssistantSettingsPage", () => {
 
   it("sends an unchecked switch on the first save", async () => {
     renderPage();
-    fireEvent.click(await screen.findByLabelText("Show Ask AI to members"));
+    fireEvent.click(await screen.findByLabelText("Show Meteora to members"));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.updateAssistantSettings).toHaveBeenCalled());
     expect(vi.mocked(api.updateAssistantSettings).mock.calls[0]![2]).toEqual({ enabled: false });

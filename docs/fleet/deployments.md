@@ -30,6 +30,18 @@ Agents download file artifacts with their device token
 (`GET /api/v1/agent/artifacts/{id}/download`) only when that artifact is on the
 device’s current desired software. The agent verifies `X-Checksum-SHA256`.
 
+## Deploy software to a device
+
+1. The software must be an [artifact](artifacts.md) first: a Docker image, a stack or a systemd
+   unit, under **Software → Artifacts**.
+2. Click **Deploy** on the artifact version, or open **Deployments → Deploy** and choose it.
+3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in.
+4. **Targets**: devices or groups.
+5. **Review** shows what each device will do. Choose **Immediate**, **Batched** or **Phased**
+   ([Rollout strategies](#rollout-strategies)), then click **Deploy**.
+
+The Deploy's page shows the progress of every device ([After you deploy](#after-you-deploy)).
+
 ## API
 
 Requires `deployment.read` to list and view. Creating requires `deployment.create`.

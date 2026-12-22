@@ -350,12 +350,12 @@ describe("AskAiPanel", () => {
     // The open conversation is gone, so the panel starts again.
     await user.click(screen.getByRole("button", { name: "Earlier chats" }));
     expect(screen.queryByText("Old answer")).not.toBeInTheDocument();
-    expect(screen.getByText("How do I connect a device?")).toBeInTheDocument();
+    expect(screen.getByText("How do I add a device?")).toBeInTheDocument();
   });
 
   it("points an admin to the settings when there is no key", async () => {
     renderPanel({ available: false });
-    expect(screen.getByRole("link", { name: "Set up Ask AI" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Set up Meteora" })).toHaveAttribute(
       "href",
       "/organizations/org-1/assistant",
     );
