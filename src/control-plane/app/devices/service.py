@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.artifacts.kinds import StackHostAccess
@@ -580,13 +581,10 @@ class FleetService:
         self.session.refresh(group)
         return self._to_device_group_response(group)
 
-    def delete_device_group(
-        self,
-        *,
-        actor: User,
-        organization_id: uuid.UUID,
-        group_id: uuid.UUID,
-    ) -> None:
+    def check_delete_device_group(
+        self, *, actor: User, organization_id: uuid.UUID, group_id: uuid.UUID
+    ) -> DeviceGroup:
+        """Raises what ``delete_device_group`` would raise, without deleting."""
         membership = self._require_membership(organization_id, actor.id)
         self._require(membership, "device_group.delete", device_group_id=group_id)
         group = self._require_device_group(organization_id, group_id)
@@ -595,6 +593,23 @@ class FleetService:
                 "device_group_in_use",
                 "This device group is still assigned to devices.",
             )
+        named_by = {RegistrationToken: "registration tokens", DeviceEnrollmentRequest: "enrollment requests"}
+        for model, users in named_by.items():
+            if self.session.scalar(select(model.id).where(model.device_group_id == group_id).limit(1)):
+                raise ConflictError(
+                    "device_group_in_use",
+                    f"This device group is still named by {users}, used or revoked ones included.",
+                )
+        return group
+
+    def delete_device_group(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        group_id: uuid.UUID,
+    ) -> None:
+        group = self.check_delete_device_group(actor=actor, organization_id=organization_id, group_id=group_id)
         self._record_audit(
             actor=actor,
             organization_id=organization_id,

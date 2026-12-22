@@ -110,10 +110,10 @@ export function ActionCard({ organizationId, queryKey, action, onSecret }: Props
         <p role="status" className={cn(action.status === "failed" && "text-destructive")}>
           {OUTCOME[action.status]}
           {action.error && `: ${action.error}`}
-          {action.note && `, but ${action.note}`}
+          {action.note && `. ${action.note}`}
           {action.path && (
             <>
-              {". "}
+              {action.note?.endsWith(".") ? " " : ". "}
               <Link
                 className="text-link hover:underline"
                 to={`/organizations/${organizationId}${action.path}`}

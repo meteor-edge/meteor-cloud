@@ -103,7 +103,7 @@ class RejectArgs(ToolArgs):
 def update_device(ctx: ToolContext, args: UpdateDeviceArgs) -> Proposal:
     device = find_device(ctx, args.device)
     ctx.require("device.update", device.device_group_id)
-    fields: list[tuple[str, str | list[str]]] = [("Device", _which(device))]
+    fields: list[tuple[str, str | list[str]]] = [("Device", which_device(device))]
     stored: dict[str, Any] = {"device_id": str(device.id)}
     if args.new_name and args.new_name != device.name:
         fields.append(("Name", f"{device.name} → {args.new_name}"))
@@ -126,7 +126,7 @@ def update_device(ctx: ToolContext, args: UpdateDeviceArgs) -> Proposal:
     return Proposal(title=f"Change device “{device.name}”", fields=fields, arguments=stored)
 
 
-def _which(device: Any) -> str:
+def which_device(device: Any) -> str:
     """Names are not unique: what tells this device apart."""
     sign = f"serial {device.serial_number}" if device.serial_number else f"ID {device.public_id}"
     return f"{device.name} ({sign})"
@@ -160,7 +160,7 @@ def move_devices(ctx: ToolContext, args: MoveDevicesArgs) -> Proposal:
         device = find_device(ctx, wanted)
         if device.device_group_id != target:
             ctx.require("device.update", device.device_group_id)
-            moved[device.id] = f"{_which(device)}, from {names.get(device.device_group_id, _NO_GROUP)}"
+            moved[device.id] = f"{which_device(device)}, from {names.get(device.device_group_id, _NO_GROUP)}"
     if not moved:
         raise ValidationAppError("no_change", "The devices are already there.")
     count = f"{len(moved)} device{'' if len(moved) == 1 else 's'}"
@@ -203,7 +203,7 @@ def set_device_enabled(ctx: ToolContext, args: DeviceSwitchArgs) -> Proposal:
     )
     return Proposal(
         title=f"{'Enable' if args.enabled else 'Disable'} device “{device.name}”",
-        fields=[("Device", _which(device)), ("Effect", effect)],
+        fields=[("Device", which_device(device)), ("Effect", effect)],
         arguments={"device_id": str(device.id), "enabled": args.enabled},
         danger=not args.enabled,
     )

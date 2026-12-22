@@ -6,7 +6,7 @@ Left out on purpose: shell, SSH users and passwords, Wi-Fi, credential rotation,
 delete, data export keys, enrollment API keys, application credentials and device logs.
 """
 
-from app.assistant.tools import alerting, devices, fleet, operations, organization, people
+from app.assistant.tools import alerting, devices, fleet, operate, operations, organization, people
 from app.assistant.tools.base import Tool
 
 ALL_TOOLS: tuple[Tool, ...] = (
@@ -16,6 +16,7 @@ ALL_TOOLS: tuple[Tool, ...] = (
     *alerting.TOOLS,
     *devices.TOOLS,
     *people.TOOLS,
+    *operate.TOOLS,
 )
 
 
