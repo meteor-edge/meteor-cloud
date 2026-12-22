@@ -22,10 +22,26 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const EXAMPLES = [
-  "How many devices are online?",
-  "Which devices have CPU over 80%?",
-  "Which alerts are firing now?",
-  "How do I connect a device?",
+  {
+    title: "Your devices",
+    questions: [
+      "How many devices do we have?",
+      "Which devices are offline?",
+      "Which alerts are firing now?",
+    ],
+  },
+  {
+    title: "Learn MeteorCloud",
+    questions: [
+      "How do I add a device?",
+      "What is an artifact?",
+      "How do I deploy software to my devices?",
+    ],
+  },
+  {
+    title: "Change something",
+    questions: ["Alert me when a device's CPU is over 80%"],
+  },
 ];
 
 /** Paths the API accepts as context. Others, such as an artifact's encoded name, are left out. */
@@ -52,7 +68,7 @@ type Props = {
   onClose: () => void;
 };
 
-/** The Ask AI side panel. It stays mounted while closed, so an answer is not lost. */
+/** The side panel of Meteora, the AI assistant. It stays mounted while closed, so an answer is not lost. */
 export function AskAiPanel({ organizationId, available, open, onClose }: Props) {
   const { token } = useAuth();
   const { pathname } = useLocation();
@@ -191,7 +207,7 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
     <>
       {secretDialog}
       <aside
-        aria-label="Ask AI"
+        aria-label="Meteora"
         className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-border bg-background shadow-xl sm:w-[26rem]"
         onKeyDown={(event) => event.key === "Escape" && onClose()}
         onClick={(event) => {
@@ -202,7 +218,7 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
       >
         <div className="flex items-center gap-1 border-b border-border px-4 py-3">
           <Sparkles className="size-4 shrink-0 text-link" aria-hidden />
-          <h2 className="mr-auto pl-1 font-semibold">Ask AI</h2>
+          <h2 className="mr-auto pl-1 font-semibold">Meteora</h2>
           {available && (
             <>
               <IconButton label="New chat" disabled={ask.isPending} onClick={() => show(null)}>
@@ -218,7 +234,7 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
               </IconButton>
             </>
           )}
-          <IconButton label="Close Ask AI" onClick={onClose}>
+          <IconButton label="Close Meteora" onClick={onClose}>
             <X className="size-4" aria-hidden />
           </IconButton>
         </div>
@@ -226,11 +242,12 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
         {!available ? (
           <div className="space-y-3 p-4 text-sm">
             <p>
-              Ask AI answers questions about your devices, alerts and deployments, and prepares
-              changes for you to confirm. It needs an API key of an AI provider first.
+              Meteora is the AI assistant of MeteorCloud. It answers questions about your devices,
+              alerts and deployments, and prepares changes for you to confirm. It needs an API key
+              of an AI provider first.
             </p>
             <Button asChild size="sm">
-              <Link to={`/organizations/${organizationId}/assistant`}>Set up Ask AI</Link>
+              <Link to={`/organizations/${organizationId}/assistant`}>Set up Meteora</Link>
             </Button>
           </div>
         ) : showHistory ? (
@@ -383,24 +400,29 @@ function Welcome({ onPick }: { onPick: (question: string) => void }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        Ask about your devices, alerts and deployments, or how something works. It can also prepare
-        changes, such as an alert rule: nothing happens until you confirm.
+        Hi, I&apos;m Meteora. Ask me about your devices, alerts and deployments, or how something
+        works. I can also prepare changes, such as an alert rule: nothing happens until you confirm.
       </p>
-      <ul className="space-y-2">
-        {EXAMPLES.map((example) => (
-          <li key={example}>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="w-full justify-start font-normal"
-              onClick={() => onPick(example)}
-            >
-              {example}
-            </Button>
-          </li>
-        ))}
-      </ul>
+      {EXAMPLES.map(({ title, questions }) => (
+        <section key={title} className="space-y-2">
+          <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+          <ul className="space-y-2">
+            {questions.map((question) => (
+              <li key={question}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-start font-normal"
+                  onClick={() => onPick(question)}
+                >
+                  {question}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }

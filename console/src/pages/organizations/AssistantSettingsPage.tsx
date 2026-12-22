@@ -22,7 +22,7 @@ const PRESETS = [
   { name: "Ollama", url: "http://YOUR-SERVER:11434/v1", model: "" },
 ];
 
-/** Owners and admins choose which AI provider answers Ask AI, and with which key. */
+/** Owners and admins choose which AI provider answers Meteora, and with which key. */
 export function AssistantSettingsPage() {
   const { organizationId = "" } = useParams();
   const { token } = useAuth();
@@ -126,7 +126,7 @@ function SettingsForm({
   }
 
   function onRemoveKey() {
-    if (!window.confirm("Remove the API key? Ask AI stops working until you enter a new one.")) {
+    if (!window.confirm("Remove the API key? Meteora stops working until you enter a new one.")) {
       return;
     }
     test.reset();
@@ -150,7 +150,7 @@ function SettingsForm({
             checked={enabled}
             onChange={(event) => setEnabled(event.target.checked)}
           />
-          Show Ask AI to members
+          Show Meteora to members
         </label>
 
         <div>
@@ -263,7 +263,7 @@ function SettingsForm({
         )}
         {save.isSuccess && (
           <p className="text-sm text-foreground" role="status">
-            {save.data.available ? "Saved. Ask AI is on." : "Saved. Ask AI is off."}
+            {save.data.available ? "Saved. Meteora is on." : "Saved. Meteora is off."}
           </p>
         )}
 

@@ -1,6 +1,6 @@
-# AI assistant (Ask AI)
+# Meteora, the AI assistant
 
-**Ask AI** answers questions in the console, and prepares changes for you to confirm. It uses the AI provider your organization chooses and pays for. It is off until an owner or admin sets one.
+**Meteora** is the AI assistant in the console. It answers questions and prepares changes for you to confirm. It uses the AI provider your organization chooses and pays for. It is off until an owner or admin sets one.
 
 ## Turn it on
 
@@ -31,7 +31,7 @@ Requests do not use `HTTPS_PROXY`.
 
 ## Use it
 
-Click **Ask AI** at the top of any page. It knows which page you have open, so "why is this device offline?" works on a device's page. Under each answer it says what it looked at, and links lead to console pages and the documentation. The clock icon opens your earlier chats.
+Click **Ask Meteora** at the top of any page. A new chat offers example questions: click one to ask it. It knows which page you have open, so "why is this device offline?" works on a device's page. Under each answer it says what it looked at, and links lead to console pages and the documentation. The clock icon opens your earlier chats.
 
 The button is hidden while the assistant is off, except for owners and admins, who are taken to the settings.
 
@@ -41,11 +41,11 @@ It answers as the signed-in user: it sees what that member's role and device gro
 
 | Topic | Examples |
 | --- | --- |
-| Fleet | How many devices are online? Which devices have CPU over 80%? When was `pump-4` offline this week? |
+| Fleet | How many devices do we have? Which devices have CPU over 80%? When was `pump-4` offline this week? |
 | Software | What runs on `pump-4`? Why did the last deployment fail? |
 | Alerts | What is firing now? What does the rule "High CPU" check? |
 | Organization | Who are the admins? What can my role do? Who changed the rules yesterday (owners and admins)? |
-| How-to | How do I connect a device? |
+| How-to | How do I add a device? What is an artifact? How do I deploy software to my devices? |
 
 It has no access to: the device terminal, SSH users, Wi-Fi, passwords, tokens and keys, device logs, notification addresses, or the values of a deployment's settings, environment variables and secrets.
 

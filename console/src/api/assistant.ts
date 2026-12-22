@@ -1,6 +1,6 @@
 import { ApiError, apiEvents, apiRequest } from "@/api/http";
 
-/** Ask AI (docs/assistant.md). The provider's API key is write-only: it is never returned. */
+/** Meteora, the AI assistant (docs/assistant.md). The provider's API key is write-only: it is never returned. */
 
 export type AssistantStatus = { available: boolean; can_manage: boolean };
 

@@ -34,7 +34,7 @@ export function Header({ onAskAi }: { onAskAi?: () => void }) {
           {onAskAi && (
             <Button variant="secondary" size="sm" onClick={onAskAi}>
               <Sparkles className="size-4" aria-hidden />
-              Ask AI
+              Ask Meteora
             </Button>
           )}
           <Button variant="secondary" size="sm" asChild>
