@@ -60,6 +60,8 @@ const card: api.AssistantAction = {
   status: "pending",
   error: null,
   path: null,
+  note: null,
+  secret: null,
   expires_at: at,
 };
 
@@ -104,6 +106,26 @@ describe("proposed changes", () => {
     await user.click(view.getByRole("button", { name: "Cancel" }));
     expect(await view.findByRole("status")).toHaveTextContent("Cancelled");
     expect(api.decideAction).toHaveBeenCalledWith("test-token", "org-1", "a1", "cancel");
+  });
+
+  it("shows a new token once, and Escape does not lose it", async () => {
+    vi.mocked(api.decideAction).mockResolvedValue({ ...card, status: "done", secret: "rt_once" });
+    const { user, onClose } = renderPanel();
+    const view = await openWithCard(user);
+    await user.click(view.getByRole("button", { name: "Confirm" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("rt_once")).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Copy" }));
+    await user.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: "Done" }));
+    expect(screen.queryByText("rt_once")).not.toBeInTheDocument();
+  });
+
+  it("says which part was not done", async () => {
+    const { user } = renderPanel();
+    const view = await openWithCard(user, { ...card, status: "done", note: "1 not moved: gone" });
+    expect(view.getByRole("status")).toHaveTextContent("Done, but 1 not moved: gone");
   });
 
   it("says why a change was refused", async () => {

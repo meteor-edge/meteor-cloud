@@ -58,6 +58,7 @@ def to_view(action: AssistantAction) -> ActionView:
         status="expired" if expired else action.status,
         error=action.error,
         path=(action.result or {}).get("path"),
+        note=(action.result or {}).get("note"),
         expires_at=action.expires_at,
     )
 
@@ -122,7 +123,8 @@ class ActionService:
         failure: AppError | None = None
         try:
             done = tool.apply(context, arguments)
-            result = {"path": done.path, "result": json.loads(render(done.result))}
+            view.path, view.note, view.secret = done.path, done.note, done.secret
+            result = {"path": done.path, "note": done.note, "result": json.loads(render(done.result))}
             self.session.commit()
         except AppError as exc:
             failure = exc
@@ -142,7 +144,6 @@ class ActionService:
         )
         view.status = "failed" if failure else "done"
         view.error = failure.message[:2000] if failure else None
-        view.path = result["path"] if result else None
         self.session.execute(
             update(AssistantAction)
             .where(AssistantAction.id == action_id)

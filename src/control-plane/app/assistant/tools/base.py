@@ -6,7 +6,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -72,6 +72,10 @@ class ToolContext:
     def permissions(self) -> frozenset[str]:
         return self.services.authz.permission_ids_for_role(self._membership.role_id)
 
+    def require(self, permission: str, device_group_id: uuid.UUID | None = None) -> None:
+        """For proposals: what the service will check, before the person sees a card that must fail."""
+        self.services.authz.require(self._membership, permission, device_group_id=device_group_id)
+
     @property
     def sees_all_devices(self) -> bool:
         """False for a member limited to some device groups."""
@@ -125,6 +129,10 @@ class Done:
     result: dict[str, Any]
     # Console page to look at, below /organizations/<id>.
     path: str | None = None
+    # What the person must know besides "Done", such as the part that could not be done.
+    note: str | None = None
+    # Shown on the card once. Never stored, and never given to the model.
+    secret: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -162,10 +170,10 @@ def _plain_schema(schema: dict[str, Any]) -> dict[str, Any]:
 def pick(source: Any, *fields: str) -> dict[str, Any]:
     """Only the named fields, and only the ones with a value. Nothing reaches the model by accident."""
     out = {}
-    for field in fields:
-        value = getattr(source, field)
+    for name in fields:
+        value = getattr(source, name)
         if value is not None and value != [] and value != {}:
-            out[field] = value
+            out[name] = value
     return out
 
 
@@ -320,3 +328,13 @@ def find_channels(ctx: ToolContext, wanted: list[str]) -> list[Any]:
 def find_team(ctx: ToolContext, wanted: str) -> Any:
     teams = ctx.services.teams.list_teams(**ctx.who)
     return _choose("team", wanted, teams, lambda t: (t.id, t.name), "See list_teams.")
+
+
+def find_token(ctx: ToolContext, wanted: str) -> Any:
+    tokens = ctx.services.fleet.list_registration_tokens(**ctx.who)
+    return _choose("registration token", wanted, tokens, lambda t: (t.id, t.name), "See list_registration_tokens.")
+
+
+def find_member(ctx: ToolContext, wanted: str) -> Any:
+    members = ctx.services.organizations.list_members(**ctx.who)
+    return _choose("member", wanted, members, lambda m: (m.id, m.email, m.full_name), "See list_members.")

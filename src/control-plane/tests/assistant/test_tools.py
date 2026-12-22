@@ -72,6 +72,19 @@ def test_viewer_is_offered_less() -> None:
         "acknowledge_alerts",
         "silence_alerts",
         "end_silence",
+        "update_device",
+        "move_devices",
+        "set_device_enabled",
+        "create_device_group",
+        "update_device_group",
+        "create_registration_token",
+        "revoke_registration_token",
+        "approve_enrollments",
+        "reject_enrollments",
+        "invite_member",
+        "change_member_access",
+        "create_team",
+        "update_team",
     }
 
 

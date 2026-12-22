@@ -57,10 +57,17 @@ Ask for a change in your own words: "Warn the Ops channel when a Berlin device i
 | --- | --- | --- |
 | Rules | Create a rule on device metrics or for offline devices, change it, turn it on or off | `rule.create`, `rule.update` |
 | Alerts | Acknowledge alerts, silence them for a time, end a silence | `alert.acknowledge`, `alert.silence` |
+| Devices | Rename, change the type or labels, move up to 25 devices to a group, disable or enable | `device.update` |
+| Device groups | Create, rename, describe | `device_group.create`, `device_group.update` |
+| New devices | Create or revoke a registration token, let waiting devices join or reject them | `device.create` |
+| Members | Add someone who already has an account, change a role or the device groups | `member.invite`, `member.update` |
+| Teams | Create, rename, describe, add and remove members | `team.create`, `team.update` |
 
 - A confirmed change runs with the rights the member has at that moment. If it is no longer possible, the card says why.
 - A card is valid for 10 minutes, works once, and only for the person who asked.
 - Every confirmed change is in the [audit log](audit-log.md) under the member's name, with `"via": "assistant"`.
+- The secret of a new registration token is shown once, to you. It is not stored in the chat, and the AI provider never gets it.
+- People without an account are added on the Members page, where they get a first password.
 - Rules on application data are made in the rule editor.
 
 ## How-to answers

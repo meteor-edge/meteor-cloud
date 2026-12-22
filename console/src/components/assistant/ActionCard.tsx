@@ -1,9 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { decideAction, type AssistantAction, type Conversation } from "@/api/assistant";
 import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
+import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -26,10 +28,14 @@ type Props = {
 export function ActionCard({ organizationId, queryKey, action }: Props) {
   const { token } = useAuth();
   const queryClient = useQueryClient();
+  // Kept here only: the conversation in the cache must not hold it.
+  const [secret, setSecret] = useState<string | null>(null);
   const decide = useMutation({
     mutationFn: (decision: "confirm" | "cancel") =>
       decideAction(token!, organizationId, action.id, decision),
-    onSuccess: async (decided) => {
+    onSuccess: async ({ secret: created, ...answer }) => {
+      const decided = { ...answer, secret: null };
+      setSecret(created);
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData<Conversation>(
         queryKey,
@@ -105,6 +111,7 @@ export function ActionCard({ organizationId, queryKey, action }: Props) {
         <p role="status" className={cn(action.status === "failed" && "text-destructive")}>
           {OUTCOME[action.status]}
           {action.error && `: ${action.error}`}
+          {action.note && `, but ${action.note}`}
           {action.path && (
             <>
               {". "}
@@ -117,6 +124,17 @@ export function ActionCard({ organizationId, queryKey, action }: Props) {
             </>
           )}
         </p>
+      )}
+      {secret && (
+        // Escape and links in the panel close it, and the secret would be gone.
+        <div onKeyDown={(event) => event.stopPropagation()}>
+          <OneTimeSecretDialog
+            title={action.title}
+            description="Copy it now. For security it will not be shown again."
+            secret={secret}
+            onClose={() => setSecret(null)}
+          />
+        </div>
       )}
     </section>
   );

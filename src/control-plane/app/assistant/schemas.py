@@ -103,6 +103,9 @@ class ActionView(BaseModel):
     error: str | None
     # Console page of what was changed, below /organizations/<id>.
     path: str | None
+    note: str | None = None
+    # Only in the answer to the confirmation that created it.
+    secret: str | None = Field(default=None, repr=False)
     expires_at: datetime
 
 

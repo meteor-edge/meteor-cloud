@@ -17,7 +17,7 @@ from app.identity.models import User
 from app.rules.models import Alert, AlertSilence, NotificationIntegration, Rule
 from app.rules.service import RuleService
 from app.tenancy.models import OrganizationMembership, OrganizationRole
-from tests.assistant.fakes import Chat, call, text
+from tests.assistant.fakes import Chat, call, fields_of, text
 from tests.conftest import add_member, auth_header, create_user
 from tests.test_rules import _definition, _device, _rule, _send, _transition
 from tests.test_rules_monitoring import _report
@@ -30,10 +30,6 @@ def device(db_session: Session, org):
     device = _device(db_session, org)
     _report(db_session, device, cpu_percent=50, memory_percent=20)
     return device
-
-
-def _fields(card: dict) -> dict[str, str]:
-    return {field["label"]: field["value"] for field in card["fields"]}
 
 
 def _channel(client, org, owner, name="Ops", kind="webhook") -> dict:
@@ -225,7 +221,7 @@ def test_create_rule_card_and_definition(client, db_session: Session, org, owner
             "channels": ["ops", "Chat room", slack["id"]],
         },
     )
-    fields = _fields(card)
+    fields = fields_of(card)
     assert "above 85" in fields["Alert when"] and " or " in fields["Alert when"]
     assert fields["Alert when"].endswith("between 80 and 95.5, for 90 minutes")
     assert fields["Devices"] == "group Berlin (0 now)" and fields["Severity"] == "critical"
@@ -239,9 +235,9 @@ def test_create_rule_card_and_definition(client, db_session: Session, org, owner
 
 def test_offline_rule_for_named_devices(db_session: Session, chat: Chat, device) -> None:
     card = chat.propose("create_rule", {"name": "Offline", "no_data_minutes": 10, "devices": ["edge-1"]})
-    assert _fields(card)["Alert when"] == "no data for 10 minutes"
-    assert _fields(card)["Devices"] == "edge-1 (1 now)"
-    assert _fields(card)["Notify"].startswith("nobody")
+    assert fields_of(card)["Alert when"] == "no data for 10 minutes"
+    assert fields_of(card)["Devices"] == "edge-1 (1 now)"
+    assert fields_of(card)["Notify"].startswith("nobody")
     assert chat.confirm(card)["status"] == "done"
 
 
@@ -276,7 +272,7 @@ def test_update_rule_changes_only_what_was_asked(client, db_session: Session, or
             "channels": ["Ops", "Night"],
         },
     )
-    fields = _fields(card)
+    fields = fields_of(card)
     assert "above 90, for 5 minutes → " in fields["Alert when"] and fields["Alert when"].endswith(
         "above 70, for 5 minutes"
     )
@@ -295,12 +291,12 @@ def test_update_rule_changes_only_what_was_asked(client, db_session: Session, or
 def test_card_tells_that_a_rule_runs_commands(client, db_session: Session, org, owner, chat: Chat, device) -> None:
     _rule(client, org, owner, _definition(actions=[{"type": "alert"}, {"type": "command", "command": "reboot"}]))
     card = chat.propose("update_rule", {"rule": "High CPU", "for_minutes": 1})
-    assert card["danger"] is True and _fields(card)["Commands"].endswith("reboot")
+    assert card["danger"] is True and fields_of(card)["Commands"].endswith("reboot")
     off = chat.propose("set_rule_enabled", {"rule": "High CPU", "enabled": False})
     assert off["danger"] is False
     chat.confirm(off)
     on = chat.propose("set_rule_enabled", {"rule": "High CPU", "enabled": True})
-    assert on["danger"] is True and "Commands" in _fields(on)
+    assert on["danger"] is True and "Commands" in fields_of(on)
 
 
 def test_update_keeps_what_the_card_does_not_name(client, db_session, org, owner, chat: Chat, device) -> None:
@@ -321,7 +317,7 @@ def test_large_limits_are_shown_in_full(client, org, owner, chat: Chat, db_sessi
         "update_rule",
         {"rule": "High CPU", "for_minutes": 0, "conditions": [{"field": "cpu_percent", "value": 1073745000.5}]},
     )
-    shown = _fields(card)["Alert when"]
+    shown = fields_of(card)["Alert when"]
     assert "above 1073741824 →" in shown and shown.endswith("above 1073745000.5")
 
 
@@ -348,7 +344,7 @@ def test_acknowledge_alerts(client, db_session: Session, org, owner, chat: Chat,
     _send(client, _transition(rule, device, "firing", 1))
     alert_id = str(db_session.scalar(select(Alert.id)))
     card = chat.propose("acknowledge_alerts", {"alert_ids": [alert_id]})
-    assert card["title"] == "Acknowledge 1 alert" and _fields(card)["Alerts"] == "High CPU on edge-1"
+    assert card["title"] == "Acknowledge 1 alert" and fields_of(card)["Alerts"] == "High CPU on edge-1"
     late = chat.propose("acknowledge_alerts", {"alert_ids": [alert_id]})
     assert chat.confirm(card)["status"] == "done"
     assert chat.tool("acknowledge_alerts", {"alert_ids": [alert_id]})["error"] == "no_change"
@@ -360,16 +356,16 @@ def test_acknowledge_alerts(client, db_session: Session, org, owner, chat: Chat,
 def test_silence_and_end_it(client, db_session: Session, org, owner, chat: Chat, device) -> None:
     _rule(client, org, owner)
     card = chat.propose("silence_alerts", {"rule": "High CPU", "device": "edge-1", "hours": 1.5, "comment": "Repair"})
-    assert _fields(card)["For"] == "90 minutes"
+    assert fields_of(card)["For"] == "90 minutes"
     chat.confirm(card)
     silence = db_session.scalar(select(AlertSilence))
     assert timedelta(minutes=89) < silence.ends_at - datetime.now(UTC) <= timedelta(minutes=90)
 
     card = chat.propose("end_silence", {"silence_id": str(silence.id)})
-    assert _fields(card)["Rule"] == "High CPU" and _fields(card)["Device"] == "edge-1"
+    assert fields_of(card)["Rule"] == "High CPU" and fields_of(card)["Device"] == "edge-1"
     client.delete(f"/api/v1/organizations/{org.id}/rules/{silence.rule_id}", headers=owner)
     late = chat.propose("end_silence", {"silence_id": str(silence.id)})
-    assert _fields(late)["Rule"] == "a deleted rule"
+    assert fields_of(late)["Rule"] == "a deleted rule"
     assert chat.confirm(card)["status"] == "done"
     assert chat.tool("end_silence", {"silence_id": str(uuid.uuid4())})["error"] == "silence_not_found"
     assert db_session.scalar(select(NotificationIntegration)) is None

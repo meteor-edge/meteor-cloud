@@ -378,10 +378,8 @@ def apply_acknowledge_alerts(ctx: ToolContext, stored: dict[str, Any]) -> Done:
             problems.append(exc)
     if not done:
         raise problems[0]
-    return Done(
-        {"acknowledged": done, **({"not_acknowledged": [exc.message for exc in problems]} if problems else {})},
-        path="/alerts",
-    )
+    note = f"{len(problems)} not acknowledged: {problems[0].message}" if problems else None
+    return Done({"acknowledged": done, "problems": note}, path="/alerts", note=note)
 
 
 def silence_alerts(ctx: ToolContext, args: SilenceArgs) -> Proposal:
