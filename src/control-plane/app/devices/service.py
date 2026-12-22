@@ -29,6 +29,7 @@ from app.devices.device_config import (
     DeviceConfigResponse,
     render_device_config,
 )
+from app.devices.identity import DeviceIdentity
 from app.devices.models import (
     Device,
     DeviceEnrollmentRequest,
@@ -894,6 +895,21 @@ class FleetService:
             )
             for item in rows
         ]
+
+    def devices_replaced_by_enrollment(
+        self, *, actor: User, organization_id: uuid.UUID, request_id: uuid.UUID
+    ) -> list[str]:
+        """Names of the devices whose credential an approved request takes over: the same serial or MAC."""
+        membership = self._require_membership(organization_id, actor.id)
+        self._require(membership, "device.create")
+        request = self._require_enrollment_request(organization_id, request_id)
+        identity = DeviceIdentity.from_inventory(
+            serial_number=request.serial_number, mac_addresses=request.mac_addresses
+        )
+        known = self.devices.list_candidates_for_identity(
+            serial_number=identity.serial_number, mac_addresses=identity.mac_addresses
+        )
+        return sorted(d.name for d in known if d.organization_id == organization_id and identity.matches(d))
 
     @staticmethod
     def _naming_hints(

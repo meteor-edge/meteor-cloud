@@ -16,6 +16,7 @@ import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
 import { ActionCard } from "@/components/assistant/ActionCard";
 import { Markdown } from "@/components/assistant/Markdown";
+import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +48,7 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [draft, setDraft] = useState("");
+  const [created, setCreated] = useState<{ title: string; secret: string } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
 
@@ -150,153 +152,166 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
     }
   }
 
-  if (!open) return null;
+  // Outside the panel: closing that must not lose it.
+  const secretDialog = created && (
+    <OneTimeSecretDialog
+      title={created.title}
+      description="Copy it now. For security it will not be shown again."
+      secret={created.secret}
+      onClose={() => setCreated(null)}
+    />
+  );
+  if (!open) return secretDialog;
 
   return (
-    <aside
-      aria-label="Ask AI"
-      className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-border bg-background shadow-xl sm:w-[26rem]"
-      onKeyDown={(event) => event.key === "Escape" && onClose()}
-      onClick={(event) => {
-        // On a phone the panel covers the page that a link opens.
-        const link = (event.target as Element).closest('a:not([target="_blank"])');
-        if (link && window.innerWidth < 640) onClose();
-      }}
-    >
-      <div className="flex items-center gap-1 border-b border-border px-4 py-3">
-        <Sparkles className="size-4 shrink-0 text-link" aria-hidden />
-        <h2 className="mr-auto pl-1 font-semibold">Ask AI</h2>
-        {available && (
+    <>
+      {secretDialog}
+      <aside
+        aria-label="Ask AI"
+        className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-border bg-background shadow-xl sm:w-[26rem]"
+        onKeyDown={(event) => event.key === "Escape" && onClose()}
+        onClick={(event) => {
+          // On a phone the panel covers the page that a link opens.
+          const link = (event.target as Element).closest('a:not([target="_blank"])');
+          if (link && window.innerWidth < 640) onClose();
+        }}
+      >
+        <div className="flex items-center gap-1 border-b border-border px-4 py-3">
+          <Sparkles className="size-4 shrink-0 text-link" aria-hidden />
+          <h2 className="mr-auto pl-1 font-semibold">Ask AI</h2>
+          {available && (
+            <>
+              <IconButton label="New chat" disabled={ask.isPending} onClick={() => show(null)}>
+                <Plus className="size-4" aria-hidden />
+              </IconButton>
+              <IconButton
+                label="Earlier chats"
+                pressed={showHistory}
+                disabled={ask.isPending}
+                onClick={() => setShowHistory((shown) => !shown)}
+              >
+                <History className="size-4" aria-hidden />
+              </IconButton>
+            </>
+          )}
+          <IconButton label="Close Ask AI" onClick={onClose}>
+            <X className="size-4" aria-hidden />
+          </IconButton>
+        </div>
+
+        {!available ? (
+          <div className="space-y-3 p-4 text-sm">
+            <p>
+              Ask AI answers questions about your devices, alerts and deployments, and prepares
+              changes for you to confirm. It needs an API key of an AI provider first.
+            </p>
+            <Button asChild size="sm">
+              <Link to={`/organizations/${organizationId}/assistant`}>Set up Ask AI</Link>
+            </Button>
+          </div>
+        ) : showHistory ? (
+          <ConversationList
+            organizationId={organizationId}
+            current={conversationId}
+            onOpen={show}
+            onDeleted={(id) => id === conversationId && setConversationId(null)}
+          />
+        ) : (
           <>
-            <IconButton label="New chat" disabled={ask.isPending} onClick={() => show(null)}>
-              <Plus className="size-4" aria-hidden />
-            </IconButton>
-            <IconButton
-              label="Earlier chats"
-              pressed={showHistory}
-              disabled={ask.isPending}
-              onClick={() => setShowHistory((shown) => !shown)}
+            <div
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+              role="log"
+              aria-label="Conversation"
             >
-              <History className="size-4" aria-hidden />
-            </IconButton>
+              {conversation.isError && (!messages.length || gone) && (
+                <p role="alert" className="text-sm text-destructive">
+                  {messageOf(conversation.error)}
+                </p>
+              )}
+              {conversationId && conversation.isPending && (
+                <p className="text-sm text-muted-foreground">Loading…</p>
+              )}
+              {!messages.length &&
+                !waiting &&
+                !conversation.isLoading &&
+                !conversation.isError &&
+                !failed && <Welcome onPick={send} />}
+              {messages.map((message) => (
+                <Message key={message.id} message={message}>
+                  {message.actions.map((action) => (
+                    <ActionCard
+                      key={action.id}
+                      organizationId={organizationId}
+                      queryKey={conversationKey(conversationId)}
+                      action={action}
+                      onSecret={(title, secret) => setCreated({ title, secret })}
+                    />
+                  ))}
+                </Message>
+              ))}
+              {ask.isPending && <Question text={ask.variables.content} />}
+              {waiting && (
+                <p className="animate-pulse text-sm text-muted-foreground" role="status">
+                  Thinking…
+                </p>
+              )}
+              {failed && (
+                <>
+                  <Question text={ask.variables.content} />
+                  <div className="space-y-2">
+                    <p role="alert" className="text-sm text-destructive">
+                      {messageOf(ask.error)}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => send(ask.variables.content)}
+                    >
+                      Try again
+                    </Button>
+                  </div>
+                </>
+              )}
+              <div ref={end} />
+            </div>
+            <form
+              className="border-t border-border p-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                send(draft);
+              }}
+            >
+              <div className="flex items-end gap-2">
+                <textarea
+                  ref={input}
+                  aria-label="Your question"
+                  className="max-h-40 min-h-11 flex-1 resize-none rounded-md border border-input bg-field px-3 py-2 text-sm [field-sizing:content] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  rows={1}
+                  maxLength={4000}
+                  placeholder="Ask, or describe a change"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={onKeyDown}
+                />
+                <Button
+                  type="submit"
+                  aria-label="Send"
+                  className="h-11 px-3"
+                  disabled={!draft.trim() || waiting}
+                >
+                  <ArrowUp className="size-4" aria-hidden />
+                </Button>
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Answers can be wrong. Questions and the data they need go to your
+                organization&apos;s AI provider.
+              </p>
+            </form>
           </>
         )}
-        <IconButton label="Close Ask AI" onClick={onClose}>
-          <X className="size-4" aria-hidden />
-        </IconButton>
-      </div>
-
-      {!available ? (
-        <div className="space-y-3 p-4 text-sm">
-          <p>
-            Ask AI answers questions about your devices, alerts and deployments, and prepares
-            changes for you to confirm. It needs an API key of an AI provider first.
-          </p>
-          <Button asChild size="sm">
-            <Link to={`/organizations/${organizationId}/assistant`}>Set up Ask AI</Link>
-          </Button>
-        </div>
-      ) : showHistory ? (
-        <ConversationList
-          organizationId={organizationId}
-          current={conversationId}
-          onOpen={show}
-          onDeleted={(id) => id === conversationId && setConversationId(null)}
-        />
-      ) : (
-        <>
-          <div
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
-            role="log"
-            aria-label="Conversation"
-          >
-            {conversation.isError && (!messages.length || gone) && (
-              <p role="alert" className="text-sm text-destructive">
-                {messageOf(conversation.error)}
-              </p>
-            )}
-            {conversationId && conversation.isPending && (
-              <p className="text-sm text-muted-foreground">Loading…</p>
-            )}
-            {!messages.length &&
-              !waiting &&
-              !conversation.isLoading &&
-              !conversation.isError &&
-              !failed && <Welcome onPick={send} />}
-            {messages.map((message) => (
-              <Message key={message.id} message={message}>
-                {message.actions.map((action) => (
-                  <ActionCard
-                    key={action.id}
-                    organizationId={organizationId}
-                    queryKey={conversationKey(conversationId)}
-                    action={action}
-                  />
-                ))}
-              </Message>
-            ))}
-            {ask.isPending && <Question text={ask.variables.content} />}
-            {waiting && (
-              <p className="animate-pulse text-sm text-muted-foreground" role="status">
-                Thinking…
-              </p>
-            )}
-            {failed && (
-              <>
-                <Question text={ask.variables.content} />
-                <div className="space-y-2">
-                  <p role="alert" className="text-sm text-destructive">
-                    {messageOf(ask.error)}
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => send(ask.variables.content)}
-                  >
-                    Try again
-                  </Button>
-                </div>
-              </>
-            )}
-            <div ref={end} />
-          </div>
-          <form
-            className="border-t border-border p-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              send(draft);
-            }}
-          >
-            <div className="flex items-end gap-2">
-              <textarea
-                ref={input}
-                aria-label="Your question"
-                className="max-h-40 min-h-11 flex-1 resize-none rounded-md border border-input bg-field px-3 py-2 text-sm [field-sizing:content] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                rows={1}
-                maxLength={4000}
-                placeholder="Ask, or describe a change"
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={onKeyDown}
-              />
-              <Button
-                type="submit"
-                aria-label="Send"
-                className="h-11 px-3"
-                disabled={!draft.trim() || waiting}
-              >
-                <ArrowUp className="size-4" aria-hidden />
-              </Button>
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Answers can be wrong. Questions and the data they need go to your organization&apos;s
-              AI provider.
-            </p>
-          </form>
-        </>
-      )}
-    </aside>
+      </aside>
+    </>
   );
 }
 

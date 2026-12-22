@@ -20,16 +20,21 @@ type Props = {
   /** Key of the conversation that holds the action. */
   queryKey: unknown[];
   action: AssistantAction;
+  /** A new token. It comes once, also when this card is no longer on screen. */
+  onSecret: (title: string, secret: string) => void;
 };
 
 /** A change the assistant prepared. It runs when the person confirms it here. */
-export function ActionCard({ organizationId, queryKey, action }: Props) {
+export function ActionCard({ organizationId, queryKey, action, onSecret }: Props) {
   const { token } = useAuth();
   const queryClient = useQueryClient();
   const decide = useMutation({
     mutationFn: (decision: "confirm" | "cancel") =>
       decideAction(token!, organizationId, action.id, decision),
-    onSuccess: async (decided) => {
+    onSuccess: async ({ secret: created, ...answer }) => {
+      // Not into the cache.
+      const decided = { ...answer, secret: null };
+      if (created) onSecret(decided.title, created);
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData<Conversation>(
         queryKey,
@@ -105,6 +110,7 @@ export function ActionCard({ organizationId, queryKey, action }: Props) {
         <p role="status" className={cn(action.status === "failed" && "text-destructive")}>
           {OUTCOME[action.status]}
           {action.error && `: ${action.error}`}
+          {action.note && `, but ${action.note}`}
           {action.path && (
             <>
               {". "}

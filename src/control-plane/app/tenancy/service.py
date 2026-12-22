@@ -12,8 +12,8 @@ from app.authorization.service import AuthzService
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
 from app.devices.models import DeviceGroup
 from app.identity.models import User
-from app.ports.identity import IdentityAccountInactiveError, IdentityDirectory
-from app.tenancy.models import OrganizationRole
+from app.ports.identity import IdentityAccount, IdentityAccountInactiveError, IdentityDirectory
+from app.tenancy.models import OrganizationMembership, OrganizationRole
 from app.tenancy.permissions import can_assign_role, can_modify_member
 from app.tenancy.repository import MembershipRepository, OrganizationRepository, TeamRepository
 from app.tenancy.schemas import (
@@ -207,13 +207,10 @@ class OrganizationService:
             for item, user in rows
         ]
 
-    def add_member(
-        self,
-        *,
-        actor: User,
-        organization_id: uuid.UUID,
-        payload: MemberAddRequest,
-    ) -> MemberResponse:
+    def check_add_member(
+        self, *, actor: User, organization_id: uuid.UUID, payload: MemberAddRequest
+    ) -> IdentityAccount | None:
+        """Raises what ``add_member`` would raise, without saving. Returns the person's account, if there is one."""
         _, actor_membership = self._require_membership(organization_id, actor.id)
         self.authz.require(actor_membership, "member.invite")
         if not can_assign_role(actor_membership.role, payload.role):
@@ -222,25 +219,17 @@ class OrganizationService:
                 "You do not have permission to assign this role.",
             )
 
-        group_ids = list(payload.scope.device_group_ids) if payload.scope else []
-        self._validate_device_groups(organization_id, group_ids)
+        self._validate_device_groups(
+            organization_id, list(payload.scope.device_group_ids) if payload.scope else []
+        )
 
         account = self.identity.get_by_email(payload.email)
-        created_account = account is None
         if account is None:
             if not payload.full_name or not payload.password:
                 raise ValidationAppError(
                     "member_account_details_required",
                     "This person is new. Enter a full name and temporary password to add them.",
                 )
-            try:
-                account = self.identity.ensure_account(
-                    email=payload.email,
-                    full_name=payload.full_name,
-                    password=payload.password,
-                )
-            except IdentityAccountInactiveError as exc:
-                raise self._inactive_member_error() from exc
         elif not account.is_active:
             raise self._inactive_member_error()
         elif self.memberships.get_user_membership(
@@ -251,6 +240,27 @@ class OrganizationService:
                 "member_already_exists",
                 "This person is already a member of the organization.",
             )
+        return account
+
+    def add_member(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        payload: MemberAddRequest,
+    ) -> MemberResponse:
+        account = self.check_add_member(actor=actor, organization_id=organization_id, payload=payload)
+        group_ids = list(payload.scope.device_group_ids) if payload.scope else []
+        created_account = account is None
+        if account is None:
+            try:
+                account = self.identity.ensure_account(
+                    email=payload.email,
+                    full_name=payload.full_name,
+                    password=payload.password,
+                )
+            except IdentityAccountInactiveError as exc:
+                raise self._inactive_member_error() from exc
 
         membership = self.memberships.create(
             organization_id=organization_id,
@@ -274,14 +284,10 @@ class OrganizationService:
         self.session.refresh(membership)
         return self._to_member_response(membership, email=account.email, full_name=account.full_name)
 
-    def change_role(
-        self,
-        *,
-        actor: User,
-        organization_id: uuid.UUID,
-        membership_id: uuid.UUID,
-        payload: MemberRoleUpdateRequest,
-    ) -> MemberResponse:
+    def check_change_role(
+        self, *, actor: User, organization_id: uuid.UUID, membership_id: uuid.UUID, payload: MemberRoleUpdateRequest
+    ) -> OrganizationMembership:
+        """Raises what ``change_role`` would raise, without saving. Returns the member as it is now."""
         _, actor_membership = self._require_membership(organization_id, actor.id)
         target = self._require_org_membership(organization_id, membership_id)
         self.authz.require(actor_membership, "member.update")
@@ -312,6 +318,23 @@ class OrganizationService:
                     "invalid_role_change",
                     "Admins cannot modify owners or other admins.",
                 )
+        if payload.scope is not None:
+            self._validate_device_groups(organization_id, list(payload.scope.device_group_ids))
+        return target
+
+    def change_role(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        membership_id: uuid.UUID,
+        payload: MemberRoleUpdateRequest,
+    ) -> MemberResponse:
+        target = self.check_change_role(
+            actor=actor, organization_id=organization_id, membership_id=membership_id, payload=payload
+        )
+
+        if payload.role is not None:
             if target.role != payload.role:
                 old_role = target.role.value
                 self.memberships.update_role(target, payload.role)
@@ -326,7 +349,6 @@ class OrganizationService:
 
         if payload.scope is not None:
             group_ids = list(payload.scope.device_group_ids)
-            self._validate_device_groups(organization_id, group_ids)
             old_scope = self.authz.scope_for(target)
             self.authz.replace_device_group_scope(target, group_ids or None)
             self.audit.record(

@@ -81,6 +81,10 @@ export type AssistantAction = {
   error: string | null;
   /** Console page of what was changed, below /organizations/<id>. */
   path: string | null;
+  /** More than "Done", such as a part that could not be done. */
+  note: string | null;
+  /** A new token, only in the answer to the confirmation that created it. */
+  secret: string | null;
   expires_at: string;
 };
 

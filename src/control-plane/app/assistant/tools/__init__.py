@@ -6,10 +6,17 @@ Left out on purpose: shell, SSH users and passwords, Wi-Fi, credential rotation,
 delete, data export keys, enrollment API keys, application credentials and device logs.
 """
 
-from app.assistant.tools import alerting, fleet, operations, organization
+from app.assistant.tools import alerting, devices, fleet, operations, organization, people
 from app.assistant.tools.base import Tool
 
-ALL_TOOLS: tuple[Tool, ...] = (*organization.TOOLS, *fleet.TOOLS, *operations.TOOLS, *alerting.TOOLS)
+ALL_TOOLS: tuple[Tool, ...] = (
+    *organization.TOOLS,
+    *fleet.TOOLS,
+    *operations.TOOLS,
+    *alerting.TOOLS,
+    *devices.TOOLS,
+    *people.TOOLS,
+)
 
 
 def tools_for(permissions: frozenset[str]) -> dict[str, Tool]:

@@ -279,7 +279,7 @@ class ChatService:
                             {
                                 "status": "waiting_for_the_user_to_click_confirm",
                                 "action_id": action.id,
-                                "card": {"title": result.title, "fields": dict(result.fields)},
+                                "card": {"title": action.summary["title"], "fields": dict(action.summary["fields"])},
                             }
                         )
                 else:

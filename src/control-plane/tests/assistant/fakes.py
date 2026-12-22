@@ -30,6 +30,10 @@ def calls(*items: tuple[str, dict[str, Any] | str | None, str]) -> ChatReply:
     )
 
 
+def fields_of(card: dict[str, Any]) -> dict[str, str]:
+    return {field["label"]: field["value"] for field in card["fields"]}
+
+
 class ScriptedChatModel:
     def __init__(self, *replies: ChatReply | Exception) -> None:
         self.replies = list(replies)
