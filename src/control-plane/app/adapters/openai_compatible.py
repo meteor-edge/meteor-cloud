@@ -82,7 +82,7 @@ class OpenAICompatibleChatModel:
             raise _bad_answer()
         try:
             return json.loads(raw)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise _bad_answer() from exc
 
     def _http_error(self, status: int, detail: str, body: dict[str, Any]) -> Exception:
