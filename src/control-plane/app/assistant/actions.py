@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -108,6 +109,8 @@ class ActionService:
         if not isinstance(tool, WriteTool):
             raise ForbiddenError("insufficient_permissions", "Your role no longer allows this change.")
         self._decide(action, "running")
+        # Copied: with the chat deleted meanwhile, the row is gone when the change is done.
+        view, arguments, conversation_id = to_view(action), action.arguments, action.conversation_id
         # Kept before the change runs: a crash in between leaves "running", never a second run.
         self.session.commit()
 
@@ -115,10 +118,10 @@ class ActionService:
         request = current_request_context()
         if request is not None:
             request.metadata = {"via": "assistant", "assistant_action_id": str(action_id)}
-        result: dict[str, Any] = {}
+        result: dict[str, Any] | None = None
         failure: AppError | None = None
         try:
-            done = tool.apply(context, action.arguments)
+            done = tool.apply(context, arguments)
             result = {"path": done.path, "result": json.loads(render(done.result))}
             self.session.commit()
         except AppError as exc:
@@ -128,61 +131,61 @@ class ActionService:
             failure = AppError("internal_error", "Something went wrong. Check whether the change was made.")
         if failure is not None:
             self.session.rollback()
-        action = self._action(actor, organization_id, action_id)
-        action.status = "failed" if failure else "done"
-        action.error = failure.message[:2000] if failure else None
-        action.result = result or None
         self.audit.record(
             action="assistant.action.confirm",
             resource_type="assistant_action",
             actor=actor,
             organization_id=organization_id,
-            resource_id=action.id,
+            resource_id=action_id,
             outcome=OUTCOME_FAILURE if failure else OUTCOME_SUCCESS,
-            metadata={
-                "tool": action.tool,
-                "title": action.summary["title"],
-                **({"error": failure.code} if failure else {}),
-            },
+            metadata={"tool": tool.name, "title": view.title, **({"error": failure.code} if failure else {})},
         )
+        view.status = "failed" if failure else "done"
+        view.error = failure.message[:2000] if failure else None
+        view.path = result["path"] if result else None
+        self.session.execute(
+            update(AssistantAction)
+            .where(AssistantAction.id == action_id)
+            .values(status=view.status, error=view.error, result=result)
+        )
+        self.session.commit()
         outcome = (
-            {"status": "failed", "error": failure.code, "message": action.error}
+            {"status": "failed", "error": failure.code, "message": view.error}
             if failure
             else {"status": "done", "result": result["result"]}
         )
-        self._tell_model(action, outcome)
-        return to_view(action)
+        self._tell_model(view, conversation_id, outcome)
+        return view
 
     def cancel(self, *, actor: User, organization_id: uuid.UUID, action_id: uuid.UUID) -> ActionView:
         membership = self.authz.require_membership(user_id=actor.id, organization_id=organization_id)
         self.authz.require(membership, USE)
         action = self._action(actor, organization_id, action_id)
         self._decide(action, "cancelled")
-        self._tell_model(action, {"status": "cancelled_by_user"})
-        return to_view(action)
+        view = to_view(action)
+        self._tell_model(view, action.conversation_id, {"status": "cancelled_by_user"})
+        return view
 
-    def _tell_model(self, action: AssistantAction, outcome: dict[str, Any]) -> None:
+    def _tell_model(self, card: ActionView, conversation_id: uuid.UUID, outcome: dict[str, Any]) -> None:
         """Add the outcome to the conversation, as the call and result shape that providers accept."""
-        call_id = f"result_{action.id.hex}"
+        call_id = f"result_{card.id.hex}"
         now = datetime.now(UTC)
-        append_messages(
-            self.session,
-            action.conversation_id,
-            [
-                AssistantMessage(
-                    role="assistant",
-                    content="",
-                    tool_calls=[{"id": call_id, "name": ACTION_RESULT, "arguments": "{}"}],
-                    tool_name=ACTION_RESULT,
-                    created_at=now,
-                ),
-                AssistantMessage(
-                    role="tool",
-                    content=render({"proposal": action.summary["title"], **outcome}),
-                    tool_call_id=call_id,
-                    tool_name=ACTION_RESULT,
-                    created_at=now,
-                ),
-            ],
-        )
+        added = [
+            AssistantMessage(
+                role="assistant",
+                content="",
+                tool_calls=[{"id": call_id, "name": ACTION_RESULT, "arguments": "{}"}],
+                tool_name=ACTION_RESULT,
+                created_at=now,
+            ),
+            AssistantMessage(
+                role="tool",
+                content=render({"proposal": card.title, **outcome}),
+                tool_call_id=call_id,
+                tool_name=ACTION_RESULT,
+                created_at=now,
+            ),
+        ]
+        with suppress(NotFoundError):  # the chat was deleted meanwhile
+            append_messages(self.session, conversation_id, added)
         self.session.commit()

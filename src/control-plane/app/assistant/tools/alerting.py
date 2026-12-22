@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import suppress
 from datetime import timedelta
 from typing import Any, Literal
 
@@ -20,7 +21,7 @@ from app.assistant.tools.base import (
     find_rule,
     find_type,
 )
-from app.core.exceptions import AppError, ConflictError, ValidationAppError
+from app.core.exceptions import AppError, ConflictError, NotFoundError, ValidationAppError
 from app.rules.definition import parse_duration, severity_of
 from app.rules.schemas import LiveCondition, SilenceCreate
 
@@ -137,10 +138,15 @@ def describe(node: dict[str, Any], labels: dict[str, str]) -> str:
     if kind == "comparison":
         name = labels.get(node["field"], node["field"])
         if node["operator"] == "between":
-            return f"{name} between {node['min']:g} and {node['max']:g}"
+            return f"{name} between {_number(node['min'])} and {_number(node['max'])}"
         if node["operator"] in _WORDS and isinstance(node.get("value"), int | float):
-            return f"{name} {_WORDS[node['operator']]} {node['value']:g}"
+            return f"{name} {_WORDS[node['operator']]} {_number(node['value'])}"
     return "a condition that only the rule editor shows in full"
+
+
+def _number(value: float) -> str:
+    """In full: a card that rounds would hide a change."""
+    return str(int(value)) if float(value).is_integer() else str(value)
 
 
 def _words_of(duration: str) -> str:
@@ -161,16 +167,30 @@ def _labels(ctx: ToolContext) -> dict[str, str]:
 
 def _notify(channels: list[Any], old: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The channel actions, keeping the settings of those that stay."""
-    before = {action.get("integration_id"): action for action in old if "integration_id" in action}
-    return [
-        before.get(str(channel.id))
-        or {
-            "type": "webhook" if channel.kind == "webhook" else "notification",
-            "integration_id": str(channel.id),
-            "on": ["firing", "resolved"],
-        }
-        for channel in channels
-    ]
+    actions: list[dict[str, Any]] = []
+    for channel in channels:
+        # A channel may have one action for firing and another for resolved.
+        actions += [action for action in old if action.get("integration_id") == str(channel.id)] or [
+            {
+                "type": "webhook" if channel.kind == "webhook" else "notification",
+                "integration_id": str(channel.id),
+                "on": ["firing", "resolved"],
+            }
+        ]
+    return actions
+
+
+def _commands(definition: dict[str, Any]) -> list[tuple[str, str]]:
+    """What the rule does to devices. Only the rule editor sets it, but the card must say it."""
+    commands = [action.get("command") for action in definition.get("actions", []) if action["type"] == "command"]
+    if not commands:
+        return []
+    return [("Commands", f"This rule also runs on the device: {', '.join(str(command) for command in commands)}")]
+
+
+def _reads_streams(node: dict[str, Any]) -> bool:
+    children = [*node.get("conditions", []), *([node["condition"]] if "condition" in node else [])]
+    return bool(node.get("streams")) or any(_reads_streams(child) for child in children)
 
 
 def _channel_names(channels: list[Any]) -> str:
@@ -210,8 +230,8 @@ def create_rule(ctx: ToolContext, args: CreateRuleArgs) -> Proposal:
         "severity": args.severity or "warning",
         "scope": scope,
         "condition": _condition(ctx, args, None),
-        # As the rule editor does: no new alert for the same device right after one resolved.
-        "cooldown": "10m",
+        # As the rule editor does: values that go up and down must not alert each time.
+        **({"cooldown": "10m"} if args.conditions else {}),
         "actions": [{"type": "alert"}, *_notify(channels, [])],
     }
     definition = rules.check_new_rule(**ctx.who, definition=definition)
@@ -222,6 +242,8 @@ def create_rule(ctx: ToolContext, args: CreateRuleArgs) -> Proposal:
         fields=[
             ("Alert when", describe(definition["condition"], _labels(ctx))),
             ("Devices", f"{scope_words} ({now} now)"),
+            *([("Description", args.description)] if args.description else []),
+            *([("Pause", "no new alert for 10 minutes after one on the same device")] if args.conditions else []),
             ("Severity", definition["severity"]),
             ("Notify", _channel_names(channels)),
             *([("Note", "There already is a rule with this name.")] if same_name else []),
@@ -252,9 +274,16 @@ def update_rule(ctx: ToolContext, args: UpdateRuleArgs) -> Proposal:
     if args.severity:
         new["severity"] = args.severity
         change("Severity", severity_of(old), args.severity)
+        # An action's own severity would win over the rule's.
+        new["actions"] = [
+            {key: value for key, value in action.items() if key != "severity"}
+            for action in old.get("actions") or [{"type": "alert"}]
+        ]
+        if not fields and any("severity" in action for action in old.get("actions") or []):
+            fields.append(("Severity", f"{args.severity} for every action of the rule"))
     asked = (args.conditions, args.match, args.for_minutes, args.no_data_minutes)
     if any(part is not None for part in asked):
-        if old.get("source") or old["scope"].get("application_id"):
+        if old.get("source") or old["scope"].get("application_id") or _reads_streams(old["condition"]):
             raise ValidationAppError(
                 "use_rule_editor", "This rule reads an application's data. Its condition is changed in the rule editor."
             )
@@ -268,7 +297,7 @@ def update_rule(ctx: ToolContext, args: UpdateRuleArgs) -> Proposal:
         if new["condition"] != old["condition"]:
             fields.append(("Open alerts", "resolve now, and fire again if the new condition holds"))
     if args.channels is not None:
-        actions = old.get("actions") or [{"type": "alert"}]
+        actions = new.get("actions") or [{"type": "alert"}]
         before = {action["integration_id"] for action in actions if "integration_id" in action}
         channels = find_channels(ctx, args.channels)
         new["actions"] = [a for a in actions if "integration_id" not in a] + _notify(channels, actions)
@@ -279,7 +308,8 @@ def update_rule(ctx: ToolContext, args: UpdateRuleArgs) -> Proposal:
     definition = rules.check_rule_change(**ctx.who, rule_id=rule.id, definition=new)
     return Proposal(
         title=f"Change rule “{rule.name}”",
-        fields=fields,
+        fields=[*fields, *_commands(definition)],
+        danger=bool(_commands(definition)),
         arguments={"rule_id": str(rule.id), "version": rule.current_version, "definition": definition},
     )
 
@@ -298,7 +328,8 @@ def set_rule_enabled(ctx: ToolContext, args: RuleSwitchArgs) -> Proposal:
     rule = find_rule(ctx, args.rule)
     if rule.enabled == args.enabled:
         raise ValidationAppError("no_change", f"The rule is already {'on' if args.enabled else 'off'}.")
-    ctx.services.rules.check_rule_change(**ctx.who, rule_id=rule.id)
+    definition = ctx.services.rules.check_rule_change(**ctx.who, rule_id=rule.id)
+    commands = _commands(definition) if args.enabled else []
     effect = (
         "It starts to watch its devices."
         if args.enabled
@@ -306,7 +337,8 @@ def set_rule_enabled(ctx: ToolContext, args: RuleSwitchArgs) -> Proposal:
     )
     return Proposal(
         title=f"Turn {'on' if args.enabled else 'off'} rule “{rule.name}”",
-        fields=[("Effect", effect)],
+        fields=[("Effect", effect), *commands],
+        danger=bool(commands),
         arguments={"rule_id": str(rule.id), "enabled": args.enabled},
     )
 
@@ -394,10 +426,15 @@ def end_silence(ctx: ToolContext, args: EndSilenceArgs) -> Proposal:
     silence = next((item for item in silences if item.id == args.silence_id), None)
     if silence is None:
         raise AppError("silence_not_found", "This silence does not exist or has ended.", status_code=404)
-    rule = ctx.services.rules.get_rule(**ctx.who, rule_id=silence.rule_id).name if silence.rule_id else "every rule"
-    device = "every device"
+    rule, device = "every rule", "every device"
+    if silence.rule_id:
+        rule = "a deleted rule"
+        with suppress(NotFoundError):
+            rule = ctx.services.rules.get_rule(**ctx.who, rule_id=silence.rule_id).name
     if silence.device_id:
-        device = ctx.services.fleet.get_device(**ctx.who, device_id=silence.device_id).name
+        device = "a device you cannot see"
+        with suppress(NotFoundError):
+            device = ctx.services.fleet.get_device(**ctx.who, device_id=silence.device_id).name
     return Proposal(
         title="End a silence now",
         fields=[

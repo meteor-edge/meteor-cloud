@@ -7,10 +7,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from app.assistant.models import AssistantAction
+from app.assistant.models import AssistantAction, AssistantConversation
 from app.audit.models import AuditEvent
 from app.devices.models import DeviceGroup
 from app.identity.models import User
@@ -181,6 +181,21 @@ def test_crash_is_a_failed_card(db_session: Session, chat: Chat, device, monkeyp
     assert failed["status"] == "failed" and "secret" not in failed["error"]
 
 
+def test_chat_deleted_while_the_change_runs(db_session: Session, chat: Chat, device, monkeypatch) -> None:
+    card = chat.propose("create_rule", HOT)
+    create = RuleService.create_rule
+
+    def create_and_delete_chat(self, **kwargs):
+        rule = create(self, **kwargs)
+        self.session.execute(delete(AssistantConversation))
+        self.session.commit()
+        return rule
+
+    monkeypatch.setattr(RuleService, "create_rule", create_and_delete_chat)
+    assert chat.confirm(card)["status"] == "done"
+    assert _actions(db_session, "assistant.action.confirm")[0].outcome == "success"
+
+
 def test_unstorable_text_does_not_break_the_answer(chat: Chat, device) -> None:
     card = chat.propose("create_rule", {**HOT, "name": "Hot\x00 \ud800CPU"})
     assert card["title"] == "Create rule “Hot ?CPU”"
@@ -277,6 +292,45 @@ def test_update_rule_changes_only_what_was_asked(client, db_session: Session, or
     assert chat.tool("update_rule", {"rule": "High CPU", "severity": "critical"})["error"] == "no_change"
 
 
+def test_card_tells_that_a_rule_runs_commands(client, db_session: Session, org, owner, chat: Chat, device) -> None:
+    _rule(client, org, owner, _definition(actions=[{"type": "alert"}, {"type": "command", "command": "reboot"}]))
+    card = chat.propose("update_rule", {"rule": "High CPU", "for_minutes": 1})
+    assert card["danger"] is True and _fields(card)["Commands"].endswith("reboot")
+    off = chat.propose("set_rule_enabled", {"rule": "High CPU", "enabled": False})
+    assert off["danger"] is False
+    chat.confirm(off)
+    on = chat.propose("set_rule_enabled", {"rule": "High CPU", "enabled": True})
+    assert on["danger"] is True and "Commands" in _fields(on)
+
+
+def test_update_keeps_what_the_card_does_not_name(client, db_session, org, owner, chat: Chat, device) -> None:
+    ops, night = _channel(client, org, owner), _channel(client, org, owner, "Night")
+    split = [{"type": "webhook", "integration_id": ops["id"], "on": [on]} for on in ("firing", "resolved")]
+    _rule(client, org, owner, _definition(actions=[{"type": "alert", "severity": "critical"}, *split]))
+    chat.confirm(chat.propose("update_rule", {"rule": "High CPU", "channels": ["Ops", "Night"], "severity": "info"}))
+    db_session.expire_all()
+    saved = RuleService(db_session).definition_of(db_session.scalar(select(Rule)))
+    assert saved["severity"] == "info" and saved["actions"][0] == {"type": "alert"}
+    assert saved["actions"][1:3] == split and saved["actions"][3]["integration_id"] == night["id"]
+
+
+def test_large_limits_are_shown_in_full(client, org, owner, chat: Chat, db_session: Session, device) -> None:
+    comparison = {"type": "comparison", "field": "cpu_percent", "operator": "gt", "value": 1073741824}
+    _rule(client, org, owner, _definition(condition=comparison))
+    card = chat.propose(
+        "update_rule",
+        {"rule": "High CPU", "for_minutes": 0, "conditions": [{"field": "cpu_percent", "value": 1073745000.5}]},
+    )
+    shown = _fields(card)["Alert when"]
+    assert "above 1073741824 →" in shown and shown.endswith("above 1073745000.5")
+
+
+def test_no_data_rule_on_a_stream_is_for_the_editor(client, org, owner, chat: Chat, device) -> None:
+    absence = {"type": "absence", "duration": "5m", "streams": ["meteor.device.metrics"]}
+    _rule(client, org, owner, _definition(condition=absence))
+    assert chat.tool("update_rule", {"rule": "High CPU", "no_data_minutes": 10})["error"] == "use_rule_editor"
+
+
 def test_turn_rule_off(client, db_session: Session, org, owner, chat: Chat, device) -> None:
     _rule(client, org, owner)
     assert chat.tool("set_rule_enabled", {"rule": "High CPU", "enabled": True})["error"] == "no_change"
@@ -313,6 +367,9 @@ def test_silence_and_end_it(client, db_session: Session, org, owner, chat: Chat,
 
     card = chat.propose("end_silence", {"silence_id": str(silence.id)})
     assert _fields(card)["Rule"] == "High CPU" and _fields(card)["Device"] == "edge-1"
+    client.delete(f"/api/v1/organizations/{org.id}/rules/{silence.rule_id}", headers=owner)
+    late = chat.propose("end_silence", {"silence_id": str(silence.id)})
+    assert _fields(late)["Rule"] == "a deleted rule"
     assert chat.confirm(card)["status"] == "done"
     assert chat.tool("end_silence", {"silence_id": str(uuid.uuid4())})["error"] == "silence_not_found"
     assert db_session.scalar(select(NotificationIntegration)) is None
