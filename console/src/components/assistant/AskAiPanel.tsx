@@ -151,6 +151,8 @@ export function AskAiPanel({ organizationId, available, connected, open, onClose
       }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["assistant-status", organizationId] });
+      // The settings page shows the same state.
+      void queryClient.invalidateQueries({ queryKey: ["assistant-settings", organizationId] });
     },
   });
 
