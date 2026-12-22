@@ -2,11 +2,17 @@ import { ApiError, apiEvents, apiRequest } from "@/api/http";
 
 /** Meteora, the AI assistant (docs/assistant.md). The provider's API key is write-only: it is never returned. */
 
-export type AssistantStatus = { available: boolean; can_manage: boolean };
+export type AssistantStatus = {
+  available: boolean;
+  /** Whether the last request to the provider worked. Null: none yet with these settings. */
+  connected: boolean | null;
+  can_manage: boolean;
+};
 
 export type AssistantSettings = {
   enabled: boolean;
   available: boolean;
+  connected: boolean | null;
   base_url: string | null;
   model: string | null;
   default_base_url: string;

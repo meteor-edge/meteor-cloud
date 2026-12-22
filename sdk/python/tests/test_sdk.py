@@ -271,7 +271,9 @@ def test_token_rotation_and_revocation(dataplane, tmp_path):
 
 
 def test_reconnects_and_resubscribes_after_an_outage(dataplane):
-    with client_for(dataplane, "meter") as meter, client_for(dataplane, "dashboard", retry_time=20) as dash:
+    # Retries wait for random times, so 5 seconds can run out before the service is back.
+    with client_for(dataplane, "meter", retry_time=20) as meter, \
+            client_for(dataplane, "dashboard", retry_time=20) as dash:
         sub = dash.telemetry.subscribe("energy.**")
         meter.telemetry.publish("energy.metrics", {"n": 1})
         assert sub.get(timeout=5).data == {"n": 1}

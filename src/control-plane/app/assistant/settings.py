@@ -6,8 +6,9 @@ import urllib.parse
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -26,7 +27,7 @@ from app.core.exceptions import AppError, ConflictError, ValidationAppError
 from app.core.guarded_http import check_base_url, parse_allowed_hosts, url_host
 from app.core.secretbox import SecretBoxError, seal, unseal
 from app.identity.models import User
-from app.ports.llm import ChatModel
+from app.ports.llm import ChatModel, ChatReply
 
 USE = "assistant.use"
 MANAGE = "assistant.manage"
@@ -40,6 +41,24 @@ ChatModelFactory = Callable[[str, str, str], ChatModel]
 def _origin(url: str) -> tuple[str, str, int | None]:
     parts = urllib.parse.urlsplit(url)
     return parts.scheme, (parts.hostname or "").lower(), parts.port
+
+
+class _WatchedModel:
+    """Reports after each request whether the provider answered."""
+
+    def __init__(self, model: ChatModel, report: Callable[[bool], None]) -> None:
+        self._model = model
+        self._report = report
+
+    def complete(self, **request: Any) -> ChatReply:
+        try:
+            reply = self._model.complete(**request)
+        except AppError as exc:
+            if exc.code.startswith("assistant_provider_"):
+                self._report(False)
+            raise
+        self._report(True)
+        return reply
 
 
 class AssistantSettingsService:
@@ -96,13 +115,37 @@ class AssistantSettingsService:
             and url_host(row.base_url) in parse_allowed_hosts(self.settings.assistant_allowed_private_hosts)
         )
 
+    def _connected(self, row: AssistantSettings | None) -> bool | None:
+        return row.connected if row is not None and self._available(row) else None
+
+    def _watched(self, model: ChatModel, row: AssistantSettings) -> ChatModel:
+        """The model with the saved settings: what happens with it is what members are shown."""
+        organization_id, seen = row.organization_id, row.updated_at
+
+        def report(ok: bool) -> None:
+            self.session.execute(
+                update(AssistantSettings)
+                .where(
+                    AssistantSettings.organization_id == organization_id,
+                    AssistantSettings.updated_at == seen,  # not for settings saved in the meantime
+                    AssistantSettings.connected.is_distinct_from(ok),
+                )
+                .values(connected=ok, updated_at=AssistantSettings.updated_at)
+                .execution_options(synchronize_session=False)
+            )
+            self.session.commit()
+
+        return _WatchedModel(model, report)
+
     # ---- API ------------------------------------------------------------------
 
     def status(self, *, actor: User, organization_id: uuid.UUID) -> AssistantStatus:
         membership = self.authz.require_membership(user_id=actor.id, organization_id=organization_id)
         self.authz.require(membership, USE)
+        row = self._row(organization_id)
         return AssistantStatus(
-            available=self._available(self._row(organization_id)),
+            available=self._available(row),
+            connected=self._connected(row),
             can_manage=self.authz.has_permission(membership, MANAGE),
         )
 
@@ -118,6 +161,7 @@ class AssistantSettingsService:
         return SettingsResponse(
             enabled=row.enabled if row else False,
             available=self._available(row),
+            connected=self._connected(row),
             base_url=row.base_url if row else None,
             model=row.model if row else None,
             default_base_url=DEFAULT_BASE_URL,
@@ -164,6 +208,8 @@ class AssistantSettingsService:
             row.api_key_sealed = None
             row.api_key_last4 = None
             changed.append("api_key")
+        if {"base_url", "model", "api_key"} & set(changed):
+            row.connected = None
         if changed:
             row.updated_by_user_id = actor.id
             self.audit.record(
@@ -189,6 +235,8 @@ class AssistantSettingsService:
                 self._require_key_for_new_host(row, base_url)
                 key = self._saved_key(row)
             model = self.model_factory(base_url or DEFAULT_BASE_URL, key, payload.model or DEFAULT_MODEL)
+            if row and payload.api_key is None and (base_url, payload.model) == (row.base_url, row.model):
+                model = self._watched(model, row)
             self.session.commit()  # no database connection held while the provider answers
             model.complete(
                 messages=[{"role": "user", "content": "Reply with OK."}],
@@ -220,7 +268,8 @@ class AssistantSettingsService:
                 status_code=429,
                 headers={"Retry-After": str(int((midnight - datetime.now(UTC)).total_seconds()) + 1)},
             )
-        return self.model_factory(row.base_url or DEFAULT_BASE_URL, self._saved_key(row), row.model or DEFAULT_MODEL)
+        model = self.model_factory(row.base_url or DEFAULT_BASE_URL, self._saved_key(row), row.model or DEFAULT_MODEL)
+        return self._watched(model, row)
 
     def tokens_used_today(self, organization_id: uuid.UUID) -> int:
         return int(

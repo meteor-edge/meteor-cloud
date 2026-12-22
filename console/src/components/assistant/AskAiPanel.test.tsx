@@ -45,7 +45,14 @@ function renderPanel(
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
       <MemoryRouter initialEntries={[path]}>
-        <AskAiPanel organizationId="org-1" available open onClose={onClose} {...props} />
+        <AskAiPanel
+          organizationId="org-1"
+          available
+          connected={null}
+          open
+          onClose={onClose}
+          {...props}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -351,6 +358,14 @@ describe("AskAiPanel", () => {
     await user.click(screen.getByRole("button", { name: "Earlier chats" }));
     expect(screen.queryByText("Old answer")).not.toBeInTheDocument();
     expect(screen.getByText("How do I add a device?")).toBeInTheDocument();
+  });
+
+  it.each([
+    [true, "Connected"],
+    [false, "Not connected"],
+  ])("says whether the provider answers: %s", (connected, shown) => {
+    renderPanel({ connected });
+    expect(screen.getByText(shown)).toBeInTheDocument();
   });
 
   it("points an admin to the settings when there is no key", async () => {

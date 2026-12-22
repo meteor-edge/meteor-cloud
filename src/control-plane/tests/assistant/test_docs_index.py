@@ -111,6 +111,7 @@ def test_forms_of_a_word_match(one: str, other: str) -> None:
         ("How do I connect a device?", "docs/getting-started.md"),
         # The examples in an empty chat (console/src/components/assistant/AskAiPanel.tsx).
         ("How do I add a device?", "docs/fleet/device-registration.md"),
+        ("How do I create an artifact?", "docs/fleet/artifacts.md"),
         ("What is an artifact?", "docs/concepts.md"),
         ("How do I deploy software to my devices?", "docs/fleet/deployments.md"),
         ("what is a registration token", "docs/fleet/registration-tokens.md"),

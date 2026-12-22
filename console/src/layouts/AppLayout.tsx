@@ -74,6 +74,7 @@ export function AppLayout() {
               key={organizationId}
               organizationId={organizationId}
               available={status.available}
+              connected={status.connected}
               open={askAiOpen}
               onClose={() => setAskAiOpen(false)}
             />

@@ -17,6 +17,7 @@ vi.mock("@/api/assistant", () => ({
 const settings: api.AssistantSettings = {
   enabled: false,
   available: false,
+  connected: null,
   base_url: null,
   model: null,
   default_base_url: "https://api.openai.com/v1",
@@ -56,7 +57,43 @@ describe("AssistantSettingsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getAssistantSettings).mockResolvedValue(settings);
-    vi.mocked(api.updateAssistantSettings).mockResolvedValue(withKey);
+    vi.mocked(api.updateAssistantSettings).mockImplementation(async () => {
+      vi.mocked(api.getAssistantSettings).mockResolvedValue(withKey);
+      return withKey;
+    });
+    vi.mocked(api.testAssistantSettings).mockResolvedValue({ ok: true, error: null });
+  });
+
+  it("fills in the defaults, and tests a new key as soon as it is saved", async () => {
+    renderPage();
+    expect(await screen.findByLabelText("Model")).toHaveValue("gpt-4o-mini");
+    expect(screen.getByLabelText("Base URL")).toHaveValue("https://api.openai.com/v1");
+    expect(screen.getByLabelText("Daily token budget")).toHaveValue(1_000_000);
+    expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+
+    vi.mocked(api.testAssistantSettings).mockImplementation(async () => {
+      vi.mocked(api.getAssistantSettings).mockResolvedValue({ ...withKey, connected: true });
+      return { ok: true, error: null };
+    });
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "sk-abc" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(api.testAssistantSettings).toHaveBeenCalledWith("test-token", "org-1", {
+      base_url: null,
+      model: null,
+    });
+  });
+
+  it("goes back to the defaults with the OpenAI button", async () => {
+    vi.mocked(api.getAssistantSettings).mockResolvedValue({ ...withKey, model: "gpt-4.1" });
+    renderPage();
+    const model = await screen.findByLabelText("Model");
+    expect(model).toHaveValue("gpt-4.1");
+    fireEvent.click(screen.getByRole("button", { name: "OpenAI" }));
+    expect(model).toHaveValue("gpt-4o-mini");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateAssistantSettings).toHaveBeenCalled());
+    expect(vi.mocked(api.updateAssistantSettings).mock.calls[0][2]).toEqual({ model: null });
   });
 
   it("saves a first key and turns the assistant on, then forgets the typed key", async () => {
