@@ -81,3 +81,19 @@ class Chat:
 
     def messages(self) -> list[dict[str, Any]]:
         return self.client.get(f"{self.base}/{self.id}", headers=self.headers).json()["messages"]
+
+    def propose(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """The card that one tool call leads to."""
+        result = self.tool(name, arguments)
+        assert result.get("status") == "waiting_for_the_user_to_click_confirm", result
+        return self.messages()[-1]["actions"][0]
+
+    def decide(self, card: dict[str, Any], decision: str = "confirm"):
+        return self.client.post(
+            f"/api/v1/organizations/{self.org.id}/assistant/actions/{card['id']}/{decision}", headers=self.headers
+        )
+
+    def confirm(self, card: dict[str, Any]) -> dict[str, Any]:
+        response = self.decide(card)
+        assert response.status_code == 200, response.text
+        return response.json()

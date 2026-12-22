@@ -335,12 +335,33 @@ class RuleService:
             )
         )
 
-    def create_rule(self, *, actor: User, organization_id: uuid.UUID, definition: dict[str, Any]) -> Rule:
+    def check_new_rule(self, *, actor: User, organization_id: uuid.UUID, definition: dict[str, Any]) -> dict[str, Any]:
+        """Raises what ``create_rule`` would raise, without saving. Returns the normalized definition."""
         membership = self._authorize(actor, organization_id, "rule.create")
         definition = normalize_definition(definition)
         self._require_valid(organization_id, definition)
         self._require_action_rights(membership, definition)
         self._require_rule_scope(membership, definition)
+        return definition
+
+    def check_rule_change(
+        self, *, actor: User, organization_id: uuid.UUID, rule_id: uuid.UUID, definition: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Raises what ``update_rule`` (or, without a definition, ``set_enabled``) would raise, without saving."""
+        membership = self._authorize(actor, organization_id, "rule.update")
+        rule = self._rule(organization_id, rule_id)
+        if definition is None:
+            definition = self.definition_of(rule)
+        else:
+            definition = normalize_definition(definition)
+            self._require_valid(organization_id, definition)
+            self._require_action_rights(membership, definition)
+            self._require_rule_scope(membership, definition)
+        self._require_rule_scope(membership, self.definition_of(rule))
+        return definition
+
+    def create_rule(self, *, actor: User, organization_id: uuid.UUID, definition: dict[str, Any]) -> Rule:
+        definition = self.check_new_rule(actor=actor, organization_id=organization_id, definition=definition)
         rule = Rule(
             organization_id=organization_id,
             name=definition["name"],
@@ -367,14 +388,11 @@ class RuleService:
     def update_rule(
         self, *, actor: User, organization_id: uuid.UUID, rule_id: uuid.UUID, definition: dict[str, Any]
     ) -> Rule:
-        membership = self._authorize(actor, organization_id, "rule.update")
+        definition = self.check_rule_change(
+            actor=actor, organization_id=organization_id, rule_id=rule_id, definition=definition
+        )
         rule = self._rule(organization_id, rule_id)
-        definition = normalize_definition(definition)
-        self._require_valid(organization_id, definition)
-        self._require_action_rights(membership, definition)
         previous = self.definition_of(rule)
-        self._require_rule_scope(membership, previous)
-        self._require_rule_scope(membership, definition)
         version = rule.current_version + 1
         self.session.add(
             RuleVersion(rule_id=rule.id, version=version, definition=definition, created_by_user_id=actor.id)

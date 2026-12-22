@@ -1,13 +1,15 @@
 """The assistant's tools. Each calls a domain service as the signed-in user.
 
+Read tools run at once. Write tools only propose: the change runs when its card is confirmed.
+
 Left out on purpose: shell, SSH users and passwords, Wi-Fi, credential rotation, organization
 delete, data export keys, enrollment API keys, application credentials and device logs.
 """
 
-from app.assistant.tools import fleet, operations, organization
+from app.assistant.tools import alerting, fleet, operations, organization
 from app.assistant.tools.base import Tool
 
-ALL_TOOLS: tuple[Tool, ...] = (*organization.TOOLS, *fleet.TOOLS, *operations.TOOLS)
+ALL_TOOLS: tuple[Tool, ...] = (*organization.TOOLS, *fleet.TOOLS, *operations.TOOLS, *alerting.TOOLS)
 
 
 def tools_for(permissions: frozenset[str]) -> dict[str, Tool]:

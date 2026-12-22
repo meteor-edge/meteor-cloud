@@ -66,6 +66,12 @@ def test_viewer_is_offered_less() -> None:
         "get_team",
         "search_audit_log",
         "list_device_actions",
+        "create_rule",
+        "update_rule",
+        "set_rule_enabled",
+        "acknowledge_alerts",
+        "silence_alerts",
+        "end_silence",
     }
 
 

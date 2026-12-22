@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, History, Plus, Sparkles, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 
 import {
@@ -14,6 +14,7 @@ import {
 } from "@/api/assistant";
 import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
+import { ActionCard } from "@/components/assistant/ActionCard";
 import { Markdown } from "@/components/assistant/Markdown";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -188,8 +189,8 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
       {!available ? (
         <div className="space-y-3 p-4 text-sm">
           <p>
-            Ask AI answers questions about your devices, alerts and deployments. It needs an API key
-            of an AI provider first.
+            Ask AI answers questions about your devices, alerts and deployments, and prepares
+            changes for you to confirm. It needs an API key of an AI provider first.
           </p>
           <Button asChild size="sm">
             <Link to={`/organizations/${organizationId}/assistant`}>Set up Ask AI</Link>
@@ -223,7 +224,16 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
               !conversation.isError &&
               !failed && <Welcome onPick={send} />}
             {messages.map((message) => (
-              <Message key={message.id} message={message} />
+              <Message key={message.id} message={message}>
+                {message.actions.map((action) => (
+                  <ActionCard
+                    key={action.id}
+                    organizationId={organizationId}
+                    queryKey={conversationKey(conversationId)}
+                    action={action}
+                  />
+                ))}
+              </Message>
             ))}
             {ask.isPending && <Question text={ask.variables.content} />}
             {waiting && (
@@ -265,7 +275,7 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
                 className="max-h-40 min-h-11 flex-1 resize-none rounded-md border border-input bg-field px-3 py-2 text-sm [field-sizing:content] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 rows={1}
                 maxLength={4000}
-                placeholder="Ask about your fleet"
+                placeholder="Ask, or describe a change"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={onKeyDown}
@@ -324,7 +334,8 @@ function Welcome({ onPick }: { onPick: (question: string) => void }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        Ask about your devices, alerts and deployments, or how something works.
+        Ask about your devices, alerts and deployments, or how something works. It can also prepare
+        changes, such as an alert rule: nothing happens until you confirm.
       </p>
       <ul className="space-y-2">
         {EXAMPLES.map((example) => (
@@ -353,11 +364,12 @@ function Question({ text }: { text: string }) {
   );
 }
 
-function Message({ message }: { message: AssistantMessage }) {
+function Message({ message, children }: { message: AssistantMessage; children?: ReactNode }) {
   if (message.role === "user") return <Question text={message.content} />;
   return (
-    <div className="space-y-1">
+    <div className="space-y-2">
       <Markdown text={message.content} />
+      {children}
       {message.tools.length > 0 && (
         <p className="text-xs text-muted-foreground">
           Looked at: {message.tools.map(toolLabel).join(", ")}

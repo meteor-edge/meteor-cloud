@@ -86,6 +86,26 @@ class ConversationSummary(BaseModel):
     updated_at: datetime
 
 
+class ActionField(BaseModel):
+    label: str
+    value: str
+
+
+class ActionView(BaseModel):
+    """A card: a change the assistant prepared, which runs when it is confirmed."""
+
+    id: uuid.UUID
+    title: str
+    fields: list[ActionField]
+    danger: bool
+    # running: confirmed, and the outcome is not known (yet).
+    status: Literal["pending", "running", "done", "failed", "cancelled", "expired"]
+    error: str | None
+    # Console page of what was changed, below /organizations/<id>.
+    path: str | None
+    expires_at: datetime
+
+
 class MessageView(BaseModel):
     id: uuid.UUID
     role: Literal["user", "assistant"]
@@ -93,6 +113,8 @@ class MessageView(BaseModel):
     content: str
     # What the answer is based on: the names of the tools it used.
     tools: list[str] = Field(default_factory=list)
+    # Changes proposed with this answer.
+    actions: list[ActionView] = Field(default_factory=list)
     created_at: datetime
 
 

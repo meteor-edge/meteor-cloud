@@ -13,6 +13,7 @@ vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ token: "test-token" }) 
 vi.mock("@/api/assistant", () => ({
   askAssistant: vi.fn(),
   createConversation: vi.fn(),
+  decideAction: vi.fn(),
   deleteConversation: vi.fn(),
   getConversation: vi.fn(),
   listConversations: vi.fn(),
@@ -25,6 +26,7 @@ const question = (id: string, content: string): api.AssistantMessage => ({
   role: "user",
   content,
   tools: [],
+  actions: [],
   created_at: at,
 });
 const answer = (id: string, content: string, tools: string[] = []): api.AssistantMessage => ({
@@ -49,6 +51,92 @@ function renderPanel(
   );
   return { onClose, user: userEvent.setup() };
 }
+
+const card: api.AssistantAction = {
+  id: "a1",
+  title: "Create rule “Hot CPU”",
+  fields: [{ label: "Alert when", value: "CPU above 85, for 5 minutes" }],
+  danger: false,
+  status: "pending",
+  error: null,
+  path: null,
+  expires_at: at,
+};
+
+async function openWithCard(user: ReturnType<typeof userEvent.setup>, action = card) {
+  vi.mocked(api.getConversation).mockResolvedValue({
+    ...summary,
+    busy: false,
+    messages: [question("1", "Warn me"), { ...answer("2", "Please confirm."), actions: [action] }],
+  });
+  await user.click(screen.getByRole("button", { name: "Earlier chats" }));
+  await user.click(await screen.findByRole("button", { name: /^Old question/ }));
+  return within(await screen.findByRole("region", { name: action.title }));
+}
+
+describe("proposed changes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.listConversations).mockResolvedValue([{ ...summary, title: "Old question" }]);
+  });
+
+  it("runs a change only after Confirm, then links to it", async () => {
+    vi.mocked(api.decideAction).mockResolvedValue({ ...card, status: "done", path: "/rules/r1" });
+    const { user } = renderPanel();
+    const view = await openWithCard(user);
+    expect(view.getByText("CPU above 85, for 5 minutes")).toBeInTheDocument();
+    expect(api.decideAction).not.toHaveBeenCalled();
+
+    await user.click(view.getByRole("button", { name: "Confirm" }));
+    expect(await view.findByRole("status")).toHaveTextContent("Done");
+    expect(api.decideAction).toHaveBeenCalledWith("test-token", "org-1", "a1", "confirm");
+    expect(view.getByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/rules/r1",
+    );
+    expect(view.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("cancels", async () => {
+    vi.mocked(api.decideAction).mockResolvedValue({ ...card, status: "cancelled" });
+    const { user } = renderPanel();
+    const view = await openWithCard(user);
+    await user.click(view.getByRole("button", { name: "Cancel" }));
+    expect(await view.findByRole("status")).toHaveTextContent("Cancelled");
+    expect(api.decideAction).toHaveBeenCalledWith("test-token", "org-1", "a1", "cancel");
+  });
+
+  it("says why a change was refused", async () => {
+    vi.mocked(api.decideAction).mockResolvedValue({
+      ...card,
+      status: "failed",
+      error: "The rule was changed in the meantime.",
+    });
+    const { user } = renderPanel();
+    const view = await openWithCard(user);
+    await user.click(view.getByRole("button", { name: "Confirm" }));
+    expect(await view.findByRole("status")).toHaveTextContent(
+      "Not done: The rule was changed in the meantime.",
+    );
+  });
+
+  it("shows what the server knows when a card was already decided or is too old", async () => {
+    vi.mocked(api.decideAction).mockRejectedValue(
+      new ApiError(409, "action_expired", "This proposal is too old."),
+    );
+    const { user } = renderPanel();
+    const view = await openWithCard(user);
+    vi.mocked(api.getConversation).mockResolvedValue({
+      ...summary,
+      busy: false,
+      messages: [{ ...answer("2", "x"), actions: [{ ...card, status: "expired" }] }],
+    });
+    await user.click(view.getByRole("button", { name: "Confirm" }));
+    expect(await view.findByRole("status")).toHaveTextContent("Too old to confirm");
+    expect(view.getByRole("alert")).toHaveTextContent("This proposal is too old.");
+    expect(view.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+  });
+});
 
 describe("AskAiPanel", () => {
   beforeEach(() => {

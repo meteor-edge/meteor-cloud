@@ -87,7 +87,7 @@ class AuditRecorder:
             ip=context.ip if context is not None else None,
             user_agent=context.user_agent if context is not None else None,
             outcome=outcome,
-            metadata_=metadata or {},
+            metadata_={**(metadata or {}), **(context.metadata if context is not None else {})},
         )
         self.session.add(event)
         if context is not None and (outcome != OUTCOME_SUCCESS or action.endswith(".denied")):

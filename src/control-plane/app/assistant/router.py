@@ -6,8 +6,9 @@ import uuid
 
 from fastapi import APIRouter, Depends, status
 
-from app.assistant.dependencies import AssistantSettingsSvc, ChatSvc, Slots, enforce_rate_limit
+from app.assistant.dependencies import ActionsSvc, AssistantSettingsSvc, ChatSvc, Slots, enforce_rate_limit
 from app.assistant.schemas import (
+    ActionView,
     AnswerResponse,
     AssistantStatus,
     ConversationDetail,
@@ -99,3 +100,14 @@ def ask(
         actor=current_user, organization_id=organization_id, conversation_id=conversation_id, question=payload
     )
     return AnswerResponse(messages=messages)
+
+
+@router.post("/actions/{action_id}/confirm", response_model=ActionView)
+def confirm_action(organization_id: uuid.UUID, action_id: uuid.UUID, current_user: CurrentUser, service: ActionsSvc):
+    """Run a proposed change, as the signed-in user. Check ``status``: a refused change is ``failed``."""
+    return service.confirm(actor=current_user, organization_id=organization_id, action_id=action_id)
+
+
+@router.post("/actions/{action_id}/cancel", response_model=ActionView)
+def cancel_action(organization_id: uuid.UUID, action_id: uuid.UUID, current_user: CurrentUser, service: ActionsSvc):
+    return service.cancel(actor=current_user, organization_id=organization_id, action_id=action_id)
