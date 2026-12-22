@@ -1,4 +1,5 @@
-# Build context: src/control-plane, with the repository's docs/ and contracts/ as named contexts:
+# Build context: src/control-plane
+# The repository's docs/ and contracts/ are named contexts:
 #   docker build --build-context docs=docs --build-context contracts=contracts src/control-plane
 FROM python:3.15-slim
 
