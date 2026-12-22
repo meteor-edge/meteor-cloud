@@ -78,6 +78,26 @@ The chart's image repositories default to the published release images
 build and push your own images, keep setting `backend.image.repository` and the other
 `*.image.repository` values in your values file.
 
+## Roll back a release
+
+If both releases have the same newest file in `src/control-plane/alembic/versions/`, put the
+old image tags back and deploy again.
+
+If the newer release added a migration, the old API does not start on the newer database
+(`Can't locate revision`). Undo the migration first:
+
+1. Take a database backup. Undoing a migration deletes the tables it added and their data;
+   upgrading again later creates them empty.
+2. While the newer API image is still deployed, go back to the old release's newest revision:
+
+   ```bash
+   docker compose exec backend alembic downgrade 0001_initial                      # Compose
+   kubectl exec deploy/meteorcloud-backend -- alembic downgrade 0001_initial   # Helm
+   ```
+
+3. Put the old image tags back right away and deploy. A restart of the newer image before that
+   runs the migration again.
+
 ## Upgrading hosts deployed before `deploy/compose/`
 
 Older installs ran a single generated `/opt/edge-platform/docker-compose.yml`. The
