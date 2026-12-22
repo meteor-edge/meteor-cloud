@@ -106,6 +106,34 @@ class Tool:
         }
 
 
+@dataclass(frozen=True)
+class Proposal:
+    """A change that is ready to run, and what its card says. Nothing has happened yet."""
+
+    title: str
+    # (label, value) lines. The person decides by these, so every effect must be in them.
+    fields: list[tuple[str, str]]
+    # What ``apply`` gets when it is confirmed: JSON values, with ids instead of names.
+    arguments: dict[str, Any]
+    danger: bool = False
+
+
+@dataclass(frozen=True)
+class Done:
+    """What a confirmed change did."""
+
+    result: dict[str, Any]
+    # Console page to look at, below /organizations/<id>.
+    path: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class WriteTool(Tool):
+    """``run`` checks the request and returns a ``Proposal``. ``apply`` runs after the person confirmed."""
+
+    apply: Callable[[ToolContext, dict[str, Any]], Done]
+
+
 def _plain_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Pydantic's schema without $ref, "or null", titles and defaults: small models read it better."""
     definitions = schema.get("$defs", {})
@@ -182,12 +210,23 @@ def error(code: str, message: str) -> str:
     return _json({"error": code, "message": message[:1000]})
 
 
-def run_tool(tool: Tool | None, arguments: str, context: ToolContext) -> str:
+def clean(value: Any) -> Any:
+    """Text, or the texts in a JSON value, without what PostgreSQL cannot store: NUL and half characters."""
+    if isinstance(value, str):
+        return value.replace("\x00", "").encode("utf-8", "replace").decode()
+    if isinstance(value, list):
+        return [clean(item) for item in value]
+    if isinstance(value, dict):
+        return {clean(key): clean(item) for key, item in value.items()}
+    return value
+
+
+def run_tool(tool: Tool | None, arguments: str, context: ToolContext) -> str | Proposal:
     """Run one call the model asked for. Every failure becomes a result it can explain."""
     if tool is None:
         return error("unknown_tool", "There is no such tool, or this user's role does not allow it.")
     try:
-        given = json.loads(arguments.strip() or "{}")
+        given = clean(json.loads(arguments.strip() or "{}"))
         if isinstance(given, dict):
             # Models write null for "not given".
             given = {key: value for key, value in given.items() if value is not None}
@@ -200,7 +239,10 @@ def run_tool(tool: Tool | None, arguments: str, context: ToolContext) -> str:
         )
         return error("invalid_arguments", problems)
     try:
-        return render(tool.run(context, parsed), max_string=1500 if tool.name == "search_docs" else MAX_STRING)
+        result = tool.run(context, parsed)
+        if isinstance(result, Proposal):
+            return result
+        return render(result, max_string=1500 if tool.name == "search_docs" else MAX_STRING)
     except AppError as exc:
         return error(exc.code, exc.message)
     except Exception:
@@ -264,6 +306,15 @@ def find_rule(ctx: ToolContext, wanted: str) -> Any:
         return ctx.services.rules.get_rule(**ctx.who, rule_id=rule_id)
     rules = ctx.services.rules.list_rules(**ctx.who, limit=500)
     return _choose("rule", wanted, rules, lambda r: (r.id, r.name), "See list_rules.")
+
+
+def find_channels(ctx: ToolContext, wanted: list[str]) -> list[Any]:
+    channels = ctx.services.rules.list_integrations(**ctx.who)
+    found = [
+        _choose("notification channel", name, channels, lambda c: (c.id, c.name), "See list_notification_channels.")
+        for name in wanted
+    ]
+    return list({channel.id: channel for channel in found}.values())
 
 
 def find_team(ctx: ToolContext, wanted: str) -> Any:

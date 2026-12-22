@@ -1,6 +1,6 @@
 # AI assistant (Ask AI)
 
-**Ask AI** answers questions in the console. It uses the AI provider your organization chooses and pays for. It is off until an owner or admin sets one.
+**Ask AI** answers questions in the console, and prepares changes for you to confirm. It uses the AI provider your organization chooses and pays for. It is off until an owner or admin sets one.
 
 ## Turn it on
 
@@ -37,7 +37,7 @@ The button is hidden while the assistant is off, except for owners and admins, w
 
 ## What it can answer
 
-It answers as the signed-in user: it sees what that member's role and device groups allow, and nothing more. It only reads.
+It answers as the signed-in user: it sees what that member's role and device groups allow, and nothing more. Reading needs no confirmation.
 
 | Topic | Examples |
 | --- | --- |
@@ -48,6 +48,20 @@ It answers as the signed-in user: it sees what that member's role and device gro
 | How-to | How do I connect a device? |
 
 It has no access to: the device terminal, SSH users, Wi-Fi, passwords, tokens and keys, device logs, notification addresses, or a deployment's settings and environment variables.
+
+## What it can change
+
+Ask for a change in your own words: "Warn the Ops channel when a Berlin device is over 85% CPU for 10 minutes". The answer comes with a card that lists what will happen. **Nothing runs until you click Confirm.** Answering "yes" in the chat does not confirm.
+
+| Topic | Changes | Needs |
+| --- | --- | --- |
+| Rules | Create a rule on device metrics or for offline devices, change it, turn it on or off | `rule.create`, `rule.update` |
+| Alerts | Acknowledge alerts, silence them for a time, end a silence | `alert.acknowledge`, `alert.silence` |
+
+- A confirmed change runs with the rights the member has at that moment. If it is no longer possible, the card says why.
+- A card is valid for 10 minutes, works once, and only for the person who asked.
+- Every confirmed change is in the [audit log](audit-log.md) under the member's name, with `"via": "assistant"`.
+- Rules on application data are made in the rule editor.
 
 ## How-to answers
 
@@ -88,5 +102,8 @@ Prefix: `/api/v1/organizations/{organization_id}/assistant`
 | `GET` / `POST` | `/conversations` | `assistant.use` |
 | `GET` / `DELETE` | `/conversations/{id}` | `assistant.use`, own conversations only |
 | `POST` | `/conversations/{id}/messages` | `assistant.use`, own conversations only |
+| `POST` | `/actions/{id}/confirm`, `/actions/{id}/cancel` | `assistant.use` and what the change needs, own proposals only |
+
+An answer lists its proposals in `actions`. Confirming returns the proposal with `status` `done` or `failed` (and `error`). Errors: `409 action_expired`, `409 action_decided`.
 
 `POST …/messages` takes `{"content": "…"}` and returns when the answer is ready. A question that fails is not kept. Errors: `429 rate_limited`, `429 assistant_budget_exhausted`, `409 assistant_busy` (the previous question is still being answered), `409 assistant_not_available`, `429 assistant_overloaded`, and `424 assistant_provider_*` when the AI provider fails (424, so it does not count as a control plane error).

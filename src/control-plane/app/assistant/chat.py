@@ -11,17 +11,25 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.assistant.actions import new_action, to_view
 from app.assistant.limits import AnswerSlots
-from app.assistant.models import AssistantConversation, AssistantMessage, AssistantUsage
+from app.assistant.messages import ACTION_RESULT, append_messages, size_of, to_views, to_wire
+from app.assistant.models import AssistantAction, AssistantConversation, AssistantMessage, AssistantUsage
 from app.assistant.prompt import system_prompt
-from app.assistant.schemas import ConversationDetail, ConversationSummary, MessageView, QuestionRequest
+from app.assistant.schemas import (
+    ActionView,
+    ConversationDetail,
+    ConversationSummary,
+    MessageView,
+    QuestionRequest,
+)
 from app.assistant.settings import USE, AssistantSettingsService
 from app.assistant.tools import tools_for
-from app.assistant.tools.base import ToolContext, ToolServices, error, run_tool
+from app.assistant.tools.base import Proposal, ToolContext, ToolServices, clean, error, render, run_tool
 from app.authorization.service import AuthzService
 from app.core.config import Settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError
@@ -46,21 +54,16 @@ NO_ANSWER = "I could not find an answer. Try asking in a different way, or about
 _LAST_ROUND = " (No tool calls are left. Answer now with what you have, and say what is missing.)"
 
 
-def _clean(text: str) -> str:
-    """Without what PostgreSQL cannot store: NUL and half characters."""
-    return text.replace("\x00", "").encode("utf-8", "replace").decode()
-
-
 def _stored_call(call: ChatToolCall) -> dict[str, str]:
     """A call as it is kept and sent back. Providers refuse a history with broken names or arguments."""
     try:
-        given = json.loads(_clean(call.arguments))
+        given = json.loads(clean(call.arguments))
         # Written again without NaN and Infinity, which are not JSON.
         arguments = json.dumps(given, allow_nan=False) if isinstance(given, dict) else "{}"
     except ValueError:
         arguments = "{}"
     return {
-        "id": _clean(call.id)[:200],
+        "id": clean(call.id)[:200],
         "name": re.sub(r"[^A-Za-z0-9_-]", "_", call.name)[:64] or "unknown",
         "arguments": arguments,
     }
@@ -151,8 +154,12 @@ class ChatService:
         return ConversationDetail(
             **ConversationSummary.model_validate(row).model_dump(),
             busy=row.busy_until is not None and row.busy_until > datetime.now(UTC),
-            messages=to_views(messages),
+            messages=to_views(messages, self._cards(row.id)),
         )
+
+    def _cards(self, conversation_id: uuid.UUID) -> dict[str, ActionView]:
+        rows = self.session.scalars(select(AssistantAction).where(AssistantAction.conversation_id == conversation_id))
+        return {str(row.id): to_view(row) for row in rows}
 
     def delete(self, *, actor: User, organization_id: uuid.UUID, conversation_id: uuid.UUID) -> None:
         self._membership(actor, organization_id)
@@ -172,15 +179,20 @@ class ChatService:
         with self.slots.take(organization_id):
             busy_until = self._lock(conversation_id)
             try:
-                added = self._answer(actor, turn, conversation_id, question)
-                self._save(conversation_id, question.content, added)
+                added, actions = self._answer(actor, turn, conversation_id, question)
+                conversation = append_messages(self.session, conversation_id, added)
+                if not conversation.title:
+                    conversation.title = " ".join(question.content.split())[:80]
+                self.session.add_all(actions)
+                views = to_views(added, {str(action.id): to_view(action) for action in actions})
+                self.session.commit()
             except AppError:
                 ASSISTANT_ANSWERS.labels(result="failed").inc()
                 raise
             finally:
                 self._unlock(conversation_id, busy_until)
         ASSISTANT_ANSWERS.labels(result="answered").inc()
-        return to_views(added)
+        return views
 
     def _lock(self, conversation_id: uuid.UUID) -> datetime:
         now = datetime.now(UTC)
@@ -212,7 +224,8 @@ class ChatService:
 
     def _answer(
         self, actor: User, turn: _Turn, conversation_id: uuid.UUID, question: QuestionRequest
-    ) -> list[AssistantMessage]:
+    ) -> tuple[list[AssistantMessage], list[AssistantAction]]:
+        """The new messages and the changes proposed in them. Nothing is stored yet."""
         now = datetime.now(UTC)
         membership = self._membership(actor, turn.organization_id)
         tools = tools_for(self.authz.permission_ids_for_role(membership.role_id))
@@ -233,6 +246,7 @@ class ChatService:
             *self._history(conversation_id),
             to_wire(added[0]),
         ]
+        actions: list[AssistantAction] = []
         calls_left = MAX_TOOL_CALLS
         for round_ in range(1, MAX_ROUNDS + 1):
             reply = self._complete(turn, messages, specs)
@@ -242,7 +256,7 @@ class ChatService:
             step = [
                 AssistantMessage(
                     role="assistant",
-                    content=_clean(reply.content),
+                    content=clean(reply.content),
                     tool_calls=stored,
                     created_at=datetime.now(UTC),
                 )
@@ -252,14 +266,31 @@ class ChatService:
                 if calls_left > 0:
                     result = run_tool(tools.get(call.name), call.arguments, context)
                     calls_left -= 1
+                    if isinstance(result, Proposal):
+                        action = new_action(
+                            result,
+                            tool=call.name,
+                            organization_id=turn.organization_id,
+                            user_id=turn.user_id,
+                            conversation_id=conversation_id,
+                        )
+                        actions.append(action)
+                        result = render(
+                            {
+                                "status": "waiting_for_the_user_to_click_confirm",
+                                "action_id": action.id,
+                                "card": {"title": result.title, "fields": dict(result.fields)},
+                            }
+                        )
                 else:
                     result = error("too_many_tool_calls", "No tool calls are left for this question.")
                 step.append(
                     AssistantMessage(
                         role="tool",
-                        content=_clean(result),
+                        content=clean(result),
                         tool_call_id=kept["id"],
-                        tool_name=kept["name"],
+                        # The model may not write its own outcomes.
+                        tool_name=kept["name"] if kept["name"] != ACTION_RESULT else "unknown",
                         created_at=datetime.now(UTC),
                     )
                 )
@@ -272,11 +303,11 @@ class ChatService:
         added.append(
             AssistantMessage(
                 role="assistant",
-                content=_clean(reply.content).strip() or NO_ANSWER,
+                content=clean(reply.content).strip() or NO_ANSWER,
                 created_at=datetime.now(UTC),
             )
         )
-        return added
+        return added, actions
 
     def _complete(self, turn: _Turn, messages: list[dict[str, Any]], specs: list[dict[str, Any]]) -> ChatReply:
         self.session.commit()  # no database connection held while the provider answers
@@ -321,90 +352,38 @@ class ChatService:
     # ---- history ----------------------------------------------------------------
 
     def _history(self, conversation_id: uuid.UUID) -> list[dict[str, Any]]:
-        """Earlier questions and answers, the latest that fit. What tools returned is only kept for
-        the last question, where "which of those…" needs it, and only if it fits."""
+        """Earlier questions, answers and what became of proposals, the latest that fit. What other
+        tools returned is only kept for the last question, where "which of those…" needs it, and
+        only if it fits."""
+        is_spoken = or_(
+            AssistantMessage.tool_name == ACTION_RESULT,
+            and_(AssistantMessage.role != "tool", AssistantMessage.tool_calls.is_(None)),
+        )
         in_order = select(AssistantMessage).where(AssistantMessage.conversation_id == conversation_id)
         spoken = list(
             self.session.scalars(
-                in_order.where(AssistantMessage.role != "tool", AssistantMessage.tool_calls.is_(None))
-                .order_by(AssistantMessage.seq.desc())
-                .limit(HISTORY_MESSAGES)
+                in_order.where(is_spoken).order_by(AssistantMessage.seq.desc()).limit(HISTORY_MESSAGES)
             )
         )
         if not spoken:
             return []
-        last_question = max(row.seq for row in spoken if row.role == "user")
+        last_question = max((row.seq for row in spoken if row.role == "user"), default=0)
         last_turn = list(
             self.session.scalars(in_order.where(AssistantMessage.seq >= last_question).order_by(AssistantMessage.seq))
         )
-        if _size(last_turn) > HISTORY_CHARS:
-            last_turn = [row for row in last_turn if row.role != "tool" and not row.tool_calls]
-        size = _size(last_turn)
+        if size_of(last_turn) > HISTORY_CHARS:
+            last_turn = [
+                row for row in last_turn if row.tool_name == ACTION_RESULT or not (row.tool_calls or row.tool_call_id)
+            ]
+        size = size_of(last_turn)
         earlier: list[AssistantMessage] = []
         for row in spoken:
             if row.seq >= last_question:
                 continue
-            size += _size([row])
+            size += size_of([row])
             if size > HISTORY_CHARS:
                 break
             earlier.insert(0, row)
-        if earlier and earlier[0].role != "user":
+        while earlier and earlier[0].role != "user":
             earlier.pop(0)  # an answer whose question did not fit
         return [to_wire(row) for row in (*earlier, *last_turn)]
-
-    def _save(self, conversation_id: uuid.UUID, question: str, added: list[AssistantMessage]) -> None:
-        conversation = self.session.get(
-            AssistantConversation, conversation_id, with_for_update=True, populate_existing=True
-        )
-        if conversation is None:
-            raise NotFoundError("conversation_not_found", "This conversation was deleted.")
-        last = self.session.scalar(
-            select(func.max(AssistantMessage.seq)).where(AssistantMessage.conversation_id == conversation_id)
-        )
-        for seq, message in enumerate(added, start=(last or 0) + 1):
-            message.id = uuid.uuid4()
-            message.conversation_id = conversation_id
-            message.seq = seq
-            self.session.add(message)
-        if not conversation.title:
-            conversation.title = " ".join(question.split())[:80]
-        conversation.updated_at = datetime.now(UTC)
-        self.session.commit()
-
-
-def _size(rows: list[AssistantMessage]) -> int:
-    return sum(len(row.content) + len(str(row.tool_calls or "")) for row in rows)
-
-
-def to_wire(message: AssistantMessage) -> dict[str, Any]:
-    """A stored message in the shape of the provider's API."""
-    out: dict[str, Any] = {"role": message.role, "content": message.content}
-    if message.tool_calls:
-        out["tool_calls"] = [
-            {"id": call["id"], "type": "function", "function": {"name": call["name"], "arguments": call["arguments"]}}
-            for call in message.tool_calls
-        ]
-    if message.tool_call_id:
-        out["tool_call_id"] = message.tool_call_id
-    return out
-
-
-def to_views(messages: Any) -> list[MessageView]:
-    """What the console shows: questions and answers, each answer with the tools it used."""
-    views: list[MessageView] = []
-    used: list[str] = []
-    for message in messages:
-        if message.tool_calls:
-            used += [call["name"] for call in message.tool_calls]
-        elif message.role in ("user", "assistant"):
-            views.append(
-                MessageView(
-                    id=message.id,
-                    role=message.role,
-                    content=message.content,
-                    tools=list(dict.fromkeys(used)) if message.role == "assistant" else [],
-                    created_at=message.created_at,
-                )
-            )
-            used = []
-    return views

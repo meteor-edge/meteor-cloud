@@ -71,6 +71,19 @@ export type ConversationSummary = {
   updated_at: string;
 };
 
+/** A change the assistant prepared. Nothing runs until it is confirmed. */
+export type AssistantAction = {
+  id: string;
+  title: string;
+  fields: { label: string; value: string }[];
+  danger: boolean;
+  status: "pending" | "running" | "done" | "failed" | "cancelled" | "expired";
+  error: string | null;
+  /** Console page of what was changed, below /organizations/<id>. */
+  path: string | null;
+  expires_at: string;
+};
+
 export type AssistantMessage = {
   id: string;
   role: "user" | "assistant";
@@ -78,6 +91,8 @@ export type AssistantMessage = {
   content: string;
   /** Names of the tools an answer is based on. */
   tools: string[];
+  /** Changes proposed with an answer. */
+  actions: AssistantAction[];
   created_at: string;
 };
 
@@ -127,5 +142,18 @@ export function askAssistant(
   return apiRequest(`${base(organizationId)}/conversations/${conversationId}/messages`, {
     token,
     body,
+  });
+}
+
+/** Confirming runs the change as the signed-in user. A change that was refused comes back as "failed". */
+export function decideAction(
+  token: string,
+  organizationId: string,
+  actionId: string,
+  decision: "confirm" | "cancel",
+): Promise<AssistantAction> {
+  return apiRequest(`${base(organizationId)}/actions/${actionId}/${decision}`, {
+    token,
+    method: "POST",
   });
 }

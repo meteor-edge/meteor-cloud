@@ -46,7 +46,7 @@ setups do this).
 | Container registry | `registry_token.create/revoke`, `registry_token.use` (`outcome=failure` with `reason`: `revoked`, `expired`, `inactive`, `not_a_member`), `image.delete`, `image.access` (`outcome=denied`: a push or delete that was not allowed) |
 | Public apps | `endpoint.create/update/delete` |
 | Applications (data plane) | `application.create/update/delete` (permission changes included), `application.credential.create/rotate/revoke`, `application.credential.mint` (a device agent obtained a token for a deployed workload), `application.command.send` (operator command; recorded before the command is forwarded, with its name, idempotency key and target device). Tokens are never in the metadata |
-| AI assistant | `assistant.settings.update` (names of the changed fields; never the key) |
+| AI assistant | `assistant.settings.update` (names of the changed fields; never the key), `assistant.action.confirm` (tool, title, outcome). The change itself has its usual row. Both carry `"via": "assistant"` and the same `assistant_action_id` |
 
 Not recorded on purpose: reads, heartbeats, MQTT authentication of every connection (see the
 `MQTT_AUTH` metric instead), WireGuard reconnects with an unchanged key, and enrollment retries

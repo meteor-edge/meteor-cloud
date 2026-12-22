@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.adapters import chat_model, rate_limiter
 from app.applications.dependencies import get_data_plane_api
 from app.artifacts.dependencies import ArtifactSvc
+from app.assistant.actions import ActionService
 from app.assistant.chat import ChatService
 from app.assistant.docs_index import get_docs_index
 from app.assistant.limits import ANSWER_SLOTS, AnswerSlots
@@ -121,3 +122,12 @@ def get_chat_service(
 
 
 ChatSvc = Annotated[ChatService, Depends(get_chat_service)]
+
+
+def get_action_service(
+    session: Annotated[Session, Depends(get_db)], tools: Annotated[ToolServices, Depends(get_tool_services)]
+) -> ActionService:
+    return ActionService(session, tools=tools)
+
+
+ActionsSvc = Annotated[ActionService, Depends(get_action_service)]

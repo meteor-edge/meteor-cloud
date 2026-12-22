@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 from contextvars import ContextVar, Token
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _MAX_USER_AGENT = 512
 _MAX_IP = 64
@@ -30,6 +30,9 @@ class AuditRequestContext:
     # Set once a service wrote its own denied/failed audit row for this request, so the
     # generic "access.denied" row from the 403 handler is not a duplicate.
     denial_recorded: bool = False
+    # Merged into the metadata of every row of this request: what the change was made through
+    # when it was not the person's own click on the feature (the AI assistant).
+    metadata: dict[str, str] = field(default_factory=dict)
 
 
 _current: ContextVar[AuditRequestContext | None] = ContextVar("audit_request_context", default=None)
