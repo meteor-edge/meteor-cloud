@@ -100,15 +100,18 @@ backend stops at startup, so the console cannot sign in (`make seed` still works
 to PostgreSQL directly). `docker logs meteorcloud-backend-1` shows
 `Can't locate revision identified by '0017_os_update_phase'` (or another old revision).
 
-**Keep the data.** Only for a database at `0017_os_update_phase`, the end of the old chain: its
+**Keep the data.** Only for a database at `0009_export_format`, the end of the old chain: its
 schema is the same, so change the recorded revision. It should print `UPDATE 1`:
 
 ```bash
 docker exec -i meteorcloud-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
-UPDATE alembic_version SET version_num = '0001_initial' WHERE version_num = '0017_os_update_phase';
+UPDATE alembic_version SET version_num = '0001_initial' WHERE version_num = '0009_export_format';
 SQL
 make dev
 ```
+
+A database already at `0001_initial` from before this squash is not reported by the backend, but
+misses newer tables and columns: start it again.
 
 **Start again.** For any other old revision, or when the data does not matter. This deletes all local
 PostgreSQL data, so real devices must be enrolled again:

@@ -2,9 +2,9 @@
 
 Revision ID: 0001_initial
 Revises:
-Create Date: 2026-12-10 00:00:00.000000
+Create Date: 2026-12-22 00:00:00.000000
 
-Squashed from the former 0001-0017 chain (no production installs existed). For a database
+Squashed from the former 0001-0009 chain (no production installs existed). For a database
 that still has that chain, see docs/development.md.
 
 The catalog is frozen here rather than read from app.authorization: a migration must do
@@ -107,6 +107,13 @@ PERMISSIONS: tuple[tuple[str, str, str, str], ...] = (
     ("endpoint", "update", "Update endpoints", "Change or disable public application endpoints."),
     ("enrollment_key", "manage", "Manage enrollment API keys", "Create and revoke enrollment API keys."),
     ("enrollment_key", "read", "View enrollment API keys", "List enrollment API keys."),
+    (
+        "export",
+        "manage",
+        "Manage data exports",
+        "Add buckets with their keys, and create, switch on, pause and delete exports of app data.",
+    ),
+    ("export", "read", "View data exports", "See where app data is exported, and each export's status."),
     ("image", "delete", "Delete images", "Delete container images from the organization's registry."),
     ("image", "push", "Push images", "Push container images to the organization's registry."),
     ("image", "read", "View images", "List and pull container images."),
@@ -193,6 +200,8 @@ SYSTEM_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "endpoint.update",
         "enrollment_key.manage",
         "enrollment_key.read",
+        "export.manage",
+        "export.read",
         "image.delete",
         "image.push",
         "image.read",
@@ -260,6 +269,8 @@ SYSTEM_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "endpoint.update",
         "enrollment_key.manage",
         "enrollment_key.read",
+        "export.manage",
+        "export.read",
         "image.delete",
         "image.push",
         "image.read",
@@ -301,6 +312,7 @@ SYSTEM_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "endpoint.delete",
         "endpoint.read",
         "endpoint.update",
+        "export.read",
         "image.read",
         "mqtt.test",
         "organization.read",
@@ -337,6 +349,7 @@ SYSTEM_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "endpoint.delete",
         "endpoint.read",
         "endpoint.update",
+        "export.read",
         "image.push",
         "image.read",
         "integration.manage",
@@ -357,6 +370,7 @@ SYSTEM_ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "device_group.read",
         "device_type.read",
         "endpoint.read",
+        "export.read",
         "image.read",
         "organization.read",
         "rule.read",
@@ -427,6 +441,23 @@ def _seed_authorization_catalog() -> None:
 
 
 def upgrade() -> None:
+    op.create_table(
+        "app_certificates",
+        sa.Column("domain", sa.String(length=255), nullable=False),
+        sa.Column("ready", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+        sa.Column("checked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("attempts", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.PrimaryKeyConstraint("domain"),
+    )
+    op.create_table(
+        "device_public_ids",
+        sa.Column("public_id", sa.String(length=16), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.PrimaryKeyConstraint("public_id"),
+    )
     op.create_table(
         "permissions",
         sa.Column("resource", sa.String(length=64), nullable=False),
@@ -499,6 +530,8 @@ def upgrade() -> None:
         sa.Column("description", sa.Text(), nullable=True),
         sa.Column("enabled", sa.Boolean(), server_default=sa.text("true"), nullable=False),
         sa.Column("permissions", postgresql.JSONB(astext_type=sa.Text()), server_default="{}", nullable=False),
+        sa.Column("rate_limit_per_second", sa.Integer(), nullable=True),
+        sa.Column("rate_limit_burst", sa.Integer(), nullable=True),
         sa.Column("created_by_user_id", sa.UUID(), nullable=True),
         sa.Column("id", sa.UUID(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
@@ -632,6 +665,14 @@ def upgrade() -> None:
     )
     op.create_index("ix_device_groups_organization_id", "device_groups", ["organization_id"], unique=False)
     op.create_table(
+        "device_type_catalog_offers",
+        sa.Column("organization_id", sa.UUID(), nullable=False),
+        sa.Column("key", sa.String(length=120), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("organization_id", "key"),
+    )
+    op.create_table(
         "device_types",
         sa.Column("organization_id", sa.UUID(), nullable=False),
         sa.Column("name", sa.String(length=120), nullable=False),
@@ -640,6 +681,8 @@ def upgrade() -> None:
         sa.Column("manufacturer", sa.String(length=120), nullable=True),
         sa.Column("model", sa.String(length=120), nullable=True),
         sa.Column("architecture", sa.String(length=64), nullable=True),
+        sa.Column("family", sa.String(length=32), nullable=True),
+        sa.Column("badge", sa.String(length=6), nullable=True),
         sa.Column("capabilities", postgresql.JSONB(astext_type=sa.Text()), server_default="{}", nullable=False),
         sa.Column("metadata", postgresql.JSONB(astext_type=sa.Text()), server_default="{}", nullable=False),
         sa.Column("id", sa.UUID(), nullable=False),
@@ -651,6 +694,31 @@ def upgrade() -> None:
         sa.UniqueConstraint("organization_id", "slug", name="uq_device_types_org_slug"),
     )
     op.create_index("ix_device_types_organization_id", "device_types", ["organization_id"], unique=False)
+    op.create_table(
+        "export_destinations",
+        sa.Column("organization_id", sa.UUID(), nullable=False),
+        sa.Column("name", sa.String(length=120), nullable=False),
+        sa.Column("kind", sa.String(length=16), server_default="s3", nullable=False),
+        sa.Column("endpoint_url", sa.String(length=2048), nullable=False),
+        sa.Column("region", sa.String(length=64), nullable=False),
+        sa.Column("bucket", sa.String(length=63), nullable=False),
+        sa.Column("prefix", sa.String(length=512), server_default="", nullable=False),
+        sa.Column("path_style", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+        sa.Column("access_key_id", sa.String(length=256), nullable=False),
+        sa.Column("secret_sealed", sa.LargeBinary(), nullable=False),
+        sa.Column("last_tested_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_test_ok", sa.Boolean(), nullable=True),
+        sa.Column("last_test_error", sa.Text(), nullable=True),
+        sa.Column("created_by_user_id", sa.UUID(), nullable=True),
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["created_by_user_id"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("organization_id", "name", name="uq_export_destinations_org_name"),
+    )
+    op.create_index("ix_export_destinations_organization_id", "export_destinations", ["organization_id"], unique=False)
     op.create_table(
         "notification_integrations",
         sa.Column("organization_id", sa.UUID(), nullable=False),
@@ -832,6 +900,40 @@ def upgrade() -> None:
         "ix_container_images_organization_id_digest", "container_images", ["organization_id", "digest"], unique=False
     )
     op.create_table(
+        "data_exports",
+        sa.Column("organization_id", sa.UUID(), nullable=False),
+        sa.Column("destination_id", sa.UUID(), nullable=False),
+        sa.Column("name", sa.String(length=120), nullable=False),
+        sa.Column("application_ids", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False),
+        sa.Column("streams", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False),
+        sa.Column("schedule", sa.String(length=16), server_default="hourly", nullable=False),
+        sa.Column("format", sa.String(length=16), server_default="parquet", nullable=False),
+        sa.Column("columns", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False),
+        sa.Column("include_data", sa.Boolean(), server_default=sa.text("true"), nullable=False),
+        sa.Column("hash_salt", sa.String(length=64), server_default="", nullable=False),
+        sa.Column("state", sa.String(length=16), server_default="draft", nullable=False),
+        sa.Column("start_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("exported_until", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("generation", sa.Integer(), server_default="0", nullable=False),
+        sa.Column("last_success_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_error", sa.Text(), nullable=True),
+        sa.Column("last_error_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("rows_total", sa.BigInteger(), server_default="0", nullable=False),
+        sa.Column("bytes_total", sa.BigInteger(), server_default="0", nullable=False),
+        sa.Column("files_total", sa.BigInteger(), server_default="0", nullable=False),
+        sa.Column("created_by_user_id", sa.UUID(), nullable=True),
+        sa.Column("id", sa.UUID(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["created_by_user_id"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["destination_id"], ["export_destinations.id"], ondelete="RESTRICT"),
+        sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("organization_id", "name", name="uq_data_exports_org_name"),
+    )
+    op.create_index("ix_data_exports_destination_id", "data_exports", ["destination_id"], unique=False)
+    op.create_index("ix_data_exports_organization_id", "data_exports", ["organization_id"], unique=False)
+    op.create_table(
         "deployments",
         sa.Column("organization_id", sa.UUID(), nullable=False),
         sa.Column("artifact_id", sa.UUID(), nullable=False),
@@ -1000,6 +1102,7 @@ def upgrade() -> None:
         "devices",
         sa.Column("organization_id", sa.UUID(), nullable=False),
         sa.Column("name", sa.String(length=255), nullable=False),
+        sa.Column("public_id", sa.String(length=16), nullable=False),
         sa.Column("device_type_id", sa.UUID(), nullable=True),
         sa.Column("device_group_id", sa.UUID(), nullable=True),
         sa.Column("is_enabled", sa.Boolean(), server_default="true", nullable=False),
@@ -1036,9 +1139,13 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["device_group_id"], ["device_groups.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["device_type_id"], ["device_types.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(
+            ["public_id"], ["device_public_ids.public_id"], name="fk_devices_public_id", ondelete="RESTRICT"
+        ),
         sa.ForeignKeyConstraint(["registration_token_id"], ["registration_tokens.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("credential_hash", name="uq_devices_credential_hash"),
+        sa.UniqueConstraint("public_id", name="uq_devices_public_id"),
     )
     op.create_index("ix_devices_org_device_group_id", "devices", ["organization_id", "device_group_id"], unique=False)
     op.create_index("ix_devices_org_device_type_id", "devices", ["organization_id", "device_type_id"], unique=False)
@@ -1543,6 +1650,9 @@ def downgrade() -> None:
     op.drop_index("ix_deployments_org_status", table_name="deployments")
     op.drop_index("ix_deployments_artifact_id", table_name="deployments")
     op.drop_table("deployments")
+    op.drop_index("ix_data_exports_organization_id", table_name="data_exports")
+    op.drop_index("ix_data_exports_destination_id", table_name="data_exports")
+    op.drop_table("data_exports")
     op.drop_index("ix_container_images_organization_id_digest", table_name="container_images")
     op.drop_table("container_images")
     op.drop_index("ix_artifact_device_types_device_type_id", table_name="artifact_device_types")
@@ -1568,8 +1678,11 @@ def downgrade() -> None:
     op.drop_table("organization_previous_slugs")
     op.drop_index("ix_notification_integrations_organization_id", table_name="notification_integrations")
     op.drop_table("notification_integrations")
+    op.drop_index("ix_export_destinations_organization_id", table_name="export_destinations")
+    op.drop_table("export_destinations")
     op.drop_index("ix_device_types_organization_id", table_name="device_types")
     op.drop_table("device_types")
+    op.drop_table("device_type_catalog_offers")
     op.drop_index("ix_device_groups_organization_id", table_name="device_groups")
     op.drop_table("device_groups")
     op.drop_index("ix_audit_events_resource", table_name="audit_events")
@@ -1594,3 +1707,5 @@ def downgrade() -> None:
     op.drop_index("ix_platform_event_outbox_created_at", table_name="platform_event_outbox")
     op.drop_table("platform_event_outbox")
     op.drop_table("permissions")
+    op.drop_table("device_public_ids")
+    op.drop_table("app_certificates")
