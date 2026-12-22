@@ -66,25 +66,25 @@ class ToolContext:
         return {"actor": self.actor, "organization_id": self.organization_id}
 
     @property
-    def _membership(self) -> Any:
+    def membership(self) -> Any:
         return self.services.authz.require_membership(user_id=self.actor.id, organization_id=self.organization_id)
 
     @property
     def permissions(self) -> frozenset[str]:
-        return self.services.authz.permission_ids_for_role(self._membership.role_id)
+        return self.services.authz.permission_ids_for_role(self.membership.role_id)
 
     def require(self, permission: str, device_group_id: uuid.UUID | None = None) -> None:
         """For proposals: what the service will check, before the person sees a card that must fail."""
-        self.services.authz.require(self._membership, permission, device_group_id=device_group_id)
+        self.services.authz.require(self.membership, permission, device_group_id=device_group_id)
 
     def require_role(self, permission: str) -> None:
         """The role only, before it is known which device group this is about."""
-        self.services.authz.require_role_permission(self._membership, permission)
+        self.services.authz.require_role_permission(self.membership, permission)
 
     @property
     def sees_all_devices(self) -> bool:
         """False for a member limited to some device groups."""
-        return self.services.authz.scope_for(self._membership).mode == "organization"
+        return self.services.authz.scope_for(self.membership).mode == "organization"
 
 
 class ToolArgs(BaseModel):

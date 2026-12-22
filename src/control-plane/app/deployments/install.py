@@ -133,6 +133,16 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
     return validate_workload_spec(kind, spec)
 
 
+def own_settings(artifact: Artifact, overrides: dict[str, Any]) -> dict[str, Any]:
+    """The overrides that differ from the artifact's defaults. Redeploying an app stores all its settings."""
+    try:
+        defaults = effective_spec(artifact, {}, sorted((artifact.spec or {}).get("secret_env") or []))
+    except ValidationAppError:
+        return dict(overrides)
+    # An empty setting and one that is not there are the same.
+    return {name: value for name, value in overrides.items() if (value or None) != (defaults.get(name) or None)}
+
+
 def _os_update_source(artifact: Artifact, spec: dict[str, Any]) -> None:
     """Check that the engine fits where the update is; a Kairos image goes into the spec."""
     if not spec.get("artifact_name"):

@@ -47,7 +47,7 @@ It answers as the signed-in user: it sees what that member's role and device gro
 | Organization | Who are the admins? What can my role do? Who changed the rules yesterday (owners and admins)? |
 | How-to | How do I connect a device? |
 
-It has no access to: the device terminal, SSH users, Wi-Fi, passwords, tokens and keys, device logs, notification addresses, or a deployment's settings and environment variables.
+It has no access to: the device terminal, SSH users, Wi-Fi, passwords, tokens and keys, device logs, notification addresses, or the values of a deployment's settings, environment variables and secrets.
 
 ## What it can change
 
@@ -74,7 +74,8 @@ Ask for a change in your own words: "Warn the Ops channel when a Berlin device i
 - Every confirmed change is in the [audit log](audit-log.md) under the member's name, with `"via": "assistant"`.
 - Risky changes, such as a shutdown or a delete, have a red card.
 - The card of a new deployment lists the version each device has now and the devices left out. If that changes before you confirm, nothing runs.
-- Devices that run the artifact with their own settings or secrets keep them. When these differ between devices, each needs its own deployment. New settings, secret values and public addresses are given on the Deployments page.
+- Without a version, the newest one made for the device types of these devices is taken.
+- Devices that run the artifact with their own settings or secrets keep them. The card, and so the AI provider, gets their names, not their values. When these differ between devices, each needs its own deployment. New settings, secret values and public addresses are given on the Deployments page.
 - Orders to a device wait until it is in contact, as when given on its page. The card says when the device is not online.
 - The secret of a new registration token is shown once, to you. It is not stored in the chat, and the AI provider never gets it.
 - People without an account are added on the Members page, where they get a first password.
