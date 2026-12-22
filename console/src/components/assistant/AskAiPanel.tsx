@@ -1,0 +1,392 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowUp, History, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Link, useLocation } from "react-router-dom";
+
+import {
+  askAssistant,
+  createConversation,
+  deleteConversation,
+  getConversation,
+  listConversations,
+  type AssistantMessage,
+  type Conversation,
+} from "@/api/assistant";
+import { ApiError } from "@/api/http";
+import { useAuth } from "@/auth/AuthContext";
+import { Markdown } from "@/components/assistant/Markdown";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+const EXAMPLES = [
+  "How many devices are online?",
+  "Which devices have CPU over 80%?",
+  "Which alerts are firing now?",
+  "How do I connect a device?",
+];
+
+type Props = {
+  organizationId: string;
+  /** False: no provider key yet. Only shown to people who can add one. */
+  available: boolean;
+  open: boolean;
+  onClose: () => void;
+};
+
+/** The Ask AI side panel. It stays mounted while closed, so an answer is not lost. */
+export function AskAiPanel({ organizationId, available, open, onClose }: Props) {
+  const { token } = useAuth();
+  const { pathname } = useLocation();
+  const queryClient = useQueryClient();
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [draft, setDraft] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+
+  const conversationKey = (id: string | null) => ["assistant-conversation", organizationId, id];
+  const conversation = useQuery({
+    queryKey: conversationKey(conversationId),
+    queryFn: () => getConversation(token!, organizationId, conversationId!),
+    enabled: Boolean(token && conversationId),
+    // Being answered in another tab.
+    refetchInterval: (query) => (query.state.data?.busy ? 3000 : false),
+  });
+
+  const ask = useMutation({
+    mutationFn: async (content: string) => {
+      let id = conversationId;
+      if (!id) {
+        const created = await createConversation(token!, organizationId);
+        id = created.id;
+        queryClient.setQueryData<Conversation>(conversationKey(id), {
+          ...created,
+          busy: false,
+          messages: [],
+        });
+        setConversationId(id);
+      }
+      const answer = await askAssistant(token!, organizationId, id, {
+        content,
+        page: pathname.length <= 300 ? pathname : undefined,
+      });
+      return { id, messages: answer.messages };
+    },
+    onSuccess: async ({ id, messages }) => {
+      // A refetch that began while the question was open must not overwrite the answer.
+      await queryClient.cancelQueries({ queryKey: conversationKey(id) });
+      queryClient.setQueryData<Conversation>(conversationKey(id), (old) => {
+        if (!old) return old;
+        const added = new Set(messages.map((message) => message.id));
+        return {
+          ...old,
+          busy: false,
+          messages: [...old.messages.filter((message) => !added.has(message.id)), ...messages],
+        };
+      });
+      void queryClient.invalidateQueries({ queryKey: ["assistant-conversations", organizationId] });
+    },
+    onError: (_error, content) => {
+      // The server keeps no failed question: give it back to try again.
+      setDraft((current) => current || content);
+    },
+  });
+
+  const messages = conversation.data?.messages ?? [];
+  const waiting = ask.isPending || Boolean(conversation.data?.busy);
+
+  useEffect(() => {
+    if (open && available && !showHistory) input.current?.focus();
+  }, [open, available, showHistory]);
+
+  useEffect(() => {
+    if (open && !showHistory) end.current?.scrollIntoView?.({ block: "end" });
+  }, [open, showHistory, messages.length, waiting]);
+
+  function send(content: string) {
+    const question = content.trim();
+    if (!question || waiting) return;
+    setDraft("");
+    ask.mutate(question);
+  }
+
+  function show(id: string | null) {
+    ask.reset();
+    setConversationId(id);
+    setShowHistory(false);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // Enter also ends a word in Chinese or Japanese input: that must not send.
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      send(draft);
+    }
+  }
+
+  if (!open) return null;
+
+  return (
+    <aside
+      aria-label="Ask AI"
+      className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-border bg-background shadow-xl sm:w-[26rem]"
+      onKeyDown={(event) => event.key === "Escape" && onClose()}
+    >
+      <div className="flex items-center gap-1 border-b border-border px-4 py-3">
+        <Sparkles className="size-4 shrink-0 text-link" aria-hidden />
+        <h2 className="mr-auto pl-1 font-semibold">Ask AI</h2>
+        {available && (
+          <>
+            <IconButton label="New chat" disabled={ask.isPending} onClick={() => show(null)}>
+              <Plus className="size-4" aria-hidden />
+            </IconButton>
+            <IconButton
+              label="Earlier chats"
+              pressed={showHistory}
+              disabled={ask.isPending}
+              onClick={() => setShowHistory((shown) => !shown)}
+            >
+              <History className="size-4" aria-hidden />
+            </IconButton>
+          </>
+        )}
+        <IconButton label="Close Ask AI" onClick={onClose}>
+          <X className="size-4" aria-hidden />
+        </IconButton>
+      </div>
+
+      {!available ? (
+        <div className="space-y-3 p-4 text-sm">
+          <p>
+            Ask AI answers questions about your devices, alerts and deployments. It needs an API key
+            of an AI provider first.
+          </p>
+          <Button asChild size="sm">
+            <Link to={`/organizations/${organizationId}/assistant`}>Set up Ask AI</Link>
+          </Button>
+        </div>
+      ) : showHistory ? (
+        <ConversationList
+          organizationId={organizationId}
+          current={conversationId}
+          onOpen={show}
+          onDeleted={(id) => id === conversationId && setConversationId(null)}
+        />
+      ) : (
+        <>
+          <div
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+            role="log"
+            aria-label="Conversation"
+          >
+            {conversation.isError && !messages.length && (
+              <p role="alert" className="text-sm text-destructive">
+                {messageOf(conversation.error)}
+              </p>
+            )}
+            {conversationId && conversation.isPending && (
+              <p className="text-sm text-muted-foreground">Loading…</p>
+            )}
+            {!messages.length && !waiting && !conversation.isLoading && !conversation.isError && (
+              <Welcome onPick={send} />
+            )}
+            {messages.map((message) => (
+              <Message key={message.id} message={message} />
+            ))}
+            {ask.isPending && <Question text={ask.variables} />}
+            {waiting && (
+              <p className="animate-pulse text-sm text-muted-foreground" role="status">
+                Thinking…
+              </p>
+            )}
+            {ask.isError && (
+              <p role="alert" className="text-sm text-destructive">
+                {messageOf(ask.error)}
+              </p>
+            )}
+            <div ref={end} />
+          </div>
+          <form
+            className="border-t border-border p-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              send(draft);
+            }}
+          >
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={input}
+                aria-label="Your question"
+                className="max-h-40 min-h-11 flex-1 resize-none rounded-md border border-input bg-field px-3 py-2 text-sm [field-sizing:content] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                rows={1}
+                maxLength={4000}
+                placeholder="Ask about your fleet"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={onKeyDown}
+              />
+              <Button
+                type="submit"
+                aria-label="Send"
+                className="h-11 px-3"
+                disabled={!draft.trim() || waiting}
+              >
+                <ArrowUp className="size-4" aria-hidden />
+              </Button>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Answers can be wrong. Questions and the data they need go to your organization&apos;s
+              AI provider.
+            </p>
+          </form>
+        </>
+      )}
+    </aside>
+  );
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof ApiError
+    ? error.message
+    : "The answer did not arrive. Check your connection and try again.";
+}
+
+function IconButton({
+  label,
+  pressed,
+  ...props
+}: { label: string; pressed?: boolean } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="px-2"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      {...props}
+    />
+  );
+}
+
+function Welcome({ onPick }: { onPick: (question: string) => void }) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Ask about your devices, alerts and deployments, or how something works.
+      </p>
+      <ul className="space-y-2">
+        {EXAMPLES.map((example) => (
+          <li key={example}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full justify-start font-normal"
+              onClick={() => onPick(example)}
+            >
+              {example}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Question({ text }: { text: string }) {
+  return (
+    <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-3 py-2 text-sm">
+      {text}
+    </p>
+  );
+}
+
+function Message({ message }: { message: AssistantMessage }) {
+  if (message.role === "user") return <Question text={message.content} />;
+  return (
+    <div className="space-y-1">
+      <Markdown text={message.content} />
+      {message.tools.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Looked at: {message.tools.map(toolLabel).join(", ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** "list_device_groups" as "device groups". */
+function toolLabel(name: string): string {
+  if (name === "who_am_i") return "your role";
+  return name.replace(/^(list|get|find|search)_/, "").replace(/_/g, " ");
+}
+
+function ConversationList({
+  organizationId,
+  current,
+  onOpen,
+  onDeleted,
+}: {
+  organizationId: string;
+  current: string | null;
+  onOpen: (id: string) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const { token } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = ["assistant-conversations", organizationId];
+  const conversations = useQuery({
+    queryKey,
+    queryFn: () => listConversations(token!, organizationId),
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => deleteConversation(token!, organizationId, id),
+    onSuccess: (_result, id) => {
+      onDeleted(id);
+      return queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
+  const error = conversations.error ?? remove.error;
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-2">
+      {error && (
+        <p role="alert" className="p-2 text-sm text-destructive">
+          {messageOf(error)}
+        </p>
+      )}
+      {conversations.isPending && <p className="p-2 text-sm text-muted-foreground">Loading…</p>}
+      {conversations.data?.length === 0 && (
+        <p className="p-2 text-sm text-muted-foreground">No earlier chats.</p>
+      )}
+      <ul>
+        {conversations.data?.map((item) => (
+          <li key={item.id} className="flex items-center gap-1">
+            <button
+              type="button"
+              className={cn(
+                "min-w-0 flex-1 rounded-md px-3 py-2 text-left hover:bg-secondary",
+                item.id === current && "bg-secondary",
+              )}
+              onClick={() => onOpen(item.id)}
+            >
+              <span className="block truncate text-sm">{item.title}</span>
+              <span className="text-xs text-muted-foreground">
+                {new Date(item.updated_at).toLocaleString()}
+              </span>
+            </button>
+            <IconButton
+              label={`Delete ${item.title}`}
+              disabled={remove.isPending}
+              onClick={() => remove.mutate(item.id)}
+            >
+              <Trash2 className="size-4" aria-hidden />
+            </IconButton>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

@@ -1,16 +1,34 @@
+import { lazy, Suspense, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 
+import { useAssistantStatus } from "@/components/assistant/useAssistantStatus";
 import { Header } from "@/components/Header";
 import { Sidebar } from "@/components/Sidebar";
+import { useOrganizationContext } from "@/context/OrganizationContext";
 import { resolveDocsBaseUrl } from "@/lib/docsUrl";
 import { cn } from "@/lib/utils";
 
+const AskAiPanel = lazy(() =>
+  import("@/components/assistant/AskAiPanel").then((module) => ({ default: module.AskAiPanel })),
+);
+
 export function AppLayout() {
+  const organizationId = useOrganizationContext().selectedOrganization?.id;
+  const status = useAssistantStatus(organizationId);
+  const [askAiOpen, setAskAiOpen] = useState(false);
+  const canAskAi = Boolean(status && (status.available || status.can_manage));
+
   return (
     <div className="flex min-h-screen">
       <Sidebar />
-      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
-        <Header />
+      <div
+        className={cn(
+          "flex min-h-screen min-w-0 flex-1 flex-col",
+          // Beside the page where there is room, over it where there is not.
+          canAskAi && askAiOpen && "xl:pr-[26rem]",
+        )}
+      >
+        <Header onAskAi={canAskAi ? () => setAskAiOpen((open) => !open) : undefined} />
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8">
           <Outlet />
         </main>
@@ -38,6 +56,17 @@ export function AppLayout() {
           </div>
         </footer>
       </div>
+      {organizationId && status && canAskAi && (
+        <Suspense>
+          <AskAiPanel
+            key={organizationId}
+            organizationId={organizationId}
+            available={status.available}
+            open={askAiOpen}
+            onClose={() => setAskAiOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

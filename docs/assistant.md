@@ -29,6 +29,12 @@ ASSISTANT_ALLOWED_PRIVATE_HOSTS=ollama.internal,10.0.0.5
 
 Requests do not use `HTTPS_PROXY`.
 
+## Use it
+
+Click **Ask AI** at the top of any page. It knows which page you have open, so "why is this device offline?" works on a device's page. Under each answer it says what it looked at, and links lead to console pages and the documentation. The clock icon opens your earlier chats.
+
+The button is hidden while the assistant is off, except for owners and admins, who are taken to the settings.
+
 ## What it can answer
 
 It answers as the signed-in user: it sees what that member's role and device groups allow, and nothing more. It only reads.

@@ -63,3 +63,69 @@ export function testAssistantSettings(
 ): Promise<{ ok: boolean; error: string | null }> {
   return apiRequest(`${base(organizationId)}/settings/test`, { token, body });
 }
+
+export type ConversationSummary = {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AssistantMessage = {
+  id: string;
+  role: "user" | "assistant";
+  /** Markdown for an answer, plain text for a question. */
+  content: string;
+  /** Names of the tools an answer is based on. */
+  tools: string[];
+  created_at: string;
+};
+
+export type Conversation = ConversationSummary & { busy: boolean; messages: AssistantMessage[] };
+
+/** The signed-in user's own conversations, latest first. */
+export function listConversations(
+  token: string,
+  organizationId: string,
+): Promise<ConversationSummary[]> {
+  return apiRequest(`${base(organizationId)}/conversations`, { token });
+}
+
+export function createConversation(
+  token: string,
+  organizationId: string,
+): Promise<ConversationSummary> {
+  return apiRequest(`${base(organizationId)}/conversations`, { token, method: "POST" });
+}
+
+export function getConversation(
+  token: string,
+  organizationId: string,
+  conversationId: string,
+): Promise<Conversation> {
+  return apiRequest(`${base(organizationId)}/conversations/${conversationId}`, { token });
+}
+
+export function deleteConversation(
+  token: string,
+  organizationId: string,
+  conversationId: string,
+): Promise<void> {
+  return apiRequest(`${base(organizationId)}/conversations/${conversationId}`, {
+    token,
+    method: "DELETE",
+  });
+}
+
+/** Resolves when the answer is ready, with the question and the answer. `page` is the open page's path. */
+export function askAssistant(
+  token: string,
+  organizationId: string,
+  conversationId: string,
+  body: { content: string; page?: string },
+): Promise<{ messages: AssistantMessage[] }> {
+  return apiRequest(`${base(organizationId)}/conversations/${conversationId}/messages`, {
+    token,
+    body,
+  });
+}
