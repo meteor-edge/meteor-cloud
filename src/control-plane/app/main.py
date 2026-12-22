@@ -19,6 +19,7 @@ from app.applications.router import router as applications_router
 from app.artifacts.public_router import router as public_os_images_router
 from app.artifacts.router import router as artifacts_router
 from app.artifacts.stack_push_router import router as stack_push_router
+from app.assistant.retention import run_assistant_retention
 from app.assistant.router import router as assistant_router
 from app.audit.denials import record_forbidden
 from app.audit.router import router as audit_router
@@ -83,8 +84,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     certificates: asyncio.Task[None] | None = None
     if checks_enabled(settings):
         certificates = asyncio.create_task(run_certificate_checks())
+    assistant_retention = asyncio.create_task(run_assistant_retention())
     yield
-    for task in (sweeper, relay, reconciler, certificates):
+    for task in (sweeper, relay, reconciler, certificates, assistant_retention):
         if task is not None:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

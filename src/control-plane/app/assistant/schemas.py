@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
@@ -70,3 +72,50 @@ class SettingsResponse(BaseModel):
 class ProviderTestResult(BaseModel):
     ok: bool
     error: str | None = None
+
+
+# ---- conversations --------------------------------------------------------------
+
+
+class ConversationSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class MessageView(BaseModel):
+    id: uuid.UUID
+    role: Literal["user", "assistant"]
+    # Markdown for an answer, plain text for a question.
+    content: str
+    # What the answer is based on: the names of the tools it used.
+    tools: list[str] = Field(default_factory=list)
+    created_at: datetime
+
+
+class ConversationDetail(ConversationSummary):
+    # A question is being answered now, for example in another tab.
+    busy: bool
+    messages: list[MessageView]
+
+
+class QuestionRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    content: str = Field(min_length=1, max_length=4000)
+    # The console page the user has open, so "this device" means something.
+    page: str | None = Field(default=None, max_length=300, pattern=r"^/[A-Za-z0-9/_.\-]*$")
+
+    @field_validator("content")
+    @classmethod
+    def _storable(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("must not contain NUL characters")
+        return value
+
+
+class AnswerResponse(BaseModel):
+    messages: list[MessageView]

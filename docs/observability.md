@@ -60,6 +60,8 @@ Counters are summed across API replicas; fleet gauges are the same on every repl
 | | `meteorcloud_agent_heartbeats_total` | |
 | | `meteorcloud_rate_limited_total` | limiter |
 | | `meteorcloud_auth_logins_total` | result |
+| Ask AI | `meteorcloud_assistant_answers_total` | result: answered, failed |
+| | `meteorcloud_assistant_tokens_total` | kind: prompt, completion |
 | Deploy | `meteorcloud_deployments_created_total` | strategy |
 | | `meteorcloud_deployments_finished_total`, `meteorcloud_deployment_device_results_total` | status |
 | | `meteorcloud_deployments` | status: in_progress, paused |

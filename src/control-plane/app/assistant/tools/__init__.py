@@ -1,0 +1,15 @@
+"""The assistant's tools. Each calls a domain service as the signed-in user.
+
+Left out on purpose: shell, SSH users and passwords, Wi-Fi, credential rotation, organization
+delete, data export keys, enrollment API keys, application credentials and device logs.
+"""
+
+from app.assistant.tools import fleet, operations, organization
+from app.assistant.tools.base import Tool
+
+ALL_TOOLS: tuple[Tool, ...] = (*organization.TOOLS, *fleet.TOOLS, *operations.TOOLS)
+
+
+def tools_for(permissions: frozenset[str]) -> dict[str, Tool]:
+    """The tools a role can use, by name. Always in the same order, so providers can cache the prompt."""
+    return {tool.name: tool for tool in ALL_TOOLS if tool.permission is None or tool.permission in permissions}

@@ -14,20 +14,9 @@ from app.core.exceptions import AppError
 from app.core.secretbox import SecretBoxError, unseal
 from app.tenancy.models import OrganizationRole
 from tests.assistant.fakes import ScriptedChatModel, text
-from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.conftest import add_member, auth_header, create_user
 
 KEY = "sk-test-0123456789abcdWXYZ"
-
-
-@pytest.fixture
-def org(db_session: Session):
-    owner = create_user(db_session, email="owner@example.com")
-    return create_org_with_owner(db_session, owner)[0]
-
-
-@pytest.fixture
-def owner(client: TestClient, org) -> dict[str, str]:
-    return auth_header(client, "owner@example.com")
 
 
 def _url(org, path: str = "settings") -> str:
@@ -149,7 +138,7 @@ def test_removing_the_key_of_a_hosted_provider_turns_it_off(client: TestClient, 
 
 def test_provider_test_uses_typed_then_saved_settings(client: TestClient, org, owner) -> None:
     model = ScriptedChatModel(
-        text("OK"), AppError("assistant_provider_auth", "The AI provider refused the API key.", status_code=502)
+        text("OK"), AppError("assistant_provider_auth", "The AI provider refused the API key.", status_code=424)
     ).install(client)
     typed = client.post(_url(org, "settings/test"), headers=owner, json={"api_key": KEY, "model": "m1"})
     assert typed.json() == {"ok": True, "error": None}

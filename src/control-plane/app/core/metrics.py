@@ -227,6 +227,11 @@ BUILD_INFO = gauge("meteorcloud_build_info", "Running MeteorCloud control-plane 
 
 # --- Errors ---------------------------------------------------------------------
 
+# result: answered | failed
+ASSISTANT_ANSWERS = counter("meteorcloud_assistant_answers_total", "Ask AI questions by outcome", ["result"])
+# kind: prompt | completion
+ASSISTANT_TOKENS = counter("meteorcloud_assistant_tokens_total", "Tokens used by Ask AI", ["kind"])
+
 UNHANDLED_EXCEPTIONS = counter(
     "meteorcloud_unhandled_exceptions_total",
     "Requests that ended in an unhandled exception (a crash, not a deliberate 5xx)",

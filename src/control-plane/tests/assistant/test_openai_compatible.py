@@ -158,7 +158,7 @@ def test_provider_errors_are_explained_without_their_text(provider: Provider, st
         _ask(_model(provider))
     assert caught.value.code == code
     # 401 and 403 mean "your session" and "your role" to the console.
-    assert caught.value.status_code >= 500
+    assert caught.value.status_code == 424
     assert "sk-key" not in caught.value.message + caplog.text
 
 

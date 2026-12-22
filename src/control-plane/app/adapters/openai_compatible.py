@@ -25,6 +25,8 @@ from app.ports.llm import ChatReply, ChatToolCall
 logger = logging.getLogger(__name__)
 
 MAX_RESPONSE_BYTES = 1_000_000
+# Failed Dependency, not 5xx: a customer's wrong key must not look like a broken control plane in the alerts.
+PROVIDER_FAILED = 424
 
 
 class OpenAICompatibleChatModel:
@@ -89,34 +91,30 @@ class OpenAICompatibleChatModel:
         # Some providers repeat (part of) the key in their error text.
         logger.warning("assistant provider answered HTTP %s (%s)", status, self._host)
         if status in (401, 403):
-            return AppError(
-                "assistant_provider_auth", "The AI provider refused the API key. Check it in settings.", status_code=502
-            )
+            return _failed("assistant_provider_auth", "The AI provider refused the API key. Check it in settings.")
         if status == 404:
-            return AppError(
+            return _failed(
                 "assistant_provider_model",
                 "The AI provider does not know this model or address. Check the model and base URL in settings.",
-                status_code=502,
             )
         if status == 429:
-            return AppError(
+            return _failed(
                 "assistant_provider_rate_limited",
                 "The AI provider is limiting requests, or its account has no credit left. Try again later.",
-                status_code=503,
             )
-        return AppError(
-            "assistant_provider_error", f"The AI provider answered with an error (HTTP {status}).", status_code=502
-        )
+        return _failed("assistant_provider_error", f"The AI provider answered with an error (HTTP {status}).")
 
 
 class _LimitFieldRefused(Exception):
     """The model wants max_completion_tokens instead of max_tokens."""
 
 
+def _failed(code: str, message: str) -> AppError:
+    return AppError(code, message, status_code=PROVIDER_FAILED)
+
+
 def _bad_answer() -> AppError:
-    return AppError(
-        "assistant_provider_error", "The AI provider sent an answer that could not be read.", status_code=502
-    )
+    return _failed("assistant_provider_error", "The AI provider sent an answer that could not be read.")
 
 
 def _unreachable(exc: Exception) -> AppError:
@@ -126,8 +124,8 @@ def _unreachable(exc: Exception) -> AppError:
             PRIVATE_URL_MESSAGE,
         )
     if isinstance(exc, TimeoutError):
-        return AppError("assistant_provider_timeout", "The AI provider took too long to answer.", status_code=504)
-    return AppError("assistant_provider_unreachable", "The AI provider cannot be reached.", status_code=503)
+        return _failed("assistant_provider_timeout", "The AI provider took too long to answer.")
+    return _failed("assistant_provider_unreachable", "The AI provider cannot be reached.")
 
 
 def _count(value: Any) -> int:

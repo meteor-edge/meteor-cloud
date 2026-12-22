@@ -50,3 +50,34 @@ class ScriptedChatModel:
 
         client.app.dependency_overrides[get_chat_model_factory] = lambda: factory
         return self
+
+
+class Chat:
+    """One person's conversation with the assistant, over the API."""
+
+    def __init__(self, client, org, headers) -> None:
+        self.client, self.org, self.headers = client, org, headers
+        self.base = f"/api/v1/organizations/{org.id}/assistant/conversations"
+        created = client.post(self.base, headers=headers)
+        assert created.status_code == 201, created.text
+        self.id = created.json()["id"]
+
+    def send(self, content: str = "Hello", **body: Any):
+        return self.client.post(
+            f"{self.base}/{self.id}/messages", headers=self.headers, json={"content": content, **body}
+        )
+
+    def ask(self, content: str, *replies: ChatReply | Exception, **body: Any) -> ScriptedChatModel:
+        """Ask with these scripted replies; the model that was used, with what it was sent."""
+        model = ScriptedChatModel(*replies).install(self.client)
+        response = self.send(content, **body)
+        assert response.status_code == 200, response.text
+        return model
+
+    def tool(self, name: str, arguments: dict[str, Any] | str | None = None) -> dict[str, Any]:
+        """What the model gets back from one tool call."""
+        model = self.ask("Question", call(name, arguments), text("Answer"))
+        return json.loads(model.requests[-1]["messages"][-1]["content"])
+
+    def messages(self) -> list[dict[str, Any]]:
+        return self.client.get(f"{self.base}/{self.id}", headers=self.headers).json()["messages"]
