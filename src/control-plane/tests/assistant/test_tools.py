@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -14,15 +14,17 @@ from sqlalchemy.orm import Session
 from app.applications.dependencies import get_data_plane_api
 from app.assistant.tools import ALL_TOOLS, tools_for
 from app.assistant.tools.base import MAX_RESULT_BYTES, NoArgs, Tool, render, run_tool
+from app.assistant.tools.fleet import _with_empty_buckets
 from app.authorization.catalog import SYSTEM_ROLES
 from app.authorization.service import AuthzService
 from app.deployments.models import Deployment, DeploymentDevice
+from app.devices.history import FleetOnlineResponse, OnlineBucket
 from app.devices.models import DeviceGroup
 from app.tenancy.models import OrganizationRole
 from tests.assistant.fakes import Chat
 from tests.conftest import add_member, auth_header, create_user
 from tests.test_device_telemetry import _FakeDataPlane
-from tests.test_rules import _device, _rule, _send, _transition
+from tests.test_rules import _definition, _device, _rule, _send, _transition
 from tests.test_rules_monitoring import _report
 
 ROLE_PERMISSIONS = {role.key: role.permissions for role in SYSTEM_ROLES}
@@ -162,6 +164,33 @@ def test_history_tools(client: TestClient, chat: Chat, fleet) -> None:
         assert "error" in chat.tool(name, arguments), name
 
 
+def test_online_history_shows_outages() -> None:
+    """The data plane sends no bucket for a time in which nothing was online."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    data = FleetOnlineResponse(
+        range="24h",
+        start=start,
+        end=start + timedelta(hours=24, minutes=5),
+        bucket_seconds=900,
+        total_devices=5,
+        online_now=5,
+        buckets=[
+            OnlineBucket(t=start + timedelta(minutes=15 * i), devices=5) for i in range(96) if i not in (9, 10, 11)
+        ],
+    )
+    points = _with_empty_buckets(data)
+    # The bucket that has just begun is silent, not empty.
+    assert len(points) == 96
+    assert [t.hour * 60 + t.minute for t, devices in points if devices == 0] == [135, 150, 165]
+
+
+def test_device_by_hostname(db_session: Session, chat: Chat, org) -> None:
+    for number in [*range(10, 25), 1]:
+        name = f"a-{number}" if number > 1 else "zebra"
+        _device(db_session, org, name, hostname=f"edge-{number}")
+    assert chat.tool("get_device", {"device": "edge-1"})["name"] == "zebra"
+
+
 def test_registration_and_enrollment(client: TestClient, chat: Chat, org) -> None:
     created = client.post(
         f"/api/v1/organizations/{org.id}/registration-tokens",
@@ -190,6 +219,19 @@ def test_rules_and_alerts(client: TestClient, db_session: Session, chat: Chat, o
     assert chat.tool("list_alerts", {"active": False})["alerts"] == []
     assert chat.tool("find_devices_by_metrics", {"alerts": "active"})["devices"][0]["alerts"]
     assert chat.tool("list_silences")["total"] == 0
+
+
+def test_webhook_params_are_not_shown(client: TestClient, chat: Chat, org) -> None:
+    channel = client.post(
+        f"/api/v1/organizations/{org.id}/notification-integrations",
+        headers=chat.headers,
+        json={"kind": "webhook", "name": "Pager", "url": "https://hooks.example.com/x"},
+    ).json()
+    action = {"type": "webhook", "integration_id": channel["id"], "params": {"routing_key": "R0UTINGSECRET"}}
+    _rule(client, org, chat.headers, _definition(actions=[action]))
+    body = chat.tool("get_rule", {"rule": "High CPU"})
+    assert body["definition"]["actions"][0]["params"] == ["routing_key"]
+    assert "R0UTINGSECRET" not in json.dumps(body)
 
 
 def test_channels_do_not_show_addresses(client: TestClient, chat: Chat, org) -> None:
@@ -295,6 +337,16 @@ def test_group_scope_limits_every_answer(client: TestClient, db_session: Session
     assert viewer.tool("get_device", {"device": "pump-cold"})["error"] == "not_found"
     assert viewer.tool("fleet_online_history")["error"] == "fleet_scope_required"
     assert viewer.tool("who_am_i")["access"] == "devices in some groups only"
+    assert all("device_count" not in item for item in viewer.tool("list_device_types")["types"])
+
+    groups = {member["role"]: member["device_groups"] for member in chat.tool("list_members")["members"]}
+    assert groups == {"Owner": "all", "Viewer": ["Berlin"]}
+    fleet.hot.device_group_id = None
+    db_session.flush()
+    db_session.delete(fleet.berlin)
+    db_session.commit()
+    groups = {member["role"]: member["device_groups"] for member in chat.tool("list_members")["members"]}
+    assert groups["Viewer"] == []  # sees nothing, not everything
 
 
 def test_other_organizations_are_out_of_reach(client: TestClient, db_session: Session, chat: Chat, fleet) -> None:

@@ -56,22 +56,32 @@ def test_answer_with_tools(chat: Chat, org) -> None:
     assert [item["title"] for item in listed] == ["How many devices do we have?"]
 
 
+def _roles(model: ScriptedChatModel) -> list[str]:
+    return [message["role"] for message in model.requests[0]["messages"]]
+
+
 def test_the_next_question_carries_the_history(chat: Chat) -> None:
     chat.ask("First", call("who_am_i"), text("One"))
-    model = chat.ask("Second", text("Two"))
-    assert [m["role"] for m in model.requests[0]["messages"]] == [
-        "system", "user", "assistant", "tool", "assistant", "user",
-    ]  # fmt: skip
+    model = chat.ask("Second", call("who_am_i"), text("Two"))
+    assert _roles(model) == ["system", "user", "assistant", "tool", "assistant", "user"]
+    # What tools returned is only sent again for the last question.
+    model = chat.ask("Third", text("Three"))
+    assert _roles(model) == ["system", "user", "assistant", "user", "assistant", "tool", "assistant", "user"]
 
 
-def test_long_history_drops_whole_turns(chat: Chat, monkeypatch: pytest.MonkeyPatch) -> None:
-    chat.ask("First " + "x" * 3000, call("who_am_i"), text("One"))
+def test_long_history_is_cut_but_the_last_question_stays(chat: Chat, monkeypatch: pytest.MonkeyPatch) -> None:
+    chat.ask("First " + "x" * 3000, text("One"))
     chat.ask("Second", call("who_am_i"), text("Two"))
     monkeypatch.setattr(chat_module, "HISTORY_CHARS", 3000)
-    messages = chat.ask("Third", text("Three")).requests[0]["messages"]
-    assert [m["content"] for m in messages if m["role"] == "user"] == ["Second", "Third"]
-    # Never a tool result without the call it answers.
-    assert messages[1]["role"] == "user"
+    model = chat.ask("Third", text("Three"))
+    assert [m["content"] for m in model.requests[0]["messages"] if m["role"] == "user"] == ["Second", "Third"]
+
+    # Even when its tool results alone are too much.
+    chat.ask("Fourth", call("who_am_i"), text("Four"))
+    monkeypatch.setattr(chat_module, "HISTORY_CHARS", 12)
+    model = chat.ask("Fifth", text("Five"))
+    assert _roles(model) == ["system", "user", "assistant", "user"]
+    assert model.requests[0]["messages"][1]["content"] == "Fourth"
 
 
 def test_several_calls_in_one_reply(chat: Chat) -> None:
@@ -103,10 +113,16 @@ def test_broken_model_output_is_survived(chat: Chat) -> None:
     assert chat.ask("Empty", text("  ")) and chat.messages()[-1]["content"] == chat_module.NO_ANSWER
 
 
+@pytest.mark.parametrize("arguments", ["[]", "null", '"x"', '{"a": NaN}', "{broken"])
+def test_only_objects_go_back_as_arguments(chat: Chat, arguments: str) -> None:
+    model = chat.ask("Odd", call("who_am_i", arguments), text("Fine"))
+    assert model.requests[1]["messages"][-2]["tool_calls"][0]["function"]["arguments"] == "{}"
+
+
 def test_failed_question_leaves_no_trace_but_counts_tokens(chat: Chat, db_session: Session) -> None:
-    down = AppError("assistant_provider_unreachable", "The AI provider cannot be reached.", status_code=503)
+    down = AppError("assistant_provider_unreachable", "The AI provider cannot be reached.", status_code=424)
     ScriptedChatModel(call("who_am_i"), down).install(chat.client)
-    assert _code(chat.send("Hi")) == (503, "assistant_provider_unreachable")
+    assert _code(chat.send("Hi")) == (424, "assistant_provider_unreachable")
     assert chat.messages() == []
     assert chat.client.get(chat.base, headers=chat.headers).json() == []
     assert db_session.scalar(select(AssistantUsage.prompt_tokens)) == 100
@@ -116,7 +132,22 @@ def test_failed_question_leaves_no_trace_but_counts_tokens(chat: Chat, db_sessio
 def test_a_slow_answer_stops(chat: Chat, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(chat_module, "TURN_SECONDS", 0.5)
     ScriptedChatModel().install(chat.client)
-    assert _code(chat.send()) == (504, "assistant_timeout")
+    assert _code(chat.send()) == (424, "assistant_timeout")
+
+
+def test_time_is_checked_between_tools(chat: Chat, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = []
+
+    def slow(*_args) -> str:
+        ran.append(1)
+        monkeypatch.setattr(chat_module.time, "monotonic", lambda: float("inf"))
+        return "{}"
+
+    monkeypatch.setattr(chat_module, "run_tool", slow)
+    ScriptedChatModel(calls(("who_am_i", {}, "a"), ("who_am_i", {}, "b"))).install(chat.client)
+    response = chat.send()
+    monkeypatch.undo()
+    assert _code(response) == (424, "assistant_timeout") and ran == [1]
 
 
 def test_no_transaction_is_open_while_the_provider_works(chat: Chat, db_session: Session) -> None:
@@ -192,7 +223,7 @@ def test_slots_are_shared_fairly(chat: Chat) -> None:
         pass
 
     chat.client.app.dependency_overrides[get_answer_slots] = lambda: AnswerSlots(total=0, per_organization=0)
-    assert _code(chat.send()) == (503, "assistant_overloaded")
+    assert _code(chat.send()) == (429, "assistant_overloaded")
 
 
 @pytest.mark.parametrize(
@@ -204,9 +235,7 @@ def test_bad_questions(chat: Chat, body) -> None:
 
 
 def test_off_means_off(chat: Chat, org) -> None:
-    chat.client.put(
-        f"/api/v1/organizations/{org.id}/assistant/settings", headers=chat.headers, json={"enabled": False}
-    )
+    chat.client.put(f"/api/v1/organizations/{org.id}/assistant/settings", headers=chat.headers, json={"enabled": False})
     assert _code(chat.send()) == (409, "assistant_not_available")
 
 

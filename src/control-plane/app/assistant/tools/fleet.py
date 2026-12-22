@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import Field
@@ -17,7 +18,7 @@ from app.assistant.tools.base import (
     find_type,
     pick,
 )
-from app.devices.history import device_availability, fleet_online_history
+from app.devices.history import FleetOnlineResponse, device_availability, fleet_online_history
 from app.devices.telemetry import TelemetryRange, get_device_telemetry
 from app.rules.schemas import LiveCondition, LiveQuery
 
@@ -73,17 +74,11 @@ class EnrollmentArgs(ToolArgs):
 
 def _names(ctx: ToolContext) -> tuple[dict[Any, str], dict[Any, str]]:
     """(group names, type names) by id. Empty for a role that may not list them."""
-    allowed = _permissions(ctx)
+    allowed = ctx.permissions
     fleet = ctx.services.fleet
     groups = fleet.list_device_groups(**ctx.who) if "device_group.read" in allowed else []
     types = fleet.list_device_types(**ctx.who) if "device_type.read" in allowed else []
     return {group.id: group.name for group in groups}, {item.id: item.name for item in types}
-
-
-def _permissions(ctx: ToolContext) -> frozenset[str]:
-    authz = ctx.services.authz
-    membership = authz.require_membership(user_id=ctx.actor.id, organization_id=ctx.organization_id)
-    return authz.permission_ids_for_role(membership.role_id)
 
 
 def _filters(ctx: ToolContext, args: ListDevicesArgs | MetricDevicesArgs) -> tuple[Any, Any]:
@@ -106,7 +101,7 @@ def fleet_summary(ctx: ToolContext, _args: NoArgs) -> dict[str, Any]:
         "never_seen": count(status="never_seen"),
         "disabled": count(enabled=False),
     }
-    allowed = _permissions(ctx)
+    allowed = ctx.permissions
     if "device_group.read" in allowed:
         groups = fleet.list_device_groups(**ctx.who)
         out["group_count"] = len(groups)
@@ -122,9 +117,7 @@ def fleet_summary(ctx: ToolContext, _args: NoArgs) -> dict[str, Any]:
         types = fleet.list_device_types(**ctx.who)
         used = sorted((item for item in types if item.device_count), key=lambda item: -item.device_count)
         # Counted here, not from device_count: a member limited to some groups sees only those devices.
-        out["types"] = [
-            {"name": item.name, "devices": count(device_type_id=item.id)} for item in used[:_MAX_BREAKDOWN]
-        ]
+        out["types"] = [{"name": item.name, "devices": count(device_type_id=item.id)} for item in used[:_MAX_BREAKDOWN]]
     return out
 
 
@@ -299,14 +292,33 @@ def online_history(ctx: ToolContext, args: RangeArgs) -> dict[str, Any]:
         online_now=online,
         now=ctx.now,
     )
-    # About 24 points are enough to describe a curve.
-    step = max(1, len(data.buckets) // 24)
+    points = _with_empty_buckets(data)
+    lowest = min(points, key=lambda point: point[1], default=None)
+    # About 24 points are enough to describe a curve. Each is the lowest of its part, so no outage is lost.
+    step = max(1, len(points) // 24)
+    parts = [points[index : index + step] for index in range(0, len(points), step)]
     return {
         **pick(data, "range", "total_devices", "online_now"),
-        "lowest": min((bucket.devices for bucket in data.buckets), default=None),
-        "highest": max((bucket.devices for bucket in data.buckets), default=None),
-        "online": [pick(bucket, "t", "devices") for bucket in data.buckets[::step]],
+        "lowest": lowest[1] if lowest else None,
+        "lowest_at": lowest[0] if lowest else None,
+        "highest": max((devices for _, devices in points), default=None),
+        "online": [{"t": t, "devices": devices} for t, devices in (min(p, key=lambda point: point[1]) for p in parts)],
     }
+
+
+def _with_empty_buckets(data: FleetOnlineResponse) -> list[tuple[datetime, int]]:
+    """The data plane leaves out buckets in which no device reported: those are the outages."""
+    seen = {int(bucket.t.timestamp()): bucket.devices for bucket in data.buckets}
+    step = data.bucket_seconds
+    if step <= 0:
+        return [(bucket.t, bucket.devices) for bucket in data.buckets]
+    start, end = data.start.timestamp(), data.end.timestamp()
+    return [
+        (datetime.fromtimestamp(at, UTC), seen.get(at, 0))
+        for at in range(int(start // step) * step, int(end) + 1, step)
+        # Silence in a bucket only partly inside the range means nothing.
+        if at in seen or (at >= start and at + step <= end)
+    ]
 
 
 def list_device_software(ctx: ToolContext, args: DeviceArgs) -> dict[str, Any]:
@@ -352,12 +364,12 @@ def list_device_actions(ctx: ToolContext, args: DeviceArgs) -> dict[str, Any]:
 
 def list_device_types(ctx: ToolContext, _args: NoArgs) -> dict[str, Any]:
     types = ctx.services.fleet.list_device_types(**ctx.who)
+    fields = ["id", "name", "family", "architecture", "description"]
+    if ctx.sees_all_devices:
+        fields.append("device_count")  # counts the whole organization
     return {
         "total": len(types),
-        "types": [
-            pick(item, "id", "name", "family", "architecture", "device_count", "description")
-            for item in sorted(types, key=lambda item: -item.device_count)[:50]
-        ],
+        "types": [pick(item, *fields) for item in sorted(types, key=lambda item: -item.device_count)[:50]],
     }
 
 

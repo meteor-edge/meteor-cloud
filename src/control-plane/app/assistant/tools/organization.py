@@ -66,7 +66,7 @@ def list_members(ctx: ToolContext, _args: NoArgs) -> dict[str, Any]:
             {
                 **pick(member, "id", "full_name", "email", "status"),
                 "role": member.role_name,
-                "device_groups": member.scope.device_group_names or "all",
+                "device_groups": "all" if member.scope.mode == "organization" else member.scope.device_group_names,
                 "teams": [team.name for team in member.teams],
             }
             for member in members[:50]

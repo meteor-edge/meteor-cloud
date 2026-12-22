@@ -74,8 +74,17 @@ def get_rule(ctx: ToolContext, args: RuleArgs) -> dict[str, Any]:
     rule = find_rule(ctx, args.rule)
     return {
         **pick(rule, "id", "name", "enabled", "severity", "created_at", "updated_at"),
-        "definition": ctx.services.rules.definition_of(rule),
+        "definition": _without_params(ctx.services.rules.definition_of(rule)),
     }
+
+
+def _without_params(definition: dict[str, Any]) -> dict[str, Any]:
+    """An action's params go into a webhook's body, so they may hold a key. Only their names are shown."""
+    actions = [
+        {**action, "params": sorted(action["params"])} if isinstance(action.get("params"), dict) else action
+        for action in definition.get("actions") or []
+    ]
+    return {**definition, "actions": actions}
 
 
 def _alert(alert: Any, device_name: str) -> dict[str, Any]:

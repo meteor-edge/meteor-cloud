@@ -36,8 +36,10 @@ MAX_TOOL_CALLS = 10
 # Reasoning models count their thinking here too. Only what is written costs money.
 MAX_OUTPUT_TOKENS = 4096
 TURN_SECONDS = 60.0
+# Longer than a turn whose last tool waits for a slow data plane.
+LOCK_SECONDS = 240.0
 HISTORY_CHARS = 24_000
-HISTORY_MESSAGES = 60
+HISTORY_MESSAGES = 30
 MAX_CONVERSATIONS_LISTED = 50
 
 NO_ANSWER = "I could not find an answer. Try asking in a different way, or about one thing at a time."
@@ -51,9 +53,10 @@ def _clean(text: str) -> str:
 
 def _stored_call(call: ChatToolCall) -> dict[str, str]:
     """A call as it is kept and sent back. Providers refuse a history with broken names or arguments."""
-    arguments = _clean(call.arguments)
     try:
-        json.loads(arguments)
+        given = json.loads(_clean(call.arguments))
+        # Written again without NaN and Infinity, which are not JSON.
+        arguments = json.dumps(given, allow_nan=False) if isinstance(given, dict) else "{}"
     except ValueError:
         arguments = "{}"
     return {
@@ -71,6 +74,13 @@ class _Turn:
     user_id: uuid.UUID
     model: ChatModel
     deadline: float
+
+
+def _time_left(turn: _Turn) -> float:
+    left = turn.deadline - time.monotonic()
+    if left < 1:
+        raise AppError("assistant_timeout", "This took too long to answer. Try a smaller question.", status_code=424)
+    return left
 
 
 class ChatService:
@@ -174,7 +184,7 @@ class ChatService:
 
     def _lock(self, conversation_id: uuid.UUID) -> datetime:
         now = datetime.now(UTC)
-        busy_until = now + timedelta(seconds=TURN_SECONDS * 2)
+        busy_until = now + timedelta(seconds=LOCK_SECONDS)
         locked = self.session.execute(
             update(AssistantConversation)
             .where(
@@ -238,6 +248,7 @@ class ChatService:
                 )
             ]
             for call, kept in zip(reply.tool_calls, stored, strict=True):
+                _time_left(turn)
                 if calls_left > 0:
                     result = run_tool(tools.get(call.name), call.arguments, context)
                     calls_left -= 1
@@ -269,11 +280,7 @@ class ChatService:
 
     def _complete(self, turn: _Turn, messages: list[dict[str, Any]], specs: list[dict[str, Any]]) -> ChatReply:
         self.session.commit()  # no database connection held while the provider answers
-        left = turn.deadline - time.monotonic()
-        if left < 1:
-            raise AppError(
-                "assistant_timeout", "This took too long to answer. Try a smaller question.", status_code=504
-            )
+        left = _time_left(turn)
         reply = turn.model.complete(
             messages=messages,
             tools=specs,
@@ -314,27 +321,36 @@ class ChatService:
     # ---- history ----------------------------------------------------------------
 
     def _history(self, conversation_id: uuid.UUID) -> list[dict[str, Any]]:
-        """The latest whole turns that fit: a tool result without its call is refused by providers."""
-        rows = list(
+        """Earlier questions and answers, the latest that fit. What tools returned is only kept for
+        the last question, where "which of those…" needs it, and only if it fits."""
+        in_order = select(AssistantMessage).where(AssistantMessage.conversation_id == conversation_id)
+        spoken = list(
             self.session.scalars(
-                select(AssistantMessage)
-                .where(AssistantMessage.conversation_id == conversation_id)
+                in_order.where(AssistantMessage.role != "tool", AssistantMessage.tool_calls.is_(None))
                 .order_by(AssistantMessage.seq.desc())
                 .limit(HISTORY_MESSAGES)
             )
         )
-        kept: list[AssistantMessage] = []
-        turn: list[AssistantMessage] = []
-        size = 0
-        for row in rows:
-            turn.append(row)
-            size += len(row.content) + len(str(row.tool_calls or ""))
+        if not spoken:
+            return []
+        last_question = max(row.seq for row in spoken if row.role == "user")
+        last_turn = list(
+            self.session.scalars(in_order.where(AssistantMessage.seq >= last_question).order_by(AssistantMessage.seq))
+        )
+        if _size(last_turn) > HISTORY_CHARS:
+            last_turn = [row for row in last_turn if row.role != "tool" and not row.tool_calls]
+        size = _size(last_turn)
+        earlier: list[AssistantMessage] = []
+        for row in spoken:
+            if row.seq >= last_question:
+                continue
+            size += _size([row])
             if size > HISTORY_CHARS:
                 break
-            if row.role == "user":
-                kept += turn
-                turn = []
-        return [to_wire(row) for row in reversed(kept)]
+            earlier.insert(0, row)
+        if earlier and earlier[0].role != "user":
+            earlier.pop(0)  # an answer whose question did not fit
+        return [to_wire(row) for row in (*earlier, *last_turn)]
 
     def _save(self, conversation_id: uuid.UUID, question: str, added: list[AssistantMessage]) -> None:
         conversation = self.session.get(
@@ -354,6 +370,10 @@ class ChatService:
             conversation.title = " ".join(question.split())[:80]
         conversation.updated_at = datetime.now(UTC)
         self.session.commit()
+
+
+def _size(rows: list[AssistantMessage]) -> int:
+    return sum(len(row.content) + len(str(row.tool_calls or "")) for row in rows)
 
 
 def to_wire(message: AssistantMessage) -> dict[str, Any]:

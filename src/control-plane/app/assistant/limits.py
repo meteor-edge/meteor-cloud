@@ -28,7 +28,7 @@ class AnswerSlots:
                 raise AppError(
                     "assistant_overloaded",
                     "Too many questions are being answered right now. Try again in a moment.",
-                    status_code=503,
+                    status_code=429,
                     headers={"Retry-After": "5"},
                 )
             self._used[organization_id] += 1

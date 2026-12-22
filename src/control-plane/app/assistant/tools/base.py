@@ -64,6 +64,19 @@ class ToolContext:
         """The arguments every service method takes, so its own permission checks apply."""
         return {"actor": self.actor, "organization_id": self.organization_id}
 
+    @property
+    def _membership(self) -> Any:
+        return self.services.authz.require_membership(user_id=self.actor.id, organization_id=self.organization_id)
+
+    @property
+    def permissions(self) -> frozenset[str]:
+        return self.services.authz.permission_ids_for_role(self._membership.role_id)
+
+    @property
+    def sees_all_devices(self) -> bool:
+        """False for a member limited to some device groups."""
+        return self.services.authz.scope_for(self._membership).mode == "organization"
+
 
 class ToolArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -229,7 +242,7 @@ def find_device(ctx: ToolContext, wanted: str) -> Any:
         return fleet.get_device(**ctx.who, device_id=device_id)
     found = (
         fleet.list_devices(**ctx.who, name=wanted, page_size=10).items
-        or fleet.list_devices(**ctx.who, search=wanted, sort="name", order="asc", page_size=10).items
+        or fleet.list_devices(**ctx.who, search=wanted, sort="name", order="asc", page_size=100).items
     )
     return _choose(
         "device", wanted, found, lambda d: (d.id, d.name, d.hostname, d.serial_number), "Search with list_devices."

@@ -138,7 +138,7 @@ def test_removing_the_key_of_a_hosted_provider_turns_it_off(client: TestClient, 
 
 def test_provider_test_uses_typed_then_saved_settings(client: TestClient, org, owner) -> None:
     model = ScriptedChatModel(
-        text("OK"), AppError("assistant_provider_auth", "The AI provider refused the API key.", status_code=502)
+        text("OK"), AppError("assistant_provider_auth", "The AI provider refused the API key.", status_code=424)
     ).install(client)
     typed = client.post(_url(org, "settings/test"), headers=owner, json={"api_key": KEY, "model": "m1"})
     assert typed.json() == {"ok": True, "error": None}

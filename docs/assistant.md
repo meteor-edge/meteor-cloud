@@ -81,4 +81,4 @@ Prefix: `/api/v1/organizations/{organization_id}/assistant`
 | `GET` / `DELETE` | `/conversations/{id}` | `assistant.use`, own conversations only |
 | `POST` | `/conversations/{id}/messages` | `assistant.use`, own conversations only |
 
-`POST …/messages` takes `{"content": "…"}` and returns when the answer is ready. A question that fails is not kept. Errors: `429 rate_limited`, `429 assistant_budget_exhausted`, `409 assistant_busy` (the previous question is still being answered), `409 assistant_not_available`, `503 assistant_overloaded`, and `assistant_provider_*`.
+`POST …/messages` takes `{"content": "…"}` and returns when the answer is ready. A question that fails is not kept. Errors: `429 rate_limited`, `429 assistant_budget_exhausted`, `409 assistant_busy` (the previous question is still being answered), `409 assistant_not_available`, `429 assistant_overloaded`, and `424 assistant_provider_*` when the AI provider fails (424, so it does not count as a control plane error).
