@@ -209,6 +209,23 @@ func TestRegisterErrors(t *testing.T) {
 	}
 }
 
+// The socket can take a request before Run starts. Its first poll keeps its time: an
+// early one would make the next `claim` wait for MinPoll.
+func TestRequestBeforeRunKeepsItsPollTime(t *testing.T) {
+	r := newRig(t, true)
+	r.cp.On("POST", routeRequest,
+		fakecp.Created(map[string]any{"request_id": "r-1", "claim_secret": "clm_1", "status": "pending", "poll_interval_seconds": 10}))
+	r.cp.On("POST", routePoll, fakecp.OK(map[string]any{"status": "pending", "poll_interval_seconds": 10}))
+	if _, err := r.svc.RequestToken(context.Background(), RequestOptions{APIKey: "key_x"}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	time.Sleep(200 * time.Millisecond)
+	if n := len(r.cp.Calls("POST", routePoll)); n != 0 {
+		t.Errorf("polled %d times right after the request", n)
+	}
+}
+
 func TestRequestTokenFlow(t *testing.T) {
 	r := newRig(t, true)
 	ctx := context.Background()

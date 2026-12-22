@@ -123,7 +123,11 @@ func (s *Service) Run(ctx context.Context) error {
 	s.reload()
 	sn := s.Source.snapshot()
 	now := time.Now()
-	s.nextPoll, s.nextMQTT = now, now
+	s.nextMQTT = now
+	// A request submitted through the socket before Run got here has its first poll planned.
+	if s.nextPoll.IsZero() {
+		s.nextPoll = now
+	}
 	// An API key saved before the agent started (the imager, a meteorenv file,
 	// `config --api-key` before install) means: ask to be enrolled by itself.
 	// A key the server already refused for this is not sent again at every start.
