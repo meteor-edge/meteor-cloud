@@ -14,20 +14,9 @@ from app.core.exceptions import AppError
 from app.core.secretbox import SecretBoxError, unseal
 from app.tenancy.models import OrganizationRole
 from tests.assistant.fakes import ScriptedChatModel, text
-from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.conftest import add_member, auth_header, create_user
 
 KEY = "sk-test-0123456789abcdWXYZ"
-
-
-@pytest.fixture
-def org(db_session: Session):
-    owner = create_user(db_session, email="owner@example.com")
-    return create_org_with_owner(db_session, owner)[0]
-
-
-@pytest.fixture
-def owner(client: TestClient, org) -> dict[str, str]:
-    return auth_header(client, "owner@example.com")
 
 
 def _url(org, path: str = "settings") -> str:

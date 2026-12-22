@@ -29,6 +29,20 @@ ASSISTANT_ALLOWED_PRIVATE_HOSTS=ollama.internal,10.0.0.5
 
 Requests do not use `HTTPS_PROXY`.
 
+## What it can answer
+
+It answers as the signed-in user: it sees what that member's role and device groups allow, and nothing more. It only reads.
+
+| Topic | Examples |
+| --- | --- |
+| Fleet | How many devices are online? Which devices have CPU over 80%? When was `pump-4` offline this week? |
+| Software | What runs on `pump-4`? Why did the last deployment fail? |
+| Alerts | What is firing now? What does the rule "High CPU" check? |
+| Organization | Who are the admins? What can my role do? Who changed the rules yesterday (owners and admins)? |
+| How-to | How do I connect a device? |
+
+It has no access to: the device terminal, SSH users, Wi-Fi, passwords, tokens and keys, device logs, notification addresses, or a deployment's settings and environment variables.
+
 ## How-to answers
 
 Answers to "how do I…?" come from this documentation and the [contracts](../contracts/), which ship in the control-plane image. A keyword search picks the best few sections, and only those are sent to the provider.
@@ -37,6 +51,7 @@ Answers to "how do I…?" come from this documentation and the [contracts](../co
 
 - The API key is stored encrypted (`SECRETS_ENCRYPTION_KEY`) and never returned: the console shows its last 4 characters.
 - A saved key is only sent to the server it was saved for. Pointing the base URL at another server asks for the key again.
+- Conversations are private: other members, owners included, cannot open them. They are deleted 30 days after the last message (`ASSISTANT_RETENTION_DAYS`).
 - Questions, and the data needed to answer them, are sent to the provider. Run your own server if that data must stay in your network.
 
 ## Limits
@@ -44,8 +59,12 @@ Answers to "how do I…?" come from this documentation and the [contracts](../co
 | Setting | Default | |
 | --- | --- | --- |
 | `ASSISTANT_DAILY_TOKEN_BUDGET` | `1000000` | Tokens per organization and UTC day. Admins can set their own number in the console |
+| `ASSISTANT_RATE_LIMIT_PER_MINUTE` | `10` | Questions per member |
+| `ASSISTANT_RETENTION_DAYS` | `30` | Conversations without a new message for this long are deleted |
 | `ASSISTANT_PROVIDER_TIMEOUT_SECONDS` | `45` | How long one request to the provider may take |
 | `ASSISTANT_ALLOWED_PRIVATE_HOSTS` | empty | Private hosts the base URL may use |
+
+One question may use 10 tool calls and take 60 seconds. A list in an answer covers at most 25 rows, with the total.
 
 Set them in the platform `.env` (Compose) or `config.extraEnv` (Helm).
 
@@ -58,3 +77,8 @@ Prefix: `/api/v1/organizations/{organization_id}/assistant`
 | `GET` | `/status` | `assistant.use` |
 | `GET` / `PUT` | `/settings` | `assistant.manage` |
 | `POST` | `/settings/test` | `assistant.manage` |
+| `GET` / `POST` | `/conversations` | `assistant.use` |
+| `GET` / `DELETE` | `/conversations/{id}` | `assistant.use`, own conversations only |
+| `POST` | `/conversations/{id}/messages` | `assistant.use`, own conversations only |
+
+`POST …/messages` takes `{"content": "…"}` and returns when the answer is ready. A question that fails is not kept. Errors: `429 rate_limited`, `429 assistant_budget_exhausted`, `409 assistant_busy` (the previous question is still being answered), `409 assistant_not_available`, `503 assistant_overloaded`, and `assistant_provider_*`.

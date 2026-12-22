@@ -434,7 +434,7 @@ class Settings(BaseSettings):
             return "json"
         return text
 
-    # "Ask AI" (docs/console.md). Each organization sets its own provider key in the console.
+    # "Ask AI" (docs/assistant.md). Each organization sets its own provider key in the console.
     # Hosts on private addresses the provider base URL may use, e.g. an Ollama server
     # ("ollama.internal,10.0.0.5"). Plain http is accepted for these only.
     assistant_allowed_private_hosts: str = Field(default="", alias="ASSISTANT_ALLOWED_PRIVATE_HOSTS")
@@ -443,6 +443,10 @@ class Settings(BaseSettings):
     )
     # Per organization and UTC day, unless its settings say otherwise.
     assistant_daily_token_budget: int = Field(default=1_000_000, ge=0, alias="ASSISTANT_DAILY_TOKEN_BUDGET")
+    # Questions per member.
+    assistant_rate_limit_per_minute: int = Field(default=10, ge=1, alias="ASSISTANT_RATE_LIMIT_PER_MINUTE")
+    # Conversations nobody wrote in for this long are deleted.
+    assistant_retention_days: int = Field(default=30, ge=1, le=3650, alias="ASSISTANT_RETENTION_DAYS")
 
     @model_validator(mode="after")
     def _require_real_connectivity_token(self) -> Settings:

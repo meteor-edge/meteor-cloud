@@ -5,7 +5,7 @@ from __future__ import annotations
 import urllib.parse
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -22,7 +22,7 @@ from app.assistant.schemas import (
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings
-from app.core.exceptions import AppError, ValidationAppError
+from app.core.exceptions import AppError, ConflictError, ValidationAppError
 from app.core.guarded_http import check_base_url, parse_allowed_hosts, url_host
 from app.core.secretbox import SecretBoxError, seal, unseal
 from app.identity.models import User
@@ -202,6 +202,24 @@ class AssistantSettingsService:
         return ProviderTestResult(ok=True)
 
     # ---- for the chat ---------------------------------------------------------
+
+    def for_chat(self, organization_id: uuid.UUID) -> ChatModel:
+        """The organization's model, if it is set up and today's budget is not used up."""
+        row = self._row(organization_id)
+        if row is None or not self._available(row):
+            raise ConflictError("assistant_not_available", "The AI assistant is not set up for this organization.")
+        budget = row.daily_token_budget
+        if budget is None:
+            budget = self.settings.assistant_daily_token_budget
+        if self.tokens_used_today(organization_id) >= budget:
+            midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+            raise AppError(
+                "assistant_budget_exhausted",
+                "Your organization has used its AI tokens for today. They reset at midnight UTC.",
+                status_code=429,
+                headers={"Retry-After": str(int((midnight - datetime.now(UTC)).total_seconds()) + 1)},
+            )
+        return self.model_factory(row.base_url or DEFAULT_BASE_URL, self._saved_key(row), row.model or DEFAULT_MODEL)
 
     def tokens_used_today(self, organization_id: uuid.UUID) -> int:
         return int(
