@@ -418,6 +418,16 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: images
+      # The deploy pulls postgres, traefik and others from Docker Hub, which can answer
+      # 429 to a runner's shared IP. Docker tries the mirror first, then Docker Hub.
+      - name: Use a Docker Hub mirror
+        run: |
+          config=/etc/docker/daemon.json
+          { sudo cat "$config" 2>/dev/null || echo '{}'; } \
+            | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' > /tmp/daemon.json
+          sudo install -m 0644 /tmp/daemon.json "$config"
+          sudo systemctl restart docker
+          docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -F mirror.gcr.io
       - name: Load images
         run: gunzip -c images.tar.gz | docker load
       # The runner already has Docker, so only the Compose deployment roles run
