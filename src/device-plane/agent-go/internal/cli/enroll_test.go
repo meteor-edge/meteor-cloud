@@ -79,6 +79,12 @@ func scratchRoot(t *testing.T, cp *fakecp.Server) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	write(t, filepath.Join(root, "etc", "meteorcli", "config.json"), `{"version":1,"api_base":"`+cp.URL+`"}`)
+	// The first heartbeat waits for `docker compose version`; the host's own docker can take longer than a test does.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	return root
 }
 

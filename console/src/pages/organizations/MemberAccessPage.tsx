@@ -19,9 +19,7 @@ export function MemberAccessPage() {
     return <p className="text-muted-foreground">Loading access…</p>;
   }
   if (!accessQuery.data) {
-    return (
-      <p className="rounded-md bg-ember px-2 py-1 text-midnight">Member access was not found.</p>
-    );
+    return <p className="rounded-md bg-ember px-2 py-1 text-midnight">Member access was not found.</p>;
   }
 
   const access = accessQuery.data;

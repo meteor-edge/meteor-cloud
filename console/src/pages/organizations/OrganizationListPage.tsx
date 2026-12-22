@@ -36,8 +36,8 @@ export function OrganizationListPage() {
             key={organization.id}
             className="rounded-lg border border-border bg-card p-5 shadow-glow"
           >
-            <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0">
+              <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
                 <Link
                   to={`/organizations/${organization.id}`}
                   className="text-lg font-semibold text-foreground hover:text-link"
