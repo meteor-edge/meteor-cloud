@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import replace
+from unittest.mock import Mock
 
 import anyio
 import pytest
@@ -51,6 +53,14 @@ def test_proposals_are_marked(chat: Chat) -> None:
     assert events[-1][1]["messages"][-1]["actions"][0]["status"] == "pending"
 
 
+def test_text_before_an_unknown_tool_is_dropped(chat: Chat) -> None:
+    lost = replace(call("no_such_tool"), content="Let me check.")
+    events = _events(_send(chat, lost, text("Twelve.")))
+    assert ("tool", {"name": None, "change": False}) in events
+    after = events[events.index(("tool", {"name": None, "change": False})) :]
+    assert [data["text"] for name, data in after if name == "text"] == ["Twelve."]
+
+
 def test_failing_before_the_first_event_is_an_ordinary_error(chat: Chat) -> None:
     response = _send(chat, AppError("assistant_provider_auth", "Refused.", status_code=424))
     assert response.status_code == 424 and response.json()["error"]["code"] == "assistant_provider_auth"
@@ -70,7 +80,7 @@ class _Result(BaseModel):
     ok: bool = True
 
 
-def test_unexpected_errors_are_not_explained() -> None:
+def test_unexpected_errors_are_counted_and_not_explained(monkeypatch: pytest.MonkeyPatch) -> None:
     app = FastAPI()
 
     def broken(on_event):
@@ -78,7 +88,10 @@ def test_unexpected_errors_are_not_explained() -> None:
         raise RuntimeError("secret detail")
 
     app.get("/")(lambda: AnswerStream(broken))
+    counter = Mock()
+    monkeypatch.setattr(stream_module, "UNHANDLED_EXCEPTIONS", counter)
     response = TestClient(app).get("/")
+    counter.inc.assert_called_once()
     assert _events(response)[-1][1]["code"] == "internal_error" and "secret" not in response.text
 
 

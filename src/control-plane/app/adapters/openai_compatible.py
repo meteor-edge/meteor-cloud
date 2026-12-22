@@ -41,6 +41,7 @@ class OpenAICompatibleChatModel:
         self._allowed_private_hosts = allowed_private_hosts
         # OpenAI's newer models refuse max_tokens; most other servers know only max_tokens.
         self._limit_field = "max_tokens"
+        self._streams = True
         # Without this a stream does not say how many tokens it took. A few servers do not know it.
         self._stream_options: dict[str, Any] = {"stream_options": {"include_usage": True}}
 
@@ -59,7 +60,7 @@ class OpenAICompatibleChatModel:
             body["tool_choice"] = "auto"
         deadline = time.monotonic() + timeout
         while True:
-            options = {"stream": True, **self._stream_options} if on_text else {}
+            options = {"stream": True, **self._stream_options} if on_text and self._streams else {}
             try:
                 data = self._post({**body, **options, self._limit_field: max_tokens}, deadline, on_text)
                 return _parse_reply(data)
@@ -67,8 +68,10 @@ class OpenAICompatibleChatModel:
                 # Each at most once: _http_error only names a field that was sent.
                 if refused.field == "max_tokens":
                     self._limit_field = "max_completion_tokens"
-                else:
+                elif refused.field == "stream_options":
                     self._stream_options = {}
+                else:
+                    self._streams = False
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "meteorcloud"}
@@ -117,6 +120,9 @@ class OpenAICompatibleChatModel:
             return _FieldRefused("max_tokens")
         if status in (400, 422) and "stream_options" in detail and "stream_options" in body:
             return _FieldRefused("stream_options")
+        if status in (400, 422) and "stream" in detail and "stream" in body:
+            # Such as OpenAI's "Your organization must be verified to stream this model".
+            return _FieldRefused("stream")
         # Some providers repeat (part of) the key in their error text.
         logger.warning("assistant provider answered HTTP %s (%s)", status, self._host)
         if status in (401, 403):
@@ -135,7 +141,7 @@ class OpenAICompatibleChatModel:
 
 
 class _FieldRefused(Exception):
-    """The server does not take this field: the model wants max_completion_tokens, or it is an older server."""
+    """The server does not take this field of the request."""
 
     def __init__(self, field: str) -> None:
         super().__init__(field)
@@ -187,7 +193,10 @@ def _join(events: Iterator[dict[str, Any]], on_text: Callable[[str], None] | Non
                     place, id_ = piece.get("index"), piece.get("id")
                     if place is None:
                         place = id_ or len(calls)
-                    call = places.get(place)
+                    if piece.get("index") is None and not id_ and not function.get("name") and calls:
+                        call = calls[-1]  # the rest of the one before
+                    else:
+                        call = places.get(place)
                     # Some servers send whole calls, without an index or all with the same one.
                     if call is None or (id_ and call["id"] and id_ != call["id"]):
                         call = places[place] = {"id": None, "function": {"name": "", "arguments": ""}}

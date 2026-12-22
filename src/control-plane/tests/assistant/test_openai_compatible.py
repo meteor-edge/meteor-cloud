@@ -298,6 +298,12 @@ def test_streams_text_and_counts_tokens(provider: Provider) -> None:
             {"id": "a", "function": {"name": "one", "arguments": '{"x":1}'}},
             {"id": "b", "function": {"name": "two", "arguments": "{}"}},
         ],
+        [  # in pieces, without an index
+            {"id": "a", "function": {"name": "one", "arguments": ""}},
+            {"function": {"arguments": '{"x":'}},
+            {"function": {"arguments": "1}"}},
+            {"id": "b", "function": {"name": "two", "arguments": "{}"}},
+        ],
         [  # whole, all with the same index
             {"index": 0, "id": "a", "function": {"name": "one", "arguments": '{"x":1}'}},
             {"index": 0, "id": "b", "function": {"name": "two", "arguments": "{}"}},
@@ -346,3 +352,11 @@ def test_servers_that_do_not_stream_or_know_the_options(provider: Provider) -> N
     assert (reply.content, pieces) == ("Hello", ["Hello"])
     last = provider.requests[-1][2]
     assert "stream_options" not in last and last["max_completion_tokens"] == 50
+
+
+def test_models_that_may_not_be_streamed(provider: Provider) -> None:
+    refused = "Your organization must be verified to stream this model."
+    provider.answer({"error": {"message": refused, "param": "stream"}}, status=400)
+    provider.answer(ANSWER, **{"Content-Type": "application/json"})
+    reply, pieces = _ask_streaming(_model(provider))
+    assert (reply.content, pieces) == ("Hello", ["Hello"]) and "stream" not in provider.requests[-1][2]

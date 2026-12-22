@@ -196,6 +196,7 @@ class AssistantSettingsService:
                 # Reasoning models spend tokens before they answer; a small limit fails them.
                 max_tokens=1024,
                 timeout=min(self.settings.assistant_provider_timeout_seconds, 30.0),
+                on_text=lambda _text: None,  # as a stream, which is how questions are answered
             )
         except AppError as exc:
             return ProviderTestResult(ok=False, error=exc.message)

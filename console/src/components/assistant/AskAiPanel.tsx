@@ -37,6 +37,7 @@ const THINKING: Progress = { text: "", doing: "Thinking…" };
 
 function advance(progress: Progress, event: AnswerEvent): Progress {
   if (event.type === "text") return { ...progress, text: progress.text + event.text };
+  if (!event.name) return THINKING;
   const doing = event.change ? "Preparing a change…" : `Looking at ${toolLabel(event.name)}…`;
   return { text: "", doing };
 }
@@ -62,7 +63,8 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
   const [created, setCreated] = useState<{ title: string; secret: string } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  const log = useRef<HTMLDivElement>(null);
+  // False while the person has scrolled up to read.
+  const atEnd = useRef(true);
   const [progress, setProgress] = useState(THINKING);
 
   // With the token: the next person to sign in must not see these from the cache.
@@ -144,21 +146,18 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
   }, [open, available, showHistory]);
 
   useEffect(() => {
-    if (open && !showHistory) end.current?.scrollIntoView?.({ block: "end" });
-  }, [open, showHistory, messages.length, waiting, failed]);
+    atEnd.current = true;
+  }, [open, showHistory, conversationId]);
 
-  // Follow the answer while it is written, unless the person scrolled up to read.
   useEffect(() => {
-    const box = log.current;
-    if (progress.text && box && box.scrollHeight - box.scrollTop - box.clientHeight < 120) {
-      end.current?.scrollIntoView?.({ block: "end" });
-    }
-  }, [progress.text]);
+    if (open && !showHistory && atEnd.current) end.current?.scrollIntoView?.({ block: "end" });
+  }, [open, showHistory, conversationId, messages.length, waiting, failed, progress.text]);
 
   function send(content: string) {
     const question = content.trim();
     if (!question || waiting) return;
     setDraft("");
+    atEnd.current = true;
     ask.mutate({ content: question, before: messages.length });
   }
 
@@ -244,7 +243,9 @@ export function AskAiPanel({ organizationId, available, open, onClose }: Props) 
         ) : (
           <>
             <div
-              ref={log}
+              onScroll={({ currentTarget: box }) => {
+                atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+              }}
               className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
               role="log"
               aria-label="Conversation"

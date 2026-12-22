@@ -128,7 +128,7 @@ With `?stream=1` it sends server-sent events while the answer is written:
 
 | Event | Data |
 | --- | --- |
-| `tool` | `{"name", "change"}`: it looks something up, or prepares a change. Text before this was not the answer yet |
+| `tool` | `{"name", "change"}`: it looks something up, or prepares a change (`name` is null when there is no such tool). Text before this was not the answer yet |
 | `text` | `{"text"}`: the next piece of the answer |
 | `done` | The same body as without `stream`. The last event |
 | `error` | `{"code", "message", "status"}`: it failed after the first event. The last event |

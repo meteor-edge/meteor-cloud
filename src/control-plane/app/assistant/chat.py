@@ -284,9 +284,11 @@ class ChatService:
             ]
             for call, kept in zip(reply.tool_calls, stored, strict=True):
                 _time_left(turn)
+                if turn.on_event:
+                    # For a tool that does not run as well: it also says that the text so far was no answer.
+                    tool = tools.get(call.name) if calls_left > 0 else None
+                    turn.on_event("tool", {"name": tool and tool.name, "change": isinstance(tool, WriteTool)})
                 if calls_left > 0:
-                    if turn.on_event and call.name in tools:
-                        turn.on_event("tool", {"name": call.name, "change": isinstance(tools[call.name], WriteTool)})
                     result = run_tool(tools.get(call.name), call.arguments, context)
                     calls_left -= 1
                     if isinstance(result, Proposal):

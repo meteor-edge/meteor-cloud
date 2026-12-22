@@ -138,7 +138,7 @@ export function deleteConversation(
 
 /** What happens while an answer is made. Text before a tool was not the answer yet. */
 export type AnswerEvent =
-  { type: "text"; text: string } | { type: "tool"; name: string; change: boolean };
+  { type: "text"; text: string } | { type: "tool"; name: string | null; change: boolean };
 
 /** Resolves when the answer is ready, with the question and the answer. `page` is the open page's path. */
 export async function askAssistant(
@@ -151,7 +151,8 @@ export async function askAssistant(
   const path = `${base(organizationId)}/conversations/${conversationId}/messages?stream=1`;
   for await (const { event, data } of apiEvents(path, { token, body })) {
     if (event === "text") onEvent({ type: "text", ...(data as { text: string }) });
-    if (event === "tool") onEvent({ type: "tool", ...(data as { name: string; change: boolean }) });
+    if (event === "tool")
+      onEvent({ type: "tool", ...(data as { name: string | null; change: boolean }) });
     if (event === "done") return data as { messages: AssistantMessage[] };
     if (event === "error") {
       const { status, code, message } = data as { status: number; code: string; message: string };

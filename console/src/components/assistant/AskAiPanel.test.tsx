@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -242,9 +242,21 @@ describe("AskAiPanel", () => {
     expect(screen.getByText("12").tagName).toBe("STRONG");
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
+    // Scrolled up to read: the rest, and the end of the answer, must not move it.
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const box = screen.getByRole("log");
+    act(() => report({ type: "text", text: " More" }));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    Object.defineProperty(box, "scrollHeight", { value: 1000, configurable: true });
+    fireEvent.scroll(box);
+    act(() => report({ type: "text", text: " text." }));
+
     finish({ messages: [question("1", "How many devices?"), answer("2", "You have **12**.")] });
     await waitFor(() => expect(screen.getAllByText("How many devices?")).toHaveLength(1));
     expect(screen.getAllByText("12")).toHaveLength(1);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   });
 
   it("keeps a failed question to try again, and what was typed since", async () => {

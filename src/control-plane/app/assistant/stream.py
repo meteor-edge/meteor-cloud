@@ -16,6 +16,7 @@ from starlette.types import Receive, Scope, Send
 
 from app.assistant.chat import OnEvent
 from app.core.exceptions import AppError
+from app.core.metrics import UNHANDLED_EXCEPTIONS
 
 logger = logging.getLogger("app.assistant")
 
@@ -99,5 +100,7 @@ def _event(name: str, data: dict[str, Any]) -> str:
 def _error(exc: Exception) -> dict[str, Any]:
     if isinstance(exc, AppError):
         return {"code": exc.code, "message": exc.message, "status": exc.status_code}
+    # The response has started as a 200, so nothing else counts it.
+    UNHANDLED_EXCEPTIONS.inc()
     logger.error("answering failed", exc_info=exc)
     return {"code": "internal_error", "message": "Something went wrong. Try again.", "status": 500}
