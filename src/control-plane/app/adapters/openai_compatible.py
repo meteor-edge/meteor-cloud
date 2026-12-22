@@ -109,7 +109,7 @@ class OpenAICompatibleChatModel:
             raise _bad_answer()
         try:
             data = json.loads(raw)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise _bad_answer() from exc
         if on_text and (content := _parse_reply(data).content):
             on_text(content)  # this server does not stream
@@ -162,7 +162,7 @@ def _events(response: http.client.HTTPResponse) -> Iterator[dict[str, Any]]:
             return
         try:
             event = json.loads(data)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise _bad_answer() from exc
         if not isinstance(event, dict) or event.get("error"):
             raise _bad_answer()
