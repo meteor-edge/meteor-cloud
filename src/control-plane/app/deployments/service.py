@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -734,6 +735,57 @@ class DeploymentService:
             devices=rows,
             counts=PreviewCounts(install=installs, skip=len(rows) - installs, total=len(rows)),
         )
+
+    def settings_in_use(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID, target: DeployTarget
+    ) -> list[tuple[Deployment | None, list[Device]]]:
+        """The target's devices, by the settings and secrets they run this artifact (any version) with.
+
+        Each entry has the newest Deploy that holds these settings, None for the artifact's own defaults
+        or a device without it. A device that runs the artifact more than once is in several entries.
+        """
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "deployment.create")
+        artifact = self._require_artifact(organization_id, artifact_id)
+        devices = self.expand_targets(
+            membership=membership,
+            organization_id=organization_id,
+            device_ids=target.device_ids,
+            group_ids=target.group_ids,
+            device_type_ids=target.device_type_ids,
+        )
+        rows = self.session.execute(
+            select(DeviceSoftware.device_id, Deployment)
+            .join(Deployment, Deployment.id == DeviceSoftware.desired_deployment_id)
+            .join(Artifact, Artifact.id == Deployment.artifact_id)
+            .where(
+                DeviceSoftware.device_id.in_([device.id for device in devices]),
+                DeviceSoftware.sync_status != SoftwareSyncStatus.CANCELLED.value,
+                Artifact.kind == artifact.kind,
+                func.lower(Artifact.name) == artifact.name.lower(),
+            )
+        ).all()
+        current: dict[uuid.UUID, list[Deployment]] = {}
+        for device_id, deployment in rows:
+            current.setdefault(device_id, []).append(deployment)
+        keys: dict[uuid.UUID, str] = {}
+        groups: dict[str, tuple[Deployment | None, list[Device]]] = {}
+        for device in devices:
+            for deployment in current.get(device.id) or [None]:
+                key = ""
+                if deployment is not None:
+                    if deployment.id not in keys:
+                        secrets = DeploymentSecrets(self.session, _settings()).values(deployment.id)
+                        own = bool(deployment.overrides or secrets)
+                        keys[deployment.id] = (
+                            json.dumps([deployment.overrides, secrets], sort_keys=True, default=str) if own else ""
+                        )
+                    key = keys[deployment.id]
+                source, members = groups.get(key, (None, []))
+                if key and (source is None or deployment.created_at > source.created_at):
+                    source = deployment
+                groups[key] = (source, [*members, device])
+        return list(groups.values())
 
     def create_deployment(
         self,
