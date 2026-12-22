@@ -7,6 +7,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -29,7 +30,16 @@ from app.assistant.schemas import (
 )
 from app.assistant.settings import USE, AssistantSettingsService
 from app.assistant.tools import tools_for
-from app.assistant.tools.base import Proposal, ToolContext, ToolServices, clean, error, render, run_tool
+from app.assistant.tools.base import (
+    Proposal,
+    ToolContext,
+    ToolServices,
+    WriteTool,
+    clean,
+    error,
+    render,
+    run_tool,
+)
 from app.authorization.service import AuthzService
 from app.core.config import Settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError
@@ -69,6 +79,10 @@ def _stored_call(call: ChatToolCall) -> dict[str, str]:
     }
 
 
+# Told what happens while an answer is made: ("text", {"text"}) and ("tool", {"name", "change"}).
+OnEvent = Callable[[str, dict[str, Any]], None]
+
+
 @dataclass(frozen=True)
 class _Turn:
     """Plain values: reading them must not open a database connection while the provider works."""
@@ -77,6 +91,7 @@ class _Turn:
     user_id: uuid.UUID
     model: ChatModel
     deadline: float
+    on_event: OnEvent | None
 
 
 def _time_left(turn: _Turn) -> float:
@@ -169,13 +184,19 @@ class ChatService:
     # ---- asking -----------------------------------------------------------------
 
     def ask(
-        self, *, actor: User, organization_id: uuid.UUID, conversation_id: uuid.UUID, question: QuestionRequest
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        conversation_id: uuid.UUID,
+        question: QuestionRequest,
+        on_event: OnEvent | None = None,
     ) -> list[MessageView]:
         """Answer one question. Returns the new messages. A question that fails leaves none behind."""
         self._membership(actor, organization_id)
         self._conversation(actor, organization_id, conversation_id)
         chat = self.provider.for_chat(organization_id)
-        turn = _Turn(organization_id, actor.id, chat, time.monotonic() + TURN_SECONDS)
+        turn = _Turn(organization_id, actor.id, chat, time.monotonic() + TURN_SECONDS, on_event)
         with self.slots.take(organization_id):
             busy_until = self._lock(conversation_id)
             try:
@@ -263,6 +284,10 @@ class ChatService:
             ]
             for call, kept in zip(reply.tool_calls, stored, strict=True):
                 _time_left(turn)
+                if turn.on_event:
+                    # For a tool that does not run as well: it also says that the text so far was no answer.
+                    tool = tools.get(call.name) if calls_left > 0 else None
+                    turn.on_event("tool", {"name": tool and tool.name, "change": isinstance(tool, WriteTool)})
                 if calls_left > 0:
                     result = run_tool(tools.get(call.name), call.arguments, context)
                     calls_left -= 1
@@ -312,11 +337,13 @@ class ChatService:
     def _complete(self, turn: _Turn, messages: list[dict[str, Any]], specs: list[dict[str, Any]]) -> ChatReply:
         self.session.commit()  # no database connection held while the provider answers
         left = _time_left(turn)
+        on_event = turn.on_event
         reply = turn.model.complete(
             messages=messages,
             tools=specs,
             max_tokens=MAX_OUTPUT_TOKENS,
             timeout=min(left, self.settings.assistant_provider_timeout_seconds),
+            on_text=(lambda text: on_event("text", {"text": text})) if on_event else None,
         )
         self._record_usage(turn, messages, specs, reply)
         return reply

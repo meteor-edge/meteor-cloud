@@ -125,3 +125,14 @@ Prefix: `/api/v1/organizations/{organization_id}/assistant`
 An answer lists its proposals in `actions`. Confirming returns the proposal with `status` `done` or `failed` (and `error`). Errors: `409 action_expired`, `409 action_decided`.
 
 `POST …/messages` takes `{"content": "…"}` and returns when the answer is ready. A question that fails is not kept. Errors: `429 rate_limited`, `429 assistant_budget_exhausted`, `409 assistant_busy` (the previous question is still being answered), `409 assistant_not_available`, `429 assistant_overloaded`, and `424 assistant_provider_*` when the AI provider fails (424, so it does not count as a control plane error).
+
+With `?stream=1` it sends server-sent events while the answer is written:
+
+| Event | Data |
+| --- | --- |
+| `tool` | `{"name", "change"}`: it looks something up, or prepares a change (`name` is null when there is no such tool). Text before this was not the answer yet |
+| `text` | `{"text"}`: the next piece of the answer |
+| `done` | The same body as without `stream`. The last event |
+| `error` | `{"code", "message", "status"}`: it failed after the first event. The last event |
+
+What fails before the first event is an ordinary error response. Lines that start with `:` only keep the connection open. A reverse proxy must not buffer these responses: for nginx the API says so itself (`X-Accel-Buffering: no`), and Traefik does not buffer. When the client goes away, the answer is still finished and kept.

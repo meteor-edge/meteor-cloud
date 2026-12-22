@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -187,10 +187,16 @@ describe("AskAiPanel", () => {
     expect(screen.getByText("How many devices?")).toBeInTheDocument();
     expect(screen.getByLabelText("Your question")).toHaveValue("");
     await waitFor(() =>
-      expect(api.askAssistant).toHaveBeenCalledWith("test-token", "org-1", "c1", {
-        content: "How many devices?",
-        page: "/organizations/org-1/devices/d-1",
-      }),
+      expect(api.askAssistant).toHaveBeenCalledWith(
+        "test-token",
+        "org-1",
+        "c1",
+        {
+          content: "How many devices?",
+          page: "/organizations/org-1/devices/d-1",
+        },
+        expect.any(Function),
+      ),
     );
 
     finish({
@@ -210,6 +216,47 @@ describe("AskAiPanel", () => {
     await user.type(screen.getByLabelText("Your question"), "And online?{Enter}");
     expect(await screen.findByText("Ten.")).toBeInTheDocument();
     expect(api.createConversation).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the answer while it is written", async () => {
+    let finish: (value: { messages: api.AssistantMessage[] }) => void = () => {};
+    vi.mocked(api.askAssistant).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { user } = renderPanel();
+    await user.type(screen.getByLabelText("Your question"), "How many devices?{Enter}");
+    await waitFor(() => expect(api.askAssistant).toHaveBeenCalled());
+    const report = vi.mocked(api.askAssistant).mock.calls[0]![4];
+
+    act(() => report({ type: "text", text: "Let me look." }));
+    expect(screen.getByText("Let me look.")).toBeInTheDocument();
+    act(() => report({ type: "tool", name: "list_device_groups", change: false }));
+    expect(screen.getByRole("status")).toHaveTextContent("Looking at device groups…");
+    expect(screen.queryByText("Let me look.")).not.toBeInTheDocument();
+    act(() => report({ type: "tool", name: "create_rule", change: true }));
+    expect(screen.getByRole("status")).toHaveTextContent("Preparing a change…");
+    act(() => report({ type: "text", text: "You have " }));
+    act(() => report({ type: "text", text: "**12**." }));
+    expect(screen.getByText("12").tagName).toBe("STRONG");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    // Scrolled up to read: the rest, and the end of the answer, must not move it.
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const box = screen.getByRole("log");
+    act(() => report({ type: "text", text: " More" }));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    Object.defineProperty(box, "scrollHeight", { value: 1000, configurable: true });
+    fireEvent.scroll(box);
+    act(() => report({ type: "text", text: " text." }));
+
+    finish({ messages: [question("1", "How many devices?"), answer("2", "You have **12**.")] });
+    await waitFor(() => expect(screen.getAllByText("How many devices?")).toHaveLength(1));
+    expect(screen.getAllByText("12")).toHaveLength(1);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   });
 
   it("keeps a failed question to try again, and what was typed since", async () => {
@@ -261,10 +308,16 @@ describe("AskAiPanel", () => {
     const { user } = renderPanel({}, "/organizations/org-1/artifacts/container/acme%2Fapp");
     await user.type(screen.getByLabelText("Your question"), "Hi{Enter}");
     await waitFor(() =>
-      expect(api.askAssistant).toHaveBeenCalledWith("test-token", "org-1", "c1", {
-        content: "Hi",
-        page: undefined,
-      }),
+      expect(api.askAssistant).toHaveBeenCalledWith(
+        "test-token",
+        "org-1",
+        "c1",
+        {
+          content: "Hi",
+          page: undefined,
+        },
+        expect.any(Function),
+      ),
     );
   });
 

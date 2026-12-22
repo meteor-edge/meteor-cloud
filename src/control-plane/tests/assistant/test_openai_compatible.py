@@ -264,3 +264,116 @@ def test_environment_proxies_are_ignored(provider: Provider, monkeypatch) -> Non
     monkeypatch.delenv("NO_PROXY", raising=False)
     provider.answer(ANSWER)
     assert _ask(_model(provider)).content == "Hello"
+
+
+# ---- streaming ------------------------------------------------------------------------
+
+
+def _chunk(delta: dict | None = None, finish: str | None = None, **more) -> str:
+    choices = [] if delta is None else [{"index": 0, "delta": delta, "finish_reason": finish}]
+    return f"data: {json.dumps({'choices': choices, **more})}\n\n"
+
+
+def _stream(provider: Provider, *chunks: str) -> None:
+    provider.answer("".join(chunks).encode(), **{"Content-Type": "text/event-stream; charset=utf-8"})
+
+
+def _ask_streaming(model: OpenAICompatibleChatModel):
+    pieces: list[str] = []
+    reply = model.complete(messages=[], tools=[], max_tokens=50, timeout=5, on_text=pieces.append)
+    return reply, pieces
+
+
+def test_streams_text_and_counts_tokens(provider: Provider) -> None:
+    _stream(
+        provider,
+        ": comment\n\n",
+        _chunk({"role": "assistant", "content": ""}),
+        _chunk({"content": "Hel"}),
+        _chunk({"content": "lo ü"}, usage=None),
+        _chunk({}, "stop"),
+        _chunk(usage={"prompt_tokens": 12, "completion_tokens": 3}),
+        "data: [DONE]\n\n",
+    )
+    reply, pieces = _ask_streaming(_model(provider))
+    assert (reply.content, pieces) == ("Hello ü", ["Hel", "lo ü"])
+    assert (reply.prompt_tokens, reply.completion_tokens) == (12, 3)
+    body = provider.requests[0][2]
+    assert body["stream"] is True and body["stream_options"] == {"include_usage": True}
+
+
+@pytest.mark.parametrize(
+    "deltas",
+    [
+        [  # in pieces, by index
+            {"index": 0, "id": "a", "function": {"name": "one", "arguments": ""}},
+            {"index": 0, "function": {"arguments": '{"x":'}},
+            {"index": 0, "function": {"arguments": "1}"}},
+            {"index": 1, "id": "b", "function": {"name": "two", "arguments": "{}"}},
+        ],
+        [  # whole, without an index
+            {"id": "a", "function": {"name": "one", "arguments": '{"x":1}'}},
+            {"id": "b", "function": {"name": "two", "arguments": "{}"}},
+        ],
+        [  # in pieces, without an index
+            {"id": "a", "function": {"name": "one", "arguments": ""}},
+            {"function": {"arguments": '{"x":'}},
+            {"function": {"arguments": "1}"}},
+            {"id": "b", "function": {"name": "two", "arguments": "{}"}},
+        ],
+        [  # whole, all with the same index
+            {"index": 0, "id": "a", "function": {"name": "one", "arguments": '{"x":1}'}},
+            {"index": 0, "id": "b", "function": {"name": "two", "arguments": "{}"}},
+        ],
+    ],
+)
+def test_streamed_tool_calls(provider: Provider, deltas) -> None:
+    # Ends without [DONE], but with a finish reason.
+    _stream(provider, *(_chunk({"tool_calls": [delta]}) for delta in deltas), _chunk({}, "tool_calls"))
+    reply, _ = _ask_streaming(_model(provider))
+    assert [(call.id, call.name, call.arguments) for call in reply.tool_calls] == [
+        ("a", "one", '{"x":1}'),
+        ("b", "two", "{}"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("chunks", "code"),
+    [
+        ([_chunk({"content": "Hel"})], "assistant_provider_unreachable"),
+        (["data: {nope\n\n"], "assistant_provider_error"),
+        (['data: {"error": {"message": "sk-key is bad"}}\n\n'], "assistant_provider_error"),
+        (['data: {"choices": [1]}\n\n'], "assistant_provider_error"),
+    ],
+)
+def test_broken_streams(provider: Provider, chunks, code: str) -> None:
+    _stream(provider, *chunks)
+    with pytest.raises(AppError) as caught:
+        _ask_streaming(_model(provider))
+    assert caught.value.code == code and "sk-key" not in caught.value.message
+
+
+def test_streams_are_limited_in_size(provider: Provider, monkeypatch) -> None:
+    monkeypatch.setattr("app.adapters.openai_compatible.MAX_STREAM_BYTES", 300)
+    _stream(provider, *[_chunk({"content": "x" * 50})] * 10, "data: [DONE]\n\n")
+    with pytest.raises(AppError) as caught:
+        _ask_streaming(_model(provider))
+    assert caught.value.code == "assistant_provider_error"
+
+
+def test_servers_that_do_not_stream_or_know_the_options(provider: Provider) -> None:
+    provider.answer({"error": {"message": "Unknown field: stream_options"}}, status=400)
+    provider.answer({"error": {"message": "Use max_completion_tokens instead"}}, status=400)
+    provider.answer(ANSWER, **{"Content-Type": "application/json"})
+    reply, pieces = _ask_streaming(_model(provider))
+    assert (reply.content, pieces) == ("Hello", ["Hello"])
+    last = provider.requests[-1][2]
+    assert "stream_options" not in last and last["max_completion_tokens"] == 50
+
+
+def test_models_that_may_not_be_streamed(provider: Provider) -> None:
+    refused = "Your organization must be verified to stream this model."
+    provider.answer({"error": {"message": refused, "param": "stream"}}, status=400)
+    provider.answer(ANSWER, **{"Content-Type": "application/json"})
+    reply, pieces = _ask_streaming(_model(provider))
+    assert (reply.content, pieces) == ("Hello", ["Hello"]) and "stream" not in provider.requests[-1][2]
