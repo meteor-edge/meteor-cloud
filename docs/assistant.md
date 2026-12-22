@@ -72,7 +72,9 @@ Answers to "how do I…?" come from this documentation and the [contracts](../co
 
 One question may use 10 tool calls and take 60 seconds. A list in an answer covers at most 25 rows, with the total.
 
-Set them in the platform `.env` (Compose) or `config.extraEnv` (Helm).
+Set them in the platform `.env` (Compose), as variables with the same names in lower case (Ansible, which writes the `.env`) or in `config.extraEnv` (Helm).
+
+"Test connection" asks the provider one tiny question. It does not count towards the budget.
 
 ## API
 

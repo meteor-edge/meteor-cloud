@@ -68,10 +68,28 @@ describe("AssistantSettingsPage", () => {
     expect(await screen.findByText("Saved. Ask AI is on.")).toBeInTheDocument();
     expect(api.updateAssistantSettings).toHaveBeenCalledWith("test-token", "org-1", {
       api_key: "sk-abc",
+      base_url: null,
       enabled: true,
     });
     expect(key).toHaveValue("");
     expect(key).toHaveAttribute("placeholder", "••••WXYZ");
+  });
+
+  it("sends an unchecked switch on the first save", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Show Ask AI to members"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.updateAssistantSettings).toHaveBeenCalled());
+    expect(vi.mocked(api.updateAssistantSettings).mock.calls[0]![2]).toEqual({ enabled: false });
+  });
+
+  it("cannot be edited while it is saved", async () => {
+    vi.mocked(api.updateAssistantSettings).mockReturnValueOnce(new Promise(() => {}));
+    renderPage();
+    const model = await screen.findByLabelText("Model");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(model).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Test connection" })).toBeDisabled();
   });
 
   it("sends only what changed", async () => {
