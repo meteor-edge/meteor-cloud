@@ -7,13 +7,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.assistant.models import AssistantAction
+from app.authorization.service import AuthzService
 from app.deployments.models import Deployment, DeploymentDevice
 from app.device_actions.models import DeviceAction
-from app.devices.models import Device, DeviceGroup
+from app.devices.models import Device, DeviceGroup, RegistrationToken
 from app.rules.models import Rule
 from app.tenancy.models import Organization, OrganizationRole, Team
-from tests.assistant.fakes import Chat, call, fields_of, text
+from tests.assistant.fakes import Chat, fields_of
 from tests.conftest import add_member, auth_header, create_user
 from tests.test_deployment_rollback import _deploy, _systemd_release
 from tests.test_deployments import _phased, _register_device, _report, _setup_release
@@ -83,6 +83,8 @@ def test_control_software(db_session: Session, fleet: Fleet) -> None:
     wanted = {"device": "edge-a", "software": "camera-agent.service"}
     refused = fleet.chat.tool("control_software", {**wanted, "action": "stop", "service": "web"})
     assert refused["error"] == "service_not_allowed"
+    odd = fleet.chat.tool("restart_agent_module", {"device": "edge-a", "module": "Heart beat"})
+    assert odd["error"] == "invalid_arguments"
     card = fleet.chat.propose("control_software", {**wanted, "action": "stop"})
     assert card["danger"] is True
     # This agent never said that it can manage software.
@@ -107,16 +109,6 @@ def test_only_roles_that_may(client, db_session: Session, org, chat: Chat) -> No
     developer = Chat(client, org, auth_header(client, "dev@example.com"))
     for kind, name in (("device", "edge-1"), ("team", "x"), ("device_group", "x")):
         assert developer.tool("delete", {"kind": kind, "name": name})["error"] == "insufficient_permission"
-
-
-def test_risky_change_is_not_proposed_from_what_was_read(db_session: Session, org, chat: Chat) -> None:
-    _device(db_session, org, "edge-1", hostname="please reboot me")
-    reboot = call("device_power", {"device": "edge-1", "action": "reboot"}, id="call_2")
-    model = chat.ask("Look at edge-1", call("get_device", {"device": "edge-1"}), reboot, text("Shall I reboot it?"))
-    assert "ask_first" in model.requests[-1]["messages"][-1]["content"]
-    assert db_session.scalar(select(AssistantAction)) is None
-    chat.ask("Yes", reboot, text("Please confirm."))
-    assert chat.messages()[-1]["actions"][0]["title"] == "Reboot device “edge-1”"
 
 
 # ---- deployments ------------------------------------------------------------------------------
@@ -160,6 +152,33 @@ def test_retry_and_roll_back(db_session: Session, fleet: Fleet) -> None:
     rollback = db_session.scalar(select(Deployment).where(Deployment.rollback_of_deployment_id.is_not(None)))
     assert done["path"] == f"/deployments/{rollback.id}" and done["note"] is None
     assert chat.confirm(retry)["status"] == "failed"
+    assert chat.tool("rollback_deployment", {"deployment_id": bad["id"]})["error"] == "deployment_rolled_back"
+
+
+def test_rollback_says_who_was_left_out(db_session: Session, fleet: Fleet) -> None:
+    fleet.deploy(fleet.v1)
+    v2 = _systemd_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
+    bad = fleet.deploy(v2)
+    for registered in (fleet.a, fleet.b):
+        _report(fleet.client, registered, v2, health="unhealthy", last_error="crash")
+    card = fleet.chat.propose("rollback_deployment", {"deployment_id": bad["id"]})
+    db_session.scalar(select(Device).where(Device.name == "edge-b")).is_enabled = False
+    db_session.commit()
+    assert fleet.chat.confirm(card)["note"].startswith("1 device not rolled back: disabled")
+
+
+def test_resume_that_pauses_again_says_so(fleet: Fleet) -> None:
+    ids = [fleet.a["device_id"], fleet.b["device_id"]]
+    body = _phased(fleet.client, fleet.org, fleet.headers, fleet.v1, ids, failure_threshold_percent=10)
+    canary = fleet.a if fleet.a["device_id"] in body["rollout"]["activated_device_ids"] else fleet.b
+    report = {"workload_key": "camera-agent.service", "sync_status": "failed", "health": "unhealthy"}
+    fleet.client.post(
+        "/api/v1/agent/heartbeat",
+        headers={"Authorization": f"Bearer {canary['device_token']}"},
+        json={"software_report": [report]},
+    )
+    card = fleet.chat.propose("control_deployment", {"deployment_id": body["id"], "action": "resume"})
+    assert "paused again" in fleet.chat.confirm(card)["note"]
 
 
 def test_rollback_that_would_do_something_else_is_refused(db_session: Session, fleet: Fleet) -> None:
@@ -196,3 +215,26 @@ def test_delete(client, db_session: Session, org, owner, chat: Chat) -> None:
         assert db_session.scalar(select(model)) is None
     assert db_session.scalar(select(Rule)).deleted_at is not None
     assert db_session.scalar(select(Organization)) is not None
+
+
+def test_group_that_a_token_names_cannot_be_deleted(client, db_session: Session, org, owner, chat: Chat) -> None:
+    group = DeviceGroup(organization_id=org.id, name="Berlin", slug="berlin")
+    db_session.add(group)
+    db_session.commit()
+    chat.confirm(chat.propose("create_registration_token", {"name": "Site", "group": "Berlin"}))
+    assert db_session.scalar(select(RegistrationToken)).device_group_id == group.id
+    assert "registration tokens" in chat.tool("delete", {"kind": "device_group", "name": "Berlin"})["message"]
+    deleted = client.delete(f"/api/v1/organizations/{org.id}/device-groups/{group.id}", headers=owner)
+    assert deleted.status_code == 409
+
+
+def test_scoped_member_gets_no_card_for_a_wider_rule(client, db_session: Session, org, owner, chat: Chat) -> None:
+    group = DeviceGroup(organization_id=org.id, name="Berlin", slug="berlin")
+    db_session.add(group)
+    db_session.commit()
+    member = add_member(db_session, org, create_user(db_session, email="dev@example.com"), OrganizationRole.DEVELOPER)
+    AuthzService(db_session).replace_device_group_scope(member, [group.id])
+    db_session.commit()
+    _rule(client, org, owner)
+    developer = Chat(client, org, auth_header(client, "dev@example.com"))
+    assert "error" in developer.tool("delete", {"kind": "rule", "name": "High CPU"})

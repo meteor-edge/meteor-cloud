@@ -171,6 +171,7 @@ def control_software(ctx: ToolContext, args: SoftwareArgs) -> Proposal:
     )
     if args.service and software.kind != "docker_compose":
         raise ValidationAppError("service_not_allowed", "Only a compose app has services to choose from.")
+    order = SoftwareActionRequest(kind=f"workload_{args.action}", service=args.service)
     effect = {
         "restart": "It stops and starts again.",
         "stop": "It stays off, also after a reboot, until someone starts it.",
@@ -187,8 +188,8 @@ def control_software(ctx: ToolContext, args: SoftwareArgs) -> Proposal:
         arguments={
             "device_id": str(device.id),
             "software_id": str(software.id),
-            "kind": f"workload_{args.action}",
-            "service": args.service,
+            "kind": order.kind,
+            "service": order.service,
         },
         danger=args.action == "stop",
     )
@@ -221,6 +222,10 @@ def _deployment(deployment: Any) -> list[tuple[str, str]]:
     ]
 
 
+# An OS update installs the other system and starts it.
+_REBOOTS = " Each device reboots."
+
+
 def _name(deployment: Any) -> str:
     return deployment.name or str(deployment.id)[:8]
 
@@ -247,14 +252,17 @@ def control_deployment(ctx: ToolContext, args: DeploymentActionArgs) -> Proposal
             "Devices that have not finished go back to what they had. Finished ones keep the new one.",
         ),
         "pause": ("Pause", "No further devices start. Those that already started finish."),
-        "resume": ("Resume", "The next devices start as planned."),
+        "resume": ("Resume", "The next devices start as planned. With too many failures it pauses again at once."),
         "retry_failed": ("Retry the failed devices of", f"{failed} failed now. They try again."),
     }[args.action]
+    reboots = args.action == "retry_failed" and deployment.kind == "os_update"
+    if reboots:
+        effect += _REBOOTS
     return Proposal(
         title=f"{title} deployment “{_name(deployment)}”",
         fields=[*_deployment(deployment), ("Effect", effect)],
         arguments={"deployment_id": str(deployment.id), "action": args.action},
-        danger=args.action == "cancel",
+        danger=args.action == "cancel" or reboots,
     )
 
 
@@ -267,7 +275,14 @@ def apply_control_deployment(ctx: ToolContext, stored: dict[str, Any]) -> Done:
         "retry_failed": service.retry_failed,
     }[stored["action"]]
     deployment = run(**ctx.who, deployment_id=uuid.UUID(stored["deployment_id"]))
-    return Done({"deployment_id": deployment.id, "status": deployment.status}, path=f"/deployments/{deployment.id}")
+    note = None
+    if stored["action"] == "resume" and deployment.status == "paused":
+        note = "It paused again at once: too many devices have failed."
+    return Done(
+        {"deployment_id": deployment.id, "status": deployment.status, "note": note},
+        path=f"/deployments/{deployment.id}",
+        note=note,
+    )
 
 
 def _targets(preview: Any) -> dict[str, list[str]]:
@@ -277,9 +292,15 @@ def _targets(preview: Any) -> dict[str, list[str]]:
 def rollback_deployment(ctx: ToolContext, args: RollbackArgs) -> Proposal:
     ctx.require("deployment.rollback")
     deployment = ctx.services.deployments.get_deployment(**ctx.who, deployment_id=args.deployment_id)
+    if deployment.rolled_back:
+        # Again would take devices back that got something newer since.
+        raise ConflictError("deployment_rolled_back", "This deployment was already rolled back.")
     preview = ctx.services.deployments.preview_rollback(**ctx.who, deployment_id=args.deployment_id)
     if preview.blocked_code:
         raise ConflictError(preview.blocked_code, preview.blocked_reason)
+    effect = "The devices install the earlier version with its settings again, all at once."
+    if deployment.kind == "os_update":
+        effect += _REBOOTS
     lines = []
     for group in preview.groups:
         version = f"{group.artifact.name} {group.artifact.version}" if group.artifact else "an earlier version"
@@ -290,7 +311,7 @@ def rollback_deployment(ctx: ToolContext, args: RollbackArgs) -> Proposal:
             *_deployment(deployment),
             ("Goes back to", lines),
             *([("Stays as it is", _some([d.device_name for d in preview.skipped]))] if preview.skipped else []),
-            ("Effect", "The devices install the earlier version with its settings again, all at once."),
+            ("Effect", effect),
         ],
         arguments={"deployment_id": str(deployment.id), "targets": _targets(preview)},
         danger=True,
@@ -308,9 +329,12 @@ def apply_rollback_deployment(ctx: ToolContext, stored: dict[str, Any]) -> Done:
         raise ConflictError("rollback_changed", "The devices or their earlier versions changed since. Ask again.")
     done = service.rollback_deployment(**ctx.who, deployment_id=deployment_id)
     note = None
-    if done.failed:
-        missed = sum(len(group.device_ids) for group in done.failed)
-        note = f"{missed} device{'' if missed == 1 else 's'} not rolled back: {done.failed[0].message}"
+    # Disabled devices, and those that cannot run the earlier version, are left out without an error.
+    reached = sum(item.counts.total - item.counts.skipped for item in done.deployments)
+    missed = sum(len(ids) for ids in stored["targets"].values()) - reached
+    if missed:
+        why = done.failed[0].message if done.failed else "disabled, or not able to run the earlier version."
+        note = f"{missed} device{'' if missed == 1 else 's'} not rolled back: {why}"
     return Done(
         {"deployments": [str(item.id) for item in done.deployments], "problems": note},
         path=f"/deployments/{done.deployments[0].id}",
@@ -326,6 +350,8 @@ def delete(ctx: ToolContext, args: DeleteArgs) -> Proposal:
     ctx.require_role(f"{args.kind}.delete")
     if args.kind == "rule":
         item = find_rule(ctx, args.name)
+        # A member of some device groups may only delete rules within them.
+        ctx.services.rules.check_rule_change(**ctx.who, rule_id=item.id)
         fields = [*which_rule(ctx, item), ("Effect", "Its open alerts resolve. The history stays.")]
     elif args.kind == "device":
         item = find_device(ctx, args.name)
@@ -336,9 +362,7 @@ def delete(ctx: ToolContext, args: DeleteArgs) -> Proposal:
         ]
     elif args.kind == "device_group":
         item = find_group(ctx, args.name)
-        ctx.require("device_group.delete", item.id)
-        if item.device_count:
-            raise ConflictError("device_group_in_use", f"{item.device_count} devices are in it. Move them first.")
+        ctx.services.fleet.check_delete_device_group(**ctx.who, group_id=item.id)
         fields = [("Effect", "It has no devices. Members limited to this group only will see no devices.")]
     else:
         item = find_team(ctx, args.name)

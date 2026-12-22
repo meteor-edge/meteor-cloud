@@ -71,7 +71,7 @@ Ask for a change in your own words: "Warn the Ops channel when a Berlin device i
 - A confirmed change runs with the rights the member has at that moment. If it is no longer possible, the card says why.
 - A card is valid for 10 minutes, works once, and only for the person who asked.
 - Every confirmed change is in the [audit log](audit-log.md) under the member's name, with `"via": "assistant"`.
-- Risky changes have a red card. When the assistant looked something up first, it asks before it even prepares one, so that a text from a device cannot lead to it.
+- Risky changes, such as a shutdown or a delete, have a red card.
 - Orders to a device wait until it is in contact, as when given on its page. The card says when the device is not online.
 - The secret of a new registration token is shown once, to you. It is not stored in the chat, and the AI provider never gets it.
 - People without an account are added on the Members page, where they get a first password.

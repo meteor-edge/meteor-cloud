@@ -247,6 +247,12 @@ def clean(value: Any) -> Any:
     return value
 
 
+def _problems(exc: ValidationError) -> str:
+    return "; ".join(
+        f"{'.'.join(str(part) for part in item['loc']) or 'arguments'}: {item['msg']}" for item in exc.errors()[:5]
+    )
+
+
 def run_tool(tool: Tool | None, arguments: str, context: ToolContext) -> str | Proposal:
     """Run one call the model asked for. Every failure becomes a result it can explain."""
     if tool is None:
@@ -260,10 +266,7 @@ def run_tool(tool: Tool | None, arguments: str, context: ToolContext) -> str | P
     except json.JSONDecodeError:
         return error("invalid_arguments", "The arguments are not valid JSON.")
     except ValidationError as exc:
-        problems = "; ".join(
-            f"{'.'.join(str(part) for part in item['loc']) or 'arguments'}: {item['msg']}" for item in exc.errors()[:5]
-        )
-        return error("invalid_arguments", problems)
+        return error("invalid_arguments", _problems(exc))
     try:
         result = tool.run(context, parsed)
         if isinstance(result, Proposal):
@@ -271,6 +274,9 @@ def run_tool(tool: Tool | None, arguments: str, context: ToolContext) -> str | P
         return render(result, max_string=1500 if tool.name == "search_docs" else MAX_STRING)
     except AppError as exc:
         return error(exc.code, exc.message)
+    except ValidationError as exc:
+        # A write tool builds the API's own request, which may be stricter than its arguments.
+        return error("invalid_arguments", _problems(exc))
     except Exception:
         logger.exception("assistant tool %s failed", tool.name)
         return error("internal_error", "This tool failed. Do not guess its result.")
