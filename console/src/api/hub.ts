@@ -1,0 +1,157 @@
+import { apiRequest } from "@/api/http";
+
+export type HubWeb = {
+  service: string;
+  port: number;
+  label: string;
+  login: "app" | "none";
+  default_off: boolean;
+};
+
+export type HubApp = {
+  slug: string;
+  title: string;
+  summary: string;
+  categories: string[];
+  version: string;
+  maturity: "stable" | "beta";
+  /** Installed only with another app (the local broker, the bridge). */
+  hidden: boolean;
+  license: { spdx: string; notes: string };
+  homepage: string;
+  architectures: string[];
+  /** Installed first, in this order. */
+  requires_apps: string[];
+  memory_mb: number;
+  disk_mb: number;
+  sends_data: boolean;
+  web: HubWeb | null;
+  /** data: URL of the app's SVG icon. */
+  icon: string;
+};
+
+export type HubTableColumn = {
+  name: string;
+  key: string | null;
+  label: string;
+  type: "string" | "integer" | "number" | "boolean" | "select";
+  options: string[];
+  default: unknown;
+  min: number | null;
+  max: number | null;
+};
+
+export type HubFormField = {
+  name: string;
+  label: string;
+  help: string;
+  type: "string" | "integer" | "number" | "boolean" | "select" | "password" | "table";
+  required: boolean;
+  default: unknown;
+  pattern: string | null;
+  min: number | null;
+  max: number | null;
+  max_length: number;
+  options: { value: string; label: string }[];
+  columns: HubTableColumn[];
+  max_rows: number;
+  /** Shown only while these select fields have these values. */
+  show_if: Record<string, string>;
+};
+
+export type HubAppDetail = HubApp & {
+  readme: string;
+  license_text: string;
+  form: HubFormField[];
+  variants: string[];
+};
+
+export type HubDeviceFit = {
+  device_id: string;
+  device_name: string;
+  can_install: boolean;
+  reason: string | null;
+  variant: string | null;
+  installed_version: string | null;
+};
+
+export type HubInstallStep = {
+  app: string;
+  version: string;
+  status: "installing" | "installed";
+  artifact_id: string;
+  deployment: { id: string; status: string } | null;
+};
+
+export type HubInstall = {
+  app: string;
+  device_id: string;
+  steps: HubInstallStep[];
+  warnings: string[];
+};
+
+export type HubInstalledApp = {
+  app: string;
+  title: string;
+  version: string;
+  latest_version: string;
+  device_id: string;
+  device_name: string;
+  workload_key: string;
+  deployment_id: string;
+  sync_status: string;
+  variant: string | null;
+};
+
+const base = (organizationId: string) => `/api/v1/organizations/${organizationId}/hub`;
+
+export function listHubApps(token: string, organizationId: string): Promise<HubApp[]> {
+  return apiRequest<HubApp[]>(`${base(organizationId)}/apps`, { token });
+}
+
+export function getHubApp(
+  token: string,
+  organizationId: string,
+  slug: string,
+): Promise<HubAppDetail> {
+  return apiRequest<HubAppDetail>(`${base(organizationId)}/apps/${encodeURIComponent(slug)}`, {
+    token,
+  });
+}
+
+export function previewHubApp(
+  token: string,
+  organizationId: string,
+  slug: string,
+  deviceIds: string[],
+): Promise<{ app: string; version: string; devices: HubDeviceFit[] }> {
+  return apiRequest(`${base(organizationId)}/apps/${encodeURIComponent(slug)}/preview`, {
+    token,
+    body: { device_ids: deviceIds },
+  });
+}
+
+export function installHubApp(
+  token: string,
+  organizationId: string,
+  slug: string,
+  deviceId: string,
+  values: Record<string, unknown>,
+): Promise<HubInstall> {
+  return apiRequest<HubInstall>(
+    `${base(organizationId)}/apps/${encodeURIComponent(slug)}/install`,
+    {
+      token,
+      body: { device_id: deviceId, values },
+    },
+  );
+}
+
+export function listHubInstalled(
+  token: string,
+  organizationId: string,
+  deviceId?: string,
+): Promise<HubInstalledApp[]> {
+  const query = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
+  return apiRequest<HubInstalledApp[]>(`${base(organizationId)}/installed${query}`, { token });
+}

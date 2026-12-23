@@ -1,0 +1,168 @@
+import type { HubFormField, HubTableColumn } from "@/api/hub";
+
+/** What the inputs hold: text for every input, booleans for checkboxes, rows for tables. */
+export type Cell = string | boolean;
+export type Row = Record<string, Cell>;
+export type FormValue = Cell | Row[];
+export type FormValues = Record<string, FormValue>;
+
+function initial(type: string, value: unknown, options: string[] = []): Cell {
+  if (type === "boolean") return value === true;
+  // A select shows its first option; hold that value, not an empty one.
+  if (type === "select" && (value === null || value === undefined)) return options[0] ?? "";
+  return value === null || value === undefined ? "" : String(value);
+}
+
+export function emptyRow(columns: HubTableColumn[]): Row {
+  return Object.fromEntries(
+    columns.map((column) => [column.name, initial(column.type, column.default, column.options)]),
+  );
+}
+
+export function initialValues(form: HubFormField[]): FormValues {
+  const values: FormValues = {};
+  for (const field of form) {
+    if (field.type === "table") {
+      const rows = Array.isArray(field.default) ? (field.default as Record<string, unknown>[]) : [];
+      values[field.name] = rows.map((row) => ({
+        ...emptyRow(field.columns),
+        ...Object.fromEntries(
+          field.columns
+            .filter((column) => column.name in row)
+            .map((column) => [column.name, initial(column.type, row[column.name], column.options)]),
+        ),
+      }));
+    } else if (field.type === "select" && field.default == null) {
+      values[field.name] = field.options[0]?.value ?? "";
+    } else {
+      values[field.name] = initial(field.type, field.default);
+    }
+  }
+  return values;
+}
+
+/**
+ * The value of every select as the server sees it (app/hub/render.py selected): a hidden select
+ * is not sent, so it counts as its default.
+ */
+function selects(form: HubFormField[], values: FormValues): Record<string, unknown> {
+  const chosen: Record<string, unknown> = {};
+  for (const field of form) {
+    if (field.type === "select") chosen[field.name] = values[field.name] || field.default;
+  }
+  for (const field of form) {
+    if (field.type !== "select") continue;
+    const shown = Object.entries(field.show_if).every(([name, wanted]) => chosen[name] === wanted);
+    if (!shown) chosen[field.name] = field.default;
+  }
+  return chosen;
+}
+
+/** Whether a field applies, given the chosen select values (the server's rule). */
+export function isVisible(field: HubFormField, values: FormValues, form: HubFormField[]): boolean {
+  const chosen = selects(form, values);
+  return Object.entries(field.show_if).every(([name, wanted]) => chosen[name] === wanted);
+}
+
+function matches(pattern: string, text: string): boolean {
+  try {
+    return new RegExp(`^(?:${pattern})$`).test(text);
+  } catch {
+    // A pattern only Python understands: the server checks it.
+    return true;
+  }
+}
+
+function number(
+  label: string,
+  text: string,
+  integer: boolean,
+  min: number | null,
+  max: number | null,
+): number | string {
+  const value = Number(text);
+  if (text.trim() === "" || !Number.isFinite(value)) return `${label}: enter a number.`;
+  if (integer && !Number.isInteger(value)) return `${label}: enter a whole number.`;
+  if (min !== null && value < min) return `${label}: at least ${min}.`;
+  if (max !== null && value > max) return `${label}: at most ${max}.`;
+  return value;
+}
+
+function cell(label: string, column: HubTableColumn, raw: Cell): unknown {
+  if (column.type === "boolean") return raw === true;
+  if (column.type === "integer" || column.type === "number") {
+    return number(label, String(raw), column.type === "integer", column.min, column.max);
+  }
+  return String(raw);
+}
+
+/**
+ * The values to send (numbers as numbers, hidden and empty optional fields left out), or the
+ * first problem in words. The server checks everything again; this only saves a round trip.
+ */
+export function formPayload(
+  form: HubFormField[],
+  values: FormValues,
+): { values: Record<string, unknown> } | { problem: string } {
+  const out: Record<string, unknown> = {};
+  for (const field of form) {
+    if (!isVisible(field, values, form)) continue;
+    const raw = values[field.name];
+    const label = field.label || field.name;
+    if (field.type === "table") {
+      const rows: Record<string, unknown>[] = [];
+      for (const [index, row] of ((raw as Row[]) ?? []).entries()) {
+        const cleaned: Record<string, unknown> = {};
+        for (const column of field.columns) {
+          const value = row[column.name];
+          if (column.type !== "boolean" && String(value ?? "").trim() === "") {
+            if (column.default === null || column.default === undefined) {
+              return {
+                problem: `${label}, row ${index + 1}: fill in ${column.label || column.name}.`,
+              };
+            }
+            continue;
+          }
+          const result = cell(
+            `${label}, row ${index + 1}, ${column.label || column.name}`,
+            column,
+            value,
+          );
+          if (typeof result === "string" && column.type !== "string" && column.type !== "select") {
+            return { problem: result };
+          }
+          cleaned[column.name] = result;
+        }
+        rows.push(cleaned);
+      }
+      if (field.required && rows.length === 0)
+        return { problem: `${label}: add at least one row.` };
+      if (rows.length > field.max_rows)
+        return { problem: `${label}: at most ${field.max_rows} rows.` };
+      out[field.name] = rows;
+      continue;
+    }
+    if (field.type === "boolean") {
+      out[field.name] = raw === true;
+      continue;
+    }
+    const text = String(raw ?? "");
+    if (text.trim() === "") {
+      if (field.required && field.default == null) return { problem: `${label}: required.` };
+      continue;
+    }
+    if (field.type === "integer" || field.type === "number") {
+      const value = number(label, text, field.type === "integer", field.min, field.max);
+      if (typeof value === "string") return { problem: value };
+      out[field.name] = value;
+      continue;
+    }
+    if (text.length > field.max_length)
+      return { problem: `${label}: at most ${field.max_length} characters.` };
+    if (field.pattern && field.type !== "password" && !matches(field.pattern, text)) {
+      return { problem: `${label}: not a valid value.` };
+    }
+    out[field.name] = text;
+  }
+  return { values: out };
+}

@@ -4,6 +4,10 @@ MeteorHub is the catalog of ready-made apps that you install on devices: a local
 
 The catalog format is in [`app/hub/catalog/README.md`](../../src/control-plane/app/hub/catalog/README.md).
 
+## In the console
+
+**Software → MeteorHub** lists the apps, with a search and categories, and the hub apps on your devices with their state and any newer version. Open an app to read what it does and what it needs, then **Install**: choose a device, and the form says right away when the device cannot run the app and why. Each step of the install links to its deployment.
+
 ## What an install does
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.
