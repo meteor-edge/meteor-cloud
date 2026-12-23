@@ -1,0 +1,9 @@
+{"topic": "v1/gateway/connect", "payload": {"device": "boiler-plc-1", "type": "default"}, "received": "2026-12-23T10:00:00Z"}
+{"topic": "v1/gateway/attributes", "payload": {"boiler-plc-1": {"serial": "PLC-0042", "firmware": "1.7"}}, "received": "2026-12-23T10:00:00.5Z"}
+{"topic": "v1/gateway/telemetry", "payload": {"boiler-plc-1": [{"ts": 1797933601000, "values": {"temperature_c": 64.5, "pressure_bar": 1.8, "pump_on": true}}]}, "received": "2026-12-23T10:00:01.2Z"}
+{"topic": "v1/gateway/telemetry", "payload": {"boiler-plc-1": [{"temperature_c": 64.7}], "meter-2": [{"ts": 1797933602000, "values": {"energy_kwh": 1203.4, "phases": [1, 2, 3]}}]}, "received": "2026-12-23T10:00:02.1Z"}
+{"topic": "v1/gateway/telemetry", "payload": {"meter-2": [{"ts": 1797933602000, "values": {"energy_kwh": 1203.4}}]}, "received": "2026-12-23T10:00:09Z"}
+{"topic": "v1/devices/me/telemetry", "payload": {"gateway_uptime": 10}, "received": "2026-12-23T10:00:03Z"}
+{"topic": "v1/gateway/telemetry", "payload_text": "{not json", "received": "2026-12-23T10:00:04Z"}
+{"topic": "v1/gateway/telemetry", "payload": {"boiler-plc-1": [{"ts": "yesterday", "values": {"t": 1}}]}, "received": "2026-12-23T10:00:05Z"}
+{"topic": "v1/gateway/disconnect", "payload": {"device": "boiler-plc-1"}, "received": "2026-12-23T10:05:00Z"}

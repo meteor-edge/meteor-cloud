@@ -123,6 +123,34 @@ jobs:
           MQTTFWD_TEST_BROKER_URL: mqtt://127.0.0.1:1883
         run: go test -race ./...
 
+  bridge:
+    name: MeteorHub Bridge (go vet, go test -race)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/device-plane/bridge
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/device-plane/bridge/go.mod
+          cache-dependency-path: src/device-plane/bridge/go.sum
+      - name: Format (gofmt)
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      # The local broker on the device: unacknowledged messages must come back after a reconnect.
+      - name: Start Mosquitto
+        run: docker run -d --name mosquitto -p 127.0.0.1:1883:1883 eclipse-mosquitto:2.1.4-alpine mosquitto -c /mosquitto-no-auth.conf
+      - name: Test (race, with Mosquitto)
+        env:
+          BRIDGE_TEST_MQTT_URL: mqtt://127.0.0.1:1883
+        run: go test -race ./...
+      - name: Fuzz the profiles (30 s)
+        run: go test -run '^$' -fuzz FuzzProfiles -fuzztime 30s ./internal/profile
+
   sdk:
     name: Python SDK (pytest against the data API)
     runs-on: ubuntu-latest
@@ -341,6 +369,15 @@ jobs:
           push: false
           cache-from: type=gha,scope=mosquitto
           cache-to: type=gha,mode=max,scope=mosquitto,ignore-error=true
+      - name: Build MeteorHub Bridge
+        uses: docker/build-push-action@v7
+        with:
+          context: src/device-plane/bridge
+          tags: meteorcloud/meteor-bridge:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=meteor-bridge
+          cache-to: type=gha,mode=max,scope=meteor-bridge,ignore-error=true
       - name: Build console
         uses: docker/build-push-action@v7
         with:

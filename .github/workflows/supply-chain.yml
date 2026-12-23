@@ -82,3 +82,8 @@ jobs:
           # Only binaries we ship; the embedded NATS server is linked into tests only.
           "$(go env GOPATH)/bin/go-licenses" csv ./cmd/... > /tmp/go-licences.csv
           python ../../../scripts/check_licenses.py --go-csv /tmp/go-licences.csv
+      - name: Go MeteorHub Bridge (shipped to devices)
+        working-directory: src/device-plane/bridge
+        run: |
+          "$(go env GOPATH)/bin/go-licenses" csv ./cmd/... > /tmp/go-licences-bridge.csv
+          python ../../../scripts/check_licenses.py --go-csv /tmp/go-licences-bridge.csv

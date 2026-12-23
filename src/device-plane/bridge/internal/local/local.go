@@ -1,0 +1,194 @@
+// Package local reads the device's local broker (the MeteorHub Mosquitto on
+// the meteor-local network). It keeps a persistent MQTT 5 session, so the
+// broker queues QoS 1 messages while the bridge restarts, and acknowledges a
+// message only after the handler (the spool write) succeeded. A failed write
+// drops the connection: the broker sends the message again on reconnect.
+package local
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/url"
+	"sync/atomic"
+	"time"
+
+	"github.com/eclipse/paho.golang/packets"
+	"github.com/eclipse/paho.golang/paho"
+)
+
+// ackInterval is how often acknowledgements are sent to the broker.
+const ackInterval = 100 * time.Millisecond
+
+// Handler gets every message. A nil error acknowledges it. dup is the MQTT
+// DUP flag: the broker may have delivered this message before.
+type Handler func(topic string, payload []byte, received time.Time, dup bool) error
+
+// Settings for the local broker.
+type Settings struct {
+	URL      string // mqtt://mosquitto:1883
+	Username string
+	Password string
+	ClientID string
+	Filters  []string
+	// SessionExpiry is how long the broker keeps the session and its queue while the bridge is away.
+	SessionExpiry time.Duration
+}
+
+// Reader keeps one connection up until its context ends.
+type Reader struct {
+	s         Settings
+	handle    Handler
+	log       *slog.Logger
+	connected atomic.Bool
+	lastUp    atomic.Int64
+}
+
+// New builds a reader.
+func New(s Settings, h Handler, log *slog.Logger) (*Reader, error) {
+	if _, err := address(s.URL); err != nil {
+		return nil, err
+	}
+	if len(s.Filters) == 0 {
+		return nil, errors.New("no topics to read: enable at least one profile")
+	}
+	if s.ClientID == "" {
+		s.ClientID = "meteor-bridge"
+	}
+	if s.SessionExpiry <= 0 {
+		s.SessionExpiry = 24 * time.Hour
+	}
+	return &Reader{s: s, handle: h, log: log}, nil
+}
+
+func address(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "mqtt" || u.Hostname() == "" {
+		return "", fmt.Errorf("BRIDGE_MQTT_URL %q is not mqtt://host:port", raw)
+	}
+	port := u.Port()
+	if port == "" {
+		port = "1883"
+	}
+	return net.JoinHostPort(u.Hostname(), port), nil
+}
+
+// Connected reports whether the session is up.
+func (r *Reader) Connected() bool { return r.connected.Load() }
+
+// LastConnected is when the session was last up (zero if never).
+func (r *Reader) LastConnected() time.Time {
+	n := r.lastUp.Load()
+	if n == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, n)
+}
+
+// Run connects and reconnects with backoff until ctx ends.
+func (r *Reader) Run(ctx context.Context) {
+	delay := time.Second
+	for ctx.Err() == nil {
+		up, err := r.session(ctx)
+		r.connected.Store(false)
+		if ctx.Err() != nil {
+			return
+		}
+		if up {
+			delay = time.Second
+		}
+		r.log.Warn("local broker connection lost", "err", err, "retry_in", delay)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, 30*time.Second)
+	}
+}
+
+func (r *Reader) session(ctx context.Context) (bool, error) {
+	addr, _ := address(r.s.URL)
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	raw, err := (&net.Dialer{}).DialContext(dctx, "tcp", addr)
+	if err != nil {
+		return false, err
+	}
+	defer raw.Close()
+	lost := make(chan error, 1)
+	report := func(err error) {
+		select {
+		case lost <- err:
+		default:
+		}
+	}
+	var c *paho.Client
+	c = paho.NewClient(paho.ClientConfig{
+		ClientID:                   r.s.ClientID,
+		Conn:                       packets.NewThreadSafeConn(raw),
+		EnableManualAcknowledgment: true,
+		SendAcksInterval:           ackInterval,
+		OnPublishReceived: []func(paho.PublishReceived) (bool, error){func(pr paho.PublishReceived) (bool, error) {
+			if err := r.handle(pr.Packet.Topic, pr.Packet.Payload, time.Now().UTC(), pr.Packet.Duplicate()); err != nil {
+				// Not acknowledged: the broker keeps it for the next session.
+				report(fmt.Errorf("could not keep a message, reconnecting: %w", err))
+				return true, nil
+			}
+			if err := c.Ack(pr.Packet); err != nil {
+				report(err)
+			}
+			return true, nil
+		}},
+		OnClientError:      func(err error) { report(err) },
+		OnServerDisconnect: func(d *paho.Disconnect) { report(fmt.Errorf("broker closed the session (reason %d)", d.ReasonCode)) },
+	})
+	expiry := uint32(r.s.SessionExpiry / time.Second)
+	conn := &paho.Connect{
+		ClientID:   r.s.ClientID,
+		KeepAlive:  30,
+		CleanStart: false,
+		Properties: &paho.ConnectProperties{SessionExpiryInterval: &expiry},
+	}
+	if r.s.Username != "" {
+		conn.Username, conn.UsernameFlag = r.s.Username, true
+		conn.Password, conn.PasswordFlag = []byte(r.s.Password), true
+	}
+	ack, err := c.Connect(dctx, conn)
+	if err != nil {
+		if ack != nil && (ack.ReasonCode == 0x86 || ack.ReasonCode == 0x87) {
+			return false, fmt.Errorf("the local broker refused the bridge's login (reason %d)", ack.ReasonCode)
+		}
+		return false, fmt.Errorf("connect: %w", err)
+	}
+	subs := make([]paho.SubscribeOptions, 0, len(r.s.Filters))
+	for _, f := range r.s.Filters {
+		subs = append(subs, paho.SubscribeOptions{Topic: f, QoS: 1})
+	}
+	if _, err := c.Subscribe(dctx, &paho.Subscribe{Subscriptions: subs}); err != nil {
+		_ = c.Disconnect(&paho.Disconnect{})
+		return false, fmt.Errorf("subscribe: %w", err)
+	}
+	r.connected.Store(true)
+	r.lastUp.Store(time.Now().UnixNano())
+	r.log.Info("reading the local broker", "broker", addr, "topics", r.s.Filters)
+	select {
+	case <-ctx.Done():
+		// Acknowledgements go out in batches: let the last one leave, so the
+		// broker does not send those messages again to the next process.
+		time.Sleep(3 * ackInterval)
+		_ = c.Disconnect(&paho.Disconnect{})
+		return true, nil
+	case err = <-lost:
+	case <-c.Done():
+		err = errors.New("connection closed")
+	}
+	raw.Close()
+	select {
+	case <-c.Done():
+	case <-time.After(5 * time.Second):
+	}
+	return true, err
+}
