@@ -121,7 +121,9 @@ func (r *Reader) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		up, err := r.session(ctx)
 		r.connected.Store(false)
-		if r.s.OnSessionEnd != nil {
+		// Only a session that was up has deliveries the broker may send again;
+		// a failed attempt must not prune what the last real session kept.
+		if up && r.s.OnSessionEnd != nil {
 			r.s.OnSessionEnd(time.Now().UTC())
 		}
 		if ctx.Err() != nil {
