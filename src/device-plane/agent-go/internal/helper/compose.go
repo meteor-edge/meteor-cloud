@@ -3,8 +3,10 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"meteorcloud/meteorcli/internal/localrpc"
 )
@@ -25,6 +27,64 @@ type ComposeRequest struct {
 	OverrideFile string `json:"override_file,omitempty"`
 	// ForceRecreate recreates containers although nothing changed (compose.up).
 	ForceRecreate bool `json:"force_recreate,omitempty"`
+	// LocalBus creates the shared local network first, if it is missing (compose.up).
+	LocalBus bool `json:"local_bus,omitempty"`
+}
+
+// LocalBusNetwork is the Docker network MeteorHub apps share on a device
+// (deploy feature "local_bus"). It is internal: nothing on it is reachable
+// from outside the device, and it gives no way out either. Apps that need
+// the LAN or the internet keep their own project network as well.
+const LocalBusNetwork = "meteor-local"
+
+// ensureLocalBus creates the local bus network once. Its name is fixed, so a
+// release cannot create or join any other network through this. A network of
+// that name that is not internal, or was not made by the agent, is refused:
+// joining it would give the bus apps a way out.
+func (h Host) ensureLocalBus(ctx context.Context) error {
+	switch h.localBusState(ctx) {
+	case localBusOK:
+		return nil
+	case localBusForeign:
+		return localBusForeignErr
+	}
+	out, err := h.engineRun(ctx, "network", "create", "--internal", "--label", localBusLabel+"=1", LocalBusNetwork)
+	if err != nil {
+		// Two deploys at once: the other one created it.
+		switch h.localBusState(ctx) {
+		case localBusOK:
+			return nil
+		case localBusForeign:
+			return localBusForeignErr
+		}
+		return fmt.Errorf("could not create the local network %s: %s", LocalBusNetwork, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+const localBusLabel = "io.meteorcloud.local-bus"
+
+var localBusForeignErr = fmt.Errorf("a Docker network named %s exists but is not the agent's internal network; "+
+	"remove it (docker network rm %s) and deploy again", LocalBusNetwork, LocalBusNetwork)
+
+type localBus int
+
+const (
+	localBusMissing localBus = iota
+	localBusOK
+	localBusForeign
+)
+
+func (h Host) localBusState(ctx context.Context) localBus {
+	out, err := h.engineRun(ctx, "network", "inspect", "--format",
+		`{{.Internal}} {{index .Labels "`+localBusLabel+`"}}`, LocalBusNetwork)
+	if err != nil {
+		return localBusMissing
+	}
+	if strings.TrimSpace(string(out)) == "true 1" {
+		return localBusOK
+	}
+	return localBusForeign
 }
 
 func auditCompose(raw json.RawMessage) []any {
@@ -85,6 +145,11 @@ func (h Host) composeUp(ctx context.Context, _ localrpc.Peer, raw json.RawMessag
 			return nil, err
 		}
 		args = append(args, "-f", override)
+	}
+	if r.LocalBus {
+		if err := h.ensureLocalBus(ctx); err != nil {
+			return DockerOutput{Output: err.Error(), OK: false}, nil
+		}
 	}
 	args = append(args, "up", "-d", "--remove-orphans")
 	if r.ForceRecreate {

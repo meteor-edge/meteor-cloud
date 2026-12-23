@@ -130,7 +130,8 @@
               "compose_registry",
               "compose_secrets",
               "host_access",
-              "systemd_bundle"
+              "systemd_bundle",
+              "local_bus"
             ],
             "modules": {
               "actions": {

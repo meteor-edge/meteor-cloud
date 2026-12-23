@@ -84,7 +84,10 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	req := helper.ComposeRequest{Project: name, File: file, ForceRecreate: w.ForceRecreate}
+	// spec.local_bus: the release's compose file joins the shared local network
+	// (external network "meteor-local"), which must exist before up.
+	req := helper.ComposeRequest{Project: name, File: file, ForceRecreate: w.ForceRecreate,
+		LocalBus: w.Spec.Bool("local_bus", false)}
 	// Stack secrets join the env file, which only root can read. Names in both
 	// are refused by the server, so a secret never silently replaces a value.
 	env := w.Spec.Env("env")

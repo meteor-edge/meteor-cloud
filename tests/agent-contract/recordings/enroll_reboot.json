@@ -212,7 +212,8 @@
               "compose_registry",
               "compose_secrets",
               "host_access",
-              "systemd_bundle"
+              "systemd_bundle",
+              "local_bus"
             ],
             "container_engine": "docker",
             "os_updates": false,
