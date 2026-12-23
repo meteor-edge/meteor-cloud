@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"meteorcloud/bridge/internal/thing"
 )
@@ -18,7 +19,9 @@ import (
 //
 // The gateway does not say which protocol a device uses, so BRIDGE_THINGSBOARD_GATEWAY_PROTOCOL
 // (modbus, opcua, bacnet, ...) names it; the thing key is "<protocol>:<device>".
-// Its own statistics (v1/devices/me/...) are ignored.
+// Its own statistics (v1/devices/me/...) are ignored. The gateway sends no
+// data until its server answers the getSessionLimits RPC, so the bridge
+// answers it (Replies) with no limits.
 type thingsBoard struct {
 	protocol string
 }
@@ -134,4 +137,23 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// sessionLimits is the answer to getSessionLimits: no rate limits.
+var sessionLimits = []byte(`{"rateLimits":{"messages":"0:0,","telemetryMessages":"0:0,","telemetryDataPoints":"0:0,"},"maxInflightMessages":100,"maxPayloadSize":65536}`)
+
+// Replies answers the gateway's getSessionLimits request.
+func (*thingsBoard) Replies(in Input) []Reply {
+	const prefix = "v1/devices/me/rpc/request/"
+	id, ok := strings.CutPrefix(in.Topic, prefix)
+	if !ok || id == "" || strings.ContainsAny(id, "/+#") {
+		return nil
+	}
+	var req struct {
+		Method string `json:"method"`
+	}
+	if json.Unmarshal(in.Payload, &req) != nil || req.Method != "getSessionLimits" {
+		return nil
+	}
+	return []Reply{{Topic: "v1/devices/me/rpc/response/" + id, Payload: sessionLimits}}
 }

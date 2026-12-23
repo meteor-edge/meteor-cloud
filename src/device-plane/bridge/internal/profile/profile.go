@@ -35,6 +35,19 @@ type Profile interface {
 	Map(in Input) ([]thing.Message, error)
 }
 
+// Reply is a message a profile sends back on the local broker.
+type Reply struct {
+	Topic   string
+	Payload []byte
+}
+
+// Replier is a profile that answers some messages: a source that expects a
+// server (a ThingsBoard gateway waits for getSessionLimits) gets the answer
+// from the bridge.
+type Replier interface {
+	Replies(in Input) []Reply
+}
+
 // Settings are the profile settings from the environment (BRIDGE_<PROFILE>_<NAME>).
 type Settings map[string]string
 

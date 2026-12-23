@@ -172,3 +172,20 @@ func TestBadSettingsFailAtStartup(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestThingsBoardRepliesOnlyToSessionLimits(t *testing.T) {
+	p, _ := Build("thingsboard-gateway", Settings{})
+	r := p.(Replier)
+	if got := r.Replies(Input{Topic: "v1/devices/me/rpc/request/12", Payload: []byte(`{"method":"getSessionLimits"}`)}); len(got) != 1 || got[0].Topic != "v1/devices/me/rpc/response/12" {
+		t.Fatalf("%+v", got)
+	}
+	for _, in := range []Input{
+		{Topic: "v1/devices/me/rpc/request/12", Payload: []byte(`{"method":"reboot"}`)},
+		{Topic: "v1/devices/me/rpc/request/", Payload: []byte(`{"method":"getSessionLimits"}`)},
+		{Topic: "v1/gateway/telemetry", Payload: []byte(`{"method":"getSessionLimits"}`)},
+	} {
+		if got := r.Replies(in); len(got) != 0 {
+			t.Errorf("%s: %+v", in.Topic, got)
+		}
+	}
+}

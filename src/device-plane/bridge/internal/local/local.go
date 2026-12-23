@@ -44,6 +44,25 @@ type Reader struct {
 	log       *slog.Logger
 	connected atomic.Bool
 	lastUp    atomic.Int64
+	client    atomic.Pointer[paho.Client]
+}
+
+// Publish sends a message on the local broker (QoS 1), for a profile's
+// answers. It does not wait: a handler runs on the connection's own reader,
+// which must stay free to read the broker's acknowledgement.
+func (r *Reader) Publish(topic string, payload []byte) {
+	c := r.client.Load()
+	if c == nil || !r.connected.Load() {
+		r.log.Warn("not connected, answer dropped", "topic", topic)
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := c.Publish(ctx, &paho.Publish{Topic: topic, QoS: 1, Payload: payload}); err != nil {
+			r.log.Warn("answer not sent", "topic", topic, "err", err)
+		}
+	}()
 }
 
 // New builds a reader.
@@ -171,6 +190,7 @@ func (r *Reader) session(ctx context.Context) (bool, error) {
 		_ = c.Disconnect(&paho.Disconnect{})
 		return false, fmt.Errorf("subscribe: %w", err)
 	}
+	r.client.Store(c)
 	r.connected.Store(true)
 	r.lastUp.Store(time.Now().UnixNano())
 	r.log.Info("reading the local broker", "broker", addr, "topics", r.s.Filters)
