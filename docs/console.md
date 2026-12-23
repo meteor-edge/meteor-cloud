@@ -42,3 +42,9 @@ If you add a third-party script or font to the console, extend the CSP in `nginx
 
 **Images** lists the organization's container images ([registry](registry.md)); **Run** on a tag opens
 the [Run an app](registry.md#run-an-app) sheet. The same sheet is on a device's Software tab.
+
+**Software → Applications** creates the identity an SDK app runs as. Bind a Docker or Compose
+Deploy to that application on the Settings step. See [Applications and credentials](data-plane/applications.md).
+
+**Settings → Data export** — owners and admins add an S3 bucket; MeteorCloud then writes hourly
+Parquet files of application data. See [Data exports](data-plane/exports.md).

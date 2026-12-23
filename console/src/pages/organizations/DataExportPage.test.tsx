@@ -116,24 +116,62 @@ describe("DataExportPage", () => {
     });
     renderPage();
     await screen.findByLabelText("Send to"); // both forms are rendered
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "lake2" } });
+    fireEvent.change(screen.getByLabelText("Storage"), { target: { value: "other" } });
     fireEvent.change(screen.getByLabelText("Endpoint URL"), {
-      target: { value: " http://minio:9000 " },
+      target: { value: " https://minio.example.com " },
     });
     fireEvent.change(screen.getByLabelText("Bucket"), { target: { value: "lake" } });
     fireEvent.change(screen.getByLabelText("Access key ID"), { target: { value: "key" } });
     fireEvent.change(screen.getByLabelText("Secret access key"), { target: { value: "secret" } });
-    fireEvent.click(screen.getByLabelText(/Path-style/));
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
     expect(await screen.findByText(/Connection failed: put: NoSuchBucket/)).toBeInTheDocument();
     expect(api.testConnection).toHaveBeenCalledWith("test-token", "org-1", {
-      endpoint_url: "http://minio:9000",
+      endpoint_url: "https://minio.example.com",
       region: "us-east-1",
       bucket: "lake",
-      prefix: "",
+      prefix: "meteorcloud",
       path_style: true,
       access_key_id: "key",
       secret_access_key: "secret",
+    });
+  });
+
+  it("starts an hourly export when a bucket is saved", async () => {
+    vi.mocked(api.listDestinations).mockResolvedValue([]);
+    vi.mocked(api.listExports).mockResolvedValue([]);
+    vi.mocked(api.createDestination).mockResolvedValue({ ...lake, name: "acme-iot" });
+    vi.mocked(api.createExport).mockResolvedValue(hourly);
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save bucket" })).toBeEnabled(),
+    );
+    fireEvent.change(screen.getByLabelText("Bucket"), { target: { value: "acme-iot" } });
+    fireEvent.change(screen.getByLabelText("Region"), { target: { value: "eu-central-1" } });
+    fireEvent.change(screen.getByLabelText("Access key ID"), { target: { value: "AKIA" } });
+    fireEvent.change(screen.getByLabelText("Secret access key"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save bucket" }));
+    await waitFor(() =>
+      expect(api.createDestination).toHaveBeenCalledWith("test-token", "org-1", {
+        name: "acme-iot",
+        endpoint_url: "https://s3.eu-central-1.amazonaws.com",
+        region: "eu-central-1",
+        bucket: "acme-iot",
+        prefix: "meteorcloud",
+        path_style: false,
+        access_key_id: "AKIA",
+        secret_access_key: "secret",
+      }),
+    );
+    expect(api.createExport).toHaveBeenCalledWith("test-token", "org-1", {
+      name: "acme-iot-hourly",
+      destination_id: "dest-1",
+      application_ids: [],
+      streams: [],
+      schedule: "hourly",
+      format: "parquet",
+      columns: [],
+      include_data: true,
+      activate: true,
     });
   });
 
@@ -219,7 +257,7 @@ describe("DataExportPage", () => {
     fireEvent.change(screen.getByLabelText("Export name"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Create export" }));
     await waitFor(() =>
-      expect(vi.mocked(api.createExport).mock.calls[0][2].destination_id).toBe("dest-2"),
+      expect(vi.mocked(api.createExport).mock.calls.at(-1)?.[2].destination_id).toBe("dest-2"),
     );
   });
 });

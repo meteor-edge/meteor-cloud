@@ -35,7 +35,7 @@ device’s current desired software. The agent verifies `X-Checksum-SHA256`.
 1. The software must be an [artifact](artifacts.md) first: a Docker image, a stack or a systemd
    unit, under **Software → Artifacts**.
 2. Click **Deploy** on the artifact version, or open **Deployments → Deploy** and choose it.
-3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in.
+3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in. For a Docker or Compose app that uses the SDK, pick an **Application** (create it first under **Software → Applications**).
 4. **Targets**: devices or groups.
 5. **Review** shows what each device will do. Choose **Immediate**, **Batched** or **Phased**
    ([Rollout strategies](#rollout-strategies)), then click **Deploy**.
@@ -402,10 +402,11 @@ The **Settings** step starts from the artifact version's install defaults and sh
 same fields as [Run an app](../registry.md#run-an-app), by kind: a single container has
 ports, environment and secret values, volumes, and under Advanced devices, host paths,
 privileged mode and memory/CPU limits; a stack has values (plain or secret) for its
-`${NAME}`s; a systemd service has none of these. Every other spec field (command,
-`health_check`, ...) is under Other settings as JSON. Only what differs from the defaults
-is sent as `overrides`; secrets reused from an earlier Deploy show as rows that keep
-their value until you type a new one. Device access the target's device type does not
+`${NAME}`s; a systemd service has none of these. For a Docker or Compose app that uses
+the SDK, pick an **Application**. Other spec fields such as command or `health_check`
+stay as on the artifact, or as on the earlier Deploy when you **Deploy again**. Only what
+differs from the defaults is sent as `overrides`; secrets reused from an earlier Deploy
+show as rows that keep their value until you type a new one. Device access the target's device type does not
 allow shows in the review as a skipped device. The **Review**
 step asks the server for a preview: what each device runs now and whether it installs or is
 skipped (and why), plus the settings devices get. The review

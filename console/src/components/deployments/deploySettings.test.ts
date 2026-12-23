@@ -118,7 +118,19 @@ describe("deploy settings", () => {
     expect(buildSettings("docker_compose", spec, form).overrides).toEqual({ volumes: ["x:/x"] });
   });
 
-  it("takes only Other settings for systemd", () => {
+  it("binds a container to an application", () => {
+    const form = settingsForm("docker", defaults);
+    expect(form.application).toBe("");
+    form.application = "sample-python-env";
+    expect(buildSettings("docker", defaults, form).overrides).toEqual({
+      meteorcloud: { application: "sample-python-env", environment: "production" },
+    });
+    const bound = { ...defaults, meteorcloud: { application: "meter", environment: "production" } };
+    expect(settingsForm("docker", bound).application).toBe("meter");
+    expect(buildSettings("docker", bound, settingsForm("docker", bound)).overrides).toEqual({});
+  });
+
+  it("keeps systemd overrides the form does not edit", () => {
     const spec = { unit_name: "a.service" };
     const form = { ...settingsForm("systemd", spec), extra: '{"start":false}' };
     form.workload = { ...form.workload, ports: [{ host: "1", container: "1" }] };

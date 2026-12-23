@@ -8,6 +8,10 @@ An **application** is the identity your code runs as. It is separate from the de
 | Permissions | Which streams the application may publish, subscribe to and read, and which commands it may send or receive |
 | Credential | A token that lets one instance act as the application. Scoped to a device or to the cloud, with an environment label and an expiry |
 
+## Console
+
+**Software → Applications** lists applications and creates one (name, slug, stream permissions). Bind a Docker or Compose Deploy to it on the **Settings** step (**Application**). The device then mounts the token; you do not copy a token onto the device.
+
 ## Quick start
 
 All routes are under `/api/v1/organizations/{organization_id}` and need a signed-in user.
@@ -75,7 +79,7 @@ Roles: viewers read applications; operators also send commands; developers, admi
 
 ## Applications deployed to devices
 
-Bind a Docker or Docker Compose workload to an application by adding `meteorcloud` to its spec (the artifact's install defaults or the Deploy's overrides):
+Bind a Docker or Docker Compose workload to an application in the console (**Deploy → Settings → Application**) or by adding `meteorcloud` to its spec (the artifact's install defaults or the Deploy's overrides). A Deploy whose application is missing or disabled is refused.
 
 ```json
 {"name": "meter", "version": "1.0.0", "kind": "docker",
