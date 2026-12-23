@@ -1,4 +1,4 @@
-.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test bridge-test sdk-test sdk-go-test sdk-ts-test sdk-cpp-test sdk-versions sdk-conformance console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
+.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test bridge-test hub-e2e sdk-test sdk-go-test sdk-ts-test sdk-cpp-test sdk-versions sdk-conformance console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
 
 COMPOSE_DIR := deploy/compose
 # Bundled broker service the dev targets restart: mosquitto (default), emqx, or vernemq.
@@ -233,6 +233,11 @@ data-api-test: ## Run data plane (Go) tests; DATAPLANE_TEST_DATABASE_URL, DATAPL
 
 bridge-test: ## Run MeteorHub Bridge (Go) tests; BRIDGE_TEST_MQTT_URL (e.g. mqtt://127.0.0.1:1883) adds the real-broker test
 	cd src/device-plane/bridge && test -z "$$(gofmt -l .)" && go vet ./... && go test -race ./...
+
+hub-e2e: ## MeteorHub end to end on Docker: install the ThingsBoard gateway, see a simulated Modbus device's values arrive (tests/hub-e2e)
+	docker build -t meteorcloud-test/meteor-bridge:e2e src/device-plane/bridge
+	docker build -t meteorcloud-test/hub-tb-gateway:e2e src/device-plane/hub-images/tb-gateway
+	cd $(BACKEND_DIR) && HUB_E2E=1 python -m pytest -q tests/test_hub_e2e.py
 
 sdk-test: ## Run Python SDK tests against the real data plane binary (needs Go)
 	cd $(SDK_DIR) && python -m pytest -q
