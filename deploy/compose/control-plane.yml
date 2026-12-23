@@ -88,6 +88,8 @@ services:
       # Application data API (profile data-api). Empty DATA_PLANE_INTERNAL_TOKEN keeps its policy feed closed.
       DATA_PLANE_API_URL: ${DATA_PLANE_API_URL:-http://data-api:8092}
       DATA_PLANE_INTERNAL_TOKEN: ${DATA_PLANE_INTERNAL_TOKEN:-}
+      # LAN lookup names (profile lan-dns): <public id>.<zone> answers with a device's LAN address. Empty: off.
+      LAN_DNS_ZONE: ${LAN_DNS_ZONE:-}
       # Data exports (profile export). Both empty: exports can be saved but not activated.
       EXPORT_WORKER_URL: ${EXPORT_WORKER_URL:-}
       EXPORT_WORKER_TOKEN: ${EXPORT_WORKER_TOKEN:-}

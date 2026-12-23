@@ -370,6 +370,10 @@ class DeviceResponse(BaseModel):
     cpu_cores: int | None
     memory_mb: int | None
     local_ip: str | None = None
+    # Names for the device on its local network: meteor-<public ID>.local (mDNS, from the agent)
+    # and <public ID>.<LAN_DNS_ZONE> (public DNS answering with the LAN address; None when off).
+    local_name: str | None = None
+    lan_dns_name: str | None = None
     agent_version: str | None = None
     labels: dict[str, Any]
     metadata: dict[str, Any]
@@ -494,6 +498,8 @@ class AgentHeartbeatResponse(BaseModel):
     wifi_pending: bool = False
     # Restart, shut-down or SSH-user actions are waiting: collect from GET /api/v1/agent/actions.
     actions_pending: bool = False
+    # Short public ID: the agent answers for meteor-<public_id>.local on the local network.
+    public_id: str | None = None
 
 
 # --------------------------------------------------------------------------- #

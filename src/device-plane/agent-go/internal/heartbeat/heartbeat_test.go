@@ -290,3 +290,25 @@ func TestUnsupportedIsLoggedOncePerChange(t *testing.T) {
 		t.Errorf("logged %d times after the change, want 2:\n%s", n, logs.String())
 	}
 }
+
+func TestHeartbeatKeepsThePublicID(t *testing.T) {
+	cp := fakecp.New(t)
+	reply := answer(60)
+	reply.Body.(map[string]any)["public_id"] = "k7m2x"
+	cp.On("POST", route, reply)
+	d := deps(t, cp, true)
+	start(t, &Module{}, d)
+	cp.Wait(t, "POST", route, 1, 5*time.Second)
+	deadline := time.Now().Add(5 * time.Second)
+	for d.Identity.PublicID() != "k7m2x" {
+		if time.Now().After(deadline) {
+			t.Fatalf("public id %q", d.Identity.PublicID())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Kept in device.json, so the local name works on the next start without internet.
+	dev, err := config.LoadDevice(d.Paths.DeviceFile())
+	if err != nil || dev.PublicID != "k7m2x" {
+		t.Fatalf("device.json: %+v, %v", dev, err)
+	}
+}

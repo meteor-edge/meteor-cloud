@@ -22,6 +22,7 @@ import { DeviceEndpointsPanel } from "@/components/fleet/DeviceEndpointsPanel";
 import { DeviceBoard } from "@/components/fleet/DeviceBoard";
 import { DeviceLogs } from "@/components/fleet/DeviceLogs";
 import { DeviceMqttStatus } from "@/components/fleet/DeviceMqttStatus";
+import { DeviceLocalNamesPanel } from "@/components/fleet/DeviceLocalNamesPanel";
 import { DeviceNetworkPanel } from "@/components/fleet/DeviceNetworkPanel";
 import { DeviceUplinkPanel } from "@/components/fleet/DeviceUplinkPanel";
 import { DeviceResourceMeters } from "@/components/fleet/DeviceResourceMeters";
@@ -422,6 +423,14 @@ export function DeviceDetailPage() {
 
       {activeTab === "network" && (
         <>
+          <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
+            <h2 className="text-lg font-semibold">Local network</h2>
+            <p className="text-sm text-muted-foreground">
+              Sensors on the same network (ESP modules, Shelly) reach this device by name, so a new
+              IP from the router changes nothing.
+            </p>
+            <DeviceLocalNamesPanel device={device} />
+          </div>
           {canWifi && token && (
             <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
               <h2 className="text-lg font-semibold">Connection</h2>
