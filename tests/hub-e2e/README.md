@@ -2,6 +2,8 @@
 
 `src/control-plane/tests/test_hub_e2e.py` installs the ThingsBoard gateway from MeteorHub through the API, then runs on Docker exactly what the device gets: the three stacks (local Mosquitto, bridge, gateway) from their stored bundles, with the Deploy's secrets in `.env` and the app token override the agent writes. A simulated Modbus device (`modbus_sim.py`) and a stand-in data API (`fake_data_api.py`) sit on the device's `meteor-local` network. The test passes when the machine's values arrive as `meteor.thing/v1` messages on `things.modbus.<machine>`.
 
+The second test installs ChirpStack the same way. A simulated LoRaWAN gateway and sensor (`lorawan_sim.py`) sign in to ChirpStack with the install form's password, add a gateway, a device profile with a JavaScript decoder and an ABP sensor, then send real LoRaWAN 1.0.3 frames (encrypted, with MIC) to the gateway bridge over UDP. It passes when the decoded readings arrive on `things.lorawan.<DevEUI>`.
+
 ```bash
 make hub-e2e    # builds the bridge and gateway images, needs Docker and the control-plane test database
 ```

@@ -26,6 +26,10 @@ On the MeteorHub page, each installed app has:
 
 Each Zigbee device becomes the thing `zigbee:<IEEE address>` and each Z-Wave node `zwave:<node id>`, with a stream per thing under App data. Pair or include devices on the app's own web page (give it a web address), with the password from the install form.
 
+## LoRaWAN (ChirpStack)
+
+**ChirpStack** runs a LoRaWAN network server on the device, with its database (PostgreSQL) and cache (Valkey). Point your gateways' packet forwarders (Semtech UDP) at the device's port **1700/udp**, pick the region in the install form, and add gateways and sensors on ChirpStack's web page (user `admin`, the password from the form). Each sensor becomes the thing `lorawan:<DevEUI>`; its values are what the device profile's decoder returns.
+
 ## What an install does
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.
@@ -64,7 +68,7 @@ To set it up, turn on **Settings → Actions → Allow GitHub Actions to create 
 
 ## Testing without hardware
 
-`make hub-e2e` (CI job `hub-e2e`) installs the ThingsBoard gateway through the API and runs the three stacks the device gets on Docker, next to a simulated Modbus device and a stand-in data API. It passes when the machine's values arrive on `things.modbus.<machine>` ([details](../../tests/hub-e2e/README.md)).
+`make hub-e2e` (CI job `hub-e2e`) installs apps through the API and runs the stacks the device gets on Docker, next to a stand-in data API: the ThingsBoard gateway with a simulated Modbus device, and ChirpStack with a simulated LoRaWAN gateway and sensor. It passes when their values arrive on `things.modbus.<machine>` and `things.lorawan.<DevEUI>` ([details](../../tests/hub-e2e/README.md)).
 
 ## Images built with MeteorCloud
 
