@@ -9,8 +9,9 @@ protocol app --MQTT--> local Mosquitto --MQTT--> meteor-bridge --HTTPS--> data A
 - It reads the device's **local** broker only. It never connects to NATS or to the cloud MQTT broker.
 - Each profile maps one app's topics to the shared thing format, `meteor.thing/v1` ([contract](../../../contracts/data-plane-v1.md#thing-messages-meteorthingv1)). There is one stream per thing: `things.<protocol>.<thing>`.
 - Messages are written to a disk spool (fsync, CRC per record) before the broker gets its acknowledgement, so nothing is lost while the device is offline or the bridge restarts. When the spool is full, the oldest data is dropped and counted.
-- Ids are derived from the device and the message, so a repeat of a message with its own timestamp is a `duplicate` in the cloud, not a second row. A message without a timestamp gets the time it arrived; an MQTT redelivery of it (DUP flag) is dropped while the bridge runs. Only a crash in the 100 ms before the broker gets its acknowledgement can store such a message twice.
+- Ids are derived from the device and the message, so a repeat of a message with its own timestamp is a `duplicate` in the cloud, not a second row. A message without a timestamp gets the time it arrived; an MQTT redelivery of it (DUP flag, same packet id) is dropped when the bridge kept that delivery in the second before the connection dropped (its acknowledgement may not have left) and less than two minutes ago. A redelivery after a restart, or of an older delivery, is stored again with a new arrival time.
 - Messages the data API rejects go to `dead-letter.jsonl` in the spool folder (capped at 16 MiB).
+- The spool belongs to one endpoint and device. If its volume is reused for another one, the old spool is renamed to `spool.set-aside-<time>` and not sent.
 
 ## Profiles
 
