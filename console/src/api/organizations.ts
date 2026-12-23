@@ -12,6 +12,8 @@ export type Organization = {
   updated_at: string;
   current_user_role: OrganizationRole;
   member_count: number | null;
+  /** "platform_admin": not a member; opened as a platform admin of this installation. */
+  access?: "member" | "platform_admin";
 };
 
 export type MemberScope = {
