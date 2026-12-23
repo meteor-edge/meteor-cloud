@@ -1,6 +1,6 @@
 # Device telemetry history
 
-The console shows CPU, memory, disk, temperature and load charts for every device (device page, **Overview** tab, **History**), for the last 1 hour, 6 hours, 24 hours, 7 days or 30 days. The history lives in ClickHouse. PostgreSQL keeps only the latest snapshot (the **Live resources** meters), as before.
+The console shows CPU, memory, temperature and load charts for every device (device page, **Overview** tab, **History**), for the last 1 hour, 6 hours, 24 hours, 7 days or 30 days. Disk stays on the **Live resources** meters as used percent, with free space when the agent reports bytes. The history lives in ClickHouse. PostgreSQL keeps only the latest snapshot (the **Live resources** meters), as before.
 
 ## Path
 
@@ -28,7 +28,7 @@ Devices never reach NATS or ClickHouse. The console never reaches the data plane
 
 ## Storage
 
-`device_metrics` is filled by a materialized view on `events`. Every numeric top-level key of a metrics payload becomes a row `(organization_id, device_id, name, ts, value)`, so:
+`device_metrics` is filled by a materialized view on `events`. Every numeric top-level key of a metrics payload becomes a row `(organization_id, device_id, name, ts, value)`, except disk: the writer keeps `disk_percent`, `disk_used_bytes` and `disk_total_bytes` from the first sample of each UTC day and drops those keys from later samples that day. CPU, memory, temperature, load and the other keys stay on every snapshot. The agent still sends disk every minute, so the live meter and disk alerts stay current. So:
 
 - a newer agent that sends a new key (for example `load_1m`) is stored without a schema change;
 - strings, `null`, objects and arrays are skipped; at most 160 keys of at most 64 characters per message are kept (enough for the system keys plus 20 apps);
@@ -49,7 +49,7 @@ Internal (ops listener, `X-Data-Plane-Internal-Token`):
 ```http
 GET /internal/v1/organizations/{org}/devices/{device}/metrics
     ?start=2026-11-14T00:00:00Z&end=2026-11-14T12:00:00Z&bucket=15m
-    &names=cpu_percent,memory_percent,disk_percent,temperature_c
+    &names=cpu_percent,memory_percent,temperature_c,load_1m
 ```
 
 ```json
@@ -74,10 +74,10 @@ A data plane on PostgreSQL answers 501 `data_plane_not_supported`.
 | --- | --- | --- |
 | `cpu_percent` | all | Busy CPU over a 0.1 s sample |
 | `memory_percent` | all | `MemTotal - MemAvailable` over `MemTotal` |
-| `disk_percent` | all | Used space of `/`, as `df` shows it |
+| `disk_percent` | all | Used space of `/`, as `df` shows it. History keeps one sample per UTC day |
 | `temperature_c` | all | SoC temperature, `null` when the board has no sensor |
 | `memory_used_bytes`, `memory_total_bytes` | 0.3.4 | Same reading in bytes |
-| `disk_used_bytes`, `disk_total_bytes` | 0.3.4 | Same reading in bytes |
+| `disk_used_bytes`, `disk_total_bytes` | 0.3.4 | Same reading in bytes. History keeps one sample per UTC day; the live Disk meter shows free space from these |
 | `load_1m`, `load_5m`, `load_15m` | 0.3.4 | Load average |
 | `uptime_seconds` | 0.3.4 | Seconds since boot |
 
