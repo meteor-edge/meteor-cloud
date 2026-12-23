@@ -124,6 +124,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	b.Publish = reader.Publish
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

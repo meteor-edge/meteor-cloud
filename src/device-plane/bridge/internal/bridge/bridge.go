@@ -37,6 +37,8 @@ type Bridge struct {
 	Log      *slog.Logger
 	// DeadLetterDir keeps messages that can never be sent (broken payloads, refusals).
 	DeadLetterDir string
+	// Publish sends a profile's answer on the local broker (nil: answers are dropped).
+	Publish func(topic string, payload []byte)
 	// DeviceID (METEORCLOUD_DEVICE_ID) goes into every id, because ids are unique
 	// per organization and two gateways can have a thing of the same name.
 	DeviceID string
@@ -85,6 +87,11 @@ func (b *Bridge) Handle(topic string, payload []byte, received time.Time, dup bo
 			continue
 		}
 		handled = true
+		if r, ok := p.(profile.Replier); ok && b.Publish != nil {
+			for _, reply := range r.Replies(profile.Input{Topic: topic, Payload: payload, Received: received}) {
+				b.Publish(reply.Topic, reply.Payload)
+			}
+		}
 		out, err := p.Map(profile.Input{Topic: topic, Payload: payload, Received: received})
 		switch {
 		case errors.Is(err, profile.ErrIgnored):

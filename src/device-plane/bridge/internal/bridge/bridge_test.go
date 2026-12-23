@@ -272,3 +272,19 @@ func TestFreshDataAfterExpiredIsSent(t *testing.T) {
 		t.Fatalf("stored %d, status %+v", api.count(), b.Snapshot())
 	}
 }
+
+func TestGatewaySessionLimitsAreAnswered(t *testing.T) {
+	api := &fakeAPI{}
+	b, _ := newBridge(t, api)
+	var sent []string
+	b.Publish = func(topic string, payload []byte) { sent = append(sent, topic+" "+string(payload)) }
+	_ = b.Handle("v1/devices/me/rpc/request/7", []byte(`{"method":"getSessionLimits","params":{"timeout":5000}}`), time.Now(), false)
+	_ = b.Handle("v1/devices/me/rpc/request/8", []byte(`{"method":"somethingElse"}`), time.Now(), false)
+	if len(sent) != 1 || !strings.HasPrefix(sent[0], "v1/devices/me/rpc/response/7 {\"rateLimits\"") {
+		t.Fatalf("sent %q", sent)
+	}
+	drain(t, b)
+	if api.count() != 0 {
+		t.Fatal("the RPC itself is no data")
+	}
+}
