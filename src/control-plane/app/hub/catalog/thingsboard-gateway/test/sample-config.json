@@ -1,0 +1,10 @@
+{
+  "device_name": "Boiler 1",
+  "modbus_host": "modbus-sim",
+  "modbus_port": 5020,
+  "poll_ms": 2000,
+  "registers": [
+    {"tag": "temperature", "address": 0, "type": "16int", "function_code": 3, "divider": 10},
+    {"tag": "power", "address": 2, "type": "16int", "function_code": 3}
+  ]
+}

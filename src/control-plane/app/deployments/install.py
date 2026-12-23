@@ -21,7 +21,8 @@ from app.deployments.kinds import (
 )
 
 # What the software is: it comes from the artifact, and a Deploy cannot change it.
-CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images", "services", "files"})
+# local_bus says what the rendered Compose file uses, so it is content too.
+CONTENT_FIELDS = frozenset({"image", "image_digest", "registry", "registry_images", "services", "files", "local_bus"})
 # An OS update's engine and the name it boots as describe the image itself.
 OS_CONTENT_FIELDS = CONTENT_FIELDS | {"engine", "artifact_name"}
 

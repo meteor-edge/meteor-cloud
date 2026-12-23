@@ -1,0 +1,23 @@
+{
+  "thingsboard": {
+    "host": "mosquitto",
+    "port": 1883,
+    "remoteShell": false,
+    "remoteConfiguration": false,
+    "latencyDebugMode": false,
+    "statistics": {"enable": false, "statsSendPeriodInSeconds": 3600},
+    "deviceFiltering": {"enable": false},
+    "maxPayloadSizeBytes": 8196,
+    "minPackSendDelayMS": 50,
+    "minPackSizeToSend": 500,
+    "checkConnectorsConfigurationInSeconds": 60,
+    "handleDeviceRenaming": true,
+    "security": {"type": "usernamePassword", "username": "tbgw", "clientId": "tbgw"},
+    "qos": 1,
+    "reportStrategy": {"type": "ON_RECEIVED"},
+    "checkingDeviceActivity": {"checkDeviceInactivity": false}
+  },
+  "storage": {"type": "memory", "read_records_count": 100, "max_records_count": 100000},
+  "grpc": {"enabled": false},
+  "connectors": [{"type": "modbus", "name": "Modbus", "configuration": "modbus.json"}]
+}

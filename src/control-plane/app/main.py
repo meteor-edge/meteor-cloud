@@ -47,6 +47,7 @@ from app.exports.internal_router import router as exports_internal_router
 from app.exports.router import router as exports_router
 from app.history import recorder as history_recorder
 from app.history.relay import run_relay
+from app.hub.catalog import catalog as hub_catalog
 from app.identity.router import router as identity_router
 from app.mqtt.internal_router import router as mqtt_internal_router
 from app.mqtt.runtime import start_mqtt_runtime, stop_mqtt_runtime
@@ -71,6 +72,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
     logger.info("Starting %s (%s)", settings.app_name, settings.app_env)
+    # A broken MeteorHub catalog stops start-up here, never an install.
+    logger.info("MeteorHub catalog: %d apps", len(hub_catalog()))
     start_mqtt_runtime(settings)
     sweeper: asyncio.Task[None] | None = None
     if settings.deploy_tick_interval_seconds > 0 and settings.deployment_provider == "native":
