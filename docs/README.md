@@ -33,6 +33,7 @@ How to use the product day to day.
 | Device HTTP auth & heartbeat | [Device authentication](fleet/device-authentication.md) · [Heartbeat](fleet/heartbeat.md) |
 | MQTT connectivity | [MQTT](fleet/mqtt.md) |
 | Artifacts (Docker images, Compose, systemd, OS images) | [Artifacts](fleet/artifacts.md) |
+| MeteorHub: ready-made apps (broker, protocol gateways) installed on devices | [MeteorHub](fleet/meteorhub.md) |
 | Container registry (push images) | [Registry](registry.md) |
 | Deployments (send an artifact version) | [Deployments](fleet/deployments.md) · [Rollout strategies](fleet/deployments.md#rollout-strategies) |
 | A/B OS updates (Mender default, Kairos optional) | [OS updates](fleet/os-updates.md) |

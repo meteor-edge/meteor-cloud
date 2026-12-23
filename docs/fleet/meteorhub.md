@@ -1,0 +1,36 @@
+# MeteorHub
+
+MeteorHub is the catalog of ready-made apps that you install on devices: a local MQTT broker, protocol gateways and the bridge that sends their data to MeteorCloud. It ships with the control plane, so a new stack shows every app with no setup. Your own uploads stay under [Artifacts](artifacts.md); hub apps are not listed there.
+
+The catalog format is in [`app/hub/catalog/README.md`](../../src/control-plane/app/hub/catalog/README.md).
+
+## What an install does
+
+1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.
+2. Installs the apps it needs first. An app that sends data needs the local broker (`mosquitto`) and the bridge (`meteor-bridge`). A device that already runs the same version keeps them as they are.
+3. Fills in the app's form, renders a Compose stack and deploys it like any other stack. Form passwords and the local broker logins are Deploy secrets, never written into files.
+
+The first install in an organization also:
+
+- makes one login per app on the local broker, with a random password sealed in the database (the same on every device);
+- makes the application `meteorhub-bridge`, which may publish `things.**` and `bridge.status`. The bridge sends its data as this application.
+
+The same app with the same settings is the same stack. Installing an app again deploys it again (a repair, or new passwords); the broker and the bridge are deployed again only when they are broken or another version. If an app's Deploy is refused (a port taken), the broker and bridge ordered before it stay.
+
+## API
+
+All under `/api/v1/organizations/{org}/hub`:
+
+| Call | What |
+| --- | --- |
+| `GET /apps` | The catalog. Apps with `hidden: true` come with other apps |
+| `GET /apps/{slug}` | One app with its README, license and install form |
+| `POST /apps/{slug}/preview` `{"device_ids": [...]}` | Which devices can run it, and why not |
+| `POST /apps/{slug}/install` `{"device_id": "...", "values": {...}}` | Install on one device. The answer lists a step per app |
+| `GET /installed?device_id=` | Hub apps on devices, with the newest catalog version |
+
+Reading needs `hub.read`. Installing needs `hub.install` and `deployment.create` ([permissions](../authorization/rbac.md)). Each install is in the audit log as `hub.install`.
+
+## Images built with MeteorCloud
+
+The bridge and our ThingsBoard gateway image (`hub-tb-gateway`) come with each platform release, not from the catalog. Set `HUB_PLATFORM_IMAGE_TAG` to the release your devices pull; while it is empty, apps that use these images cannot be installed, and `HUB_PLATFORM_IMAGE_PREFIX` when you mirror them ([variables](../development.md)).
