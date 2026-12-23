@@ -1,0 +1,50 @@
+# MeteorHub: Frigate's configuration from the install form. Read-only here: change it
+# in the app's settings in MeteorCloud. {FRIGATE_CAMERA_URL} is filled in by Frigate
+# from the secret of the same name.
+version: 0.18-0
+
+auth:
+  enabled: true
+# MeteorCloud's web address serves HTTPS; on the device Frigate answers plain HTTP.
+tls:
+  enabled: false
+mqtt:
+  enabled: false
+
+detectors:
+  cpu:
+    type: cpu
+
+record:
+  enabled: ${record}
+  alerts:
+    retain:
+      days: 10
+  detections:
+    retain:
+      days: 10
+
+snapshots:
+  enabled: true
+  retain:
+    default: 10
+
+cameras:
+  ${camera_name}:
+    ffmpeg:
+      inputs:
+        - path: "{FRIGATE_CAMERA_URL}"
+          roles:
+            - detect
+            - record
+    detect:
+      enabled: true
+      width: ${detect_width}
+      height: ${detect_height}
+      fps: 5
+    objects:
+      track:
+        - person
+        - car
+        - dog
+        - cat

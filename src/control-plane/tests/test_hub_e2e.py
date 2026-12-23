@@ -11,6 +11,8 @@ import json
 import os
 import subprocess
 import time
+import urllib.error
+import urllib.request
 import uuid
 import zipfile
 from pathlib import Path
@@ -25,7 +27,7 @@ from app.core.config import get_settings
 from app.deployments.models import Deployment
 from app.deployments.secrets import DeploymentSecrets
 from app.devices.models import Device
-from app.hub.catalog import CATALOG_DIR
+from app.hub.catalog import CATALOG_DIR, catalog
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.storage import InMemoryObjectStorage
 
@@ -130,7 +132,8 @@ def _install_and_run(client, db_session, object_storage, projects, tmp_path, mon
     )
     assert response.status_code == 201, response.text
     steps = response.json()["steps"]
-    assert [step["app"] for step in steps] == ["mosquitto", "meteor-bridge", slug]
+    required = ["mosquitto", "meteor-bridge"] if catalog()[slug].requires.apps else []
+    assert [step["app"] for step in steps] == [*required, slug]
 
     secrets = DeploymentSecrets(db_session, settings)
     token = tmp_path / "token"
@@ -273,3 +276,40 @@ def test_opcua_values_reach_meteorcloud(
         assert message["data"]["thing"]["key"] == "opcua:Press 7"
         names |= set(message["data"]["values"])
     assert {"step_up", "alternating", "random"} <= names
+
+
+def test_frigate_signs_in_with_the_install_forms_password(
+    client: TestClient,
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    device_host,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Frigate from MeteorHub (no camera reachable): its admin login is the form's password."""
+    projects, _, _ = device_host
+    sample = json.loads((CATALOG_DIR / "frigate" / "test" / "sample-config.json").read_text())
+    _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, "frigate", sample)
+
+    def login(password: str) -> int:
+        request = urllib.request.Request(
+            "http://127.0.0.1:8971/api/login",
+            data=json.dumps({"user": "admin", "password": password}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status
+        except urllib.error.HTTPError as err:
+            return err.code
+        except OSError:
+            return 0
+
+    # Frigate starts with a random password; files/meteor_owner.py sets the form's.
+    deadline = time.monotonic() + 420
+    status = 0
+    while time.monotonic() < deadline and status != 200:
+        status = login(sample["web_password"])
+        time.sleep(5)
+    assert status == 200, "admin could not sign in with the install form's password"
+    assert login("not-the-password-1") in (400, 401)

@@ -155,6 +155,10 @@ func TestSmallComposeFiles(t *testing.T) {
 			json: `{"services":{"agent":{"image":"a:1","network_mode":"host","privileged":true,"environment":["A=1","B"],"depends_on":["db"]},"db":{"image":"pg:16"}}}`,
 			want: `[{"depends_on":{"db":"service_started"},"environment":{"A":"1","B":"${B}"},"image":"a:1","name":"agent","network_mode":"host","privileged":true,"restart":"no"},{"image":"pg:16","name":"db","restart":"no"}]`,
 		},
+		"entrypoint and shared memory": {
+			json: `{"services":{"nvr":{"image":"nvr:1","entrypoint":["sh"],"command":"/start.sh","shm_size":"256m"}}}`,
+			want: `[{"command":["/start.sh"],"entrypoint":["sh"],"image":"nvr:1","name":"nvr","restart":"no","shm_size_mb":256}]`,
+		},
 		"disabled healthcheck": {
 			json: `{"services":{"a":{"image":"a","healthcheck":{"disable":true},"cpus":1.5,"mem_limit":"1g"}}}`,
 			want: `[{"healthcheck":{"test":["NONE"]},"image":"a","name":"a","resources":{"cpu_millis":1500,"memory_mb":1024},"restart":"no"}]`,

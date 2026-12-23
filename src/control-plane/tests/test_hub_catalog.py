@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 from app.artifacts.kinds import DockerComposeSpec
 from app.deployments.service import DeploymentService
@@ -49,7 +50,7 @@ def _render(slug: str, values: dict | None = None):
 
 def test_initial_apps_are_in_the_catalog() -> None:
     shipped = {"mosquitto", "meteor-bridge", "thingsboard-gateway", "zigbee2mqtt", "zwave-js-ui", "chirpstack"}
-    shipped |= {"node-red", "home-assistant", "uptime-kuma", "telegraf", "influxdb"}
+    shipped |= {"node-red", "home-assistant", "uptime-kuma", "telegraf", "influxdb", "frigate"}
     assert shipped <= set(APPS)
 
 
@@ -379,3 +380,17 @@ def test_telegraf_always_has_an_input() -> None:
     rendered = _render("telegraf", {"opcua": "off", "system": "off", "history": "off"})
     config = tomllib.loads(rendered.files["telegraf.toml"].decode())
     assert "internal" in config["inputs"] and config["outputs"]["mqtt"][0]["namedrop"] == ["internal*"]
+
+
+def test_frigate_keeps_its_camera_secret_and_its_open_port_inside() -> None:
+    rendered = _render("frigate")
+    (service,) = rendered.spec["services"]
+    assert service["ports"] == ["8971:8971"]  # never 5000, Frigate's port without a login
+    assert service["shm_size_mb"] == 256
+    assert rendered.secrets == {"WEB_PASSWORD": "frigate-pass-123", "FRIGATE_CAMERA_URL": "rtsp://127.0.0.1:8554/none"}
+    config = yaml.safe_load(rendered.files["config.yml"])
+    camera = config["cameras"]["front_door"]
+    assert camera["ffmpeg"]["inputs"][0]["path"] == "{FRIGATE_CAMERA_URL}"
+    assert config["record"]["enabled"] is True and config["tls"]["enabled"] is False
+    assert all(b"rtsp://127.0.0.1" not in content for content in rendered.files.values())
+    assert 'shm_size: "256m"' in rendered.compose
