@@ -76,11 +76,16 @@ vi.mock("@/api/fleet", async () => {
 vi.mock("@/components/fleet/DeviceSoftwarePanel", () => ({ DeviceSoftwarePanel: () => null }));
 vi.mock("@/components/fleet/DeviceEndpointsPanel", () => ({ DeviceEndpointsPanel: () => null }));
 vi.mock("@/components/fleet/DeviceNetworkPanel", () => ({ DeviceNetworkPanel: () => null }));
-vi.mock("@/components/fleet/DeviceTelemetryCharts", () => ({ DeviceTelemetryCharts: () => null }));
+vi.mock("@/components/fleet/DeviceTelemetryCharts", () => ({
+  DeviceTelemetryCharts: () => <p>telemetry history</p>,
+}));
 vi.mock("@/components/fleet/DeviceHistoryPanels", () => ({
   DeploymentHistoryPanel: () => null,
-  DeviceAppsPanel: () => null,
+  DeviceAppsPanel: () => <p>device apps</p>,
   DeviceLogHistory: () => null,
+}));
+vi.mock("@/components/fleet/AgentModulesPanel", () => ({
+  AgentModulesPanel: () => <p>agent modules</p>,
 }));
 vi.mock("@/components/fleet/DeviceUplinkPanel", () => ({
   DeviceUplinkPanel: () => <p>uplink panel</p>,
@@ -128,6 +133,16 @@ describe("DeviceDetailPage logs", () => {
     expect(screen.getByText("Local IP")).toBeInTheDocument();
     expect(screen.getByText("Agent version")).toBeInTheDocument();
     expect(screen.getByText("0.3.4")).toBeInTheDocument();
+  });
+
+  it("puts agent modules after telemetry and apps on the overview", async () => {
+    renderPage();
+
+    const history = await screen.findByText("telemetry history");
+    const apps = screen.getByText("device apps");
+    const modules = screen.getByText("agent modules");
+    expect(history.compareDocumentPosition(apps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(apps.compareDocumentPosition(modules) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("reloads the device", async () => {

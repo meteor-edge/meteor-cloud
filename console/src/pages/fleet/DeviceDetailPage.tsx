@@ -612,15 +612,6 @@ export function DeviceDetailPage() {
             onRefresh={() => void refresh()}
           />
           {token ? (
-            <AgentModulesPanel
-              token={token}
-              organizationId={organizationId}
-              deviceId={deviceId}
-              device={device}
-              canRepair={canUpdateAgent}
-            />
-          ) : null}
-          {token ? (
             <DeviceTelemetryCharts
               token={token}
               organizationId={organizationId}
@@ -629,6 +620,15 @@ export function DeviceDetailPage() {
           ) : null}
           {token ? (
             <DeviceAppsPanel token={token} organizationId={organizationId} deviceId={deviceId} />
+          ) : null}
+          {token ? (
+            <AgentModulesPanel
+              token={token}
+              organizationId={organizationId}
+              deviceId={deviceId}
+              device={device}
+              canRepair={canUpdateAgent}
+            />
           ) : null}
         </div>
       )}

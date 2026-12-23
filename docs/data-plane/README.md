@@ -10,7 +10,7 @@ The data plane lets applications publish data, subscribe to live data, query his
 | Understand how device MQTT reaches the control plane (`data-plane` service, shared subscription, backpressure) | [MQTT forwarder](mqtt-forwarder.md) |
 | Understand the device event path (MQTT → NATS JetStream → rule processor, ClickHouse writer) | [Device event path](jetstream.md) |
 | Understand rules: conditions, alert lifecycle, actions | [Rules contract](../../contracts/rules-v1.md) · [Rule engine packages](../../src/data-plane/go/README.md#rule-engine-internalrules) |
-| Understand device CPU, memory, disk and temperature history (ClickHouse, console charts) | [Device telemetry history](device-telemetry.md) |
+| Understand device CPU, memory, temperature and load history (ClickHouse, console charts) | [Device telemetry history](device-telemetry.md) |
 | Understand online/offline, deployment, app lifecycle and saved-warning history | [Platform history](platform-history.md) |
 | Export app data to Parquet files in a customer's own bucket (analytics, ML) | [Data exports](exports.md) |
 | Write a client in another language, or use MQTT directly | [Protocol contract](../../contracts/data-plane-v1.md) · [OpenAPI](../../src/data-plane/go/api/openapi.yaml) |
