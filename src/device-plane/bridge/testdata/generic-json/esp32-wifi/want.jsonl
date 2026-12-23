@@ -3,3 +3,5 @@
 {"line":3,"message":{"id":"gj-9ae138288a5da0536f31610aa38286c681d33a27","kind":"event","type":"button.pressed","stream":"things.wifi.door-button-2-969c6d77","time":"2026-12-23T10:02:00Z","data":{"schema":"meteor.thing/v1","thing":{"key":"wifi:Door Button #2","protocol":"wifi","source":"esp32"},"type":"button.pressed","values":{"action":"single","id":"Door Button #2"}}}}
 {"line":4,"error":true}
 {"line":5,"error":true}
+{"line":6,"message":{"id":"gj-4291b1b3a02c099c130c0551be0278dd40422d75","kind":"event","type":"button.pressed","stream":"things.wifi.9007199254740993","time":"2026-12-23T10:05:00Z","data":{"schema":"meteor.thing/v1","thing":{"key":"wifi:9007199254740993","protocol":"wifi","source":"esp32"},"type":"button.pressed","values":{"action":"single","id":9007199254740992}}}}
+{"line":7,"message":{"id":"gj-d8941293e61df531cf2d00d52079430e70c7823f","kind":"event","type":"button.pressed","stream":"things.wifi.9007199254740992","time":"2026-12-23T10:05:00Z","data":{"schema":"meteor.thing/v1","thing":{"key":"wifi:9007199254740992","protocol":"wifi","source":"esp32"},"type":"button.pressed","values":{"action":"single","id":9007199254740992}}}}

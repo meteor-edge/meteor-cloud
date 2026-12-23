@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -101,24 +102,54 @@ func New(endpoint, token, tokenFile, caFile string, timeout time.Duration, allow
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	return &Client{Endpoint: endpoint, Token: token, TokenFile: tokenFile, HTTP: &http.Client{Transport: tr, Timeout: timeout}}, nil
+	hc := &http.Client{Transport: tr, Timeout: timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		// The token goes along on a same-host redirect: never let one downgrade to plain http.
+		if req.URL.Scheme != "https" && !allowInsecure && !localHost(req.URL.Hostname()) {
+			return fmt.Errorf("refused a redirect to %s://%s, which would send the token unencrypted", req.URL.Scheme, req.URL.Host)
+		}
+		return nil
+	}}
+	return &Client{Endpoint: endpoint, Token: token, TokenFile: tokenFile, HTTP: hc}, nil
 }
 
-// token is read on every request: the agent replaces the file when it rotates
-// the token, and the old one stays valid for a grace period.
+// Owner is the endpoint in one spelling (scheme and host lowercased, default
+// port removed), for telling whose spooled data is whose.
+func (c *Client) Owner() string {
+	u, err := url.Parse(c.Endpoint)
+	if err != nil {
+		return c.Endpoint
+	}
+	host := strings.ToLower(u.Hostname())
+	if p := u.Port(); p != "" && !(u.Scheme == "https" && p == "443") && !(u.Scheme == "http" && p == "80") {
+		host = net.JoinHostPort(host, p)
+	}
+	return strings.ToLower(u.Scheme) + "://" + host + strings.TrimRight(u.EscapedPath(), "/")
+}
+
+// token is read from the file on every request: the agent replaces the file
+// when it rotates the token, and the old one stays valid for a grace period.
+// The inline token (METEORCLOUD_TOKEN) is only the fallback while there is no
+// usable file.
 func (c *Client) token() (string, error) {
+	var fileErr error
+	if c.TokenFile != "" {
+		b, err := os.ReadFile(c.TokenFile)
+		switch t := strings.TrimSpace(string(b)); {
+		case err != nil:
+			fileErr = fmt.Errorf("token file: %w", err)
+		case t == "":
+			fileErr = errors.New("token file is empty")
+		default:
+			return t, nil
+		}
+	}
 	if c.Token != "" {
 		return c.Token, nil
 	}
-	b, err := os.ReadFile(c.TokenFile)
-	if err != nil {
-		return "", fmt.Errorf("token file: %w", err)
-	}
-	t := strings.TrimSpace(string(b))
-	if t == "" {
-		return "", errors.New("token file is empty")
-	}
-	return t, nil
+	return "", fileErr
 }
 
 // Send posts one batch (at most MaxBatch messages, each already JSON). It
