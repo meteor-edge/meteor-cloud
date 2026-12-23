@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -103,16 +104,27 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("BRIDGE_SPOOL_MAX_MB must be a positive number")
 	}
 	dir := env("BRIDGE_SPOOL_DIR", "/var/lib/meteor-bridge")
-	sp, err := spool.Open(filepath.Join(dir, "spool"), spool.Options{MaxBytes: int64(maxMB) << 20})
-	if err != nil {
-		return fmt.Errorf("spool: %w", err)
-	}
-	defer sp.Close()
 	client, err := uplink.New(os.Getenv("METEORCLOUD_ENDPOINT"), os.Getenv("METEORCLOUD_TOKEN"),
 		env("METEORCLOUD_TOKEN_FILE", "/run/secrets/meteorcloud-token"), os.Getenv("METEORCLOUD_CA_FILE"), 30*time.Second,
 		strings.EqualFold(os.Getenv("METEORCLOUD_ALLOW_INSECURE"), "true"))
 	if err != nil {
 		return err
+	}
+	// The spool belongs to one endpoint and device: readings kept on a volume that
+	// is reused for another one must not go out with that one's token.
+	// The client is built first, so a missing or bad endpoint stops here, before
+	// the spool is looked at. Without a device id the spool is not claimed.
+	owner := ""
+	if dev := strings.TrimSpace(os.Getenv("METEORCLOUD_DEVICE_ID")); dev != "" {
+		owner = client.Owner() + "|" + dev
+	}
+	sp, err := spool.Open(filepath.Join(dir, "spool"), spool.Options{MaxBytes: int64(maxMB) << 20, Owner: owner})
+	if err != nil {
+		return fmt.Errorf("spool: %w", err)
+	}
+	defer sp.Close()
+	if sp.SetAside != "" {
+		log.Warn("the spool on this volume was kept for another endpoint or device; it was set aside, not sent", "kept_in", sp.SetAside)
 	}
 	b := &bridge.Bridge{Profiles: profiles, Spool: sp, Sender: client, Log: log, DeadLetterDir: dir,
 		DeviceID: os.Getenv("METEORCLOUD_DEVICE_ID")}
@@ -122,12 +134,13 @@ func run(log *slog.Logger) error {
 		}
 	}
 	reader, err := local.New(local.Settings{
-		URL:      env("BRIDGE_MQTT_URL", "mqtt://mosquitto:1883"),
-		Username: os.Getenv("BRIDGE_MQTT_USERNAME"),
-		Password: os.Getenv("BRIDGE_MQTT_PASSWORD"),
-		ClientID: env("BRIDGE_MQTT_CLIENT_ID", "meteor-bridge"),
-		Filters:  b.Filters(),
-	}, b.Handle, log)
+		URL:          env("BRIDGE_MQTT_URL", "mqtt://mosquitto:1883"),
+		Username:     os.Getenv("BRIDGE_MQTT_USERNAME"),
+		Password:     os.Getenv("BRIDGE_MQTT_PASSWORD"),
+		ClientID:     env("BRIDGE_MQTT_CLIENT_ID", "meteor-bridge"),
+		Filters:      b.Filters(),
+		OnSessionEnd: func(at time.Time) { b.SessionEnded(at, local.AckWindow) },
+	}, b.Delivery, log)
 	if err != nil {
 		return err
 	}
@@ -135,8 +148,13 @@ func run(log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	go reader.Run(ctx)
-	go b.Run(ctx)
+	// The spool is closed (deferred above) only after the reader has sent its
+	// last acknowledgements and the uploader has stopped.
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	workers.Add(2)
+	go func() { defer workers.Done(); reader.Run(ctx) }()
+	go func() { defer workers.Done(); b.Run(ctx) }()
 	go statusLoop(ctx, b, reader, client, log)
 
 	mux := http.NewServeMux()
@@ -165,6 +183,7 @@ func run(log *slog.Logger) error {
 	}()
 	log.Info("meteor-bridge started", "version", version, "topics", b.Filters())
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		stop() // the workers end with ctx
 		return err
 	}
 	return nil
