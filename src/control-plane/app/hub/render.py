@@ -150,7 +150,9 @@ def _clean(f: FormField, given: Any) -> Any:
             if value is None:
                 raise FormError(where, "is required")
             if column.type == "string":
-                clean_row[key] = _string(where, value, max_length=128, pattern=None)
+                clean_row[key] = _string(where, value, max_length=128, pattern=column.pattern)
+                if column.pattern and not clean_row[key]:
+                    raise FormError(where, "is required")
             elif column.type in ("integer", "number"):
                 integer = column.type == "integer"
                 clean_row[key] = _number(where, value, integer=integer, low=column.min, high=column.max)
@@ -163,13 +165,38 @@ def _clean(f: FormField, given: Any) -> Any:
                     raise FormError(where, "is not one of the choices")
                 clean_row[key] = value
         rows.append(clean_row)
+    for column in f.columns:
+        if column.unique:
+            key = column.key or column.name
+            seen = [row[key] for row in rows]
+            if len(seen) != len(set(seen)):
+                raise FormError(f"{f.name}.{column.name}", "has the same value in two rows")
     return rows
+
+
+_TOML_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _toml(value: Any) -> str:
+    """A TOML value: a JSON string, number or boolean is a TOML one too; lists and
+    tables (form tables) become TOML arrays and inline tables."""
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml(item) for item in value) + "]"
+    if isinstance(value, dict):
+        pairs = (
+            f"{key if _TOML_BARE_KEY.fullmatch(key) else json.dumps(key, ensure_ascii=False)} = {_toml(item)}"
+            for key, item in value.items()
+        )
+        return "{" + ", ".join(pairs) + "}"
+    return json.dumps("" if value is None else value, ensure_ascii=False)
 
 
 def _encoder(path: str) -> Callable[[Any], str]:
     suffix = Path(path).suffix.lower()
-    if suffix in (".json", ".yaml", ".yml", ".toml"):
-        # JSON is YAML, and a JSON string, number or boolean is a TOML one too.
+    if suffix == ".toml":
+        return _toml
+    if suffix in (".json", ".yaml", ".yml"):
+        # JSON is YAML.
         return lambda value: json.dumps(value, ensure_ascii=False)
 
     def plain(value: Any) -> str:

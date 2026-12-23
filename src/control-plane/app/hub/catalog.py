@@ -117,6 +117,17 @@ class TableColumn(_Strict):
     default: Any = None
     min: float | None = None
     max: float | None = None
+    # String columns: a full-match pattern, and whether two rows may share a value.
+    pattern: str | None = None
+    unique: bool = False
+
+    @model_validator(mode="after")
+    def _consistent(self) -> TableColumn:
+        if self.pattern is not None:
+            if self.type != "string":
+                raise ValueError(f"{self.name}: only a string column takes a pattern")
+            re.compile(self.pattern)
+        return self
 
 
 class FormField(_Strict):

@@ -1,0 +1,180 @@
+schema = 1
+slug = "telegraf"
+title = "Telegraf"
+summary = "Reads OPC UA servers and the device's own metrics, sends them to MeteorCloud and, if you like, keeps them in InfluxDB on the device."
+categories = ["connectivity", "industrial", "monitoring"]
+version = "1.41.0-1"
+maturity = "beta"
+license = { spdx = "MIT", file = "LICENSE.md" }
+homepage = "https://docs.influxdata.com/telegraf/"
+architectures = ["amd64", "arm64", "armv7"]
+requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 64, disk_mb = 200 }
+local_bus = { user = "telegraf", password_env = "LOCAL_MQTT_PASSWORD", acl = ["topic write telegraf/#"] }
+data = { profile = "telegraf" }
+upstream = { registry = "docker.io", repository = "library/telegraf", tag_pattern = '^\d+\.\d+\.\d+$', track = "minor", notes = "https://github.com/influxdata/telegraf/releases" }
+
+[[form]]
+name = "interval"
+label = "Read every (seconds)"
+type = "integer"
+default = 10
+min = 1
+max = 3600
+
+[[form]]
+name = "opcua"
+label = "Read an OPC UA server"
+type = "select"
+default = "on"
+options = [{ value = "on", label = "Yes" }, { value = "off", label = "No" }]
+
+[[form]]
+name = "opcua_name"
+label = "Machine name"
+help = "How the server appears in MeteorCloud. Its stream is things.opcua.<name>."
+type = "string"
+required = true
+default = "Machine 1"
+max_length = 64
+pattern = '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
+show_if = { opcua = "on" }
+
+[[form]]
+name = "opcua_endpoint"
+label = "Server address"
+help = "For example opc.tcp://192.168.1.20:4840. The device must reach it."
+type = "string"
+required = true
+max_length = 253
+pattern = '^opc\.tcp://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$'
+show_if = { opcua = "on" }
+
+[[form]]
+name = "opcua_security"
+label = "Security"
+help = "Sign and encrypt uses a certificate Telegraf makes itself; the server may need to trust it first."
+type = "select"
+default = "None"
+options = [
+  { value = "None", label = "None" },
+  { value = "Basic256Sha256", label = "Sign and encrypt (Basic256Sha256)" },
+]
+show_if = { opcua = "on" }
+
+[[form]]
+name = "opcua_auth"
+label = "Login"
+type = "select"
+default = "Anonymous"
+options = [{ value = "Anonymous", label = "None (anonymous)" }, { value = "UserName", label = "User name and password" }]
+show_if = { opcua = "on" }
+
+[[form]]
+name = "opcua_username"
+label = "User name"
+help = "Only with a user name login."
+type = "string"
+max_length = 128
+pattern = '^[^$]*$'
+show_if = { opcua = "on" }
+
+[[form]]
+name = "opcua_password"
+label = "Password"
+type = "password"
+show_if = { opcua = "on" }
+
+[[form]]
+name = "opcua_nodes"
+label = "Values to read"
+help = "One row per node: a name for the value (letters, digits and _), its namespace index, identifier type (i number, s string, g GUID, b bytes) and identifier, as in ns=3;s=Temperature."
+type = "table"
+max_rows = 200
+columns = [
+  { name = "name", label = "Name", type = "string", pattern = '^[A-Za-z_][A-Za-z0-9_]{0,63}$', unique = true },
+  { name = "namespace", label = "Namespace", type = "string", default = "2", pattern = '^[0-9]{1,5}$' },
+  { name = "identifier_type", label = "Identifier type", type = "select", options = ["i", "s", "g", "b"], default = "s" },
+  # Telegraf fills $NAME from the environment anywhere in its files: no "$" in values.
+  { name = "identifier", label = "Identifier", type = "string", pattern = '^[^$]+$' },
+]
+default = [{ name = "temperature", namespace = "2", identifier_type = "s", identifier = "Temperature" }]
+show_if = { opcua = "on" }
+
+[[form]]
+name = "system"
+label = "Also send the device's CPU, memory and load"
+help = "MeteorCloud already shows these from the agent; turn on to get them in the same stream as your machines."
+type = "select"
+default = "off"
+options = [{ value = "on", label = "Yes" }, { value = "off", label = "No" }]
+
+[[form]]
+name = "history"
+label = "Keep a copy on the device"
+help = "Writes everything also to InfluxDB 3 Core from MeteorHub on this device."
+type = "select"
+default = "off"
+options = [{ value = "off", label = "No" }, { value = "influxdb", label = "In InfluxDB 3 Core" }]
+
+[[form]]
+name = "influxdb_token"
+label = "InfluxDB admin token"
+help = "The token set when you installed InfluxDB 3 Core."
+type = "password"
+required = true
+pattern = '^apiv3_[A-Za-z0-9_-]{20,100}$'
+max_length = 106
+show_if = { history = "influxdb" }
+
+[[form]]
+name = "influxdb_database"
+label = "InfluxDB database"
+type = "string"
+default = "site"
+max_length = 64
+pattern = '^[A-Za-z0-9][A-Za-z0-9_-]*$'
+show_if = { history = "influxdb" }
+
+[stack]
+local_bus = true
+health_check = { timeout_seconds = 120, stable_seconds = 30, rollback = true }
+
+# The official image, unmodified, with our configuration files.
+[[stack.services]]
+name = "telegraf"
+image = "telegraf:1.41.0"
+image_digest = "sha256:ee9a722c3624091e0cd106ebcd3197924d5f54c329f9011c3a392abf96790c6e"
+command = ["telegraf", "--config", "/etc/telegraf/telegraf.conf", "--config-directory", "/etc/telegraf/telegraf.d"]
+networks = ["meteor-local", "default"]
+files = [
+  "./telegraf.toml:/etc/telegraf/telegraf.conf:ro",
+  "./opcua.toml:/etc/telegraf/telegraf.d/opcua.conf:ro",
+  "./system.toml:/etc/telegraf/telegraf.d/system.conf:ro",
+  "./influxdb.toml:/etc/telegraf/telegraf.d/influxdb.conf:ro",
+]
+environment = { LOCAL_MQTT_USER = "telegraf" }
+secret_env = ["LOCAL_MQTT_PASSWORD", "OPCUA_PASSWORD", "INFLUXDB_TOKEN"]
+healthcheck = { test = ["CMD-SHELL", "pgrep -x telegraf >/dev/null"], interval_seconds = 15, timeout_seconds = 5, retries = 3, start_period_seconds = 20 }
+resources = { memory_mb = 128 }
+
+[[stack.bundle]]
+path = "telegraf.toml"
+source = "files/telegraf.toml"
+template = true
+
+[[stack.bundle]]
+path = "opcua.toml"
+source = "files/opcua.toml"
+template = true
+show_if = { opcua = "on" }
+
+[[stack.bundle]]
+path = "system.toml"
+source = "files/system.toml"
+show_if = { system = "on" }
+
+[[stack.bundle]]
+path = "influxdb.toml"
+source = "files/influxdb.toml"
+template = true
+show_if = { history = "influxdb" }

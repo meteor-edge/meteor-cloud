@@ -1,0 +1,23 @@
+# MeteorHub: Telegraf sends every metric to the local broker, where the
+# MeteorCloud Bridge (profile telegraf) picks it up. Inputs are in telegraf.d/.
+[agent]
+  interval = "${interval}s"
+  round_interval = true
+  flush_interval = "5s"
+  omit_hostname = true
+
+# Always one input, so Telegraf starts whatever the form turned on. Its own
+# statistics stay on the device (namedrop below).
+[[inputs.internal]]
+  collect_memstats = false
+
+[[outputs.mqtt]]
+  namedrop = ["internal*"]
+  servers = ["tcp://mosquitto:1883"]
+  topic = "telegraf/{{ .PluginName }}"
+  username = "$LOCAL_MQTT_USER"
+  password = "$LOCAL_MQTT_PASSWORD"
+  qos = 1
+  client_id = "telegraf"
+  data_format = "json"
+  json_timestamp_units = "1ms"

@@ -1,0 +1,20 @@
+# MeteorHub: the device's CPU, memory and load, as the thing "device".
+[[inputs.cpu]]
+  percpu = false
+  totalcpu = true
+  fieldinclude = ["usage_user", "usage_system", "usage_idle", "usage_iowait"]
+  [inputs.cpu.tags]
+    meteor_protocol = "system"
+    meteor_thing = "device"
+
+[[inputs.mem]]
+  fieldinclude = ["used_percent", "available", "total"]
+  [inputs.mem.tags]
+    meteor_protocol = "system"
+    meteor_thing = "device"
+
+[[inputs.system]]
+  fieldinclude = ["load1", "load5", "load15", "uptime"]
+  [inputs.system.tags]
+    meteor_protocol = "system"
+    meteor_thing = "device"
