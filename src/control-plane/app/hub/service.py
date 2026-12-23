@@ -31,8 +31,11 @@ from app.core.exceptions import AppError, ConflictError, NotFoundError, Validati
 from app.core.secretbox import seal, unseal
 from app.deployments.models import Deployment
 from app.deployments.schemas import DeploymentCreate, DeployTarget
+from app.deployments.secrets import DeploymentSecrets
 from app.deployments.service import DeploymentService
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
+from app.device_actions.models import KIND_WORKLOAD_UNINSTALL
+from app.device_actions.service import DeviceActionService, advertised_actions
 from app.devices.models import Device, DeviceType
 from app.hub.catalog import HubApp, app_folder, catalog, local_bus_users
 from app.hub.models import HubLocalLogin
@@ -42,10 +45,12 @@ from app.hub.schemas import (
     HubAppSummary,
     HubDeviceFit,
     HubInstalledApp,
+    HubInstalledDetail,
     HubInstallResponse,
     HubInstallStep,
     HubLicense,
     HubPreviewResponse,
+    HubUninstallResponse,
 )
 from app.identity.models import User
 from app.ports.storage import ObjectStorage
@@ -196,10 +201,7 @@ class HubService:
             )
         architecture = hub_architecture(device.architecture)
         if architecture is not None and architecture not in app.architectures:
-            return (
-                f"{app.title} runs on {', '.join(app.architectures)}; {device.name} is "
-                f"{device.architecture}."
-            )
+            return f"{app.title} runs on {', '.join(app.architectures)}; {device.name} is {device.architecture}."
         unsupported = self.deployments.unsupported_reason(device, "docker_compose")
         if unsupported is not None:
             return unsupported
@@ -248,14 +250,155 @@ class HubService:
         membership = self._membership(actor, organization_id, "hub.install")
         app = self._app(slug)
         if app.hidden:
-            raise ValidationAppError(
-                "hub_app_not_installable", f"{app.title} is installed with the apps that need it."
-            )
+            raise ValidationAppError("hub_app_not_installable", f"{app.title} is installed with the apps that need it.")
         device = self._device(membership, device_id)
+        return self._install(actor, membership, app, device, values, action="hub.install")
+
+    def update(self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, slug: str) -> HubInstallResponse:
+        """Install the catalog's current version of an installed app, with its settings and passwords."""
+        membership = self._membership(actor, organization_id, "hub.install")
+        app = self._app(slug)
+        device = self._device(membership, device_id)
+        current = self._installed(device, app)
+        if current is None:
+            raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
+        known = {field.name for field in app.form}
+        given = (current.metadata_ or {}).get("hub_values")
+        if given is None:
+            # Installed before settings were kept: the catalog defaults could undo what the user chose.
+            raise ValidationAppError(
+                "hub_settings_needed",
+                f"MeteorCloud does not know the settings {app.title} runs with. Open its settings and install again.",
+            )
+        stored = {name: value for name, value in given.items() if name in known}
+        try:
+            return self._install(actor, membership, app, device, stored, action="hub.update")
+        except ValidationAppError as exc:
+            if exc.code != "hub_form_invalid":
+                raise
+            raise ValidationAppError(
+                "hub_settings_needed",
+                f"{app.title} {app.version} needs new settings ({exc.message}). Open its settings and install again.",
+            ) from exc
+
+    def installed_app(
+        self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, slug: str
+    ) -> HubInstalledDetail:
+        """An installed app's settings (never its passwords: only which ones are set)."""
+        membership = self._membership(actor, organization_id, "hub.read")
+        app = self._app(slug)
+        device = self._device(membership, device_id)
+        current = self._installed(device, app)
+        if current is None:
+            raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
+        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        assert row is not None and row.desired_deployment_id is not None
+        secrets = DeploymentSecrets(self.session, self.settings).values(row.desired_deployment_id)
+        return HubInstalledDetail(
+            app=app.slug,
+            version=current.hub_version or "",
+            latest_version=app.version,
+            device_id=device.id,
+            device_name=device.name,
+            deployment_id=row.desired_deployment_id,
+            sync_status=row.sync_status,
+            values=(current.metadata_ or {}).get("hub_values") or {},
+            passwords_set=sorted(
+                field.name for field in app.form if field.type == "password" and secrets.get(field.name.upper())
+            ),
+        )
+
+    def uninstall(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        device_id: uuid.UUID,
+        slug: str,
+        delete_data: bool,
+    ) -> HubUninstallResponse:
+        """Remove the app, and the broker and bridge when no other hub app on the device needs them."""
+        membership = self._membership(actor, organization_id, "hub.install")
+        app = self._app(slug)
+        if app.hidden:
+            raise ValidationAppError("hub_app_not_installable", f"{app.title} goes when the apps that need it go.")
+        device = self._device(membership, device_id)
+        if self._installed(device, app) is None:
+            raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
+        apps = catalog()
+        still_needed: set[str] = set()
+        for other in self._hub_apps_on(device):
+            if other == app.slug or (other in apps and apps[other].hidden):
+                continue
+            if other not in apps:
+                # No longer in the catalog: what it needs is unknown, so keep everything.
+                still_needed |= {item.slug for item in apps.values() if item.hidden}
+                continue
+            still_needed |= {needed.slug for needed in _install_order(apps, other)[:-1]}
+        targets: list[tuple[HubApp, uuid.UUID]] = []
+        for item in reversed(_install_order(apps, app.slug)):
+            if item is not app and (item.slug in still_needed or self._installed(device, item) is None):
+                continue
+            row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=item.project_name)
+            assert row is not None and row.desired_deployment_id is not None
+            targets.append((item, row.desired_deployment_id))
+        if KIND_WORKLOAD_UNINSTALL not in (advertised_actions(device) or []):
+            raise ValidationAppError(
+                "agent_update_needed", f"The meteorcli on {device.name} cannot uninstall software. Update it first."
+            )
+        # All or nothing: a Deploy still running would refuse its uninstall after the others went.
+        for item, deployment_id in targets:
+            deployment = self.session.get(Deployment, deployment_id)
+            if deployment is not None and deployment.status in {"in_progress", "paused"}:
+                raise ConflictError(
+                    "hub_install_in_progress",
+                    f"{item.title} is still being installed on {device.name}. Wait for it to finish, or cancel "
+                    "its deployment, then uninstall.",
+                )
+        removed: list[str] = []
+        try:
+            for item, deployment_id in targets:
+                self.deployments.uninstall_deployment(
+                    actor=actor,
+                    organization_id=organization_id,
+                    deployment_id=deployment_id,
+                    delete_data=delete_data,
+                    device_ids=[device.id],
+                    commit=False,
+                )
+                removed.append(item.slug)
+            self.audit.record(
+                actor=actor,
+                organization_id=organization_id,
+                action="hub.uninstall",
+                resource_type="device",
+                resource_id=device.id,
+                metadata={"app": app.slug, "removed": removed, "delete_data": delete_data},
+            )
+            self.session.commit()
+        except Exception:
+            # One commit for all: the broker and bridge never stay behind without the app.
+            self.session.rollback()
+            raise
+        DeviceActionService(self.session)._wake(device.id)
+        return HubUninstallResponse(app=app.slug, device_id=device.id, removed=removed)
+
+    def _install(
+        self,
+        actor: User,
+        membership: OrganizationMembership,
+        app: HubApp,
+        device: Device,
+        values: dict[str, Any],
+        *,
+        action: str,
+    ) -> HubInstallResponse:
+        organization_id = membership.organization_id
         self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
         reason = self._unfit_reason(app, device)
         if reason is not None:
             raise ValidationAppError("hub_device_unfit", reason)
+        values = self._keep_passwords(app, device, values)
 
         apps = catalog()
         passwords = self._local_passwords(organization_id)
@@ -284,7 +427,11 @@ class HubService:
         if any(item.stack.meteorcloud for item in order):
             self._ensure_bridge_application(actor, organization_id)
         # Store every stack before the first Deploy: a storage failure then orders nothing.
-        artifacts = [self._artifact(actor, organization_id, item, stack) for item, stack in rendered]
+        settings = {name: value for name, value in values.items() if (f := app.field(name)) and f.type != "password"}
+        artifacts = [
+            self._artifact(actor, organization_id, item, stack, settings if item is app else None)
+            for item, stack in rendered
+        ]
         warnings = [warning for _, stack in rendered for warning in stack.warnings]
         steps: list[HubInstallStep] = []
         for (item, stack), artifact in zip(rendered, artifacts, strict=True):
@@ -318,7 +465,7 @@ class HubService:
         self.audit.record(
             actor=actor,
             organization_id=organization_id,
-            action="hub.install",
+            action=action,
             resource_type="device",
             resource_id=device.id,
             metadata={
@@ -391,6 +538,21 @@ class HubService:
 
     def _platform_image(self, name: str) -> str:
         return f"{self.settings.hub_platform_image_prefix}{name}:{self.settings.hub_platform_image_tag}"
+
+    def _hub_apps_on(self, device: Device) -> set[str]:
+        """Slugs of every hub app the device should run now, in the catalog or not."""
+        return set(
+            self.session.scalars(
+                select(Artifact.hub_app)
+                .join(Deployment, Deployment.artifact_id == Artifact.id)
+                .join(DeviceSoftware, DeviceSoftware.desired_deployment_id == Deployment.id)
+                .where(
+                    DeviceSoftware.device_id == device.id,
+                    DeviceSoftware.sync_status != SoftwareSyncStatus.CANCELLED.value,
+                    Artifact.hub_app.isnot(None),
+                )
+            )
+        )
 
     def _installed(self, device: Device, app: HubApp) -> Artifact | None:
         """The hub artifact of ``app`` the device should run now, if any."""
@@ -479,7 +641,25 @@ class HubService:
                 metadata={"slug": BRIDGE_APPLICATION, "via": "hub"},
             )
 
-    def _artifact(self, actor: User, organization_id: uuid.UUID, app: HubApp, stack: RenderedStack) -> Artifact:
+    def _keep_passwords(self, app: HubApp, device: Device, values: dict[str, Any]) -> dict[str, Any]:
+        """A password left empty keeps the value the device has now (settings change, update)."""
+        empty = [f for f in app.form if f.type == "password" and values.get(f.name) in (None, "")]
+        if not empty or self._installed(device, app) is None:
+            return values
+        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        assert row is not None and row.desired_deployment_id is not None
+        current = DeploymentSecrets(self.session, self.settings).values(row.desired_deployment_id)
+        kept = {f.name: current[f.name.upper()] for f in empty if current.get(f.name.upper())}
+        return {**values, **kept}
+
+    def _artifact(
+        self,
+        actor: User,
+        organization_id: uuid.UUID,
+        app: HubApp,
+        stack: RenderedStack,
+        settings: dict[str, Any] | None,
+    ) -> Artifact:
         """The hub artifact of this exact rendered stack: the stored one, or a new one."""
         if stack.files:
             data = build_bundle(stack.compose, stack.files)
@@ -499,6 +679,9 @@ class HubService:
             )
         )
         if existing is not None:
+            if settings is not None and (existing.metadata_ or {}).get("hub_values") != settings:
+                # The same stack from other words (a default typed in), or made before settings were kept.
+                existing.metadata_ = {**(existing.metadata_ or {}), "hub_values": settings}
             return existing
         artifact_id = uuid.uuid4()
         key = build_storage_key(organization_id, artifact_id, file_name)
@@ -529,6 +712,8 @@ class HubService:
                 "stack": True,
                 **({"bundle": True} if stack.files else {}),
                 **({"hub_variant": stack.variant} if stack.variant else {}),
+                # The install form without passwords: what settings and updates start from.
+                **({"hub_values": settings} if settings is not None else {}),
             },
             hub_app=app.slug,
             hub_version=app.version,

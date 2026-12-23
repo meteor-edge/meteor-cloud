@@ -19,11 +19,20 @@ export function emptyRow(columns: HubTableColumn[]): Row {
   );
 }
 
-export function initialValues(form: HubFormField[]): FormValues {
+/**
+ * The form's inputs: from ``given`` (an installed app's settings) where it has a value, else
+ * from the catalog defaults. Passwords always start empty.
+ */
+export function initialValues(
+  form: HubFormField[],
+  given: Record<string, unknown> = {},
+): FormValues {
   const values: FormValues = {};
   for (const field of form) {
+    const value =
+      field.type !== "password" && field.name in given ? given[field.name] : field.default;
     if (field.type === "table") {
-      const rows = Array.isArray(field.default) ? (field.default as Record<string, unknown>[]) : [];
+      const rows = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
       values[field.name] = rows.map((row) => ({
         ...emptyRow(field.columns),
         ...Object.fromEntries(
@@ -32,10 +41,12 @@ export function initialValues(form: HubFormField[]): FormValues {
             .map((column) => [column.name, initial(column.type, row[column.name], column.options)]),
         ),
       }));
-    } else if (field.type === "select" && field.default == null) {
+    } else if (field.type === "select" && value == null) {
       values[field.name] = field.options[0]?.value ?? "";
+    } else if (field.type === "password") {
+      values[field.name] = "";
     } else {
-      values[field.name] = initial(field.type, field.default);
+      values[field.name] = initial(field.type, value);
     }
   }
   return values;
@@ -103,6 +114,8 @@ function cell(label: string, column: HubTableColumn, raw: Cell): unknown {
 export function formPayload(
   form: HubFormField[],
   values: FormValues,
+  /** Password fields the device already has: left empty, the server keeps them. */
+  kept: string[] = [],
 ): { values: Record<string, unknown> } | { problem: string } {
   const out: Record<string, unknown> = {};
   for (const field of form) {
@@ -148,7 +161,9 @@ export function formPayload(
     }
     const text = String(raw ?? "");
     if (text.trim() === "") {
-      if (field.required && field.default == null) return { problem: `${label}: required.` };
+      if (field.required && field.default == null && !kept.includes(field.name)) {
+        return { problem: `${label}: required.` };
+      }
       continue;
     }
     if (field.type === "integer" || field.type === "number") {

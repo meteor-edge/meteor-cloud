@@ -8,6 +8,13 @@ The catalog format is in [`app/hub/catalog/README.md`](../../src/control-plane/a
 
 **Software → MeteorHub** lists the apps, with a search and categories, and the hub apps on your devices with their state and any newer version. Open an app to read what it does and what it needs, then **Install**: choose a device, and the form says right away when the device cannot run the app and why. Each step of the install links to its deployment.
 
+On the MeteorHub page, each installed app has:
+
+- **Update** when the catalog has a newer version. It keeps the app's settings and passwords. When the new version needs a setting it did not have, use **Settings** instead.
+- **Settings**, the install form filled in with the current values. A password left empty keeps the one on the device.
+- **Uninstall** (owners and admins), optionally with the app's data. The broker and the bridge go too when no other hub app on the device needs them.
+- Its state, which links to the deployment, where **Rollback** returns to the version before.
+
 ## What an install does
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.
@@ -32,8 +39,11 @@ All under `/api/v1/organizations/{org}/hub`:
 | `POST /apps/{slug}/preview` `{"device_ids": [...]}` | Which devices can run it, and why not |
 | `POST /apps/{slug}/install` `{"device_id": "...", "values": {...}}` | Install on one device. The answer lists a step per app |
 | `GET /installed?device_id=` | Hub apps on devices, with the newest catalog version |
+| `GET /devices/{device}/apps/{slug}` | One installed app: its settings (no passwords) and which passwords are set |
+| `POST /devices/{device}/apps/{slug}/update` | Install the newest version with the same settings. `422 hub_settings_needed` when it needs a new setting |
+| `POST /devices/{device}/apps/{slug}/uninstall` `{"delete_data": false}` | Remove the app, then the broker and bridge if nothing else needs them. Needs a meteorcli that can uninstall |
 
-Reading needs `hub.read`. Installing needs `hub.install` and `deployment.create` ([permissions](../authorization/rbac.md)). Each install is in the audit log as `hub.install`.
+Reading needs `hub.read`. Installing and updating need `hub.install` and `deployment.create`; uninstalling needs `deployment.uninstall` ([permissions](../authorization/rbac.md)). The audit log has `hub.install`, `hub.update` and `hub.uninstall`.
 
 ## Testing without hardware
 

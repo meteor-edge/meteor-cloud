@@ -3,18 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 
 import { listHubApps, listHubInstalled } from "@/api/hub";
+import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { HubIcon } from "@/components/hub/HubIcon";
+import { InstalledHubApps } from "@/components/hub/InstalledHubApps";
 import { Input } from "@/components/ui/input";
-
-const SYNC_LABEL: Record<string, string> = {
-  in_sync: "Running",
-  pending: "Installing",
-  updating: "Installing",
-  failed: "Failed",
-  rolled_back: "Rolled back",
-  uninstalling: "Removing",
-};
+import { canInstallHubApps, canUninstallHubApps } from "@/lib/permissions";
 
 /** MeteorHub: the ready-made apps, apart from the organization's own artifacts. */
 export function HubPage() {
@@ -24,6 +18,12 @@ export function HubPage() {
   const [category, setCategory] = useState("");
   const enabled = Boolean(token && organizationId);
 
+  const org = useQuery({
+    queryKey: ["organization", organizationId, token],
+    queryFn: () => getOrganization(token!, organizationId),
+    enabled,
+  });
+  const role = org.data?.current_user_role;
   const apps = useQuery({
     queryKey: ["hub-apps", organizationId, token],
     queryFn: () => listHubApps(token!, organizationId),
@@ -126,50 +126,15 @@ export function HubPage() {
 
       <div className="space-y-3">
         <h2 className="text-xl font-semibold">On your devices</h2>
-        {installed.data && installed.data.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No MeteorHub app is installed yet.</p>
-        ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-muted-foreground">
-                <th className="py-2 font-medium">App</th>
-                <th className="py-2 font-medium">Device</th>
-                <th className="py-2 font-medium">Version</th>
-                <th className="py-2 font-medium">State</th>
-              </tr>
-            </thead>
-            <tbody>
-              {installed.data?.map((item) => (
-                <tr key={`${item.device_id}-${item.app}`} className="border-t border-border">
-                  <td className="py-2">{item.title}</td>
-                  <td className="py-2">
-                    <Link
-                      className="underline"
-                      to={`/organizations/${organizationId}/devices/${item.device_id}`}
-                    >
-                      {item.device_name}
-                    </Link>
-                  </td>
-                  <td className="py-2">
-                    {item.version}
-                    {item.latest_version !== item.version && (
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        {item.latest_version} available
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-2">
-                    <Link
-                      className="underline"
-                      to={`/organizations/${organizationId}/deployments/${item.deployment_id}`}
-                    >
-                      {SYNC_LABEL[item.sync_status] ?? item.sync_status}
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {installed.data && token && (
+          <InstalledHubApps
+            token={token}
+            organizationId={organizationId}
+            items={installed.data}
+            apps={apps.data ?? []}
+            canInstall={canInstallHubApps(role)}
+            canUninstall={canUninstallHubApps(role)}
+          />
         )}
       </div>
     </section>

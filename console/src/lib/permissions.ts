@@ -199,3 +199,8 @@ export function canActOnAlerts(role: string | undefined): boolean {
 export function canInstallHubApps(role: string | undefined): boolean {
   return role === "owner" || role === "admin" || role === "operator" || role === "developer";
 }
+
+/** deployment.uninstall: removing software (maybe its data) is for owners and admins. */
+export function canUninstallHubApps(role: string | undefined): boolean {
+  return role === "owner" || role === "admin";
+}
