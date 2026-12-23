@@ -168,8 +168,53 @@ func TestRedeliveryAfterFailedSpoolWriteIsKept(t *testing.T) {
 	if err := b.Handle("v1/gateway/telemetry", payload, now, false); err == nil {
 		t.Fatal("a failed spool write must not be acknowledged")
 	}
-	if b.recent.has(recentKey("v1/gateway/telemetry", payload), now) {
+	if b.recent.has(recentKey("v1/gateway/telemetry", payload, 0), now) {
 		t.Fatal("a message that was not kept must not count as seen")
+	}
+}
+
+func TestFailedFreshDeliveryIsKeptAfterAnEarlierSameReading(t *testing.T) {
+	api := &fakeAPI{}
+	b, dir := newBridge(t, api)
+	now := time.Now().UTC()
+	topic, payload := "v1/gateway/telemetry", []byte(`{"plc": [{"t": 5}]}`)
+	if err := b.Delivery(topic, payload, now, false, 7); err != nil {
+		t.Fatal(err)
+	}
+	// A new reading with the same value; its write fails (full disk) ...
+	b.Spool.Close()
+	if err := b.Delivery(topic, payload, now.Add(10*time.Second), false, 8); err == nil {
+		t.Fatal("failed write acknowledged")
+	}
+	sp, err := spool.Open(filepath.Join(dir, "spool"), spool.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Spool = sp
+	t.Cleanup(func() { sp.Close() })
+	// ... and the broker sends it again with DUP: it must be kept now.
+	if err := b.Delivery(topic, payload, now.Add(11*time.Second), true, 8); err != nil {
+		t.Fatal(err)
+	}
+	drain(t, b)
+	if api.count() != 2 {
+		t.Fatalf("stored %d, want 2", api.count())
+	}
+}
+
+func TestRedeliveryOfAnotherPublicationIsKept(t *testing.T) {
+	api := &fakeAPI{}
+	b, _ := newBridge(t, api)
+	now := time.Now().UTC()
+	topic, payload := "v1/gateway/telemetry", []byte(`{"plc": [{"t": 5}]}`)
+	_ = b.Delivery(topic, payload, now, false, 1)
+	// A second publication with the same value, delivered but lost before the bridge read it.
+	_ = b.Delivery(topic, payload, now.Add(time.Second), true, 2)
+	// And a real redelivery of the first one.
+	_ = b.Delivery(topic, payload, now.Add(2*time.Second), true, 1)
+	drain(t, b)
+	if api.count() != 2 {
+		t.Fatalf("stored %d, want 2", api.count())
 	}
 }
 
@@ -286,5 +331,20 @@ func TestGatewaySessionLimitsAreAnswered(t *testing.T) {
 	drain(t, b)
 	if api.count() != 0 {
 		t.Fatal("the RPC itself is no data")
+	}
+}
+
+func TestOnlyUnacknowledgedDeliveriesCountAsRedeliveries(t *testing.T) {
+	api := &fakeAPI{}
+	b, _ := newBridge(t, api)
+	now := time.Now().UTC()
+	topic, payload := "v1/gateway/telemetry", []byte(`{"plc": [{"t": 5}]}`)
+	_ = b.Delivery(topic, payload, now, false, 7) // kept and acknowledged long before the drop
+	b.SessionEnded(now.Add(30*time.Second), time.Second)
+	// The broker reused packet id 7 for a new reading with the same value, resent after the reconnect.
+	_ = b.Delivery(topic, payload, now.Add(31*time.Second), true, 7)
+	drain(t, b)
+	if api.count() != 2 {
+		t.Fatalf("stored %d, want 2", api.count())
 	}
 }
