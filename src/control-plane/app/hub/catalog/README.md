@@ -25,8 +25,10 @@ Each folder is one app that users install from MeteorHub. The control plane load
 - `local_bus = { user, password_env, acl }`: the app's own login on the local broker and its topics (Mosquitto ACL lines). The password is generated per organization.
 - `data = { profile }`: the bridge profile that turns the app's topics into `meteor.thing/v1` messages; such an app requires `meteor-bridge`.
 - `[[variants]]`: per device type builds; first match wins, the last one (no `match`) is the default.
+- `upstream = { registry, repository, tag_pattern, track, notes }`: where newer releases come from. `track` is `patch`, `minor` (same major, the default) or `major`. An image built with MeteorCloud (`platform_image`) is updated through the `FROM` line of its Dockerfile in `src/device-plane/hub-images/`.
 
 ## Checks
 
 - `python -m pytest -q tests/test_hub_catalog.py` (control plane): every app loads, renders its sample config, and the rules hold (digests, no privileged or host network, Redis 7.2, passwords never in files, ACL users unique).
 - `python3 scripts/hub/check-images.py`: every pinned digest exists in its registry and has the architectures the app lists (CI job "MeteorHub catalog images").
+- `python3 scripts/hub/update-catalog.py [--write] [app ...]`: newer upstream releases within `track`; `--write` pins the tag, digest and `version = "<new>-1"`. The workflow `hub-update.yml` runs it weekly and opens one PR per app.

@@ -18,7 +18,7 @@ from app.core.config import get_settings
 from app.deployments.models import Deployment, DeploymentSecret
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
-from app.hub.catalog import CATALOG_DIR
+from app.hub.catalog import CATALOG_DIR, catalog
 from app.hub.models import HubLocalLogin
 from app.hub.service import hub_architecture
 from app.tenancy.models import OrganizationRole
@@ -134,7 +134,8 @@ def test_install_brings_the_broker_and_the_bridge(
     artifacts = {a.hub_app: a for a in db_session.scalars(select(Artifact)).all()}
     assert set(artifacts) == {"mosquitto", "meteor-bridge", "thingsboard-gateway"}
     gateway = artifacts["thingsboard-gateway"]
-    assert gateway.hub_version == "3.8.6-1" and gateway.version.startswith("3.8.6-1+")
+    shipped = catalog()["thingsboard-gateway"].version
+    assert gateway.hub_version == shipped and gateway.version.startswith(f"{shipped}+")
     assert gateway.spec["local_bus"] is True
     bundle = zipfile.ZipFile(io.BytesIO(object_storage.objects[gateway.storage_key][0]))
     assert "external: true" in bundle.read("compose.yaml").decode()
