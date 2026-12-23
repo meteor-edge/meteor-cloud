@@ -99,12 +99,16 @@ def device_host(tmp_path: Path):
         clean()
         raise
     yield projects, out / "messages.jsonl", start
+    if os.environ.get("HUB_E2E_LOGS"):
+        # Both streams: Telegraf and others log to stderr.
+        for container in extra:
+            logs = docker("logs", "--tail", "40", container, check=False)
+            print(f"--- {container}\n{logs.stdout}{logs.stderr}")
+        for name, folder in projects:
+            state = docker("compose", "-p", name, "ps", "-a", cwd=folder, check=False)
+            logs = docker("compose", "-p", name, "logs", "--no-color", "--tail", "80", cwd=folder, check=False)
+            print(f"--- {name}\n{state.stdout}{state.stderr}{logs.stdout}{logs.stderr}")
     for name, folder in reversed(projects):
-        if os.environ.get("HUB_E2E_LOGS"):
-            for container in extra:
-                print(docker("logs", "--tail", "40", container, check=False).stdout)
-        if os.environ.get("HUB_E2E_LOGS"):
-            print(docker("compose", "-p", name, "logs", "--no-color", "--tail", "80", cwd=folder, check=False).stdout)
         docker("compose", "-p", name, "down", "-v", "--remove-orphans", cwd=folder, check=False)
     clean()
 
