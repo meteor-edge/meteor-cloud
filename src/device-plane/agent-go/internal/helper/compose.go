@@ -46,7 +46,7 @@ func (h Host) ensureLocalBus(ctx context.Context) error {
 	case localBusOK:
 		return nil
 	case localBusForeign:
-		return localBusForeignErr
+		return errLocalBusForeign
 	}
 	out, err := h.engineRun(ctx, "network", "create", "--internal", "--label", localBusLabel+"=1", LocalBusNetwork)
 	if err != nil {
@@ -55,7 +55,7 @@ func (h Host) ensureLocalBus(ctx context.Context) error {
 		case localBusOK:
 			return nil
 		case localBusForeign:
-			return localBusForeignErr
+			return errLocalBusForeign
 		}
 		return fmt.Errorf("could not create the local network %s: %s", LocalBusNetwork, strings.TrimSpace(string(out)))
 	}
@@ -64,7 +64,7 @@ func (h Host) ensureLocalBus(ctx context.Context) error {
 
 const localBusLabel = "io.meteorcloud.local-bus"
 
-var localBusForeignErr = fmt.Errorf("a Docker network named %s exists but is not the agent's internal network; "+
+var errLocalBusForeign = fmt.Errorf("a Docker network named %s exists but is not the agent's internal network; "+
 	"remove it (docker network rm %s) and deploy again", LocalBusNetwork, LocalBusNetwork)
 
 type localBus int
