@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 const (
@@ -39,6 +41,9 @@ type Options struct {
 	MaxBytes int64
 	// SegmentBytes is when a new segment starts (default 8 MiB).
 	SegmentBytes int64
+	// Owner names who the records are for (the bridge: endpoint and device). A
+	// spool kept for another owner is set aside, never sent with this one's token.
+	Owner string
 }
 
 // Position is a place in the spool: a segment and a byte offset in it.
@@ -58,7 +63,13 @@ type Stats struct {
 	Bytes    int64
 	Segments int
 	Dropped  uint64
+	// Unreadable counts older segments whose rest could not be read (a damaged
+	// record): it was skipped, so the records after it are lost.
+	Unreadable uint64
 }
+
+// errCorrupt marks a record that is torn or damaged (not a failed read).
+var errCorrupt = errors.New("damaged record")
 
 // Spool is safe for concurrent use: one writer (the MQTT handler) and one reader (the uploader).
 type Spool struct {
@@ -74,6 +85,55 @@ type Spool struct {
 	dropped  uint64
 	sizes    map[uint64]int64
 	notifyCh chan struct{}
+
+	// torn: a failed write could not be cut off; nothing is appended until it is.
+	torn bool
+	// dirPending: a new segment's directory entry is not on disk yet.
+	dirPending bool
+	unreadable uint64
+	skipped    map[uint64]bool // segments counted in unreadable
+
+	// SetAside is where Open moved a spool kept for another owner ("" if none).
+	SetAside string
+}
+
+const ownerFile = "owner"
+
+// claim makes dir the spool of owner. A spool of another owner (the endpoint or
+// device changed while the volume was kept) is renamed to dir.set-aside-<time>
+// and a new one started. A spool without an owner file (older bridge) is adopted.
+func claim(dir, owner string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if owner == "" {
+		return "", nil
+	}
+	path := filepath.Join(dir, ownerFile)
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	aside := ""
+	if err == nil && strings.TrimSpace(string(b)) != owner {
+		aside = fmt.Sprintf("%s.set-aside-%d", dir, time.Now().UnixNano())
+		if err := os.Rename(dir, aside); err != nil {
+			return "", err
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+	} else if err == nil {
+		return "", nil
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(owner+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return "", err
+	}
+	return aside, syncDir(dir)
 }
 
 // Open opens or creates a spool in dir.
@@ -87,10 +147,15 @@ func Open(dir string, opts Options) (*Spool, error) {
 	if opts.SegmentBytes > opts.MaxBytes/2 {
 		opts.SegmentBytes = max(opts.MaxBytes/2, 4096)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	aside, err := claim(dir, opts.Owner)
+	if err != nil {
 		return nil, err
 	}
-	s := &Spool{dir: dir, opts: opts, sizes: map[uint64]int64{}, notifyCh: make(chan struct{}, 1)}
+	// The directory itself may be new: make its entry durable too.
+	if err := syncDir(filepath.Dir(dir)); err != nil {
+		return nil, err
+	}
+	s := &Spool{dir: dir, opts: opts, sizes: map[uint64]int64{}, notifyCh: make(chan struct{}, 1), skipped: map[uint64]bool{}, SetAside: aside}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -128,6 +193,12 @@ func Open(dir string, opts Options) (*Spool, error) {
 		return nil, err
 	}
 	s.cur, s.curSeg, s.curSize = f, last, s.sizes[last]
+	// repair may have created the first segment: its name must survive a power loss
+	// before the first record is acknowledged.
+	if err := syncDir(dir); err != nil {
+		f.Close()
+		return nil, err
+	}
 	// A checkpoint before the oldest segment (segments dropped while it was old) moves up.
 	if s.check.Segment < s.segments[0] {
 		s.check = Position{Segment: s.segments[0]}
@@ -175,8 +246,11 @@ func scanValid(r io.ReadSeeker) (int64, error) {
 	var off int64
 	for {
 		data, err := readRecord(br)
+		if errors.Is(err, io.EOF) || errors.Is(err, errCorrupt) {
+			return off, nil // the end, or a torn or damaged tail to cut off
+		}
 		if err != nil {
-			return off, nil
+			return 0, err // the disk failed: cut nothing
 		}
 		off += int64(headerSize + len(data))
 	}
@@ -185,53 +259,95 @@ func scanValid(r io.ReadSeeker) (int64, error) {
 func readRecord(r io.Reader) ([]byte, error) {
 	var h [headerSize]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
-		return nil, err
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, fmt.Errorf("%w: torn header", errCorrupt)
+		}
+		return nil, err // io.EOF: a clean end
 	}
 	n := binary.BigEndian.Uint32(h[0:4])
 	if n == 0 || n > maxRecord {
-		return nil, errors.New("bad record length")
+		return nil, fmt.Errorf("%w: bad length", errCorrupt)
 	}
 	data := make([]byte, n)
 	if _, err := io.ReadFull(r, data); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, fmt.Errorf("%w: torn record", errCorrupt)
+		}
 		return nil, err
 	}
 	if crc32.Checksum(data, crcTable) != binary.BigEndian.Uint32(h[4:8]) {
-		return nil, errors.New("bad record checksum")
+		return nil, fmt.Errorf("%w: bad checksum", errCorrupt)
 	}
 	return data, nil
 }
 
-// Append writes records and syncs them to disk before it returns.
+func encode(data []byte) []byte {
+	out := make([]byte, headerSize, headerSize+len(data))
+	binary.BigEndian.PutUint32(out[0:4], uint32(len(data)))
+	binary.BigEndian.PutUint32(out[4:8], crc32.Checksum(data, crcTable))
+	return append(out, data...)
+}
+
+// Append writes records and syncs them to disk before it returns. A batch
+// larger than a segment is spread over several, so the size limit still holds
+// (the oldest records go first, also of this batch).
 func (s *Spool) Append(records ...[]byte) error {
 	if len(records) == 0 {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var buf []byte
 	for _, data := range records {
 		if len(data) == 0 || len(data) > maxRecord {
 			return fmt.Errorf("record of %d bytes", len(data))
 		}
-		var h [headerSize]byte
-		binary.BigEndian.PutUint32(h[0:4], uint32(len(data)))
-		binary.BigEndian.PutUint32(h[4:8], crc32.Checksum(data, crcTable))
-		buf = append(buf, h[:]...)
-		buf = append(buf, data...)
 	}
-	if s.curSize > 0 && s.curSize+int64(len(buf)) > s.opts.SegmentBytes {
-		if err := s.rotate(); err != nil {
-			return err
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.heal(); err != nil {
+		return err
+	}
+	// All or nothing: a batch that fails half way is cut back off every segment
+	// it reached, so its redelivery does not store the first part twice.
+	type mark struct {
+		seg  uint64
+		size int64
+	}
+	marks := []mark{{s.curSeg, s.curSize}}
+	fail := func(err error) error {
+		for i := len(marks) - 1; i >= 0; i-- {
+			m := marks[i]
+			if m.seg == s.curSeg {
+				s.curSize = m.size
+				if cerr := s.cut(); cerr != nil {
+					s.torn = true
+					return fmt.Errorf("%w (and the partial write could not be removed: %v)", err, cerr)
+				}
+			} else if cerr := os.Truncate(s.path(m.seg), m.size); cerr != nil {
+				return fmt.Errorf("%w (and the partial write could not be removed: %v)", err, cerr)
+			}
+			s.sizes[m.seg] = m.size
 		}
+		return err
 	}
-	if _, err := s.cur.Write(buf); err != nil {
-		return s.undo(err)
+	var buf []byte
+	for _, data := range records {
+		rec := encode(data)
+		if size := s.curSize + int64(len(buf)); size > 0 && size+int64(len(rec)) > s.opts.SegmentBytes {
+			if err := s.write(buf); err != nil {
+				return fail(err)
+			}
+			buf = nil
+			if s.curSize > 0 {
+				if err := s.rotate(); err != nil {
+					return fail(err)
+				}
+				marks = append(marks, mark{s.curSeg, 0})
+			}
+		}
+		buf = append(buf, rec...)
 	}
-	if err := s.cur.Sync(); err != nil {
-		return s.undo(err)
+	if err := s.write(buf); err != nil {
+		return fail(err)
 	}
-	s.curSize += int64(len(buf))
-	s.sizes[s.curSeg] = s.curSize
 	s.enforceLimit()
 	select {
 	case s.notifyCh <- struct{}{}:
@@ -240,29 +356,76 @@ func (s *Spool) Append(records ...[]byte) error {
 	return nil
 }
 
-// undo cuts a failed or partial write (a full disk) off the segment, so the
-// next records are not written after torn bytes that readers stop at.
-func (s *Spool) undo(err error) error {
-	if terr := s.cur.Truncate(s.curSize); terr != nil {
-		return fmt.Errorf("%w (and the partial write could not be removed: %v)", err, terr)
+// write appends encoded records to the current segment and syncs them. On a
+// failure the caller cuts them off again (Append's fail).
+func (s *Spool) write(buf []byte) error {
+	if len(buf) == 0 {
+		return nil
 	}
-	_ = s.cur.Sync()
+	if _, err := s.cur.Write(buf); err != nil {
+		return err
+	}
+	if err := s.cur.Sync(); err != nil {
+		return err
+	}
+	s.curSize += int64(len(buf))
+	s.sizes[s.curSeg] = s.curSize
+	return nil
+}
+
+// heal retries what an earlier failure left undone, before anything new is written.
+func (s *Spool) heal() error {
+	if s.torn {
+		if err := s.cut(); err != nil {
+			return fmt.Errorf("the spool has a partial write it cannot remove: %w", err)
+		}
+		s.torn = false
+	}
+	if s.dirPending {
+		if err := syncDir(s.dir); err != nil {
+			return fmt.Errorf("spool directory: %w", err)
+		}
+		s.dirPending = false
+	}
+	return nil
+}
+
+func (s *Spool) cut() error {
+	if err := s.cur.Truncate(s.curSize); err != nil {
+		return err
+	}
+	return s.cur.Sync()
+}
+
+// undo cuts a failed or partial write (a full disk) off the segment, so the
+// next records are not written after torn bytes that readers stop at. When it
+// cannot, the spool takes nothing more until heal manages it.
+func (s *Spool) undo(err error) error {
+	if cerr := s.cut(); cerr != nil {
+		s.torn = true
+		return fmt.Errorf("%w (and the partial write could not be removed: %v)", err, cerr)
+	}
 	return err
 }
 
+// rotate starts the next segment. The new file is opened first, so a failure
+// (a full disk) leaves the current one in use.
 func (s *Spool) rotate() error {
-	if err := s.cur.Close(); err != nil {
-		return err
-	}
 	next := s.curSeg + 1
 	f, err := os.OpenFile(s.path(next), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
+	_ = s.cur.Close() // its records are already synced
 	s.cur, s.curSeg, s.curSize = f, next, 0
 	s.segments = append(s.segments, next)
 	s.sizes[next] = 0
-	return syncDir(s.dir)
+	s.dirPending = true
+	if err := syncDir(s.dir); err != nil {
+		return fmt.Errorf("spool directory: %w", err)
+	}
+	s.dirPending = false
+	return nil
 }
 
 // enforceLimit drops the oldest segments while the spool is over MaxBytes.
@@ -345,8 +508,22 @@ func (s *Spool) Peek(limit int) ([]Record, error) {
 		br := bufio.NewReader(io.LimitReader(f, s.sizes[seg]-pos.Offset))
 		for len(out) < limit {
 			data, err := readRecord(br)
-			if err != nil {
+			if errors.Is(err, io.EOF) {
 				break
+			}
+			if errors.Is(err, errCorrupt) && seg != s.curSeg {
+				// A damaged record in an older segment (the disk, not a power loss:
+				// open repairs only the newest). Nothing after it can be framed, so
+				// move on and count it rather than hold up the queue for ever.
+				if !s.skipped[seg] {
+					s.skipped[seg] = true
+					s.unreadable++
+				}
+				break
+			}
+			if err != nil {
+				f.Close()
+				return out, err // a failed read: nothing past it may be committed
 			}
 			pos.Offset += int64(headerSize + len(data))
 			out = append(out, Record{Data: data, Next: pos})
@@ -406,7 +583,7 @@ func (s *Spool) Notify() <-chan struct{} { return s.notifyCh }
 func (s *Spool) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Stats{Bytes: s.totalLocked(), Segments: len(s.segments), Dropped: s.dropped}
+	return Stats{Bytes: s.totalLocked(), Segments: len(s.segments), Dropped: s.dropped, Unreadable: s.unreadable}
 }
 
 // Close closes the current segment.
@@ -422,6 +599,8 @@ func syncDir(dir string) error {
 		return err
 	}
 	defer d.Close()
-	_ = d.Sync() // not supported everywhere; the data itself is synced
+	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		return err // EINVAL/ENOTSUP: the file system cannot sync a directory
+	}
 	return nil
 }
