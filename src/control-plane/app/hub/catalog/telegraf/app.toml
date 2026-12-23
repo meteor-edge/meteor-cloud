@@ -144,6 +144,10 @@ health_check = { timeout_seconds = 120, stable_seconds = 30, rollback = true }
 name = "telegraf"
 image = "telegraf:1.41.0"
 image_digest = "sha256:ee9a722c3624091e0cd106ebcd3197924d5f54c329f9011c3a392abf96790c6e"
+# The image's entrypoint runs setcap on the 350 MB telegraf binary, which copies
+# it into the container layer and can exhaust the memory limit at start. Drop
+# to the image's telegraf user directly instead (no ping or low ports needed).
+entrypoint = ["/usr/bin/tini", "--", "setpriv", "--reuid", "telegraf", "--regid", "telegraf", "--clear-groups"]
 command = ["telegraf", "--config", "/etc/telegraf/telegraf.conf", "--config-directory", "/etc/telegraf/telegraf.d"]
 networks = ["meteor-local", "default"]
 files = [
