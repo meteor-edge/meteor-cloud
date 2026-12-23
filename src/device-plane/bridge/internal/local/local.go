@@ -22,9 +22,14 @@ import (
 // ackInterval is how often acknowledgements are sent to the broker.
 const ackInterval = 100 * time.Millisecond
 
+// AckWindow is how long after a message's handling its acknowledgement may
+// still not have reached the broker. Only such messages can come again.
+const AckWindow = time.Second
+
 // Handler gets every message. A nil error acknowledges it. dup is the MQTT
-// DUP flag: the broker may have delivered this message before.
-type Handler func(topic string, payload []byte, received time.Time, dup bool) error
+// DUP flag: the broker may have delivered this message before; packetID stays
+// the same on such a redelivery.
+type Handler func(topic string, payload []byte, received time.Time, dup bool, packetID uint16) error
 
 // Settings for the local broker.
 type Settings struct {
@@ -35,6 +40,8 @@ type Settings struct {
 	Filters  []string
 	// SessionExpiry is how long the broker keeps the session and its queue while the bridge is away.
 	SessionExpiry time.Duration
+	// OnSessionEnd is called when a connection ends (for the bridge's redelivery filter).
+	OnSessionEnd func(at time.Time)
 }
 
 // Reader keeps one connection up until its context ends.
@@ -51,8 +58,10 @@ type Reader struct {
 // answers. It does not wait: a handler runs on the connection's own reader,
 // which must stay free to read the broker's acknowledgement.
 func (r *Reader) Publish(topic string, payload []byte) {
+	// The client is stored before Connect: with a resumed session the broker
+	// sends queued requests before Connect returns, and they need an answer too.
 	c := r.client.Load()
-	if c == nil || !r.connected.Load() {
+	if c == nil {
 		r.log.Warn("not connected, answer dropped", "topic", topic)
 		return
 	}
@@ -112,6 +121,9 @@ func (r *Reader) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		up, err := r.session(ctx)
 		r.connected.Store(false)
+		if r.s.OnSessionEnd != nil {
+			r.s.OnSessionEnd(time.Now().UTC())
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -151,7 +163,7 @@ func (r *Reader) session(ctx context.Context) (bool, error) {
 		EnableManualAcknowledgment: true,
 		SendAcksInterval:           ackInterval,
 		OnPublishReceived: []func(paho.PublishReceived) (bool, error){func(pr paho.PublishReceived) (bool, error) {
-			if err := r.handle(pr.Packet.Topic, pr.Packet.Payload, time.Now().UTC(), pr.Packet.Duplicate()); err != nil {
+			if err := r.handle(pr.Packet.Topic, pr.Packet.Payload, time.Now().UTC(), pr.Packet.Duplicate(), pr.Packet.PacketID); err != nil {
 				// Not acknowledged: the broker keeps it for the next session.
 				report(fmt.Errorf("could not keep a message, reconnecting: %w", err))
 				return true, nil
@@ -164,6 +176,7 @@ func (r *Reader) session(ctx context.Context) (bool, error) {
 		OnClientError:      func(err error) { report(err) },
 		OnServerDisconnect: func(d *paho.Disconnect) { report(fmt.Errorf("broker closed the session (reason %d)", d.ReasonCode)) },
 	})
+	r.client.Store(c)
 	expiry := uint32(r.s.SessionExpiry / time.Second)
 	conn := &paho.Connect{
 		ClientID:   r.s.ClientID,
@@ -184,13 +197,14 @@ func (r *Reader) session(ctx context.Context) (bool, error) {
 	}
 	subs := make([]paho.SubscribeOptions, 0, len(r.s.Filters))
 	for _, f := range r.s.Filters {
-		subs = append(subs, paho.SubscribeOptions{Topic: f, QoS: 1})
+		// RetainHandling 1: retained messages only for a new subscription, not on
+		// every reconnect of the persistent session (they would be new readings).
+		subs = append(subs, paho.SubscribeOptions{Topic: f, QoS: 1, RetainHandling: 1})
 	}
 	if _, err := c.Subscribe(dctx, &paho.Subscribe{Subscriptions: subs}); err != nil {
 		_ = c.Disconnect(&paho.Disconnect{})
 		return false, fmt.Errorf("subscribe: %w", err)
 	}
-	r.client.Store(c)
 	r.connected.Store(true)
 	r.lastUp.Store(time.Now().UnixNano())
 	r.log.Info("reading the local broker", "broker", addr, "topics", r.s.Filters)
