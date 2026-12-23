@@ -375,7 +375,7 @@ class RegistrationService:
             device.memory_mb = payload.memory_mb
         if payload.local_ip:
             device.local_ip = payload.local_ip
-        elif "local_ip" in payload.model_fields_set:
+        elif payload.clears_local_ip:
             # The agent says it has no LAN address now (e.g. moved to a cellular uplink): forget the
             # old one, or the device's LAN lookup name would point at whoever has it next.
             device.local_ip = None

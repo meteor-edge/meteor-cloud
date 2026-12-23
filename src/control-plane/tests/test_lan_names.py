@@ -123,6 +123,9 @@ def test_a_heartbeat_without_a_lan_address_forgets_the_old_one(client: TestClien
     # A progress-only heartbeat (no inventory) keeps it.
     assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"software_report": []}).status_code == 200
     assert local_ip() == "192.168.1.40"
+    # A value that is not an IP keeps it too.
+    assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"local_ip": "not-an-ip"}).status_code == 200
+    assert local_ip() == "192.168.1.40"
     # The agent reports no LAN address: it is cleared.
     assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"local_ip": None}).status_code == 200
     assert local_ip() is None

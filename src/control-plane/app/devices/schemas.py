@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from app.devices.identity import normalize_allowlist
 from app.devices.status import ConnectivityStatus
@@ -486,6 +486,21 @@ class AgentHeartbeatRequest(BaseModel):
     capabilities: DeviceJson = Field(default_factory=dict)
     # Installed / sync status for known workloads; unknown keys are ignored.
     software_report: Annotated[list[dict[str, Any]], BeforeValidator(strip_nul)] = Field(default_factory=list)
+    # True when the agent sent ``"local_ip": null`` (it has no LAN address now). A value that is
+    # not an IP also validates to None, but that one keeps the stored address.
+    _clears_local_ip: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _note_cleared_local_ip(cls, data: Any, handler: Any) -> AgentHeartbeatRequest:
+        model = handler(data)
+        if isinstance(data, dict) and "local_ip" in data and data["local_ip"] is None:
+            model._clears_local_ip = True
+        return model
+
+    @property
+    def clears_local_ip(self) -> bool:
+        return self._clears_local_ip
 
 
 class AgentHeartbeatResponse(BaseModel):
