@@ -118,3 +118,28 @@ func TestBadURL(t *testing.T) {
 		t.Fatal("no filters accepted")
 	}
 }
+
+func TestFailedConnectAttemptsDoNotEndASession(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close() // nothing listens there now: every attempt fails
+	var ended atomic.Int32
+	r, err := New(Settings{
+		URL:          "mqtt://" + addr,
+		ClientID:     "t",
+		Filters:      []string{"x/#"},
+		OnSessionEnd: func(time.Time) { ended.Add(1) },
+	}, func(string, []byte, time.Time, bool, uint16) error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
+	r.Run(ctx) // two or more failed attempts
+	if n := ended.Load(); n != 0 {
+		t.Fatalf("OnSessionEnd called %d times without a session", n)
+	}
+}
