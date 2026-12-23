@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.adapters import deployment_provider as resolve_deployment_provider
+from app.applications.models import Application
+from app.applications.service import application_slug_from_spec
 from app.artifacts.kinds import host_access_problem, host_needs, stack_host_access
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
@@ -591,6 +593,7 @@ class DeploymentService:
             if kind == WorkloadKind.DOCKER_COMPOSE and spec.get("registry_images"):
                 self.authz.require(membership, "image.read")
                 spec = RegistryImages(self.session).pin_all(organization_id, spec, None)
+        self._require_bound_application(organization_id, spec)
         install = install_of(artifact, kind, spec)
         devices = self.expand_targets(
             membership=membership,
@@ -700,6 +703,24 @@ class DeploymentService:
             outcomes=outcomes,
             endpoint_hostnames=endpoint_hostnames,
         )
+
+    def _require_bound_application(self, organization_id: uuid.UUID, spec: dict[str, Any]) -> None:
+        """A bound Deploy needs an enabled application; the device cannot mint a token otherwise."""
+        binding = application_slug_from_spec(spec)
+        if binding is None:
+            return
+        slug, _environment = binding
+        application = self.session.scalar(
+            select(Application).where(
+                Application.organization_id == organization_id,
+                Application.slug == slug,
+            )
+        )
+        if application is None or not application.enabled:
+            raise ValidationAppError(
+                "application_not_found",
+                f"No enabled application named {slug}. Create it under Applications, then deploy again.",
+            )
 
     def preview_deployment(
         self, *, actor: User, organization_id: uuid.UUID, payload: DeploymentCreate

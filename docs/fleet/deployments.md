@@ -35,7 +35,7 @@ device’s current desired software. The agent verifies `X-Checksum-SHA256`.
 1. The software must be an [artifact](artifacts.md) first: a Docker image, a stack or a systemd
    unit, under **Software → Artifacts**.
 2. Click **Deploy** on the artifact version, or open **Deployments → Deploy** and choose it.
-3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in.
+3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in. For a Docker or Compose app that uses the SDK, pick an **Application** (create it first under **Software → Applications**).
 4. **Targets**: devices or groups.
 5. **Review** shows what each device will do. Choose **Immediate**, **Batched** or **Phased**
    ([Rollout strategies](#rollout-strategies)), then click **Deploy**.

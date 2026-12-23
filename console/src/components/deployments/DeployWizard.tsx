@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   createArtifactVersion,
   createDeployment,
+  listApplications,
   listDeviceGroups,
   listEndpoints,
   getArtifact,
@@ -25,6 +26,7 @@ import {
   buildSettings,
   settingsForm,
   requiredSecrets,
+  supportsApplicationBinding,
   supportsSecrets,
   type SettingsForm,
 } from "@/components/deployments/deploySettings";
@@ -39,6 +41,7 @@ import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
 import { GroupAddressPicker, type GroupAddress } from "@/components/deployments/GroupAddressPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   checkEndpointPort,
   existingEndpointFor,
@@ -190,6 +193,10 @@ export function DeployWizard({
     queryKey: ["deployment", organizationId, fromDeploymentId, token],
     queryFn: () => getDeployment(token, organizationId, fromDeploymentId!),
     enabled: Boolean(fromDeploymentId),
+  });
+  const applicationsQuery = useQuery({
+    queryKey: ["applications", organizationId, token],
+    queryFn: () => listApplications(token, organizationId),
   });
   const artifactsQuery = useQuery({
     queryKey: ["artifacts", organizationId, "deploy-wizard", token],
@@ -955,6 +962,49 @@ export function DeployWizard({
                   lockStoredSecrets
                   requiredSecrets={requiredSecrets(selected.kind, selected.spec)}
                 />
+                {supportsApplicationBinding(selected.kind) && (
+                  <div className="space-y-3 rounded-md border border-border p-3">
+                    <div>
+                      <Label htmlFor="deploy-application">Application</Label>
+                      <select
+                        id="deploy-application"
+                        aria-label="Application"
+                        className="mt-1 block h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                        value={settings.application}
+                        onChange={(event) =>
+                          setSettings({ ...settings, application: event.target.value })
+                        }
+                      >
+                        <option value="">None — this app does not use the SDK</option>
+                        {(applicationsQuery.data ?? [])
+                          .filter((app) => app.enabled)
+                          .map((app) => (
+                            <option key={app.id} value={app.slug}>
+                              {app.name} ({app.slug})
+                            </option>
+                          ))}
+                      </select>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Bind an SDK app so the device mounts its token and sets
+                        METEORCLOUD_ENDPOINT. Create the application first under Software →
+                        Applications.
+                      </p>
+                    </div>
+                    {settings.application && (
+                      <div>
+                        <Label htmlFor="deploy-environment">Environment</Label>
+                        <Input
+                          id="deploy-environment"
+                          className="mt-1"
+                          value={settings.environment}
+                          onChange={(event) =>
+                            setSettings({ ...settings, environment: event.target.value })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
                 <details
                   className="rounded-md border border-border p-3"
                   open={Boolean(settings.extra)}

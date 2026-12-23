@@ -277,6 +277,52 @@ def test_agent_mints_device_scoped_credential_for_bound_workload(client: TestCli
     assert client.post(mint, json={"workload_key": "collector"}).status_code == 401
 
 
+def test_deploy_refuses_a_missing_or_disabled_application(client: TestClient, db_session: Session) -> None:
+    org, headers = _org(client, db_session)
+    token = client.post(
+        f"/api/v1/organizations/{org.id}/registration-tokens", headers=headers, json={"name": "t"}
+    ).json()["token"]
+    device = _register_device(client, token, name="pi-bind", mac="aa:bb:cc:dd:ee:21")
+    artifact = make_artifact(
+        client,
+        org.id,
+        headers,
+        name="collector",
+        version="1.0.0",
+        kind="docker",
+        spec={"container_name": "collector", "image": "example/collector:1"},
+    )
+    body = {
+        "artifact_id": artifact["id"],
+        "target": {"device_ids": [device["device_id"]]},
+        "overrides": {"meteorcloud": {"application": "sample-python-env"}},
+    }
+    preview = client.post(f"/api/v1/organizations/{org.id}/deployments/preview", headers=headers, json=body)
+    assert preview.status_code == 422, preview.text
+    assert preview.json()["error"]["code"] == "application_not_found"
+    refused = client.post(f"/api/v1/organizations/{org.id}/deployments", headers=headers, json=body)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "application_not_found"
+
+    app = _app(client, org, headers, slug="sample-python-env")
+    disabled = client.patch(
+        f"/api/v1/organizations/{org.id}/applications/{app['id']}",
+        headers=headers,
+        json={"enabled": False},
+    )
+    assert disabled.status_code == 200, disabled.text
+    still = client.post(f"/api/v1/organizations/{org.id}/deployments", headers=headers, json=body)
+    assert still.status_code == 422 and still.json()["error"]["code"] == "application_not_found"
+
+    client.patch(
+        f"/api/v1/organizations/{org.id}/applications/{app['id']}",
+        headers=headers,
+        json={"enabled": True},
+    )
+    deployed = client.post(f"/api/v1/organizations/{org.id}/deployments", headers=headers, json=body)
+    assert deployed.status_code == 201, deployed.text
+
+
 def test_unbound_artifact_spec_is_unchanged(client: TestClient, db_session: Session) -> None:
     org, headers = _org(client, db_session)
     images = f"/api/v1/organizations/{org.id}/artifacts/images"

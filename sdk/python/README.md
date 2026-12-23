@@ -243,8 +243,8 @@ CMD ["python", "app.py"]
 
 In MeteorCloud:
 
-1. Create the application and give it permissions, for example publish `energy.**` and receive commands.
-2. Create a Docker release and bind it to the application by adding `meteorcloud` to the spec:
+1. Create the application and give it permissions, for example publish `energy.**` and receive commands. In the console: **Software → Applications**.
+2. Deploy the Docker image and bind it to the application (**Deploy → Settings → Application**), or add `meteorcloud` to the spec:
 
    ```json
    {
