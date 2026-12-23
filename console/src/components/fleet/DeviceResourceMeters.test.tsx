@@ -31,6 +31,27 @@ describe("DeviceResourceMeters", () => {
     expect(screen.getAllByText("Healthy")).toHaveLength(4);
   });
 
+  it("shows remaining disk space next to usage when the agent reports bytes", () => {
+    render(
+      <DeviceResourceMeters
+        metrics={{
+          cpu_percent: 18.4,
+          memory_percent: 42.1,
+          disk_percent: 35.7,
+          disk_used_bytes: 3570,
+          disk_total_bytes: 10000,
+          temperature_c: 49.2,
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("progressbar", { name: "Disk" })).toHaveAttribute(
+      "aria-valuetext",
+      "35.7% (Healthy)",
+    );
+    expect(screen.getByText("6.3 KB free of 9.8 KB")).toBeInTheDocument();
+  });
+
   it("marks elevated and critical levels with brand tones", () => {
     render(
       <DeviceResourceMeters

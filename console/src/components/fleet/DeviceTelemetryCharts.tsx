@@ -25,7 +25,6 @@ const RANGES: { value: TelemetryRange; label: string }[] = [
 const METRICS: MetricSpec[] = [
   { name: "cpu_percent", label: "CPU", unit: "%", domain: [0, 100], digits: 1 },
   { name: "memory_percent", label: "Memory", unit: "%", domain: [0, 100], digits: 1 },
-  { name: "disk_percent", label: "Disk", unit: "%", domain: [0, 100], digits: 1 },
   { name: "temperature_c", label: "Temperature", unit: " °C", domain: null, digits: 1 },
   { name: "load_1m", label: "Load (1 min)", unit: "", domain: null, digits: 2 },
 ];
@@ -356,7 +355,7 @@ export function RangePicker({
   );
 }
 
-/** CPU, memory, disk, temperature and load history from ClickHouse, with a range picker. */
+/** CPU, memory, temperature and load history from ClickHouse, with a range picker. */
 export function DeviceTelemetryCharts({
   token,
   organizationId,
@@ -386,7 +385,7 @@ export function DeviceTelemetryCharts({
 
   const data = query.data;
   const byName = new Map((data?.series ?? []).map((s) => [s.name, s]));
-  // Always chart CPU, memory and disk; temperature and load only when the device reports them.
+  // Always chart CPU and memory; temperature and load only when the device reports them.
   const charts = METRICS.filter(
     (m) => m.domain !== null || (byName.get(m.name)?.points.length ?? 0) > 0,
   );

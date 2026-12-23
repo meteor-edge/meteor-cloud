@@ -934,8 +934,8 @@ func TestInternalDeviceMetrics(t *testing.T) {
 		t.Fatalf("memory must be an empty list, not null: %v", mem)
 	}
 	_, body = e.internal("GET", path+"?names=disk_percent,disk_percent&bucket=1h", internalTok, nil)
-	if s := body["series"].([]any); len(s) != 1 || s[0].(map[string]any)["points"].([]any)[0].(map[string]any)["avg"] != float64(71) {
-		t.Fatalf("named metric, duplicates folded: %v", body)
+	if s := body["series"].([]any); len(s) != 1 || s[0].(map[string]any)["points"].([]any)[0].(map[string]any)["avg"] != float64(70) {
+		t.Fatalf("named metric keeps the first disk sample of the day: %v", body)
 	}
 	for _, q := range []string{"?names=bad%20name", "?bucket=1500ms", "?start=yesterday",
 		"?start=2026-11-14T10:00:00Z&end=2026-11-14T09:00:00Z", "?start=2026-01-01T00:00:00Z&end=2026-11-01T00:00:00Z&bucket=1m"} {
