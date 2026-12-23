@@ -39,7 +39,7 @@ import { AgentModulesPanel } from "@/components/fleet/AgentModulesPanel";
 import { AgentUpdatePanel } from "@/components/fleet/AgentUpdatePanel";
 import { DeviceActionsPanel } from "@/components/fleet/DeviceActionsPanel";
 import { DeviceWifiPanel } from "@/components/fleet/DeviceWifiPanel";
-import { MqttConsole } from "@/components/fleet/MqttConsole";
+import { DeviceMqttTester } from "@/components/fleet/DeviceMqttTester";
 import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { StatusBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -235,15 +235,6 @@ export function DeviceDetailPage() {
   }
   const device = deviceQuery.data;
   const currentName = name ?? device.name;
-  const commandsTopic = `devices/${device.id}/commands`;
-  const statusTopic = `devices/${device.id}/status`;
-  const metricsTopic = `devices/${device.id}/metrics`;
-  const meteorcliExamples = [
-    "meteorcli mqtt-test",
-    `meteorcli mqtt-test ${statusTopic} '{"status":"online","mac_address":"${device.mac_addresses[0] ?? ""}"}'`,
-    "meteorcli mqtt-listen",
-    `meteorcli mqtt-listen commands`,
-  ].join("\n");
   const tabs: TabItem<DeviceTab>[] = [
     { id: "overview", label: "Overview" },
     ...(canAppData ? [{ id: "appdata" as const, label: "App data" }] : []),
@@ -513,49 +504,67 @@ export function DeviceDetailPage() {
       )}
 
       {activeTab === "mqtt" && (
-        <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
-          <h2 className="text-lg font-semibold">MQTT Connection</h2>
-          <DeviceMqttStatus device={device} />
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Detail label="Device ID" value={device.id} />
-            <Detail
-              label="MAC address"
-              value={device.mac_addresses.length ? device.mac_addresses.join(", ") : null}
-            />
-            <Detail label="MQTT username" value={`device_${device.id}`} />
-            <Detail label="Status topic" value={statusTopic} />
-            <Detail label="Metrics topic" value={metricsTopic} />
-            <Detail label="Commands topic" value={commandsTopic} />
-          </div>
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              On the device
-            </p>
-            <pre className="mt-2 overflow-x-auto rounded-md bg-background p-3 text-foreground text-sm">
-              {meteorcliExamples}
-            </pre>
-          </div>
-          {canManage && (
-            <div className="flex flex-wrap items-center gap-3">
-              <Button onClick={onTestConnection} disabled={pinging}>
-                Test Connection
-              </Button>
-              {pingResult && (
-                <p className="text-sm font-medium text-midnight bg-aurora rounded-md px-2 py-1">
-                  {pingResult}
-                </p>
-              )}
+        <div className="space-y-4 rounded-lg border border-border bg-card p-6 shadow-glow">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="text-lg font-semibold">MQTT test</h2>
+              <DeviceMqttStatus device={device} />
             </div>
+            {canManage && (
+              <Button variant="outline" onClick={onTestConnection} disabled={pinging}>
+                {pinging ? "Pinging…" : "Ping device"}
+              </Button>
+            )}
+          </div>
+          {pingResult && (
+            <p className="w-fit rounded-md bg-aurora px-2 py-1 text-sm font-medium text-midnight">
+              {pingResult}
+            </p>
           )}
           {token ? (
-            <MqttConsole
+            <DeviceMqttTester
+              key={device.id}
               token={token}
               organizationId={organizationId}
-              defaultTopic={statusTopic}
-              topicLocked
+              deviceId={device.id}
               canPublish={canManage}
             />
           ) : null}
+          <details className="rounded-md border border-border px-4 py-3 text-sm text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-foreground">How data moves</summary>
+            <div className="mt-3 space-y-3">
+              <p>
+                The agent keeps one MQTT connection to the broker as <code>device_{device.id}</code>
+                . It listens on <code>commands</code> only and publishes on the topics below. This
+                page goes through the control plane, which publishes and listens for you; no device
+                password is involved.
+              </p>
+              <ul className="space-y-1">
+                <li>
+                  <code>commands</code>: console → device. The agent acts on known commands (ping,
+                  sync) and ignores other messages; <code>meteorcli mqtt-listen</code> shows them
+                  all.
+                </li>
+                <li>
+                  <code>status</code>: online/offline, kept by the broker.
+                </li>
+                <li>
+                  <code>metrics</code>: CPU, memory, disk and temperature every 60 s.
+                </li>
+                <li>
+                  <code>events</code>: app changes and warnings. A good topic for your own tests.
+                </li>
+                <li>
+                  <code>commands/result</code>: answers to commands, such as ping.
+                </li>
+              </ul>
+              <p>
+                All topics start with <code>devices/{device.id}/</code>. On the device,{" "}
+                <code>meteorcli mqtt-test [TOPIC] [MESSAGE]</code> needs the{" "}
+                <code>meteorcli-admin</code> group (or sudo) because it speaks as the device.
+              </p>
+            </div>
+          </details>
         </div>
       )}
 

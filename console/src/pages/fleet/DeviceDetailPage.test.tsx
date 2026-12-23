@@ -86,7 +86,7 @@ vi.mock("@/components/fleet/DeviceUplinkPanel", () => ({
   DeviceUplinkPanel: () => <p>uplink panel</p>,
 }));
 vi.mock("@/components/fleet/DeviceWifiPanel", () => ({ DeviceWifiPanel: () => <p>wifi panel</p> }));
-vi.mock("@/components/fleet/MqttConsole", () => ({ MqttConsole: () => null }));
+vi.mock("@/components/fleet/DeviceMqttTester", () => ({ DeviceMqttTester: () => null }));
 vi.mock("@/components/fleet/DeviceLogs", () => ({
   DeviceLogs: ({
     only,
