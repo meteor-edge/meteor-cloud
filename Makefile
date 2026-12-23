@@ -231,8 +231,8 @@ backend-test: ## Run control-plane tests (dedicated *_test database, never the a
 data-api-test: ## Run data plane (Go) tests; DATAPLANE_TEST_DATABASE_URL, DATAPLANE_TEST_CLICKHOUSE_URL and RULES_TEST_DATABASE_URL add the PostgreSQL, ClickHouse and rule engine store suites
 	cd $(DATA_API_DIR) && go vet ./... && go test -race ./...
 
-bridge-test: ## Run MeteorHub Bridge (Go) tests; BRIDGE_TEST_MQTT_URL (e.g. mqtt://127.0.0.1:1883) adds the real-broker test
-	cd src/device-plane/bridge && test -z "$$(gofmt -l .)" && go vet ./... && go test -race ./...
+bridge-test: ## Run MeteorHub Bridge (Go) tests; BRIDGE_TEST_MQTT_URL (e.g. mqtt://127.0.0.1:1883) adds the real-broker test; on 32-bit ARM: GO_RACE=
+	cd src/device-plane/bridge && test -z "$$(gofmt -l .)" && go vet ./... && go test $(GO_RACE) ./...
 
 sdk-test: ## Run Python SDK tests against the real data plane binary (needs Go)
 	cd $(SDK_DIR) && python -m pytest -q
