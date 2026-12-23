@@ -7,3 +7,4 @@
 {"topic": "v1/gateway/telemetry", "payload_text": "{not json", "received": "2026-12-23T10:00:04Z"}
 {"topic": "v1/gateway/telemetry", "payload": {"boiler-plc-1": [{"ts": "yesterday", "values": {"t": 1}}]}, "received": "2026-12-23T10:00:05Z"}
 {"topic": "v1/gateway/disconnect", "payload": {"device": "boiler-plc-1"}, "received": "2026-12-23T10:05:00Z"}
+{"topic": "v1/gateway/telemetry", "payload": {"a-plc": [{"ts": 1797933601000, "values": {"t": 1}}], "b-plc": [{"ts": "bad", "values": {"t": 2}}]}, "received": "2026-12-23T10:06:00Z"}

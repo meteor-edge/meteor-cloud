@@ -106,7 +106,16 @@ func runCase(t *testing.T, name, dir string) {
 			t.Fatalf("input line %d: topic %q is not under the profile's filters %v", n, in.Topic, p.Filters())
 		}
 		msgs, err := p.Map(Input{Topic: in.Topic, Payload: payload, Received: in.Received})
+		var partial *PartialError
 		switch {
+		case errors.As(err, &partial):
+			for i := range msgs {
+				if err := msgs[i].Validate(); err != nil {
+					t.Fatalf("input line %d: invalid message: %v", n, err)
+				}
+				writeResult(t, &got, result{Line: n, Message: &msgs[i]})
+			}
+			writeResult(t, &got, result{Line: n, Error: true})
 		case errors.Is(err, ErrIgnored):
 			writeResult(t, &got, result{Line: n, Ignored: true})
 		case err != nil:
@@ -119,6 +128,9 @@ func runCase(t *testing.T, name, dir string) {
 				writeResult(t, &got, result{Line: n, Message: &msgs[i]})
 			}
 		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("input.jsonl after line %d: %v", n, err) // never write a want.jsonl that skipped lines
 	}
 	wantPath := filepath.Join(dir, "want.jsonl")
 	if *update {
