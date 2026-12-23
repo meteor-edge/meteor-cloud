@@ -168,3 +168,146 @@ func TestFailedWriteLeavesNoTornBytes(t *testing.T) {
 		t.Fatalf("after reopen %d records, want 2", len(recs))
 	}
 }
+
+func TestBatchLargerThanTheLimitStaysWithinIt(t *testing.T) {
+	s := open(t, t.TempDir(), Options{MaxBytes: 300, SegmentBytes: 100})
+	batch := make([][]byte, 60)
+	for i := range batch {
+		batch[i] = rec(i)
+	}
+	if err := s.Append(batch...); err != nil {
+		t.Fatal(err)
+	}
+	st := s.Stats()
+	if st.Bytes > 300 || st.Dropped == 0 {
+		t.Fatalf("stats %+v", st)
+	}
+	got, _ := s.Peek(100)
+	if string(got[len(got)-1].Data) != `{"n":59}` || uint64(len(got))+st.Dropped != 60 {
+		t.Fatalf("kept %d, dropped %d, last %s", len(got), st.Dropped, got[len(got)-1].Data)
+	}
+}
+
+func TestFailedRotationKeepsWriting(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, Options{MaxBytes: 1 << 20, SegmentBytes: 20})
+	if err := s.Append(rec(1)); err != nil {
+		t.Fatal(err)
+	}
+	// The next segment cannot be created (a directory is in its way, as a full disk would refuse it).
+	blocker := s.path(s.curSeg + 1)
+	if err := os.Mkdir(blocker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(rec(2)); err == nil {
+		t.Fatal("rotation into a blocked file succeeded")
+	}
+	_ = os.Remove(blocker)
+	if err := s.Append(rec(2)); err != nil {
+		t.Fatalf("spool did not recover: %v", err)
+	}
+	if got, _ := s.Peek(10); len(got) != 2 {
+		t.Fatalf("%d records, want 2", len(got))
+	}
+}
+
+func TestDamagedOlderSegmentIsSkippedAndCounted(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, Options{MaxBytes: 1 << 20, SegmentBytes: 40})
+	for i := 0; i < 6; i++ {
+		_ = s.Append(rec(i))
+	}
+	if s.Stats().Segments < 3 {
+		t.Fatalf("segments %d", s.Stats().Segments)
+	}
+	// Damage the first record of the oldest segment.
+	first := s.path(s.segments[0])
+	b, _ := os.ReadFile(first)
+	b[headerSize] ^= 0xff
+	_ = os.WriteFile(first, b, 0o600)
+	got, err := s.Peek(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 || string(got[len(got)-1].Data) != `{"n":5}` {
+		t.Fatalf("records after the damage not read: %d", len(got))
+	}
+	if s.Stats().Unreadable != 1 {
+		t.Fatalf("unreadable %d", s.Stats().Unreadable)
+	}
+}
+
+func TestATornWriteThatCannotBeCutBlocksAppends(t *testing.T) {
+	s := open(t, t.TempDir(), Options{})
+	_ = s.Append(rec(1))
+	s.torn = true // as after a failed cut
+	_, _ = s.cur.Write([]byte{0, 0, 0, 9})
+	if err := s.Append(rec(2)); err != nil {
+		t.Fatalf("heal should cut the bytes and go on: %v", err)
+	}
+	if got, _ := s.Peek(10); len(got) != 2 || string(got[1].Data) != `{"n":2}` {
+		t.Fatalf("%d records", len(got))
+	}
+}
+
+func TestScanStopsOnlyAtTornOrDamagedRecords(t *testing.T) {
+	if _, err := scanValid(failingReader{}); err == nil {
+		t.Fatal("a read error must not be taken for the end of the segment")
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error)       { return 0, errors.New("input/output error") }
+func (failingReader) Seek(int64, int) (int64, error) { return 0, nil }
+
+func TestSpoolOfAnotherOwnerIsSetAside(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	s, err := Open(dir, Options{Owner: "endpoint-a|device-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Append(rec(1))
+	s.Close()
+	// Same owner: kept.
+	s, _ = Open(dir, Options{Owner: "endpoint-a|device-1"})
+	if got, _ := s.Peek(10); len(got) != 1 || s.SetAside != "" {
+		t.Fatalf("same owner: %d records, set aside %q", len(got), s.SetAside)
+	}
+	s.Close()
+	// The volume now belongs to another device: its records must not go out with the new token.
+	s = open(t, dir, Options{Owner: "endpoint-a|device-2"})
+	if got, _ := s.Peek(10); len(got) != 0 {
+		t.Fatalf("another owner's %d records would be sent", len(got))
+	}
+	if s.SetAside == "" {
+		t.Fatal("old spool not kept aside")
+	}
+	if _, err := os.Stat(filepath.Join(s.SetAside, "seg-00000000000000000001.log")); err != nil {
+		t.Fatalf("set-aside spool lost: %v", err)
+	}
+}
+
+func TestABatchThatFailsHalfWayLeavesNothing(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, Options{MaxBytes: 1 << 20, SegmentBytes: 40})
+	if err := s.Append(rec(0)); err != nil {
+		t.Fatal(err)
+	}
+	// The second segment cannot be created, so the batch fails after its first part was written.
+	blocker := s.path(s.curSeg + 1)
+	_ = os.Mkdir(blocker, 0o700)
+	if err := s.Append(rec(1), rec(2), rec(3), rec(4)); err == nil {
+		t.Fatal("batch reported as kept")
+	}
+	if got, _ := s.Peek(10); len(got) != 1 {
+		t.Fatalf("%d records after a failed batch, want only the first", len(got))
+	}
+	_ = os.Remove(blocker)
+	if err := s.Append(rec(1), rec(2), rec(3), rec(4)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Peek(10); len(got) != 5 {
+		t.Fatalf("%d records, want 5", len(got))
+	}
+}
