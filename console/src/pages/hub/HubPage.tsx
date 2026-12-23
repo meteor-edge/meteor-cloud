@@ -2,11 +2,13 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 
+import { getMyAccess } from "@/api/access";
 import { listHubApps, listHubInstalled } from "@/api/hub";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { HubIcon } from "@/components/hub/HubIcon";
 import { InstalledHubApps } from "@/components/hub/InstalledHubApps";
+import { PublishedHubApps } from "@/components/hub/PublishedHubApps";
 import { Input } from "@/components/ui/input";
 import { canInstallHubApps, canUninstallHubApps } from "@/lib/permissions";
 
@@ -34,6 +36,12 @@ export function HubPage() {
     queryFn: () => listHubInstalled(token!, organizationId),
     enabled,
     refetchInterval: 15_000,
+  });
+
+  const access = useQuery({
+    queryKey: ["my-access", token],
+    queryFn: () => getMyAccess(token!),
+    enabled: Boolean(token),
   });
 
   const listed = useMemo(() => (apps.data ?? []).filter((app) => !app.hidden), [apps.data]);
@@ -107,6 +115,11 @@ export function HubPage() {
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold">{app.title}</span>
+                    {app.published && (
+                      <span className="rounded bg-amber-500/15 px-1.5 text-xs text-amber-700 dark:text-amber-300">
+                        Published here
+                      </span>
+                    )}
                     {app.maturity === "beta" && (
                       <span className="rounded bg-muted px-1.5 text-xs text-muted-foreground">
                         beta
@@ -123,6 +136,8 @@ export function HubPage() {
           ))}
         </ul>
       )}
+
+      {access.data?.platform_admin && token && <PublishedHubApps token={token} />}
 
       <div className="space-y-3">
         <h2 className="text-xl font-semibold">On your devices</h2>

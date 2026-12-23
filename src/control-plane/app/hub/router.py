@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, File, UploadFile
+from sqlalchemy.orm import Session
 
+from app.core.database import get_db
+from app.core.exceptions import ValidationAppError
 from app.hub.dependencies import HubSvc
+from app.hub.published import MAX_ARCHIVE_BYTES
+from app.hub.publishing import HubPublishing, PublishedAppResponse, PublishedAppUpdate
 from app.hub.schemas import (
     HubAppDetail,
     HubAppSummary,
@@ -96,3 +102,44 @@ def uninstall(
         slug=slug,
         delete_data=payload.delete_data,
     )
+
+
+# --- apps published by platform admins (the whole installation) ------------------------------
+
+platform_router = APIRouter(prefix="/api/v1/platform/hub/apps", tags=["hub"])
+
+
+def get_publishing(session: Annotated[Session, Depends(get_db)]) -> HubPublishing:
+    return HubPublishing(session)
+
+
+Publishing = Annotated[HubPublishing, Depends(get_publishing)]
+
+
+@platform_router.get("", response_model=list[PublishedAppResponse])
+def list_published(current_user: CurrentUser, publishing: Publishing):
+    return publishing.list_apps(current_user)
+
+
+@platform_router.post("", response_model=PublishedAppResponse, status_code=201)
+def publish(
+    current_user: CurrentUser,
+    publishing: Publishing,
+    file: Annotated[UploadFile, File(description="The app folder as a .tar.gz (app.toml, README.md, ...)")],
+):
+    """Publish an app, or a new version of one, for every organization of this installation."""
+    data = file.file.read(MAX_ARCHIVE_BYTES + 1)
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise ValidationAppError("hub_app_invalid", f"The archive is over {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB.")
+    return publishing.publish(current_user, data)
+
+
+@platform_router.patch("/{slug}", response_model=PublishedAppResponse)
+def update_published(slug: str, payload: PublishedAppUpdate, current_user: CurrentUser, publishing: Publishing):
+    """Unlist (no new installs; devices that run it keep it) or list again."""
+    return publishing.update(current_user, slug, payload)
+
+
+@platform_router.delete("/{slug}", status_code=204)
+def remove_published(slug: str, current_user: CurrentUser, publishing: Publishing):
+    publishing.remove(current_user, slug)

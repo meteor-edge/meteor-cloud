@@ -270,6 +270,7 @@ without being a member. Use it for the people who run the installation for custo
   audit log (once per admin every 30 minutes), and every row written in such a request carries
   `access=platform_admin`, so the organization sees who looked and what was changed.
 - Organizations cannot opt out. `/api/v1/me/access` answers `platform_admin: true` for them.
+- They alone publish MeteorHub apps of their own ([MeteorHub](../fleet/meteorhub.md#publishing-your-own-apps-platform-admins)).
 - They alone push to the registry's `hub/` namespace (MeteorHub images, [Registry](../registry.md#meteorhub-images-hub)).
 
 ---

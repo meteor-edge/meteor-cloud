@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getMyAccess } from "@/api/access";
 import { listDevices } from "@/api/fleet";
 import {
   getHubApp,
@@ -10,7 +11,9 @@ import {
   installHubApp,
   listHubApps,
   listHubInstalled,
+  listPublishedHubApps,
   previewHubApp,
+  publishHubApp,
   uninstallHubApp,
   updateHubApp,
   type HubApp,
@@ -23,6 +26,7 @@ import { HubPage } from "@/pages/hub/HubPage";
 vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ token: "test-token" }) }));
 vi.mock("@/api/organizations", () => ({ getOrganization: vi.fn() }));
 vi.mock("@/api/fleet", () => ({ listDevices: vi.fn() }));
+vi.mock("@/api/access", () => ({ getMyAccess: vi.fn() }));
 vi.mock("@/api/hub", () => ({
   listHubApps: vi.fn(),
   getHubApp: vi.fn(),
@@ -32,6 +36,10 @@ vi.mock("@/api/hub", () => ({
   getHubInstalled: vi.fn(),
   updateHubApp: vi.fn(),
   uninstallHubApp: vi.fn(),
+  listPublishedHubApps: vi.fn(),
+  publishHubApp: vi.fn(),
+  setPublishedHubAppListed: vi.fn(),
+  removePublishedHubApp: vi.fn(),
 }));
 
 function app(slug: string, title: string, extra: Partial<HubApp> = {}): HubApp {
@@ -65,6 +73,7 @@ const APPS = [
     sends_data: true,
   }),
   app("node-red", "Node-RED", { categories: ["automation"] }),
+  app("my-monitor", "My Monitor", { published: true }),
 ];
 
 const DETAIL: HubAppDetail = {
@@ -110,6 +119,7 @@ function renderAt(path: string, role = "owner") {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(listHubApps).mockResolvedValue(APPS);
+  vi.mocked(getMyAccess).mockResolvedValue({ organizations: [], platform_admin: false });
   vi.mocked(getHubApp).mockResolvedValue(DETAIL);
   vi.mocked(listHubInstalled).mockResolvedValue([
     {
@@ -488,5 +498,39 @@ describe("MeteorHub app page", () => {
     expect(await screen.findByText("Modbus")).toBeInTheDocument();
     await waitFor(() => expect(getOrganization).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
+  });
+});
+
+describe("apps published by platform admins", () => {
+  it("marks published apps and shows the upload only to platform admins", async () => {
+    renderAt("/organizations/org-1/hub");
+    const card = await screen.findByText("My Monitor");
+    expect(within(card.closest("a")!).getByText("Published here")).toBeTruthy();
+    await waitFor(() => expect(getMyAccess).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Publish app" })).toBeNull();
+  });
+
+  it("lets a platform admin upload an app archive", async () => {
+    vi.mocked(getMyAccess).mockResolvedValue({ organizations: [], platform_admin: true });
+    vi.mocked(listPublishedHubApps).mockResolvedValue([
+      {
+        slug: "my-monitor",
+        title: "My Monitor",
+        version: "1.0-1",
+        listed: true,
+        size_bytes: 10,
+        checksum_sha256: "0".repeat(64),
+        installed_on: 2,
+        updated_at: "2026-12-23T00:00:00Z",
+      },
+    ]);
+    vi.mocked(publishHubApp).mockRejectedValue(new Error("my-app: image needs a sha256 digest"));
+    renderAt("/organizations/org-1/hub");
+    expect(await screen.findByText("on 2 device(s)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove" })).toHaveProperty("disabled", true);
+    const file = new File(["x"], "my-app.tar.gz", { type: "application/gzip" });
+    fireEvent.change(screen.getByLabelText("App archive"), { target: { files: [file] } });
+    await waitFor(() => expect(publishHubApp).toHaveBeenCalledWith("test-token", file));
+    expect((await screen.findByRole("alert")).textContent).toContain("sha256 digest");
   });
 });
