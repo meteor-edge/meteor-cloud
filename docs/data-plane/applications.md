@@ -10,7 +10,7 @@ An **application** is the identity your code runs as. It is separate from the de
 
 ## Console
 
-**Software → Applications** lists applications and creates one (name, slug, stream permissions). Bind a Docker or Compose Deploy to it on the **Settings** step (**Application**). The device then mounts the token; you do not copy a token onto the device.
+**Software → Applications** lists applications and lets you change stream permissions. A Docker or Compose Deploy binds itself to an application named after the artifact (creating that application if needed). The device mounts the token and sets the SDK environment; you do not copy a token onto the device.
 
 ## Quick start
 
@@ -79,7 +79,7 @@ Roles: viewers read applications; operators also send commands; developers, admi
 
 ## Applications deployed to devices
 
-Bind a Docker or Docker Compose workload to an application in the console (**Deploy → Settings → Application**) or by adding `meteorcloud` to its spec (the artifact's install defaults or the Deploy's overrides). A Deploy whose application is missing or disabled is refused.
+Every Docker or Docker Compose Deploy is bound to an application. The default slug is the artifact name (`team/meter` → `meter`). If that application does not exist, the Deploy creates it with publish, subscribe and read limited to `meter.**`. Change those permissions under **Software → Applications**. To bind a different existing application, set `meteorcloud` on the artifact spec or the Deploy overrides. `"meteorcloud": null` opts a Deploy out. A Deploy whose named application is disabled is refused.
 
 ```json
 {"name": "meter", "version": "1.0.0", "kind": "docker",
@@ -96,7 +96,9 @@ When it is deployed, the agent on each device:
 
 The token is never placed in the container environment, the image, the compose file, the spec or a log.
 
-`METEORCLOUD_ENDPOINT` comes from `DATA_PLANE_PUBLIC_URL` on the control plane. A spec may set its own in `env`. If neither exists the workload is reported as failed with that reason. Systemd units cannot be bound.
+On the device, `METEORCLOUD_ENDPOINT` is `http://data-api:8082`. The agent resolves `data-api` inside the container and proxies to `DATA_PLANE_PUBLIC_URL`. A spec may set its own endpoint in `env`. If the control plane has no data plane address the workload is reported as failed with that reason. Systemd units cannot be bound.
+
+The token stays in `/run/secrets/meteorcloud-token`. The SDK reads `METEORCLOUD_TOKEN_FILE`. Do not put the token in the image or in env.
 
 This needs an agent release that includes the feature (after `agent-v0.2.0`).
 

@@ -14,36 +14,9 @@ import {
 export type SettingsForm = {
   /** The settings the kind has, in the same form as Run an app. */
   workload: WorkloadSettings;
-  /** Application slug this workload is bound to. Empty: the app does not use the SDK. */
-  application: string;
-  /** Environment label on the minted token. */
-  environment: string;
   /** Overrides the Settings form does not edit (health_check, command, restart, ...). */
   extra: string;
 };
-
-/** Docker and Compose can bind to an application; systemd cannot. */
-export function supportsApplicationBinding(kind: WorkloadKind): boolean {
-  return kind === "docker" || kind === "docker_compose";
-}
-
-function bindingOf(spec: Record<string, unknown>): { application: string; environment: string } {
-  const raw = spec.meteorcloud;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { application: "", environment: "production" };
-  }
-  const binding = raw as { application?: unknown; environment?: unknown };
-  const application = typeof binding.application === "string" ? binding.application : "";
-  const environment =
-    typeof binding.environment === "string" && binding.environment
-      ? binding.environment
-      : "production";
-  return { application, environment };
-}
-
-function bindingFields(kind: WorkloadKind): string[] {
-  return supportsApplicationBinding(kind) ? ["meteorcloud"] : [];
-}
 
 /** Content fields come from the artifact; a Deploy cannot change them. */
 const CONTENT_FIELDS = ["image", "image_digest", "registry", "registry_images", "secret_env"];
@@ -68,16 +41,13 @@ export function settingsForm(
   overrides: Record<string, unknown> = {},
   reusedSecrets: string[] = [],
 ): SettingsForm {
-  const edited = [...editedFields(workloadOptions(kind)), ...bindingFields(kind)];
+  const edited = editedFields(workloadOptions(kind));
   const extra = Object.fromEntries(
     Object.entries(overrides).filter(([key]) => !edited.includes(key)),
   );
   const merged = { ...defaults, ...overrides };
-  const binding = bindingOf(merged);
   return {
     workload: workloadSettingsFrom(merged, supportsSecrets(kind) ? reusedSecrets : []),
-    application: supportsApplicationBinding(kind) ? binding.application : "",
-    environment: binding.environment,
     extra: Object.keys(extra).length ? JSON.stringify(extra, null, 2) : "",
   };
 }
@@ -121,7 +91,7 @@ export function buildSettings(
 ): { overrides: Record<string, unknown>; secrets: Record<string, string> } {
   const options = workloadOptions(kind);
   const fieldKeys = editedFields(options);
-  const edited = [...fieldKeys, ...bindingFields(kind)];
+  const edited = fieldKeys;
   let overrides: Record<string, unknown> = {};
   if (form.extra.trim()) {
     let parsed: unknown;
@@ -154,19 +124,6 @@ export function buildSettings(
   const secrets = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== ""));
   for (const key of fieldKeys as (keyof WorkloadFields)[]) {
     if (!sameJson(fields[key], defaultOf(key, defaults))) overrides[key] = fields[key];
-  }
-  if (supportsApplicationBinding(kind)) {
-    const next = form.application.trim()
-      ? {
-          application: form.application.trim(),
-          environment: form.environment.trim() || "production",
-        }
-      : null;
-    const previous = bindingOf(defaults);
-    const previousBinding = previous.application
-      ? { application: previous.application, environment: previous.environment }
-      : null;
-    if (!sameJson(next, previousBinding)) overrides.meteorcloud = next;
   }
   if (!options.secrets) return { overrides, secrets: {} };
   const missing = requiredSecrets(kind, defaults).filter(

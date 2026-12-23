@@ -23,6 +23,7 @@ operators are in [meteorcli](meteorcli.md). This page covers the internals.
 | Actions: `reboot`, `shutdown`, `set_password`, `add_user` through the helper | Done |
 | Deploy: signed desired software, streamed artifact downloads with SHA-256, `systemd`, `docker` and `docker_compose` runtimes through the helper, health gate and rollback | Done |
 | `appcreds` module: SDK tokens of bound workloads rotated in place | Done |
+| `sdkproxy` module: containers reach the data plane as `http://data-api:8082` | Done |
 | Network: `wifi` module (changes with commit-confirm, status reports), `wireguard` module (device tunnel, SSH keys for the browser terminal); `logs` for the console's Logs window | Done |
 | Updater: `update_agent` and `meteorcli update` start `meteorcli updater` (signed release manifest, SHA-256, `meteorcli.previous`, heartbeat health gate, automatic rollback); the release jobs sign the manifest | Done |
 
@@ -453,7 +454,10 @@ own goroutine, so a slow image pull never delays a heartbeat. One cycle is the P
 
 Bound workloads (`spec.meteorcloud.application`) get a token from `POST
 /applications/credentials`, kept in `app-credentials/` and mounted read-only at
-`/run/secrets/meteorcloud-token`, with the `METEORCLOUD_*` variables; it is rewritten in place
+`/run/secrets/meteorcloud-token`, with the `METEORCLOUD_*` variables. Containers
+use `METEORCLOUD_ENDPOINT=http://data-api:8082`; `data-api` is added as
+`host-gateway`, and the `sdkproxy` module forwards that port to the public
+data plane. The token is rewritten in place
 (same inode) when due, so the container sees the new token without a restart. Rotation is the
 `appcreds` module's job (every minute it rewrites the tokens past `refresh_after`); deploy mints a
 token when a workload is installed. A rotation re-checks the stored binding under the store's lock,

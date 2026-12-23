@@ -118,16 +118,10 @@ describe("deploy settings", () => {
     expect(buildSettings("docker_compose", spec, form).overrides).toEqual({ volumes: ["x:/x"] });
   });
 
-  it("binds a container to an application", () => {
+  it("does not ask the Deploy form to bind an application", () => {
     const form = settingsForm("docker", defaults);
-    expect(form.application).toBe("");
-    form.application = "sample-python-env";
-    expect(buildSettings("docker", defaults, form).overrides).toEqual({
-      meteorcloud: { application: "sample-python-env", environment: "production" },
-    });
-    const bound = { ...defaults, meteorcloud: { application: "meter", environment: "production" } };
-    expect(settingsForm("docker", bound).application).toBe("meter");
-    expect(buildSettings("docker", bound, settingsForm("docker", bound)).overrides).toEqual({});
+    expect(form).not.toHaveProperty("application");
+    expect(buildSettings("docker", defaults, form).overrides).toEqual({});
   });
 
   it("keeps systemd overrides the form does not edit", () => {
