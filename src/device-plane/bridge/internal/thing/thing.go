@@ -67,15 +67,19 @@ var (
 	protocolRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
 	notSegment = regexp.MustCompile(`[^a-z0-9_-]+`)
 	segmentRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	// hashTail is what Segment adds to an id it changed. An id that already ends
+	// like that is changed too, so a kept id never equals a changed one.
+	hashTail = regexp.MustCompile(`-[0-9a-f]{8}$`)
 )
 
 // Segment turns a native id into a stream segment. An id that already is a
-// valid segment (lowercase letters, digits, "_" and "-") is used as it is.
+// valid segment (lowercase letters, digits, "_" and "-") is used as it is,
+// unless it ends in "-" and 8 hex digits, the form of a changed one.
 // Any other id is lowercased, other characters become "-", and a short hash of
 // the exact id is added, so "Tank A" and "Tank.A" never share a stream. At
 // most 62 characters.
 func Segment(id string) string {
-	if len(id) <= 62 && segmentRE.MatchString(id) {
+	if len(id) <= 62 && segmentRE.MatchString(id) && !hashTail.MatchString(id) {
 		return id
 	}
 	s := notSegment.ReplaceAllString(strings.ToLower(id), "-")

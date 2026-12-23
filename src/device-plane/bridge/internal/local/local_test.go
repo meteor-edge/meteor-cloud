@@ -57,7 +57,7 @@ func TestNotAckedIsRedeliveredAndAwayIsQueued(t *testing.T) {
 	var fail atomic.Bool
 	fail.Store(true)
 	r, err := New(Settings{URL: url, ClientID: "bridge-" + t.Name(), Filters: []string{topic}, SessionExpiry: time.Minute},
-		func(_ string, p []byte, _ time.Time, _ bool) error {
+		func(_ string, p []byte, _ time.Time, _ bool, _ uint16) error {
 			if fail.Swap(false) {
 				return errors.New("disk full")
 			}
