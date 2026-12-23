@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -129,5 +130,37 @@ func TestPlainHTTPOnlyToLocalAddresses(t *testing.T) {
 	}
 	if _, err := New("http://data.example.com", "mca_t", "", "", time.Second, true); err != nil {
 		t.Errorf("METEORCLOUD_ALLOW_INSECURE: %v", err)
+	}
+}
+
+func TestTokenFileWinsOverTheInlineFallback(t *testing.T) {
+	tf := filepath.Join(t.TempDir(), "token")
+	c := &Client{Token: "mca_inline", TokenFile: tf}
+	if tok, err := c.token(); err != nil || tok != "mca_inline" {
+		t.Fatalf("no file yet: %q %v", tok, err)
+	}
+	_ = os.WriteFile(tf, []byte("mca_rotated\n"), 0o600)
+	if tok, _ := c.token(); tok != "mca_rotated" {
+		t.Fatalf("file not used: %q", tok)
+	}
+	_ = os.WriteFile(tf, nil, 0o600)
+	if tok, _ := c.token(); tok != "mca_inline" {
+		t.Fatalf("empty file: %q", tok)
+	}
+}
+
+func TestRedirectToPlainHTTPIsRefused(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Same idea as a downgrade to the public host: point at a non-local http address.
+		http.Redirect(w, r, "http://api.example.invalid/v1/messages", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, "mca_x", "", "", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.HTTP.Transport = srv.Client().Transport
+	if _, err := c.Send(context.Background(), msgs(1)); err == nil || !strings.Contains(err.Error(), "refused a redirect") {
+		t.Fatalf("redirect to http:// followed: %v", err)
 	}
 }

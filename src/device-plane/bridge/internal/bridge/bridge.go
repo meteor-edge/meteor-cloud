@@ -75,10 +75,16 @@ func (b *Bridge) Filters() []string {
 	return out
 }
 
-// Handle is the local broker handler: map, then spool. It returns an error only
-// when the spool could not be written, so the message is not acknowledged.
-// dup is the MQTT DUP flag (the broker may have sent this message before).
+// Handle is Delivery without a packet id (tests, callers that have none).
 func (b *Bridge) Handle(topic string, payload []byte, received time.Time, dup bool) error {
+	return b.Delivery(topic, payload, received, dup, 0)
+}
+
+// Delivery is the local broker handler: map, then spool. It returns an error
+// only when the spool could not be written, so the message is not acknowledged.
+// dup is the MQTT DUP flag (the broker may have sent this message before) and
+// packetID its MQTT packet id, which a redelivery keeps.
+func (b *Bridge) Delivery(topic string, payload []byte, received time.Time, dup bool, packetID uint16) error {
 	b.received.Add(1)
 	var msgs []thing.Message
 	handled := false
@@ -93,7 +99,13 @@ func (b *Bridge) Handle(topic string, payload []byte, received time.Time, dup bo
 			}
 		}
 		out, err := p.Map(profile.Input{Topic: topic, Payload: payload, Received: received})
+		var partial *profile.PartialError
 		switch {
+		case errors.As(err, &partial):
+			// Some readings were bad: keep the rest, report the bad ones.
+			b.broken.Add(uint64(len(partial.Problems)))
+			b.deadLetter("broken", p.Name(), topic, payload, partial.Error())
+			msgs = append(msgs, out...)
 		case errors.Is(err, profile.ErrIgnored):
 			b.ignored.Add(1)
 		case err != nil:
@@ -108,9 +120,10 @@ func (b *Bridge) Handle(topic string, payload []byte, received time.Time, dup bo
 		return nil
 	}
 	// A message without its own time gets the time it arrived, so an MQTT
-	// redelivery of it would get a new id. A redelivery has the DUP flag: drop
-	// it when this process already kept that payload. A sensor that sends the
-	// same value again sends a new message (no DUP flag), which is kept.
+	// redelivery of it would get a new id. A redelivery has the DUP flag and the
+	// same packet id: drop it when this process already kept that delivery. A
+	// sensor that sends the same value again sends a new message (no DUP flag,
+	// another packet id), which is kept.
 	timeless := false
 	for i := range msgs {
 		if !msgs[i].SourceTime {
@@ -118,7 +131,7 @@ func (b *Bridge) Handle(topic string, payload []byte, received time.Time, dup bo
 			break
 		}
 	}
-	key := recentKey(topic, payload)
+	key := recentKey(topic, payload, packetID)
 	redelivery := timeless && dup && b.recent.has(key, received)
 	records := make([][]byte, 0, len(msgs))
 	for i := range msgs {
@@ -142,6 +155,10 @@ func (b *Bridge) Handle(topic string, payload []byte, received time.Time, dup bo
 		b.things.Store(m.Data.Thing.Key, struct{}{})
 	}
 	if err := b.Spool.Append(records...); err != nil {
+		if timeless && !redelivery {
+			// Not kept: the redelivery must not be taken for an earlier, kept one.
+			b.recent.forget(key)
+		}
 		return fmt.Errorf("spool: %w", err)
 	}
 	if timeless {
@@ -150,6 +167,14 @@ func (b *Bridge) Handle(topic string, payload []byte, received time.Time, dup bo
 	}
 	b.mapped.Add(uint64(len(records)))
 	return nil
+}
+
+// SessionEnded is called when the local broker connection ends. Only messages
+// kept within window before that can still be unacknowledged and come again
+// (with DUP); every other entry is forgotten, because the broker may give its
+// packet id to a new message.
+func (b *Bridge) SessionEnded(at time.Time, window time.Duration) {
+	b.recent.keepSince(at.Add(-window))
 }
 
 // Run uploads spooled messages until ctx ends.
@@ -195,12 +220,13 @@ func (b *Bridge) UploadOnce(ctx context.Context) (int, error) {
 	now := b.now()
 	batch := make([]json.RawMessage, 0, len(recs))
 	idx := make([]int, 0, len(recs)) // record index of each batch entry
+	var expired []int                // record indexes, counted once they are committed
 	for i, r := range recs {
 		var head struct {
 			Time time.Time `json:"time"`
 		}
 		if json.Unmarshal(r.Data, &head) == nil && now.Sub(head.Time) > MaxAge {
-			b.expired.Add(1)
+			expired = append(expired, i)
 			continue
 		}
 		batch = append(batch, r.Data)
@@ -208,14 +234,14 @@ func (b *Bridge) UploadOnce(ctx context.Context) (int, error) {
 	}
 	last := recs[len(recs)-1].Next
 	if len(batch) == 0 {
-		return len(recs), b.Spool.Commit(last)
+		return len(recs), b.commit(last, len(expired))
 	}
 	results, err := b.Sender.Send(ctx, batch)
 	var be *uplink.BatchError
 	if errors.As(err, &be) {
 		// The batch as a whole is refused (too large, forbidden): send one by one
 		// so one bad message cannot hold back the rest.
-		return b.oneByOne(ctx, recs, batch, idx, last)
+		return b.oneByOne(ctx, recs, batch, idx, expired, last)
 	}
 	if err != nil {
 		return 0, err
@@ -233,10 +259,19 @@ func (b *Bridge) UploadOnce(ctx context.Context) (int, error) {
 		}
 	}
 	b.lastUpload.Store(b.now().UnixNano())
-	return len(recs), b.Spool.Commit(last)
+	return len(recs), b.commit(last, len(expired))
 }
 
-func (b *Bridge) oneByOne(ctx context.Context, recs []spool.Record, batch []json.RawMessage, idx []int, last spool.Position) (int, error) {
+// commit settles everything before pos and counts the expired records it settles.
+func (b *Bridge) commit(pos spool.Position, expired int) error {
+	if err := b.Spool.Commit(pos); err != nil {
+		return err
+	}
+	b.expired.Add(uint64(expired))
+	return nil
+}
+
+func (b *Bridge) oneByOne(ctx context.Context, recs []spool.Record, batch []json.RawMessage, idx, expired []int, last spool.Position) (int, error) {
 	for i, raw := range batch {
 		res, err := b.Sender.Send(ctx, []json.RawMessage{raw})
 		var be *uplink.BatchError
@@ -247,7 +282,13 @@ func (b *Bridge) oneByOne(ctx context.Context, recs []spool.Record, batch []json
 		case err != nil:
 			// Keep what is settled so far; the rest is retried.
 			if i > 0 {
-				_ = b.Spool.Commit(recs[idx[i-1]].Next)
+				n := 0
+				for _, e := range expired {
+					if e < idx[i-1] {
+						n++
+					}
+				}
+				_ = b.commit(recs[idx[i-1]].Next, n)
 			}
 			return i, err
 		case res[0].Status == uplink.Rejected:
@@ -255,9 +296,10 @@ func (b *Bridge) oneByOne(ctx context.Context, recs []spool.Record, batch []json
 			b.deadLetter("rejected", "", "", raw, res[0].Status)
 		default:
 			b.uploaded.Add(1)
+			b.lastUpload.Store(b.now().UnixNano())
 		}
 	}
-	return len(recs), b.Spool.Commit(last)
+	return len(recs), b.commit(last, len(expired))
 }
 
 // deadLetter appends what can never be sent to a capped file, for diagnosis.
@@ -292,6 +334,7 @@ type Status struct {
 	Expired       uint64    `json:"expired"`
 	Uploaded      uint64    `json:"uploaded"`
 	Dropped       uint64    `json:"dropped_full_spool"`
+	Unreadable    uint64    `json:"unreadable_segments,omitempty"`
 	SpoolBytes    int64     `json:"spool_bytes"`
 	Things        int       `json:"things"`
 	LastUpload    time.Time `json:"last_upload,omitzero"`
@@ -307,7 +350,7 @@ func (b *Bridge) Snapshot() Status {
 	s := Status{
 		Received: b.received.Load(), Spooled: b.mapped.Load(), Ignored: b.ignored.Load(), Broken: b.broken.Load(),
 		Rejected: b.rejected.Load(), Expired: b.expired.Load(), Uploaded: b.uploaded.Load(),
-		Dropped: st.Dropped, SpoolBytes: st.Bytes, Things: n,
+		Dropped: st.Dropped, Unreadable: st.Unreadable, SpoolBytes: st.Bytes, Things: n,
 	}
 	if t := b.lastUpload.Load(); t > 0 {
 		s.LastUpload = time.Unix(0, t).UTC()
@@ -348,8 +391,9 @@ type recentFilter struct {
 	times map[[32]byte]time.Time
 }
 
-func recentKey(topic string, payload []byte) [32]byte {
+func recentKey(topic string, payload []byte, packetID uint16) [32]byte {
 	h := sha256.New()
+	h.Write([]byte{byte(packetID >> 8), byte(packetID)})
 	h.Write([]byte(topic))
 	h.Write([]byte{0})
 	h.Write(payload)
@@ -363,6 +407,22 @@ func (r *recentFilter) has(key [32]byte, now time.Time) bool {
 	defer r.mu.Unlock()
 	t, ok := r.times[key]
 	return ok && now.Sub(t) < 2*time.Minute
+}
+
+func (r *recentFilter) keepSince(t time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k, at := range r.times {
+		if at.Before(t) {
+			delete(r.times, k)
+		}
+	}
+}
+
+func (r *recentFilter) forget(key [32]byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.times, key)
 }
 
 func (r *recentFilter) add(key [32]byte, now time.Time) {
