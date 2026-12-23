@@ -15,6 +15,7 @@ import (
 	"meteorcloud/meteorcli/internal/metrics"
 	"meteorcloud/meteorcli/internal/mqtt"
 	"meteorcloud/meteorcli/internal/network"
+	"meteorcloud/meteorcli/internal/sdkproxy"
 	"meteorcloud/meteorcli/internal/workloads"
 )
 
@@ -29,6 +30,7 @@ func All() []agent.Module {
 		&actions.Module{},
 		&deploy.Module{},
 		&appcreds.Module{},
+		&sdkproxy.Module{},
 		&workloads.Module{},
 		&network.WiFi{},
 		&network.WireGuard{},
