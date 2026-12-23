@@ -166,8 +166,13 @@ def _encoder(path: str) -> Callable[[Any], str]:
         return lambda value: json.dumps(value, ensure_ascii=False)
 
     def plain(value: Any) -> str:
-        text = json.dumps(value) if isinstance(value, (list, dict)) else str(value).lower() if isinstance(
-            value, bool) else str(value)
+        text = (
+            json.dumps(value)
+            if isinstance(value, (list, dict))
+            else str(value).lower()
+            if isinstance(value, bool)
+            else str(value)
+        )
         if "\n" in text or "\r" in text:
             raise FormError("value", "must be one line")
         return text
@@ -199,8 +204,14 @@ def _env_value(value: Any) -> str:
     return (value if isinstance(value, str) else json.dumps(value)).replace("$", "$$")
 
 
-def pick_variant(app: HubApp, *, family: str | None, board: str | None, architecture: str | None,
-                 capabilities: set[str] | None = None) -> Variant | None:
+def pick_variant(
+    app: HubApp,
+    *,
+    family: str | None,
+    board: str | None,
+    architecture: str | None,
+    capabilities: set[str] | None = None,
+) -> Variant | None:
     """The first variant whose match fits the device (the last one is the default)."""
     for variant in app.variants:
         match = variant.match
@@ -309,7 +320,8 @@ def mosquitto_passwd(passwords: dict[str, str], *, salt: Callable[[str], bytes] 
 
     The salt is derived from the user and its password, so the same logins always give the
     same file: rendering the broker again changes nothing on the device. Each password is a
-    random per-organization value, so salts never repeat across logins.
+    random per-organization value, so salts never repeat across logins. The salt comes from
+    the same PBKDF2 as the hash, so it is no faster a way to guess the password.
     """
     import base64
     import hashlib
@@ -317,12 +329,12 @@ def mosquitto_passwd(passwords: dict[str, str], *, salt: Callable[[str], bytes] 
     lines = []
     for user in sorted(passwords):
         raw_salt = (
-            salt(user) if salt else hashlib.sha256(f"meteorhub-passwd|{user}|{passwords[user]}".encode()).digest()[:12]
+            salt(user)
+            if salt
+            else hashlib.pbkdf2_hmac("sha512", passwords[user].encode(), f"meteorhub-salt|{user}".encode(), 101, 12)
         )
         digest = hashlib.pbkdf2_hmac("sha512", passwords[user].encode(), raw_salt, 101, 64)
-        lines.append(
-            f"{user}:$7$101${base64.b64encode(raw_salt).decode()}${base64.b64encode(digest).decode()}"
-        )
+        lines.append(f"{user}:$7$101${base64.b64encode(raw_salt).decode()}${base64.b64encode(digest).decode()}")
     return "\n".join(lines) + "\n"
 
 
