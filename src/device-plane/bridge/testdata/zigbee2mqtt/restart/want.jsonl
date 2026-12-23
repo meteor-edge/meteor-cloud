@@ -1,0 +1,7 @@
+{"line":1,"ignored":true}
+{"line":2,"ignored":true}
+{"line":3,"ignored":true}
+{"line":4,"message":{"id":"z2m-b6d3427b0f625e4b5332b8be97d7066986da357d","kind":"event","type":"thing.connected","stream":"things.zigbee.0x00158d0001a2b3c4","time":"2026-12-23T11:00:00Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zigbee:0x00158d0001a2b3c4","protocol":"zigbee","source":"zigbee2mqtt","name":"kitchen/climate","model":"Aqara WSDCGQ11LM"},"type":"thing.connected","values":{"connected":true}}}}
+{"line":4,"message":{"id":"z2m-cb643f99accfb0b6fae7cd364f8b33a110b1d1f9","kind":"telemetry","stream":"things.zigbee.0x00158d0001a2b3c4","time":"2026-12-23T11:00:00.01Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zigbee:0x00158d0001a2b3c4","protocol":"zigbee","source":"zigbee2mqtt","name":"kitchen/climate","model":"Aqara WSDCGQ11LM"},"values":{"linkquality":110,"temperature":22.1}}}}
+{"line":5,"message":{"id":"z2m-9a4249ca8228e04a701c8191568b08ef703e613f","kind":"telemetry","stream":"things.zigbee.living-room-group-3d695c0b","time":"2026-12-23T11:00:01Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zigbee:living room group","protocol":"zigbee","source":"zigbee2mqtt","name":"living room group"},"values":{"state":"OFF"}}}}
+{"line":6,"ignored":true}

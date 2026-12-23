@@ -1,0 +1,15 @@
+{"line":1,"ignored":true}
+{"line":2,"ignored":true}
+{"line":3,"message":{"id":"zw-5d36577a9bec887255ef37b72ce231e7c92fef06","kind":"event","type":"thing.connected","stream":"things.zwave.5","time":"2026-12-23T10:00:01Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:5","protocol":"zwave","source":"zwave-js-ui","name":"Boiler room","model":"Acme ZSE44"},"type":"thing.connected","values":{"connected":true,"status":"alive"}}}}
+{"line":4,"message":{"id":"zw-ebc01366d3977687f2f0f1f4b36327ab314e301a","kind":"telemetry","stream":"things.zwave.5","time":"2026-12-23T10:00:05Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:5","protocol":"zwave","source":"zwave-js-ui","name":"Boiler room","model":"Acme ZSE44"},"values":{"multilevel_sensor_air_temperature":21.3},"units":{"multilevel_sensor_air_temperature":"°C"}}}}
+{"line":5,"message":{"id":"zw-541ce369e942697850a4ccfda5ec427ceb095e18","kind":"telemetry","stream":"things.zwave.5","time":"2026-12-23T10:00:05Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:5","protocol":"zwave","source":"zwave-js-ui","name":"Boiler room","model":"Acme ZSE44"},"values":{"multilevel_sensor_humidity":44},"units":{"multilevel_sensor_humidity":"%"}}}}
+{"line":6,"message":{"id":"zw-73c733cdc0003f3f0350c917b4a0131a64cdd2eb","kind":"telemetry","stream":"things.zwave.7","time":"2026-12-23T10:00:10Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:7","protocol":"zwave","source":"zwave-js-ui"},"values":{"cc50_value_electric_w_consumed_2":12.7},"units":{"cc50_value_electric_w_consumed_2":"W"}}}}
+{"line":7,"message":{"id":"zw-0acb9efaa9708669f28d179c9e2a26f33d27472a","kind":"telemetry","stream":"things.zwave.7","time":"2026-12-23T10:00:11Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:7","protocol":"zwave","source":"zwave-js-ui"},"values":{"binary_switch_current_value":true}}}}
+{"line":8,"message":{"id":"zw-8fb9f820f1a9919b8411b375323cf895164a91eb","kind":"telemetry","stream":"things.zwave.7","time":"2026-12-23T10:00:11Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:7","protocol":"zwave","source":"zwave-js-ui"},"values":{"multilevel_switch_current_value":99}}}}
+{"line":9,"ignored":true}
+{"line":10,"ignored":true}
+{"line":11,"message":{"id":"zw-69589e6f3f4df9b9f7a7d13af0f2c4deca11ab61","kind":"telemetry","stream":"things.zwave.7","time":"2026-12-23T10:00:13Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:7","protocol":"zwave","source":"zwave-js-ui"},"values":{"notification_access_control_door_state":22}}}}
+{"line":12,"message":{"id":"zw-fc41c1c256be75b6e630ca366271f56908dd3679","kind":"event","type":"thing.disconnected","stream":"things.zwave.5","time":"2026-12-23T10:00:20Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:5","protocol":"zwave","source":"zwave-js-ui","name":"Boiler room","model":"Acme ZSE44"},"type":"thing.disconnected","values":{"connected":false,"status":"dead"}}}}
+{"line":13,"ignored":true}
+{"line":14,"error":true}
+{"line":15,"ignored":true}

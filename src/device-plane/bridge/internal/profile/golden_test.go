@@ -189,3 +189,13 @@ func TestThingsBoardRepliesOnlyToSessionLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownProfile(t *testing.T) {
+	if _, err := Build("no-such-app", Settings{}); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("got %v, want ErrUnknown", err)
+	}
+	// A bad setting of a known profile is not "unknown": the bridge must stop on it.
+	if _, err := Build("zigbee2mqtt", Settings{"BASE_TOPIC": "a/+"}); err == nil || errors.Is(err, ErrUnknown) {
+		t.Fatalf("got %v, want a settings error", err)
+	}
+}

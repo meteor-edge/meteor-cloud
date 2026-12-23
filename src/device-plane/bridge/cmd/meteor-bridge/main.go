@@ -21,6 +21,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -83,6 +84,12 @@ func run(log *slog.Logger) error {
 			continue
 		}
 		p, err := profile.Build(name, profileSettings(name))
+		if errors.Is(err, profile.ErrUnknown) {
+			// The control plane lists every catalog app's profile; an older bridge may not
+			// have the newest ones, and must still forward the apps it knows.
+			log.Warn("profile not in this bridge version, skipped", "profile", name)
+			continue
+		}
 		if err != nil {
 			return err
 		}

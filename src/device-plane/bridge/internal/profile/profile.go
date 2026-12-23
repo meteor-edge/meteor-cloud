@@ -81,7 +81,7 @@ func Names() []string {
 func Build(name string, s Settings) (Profile, error) {
 	f, ok := registry[name]
 	if !ok {
-		return nil, fmt.Errorf("unknown profile %q (known: %s)", name, strings.Join(Names(), ", "))
+		return nil, fmt.Errorf("%w %q (known: %s)", ErrUnknown, name, strings.Join(Names(), ", "))
 	}
 	return f(s)
 }
@@ -122,6 +122,9 @@ func ValidFilter(filter string) error {
 	}
 	return nil
 }
+
+// ErrUnknown: no profile of that name in this build of the bridge.
+var ErrUnknown = errors.New("unknown profile")
 
 // ErrIgnored marks a message a profile reads but does not forward (its own stats, echoes).
 var ErrIgnored = errors.New("ignored")

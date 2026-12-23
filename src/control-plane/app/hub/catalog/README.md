@@ -20,6 +20,7 @@ Each folder is one app that users install from MeteorHub. The control plane load
   - `meteorcloud = true`: the stack gets an app token (the bridge).
   - `platform_image = true` on a service: an image built with MeteorCloud (`meteor-bridge`, `hub-tb-gateway`); its tag comes from the platform.
   - `secret_env`: environment variables filled in from Deploy secrets (passwords), never written into files.
+  - `host_devices = [{ field, target }]` on a service: a USB stick whose path the user types in a form field (a `string` with a `^/dev/` pattern), mapped to `target` in the container. The device type's host access must allow the path.
   - `[[stack.bundle]]`: files next to `compose.yaml`; `show_if` picks files by a select field.
 - `[[form]]`: install form fields (`string`, `integer`, `number`, `boolean`, `select`, `password`, `table`). `${field}` in a template or a service environment value is replaced with the value, encoded for the file type (JSON for `.json`/`.yaml`/`.toml`). `${hub_*}` are platform values. Upper-case `${NAME}` is left for Compose. A password field `foo` must be a service's `secret_env` `FOO`.
 - `local_bus = { user, password_env, acl }`: the app's own login on the local broker and its topics (Mosquitto ACL lines). The password is generated per organization.

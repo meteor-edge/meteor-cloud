@@ -17,6 +17,8 @@ protocol app --MQTT--> local Mosquitto --MQTT--> meteor-bridge --HTTPS--> data A
 | Profile | Reads | Settings |
 | --- | --- | --- |
 | `thingsboard-gateway` | `v1/gateway/telemetry`, `connect`, `disconnect`, `attributes`. The gateway sends nothing until its server answers `getSessionLimits`, so the bridge answers it on `v1/devices/me/rpc/response/<id>` (its broker login needs write access there) | `BRIDGE_THINGSBOARD_GATEWAY_PROTOCOL` (default `modbus`) |
+| `zigbee2mqtt` | `zigbee2mqtt/<name>` (JSON output), `<name>/availability`, `bridge/devices` (names to IEEE addresses) and `bridge/event` (joined, left, interviewed). The thing key is `zigbee:<IEEE address>`, so renaming a device keeps its stream. Other `bridge/*` topics and `set`/`get` requests are ignored | `BRIDGE_ZIGBEE2MQTT_BASE_TOPIC` (default `zigbee2mqtt`) |
+| `zwave-js-ui` | `zwave/<node>/<cc>/<endpoint>/<property>[/<key>]` with ValueID payloads; a value is named `<command class>_<property>[_<key>][_<endpoint>]`, with its unit, `<node>/status` (alive, dead) and `<node>/nodeinfo` (name, product). The thing key is `zwave:<node id>`. `_CLIENTS`, `_EVENTS`, `lastActive` and `set` are ignored | `BRIDGE_ZWAVE_JS_UI_PREFIX` (default `zwave`) |
 | `generic-json` | Any JSON topics you map | `BRIDGE_GENERIC_JSON_MAPPINGS` (JSON list) or `BRIDGE_GENERIC_JSON_FILE` |
 
 A new profile is one Go file in `internal/profile/` plus a folder of golden files in `testdata/<profile>/<case>/` (`input.jsonl`, `want.jsonl`, optional `config.json`). Regenerate the expected output with `go test ./internal/profile -update` and review the diff.
