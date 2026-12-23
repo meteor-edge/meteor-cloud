@@ -93,7 +93,13 @@ def main() -> None:
             return
         tries += 1
         if tries % 12 == 0:
-            print(f"meteorhub: still setting the admin password (HTTP {status})", file=sys.stderr, flush=True)
+            # Constant words only: the status comes from a request that carries the password.
+            reason = "unexpected answer"
+            if status == 0:
+                reason = "Frigate not answering"
+            elif status == 429:
+                reason = "rate limited"
+            print(f"meteorhub: still setting the admin password ({reason})", file=sys.stderr, flush=True)
         time.sleep(5)  # 429 (rate limit) or Frigate (re)starting
 
 
