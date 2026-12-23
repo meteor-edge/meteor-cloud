@@ -48,7 +48,7 @@ def _render(slug: str, values: dict | None = None):
 
 def test_initial_apps_are_in_the_catalog() -> None:
     shipped = {"mosquitto", "meteor-bridge", "thingsboard-gateway", "zigbee2mqtt", "zwave-js-ui", "chirpstack"}
-    shipped |= {"node-red"}
+    shipped |= {"node-red", "home-assistant", "uptime-kuma"}
     assert shipped <= set(APPS)
 
 
@@ -289,3 +289,32 @@ def test_node_red_gets_its_login_from_the_environment_only() -> None:
     assert rendered.secrets["WEB_PASSWORD"] == "flows-pass-123"
     assert b"flows-pass-123" not in rendered.files["settings.js"]
     assert "process.env.WEB_PASSWORD" in rendered.files["settings.js"].decode()
+
+
+def test_home_assistant_makes_its_owner_before_it_starts() -> None:
+    rendered = _render("home-assistant")
+    (service,) = rendered.spec["services"]
+    assert service["entrypoint"] == ["sh"] and service["command"] == ["/meteor/start.sh"]
+    start = rendered.files["start.sh"].decode()
+    assert start.index("meteor_owner.py") < start.index("exec /init")
+    assert rendered.secrets == {"WEB_PASSWORD": "home-pass-123"}
+    assert all(b"home-pass-123" not in content for content in rendered.files.values())
+
+
+def test_uptime_kuma_sets_its_login_before_the_page_opens() -> None:
+    rendered = _render("uptime-kuma")
+    (service,) = rendered.spec["services"]
+    assert service["command"] == ["/meteor/start.sh"]
+    start = rendered.files["start.sh"].decode()
+    # The first run binds to the container only; the login is set before the real start.
+    assert start.index("UPTIME_KUMA_HOST=127.0.0.1") < start.index("meteor_owner.js set") < start.index("exec node")
+    assert "meteorhub-ready" in service["healthcheck"]["test"][1]
+    assert rendered.secrets == {"WEB_PASSWORD": "kuma-pass-123"}
+    assert all(b"kuma-pass-123" not in content for content in rendered.files.values())
+
+
+def test_a_password_is_limited_in_bytes_for_bcrypt() -> None:
+    app = catalog()["uptime-kuma"]
+    clean_values(app, {"web_password": "ü" * 36})  # 72 bytes
+    with pytest.raises(FormError, match="bytes"):
+        clean_values(app, {"web_password": "ü" * 37})
