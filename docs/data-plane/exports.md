@@ -1,12 +1,12 @@
 # Data exports
 
-An organization can export what its applications send (app SDK data) to **Parquet or CSV files in its own S3-compatible bucket**, hourly or daily. Analysts load or query the files in any warehouse or query engine, and data scientists train models on them. Exports are off until an owner or admin turns one on.
+An organization can export what its applications send (app SDK data) to **Parquet or CSV files in its own S3-compatible bucket**, hourly or daily. Analysts load or query the files in any warehouse or query engine, and data scientists train models on them. On a Compose install with ClickHouse the export worker is already running: an owner or admin adds a bucket and the first hourly export starts.
 
 Built in issue #271: API and console, the `export-worker`, typed and hashed columns, retention that waits for exports, re-export. [Load the files](#load-the-files) has recipes for analysts and data scientists.
 
 ## Set up an export (console)
 
-**Settings → Data export** (owners and admins; other members see the exports read-only). Add a bucket (**Test connection** first, then **Save bucket**), then **Create an export**: bucket, every hour or day, file format (Parquet or CSV), optional start time, streams and applications. Each export shows its state, how far it got, rows, files and size, and the bucket's error when it fails. **Pause**, **Switch on**, **Delete** and **Re-export** from a time are on the same row. Times in the form are in your browser's time zone; windows are cut in UTC.
+**Settings → Data export** (owners and admins; other members see the exports read-only). Add a bucket: Amazon S3 needs region, bucket, and keys that may only write that bucket and prefix; another S3-compatible store also needs its HTTPS endpoint. **Save bucket** tests the connection, stores the secret encrypted, and starts an hourly Parquet export of every application stream. **Custom export** is only for CSV, a daily schedule, or a subset of streams. Each export shows its state, how far it got, rows, files and size, and the bucket's error when it fails. **Pause**, **Switch on**, **Delete** and **Re-export** from a time are on the same row. Times in the form are in your browser's time zone; windows are cut in UTC.
 
 ## Set up an export (API)
 
@@ -42,7 +42,8 @@ States: `draft` (saved, not running), `active`, `paused`, `failing` (the last wi
 
 The `export-worker` binary is in the data-api image. It needs ClickHouse (it reads app data there) and a token shared only with the control plane.
 
-- **Compose:** set `EXPORT_WORKER_TOKEN` (random, 32+ characters) and `EXPORT_WORKER_URL=http://export-worker:8096` in `.env`, then start with the `export` profile (`COMPOSE_PROFILES=...,export`).
+- **Compose (laptop):** `deploy/compose/.env.example` already starts the `export` profile with ClickHouse. Local MinIO needs `EXPORT_ALLOW_PRIVATE_ENDPOINTS=true`.
+- **Ansible / `make up` / `make aws-up`:** when the data API and ClickHouse run, the installer starts `export-worker`, generates `EXPORT_WORKER_TOKEN`, and sets `EXPORT_WORKER_URL`. Port 8096 stays on the Compose network. Private bucket endpoints stay refused (`EXPORT_ALLOW_PRIVATE_ENDPOINTS=false`).
 - **Helm:** `exports.enabled: true` with `clickhouse.enabled` or `clickhouse.external.url`. The chart generates the token and sets `EXPORT_WORKER_URL`.
 
 | Setting | Default | Meaning |
