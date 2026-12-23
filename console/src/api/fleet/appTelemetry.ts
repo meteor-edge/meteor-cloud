@@ -67,19 +67,22 @@ export function getDeviceAppTelemetry(
 
 /**
  * Raw values of fields of one application stream as a CSV file: a `time`
- * column (UTC), then one column per field, one row per event in the range.
+ * column (UTC), then one column per field, one row per event in the range
+ * or between two moments (ISO 8601 with an offset, at most 31 days apart).
  */
 export async function downloadDeviceAppTelemetryCsv(
   token: string,
   organizationId: string,
   deviceId: string,
-  params: { applicationId: string; stream: string; fields: string[]; range: TelemetryRange },
+  params: { applicationId: string; stream: string; fields: string[] } & (
+    { range: TelemetryRange } | { start: string; end: string }
+  ),
 ): Promise<{ blob: Blob; fileName: string }> {
   const query = new URLSearchParams({
     application_id: params.applicationId,
     stream: params.stream,
     fields: params.fields.join(","),
-    range: params.range,
+    ...("range" in params ? { range: params.range } : { start: params.start, end: params.end }),
   });
   const response = await fetch(
     `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/devices/${deviceId}/app-telemetry.csv?${query}`,

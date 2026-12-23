@@ -217,6 +217,41 @@ def test_app_telemetry_csv_download(client: TestClient, db_session: Session) -> 
     assert len(fake.calls) == calls
 
 
+def test_app_telemetry_csv_download_for_chosen_dates(client: TestClient, db_session: Session) -> None:
+    org, headers, device_id = _device(client, db_session)
+    fake = _FakeDataPlane()
+    client.app.dependency_overrides[get_data_plane_api] = lambda: fake
+    url = f"/api/v1/organizations/{org.id}/devices/{device_id}/app-telemetry.csv"
+    base = {"application_id": str(uuid.uuid4()), "stream": "energy.metrics", "fields": "soc_percent"}
+
+    def get(**window: str):
+        return client.get(url, params={**base, **window}, headers=headers)
+
+    # Any UTC offset is accepted; the data plane and the file name get UTC.
+    response = get(start="2026-12-01T01:00:00+01:00", end="2026-12-03T12:30:00Z")
+    assert response.status_code == 200, response.text
+    call = fake.calls[-1]
+    assert (call["start"], call["end"]) == ("2026-12-01T00:00:00Z", "2026-12-03T12:30:00Z")
+    assert (
+        response.headers["content-disposition"]
+        == 'attachment; filename="energy.metrics-20261201T0000Z-20261203T1230Z.csv"'
+    )
+    assert get(start="2026-12-01T00:00:00Z", end="2027-01-01T00:00:00Z").status_code == 200  # 31 days
+
+    calls = len(fake.calls)
+    for bad in (
+        {"start": "2026-12-01T00:00:00Z"},
+        {"end": "2026-12-01T00:00:00Z"},
+        {"start": "2026-12-02T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
+        {"start": "2026-12-01T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
+        {"start": "2026-12-01T00:00:00Z", "end": "2027-01-01T00:01:00Z"},
+        {"start": "2026-12-01T00:00:00", "end": "2026-12-02T00:00:00"},  # no UTC offset
+        {"start": "yesterday", "end": "2026-12-02T00:00:00Z"},
+    ):
+        assert get(**bad).status_code == 422, bad
+    assert len(fake.calls) == calls, "invalid windows must not reach the data plane"
+
+
 def test_adapter_csv_download_streams_and_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     api = DataPlaneHttpApi(SimpleNamespace(data_plane_api_url="http://data-plane:8092", data_plane_internal_token="t"))
     seen = {}
