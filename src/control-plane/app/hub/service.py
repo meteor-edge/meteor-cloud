@@ -30,13 +30,14 @@ from app.core.config import Settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError, ValidationAppError
 from app.core.secretbox import seal, unseal
 from app.deployments.models import Deployment
-from app.deployments.schemas import DeploymentCreate, DeployTarget
+from app.deployments.schemas import DeploymentCreate, DeployTarget, EndpointSpec
 from app.deployments.secrets import DeploymentSecrets
 from app.deployments.service import DeploymentService
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.device_actions.models import KIND_WORKLOAD_UNINSTALL
 from app.device_actions.service import DeviceActionService, advertised_actions
 from app.devices.models import Device, DeviceType
+from app.endpoints.models import ApplicationEndpoint
 from app.hub.catalog import HubApp, app_folder, catalog, local_bus_users
 from app.hub.models import HubLocalLogin
 from app.hub.render import FormError, RenderedStack, pick_variant, platform_values, render
@@ -246,13 +247,19 @@ class HubService:
         slug: str,
         device_id: uuid.UUID,
         values: dict[str, Any],
+        web: bool | None = None,
+        web_hostname: str | None = None,
     ) -> HubInstallResponse:
         membership = self._membership(actor, organization_id, "hub.install")
         app = self._app(slug)
         if app.hidden:
             raise ValidationAppError("hub_app_not_installable", f"{app.title} is installed with the apps that need it.")
+        if app.web is None and (web or web_hostname):
+            raise ValidationAppError("hub_app_has_no_web", f"{app.title} has no web page to give an address.")
         device = self._device(membership, device_id)
-        return self._install(actor, membership, app, device, values, action="hub.install")
+        return self._install(
+            actor, membership, app, device, values, action="hub.install", web=web, web_hostname=web_hostname
+        )
 
     def update(self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, slug: str) -> HubInstallResponse:
         """Install the catalog's current version of an installed app, with its settings and passwords."""
@@ -272,7 +279,10 @@ class HubService:
             )
         stored = {name: value for name, value in given.items() if name in known}
         try:
-            return self._install(actor, membership, app, device, stored, action="hub.update")
+            # An update keeps the web address the app has (if on), and adds none.
+            current = self._current_endpoint(device, app)
+            web = current is not None and current.enabled
+            return self._install(actor, membership, app, device, stored, action="hub.update", web=web)
         except ValidationAppError as exc:
             if exc.code != "hub_form_invalid":
                 raise
@@ -306,6 +316,9 @@ class HubService:
             passwords_set=sorted(
                 field.name for field in app.form if field.type == "password" and secrets.get(field.name.upper())
             ),
+            url=self._url(device, app)
+            if self.authz.check(membership, "endpoint.read", device_group_id=device.device_group_id)
+            else None,
         )
 
     def uninstall(
@@ -392,8 +405,11 @@ class HubService:
         values: dict[str, Any],
         *,
         action: str,
+        web: bool | None = None,
+        web_hostname: str | None = None,
     ) -> HubInstallResponse:
         organization_id = membership.organization_id
+        endpoint = self._web_endpoint(membership, app, device, web, web_hostname)
         self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
         reason = self._unfit_reason(app, device)
         if reason is not None:
@@ -450,6 +466,7 @@ class HubService:
                     target=DeployTarget(device_ids=[device.id]),
                     name=f"MeteorHub: {item.title} on {device.name}"[:255],
                     force=item is app,
+                    endpoint=endpoint if item is app else None,
                 ),
                 secret_values=stack.secrets,
             )
@@ -494,6 +511,18 @@ class HubService:
         )
         if device_id is not None:
             statement = statement.where(DeviceSoftware.device_id == device_id)
+        addresses = {
+            (endpoint.device_id, endpoint.workload_key): endpoint.hostname
+            for endpoint in self.session.scalars(
+                select(ApplicationEndpoint)
+                .where(
+                    ApplicationEndpoint.organization_id == organization_id,
+                    ApplicationEndpoint.enabled.is_(True),
+                    ApplicationEndpoint.workload_key.like("hub-%"),
+                )
+                .order_by(ApplicationEndpoint.hostname.desc())
+            )
+        }
         out = []
         for row, deployment, artifact, device in self.session.execute(statement).all():
             if row.sync_status == SoftwareSyncStatus.CANCELLED.value:
@@ -501,6 +530,9 @@ class HubService:
             if not self.authz.allows_device_group(membership, device.device_group_id):
                 continue
             app = apps.get(artifact.hub_app or "")
+            address = addresses.get((device.id, row.workload_key))
+            if address and not self.authz.check(membership, "endpoint.read", device_group_id=device.device_group_id):
+                address = None
             out.append(
                 HubInstalledApp(
                     app=artifact.hub_app or "",
@@ -513,6 +545,7 @@ class HubService:
                     deployment_id=deployment.id,
                     sync_status=row.sync_status,
                     variant=(artifact.metadata_ or {}).get("hub_variant"),
+                    url=f"https://{address}" if address else None,
                 )
             )
         return out
@@ -538,6 +571,68 @@ class HubService:
 
     def _platform_image(self, name: str) -> str:
         return f"{self.settings.hub_platform_image_prefix}{name}:{self.settings.hub_platform_image_tag}"
+
+    def _current_endpoint(self, device: Device, app: HubApp) -> ApplicationEndpoint | None:
+        return self.deployments._current_endpoint(
+            organization_id=device.organization_id, device_id=device.id, workload_key=app.project_name
+        )
+
+    def _web_endpoint(
+        self,
+        membership: OrganizationMembership,
+        app: HubApp,
+        device: Device,
+        web: bool | None,
+        hostname: str | None,
+    ) -> EndpointSpec | None:
+        """The web address to set with the app's Deploy, checked before anything is ordered.
+
+        Asked for (``web``), else kept when the app has an enabled one, else the app's default. A
+        turned-off address stays off unless asked for. Without the endpoint permission an address
+        that was not asked for is skipped, and one that was asked for is refused.
+        """
+        if app.web is None:
+            return None
+        current = self._current_endpoint(device, app)
+        live = current is not None and current.enabled
+        asked = web is True or bool(hostname)
+        if web is None:
+            web = live or bool(hostname) or (current is None and not app.web.default_off)
+        if not web:
+            return None
+        permission = "endpoint.update" if current is not None else "endpoint.create"
+        if not self.authz.check(membership, permission, device_group_id=device.device_group_id):
+            if asked:
+                self.authz.require(membership, permission, device_group_id=device.device_group_id)
+            return None
+        from app.endpoints.repository import EndpointRepository
+        from app.endpoints.service import EndpointService
+        from app.endpoints.validation import HostnameRejected
+
+        endpoints = EndpointService(self.session)
+        if hostname:
+            try:
+                hostname = endpoints.validate_device_hostname(hostname, device=device)
+            except HostnameRejected as exc:
+                raise ValidationAppError("invalid_hostname", exc.message) from exc
+            taken = EndpointRepository(self.session).get_by_hostname(hostname)
+            if taken is not None and (current is None or taken.id != current.id):
+                raise ConflictError("hostname_taken", f"{hostname} is already in use. Choose another address.")
+        elif current is None:
+            # <slug>-<public ID>, e.g. node-red-k7m2x (the Deploy would name it after hub-<slug>).
+            hostname = endpoints.free_suggestion(device=device, app=app.slug)
+            if not hostname:
+                raise ValidationAppError("invalid_hostname", "No free address is left; choose a name.")
+        # No name: the Deploy keeps the current address (and its protocol).
+        return EndpointSpec(
+            hostname=hostname or None,
+            port=app.web.port,
+            protocol=current.protocol if current is not None else "http",
+        )
+
+    def _url(self, device: Device, app: HubApp) -> str | None:
+        current = self._current_endpoint(device, app) if app.web is not None else None
+        return f"https://{current.hostname}" if current is not None and current.enabled else None
 
     def _hub_apps_on(self, device: Device) -> set[str]:
         """Slugs of every hub app the device should run now, in the catalog or not."""

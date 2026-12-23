@@ -8,11 +8,16 @@ The catalog format is in [`app/hub/catalog/README.md`](../../src/control-plane/a
 
 **Software → MeteorHub** lists the apps, with a search and categories, and the hub apps on your devices with their state and any newer version. Open an app to read what it does and what it needs, then **Install**: choose a device, and the form says right away when the device cannot run the app and why. Each step of the install links to its deployment.
 
+An app with its own web page (Node-RED, Home Assistant and others) can get a **web address**, `<app>-<public ID>.<apps domain>`, over the device's secure tunnel ([endpoints](endpoints.md)). **Give it a web address** in the install form is on by default for apps with their own login; you can name the address. An update keeps the address, and turning it off keeps an existing one until you delete it on the Endpoints page.
+
+When an app has a build per device type (variants), each device gets the build that fits its type's family and board, its architecture and capabilities. The install form names the build, and the installed list shows it.
+
 On the MeteorHub page, each installed app has:
 
 - **Update** when the catalog has a newer version. It keeps the app's settings and passwords. When the new version needs a setting it did not have, use **Settings** instead.
 - **Settings**, the install form filled in with the current values. A password left empty keeps the one on the device.
 - **Uninstall** (owners and admins), optionally with the app's data. The broker and the bridge go too when no other hub app on the device needs them.
+- **Open** when it has a web address.
 - Its state, which links to the deployment, where **Rollback** returns to the version before.
 
 ## What an install does
@@ -37,13 +42,13 @@ All under `/api/v1/organizations/{org}/hub`:
 | `GET /apps` | The catalog. Apps with `hidden: true` come with other apps |
 | `GET /apps/{slug}` | One app with its README, license and install form |
 | `POST /apps/{slug}/preview` `{"device_ids": [...]}` | Which devices can run it, and why not |
-| `POST /apps/{slug}/install` `{"device_id": "...", "values": {...}}` | Install on one device. The answer lists a step per app |
-| `GET /installed?device_id=` | Hub apps on devices, with the newest catalog version |
+| `POST /apps/{slug}/install` `{"device_id": "...", "values": {...}, "web": true, "web_hostname": null}` | Install on one device. The answer lists a step per app. `web` and `web_hostname` are optional |
+| `GET /installed?device_id=` | Hub apps on devices, with the newest catalog version, the build (`variant`) and the web address (`url`) |
 | `GET /devices/{device}/apps/{slug}` | One installed app: its settings (no passwords) and which passwords are set |
 | `POST /devices/{device}/apps/{slug}/update` | Install the newest version with the same settings. `422 hub_settings_needed` when it needs a new setting |
 | `POST /devices/{device}/apps/{slug}/uninstall` `{"delete_data": false}` | Remove the app, then the broker and bridge if nothing else needs them. Needs a meteorcli that can uninstall |
 
-Reading needs `hub.read`. Installing and updating need `hub.install` and `deployment.create`; uninstalling needs `deployment.uninstall` ([permissions](../authorization/rbac.md)). The audit log has `hub.install`, `hub.update` and `hub.uninstall`.
+Reading needs `hub.read`. Installing and updating need `hub.install` and `deployment.create`, and a web address `endpoint.create`; uninstalling needs `deployment.uninstall` ([permissions](../authorization/rbac.md)). The audit log has `hub.install`, `hub.update` and `hub.uninstall`.
 
 ## New app versions
 
