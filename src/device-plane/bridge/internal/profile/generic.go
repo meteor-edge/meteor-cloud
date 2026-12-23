@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -108,7 +109,7 @@ func (m Mapping) apply(in Input) ([]thing.Message, error) {
 	if err := json.Unmarshal(in.Payload, &doc); err != nil {
 		return nil, fmt.Errorf("payload is not JSON: %w", err)
 	}
-	id, err := m.thingID(in.Topic, doc)
+	id, err := m.thingID(in.Topic, in.Payload)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +148,7 @@ func (m Mapping) apply(in Input) ([]thing.Message, error) {
 	return []thing.Message{msg}, nil
 }
 
-func (m Mapping) thingID(topic string, doc any) (string, error) {
+func (m Mapping) thingID(topic string, payload []byte) (string, error) {
 	if level, ok := strings.CutPrefix(m.ThingID, "topic:"); ok {
 		n, err := strconv.Atoi(level)
 		parts := strings.Split(topic, "/")
@@ -155,6 +156,13 @@ func (m Mapping) thingID(topic string, doc any) (string, error) {
 			return "", fmt.Errorf("thing_id %q: topic %q has no such level", m.ThingID, topic)
 		}
 		return parts[n], nil
+	}
+	// Numbers as written: a float64 would merge ids above 2^53.
+	var doc any
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		return "", fmt.Errorf("payload is not JSON: %w", err)
 	}
 	v, ok := lookup(doc, m.ThingID)
 	if !ok {
@@ -165,8 +173,8 @@ func (m Mapping) thingID(topic string, doc any) (string, error) {
 		if x != "" {
 			return x, nil
 		}
-	case float64:
-		return strconv.FormatFloat(x, 'f', -1, 64), nil
+	case json.Number:
+		return x.String(), nil
 	}
 	return "", fmt.Errorf("thing_id path %q is not a string or number", m.ThingID)
 }

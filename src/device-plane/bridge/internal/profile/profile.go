@@ -126,6 +126,12 @@ func ValidFilter(filter string) error {
 // ErrIgnored marks a message a profile reads but does not forward (its own stats, echoes).
 var ErrIgnored = errors.New("ignored")
 
+// PartialError is returned with the messages that could be mapped when some
+// readings of a payload could not: the good ones are kept, the rest reported.
+type PartialError struct{ Problems []string }
+
+func (e *PartialError) Error() string { return strings.Join(e.Problems, "; ") }
+
 // lookup reads a dotted path ("data.temp") from decoded JSON.
 func lookup(v any, path string) (any, bool) {
 	if path == "" || path == "." {

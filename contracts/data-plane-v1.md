@@ -99,7 +99,7 @@ Devices behind a gateway (Modbus, Zigbee, LoRaWAN, Wi-Fi sensors) reach the data
 
 | Field | Rule |
 | --- | --- |
-| `stream` | `things.<protocol>.<thing segment>`: one stream per thing, so the data pages, rules and exports work per thing. An id that already is a segment is used as it is. Any other id is lowercased, other characters become `-` and 8 hex characters of a hash of the exact id are added (`Boiler 1` becomes `boiler-1-e493ff66`), so two things never share a stream |
+| `stream` | `things.<protocol>.<thing segment>`: one stream per thing, so the data pages, rules and exports work per thing. An id that already is a segment is used as it is, unless it ends in `-` and 8 hex characters. Any other id is lowercased, other characters become `-` and 8 hex characters of a hash of the exact id are added (`Boiler 1` becomes `boiler-1-e493ff66`), so two things never share a stream |
 | `kind` | `telemetry` (readings) or `event` (`thing.connected`, `thing.disconnected`, `thing.attributes`, ...) in `type` |
 | `id` | Derived from the gateway device, thing, kind, type, time and values, so a repeat is reported `duplicate`. A message without its own time gets the time it reached the bridge |
 | `data.thing.key` | `<protocol>:<native id>`, unique on that gateway (Zigbee and LoRaWAN ids are unique worldwide) |
@@ -107,7 +107,7 @@ Devices behind a gateway (Modbus, Zigbee, LoRaWAN, Wi-Fi sensors) reach the data
 | `data.values` | Numbers, booleans, strings and nested objects. Lists are dropped |
 | `data.units`, `quality`, `link`, `raw` | Optional: units per value, `good`/`bad`/`uncertain`, radio link details, the original payload |
 
-The bridge also sends a `bridge.status` event every minute (stream `bridge.status`): counts of received, spooled, uploaded, ignored, broken, rejected, expired and dropped messages, the spool size and whether the local broker is up.
+The bridge also sends a `bridge.status` telemetry message (`kind: telemetry`) every minute (stream `bridge.status`): counts of received, spooled, uploaded, ignored, broken, rejected, expired and dropped messages, the spool size and whether the local broker is up.
 
 ## HTTP API
 
