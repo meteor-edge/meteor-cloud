@@ -130,7 +130,7 @@ describe("deploy settings", () => {
     expect(buildSettings("docker", bound, settingsForm("docker", bound)).overrides).toEqual({});
   });
 
-  it("takes only Other settings for systemd", () => {
+  it("keeps systemd overrides the form does not edit", () => {
     const spec = { unit_name: "a.service" };
     const form = { ...settingsForm("systemd", spec), extra: '{"start":false}' };
     form.workload = { ...form.workload, ports: [{ host: "1", container: "1" }] };

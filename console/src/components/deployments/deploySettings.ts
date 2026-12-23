@@ -18,7 +18,7 @@ export type SettingsForm = {
   application: string;
   /** Environment label on the minted token. */
   environment: string;
-  /** Any other overrides as a JSON object (health_check, command, restart, ...). */
+  /** Overrides the Settings form does not edit (health_check, command, restart, ...). */
   extra: string;
 };
 
