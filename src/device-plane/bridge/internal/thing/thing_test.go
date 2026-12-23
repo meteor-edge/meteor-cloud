@@ -27,6 +27,10 @@ func TestSegment(t *testing.T) {
 		}
 		seen[got] = in
 	}
+	// A native id that looks like a changed one gets its own segment.
+	if Segment("boiler-1-e493ff66") == Segment("Boiler 1") {
+		t.Errorf("%q and %q share a segment", "boiler-1-e493ff66", "Boiler 1")
+	}
 	if got := Segment("Boiler PLC #1"); !strings.HasPrefix(got, "boiler-plc-1-") {
 		t.Errorf("Segment keeps a readable name: %q", got)
 	}

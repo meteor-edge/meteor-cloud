@@ -60,6 +60,7 @@ func (p *thingsBoard) telemetry(in Input) ([]thing.Message, error) {
 		return nil, fmt.Errorf("telemetry is not {device: [readings]}: %w", err)
 	}
 	var out []thing.Message
+	var problems []string
 	for _, device := range sortedKeys(body) {
 		for _, reading := range body[device] {
 			at, sourceTime := in.Received, false
@@ -67,7 +68,9 @@ func (p *thingsBoard) telemetry(in Input) ([]thing.Message, error) {
 			if ts, ok := reading["ts"]; ok {
 				t, ok := parseTime(ts, "unix_ms")
 				if !ok {
-					return nil, fmt.Errorf("device %q: ts %v is not milliseconds", device, ts)
+					// Only this reading is bad: the others of the payload are kept.
+					problems = append(problems, fmt.Sprintf("device %q: ts %v is not milliseconds", device, ts))
+					continue
 				}
 				at, sourceTime = t, true
 				v, _ := reading["values"].(map[string]any)
@@ -83,6 +86,9 @@ func (p *thingsBoard) telemetry(in Input) ([]thing.Message, error) {
 			m.ID = thing.StableID("tb", m)
 			out = append(out, m)
 		}
+	}
+	if len(problems) > 0 {
+		return out, &PartialError{Problems: problems}
 	}
 	return out, nil
 }
