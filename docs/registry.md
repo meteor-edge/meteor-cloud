@@ -334,12 +334,28 @@ freed by the next garbage collection. Its namespace is never given to another or
 
 **Not covered:** `scripts/backup.sh` does not include filesystem images; back up the volume yourself.
 
+## MeteorHub images (`hub/`)
+
+`hub` is a namespace of the whole installation, not of an organization. It holds the images of
+MeteorHub apps.
+
+- **Push:** only [platform admins](authorization/rbac.md#platform-admins-whole-installation), with
+  one of their own personal **push** tokens (from any organization):
+  `docker push registry.example.com/hub/my-gateway:1.0`. Robot tokens never push there.
+- **Pull:** every valid token of every organization. A deploy may name a hub image by its full
+  name (`registry.example.com/hub/my-gateway:1.0`); devices then get a pull password for it, like
+  for the organization's own images.
+- The Images page and quotas count only an organization's own namespace.
+- No organization is given the namespace `hub`. On an installation where one already had it before
+  this, that organization keeps it and the hub namespace stays off.
+
 ## How authorization works
 
 1. The client asks the registry and gets a `401` that names the token endpoint and the scope.
 2. It calls `GET /api/v1/registry/token` with the registry token as the Basic password.
 3. The control plane checks the token and the role, and returns a 5-minute ES256 JWT with only the
-   allowed actions, and only inside the organization's namespace. The catalog scope is never granted.
+   allowed actions, and only inside the organization's namespace (plus `hub/`, see above). The
+   catalog scope is never granted.
 4. The registry verifies the JWT with a public key set.
 
 The signing key is created on first use and stored encrypted in PostgreSQL. `python -m app.cli
