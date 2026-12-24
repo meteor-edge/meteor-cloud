@@ -33,6 +33,8 @@ import { MemberAccessPage } from "@/pages/organizations/MemberAccessPage";
 import { OrganizationMembersPage } from "@/pages/organizations/OrganizationMembersPage";
 import { OrganizationOverviewPage } from "@/pages/organizations/OrganizationOverviewPage";
 import { OrganizationSettingsPage } from "@/pages/organizations/OrganizationSettingsPage";
+import { HubAppPage } from "@/pages/hub/HubAppPage";
+import { HubPage } from "@/pages/hub/HubPage";
 import { ImagesPage } from "@/pages/images/ImagesPage";
 import { RegistrySettingsPage } from "@/pages/organizations/RegistrySettingsPage";
 import { TeamDetailPage } from "@/pages/organizations/TeamDetailPage";
@@ -320,6 +322,22 @@ export function App() {
           element={
             <ProtectedRoute>
               <ApiKeysPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="organizations/:organizationId/hub"
+          element={
+            <ProtectedRoute>
+              <HubPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="organizations/:organizationId/hub/:slug"
+          element={
+            <ProtectedRoute>
+              <HubAppPage />
             </ProtectedRoute>
           }
         />

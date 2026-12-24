@@ -15,6 +15,7 @@ import {
   LogIn,
   Mail,
   Package,
+  Store,
   Boxes,
   Router,
   Rocket,
@@ -266,10 +267,15 @@ export function Sidebar() {
                 <NavSection
                   icon={Rocket}
                   label="Software"
-                  active={["artifacts", "images", "deployments", "applications"].some(isPage)}
+                  active={["hub", "artifacts", "images", "deployments", "applications"].some(
+                    isPage,
+                  )}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
+                  <SubLink to={`${orgPath}/hub`} icon={Store} active={isPage("hub")}>
+                    MeteorHub
+                  </SubLink>
                   {/* Docker images and OS images are kinds of Artifacts; the registry page is under it. */}
                   <SubLink
                     to={`${orgPath}/artifacts`}

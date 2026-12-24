@@ -199,3 +199,8 @@ export function canEditRules(role: string | undefined): boolean {
 export function canActOnAlerts(role: string | undefined): boolean {
   return role === "owner" || role === "admin" || role === "operator" || role === "developer";
 }
+
+/** hub.install (with deployment.create): install MeteorHub apps on devices. */
+export function canInstallHubApps(role: string | undefined): boolean {
+  return role === "owner" || role === "admin" || role === "operator" || role === "developer";
+}
