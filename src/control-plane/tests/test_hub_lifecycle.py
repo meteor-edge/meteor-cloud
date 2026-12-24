@@ -16,7 +16,7 @@ from app.artifacts.models import Artifact
 from app.audit.models import AuditEvent
 from app.core.config import get_settings
 from app.core.exceptions import ConflictError
-from app.deployments.models import Deployment
+from app.deployments.models import Deployment, DeploymentDevice
 from app.deployments.secrets import DeploymentSecrets
 from app.deployments.service import DeploymentService
 from app.deployments.software_models import DeviceSoftware
@@ -323,6 +323,8 @@ def test_roll_back_to_the_version_before(
     # Still installing: the device runs the old version, which is no failure yet.
     installing = client.get(_url(organization, "/installed"), headers=headers).json()
     assert next(i for i in installing if i["app"] == GATEWAY)["running_version"] is None
+    busy = client.post(rollback_url, headers=headers)
+    assert (busy.status_code, busy.json()["error"]["code"]) == (409, "hub_install_in_progress")
     _finish(db_session)
     # The new version failed its health check: the device went back on its own.
     row = _software(db_session, device)
@@ -336,6 +338,16 @@ def test_roll_back_to_the_version_before(
     assert gateway["version"] == "9.9.9-1"
     assert gateway["running_version"] == gateway["previous_version"] == shipped
     assert gateway["last_error"].startswith("Rolled back to")
+
+    # The same Deploy also reached another device: only its deployment page rolls it back.
+    other = _device(db_session, organization, "pi-2")
+    shared = DeploymentDevice(deployment_id=failed_deployment, device_id=other.id, status="succeeded")
+    db_session.add(shared)
+    db_session.commit()
+    refused = client.post(rollback_url, headers=headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_rollback_shared")
+    db_session.delete(shared)
+    db_session.commit()
 
     done = client.post(rollback_url, headers=headers)
     assert done.status_code == 201, done.text

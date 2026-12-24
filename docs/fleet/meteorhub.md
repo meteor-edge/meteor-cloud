@@ -18,7 +18,7 @@ On the MeteorHub page, each installed app has:
 - **Settings**, the install form filled in with the current values. A password left empty keeps the one on the device.
 - **Uninstall** (owners and admins), optionally with the app's data. The broker and the bridge go too when no other hub app on the device needs them.
 - **Open** when it has a web address.
-- **Roll back** when an earlier version (or earlier settings) worked on that device. It installs that version again with the settings and passwords it had then; only the app goes back, not the broker or the bridge. The app's data stays, so an app that changed its data for the newer version may not read it any more.
+- **Roll back** (owners, admins, developers) when an earlier version (or earlier settings) worked on that device. It installs that version again with the settings and passwords it had then; only the app goes back, not the broker or the bridge. The app's data stays, so an app that changed its data for the newer version may not read it any more.
 - Its state, which links to the deployment.
 
 Every hub app is watched after an install or update ([automatic rollback](rollback.md)). When the new version does not come up in time, the device goes back to the version it ran before on its own. The list then shows the version the device runs, "<new version> did not start", the device's reason, and **Roll back**, which makes the earlier version the one the device should run. An app whose `app.toml` has no `health_check` gets one: up within 3 minutes, then healthy for 30 seconds.
@@ -40,6 +40,8 @@ Each Zigbee device becomes the thing `zigbee:<IEEE address>` and each Z-Wave nod
 ## Home Assistant and Uptime Kuma
 
 Both normally let their first visitor create the owner account. MeteorHub makes that account, `admin`, from the install form before the web page opens, so nobody on the device's network can claim it. Changing the password in the app's settings changes it in the app and signs out its sessions; a password changed on the app's own page is kept until you change the one in MeteorHub. Passwords are limited to 72 bytes (bcrypt), so accents and emoji count for more than one character.
+
+Home Assistant refuses requests that come through a proxy (400 Bad Request) unless `configuration.yaml` trusts it, and the web address always comes through one. At each start MeteorHub adds `use_x_forwarded_for: true` and `trusted_proxies` (private ranges) to the `http:` section, or adds the section; settings you wrote there yourself are kept. The app log says what it did (`meteorhub: ...`). If you set your own `trusted_proxies`, include `10.0.0.0/8` and `172.16.0.0/12`.
 
 - **Home Assistant**: sign in, then finish its own setup (location, units). MeteorHub adds an `http:` block trusting the web address proxy to `configuration.yaml` unless it has one. It runs on the stack's network, so integrations that discover devices by broadcast need the device's address instead.
 - **Uptime Kuma**: uses its own SQLite database. A password change signs everyone out.

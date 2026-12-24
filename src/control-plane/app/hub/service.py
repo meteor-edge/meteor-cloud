@@ -371,6 +371,30 @@ class HubService:
                 "hub_no_previous_version",
                 f"{device.name} has no earlier working version of {app.title} to go back to.",
             )
+        if deployment.status in {"in_progress", "paused"}:
+            raise ConflictError(
+                "hub_install_in_progress",
+                f"{app.title} is still being installed on {device.name}. Wait for it to finish, then roll back.",
+            )
+        others = self.session.scalar(
+            select(DeploymentDevice.id)
+            .where(DeploymentDevice.deployment_id == deployment.id, DeploymentDevice.device_id != device.id)
+            .limit(1)
+        )
+        if others is not None:
+            # A rollback acts on the whole Deploy: every device of it would go back, not this one alone.
+            raise ValidationAppError(
+                "hub_rollback_shared",
+                f"{app.title} on {device.name} came with a deployment to several devices. Roll that deployment "
+                "back on its page.",
+            )
+        if self.hub.entries[app.slug].published:
+            # Held until the rollback commits, as for an install: a platform admin's remove waits.
+            locked = self.session.scalar(
+                select(HubPublishedApp.id).where(HubPublishedApp.slug == app.slug).with_for_update(read=True)
+            )
+            if locked is None:
+                raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
         version = previous.hub_version or ""
         result = self.deployments.rollback_deployment(
             actor=actor, organization_id=organization_id, deployment_id=deployment.id
@@ -381,19 +405,24 @@ class HubService:
                 failed.code if failed else "hub_no_previous_version",
                 failed.message if failed else f"{device.name} has nothing to go back to.",
             )
-        self.audit.record(
-            actor=actor,
-            organization_id=organization_id,
-            action="hub.rollback",
-            resource_type="device",
-            resource_id=device.id,
-            metadata={
-                "app": app.slug,
-                "from": (self._artifact_of(deployment) or Artifact()).hub_version,
-                "to": version,
-            },
-        )
-        self.session.commit()
+        try:
+            # The rollback Deploy is already committed: a failed audit row must not turn it into an error.
+            self.audit.record(
+                actor=actor,
+                organization_id=organization_id,
+                action="hub.rollback",
+                resource_type="device",
+                resource_id=device.id,
+                metadata={
+                    "app": app.slug,
+                    "from": (self._artifact_of(deployment) or Artifact()).hub_version,
+                    "to": version,
+                },
+            )
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            logger.exception("audit write for hub.rollback failed")
         return HubRollbackResponse(
             app=app.slug, device_id=device.id, version=version, deployment_id=result.deployments[0].id
         )

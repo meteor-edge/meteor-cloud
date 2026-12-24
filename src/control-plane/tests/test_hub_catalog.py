@@ -406,3 +406,80 @@ def test_frigate_keeps_its_camera_secret_and_its_open_port_inside() -> None:
     assert config["record"]["enabled"] is True and config["tls"]["enabled"] is False
     assert all(b"rtsp://127.0.0.1" not in content for content in rendered.files.values())
     assert 'shm_size: "256m"' in rendered.compose
+
+
+def _home_assistant_owner_script():
+    """files/meteor_owner.py without Home Assistant installed: its imports are stubbed."""
+    import importlib.util
+    import sys
+    import types
+
+    names = [
+        "bcrypt",
+        "homeassistant",
+        "homeassistant.auth",
+        "homeassistant.auth.const",
+        "homeassistant.auth.providers",
+        "homeassistant.auth.providers.homeassistant",
+        "homeassistant.config",
+        "homeassistant.core",
+        "homeassistant.helpers",
+        "homeassistant.helpers.device_registry",
+        "homeassistant.helpers.storage",
+    ]
+    stubs = {}
+    for name in names:
+        module = types.ModuleType(name)
+        module.__getattr__ = lambda attribute: object  # type: ignore[method-assign]
+        stubs[name] = module
+    path = CATALOG_DIR / "home-assistant" / "files" / "meteor_owner.py"
+    spec = importlib.util.spec_from_file_location("meteor_owner_test", path)
+    module = importlib.util.module_from_spec(spec)
+    saved = {name: sys.modules.get(name) for name in names}
+    sys.modules.update(stubs)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        for name, old in saved.items():
+            if old is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = old
+    return module
+
+
+def test_home_assistant_trusts_the_web_address_proxy() -> None:
+    script = _home_assistant_owner_script()
+    trusted = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.1", "::1"}
+
+    def http(text: str) -> dict:
+        return yaml.safe_load(text)["http"]
+
+    # No http: section: the whole block is added.
+    text, done = script.with_proxy_trust("default_config:\n")
+    assert http(text)["use_x_forwarded_for"] is True and set(http(text)["trusted_proxies"]) == trusted
+    assert "trusts" in done
+    # Running again changes nothing.
+    assert script.with_proxy_trust(text)[0] == text
+
+    # The owner's own http: section (from an earlier install) gets the two missing settings, the rest stays.
+    own = (
+        "default_config:\n\nhttp:\n    server_port: 8123\n    # a comment\n    ip_ban_enabled: true\n\n"
+        "logger:\n  default: info\n"
+    )
+    text, done = script.with_proxy_trust(own)
+    section = http(text)
+    assert section["server_port"] == 8123 and section["ip_ban_enabled"] is True
+    assert section["use_x_forwarded_for"] is True and set(section["trusted_proxies"]) == trusted
+    assert yaml.safe_load(text)["logger"] == {"default": "info"}
+    assert done == "added use_x_forwarded_for and trusted_proxies to the http: section of configuration.yaml"
+    assert script.with_proxy_trust(text)[0] == text
+
+    # Only the missing one is added; the owner's own list is never changed.
+    text, _ = script.with_proxy_trust("http:\n  trusted_proxies:\n    - 10.8.0.1\n")
+    assert http(text) == {"use_x_forwarded_for": True, "trusted_proxies": ["10.8.0.1"]}
+    # An empty http: section and one from another file.
+    assert http(script.with_proxy_trust("http:\nlogger:\n")[0])["use_x_forwarded_for"] is True
+    included = "http: !include http.yaml\n"
+    text, done = script.with_proxy_trust(included)
+    assert text == included and "left as it is" in done
