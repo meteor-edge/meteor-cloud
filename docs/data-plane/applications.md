@@ -79,7 +79,7 @@ Roles: viewers read applications; operators also send commands; developers, admi
 
 ## Applications deployed to devices
 
-Every Docker or Docker Compose Deploy is bound to an application. The default slug is the artifact name (`team/meter` → `meter`). If that application does not exist, the Deploy creates it with publish, subscribe and read limited to `meter.**`. Change those permissions under **Software → Applications**. To bind a different existing application, set `meteorcloud` on the artifact spec or the Deploy overrides. `"meteorcloud": null` opts a Deploy out. A Deploy whose named application is disabled is refused.
+Every Docker or Docker Compose Deploy is bound to an application. The default slug is the artifact name (`team/meter` → `meter`). If that application does not exist, the Deploy creates it with publish, subscribe and read limited to `meter.**`, and lets it receive commands. So name your streams `meter.<something>`, or click **Edit permissions** under **Software → Applications** to add the streams the app uses (the change applies within seconds, no redeploy). A refused publish (`forbidden_stream`) names the streams the application may use. To bind a different existing application, set `meteorcloud` on the artifact spec or the Deploy overrides. `"meteorcloud": null` opts a Deploy out. A Deploy whose named application is disabled is refused.
 
 ```json
 {"name": "meter", "version": "1.0.0", "kind": "docker",

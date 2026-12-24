@@ -168,3 +168,16 @@ func TestNormalizeRejectsUnstorableWithoutFailingSiblingSemantics(t *testing.T) 
 		t.Fatalf("good: %v", rej)
 	}
 }
+
+func TestForbiddenStreamNamesAllowedStreams(t *testing.T) {
+	_, rej := Normalize(&Message{Stream: "water.flow", Data: json.RawMessage(`{}`)}, ident(), time.Now(), DefaultLimits())
+	if rej == nil || !strings.Contains(rej.Message, `"water.flow"`) || !strings.Contains(rej.Message, "may publish to energy.*") {
+		t.Fatalf("message should name the allowed streams: %v", rej)
+	}
+	none := ident()
+	none.Permissions.Publish = nil
+	_, rej = Normalize(&Message{Stream: "water.flow", Data: json.RawMessage(`{}`)}, none, time.Now(), DefaultLimits())
+	if rej == nil || !strings.Contains(rej.Message, "no publish permission") {
+		t.Fatalf("message should say there is no publish permission: %v", rej)
+	}
+}

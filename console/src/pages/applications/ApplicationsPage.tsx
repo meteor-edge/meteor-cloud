@@ -7,6 +7,7 @@ import {
   listApplications,
   updateApplication,
   type Application,
+  type ApplicationPermissions,
 } from "@/api/fleet/applications";
 import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,96 @@ function patterns(value: string): string[] {
 
 function permissionText(app: Application): string {
   const publish = app.permissions.publish ?? [];
-  return publish.length ? `publish ${publish.join(", ")}` : "no publish streams";
+  const streams = publish.length ? `publish ${publish.join(", ")}` : "no publish streams";
+  return app.permissions.receive_commands ? `${streams} · receives commands` : streams;
+}
+
+/** Inline form that changes an application's stream patterns and command permission. */
+function PermissionsEditor({
+  app,
+  saving,
+  onSave,
+  onCancel,
+}: {
+  app: Application;
+  saving: boolean;
+  onSave: (permissions: ApplicationPermissions) => void;
+  onCancel: () => void;
+}) {
+  const [publish, setPublish] = useState((app.permissions.publish ?? []).join(", "));
+  const [read, setRead] = useState((app.permissions.read ?? []).join(", "));
+  const [subscribe, setSubscribe] = useState((app.permissions.subscribe ?? []).join(", "));
+  const [receiveCommands, setReceiveCommands] = useState(Boolean(app.permissions.receive_commands));
+  const id = `edit-${app.id}`;
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    onSave({
+      ...app.permissions,
+      publish: patterns(publish),
+      read: patterns(read),
+      subscribe: patterns(subscribe),
+      receive_commands: receiveCommands,
+    });
+  }
+
+  return (
+    <form
+      className="mt-3 w-full space-y-3"
+      onSubmit={onSubmit}
+      aria-label={`Permissions of ${app.slug}`}
+    >
+      <div className="grid gap-3 md:grid-cols-3">
+        <div>
+          <Label htmlFor={`${id}-publish`}>May publish</Label>
+          <Input
+            id={`${id}-publish`}
+            className="mt-1"
+            value={publish}
+            onChange={(event) => setPublish(event.target.value)}
+            placeholder={`${app.slug}.**`}
+          />
+        </div>
+        <div>
+          <Label htmlFor={`${id}-read`}>May read</Label>
+          <Input
+            id={`${id}-read`}
+            className="mt-1"
+            value={read}
+            onChange={(event) => setRead(event.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor={`${id}-subscribe`}>May subscribe</Label>
+          <Input
+            id={`${id}-subscribe`}
+            className="mt-1"
+            value={subscribe}
+            onChange={(event) => setSubscribe(event.target.value)}
+          />
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Comma-separated patterns. Takes effect within seconds, with no redeploy.
+      </p>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={receiveCommands}
+          onChange={(event) => setReceiveCommands(event.target.checked)}
+        />
+        May receive commands
+      </label>
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={saving}>
+          {saving ? "Saving…" : "Save permissions"}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
 }
 
 export function ApplicationsPage() {
@@ -38,6 +128,7 @@ export function ApplicationsPage() {
   const [read, setRead] = useState("");
   const [subscribe, setSubscribe] = useState("");
   const [receiveCommands, setReceiveCommands] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const enabled = Boolean(token && organizationId);
   const applications = useQuery({
     queryKey: ["applications", organizationId, token],
@@ -73,6 +164,14 @@ export function ApplicationsPage() {
       updateApplication(token!, organizationId, app.id, { enabled: !app.enabled }),
     onSuccess: refresh,
   });
+  const savePermissions = useMutation({
+    mutationFn: ({ app, permissions }: { app: Application; permissions: ApplicationPermissions }) =>
+      updateApplication(token!, organizationId, app.id, { permissions }),
+    onSuccess: () => {
+      setEditing(null);
+      refresh();
+    },
+  });
 
   function onCreate(event: FormEvent) {
     event.preventDefault();
@@ -84,14 +183,16 @@ export function ApplicationsPage() {
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Applications</h1>
         <p className="mt-2 max-w-2xl text-muted-foreground">
-          An application is the identity an SDK app runs as. Create it here, then bind a Docker or
-          Compose Deploy to it. The device mounts the token; you do not copy one onto the device.
+          An application is the identity an SDK app runs as. Deploying a Docker or Compose app
+          creates one named after the artifact, which may publish to streams under its own name. Use
+          Edit permissions when the app publishes elsewhere. The device mounts the token; you do not
+          copy one onto the device.
         </p>
       </div>
-      {(applications.error || create.error || toggle.error) && (
+      {(applications.error || create.error || toggle.error || savePermissions.error) && (
         <p className="text-sm text-destructive" role="alert">
           {errorText(
-            applications.error ?? create.error ?? toggle.error,
+            applications.error ?? create.error ?? toggle.error ?? savePermissions.error,
             "Could not load applications.",
           )}
         </p>
@@ -110,14 +211,32 @@ export function ApplicationsPage() {
                 <div className="text-muted-foreground">{permissionText(app)}</div>
               </div>
               {canManage && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={toggle.isPending}
-                  onClick={() => toggle.mutate(app)}
-                >
-                  {app.enabled ? "Disable" : "Enable"}
-                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-expanded={editing === app.id}
+                    onClick={() => setEditing(editing === app.id ? null : app.id)}
+                  >
+                    Edit permissions
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={toggle.isPending}
+                    onClick={() => toggle.mutate(app)}
+                  >
+                    {app.enabled ? "Disable" : "Enable"}
+                  </Button>
+                </div>
+              )}
+              {canManage && editing === app.id && (
+                <PermissionsEditor
+                  app={app}
+                  saving={savePermissions.isPending}
+                  onSave={(permissions) => savePermissions.mutate({ app, permissions })}
+                  onCancel={() => setEditing(null)}
+                />
               )}
             </li>
           ))}

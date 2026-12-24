@@ -73,13 +73,17 @@ def default_application_slug(artifact_name: str) -> str:
 
 
 def default_application_permissions(slug: str) -> dict[str, Any]:
-    """Least privilege for an auto-created application: only streams under its slug."""
+    """Least privilege for an auto-created application: only streams under its slug.
+
+    It may receive commands, so a deployed app's own commands work without an
+    Applications step; who may send them is still each sender's ``send_commands``.
+    """
     pattern = f"{slug}.**"
     return {
         "publish": [pattern],
         "subscribe": [pattern],
         "read": [pattern],
-        "receive_commands": False,
+        "receive_commands": True,
         "send_commands": [],
     }
 
