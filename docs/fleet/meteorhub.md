@@ -99,18 +99,30 @@ To set it up, turn on **Settings → Actions → Allow GitHub Actions to create 
 
 [Platform admins](../authorization/rbac.md#platform-admins-whole-installation) can add apps to the hub of their installation, for every organization, without a new MeteorCloud release.
 
-1. Make the app folder the same way as a shipped one ([catalog README](../../src/control-plane/app/hub/catalog/README.md)): `app.toml`, `README.md` (the guide users read), `LICENSE.md`, `icon.svg`, `files/`. Pin every image by digest. Put your own images in the registry's `hub/` namespace ([Registry](../registry.md#meteorhub-images-hub)).
-2. Pack it: `tar czf my-app.tar.gz my-app/` (at most 5 MB, 20 MB unpacked, 300 files).
-3. Upload it on **MeteorHub → Published here → Publish app**, or with the API:
-   `curl -H "Authorization: Bearer $TOKEN" -F file=@my-app.tar.gz https://cloud.example.com/api/v1/platform/hub/apps`
+On **MeteorHub → Publish apps** there are three ways:
 
-The upload gets the same checks as the shipped catalog. It is refused when the slug or the local broker login is a shipped app's, when it needs an app that is not shipped, when it is `hidden`, or when it uses an image built with MeteorCloud. Errors list every problem.
+- **Create app:** a short form for one container: name, image with its tag, the port of its web page, folders to keep, settings. MeteorCloud writes the app's files from it, and you can change them before you publish.
+- **New version of an app:** opens an app's files (`app.toml`, `README.md`, `files/` ...) in an editor, also for apps that come with MeteorCloud, such as Home Assistant. The next version number is already filled in. **Edit files** on the app's page opens the same editor.
+- **Upload a zip:** the app folder with `app.toml` as a `.zip` or `.tar.gz` (at most 5 MB, 20 MB unpacked, 300 files). To work on an app on your computer, open it in the editor, press **Download current zip**, change it, raise `version` and upload it.
 
-- **New version:** upload it again with a higher `version`. Devices keep what they run; the hub shows **Update**.
+What the files mean is in the [catalog README](../../src/control-plane/app/hub/catalog/README.md). Images are pinned by digest: leave `image_digest` out, or change only the tag, and MeteorCloud looks the digest up when you publish. Put your own images in the registry's `hub/` namespace ([Registry](../registry.md#meteorhub-images-hub)).
+
+Every way runs the same checks as the shipped catalog, and errors list every problem. An app cannot need an app that is not shipped, be `hidden`, use a shipped app's local broker login, or use an image built with MeteorCloud (only a new version of an app that already does may).
+
+- **New version:** needs a higher `version`. Devices keep what they run; the hub shows **Update**.
+- **Your version of a built-in app** replaces the built-in one on this installation, until a MeteorCloud upgrade brings the same or a newer version. **Use built-in version** goes back at once; devices keep what they run. The local broker and the bridge cannot be replaced.
 - **Unlist:** no new installs. Devices that run it keep it, and its settings and updates still work.
-- **Remove:** only when no device of any organization runs it.
+- **Remove:** for your own apps, only when no device of any organization runs it.
 
-Users see published apps with a **Published here** label and install them like the others. Publishing, unlisting and removing are audited (`hub_app.publish`, `hub_app.unlist`, `hub_app.list`, `hub_app.remove`). API: `GET`/`POST /api/v1/platform/hub/apps`, `PATCH /api/v1/platform/hub/apps/{slug}` (`{"listed": false}`), `DELETE /api/v1/platform/hub/apps/{slug}`.
+Users see published apps with a **Published here** label and install them like the others. Publishing, unlisting and removing are audited (`hub_app.publish`, `hub_app.unlist`, `hub_app.list`, `hub_app.remove`).
+
+| API, under `/api/v1/platform/hub/apps` | |
+| --- | --- |
+| `GET ""`, `POST ""` | List; upload an archive: `curl -H "Authorization: Bearer $TOKEN" -F file=@my-app.zip https://cloud.example.com/api/v1/platform/hub/apps` |
+| `GET /{slug}/files`, `GET /{slug}/archive` | An app's files as JSON, or as a zip |
+| `POST /draft` | The files of a new app from the form's values; publishes nothing |
+| `POST /files` `{"files": [{"path", "text"}]}` | Publish files (`base64` instead of `text` for binary ones) |
+| `PATCH /{slug}` `{"listed": false}`, `DELETE /{slug}` | Unlist; remove |
 
 ## Testing without hardware
 

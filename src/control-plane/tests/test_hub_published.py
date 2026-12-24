@@ -6,12 +6,15 @@ from __future__ import annotations
 import io
 import shutil
 import tarfile
+import zipfile
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.artifacts.image_digest import DigestResolutionError
 from app.audit.models import AuditEvent
 from app.hub.catalog import CATALOG_DIR
 from app.hub.models import HubPublishedApp
@@ -108,7 +111,7 @@ def test_new_version_and_remove(client: TestClient, db_session: Session, tmp_pat
     assert older.status_code == 422 and "not newer" in older.json()["error"]["message"]
     assert client.delete(f"{URL}/my-monitor", headers=admin).status_code == 204
     assert db_session.scalar(select(HubPublishedApp)) is None
-    assert client.delete(f"{URL}/uptime-kuma", headers=admin).status_code == 404
+    assert client.delete(f"{URL}/uptime-kuma", headers=admin).status_code == 404  # comes with MeteorCloud
 
 
 def _refused(client: TestClient, headers, data: bytes) -> str:
@@ -117,17 +120,30 @@ def _refused(client: TestClient, headers, data: bytes) -> str:
     return response.json()["error"]["message"]
 
 
-def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: Path) -> None:
+def test_uploads_are_checked(
+    client: TestClient, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     admin = _admin(client, db_session)
-    # A shipped app's name.
+
+    def unreachable(image: str) -> str:
+        raise DigestResolutionError("Registry unreachable.")
+
+    monkeypatch.setattr("app.hub.publishing.resolve_image_digest", unreachable)
+    # A shipped app, unchanged.
     shipped = tmp_path / "s" / "uptime-kuma"
     shutil.copytree(CATALOG_DIR / "uptime-kuma", shipped)
-    assert "shipped app" in _refused(client, admin, _tar(shipped))
-    # The shipped catalog's rules: an image without a digest.
+    assert _publish(client, admin, _tar(shipped)).status_code == 409
+    # The broker other apps share stays as it is.
+    broker = tmp_path / "m" / "mosquitto"
+    shutil.copytree(CATALOG_DIR / "mosquitto", broker)
+    manifest = broker / "app.toml"
+    manifest.write_text(manifest.read_text().replace('version = "2', 'version = "3'))
+    assert "need it as it is" in _refused(client, admin, _tar(broker))
+    # An image without a digest that cannot be looked up.
     folder = _app_folder(tmp_path / "d")
     manifest = folder / "app.toml"
     manifest.write_text(manifest.read_text().replace("image_digest = ", "# image_digest = "))
-    assert "digest" in _refused(client, admin, _tar(folder))
+    assert "could not look up the image" in _refused(client, admin, _tar(folder))
     # Paths out of the folder, and links.
     good = _app_folder(tmp_path / "e")
     escape = tarfile.TarInfo("my-monitor/../../evil.txt")
@@ -143,7 +159,7 @@ def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: 
     manifest.write_text(manifest.read_text().replace('slug = "meteor-bridge"', 'slug = "my-bridge"'))
     message = _refused(client, admin, _tar(bridge))
     assert "built with MeteorCloud" in message and "hidden" in message
-    assert "not a .tar.gz" in _refused(client, admin, b"plain text")
+    assert "not a .zip or .tar.gz" in _refused(client, admin, b"plain text")
     # The license must be a file of the app, and the texts users read UTF-8.
     leak = _app_folder(tmp_path / "g")
     manifest = leak / "app.toml"
@@ -154,3 +170,132 @@ def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: 
     assert "UTF-8" in _refused(client, admin, _tar(latin))
     assert db_session.scalar(select(HubPublishedApp)) is None
     assert db_session.scalar(select(User).where(User.email == "root@example.com")) is not None
+
+
+NEW_DIGEST = "sha256:" + "ab" * 32
+
+
+def _zip(folder: Path) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for path in folder.rglob("*"):
+            if path.is_file():
+                archive.write(path, f"{folder.name}/{path.relative_to(folder)}")
+        archive.writestr(f"__MACOSX/{folder.name}/._app.toml", b"\x00\x05")
+        archive.writestr(f"{folder.name}/.DS_Store", b"\x00")
+    return buffer.getvalue()
+
+
+def test_a_zip_is_an_upload_too(client: TestClient, db_session: Session, tmp_path: Path) -> None:
+    admin = _admin(client, db_session)
+    folder = _app_folder(tmp_path)
+    created = _publish(client, admin, _zip(folder))
+    assert created.status_code == 201, created.text
+    files = client.get(f"{URL}/my-monitor/files", headers=admin).json()["files"]
+    assert {f["path"] for f in files} == {
+        p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file() and "__pycache__" not in p.parts
+    }
+    # What is downloaded can be edited and uploaded again.
+    archive = client.get(f"{URL}/my-monitor/archive", headers=admin)
+    assert archive.headers["content-type"] == "application/zip"
+    assert _publish(client, admin, archive.content).json()["error"]["code"] == "hub_app_version_exists"
+
+    buffer = io.BytesIO(_zip(folder))
+    with zipfile.ZipFile(buffer, "a") as extra:
+        extra.writestr("my-monitor/../../evil.txt", "x")
+    assert "inside the app folder" in _refused(client, admin, buffer.getvalue())
+    buffer = io.BytesIO(_zip(folder))
+    with zipfile.ZipFile(buffer, "a") as extra:
+        link = zipfile.ZipInfo("my-monitor/files/link")
+        link.external_attr = 0o120777 << 16
+        extra.writestr(link, "/etc/passwd")
+    assert "no links" in _refused(client, admin, buffer.getvalue())
+
+
+def _edited(client: TestClient, admin, slug: str, **changes: str) -> list[dict]:
+    """The app's files with replacements in app.toml, as the console's editor sends them."""
+    files = client.get(f"{URL}/{slug}/files", headers=admin).json()["files"]
+    manifest = next(f for f in files if f["path"] == "app.toml")
+    for old, new in changes.items():
+        assert old in manifest["text"]
+        manifest["text"] = manifest["text"].replace(old, new)
+    return files
+
+
+def test_a_shipped_app_gets_a_new_version_and_goes_back(
+    client: TestClient, db_session: Session, org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    organization, headers = org
+    admin = _admin(client, db_session)
+    monkeypatch.setattr("app.hub.publishing.resolve_image_digest", lambda image: NEW_DIGEST)
+    source = client.get(f"{URL}/uptime-kuma/files", headers=admin).json()
+    assert source["builtin"] is True and source["version"] == "2.5.13-1"
+    assert client.get(f"{URL}/uptime-kuma/files", headers=headers).status_code == 403
+
+    # The same version again is refused; a new image tag gets its own digest.
+    same = client.post(f"{URL}/files", headers=admin, json={"files": source["files"]})
+    assert same.status_code == 409
+    image = "louislam/uptime-kuma:2.5."
+    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-1": "2.5.14-1", f"{image}13": f"{image}14"})
+    published = client.post(f"{URL}/files", headers=admin, json={"files": files})
+    assert published.status_code == 201, published.text
+    assert published.json()["builtin"] is True
+    manifest = _edited(client, admin, "uptime-kuma")
+    text = next(f["text"] for f in manifest if f["path"] == "app.toml")
+    assert text.count("image_digest") == 1 and f'image_digest = "{NEW_DIGEST}"' in text
+
+    app = client.get(_url(organization, "/apps/uptime-kuma"), headers=headers).json()
+    assert app["version"] == "2.5.14-1" and app["published"] is True
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device, PASSWORD, slug="uptime-kuma").status_code == 201
+
+    # Removing it goes back to the version that comes with MeteorCloud, also while it is installed.
+    assert client.delete(f"{URL}/uptime-kuma", headers=admin).status_code == 204
+    assert client.get(_url(organization, "/apps/uptime-kuma"), headers=headers).json()["version"] == "2.5.13-1"
+
+
+def test_a_shipped_version_that_caught_up_wins(client: TestClient, db_session: Session) -> None:
+    admin = _admin(client, db_session)
+    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-1": "2.5.13-2"})
+    assert client.post(f"{URL}/files", headers=admin, json={"files": files}).status_code == 201
+    assert client.get(f"{URL}/uptime-kuma/files", headers=admin).json()["version"] == "2.5.13-2"
+    db_session.scalar(select(HubPublishedApp)).version = "2.5.12-9"  # as if MeteorCloud shipped a newer one since
+    db_session.commit()
+    source = client.get(f"{URL}/uptime-kuma/files", headers=admin).json()
+    assert source["version"] == "2.5.13-1" and source["builtin"] is True
+
+
+def test_a_new_app_from_the_form(
+    client: TestClient, db_session: Session, org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    organization, headers = org
+    admin = _admin(client, db_session)
+    monkeypatch.setattr("app.hub.publishing.resolve_image_digest", lambda image: NEW_DIGEST)
+    form = {
+        "title": 'My "Web" Page',
+        "summary": "A small web page for the shop floor.",
+        "homepage": "https://example.com",
+        "image": "nginx:1.29.1-alpine",
+        "web_port": 80,
+        "device_port": 8088,
+        "web_login": False,
+        "data_folders": ["/data", "/var/cache/nginx"],
+        "environment": [{"name": "GREETING", "value": 'say "hi" \\ bye'}],
+        "memory_mb": 64,
+    }
+    assert client.post(f"{URL}/draft", headers=headers, json=form).status_code == 403
+    draft = client.post(f"{URL}/draft", headers=admin, json=form)
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["slug"] == "my-web-page" and draft.json()["version"] == "1.29.1-1"
+    assert db_session.scalar(select(HubPublishedApp)) is None
+    created = client.post(f"{URL}/files", headers=admin, json={"files": draft.json()["files"]})
+    assert created.status_code == 201, created.text
+    device = _device(db_session, organization)
+    installed = _install(client, organization, headers, device, {}, slug="my-web-page")
+    assert installed.status_code == 201, installed.text
+    assert client.post(f"{URL}/draft", headers=admin, json=form).json()["error"]["code"] == "hub_app_exists"
+
+    # The smallest form: an image without a page.
+    small = {k: form[k] for k in ("summary", "homepage")} | {"title": "Worker", "image": "busybox"}
+    files = client.post(f"{URL}/draft", headers=admin, json=small).json()["files"]
+    assert client.post(f"{URL}/files", headers=admin, json={"files": files}).status_code == 201

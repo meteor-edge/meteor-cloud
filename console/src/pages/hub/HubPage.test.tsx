@@ -641,7 +641,7 @@ describe("apps published by platform admins", () => {
     const card = await screen.findByText("My Monitor");
     expect(within(card.closest("a")!).getByText("Published here")).toBeTruthy();
     await waitFor(() => expect(getMyAccess).toHaveBeenCalled());
-    expect(screen.queryByRole("button", { name: "Publish app" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create app" })).toBeNull();
   });
 
   it("lets a platform admin upload an app archive", async () => {
@@ -652,6 +652,7 @@ describe("apps published by platform admins", () => {
         title: "My Monitor",
         version: "1.0-1",
         listed: true,
+        builtin: false,
         size_bytes: 10,
         checksum_sha256: "0".repeat(64),
         installed_on: 2,

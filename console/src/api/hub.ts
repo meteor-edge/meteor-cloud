@@ -1,4 +1,4 @@
-import { apiRequest, apiUpload } from "@/api/http";
+import { apiDownload, apiRequest, apiUpload } from "@/api/http";
 
 export type HubWeb = {
   service: string;
@@ -264,6 +264,8 @@ export type PublishedHubApp = {
   title: string;
   version: string;
   listed: boolean;
+  /** A newer version of an app that comes with MeteorCloud: Remove goes back to that one. */
+  builtin: boolean;
   size_bytes: number;
   checksum_sha256: string;
   installed_on: number;
@@ -299,4 +301,44 @@ export function removePublishedHubApp(token: string, slug: string): Promise<void
     token,
     method: "DELETE",
   });
+}
+
+/** One file of an app: text, or base64 when it is no text file. */
+export type HubAppFile = { path: string; text?: string | null; base64?: string | null };
+export type HubAppSource = {
+  slug: string;
+  version: string;
+  builtin: boolean;
+  files: HubAppFile[];
+};
+/** The form for a new app; MeteorCloud writes its files from it. */
+export type HubAppDraft = {
+  title: string;
+  summary: string;
+  homepage: string;
+  license: string;
+  image: string;
+  memory_mb: number;
+  web_port: number | null;
+  device_port: number | null;
+  web_login: boolean;
+  data_folders: string[];
+  environment: { name: string; value: string }[];
+};
+
+export function getHubAppFiles(token: string, slug: string): Promise<HubAppSource> {
+  return apiRequest<HubAppSource>(`${platformBase}/${encodeURIComponent(slug)}/files`, { token });
+}
+
+export function downloadHubApp(token: string, slug: string): Promise<void> {
+  const path = `${platformBase}/${encodeURIComponent(slug)}/archive`;
+  return apiDownload(path, token, `${slug}.zip`);
+}
+
+export function draftHubApp(token: string, draft: HubAppDraft): Promise<HubAppSource> {
+  return apiRequest<HubAppSource>(`${platformBase}/draft`, { token, body: draft });
+}
+
+export function publishHubAppFiles(token: string, files: HubAppFile[]): Promise<PublishedHubApp> {
+  return apiRequest<PublishedHubApp>(`${platformBase}/files`, { token, body: { files } });
 }
