@@ -150,3 +150,15 @@ def test_auto_created_applications_get_publish_any(migrations_url: str) -> None:
     finally:
         engine.dispose()
     assert opened == {"auto": (True, True), "edited": (False, False), "manual": (False, False)}
+
+    # Downgrading drops the key the previous schema would refuse.
+    _alembic(migrations_url, "downgrade", "0003_assistant_connected")
+    engine = create_engine(migrations_url)
+    try:
+        with engine.connect() as connection:
+            query = text("SELECT count(*) FROM applications WHERE permissions ? 'publish_any'")
+            left = connection.execute(query).scalar()
+    finally:
+        engine.dispose()
+    assert left == 0
+    _alembic(migrations_url, "upgrade", "head")

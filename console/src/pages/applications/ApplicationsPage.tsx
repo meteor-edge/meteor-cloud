@@ -23,6 +23,15 @@ function patterns(value: string): string[] {
     .filter(Boolean);
 }
 
+/** A slug the API accepts (2-63 of a-z, 0-9, "-", starting with a letter), like the server's. */
+function applicationSlug(name: string): string {
+  let slug = slugify(name);
+  if (!slug) return "";
+  if (!/^[a-z]/.test(slug)) slug = `app-${slug}`;
+  slug = slug.slice(0, 63).replace(/-+$/, "");
+  return slug.length < 2 ? `${slug}0` : slug;
+}
+
 function summary(app: Application): string {
   const p = app.permissions;
   const publish = p.publish ?? [];
@@ -108,13 +117,15 @@ function SettingsEditor({
   const [read, setRead] = useState((p.read ?? []).join(", "));
   const [subscribe, setSubscribe] = useState((p.subscribe ?? []).join(", "));
   const [receiveCommands, setReceiveCommands] = useState(Boolean(p.receive_commands));
+  // Off only for an application that may not send at all; saving keeps that unless changed here.
+  const [sends, setSends] = useState(Boolean(p.publish_any) || (p.publish ?? []).length > 0);
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    const only = patterns(publish);
+    const only = sends ? patterns(publish) : [];
     onSave({
       ...p,
-      publish_any: only.length === 0,
+      publish_any: sends && only.length === 0,
       publish: only,
       read: patterns(read),
       subscribe: patterns(subscribe),
@@ -128,6 +139,14 @@ function SettingsEditor({
       onSubmit={onSubmit}
       aria-label={`Settings of ${app.slug}`}
     >
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={sends}
+          onChange={(event) => setSends(event.target.checked)}
+        />
+        Sends data
+      </label>
       <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -183,7 +202,7 @@ export function ApplicationsPage() {
     mutationFn: () => {
       const only = patterns(publish);
       return createApplication(token!, organizationId, {
-        slug: slugify(name),
+        slug: applicationSlug(name),
         name: name.trim(),
         permissions: {
           publish_any: only.length === 0,
@@ -211,8 +230,9 @@ export function ApplicationsPage() {
   const save = useMutation({
     mutationFn: ({ app, permissions }: { app: Application; permissions: ApplicationPermissions }) =>
       updateApplication(token!, organizationId, app.id, { permissions }),
-    onSuccess: () => {
-      setEditing(null);
+    onSuccess: (_saved, { app }) => {
+      // Another application's editor may be open by now: leave it as it is.
+      setEditing((current) => (current === app.id ? null : current));
       refresh();
     },
   });
@@ -328,7 +348,7 @@ export function ApplicationsPage() {
               onSubscribe={setSubscribe}
             />
           </details>
-          <Button type="submit" disabled={create.isPending || !slugify(name)}>
+          <Button type="submit" disabled={create.isPending || !applicationSlug(name)}>
             {create.isPending ? "Creating…" : "Create application"}
           </Button>
         </form>

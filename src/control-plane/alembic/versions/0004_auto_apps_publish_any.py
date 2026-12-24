@@ -44,5 +44,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Data only: which rows were changed is not recorded, so nothing is undone.
-    pass
+    # The previous schema refuses unknown permission keys, and one such row would break
+    # the whole data-plane policy snapshot. Dropping the key only narrows: an application
+    # left with no publish patterns can no longer send until someone grants it streams.
+    op.execute(
+        """
+        UPDATE applications
+           SET permissions = permissions - 'publish_any'
+         WHERE permissions ? 'publish_any'
+        """
+    )
