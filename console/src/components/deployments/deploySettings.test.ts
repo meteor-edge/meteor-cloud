@@ -118,7 +118,13 @@ describe("deploy settings", () => {
     expect(buildSettings("docker_compose", spec, form).overrides).toEqual({ volumes: ["x:/x"] });
   });
 
-  it("takes only Other settings for systemd", () => {
+  it("does not ask the Deploy form to bind an application", () => {
+    const form = settingsForm("docker", defaults);
+    expect(form).not.toHaveProperty("application");
+    expect(buildSettings("docker", defaults, form).overrides).toEqual({});
+  });
+
+  it("keeps systemd overrides the form does not edit", () => {
     const spec = { unit_name: "a.service" };
     const form = { ...settingsForm("systemd", spec), extra: '{"start":false}' };
     form.workload = { ...form.workload, ports: [{ host: "1", container: "1" }] };
