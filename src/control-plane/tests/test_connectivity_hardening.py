@@ -20,8 +20,10 @@ from app.connectivity.models import DeviceConnectivity
 from app.connectivity.schemas import AgentWireGuardRegisterRequest, ssh_host_key_fingerprint
 from app.core.config import get_settings
 from app.core.exceptions import ValidationAppError
+from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
 from app.devices.rate_limit import InMemoryRateLimiter
+from app.endpoints.models import ApplicationEndpoint
 from app.shell import router as shell_router
 from app.shell.models import DeviceShellSession, ShellSessionStatus
 from app.tenancy.models import OrganizationRole
@@ -599,6 +601,28 @@ def test_unreachable_app_addresses_get_the_error_page(client: TestClient, db_ses
         "query": "/app-unavailable.html",
     }
     assert live["services"]["app-unavailable-page"] == {"loadBalancer": {"servers": [{"url": "http://console:80"}]}}
+
+    # While its app is being installed the page says so, instead of "not running".
+    endpoint = db_session.get(ApplicationEndpoint, uuid.UUID(created.json()["id"]))
+    software = DeviceSoftware(
+        organization_id=org.id,
+        device_id=uuid.UUID(reg["device_id"]),
+        workload_key="kid",
+        kind="docker",
+        sync_status="updating",
+    )
+    db_session.add(software)
+    endpoint.workload_key = "kid"
+    db_session.commit()
+    installing = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]
+    assert installing["routers"][name]["middlewares"] == ["app-installing-page"]
+    assert installing["middlewares"]["app-installing-page"]["errors"]["query"] == "/app-installing.html"
+    # A device that is off installs nothing: the usual page, which names that as a cause.
+    device = db_session.get(Device, uuid.UUID(reg["device_id"]))
+    device.last_seen_at = datetime.now(UTC) - timedelta(hours=1)
+    db_session.commit()
+    off = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]
+    assert off["routers"][name]["middlewares"] == ["app-unavailable-page"]
 
     client.post(f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}/disable", headers=headers)
     down = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]

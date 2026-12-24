@@ -136,7 +136,9 @@ def _install_and_run(client, db_session, object_storage, projects, tmp_path, mon
     )
     assert response.status_code == 201, response.text
     steps = response.json()["steps"]
-    required = ["mosquitto", "meteor-bridge"] if catalog()[slug].requires.apps else []
+    # meteor-bridge needs the broker, so the broker always comes first.
+    needs = set(catalog()[slug].requires.apps)
+    required = [app for app in ("mosquitto", "meteor-bridge") if app in needs or (needs and app == "mosquitto")]
     assert [step["app"] for step in steps] == [*required, slug]
 
     secrets = DeploymentSecrets(db_session, settings)
@@ -174,6 +176,26 @@ def _install_and_run(client, db_session, object_storage, projects, tmp_path, mon
             path.chmod(0o755 if path.is_dir() else 0o644)
         (folder / ".env").chmod(0o600)
         docker("compose", "-p", artifact.name, *files, "up", "-d", "--quiet-pull", cwd=folder)
+        _wait_healthy(artifact.name, folder)
+
+
+def _wait_healthy(project: str, folder: Path, seconds: int = 420) -> None:
+    """Wait until every container runs and passes its own check, as the agent does before a Deploy counts."""
+    deadline = time.monotonic() + seconds
+    waiting = ["no container"]
+    while time.monotonic() < deadline:
+        lines = docker("compose", "-p", project, "ps", "-a", "--format", "json", cwd=folder).stdout.splitlines()
+        rows = [json.loads(line) for line in lines]
+        waiting = [
+            f"{row['Service']}: {row['State']} {row['Health']}".strip()
+            for row in rows
+            if row["State"] != "running" or row["Health"] not in ("", "healthy")
+        ]
+        if rows and not waiting:
+            return
+        time.sleep(3)
+    logs = docker("compose", "-p", project, "logs", "--no-color", "--tail", "60", cwd=folder, check=False)
+    raise AssertionError(f"{project} did not become healthy ({', '.join(waiting)}):\n{logs.stdout}{logs.stderr}")
 
 
 def _telemetry(messages_file: Path, stream: str, seconds: int = 240) -> list[dict]:
@@ -190,6 +212,31 @@ def _telemetry(messages_file: Path, stream: str, seconds: int = 240) -> list[dic
                 return found
         time.sleep(3)
     return found
+
+
+@pytest.mark.parametrize("slug", ["home-assistant", "influxdb", "node-red", "uptime-kuma"])
+def test_app_installs_and_runs(
+    slug: str,
+    client: TestClient,
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    device_host,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The apps without a test of their own below: healthy, and the web page answers."""
+    projects, _, _ = device_host
+    sample = json.loads((CATALOG_DIR / slug / "test" / "sample-config.json").read_text())
+    _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, slug, sample)
+    web = catalog()[slug].web
+    if web is None:
+        return
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{web.port}/", timeout=20) as response:
+            status = response.status
+    except urllib.error.HTTPError as err:
+        status = err.code
+    assert status in (200, 401), f"the web page answered {status}"
 
 
 def test_modbus_values_reach_meteorcloud(

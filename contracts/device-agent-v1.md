@@ -161,7 +161,9 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    `X-Checksum-SHA256`, or `302` with `Location` and `X-Checksum-SHA256`. The agent follows the redirect
    **without** the Authorization header, refuses `http` after `https`, and checks the SHA-256 (and the
    signed `artifact_sha256`).
-4. Progress and results go in `software_report`: `sync_status` `updating` (with `progress_percent`),
+4. Progress and results go in `software_report`: `sync_status` `updating` (with `progress_percent`, and
+   `phase` `downloading`, `installing` or `verifying`; `verifying` with `health` `healthy` means the
+   workload answers and its app address may open while the agent goes on watching it),
    `in_sync`, `failed` (with `last_error`), `rolled_back`; `health` `unknown` / `healthy` / `unhealthy`.
    `revision` (new in v1, additive) is the item's revision: a result for an older one than desired does
    not change the status of the newer deploy. The agent refuses an item older than the revision it applied

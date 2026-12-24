@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -110,6 +111,37 @@ func TestOutcomesAreSentAtOnceAndKeptUntilAccepted(t *testing.T) {
 	e.cycle()
 	if r := e.pending()["demo-app"]; r["installed_deployment_id"] != rel2 {
 		t.Fatalf("outcome lost when the send failed: %v", e.pending())
+	}
+}
+
+func TestProgressSaysWhereAnInstallIs(t *testing.T) {
+	e := newEnv(t)
+	gate := map[string]any{"timeout_seconds": 6, "stable_seconds": 2}
+	e.desire(dockerItem(rel1, "1", 1, map[string]any{"image": "nginx", "health_check": gate}))
+	e.cycle()
+	want := []string{"1 installing/unknown", "1 verifying/unknown", "1 verifying/healthy"}
+	if got := e.phases(); !slices.Equal(got, want) {
+		t.Fatalf("phases %v, want %v", got, want)
+	}
+}
+
+func TestAnOutcomeDoesNotWaitForTheNextInstall(t *testing.T) {
+	e := newEnv(t)
+	second := dockerItem(rel2, "1", 1, map[string]any{"image": "nginx"})
+	second["workload_key"] = "second-app"
+	e.desire(dockerItem(rel1, "1", 1, map[string]any{"image": "nginx"}), second)
+	e.cycle()
+	var order []string
+	for _, c := range e.cp.Calls("POST", "/api/v1/agent/heartbeat") {
+		list, _ := c.Body["software_report"].([]any)
+		for _, r := range list {
+			m := r.(map[string]any)
+			order = append(order, fmt.Sprintf("%v %v", m["workload_key"], m["sync_status"]))
+		}
+	}
+	want := []string{"demo-app updating", "demo-app in_sync", "second-app updating", "second-app in_sync"}
+	if !slices.Equal(order, want) {
+		t.Fatalf("sent %v, want %v", order, want)
 	}
 }
 
