@@ -122,9 +122,9 @@ app.kubernetes.io/component: {{ .component }}
 {{- if and (include "meteorcloud.filesystemRWO" .) (gt (int $v.backend.replicaCount) 1) }}
 {{- fail "backend.replicaCount > 1 needs objectStorage.provider=s3 or a ReadWriteMany filesystem volume" }}
 {{- end }}
-{{- if $v.registry.enabled }}
-{{- if or (not $v.registry.host) (not $v.config.publicUrl) (not $v.ingress.enabled) }}
-{{- fail "registry.enabled needs registry.host, config.publicUrl and ingress.enabled" }}
+{{- if and $v.registry.enabled $v.registry.host }}
+{{- if or (not $v.config.publicUrl) (not $v.ingress.enabled) }}
+{{- fail "registry.host needs config.publicUrl and ingress.enabled (or registry.enabled=false)" }}
 {{- end }}
 {{- if and (gt (int $v.registry.replicaCount) 1) (eq $v.objectStorage.provider "filesystem") }}
 {{- fail "registry.replicaCount > 1 needs objectStorage.provider=s3" }}

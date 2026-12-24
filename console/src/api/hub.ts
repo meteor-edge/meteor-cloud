@@ -141,8 +141,11 @@ export function installHubApp(
   slug: string,
   deviceId: string,
   values: Record<string, unknown>,
-  /** A web address for the app's page; leave out for the app's default (or as it is). */
-  web?: { enabled: boolean; hostname?: string },
+  /**
+   * A web address for the app's page; leave out for the app's default (or as it is). ``name`` is
+   * only the first part: the device's public ID and the apps domain are added on the server.
+   */
+  web?: { enabled: boolean; hostname?: string; name?: string },
 ): Promise<HubInstall> {
   return apiRequest<HubInstall>(
     `${base(organizationId)}/apps/${encodeURIComponent(slug)}/install`,
@@ -151,7 +154,13 @@ export function installHubApp(
       body: {
         device_id: deviceId,
         values,
-        ...(web ? { web: web.enabled, web_hostname: web.hostname?.trim() || null } : {}),
+        ...(web
+          ? {
+              web: web.enabled,
+              web_hostname: web.hostname?.trim() || null,
+              ...(web.name?.trim() ? { web_name: web.name.trim() } : {}),
+            }
+          : {}),
       },
     },
   );

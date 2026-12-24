@@ -63,7 +63,7 @@ data:
   OBJECT_STORAGE_BUCKET: {{ .bucket | quote }}
   OBJECT_STORAGE_AUTO_CREATE_BUCKET: {{ .autoCreateBucket | toString | quote }}
   {{- end }}
-  {{- if .Values.registry.enabled }}
+  {{- if and .Values.registry.enabled .Values.registry.host }}
   REGISTRY_PROVIDER: distribution
   REGISTRY_PUBLIC_HOST: {{ .Values.registry.host | quote }}
   REGISTRY_TOKEN_REALM: {{ printf "%s/api/v1/registry/token" (trimSuffix "/" .Values.config.publicUrl) | quote }}

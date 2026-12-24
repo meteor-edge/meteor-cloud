@@ -83,6 +83,9 @@ class HubInstallRequest(BaseModel):
     web: bool | None = None
     # The address to use, e.g. "home-k7m2x.example.com"; empty: the current one, else the suggested one.
     web_hostname: str | None = Field(default=None, max_length=255)
+    # Only the name part, e.g. "home": the device's public ID and the apps domain are added
+    # ("home-k7m2x.example.com"), with a number while that is taken. For installs on several devices.
+    web_name: str | None = Field(default=None, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 
 
 class HubInstallStep(BaseModel):

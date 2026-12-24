@@ -259,19 +259,30 @@ class HubService:
         values: dict[str, Any],
         web: bool | None = None,
         web_hostname: str | None = None,
+        web_name: str | None = None,
     ) -> HubInstallResponse:
         membership = self._membership(actor, organization_id, "hub.install")
         app = self._app(slug)
         if app.hidden:
             raise ValidationAppError("hub_app_not_installable", f"{app.title} is installed with the apps that need it.")
-        if app.web is None and (web or web_hostname):
+        if web_hostname and web_name:
+            raise ValidationAppError("invalid_hostname", "Give either the whole address or only its name.")
+        if app.web is None and (web or web_hostname or web_name):
             raise ValidationAppError("hub_app_has_no_web", f"{app.title} has no web page to give an address.")
         device = self._device(membership, device_id)
         if not self.hub.entries[app.slug].listed and self._installed(device, app) is None:
             # Unlisted by a platform admin: devices that run it keep it (settings, updates), no new ones.
             raise ValidationAppError("hub_app_unlisted", f"{app.title} is no longer offered for new installs.")
         return self._install(
-            actor, membership, app, device, values, action="hub.install", web=web, web_hostname=web_hostname
+            actor,
+            membership,
+            app,
+            device,
+            values,
+            action="hub.install",
+            web=web,
+            web_hostname=web_hostname,
+            web_name=web_name,
         )
 
     def update(self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, slug: str) -> HubInstallResponse:
@@ -420,6 +431,7 @@ class HubService:
         action: str,
         web: bool | None = None,
         web_hostname: str | None = None,
+        web_name: str | None = None,
     ) -> HubInstallResponse:
         organization_id = membership.organization_id
         if self.hub.entries[app.slug].published:
@@ -429,7 +441,7 @@ class HubService:
             )
             if locked is None:
                 raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
-        endpoint = self._web_endpoint(membership, app, device, web, web_hostname)
+        endpoint = self._web_endpoint(membership, app, device, web, web_hostname, web_name)
         self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
         reason = self._unfit_reason(app, device)
         if reason is not None:
@@ -613,6 +625,7 @@ class HubService:
         device: Device,
         web: bool | None,
         hostname: str | None,
+        name: str | None = None,
     ) -> EndpointSpec | None:
         """The web address to set with the app's Deploy, checked before anything is ordered.
 
@@ -624,9 +637,9 @@ class HubService:
             return None
         current = self._current_endpoint(device, app)
         live = current is not None and current.enabled
-        asked = web is True or bool(hostname)
+        asked = web is True or bool(hostname) or bool(name)
         if web is None:
-            web = live or bool(hostname) or (current is None and not app.web.default_off)
+            web = live or bool(hostname) or bool(name) or (current is None and not app.web.default_off)
         if not web:
             return None
         permission = "endpoint.update" if current is not None else "endpoint.create"
@@ -639,7 +652,15 @@ class HubService:
         from app.endpoints.validation import HostnameRejected
 
         endpoints = EndpointService(self.session)
-        if hostname:
+        if name:
+            # Only the name: <name>-<public ID>.<domain>, the current address when it already is
+            # that, else with a number added while it is taken (an install on many devices).
+            hostname = endpoints.name_hostname(device=device, name=name, current=current)
+            if not hostname:
+                raise ValidationAppError(
+                    "invalid_hostname", f"No free address starts with {name}; choose another name."
+                )
+        elif hostname:
             try:
                 hostname = endpoints.validate_device_hostname(hostname, device=device)
             except HostnameRejected as exc:

@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMyAccess } from "@/api/access";
-import { listDevices } from "@/api/fleet";
+import { listDeviceGroups, listDevices, suggestHostname } from "@/api/fleet";
 import {
   getHubApp,
   getHubInstalled,
@@ -19,13 +19,18 @@ import {
   type HubApp,
   type HubAppDetail,
 } from "@/api/hub";
+import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import { HubAppPage } from "@/pages/hub/HubAppPage";
 import { HubPage } from "@/pages/hub/HubPage";
 
 vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ token: "test-token" }) }));
 vi.mock("@/api/organizations", () => ({ getOrganization: vi.fn() }));
-vi.mock("@/api/fleet", () => ({ listDevices: vi.fn() }));
+vi.mock("@/api/fleet", () => ({
+  listDevices: vi.fn(),
+  listDeviceGroups: vi.fn(),
+  suggestHostname: vi.fn(),
+}));
 vi.mock("@/api/access", () => ({ getMyAccess: vi.fn() }));
 vi.mock("@/api/hub", () => ({
   listHubApps: vi.fn(),
@@ -142,6 +147,14 @@ beforeEach(() => {
     page: 1,
     page_size: 100,
   } as never);
+  vi.mocked(listDeviceGroups).mockResolvedValue([]);
+  vi.mocked(suggestHostname).mockResolvedValue({
+    apps_domain: "example.com",
+    name: "thingsboard-gateway",
+    hostname: "thingsboard-gateway-k7m2x.example.com",
+    available: true,
+    device_public_id: "k7m2x",
+  });
 });
 
 describe("MeteorHub page", () => {
@@ -232,6 +245,9 @@ describe("MeteorHub installed apps", () => {
     expect(within(dialog).getByLabelText(/API key/)).toHaveAttribute(
       "placeholder",
       "Unchanged (type to replace)",
+    );
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Save and install" })).toBeEnabled(),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Save and install" }));
     await waitFor(() =>
@@ -351,10 +367,12 @@ describe("MeteorHub app page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install" }));
 
     const dialog = screen.getByRole("dialog");
-    await within(dialog).findByRole("option", { name: "pi-1" });
-    fireEvent.change(within(dialog).getByLabelText("Device"), { target: { value: "d1" } });
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: "pi-1" }));
     await waitFor(() =>
       expect(previewHubApp).toHaveBeenCalledWith("test-token", "o1", "thingsboard-gateway", ["d1"]),
+    );
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Install" })).toBeEnabled(),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Install" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
@@ -422,15 +440,16 @@ describe("MeteorHub app page", () => {
     expect(await screen.findByText(/One per device type \(jetson, standard\)/)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Install" }));
     const dialog = screen.getByRole("dialog");
-    await within(dialog).findByRole("option", { name: "pi-1" });
-    fireEvent.change(within(dialog).getByLabelText("Device"), { target: { value: "d1" } });
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: "pi-1" }));
     expect(await within(dialog).findByText(/gets the/)).toHaveTextContent(
       "pi-1 gets the jetson build.",
     );
     expect(within(dialog).getByLabelText("Give it a web address")).toBeChecked();
-    fireEvent.change(within(dialog).getByLabelText("Address (optional)"), {
-      target: { value: "plant-k7m2x.example.com" },
-    });
+    const address = within(dialog).getByLabelText("Address");
+    await waitFor(() => expect(address).toHaveValue("thingsboard-gateway"));
+    expect(within(dialog).getByText("-k7m2x.example.com")).toBeInTheDocument();
+    expect(within(dialog).getByText(/forwards to port 8088 on the device/)).toBeInTheDocument();
+    fireEvent.change(address, { target: { value: "plant" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Install" }));
     await waitFor(() =>
       expect(installHubApp).toHaveBeenCalledWith(
@@ -441,10 +460,64 @@ describe("MeteorHub app page", () => {
         {},
         {
           enabled: true,
-          hostname: "plant-k7m2x.example.com",
+          name: "plant",
         },
       ),
     );
+  });
+
+  it("installs on every device of a group, leaving out those that cannot run it", async () => {
+    vi.mocked(getHubApp).mockResolvedValue({ ...DETAIL, form: [] });
+    vi.mocked(listDeviceGroups).mockResolvedValue([
+      { id: "g1", name: "Boilers", device_count: 3 } as never,
+    ]);
+    vi.mocked(listDevices).mockImplementation(
+      async (_token, _org, params) =>
+        (params?.device_group_id
+          ? {
+              items: [
+                { id: "d1", name: "pi-1" },
+                { id: "d2", name: "pi-2" },
+                { id: "d3", name: "pi-3" },
+              ],
+              total: 3,
+              page: 1,
+              page_size: 100,
+            }
+          : { items: [{ id: "d1", name: "pi-1" }], total: 1, page: 1, page_size: 100 }) as never,
+    );
+    const fit = (id: string, can_install: boolean) => ({
+      device_id: id,
+      device_name: id.replace("d", "pi-"),
+      can_install,
+      reason: can_install ? null : `The agent on ${id.replace("d", "pi-")} is too old.`,
+      variant: null,
+      installed_version: null,
+    });
+    vi.mocked(previewHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.6-1",
+      devices: [fit("d1", true), fit("d2", true), fit("d3", false)],
+    });
+    vi.mocked(installHubApp).mockImplementation(async (_t, _o, _s, deviceId) => {
+      if (deviceId === "d2") throw new ApiError(422, "x", "pi-2 is offline.");
+      return { app: "thingsboard-gateway", device_id: deviceId, warnings: [], steps: [] };
+    });
+    renderAt("/organizations/o1/hub/thingsboard-gateway");
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(await within(dialog).findByLabelText("Add a group"), {
+      target: { value: "g1" },
+    });
+    expect(await within(dialog).findByText("3 devices chosen")).toBeInTheDocument();
+    expect(await within(dialog).findByText("The agent on pi-3 is too old.")).toBeInTheDocument();
+    const install = await within(dialog).findByRole("button", { name: "Install on 2 devices" });
+    await waitFor(() => expect(install).toBeEnabled());
+    fireEvent.click(install);
+    expect(await within(dialog).findByText(/1 of 2 devices are installing/)).toBeInTheDocument();
+    expect(within(dialog).getByText("pi-2 is offline.")).toBeInTheDocument();
+    expect(installHubApp).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(installHubApp).mock.calls.map((call) => call[3])).toEqual(["d1", "d2"]);
   });
 
   it("says why a device cannot run the app", async () => {
@@ -465,8 +538,7 @@ describe("MeteorHub app page", () => {
     renderAt("/organizations/o1/hub/thingsboard-gateway");
     fireEvent.click(await screen.findByRole("button", { name: "Install" }));
     const dialog = screen.getByRole("dialog");
-    await within(dialog).findByRole("option", { name: "pi-1" });
-    fireEvent.change(within(dialog).getByLabelText("Device"), { target: { value: "d1" } });
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: "pi-1" }));
     expect(await within(dialog).findByText(/too old/)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Install" })).toBeDisabled();
   });

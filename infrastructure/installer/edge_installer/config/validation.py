@@ -50,9 +50,9 @@ def validate_configuration(config: InstallationConfig) -> list[str]:
 
     if config.services.vpn.enabled and not config.services.cloud_app.enabled:
         errors.append("services.vpn requires services.cloud_app to be enabled")
-    if config.services.registry.enabled and not config.services.cloud_app.enabled:
+    if config.registry_enabled() and not config.services.cloud_app.enabled:
         errors.append("services.registry requires services.cloud_app to be enabled")
-    if config.services.registry.enabled:
+    if config.registry_enabled():
         public = (config.platform.public_url or "").strip()
         domain = (config.platform.domain or "").strip()
         https = public.startswith("https://") or (bool(domain) and config.network.allow_https)

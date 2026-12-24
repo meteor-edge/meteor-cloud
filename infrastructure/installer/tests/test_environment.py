@@ -166,10 +166,24 @@ def test_build_ansible_extra_vars_enables_registry() -> None:
     assert "registry_storage_bucket" not in extra
 
 
-def test_build_ansible_extra_vars_disables_registry_by_default() -> None:
+def test_registry_is_off_without_https_and_on_with_a_domain_by_default() -> None:
     config = load_configuration(EXAMPLE)
-    extra = build_ansible_extra_vars(config, _outputs())
-    assert extra["registry_enabled"] == "false"
+    assert config.services.registry.enabled is None
+    assert build_ansible_extra_vars(config, _outputs())["registry_enabled"] == "false"
+
+    # A domain given after loading (PLATFORM_DOMAIN, the prompt) still turns it on.
+    config.platform.domain = "meteor-edge.io"
+    assert config.registry_enabled() is True
+    assert build_ansible_extra_vars(config, _outputs())["registry_enabled"] == "true"
+
+    config.services.registry.enabled = False
+    assert build_ansible_extra_vars(config, _outputs())["registry_enabled"] == "false"
+
+    # An https URL behind the operator's own proxy, without a domain or registry host: stays off.
+    config.services.registry.enabled = None
+    config.platform.domain = None
+    config.platform.public_url = "https://fleet.internal"
+    assert config.registry_enabled() is False
 
 
 def test_build_ansible_extra_vars_enables_device_history_with_mqtt() -> None:

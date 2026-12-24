@@ -62,6 +62,7 @@ def install(
         values=payload.values,
         web=payload.web,
         web_hostname=payload.web_hostname,
+        web_name=payload.web_name,
     )
 
 

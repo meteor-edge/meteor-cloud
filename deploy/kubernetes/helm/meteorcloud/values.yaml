@@ -221,12 +221,14 @@ objectStorage:
     accessKeyId: ""
     secretAccessKey: ""
 
-# --- Container registry (optional, docs/registry.md) ------------------------
+# --- Container registry (docs/registry.md) ------------------------
 # CNCF Distribution. Images go to objectStorage above: a claim of their own
 # (filesystem), or S3 in registry.s3.bucket (empty: the artifact bucket, under prefix).
 registry:
-  enabled: false
+  # On by default once host is set; false turns it off.
+  enabled: true
   # Host name people push to, e.g. registry.example.com. Needs ingress.enabled and config.publicUrl.
+  # Empty: no registry.
   host: ""
   image:
     repository: registry
