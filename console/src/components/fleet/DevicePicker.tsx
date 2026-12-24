@@ -214,7 +214,8 @@ export function DevicePicker({
                 type="search"
                 aria-label={label}
                 aria-controls={listId}
-                placeholder="Search by name, hostname, serial or MAC"
+                placeholder="Search devices"
+                title="Search by name, hostname, serial number or MAC address"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 className="h-8 w-full rounded-md border border-input bg-field pl-8 pr-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -302,7 +303,7 @@ export function DevicePicker({
                         }
                       }}
                       className={cn(
-                        "flex cursor-pointer items-center gap-3 px-3 py-2 text-sm outline-none hover:bg-secondary focus-visible:bg-secondary",
+                        "flex cursor-pointer items-center gap-3 px-3 py-1.5 text-sm outline-none hover:bg-secondary focus-visible:bg-secondary",
                         on && "bg-primary/10",
                       )}
                     >
