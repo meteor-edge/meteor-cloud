@@ -19,12 +19,51 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-function Fact({ label, value }: { label: string; value: React.ReactNode }) {
+/** A label and its value. Long text stays on one line, cut with …; hover shows it whole. */
+function Fact({
+  label,
+  value,
+  wide = false,
+}: {
+  label: string;
+  value: React.ReactNode;
+  wide?: boolean;
+}) {
+  const text = typeof value === "string" ? value : undefined;
   return (
-    <div className="min-w-0">
+    <div className={cn("min-w-0", wide && "sm:col-span-2")}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="break-words text-sm">{value || "—"}</dd>
+      <dd className={cn("text-sm", text !== undefined && "truncate")} title={text || undefined}>
+        {value || "—"}
+      </dd>
     </div>
+  );
+}
+
+/** ``repo/app:1.2@sha256:…`` → ``repo/app:1.2``: the digest is shown on hover. */
+function shortImage(image: string): string {
+  const at = image.indexOf("@sha256:");
+  return at > 0 ? image.slice(0, at) : image;
+}
+
+/** Text cut to one line with …, whole on hover. */
+function Cut({ text, className }: { text: string; className?: string }) {
+  return (
+    <span className={cn("block truncate", className)} title={text}>
+      {text}
+    </span>
+  );
+}
+
+/** A part most people do not need: closed until opened. */
+function More({ summary, children }: { summary: string; children: React.ReactNode }) {
+  return (
+    <details className="group rounded-md border border-border">
+      <summary className="cursor-pointer select-none px-3 py-2 text-sm text-muted-foreground hover:text-foreground">
+        {summary}
+      </summary>
+      <div className="border-t border-border p-3">{children}</div>
+    </details>
   );
 }
 
@@ -72,20 +111,19 @@ function ContainerTable({
   now: number;
   live: boolean;
 }) {
-  const heads = [
-    "Name",
-    "Image",
-    "Status",
-    "Created",
-    "Ports",
-    "CPU",
-    "Memory",
-    "Processes",
-    "Disk",
-  ];
+  const heads = ["Name", "Image", "Status", "Ports", "CPU", "Memory", "Disk"];
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[820px] text-left text-sm">
+      <table className="w-full min-w-[720px] table-fixed text-left text-sm">
+        <colgroup>
+          <col className="w-[20%]" />
+          <col className="w-[24%]" />
+          <col className="w-[16%]" />
+          <col className="w-[16%]" />
+          <col className="w-[8%]" />
+          <col className="w-[8%]" />
+          <col className="w-[8%]" />
+        </colgroup>
         <thead className="text-xs text-muted-foreground">
           <tr>
             {heads.map((head) => (
@@ -99,33 +137,46 @@ function ContainerTable({
           {containers.map((c) => {
             const created = c.created_at ? ago(c.created_at, now) : null;
             return (
-              <tr key={c.id || c.name} className="border-t border-border align-top tabular-nums">
-                <td className="py-1.5 pr-3 font-medium">{c.name}</td>
-                <td className="break-all py-1.5 pr-3">{c.image || "—"}</td>
+              <tr key={c.id || c.name} className="border-t border-border tabular-nums">
+                <td className="py-1.5 pr-3 font-medium">
+                  <Cut text={c.name} />
+                </td>
+                <td className="py-1.5 pr-3 text-muted-foreground">
+                  {c.image ? (
+                    <span className="block truncate" title={c.image}>
+                      {shortImage(c.image)}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
+                </td>
                 <td
                   className={cn(
                     "py-1.5 pr-3",
                     c.running && c.health !== "unhealthy" ? "text-aurora" : "text-ember",
                   )}
                 >
-                  {status(c, now, live)}
+                  <span
+                    className="block truncate"
+                    title={created ? `Created ${created} ago` : undefined}
+                  >
+                    {status(c, now, live)}
+                  </span>
                 </td>
-                <td className="whitespace-nowrap py-1.5 pr-3">
-                  {created ? `${created} ago` : "—"}
+                <td className="py-1.5 pr-3">
+                  <Cut text={ports(c) || "—"} />
                 </td>
-                <td className="py-1.5 pr-3">{ports(c) || "—"}</td>
                 <td className="py-1.5 pr-3">
                   {c.stats ? `${c.stats.cpu_percent.toFixed(1)}%` : "—"}
                 </td>
-                <td className="whitespace-nowrap py-1.5 pr-3">
+                <td className="truncate py-1.5 pr-3">
                   {!c.stats
                     ? "—"
                     : c.stats.memory_bytes > 0
                       ? formatBytes(c.stats.memory_bytes)
                       : "Not measured"}
                 </td>
-                <td className="py-1.5 pr-3">{c.stats ? c.stats.pids : "—"}</td>
-                <td className="whitespace-nowrap py-1.5">
+                <td className="truncate py-1.5">
                   {c.size_rw != null ? formatBytes(c.size_rw) : "—"}
                 </td>
               </tr>
@@ -236,10 +287,10 @@ function Resources({ software }: { software: DeviceSoftwareDetail }) {
         )}
       </dl>
       {disk && disk.items.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-sm text-muted-foreground">
-            Docker storage on this device, all software: {formatBytes(reclaimable)} reclaimable, as
-            Docker counts it. Measured {time(disk.taken_at)}.
+        <More summary={`Docker storage on this device (${formatBytes(reclaimable)} reclaimable)`}>
+          <p className="mb-2 text-sm text-muted-foreground">
+            All software on this device: {formatBytes(reclaimable)} reclaimable, as Docker counts
+            it. Measured {time(disk.taken_at)}.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -265,7 +316,7 @@ function Resources({ software }: { software: DeviceSoftwareDetail }) {
               </tbody>
             </table>
           </div>
-        </div>
+        </More>
       )}
     </Panel>
   );
@@ -287,9 +338,9 @@ function ContainerCard({
     <li className="space-y-3 rounded-md border border-border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="break-words font-medium">{container.service || container.name}</p>
+          <Cut text={container.service || container.name} className="font-medium" />
           {container.service && (
-            <p className="break-words text-xs text-muted-foreground">{container.name}</p>
+            <Cut text={container.name} className="text-xs text-muted-foreground" />
           )}
         </div>
         <p
@@ -307,7 +358,12 @@ function ContainerCard({
       </div>
       {container.stats && <Usage container={container} stats={container.stats} />}
       <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Fact label="Image" value={container.image} />
+        <div className="min-w-0">
+          <dt className="text-xs text-muted-foreground">Image</dt>
+          <dd className="truncate text-sm" title={container.image}>
+            {shortImage(container.image) || "—"}
+          </dd>
+        </div>
         <Fact label="Started" value={time(container.started_at)} />
         <Fact label="Restarts" value={String(container.restarts)} />
         {!container.running && (
@@ -324,14 +380,17 @@ function ContainerCard({
         {container.mounts.length > 0 && (
           <Fact
             label="Mounts"
+            wide
             value={
               <ul>
-                {container.mounts.map((m) => (
-                  <li key={m.destination}>
-                    {m.name || m.source || m.type} → {m.destination}
-                    {m.rw ? "" : " (read-only)"}
-                  </li>
-                ))}
+                {container.mounts.map((m) => {
+                  const mount = `${m.name || m.source || m.type} → ${m.destination}${m.rw ? "" : " (read-only)"}`;
+                  return (
+                    <li key={m.destination}>
+                      <Cut text={mount} />
+                    </li>
+                  );
+                })}
               </ul>
             }
           />
@@ -452,58 +511,69 @@ export function SoftwareOverview({
           </dl>
         </Panel>
       )}
-      {snapshot.volumes.length > 0 && (
-        <Panel title="Volumes">
-          <ul className="space-y-1 text-sm">
-            {snapshot.volumes.map((v) => (
-              <li key={v.name} className="break-words">
-                {v.name}{" "}
-                <span className="text-muted-foreground">
-                  {v.driver}
-                  {v.size != null ? ` · ${formatBytes(v.size)}` : ""}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
-      {snapshot.networks.length > 0 && (
-        <Panel title="Networks">
-          <ul className="space-y-1 text-sm">
-            {snapshot.networks.map((n) => (
-              <li key={n.name} className="break-words">
-                {n.name}{" "}
-                <span className="text-muted-foreground">
-                  {[
-                    n.driver,
-                    n.scope,
-                    n.internal ? "internal" : "",
-                    n.subnets.join(", "),
-                    n.gateways.length > 0 ? `gateway ${n.gateways.join(", ")}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
-      {snapshot.images.length > 0 && (
-        <Panel title="Images">
-          <ul className="space-y-2 text-sm">
-            {snapshot.images.map((i) => (
-              <li key={i.id} className="break-all">
-                {i.tags.join(", ") || i.id}{" "}
-                <span className="text-muted-foreground">
-                  {formatBytes(i.size)} · built {time(i.created)}
-                </span>
-                {i.digests.length > 0 && (
-                  <p className="text-xs text-muted-foreground">{i.digests.join(", ")}</p>
-                )}
-              </li>
-            ))}
-          </ul>
+      {(snapshot.volumes.length > 0 ||
+        snapshot.networks.length > 0 ||
+        snapshot.images.length > 0) && (
+        <Panel title="Storage and network">
+          <div className="space-y-2">
+            {snapshot.volumes.length > 0 && (
+              <More summary={`Volumes (${snapshot.volumes.length})`}>
+                <ul className="space-y-1 text-sm">
+                  {snapshot.volumes.map((v) => (
+                    <li key={v.name} className="flex min-w-0 items-baseline gap-2">
+                      <Cut text={v.name} className="min-w-0" />
+                      <span className="shrink-0 text-muted-foreground">
+                        {v.driver}
+                        {v.size != null ? ` · ${formatBytes(v.size)}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </More>
+            )}
+            {snapshot.networks.length > 0 && (
+              <More summary={`Networks (${snapshot.networks.length})`}>
+                <ul className="space-y-1 text-sm">
+                  {snapshot.networks.map((n) => {
+                    const facts = [
+                      n.driver,
+                      n.scope,
+                      n.internal ? "internal" : "",
+                      n.subnets.join(", "),
+                      n.gateways.length > 0 ? `gateway ${n.gateways.join(", ")}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <li key={n.name} className="flex min-w-0 items-baseline gap-2">
+                        <Cut text={n.name} className="min-w-0 shrink-0 max-w-[50%]" />
+                        <Cut text={facts} className="min-w-0 text-muted-foreground" />
+                      </li>
+                    );
+                  })}
+                </ul>
+              </More>
+            )}
+            {snapshot.images.length > 0 && (
+              <More summary={`Images (${snapshot.images.length})`}>
+                <ul className="space-y-1 text-sm">
+                  {snapshot.images.map((i) => (
+                    <li key={i.id} className="flex min-w-0 items-baseline gap-2">
+                      <span
+                        className="min-w-0 truncate"
+                        title={[i.tags.join(", ") || i.id, ...i.digests].join("\n")}
+                      >
+                        {i.tags.join(", ") || i.id}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground">
+                        {formatBytes(i.size)} · built {time(i.created)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </More>
+            )}
+          </div>
         </Panel>
       )}
     </div>

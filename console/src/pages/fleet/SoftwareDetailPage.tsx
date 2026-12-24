@@ -9,6 +9,7 @@ import {
   listEndpoints,
   listSoftwareActions,
   orderSoftwareAction,
+  type DeviceSoftwareDetail,
   type SoftwareAction,
   type SoftwareActionKind,
 } from "@/api/fleet";
@@ -45,6 +46,25 @@ const STATE_LABELS: Record<SoftwareAction["state"], string> = {
 };
 
 /** One workload on one device: what runs, its health over time, logs, and restart / stop / start. */
+/** The Deploy this software came from: its page has Rollback, Uninstall and Deploy again. */
+function DeployOf({
+  organizationId,
+  summary,
+}: {
+  organizationId: string;
+  summary: NonNullable<DeviceSoftwareDetail["desired"]>;
+}) {
+  return (
+    <Link
+      to={`/organizations/${organizationId}/deployments/${summary.deployment_id}`}
+      title="Open this Deploy to roll back, uninstall or deploy again"
+      className="text-link hover:underline"
+    >
+      Deploy {summary.deployment_name || `${summary.name} ${summary.version}`}
+    </Link>
+  );
+}
+
 export function SoftwareDetailPage() {
   const { organizationId = "", deviceId = "", softwareId = "" } = useParams();
   const { token } = useAuth();
@@ -249,6 +269,15 @@ export function SoftwareDetailPage() {
             ? ` · wants ${software.desired.name} ${software.desired.version}`
             : ""}
           {software.snapshot_at ? ` · seen ${formatRelativeTime(software.snapshot_at)}` : ""}
+          {(software.desired ?? software.installed) && (
+            <>
+              {" · "}
+              <DeployOf
+                organizationId={organizationId}
+                summary={(software.desired ?? software.installed)!}
+              />
+            </>
+          )}
         </p>
         {(endpointsQuery.data ?? [])
           .filter(

@@ -187,6 +187,14 @@ describe("SoftwareDetailPage", () => {
     window.confirm = vi.fn(() => true);
   });
 
+  it("links the Deploy it came from, for rollback or uninstall", async () => {
+    renderPage();
+    expect(await screen.findByRole("link", { name: "Deploy shop 2.0" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-1",
+    );
+  });
+
   it("shows the public URL when this workload has one", async () => {
     vi.mocked(listEndpoints).mockResolvedValue([
       {
@@ -227,7 +235,9 @@ describe("SoftwareDetailPage", () => {
     renderPage();
     const link = await screen.findByRole("link", { name: "https://shop.kiosk.acme.example.com" });
     expect(link).toHaveAttribute("href", "https://shop.kiosk.acme.example.com");
-    expect(screen.queryByRole("link", { name: "https://other.example.com" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "https://other.example.com" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows services and volumes and stops one service after asking", async () => {
