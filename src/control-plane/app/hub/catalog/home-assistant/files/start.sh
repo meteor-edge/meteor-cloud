@@ -4,6 +4,6 @@
 # create the owner account.
 set -eu
 python3 /meteor/meteor_owner.py
-# Home Assistant and its integrations never see the password.
-unset WEB_PASSWORD
+# Home Assistant and its integrations never see the passwords.
+unset WEB_PASSWORD LOCAL_MQTT_PASSWORD
 exec /init

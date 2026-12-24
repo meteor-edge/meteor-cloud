@@ -20,5 +20,5 @@ Open the app's web page from Installed apps (give it a web address when you inst
 ## Notes
 
 - Installs the local broker and the MeteorCloud Bridge with it.
-- Home Assistant discovery is off. Readings and availability go to MeteorCloud; sending commands to Zigbee devices from MeteorCloud comes later.
+- Home Assistant from MeteorHub on the same device finds the paired devices by itself, through the local broker. Readings and availability go to MeteorCloud; sending commands to Zigbee devices from MeteorCloud comes later.
 - Network sticks (`tcp://…`) are not offered yet.

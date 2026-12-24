@@ -3,13 +3,13 @@ slug = "zigbee2mqtt"
 title = "Zigbee2MQTT"
 summary = "Pair Zigbee sensors, plugs and lights with a USB Zigbee stick and send their readings to MeteorCloud."
 categories = ["connectivity", "wireless", "home"]
-version = "2.14.4-1"
+version = "2.14.4-2"
 maturity = "beta"
 license = { spdx = "GPL-3.0", file = "LICENSE.md", notes = "Runs the official image unmodified, in its own container. Source: https://github.com/Koenkk/zigbee2mqtt" }
 homepage = "https://www.zigbee2mqtt.io/"
 architectures = ["amd64", "arm64", "armv7"]
 requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 256, disk_mb = 300 }
-local_bus = { user = "z2m", password_env = "ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD", acl = ["topic readwrite zigbee2mqtt/#"] }
+local_bus = { user = "z2m", password_env = "ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD", acl = ["topic readwrite zigbee2mqtt/#", "topic readwrite homeassistant/#"] }
 data = { profile = "zigbee2mqtt" }
 web = { service = "zigbee2mqtt", port = 8080, label = "Open Zigbee2MQTT", login = "app" }
 upstream = { registry = "docker.io", repository = "koenkk/zigbee2mqtt", tag_pattern = '^\d+\.\d+\.\d+$', track = "minor", notes = "https://github.com/Koenkk/zigbee2mqtt/releases" }
@@ -77,4 +77,4 @@ ZIGBEE2MQTT_CONFIG_FRONTEND_PORT = "8080"
 ZIGBEE2MQTT_CONFIG_FRONTEND_AUTH_TOKEN = "${WEB_PASSWORD}"
 ZIGBEE2MQTT_CONFIG_ADVANCED_OUTPUT = "json"
 ZIGBEE2MQTT_CONFIG_AVAILABILITY_ENABLED = "true"
-ZIGBEE2MQTT_CONFIG_HOMEASSISTANT_ENABLED = "false"
+ZIGBEE2MQTT_CONFIG_HOMEASSISTANT_ENABLED = "true"
