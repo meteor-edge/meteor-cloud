@@ -301,6 +301,16 @@ def test_an_empty_command_is_kept_and_rendered() -> None:
     assert rendered["a"]["command"] == [] and "command" not in rendered["b"]
 
 
+def test_an_entrypoint_is_rendered_before_the_command() -> None:
+    spec = validate_artifact_spec(
+        ArtifactKind.DOCKER_COMPOSE,
+        {"project_name": "p", "services": [{"name": "a", "image": "x", "entrypoint": ["sh"], "command": ["/s.sh"]}]},
+    )
+    rendered = compose_document(spec)["services"]["a"]
+    assert list(rendered)[:3] == ["image", "entrypoint", "command"]
+    assert rendered["entrypoint"] == ["sh"] and rendered["command"] == ["/s.sh"]
+
+
 def test_plain_text_secrets_are_flagged_but_references_are_not() -> None:
     spec = {
         "env": {"DB_PASSWORD": "hunter2"},

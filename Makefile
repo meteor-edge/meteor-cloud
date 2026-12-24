@@ -234,7 +234,7 @@ data-api-test: ## Run data plane (Go) tests; DATAPLANE_TEST_DATABASE_URL, DATAPL
 bridge-test: ## Run MeteorHub Bridge (Go) tests; BRIDGE_TEST_MQTT_URL (e.g. mqtt://127.0.0.1:1883) adds the real-broker test; on 32-bit ARM: GO_RACE=
 	cd src/device-plane/bridge && test -z "$$(gofmt -l .)" && go vet ./... && go test $(GO_RACE) ./...
 
-hub-e2e: ## MeteorHub end to end on Docker: install the ThingsBoard gateway, see a simulated Modbus device's values arrive (tests/hub-e2e)
+hub-e2e: ## MeteorHub end to end on Docker: install the ThingsBoard gateway and ChirpStack, see simulated Modbus and LoRaWAN devices' values arrive (tests/hub-e2e)
 	docker build -t meteorcloud-test/meteor-bridge:e2e src/device-plane/bridge
 	docker build -t meteorcloud-test/hub-tb-gateway:e2e src/device-plane/hub-images/tb-gateway
 	cd $(BACKEND_DIR) && HUB_E2E=1 python -m pytest -q tests/test_hub_e2e.py

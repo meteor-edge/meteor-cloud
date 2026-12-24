@@ -1,0 +1,8 @@
+# The simulated LoRaWAN gateway and sensor (lorawan_sim.py): ChirpStack's API messages only,
+# pure Python wheels (downloaded with --platform any --implementation py), installed offline.
+chirpstack-api==4.8.0 \
+    --hash=sha256:a88b6f3a6e1e091203662567fcab87d407fcc29712cf9df3b5bc0b22396be366
+protobuf==6.33.5 \
+    --hash=sha256:69915a973dd0f60f31a08b8318b73eab2bd6a392c79184b3612226b0a3f8ec02
+googleapis-common-protos==1.76.0 \
+    --hash=sha256:59e13344a9f3651aa201a03e2bee815a3bf43a4baf1f9ff8a9b62a840ce25fac
