@@ -18,7 +18,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -530,12 +530,12 @@ class HubService:
             )
             if locked is None:
                 raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
-        self._one_at_a_time(device, app)
         endpoint = self._web_endpoint(membership, app, device, web, web_hostname, web_name)
         self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
         reason = self._unfit_reason(app, device)
         if reason is not None:
             raise ValidationAppError("hub_device_unfit", reason)
+        self._one_at_a_time(device, app)
         values = self._keep_passwords(app, device, values)
 
         apps = self.hub.apps
@@ -802,15 +802,26 @@ class HubService:
     def _one_at_a_time(self, device: Device, app: HubApp) -> None:
         """One install of an app on a device at a time: a second click waits for the first, then is refused.
 
-        The device row is locked until this request commits, so two installs sent together run one
-        after the other; the second then sees the first's Deploy still running.
+        A transaction lock on (device, app) holds until this request commits, so two installs sent
+        together run one after the other, and the second reads what the first committed. Only this
+        device's own progress counts, not other devices of the same Deploy.
         """
-        self.session.scalar(select(Device.id).where(Device.id == device.id).with_for_update())
-        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        key = f"hub-install:{device.id}:{app.project_name}"
+        self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+        row = self.deployments.software_rows.get_by_workload(
+            device_id=device.id, workload_key=app.project_name, for_update=True
+        )
         if row is None or row.desired_deployment_id is None:
             return
+        on_device = self.session.scalar(
+            select(DeploymentDevice.status).where(
+                DeploymentDevice.deployment_id == row.desired_deployment_id,
+                DeploymentDevice.device_id == device.id,
+            )
+        )
         deployment = self.session.get(Deployment, row.desired_deployment_id)
-        if deployment is not None and deployment.status == "in_progress":
+        running = deployment is not None and deployment.status in {"in_progress", "paused"}
+        if running and on_device in {"pending", "queued", "updating"}:
             raise ConflictError(
                 "hub_install_in_progress",
                 f"{app.title} is already being installed on {device.name}. Wait for it to finish, or cancel its "

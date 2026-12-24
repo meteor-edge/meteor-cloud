@@ -396,6 +396,12 @@ def test_one_install_at_a_time(client: TestClient, db_session: Session, org, tes
         d for d in db_session.scalars(select(Deployment)) if db_session.get(Artifact, d.artifact_id).hub_app == GATEWAY
     ]
     assert len(app_deploys) == 1
+    # Only this device's progress counts: once it is done here, the Deploy may still run elsewhere.
+    (row,) = db_session.scalars(select(DeploymentDevice).where(DeploymentDevice.deployment_id == app_deploys[0].id))
+    row.status = "succeeded"
+    db_session.commit()
+    repaired = _install(client, organization, headers, device)
+    assert repaired.status_code == 201, repaired.text
     # Once the device is done (or the deployment cancelled), installing again works: a repair or new settings.
     _finish(db_session)
     assert _install(client, organization, headers, device).status_code == 201
