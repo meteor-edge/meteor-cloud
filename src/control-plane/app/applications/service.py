@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.applications.models import Application, ApplicationCredential
 from app.applications.schemas import (
+    SLUG_RE,
     AgentAppCredentialResponse,
     ApplicationCreate,
     ApplicationPermissions,
@@ -30,6 +31,7 @@ from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError, ValidationAppError
+from app.deployments.install import default_workload_name
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
 from app.devices.tokens import hash_token
@@ -55,6 +57,31 @@ def application_slug_from_spec(spec: dict[str, Any] | None) -> tuple[str, str] |
     if not isinstance(binding, dict) or not binding.get("application"):
         return None
     return str(binding["application"]), str(binding.get("environment") or "production")
+
+
+def default_application_slug(artifact_name: str) -> str:
+    """Application slug for a Docker or Compose artifact: ``team/Meter`` → ``meter``."""
+    slug = default_workload_name(artifact_name).replace("_", "-").replace(".", "-").strip("-")
+    if not slug or not slug[0].isalpha():
+        slug = f"app-{slug}".strip("-")
+    slug = slug[:63].strip("-")
+    if len(slug) < 2:
+        slug = f"{slug}0" if slug else "app"
+    if SLUG_RE.fullmatch(slug) is None:
+        return "app"
+    return slug
+
+
+def default_application_permissions(slug: str) -> dict[str, Any]:
+    """Least privilege for an auto-created application: only streams under its slug."""
+    pattern = f"{slug}.**"
+    return {
+        "publish": [pattern],
+        "subscribe": [pattern],
+        "read": [pattern],
+        "receive_commands": False,
+        "send_commands": [],
+    }
 
 
 class ApplicationService:
@@ -150,6 +177,73 @@ class ApplicationService:
         )
         self.session.commit()
         self.session.refresh(row)
+        return row
+
+    def ensure_for_deploy(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        slug: str,
+        artifact_name: str,
+    ) -> Application:
+        """Return the application a Deploy binds to, creating the artifact's default if needed.
+
+        Operators who can deploy may not manage applications. The default identity is
+        created here so every Docker or Compose workload can use the SDK without a
+        separate Applications step. Permissions stay scoped to ``{slug}.**``.
+        """
+        row = self.session.scalar(
+            select(Application).where(
+                Application.organization_id == organization_id,
+                Application.slug == slug,
+            )
+        )
+        if row is not None:
+            if not row.enabled:
+                raise ValidationAppError(
+                    "application_not_found",
+                    f"No enabled application named {slug}. Create it under Applications, then deploy again.",
+                )
+            return row
+        if slug != default_application_slug(artifact_name):
+            raise ValidationAppError(
+                "application_not_found",
+                f"No enabled application named {slug}. Create it under Applications, then deploy again.",
+            )
+        row = Application(
+            organization_id=organization_id,
+            slug=slug,
+            name=artifact_name.strip()[:120] or slug,
+            description="Created automatically when this app was deployed.",
+            permissions=default_application_permissions(slug),
+            created_by_user_id=actor.id,
+        )
+        try:
+            with self.session.begin_nested():
+                self.session.add(row)
+                self.session.flush()
+        except IntegrityError:
+            existing = self.session.scalar(
+                select(Application).where(
+                    Application.organization_id == organization_id,
+                    Application.slug == slug,
+                )
+            )
+            if existing is None or not existing.enabled:
+                raise ValidationAppError(
+                    "application_not_found",
+                    f"No enabled application named {slug}. Create it under Applications, then deploy again.",
+                ) from None
+            return existing
+        self.audit.record(
+            action="application.create",
+            resource_type="application",
+            actor=actor,
+            organization_id=organization_id,
+            resource_id=row.id,
+            metadata={"slug": row.slug, "source": "deploy"},
+        )
         return row
 
     def update_application(
