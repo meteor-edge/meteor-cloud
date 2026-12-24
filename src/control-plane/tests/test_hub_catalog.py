@@ -475,6 +475,9 @@ def test_home_assistant_trusts_the_web_address_proxy() -> None:
     assert done == "added use_x_forwarded_for and trusted_proxies to the http: section of configuration.yaml"
     assert script.with_proxy_trust(text)[0] == text
 
+    # The keys' own indent, not a comment's.
+    text, _ = script.with_proxy_trust("http:\n  # mine\n    server_port: 8123\n")
+    assert http(text)["server_port"] == 8123 and http(text)["use_x_forwarded_for"] is True
     # Only the missing one is added; the owner's own list is never changed.
     text, _ = script.with_proxy_trust("http:\n  trusted_proxies:\n    - 10.8.0.1\n")
     assert http(text) == {"use_x_forwarded_for": True, "trusted_proxies": ["10.8.0.1"]}

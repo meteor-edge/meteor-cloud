@@ -371,14 +371,21 @@ class HubService:
                 "hub_no_previous_version",
                 f"{device.name} has no earlier working version of {app.title} to go back to.",
             )
-        if deployment.status in {"in_progress", "paused"}:
+        # Paused is allowed: the device may already run the version that does not work.
+        if deployment.status == "in_progress":
             raise ConflictError(
                 "hub_install_in_progress",
                 f"{app.title} is still being installed on {device.name}. Wait for it to finish, then roll back.",
             )
         others = self.session.scalar(
             select(DeploymentDevice.id)
-            .where(DeploymentDevice.deployment_id == deployment.id, DeploymentDevice.device_id != device.id)
+            .where(
+                DeploymentDevice.deployment_id == deployment.id,
+                DeploymentDevice.device_id != device.id,
+                # The devices a rollback of the Deploy would move (as DeploymentService rolls back).
+                DeploymentDevice.activated_at.isnot(None),
+                DeploymentDevice.status != "skipped",
+            )
             .limit(1)
         )
         if others is not None:

@@ -71,7 +71,8 @@ def with_proxy_trust(text: str) -> tuple[str, str]:
     while end < len(lines) and (not lines[end].strip() or lines[end][:1] in " \t#"):
         end += 1
     body = lines[start + 1 : end]
-    indent = next((re.match(r"[ \t]+", line).group(0) for line in body if re.match(r"[ \t]+\S", line)), "  ")
+    key = re.compile(r"([ \t]+)[a-z_]+\s*:")
+    indent = next((match.group(1) for line in body if (match := key.match(line))), "  ")
     keys = {match.group(1) for line in body if (match := re.match(r"[ \t]+([a-z_]+)\s*:", line))}
     added = []
     if "use_x_forwarded_for" not in keys:

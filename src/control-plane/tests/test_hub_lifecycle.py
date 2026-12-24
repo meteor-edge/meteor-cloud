@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -341,12 +342,15 @@ def test_roll_back_to_the_version_before(
 
     # The same Deploy also reached another device: only its deployment page rolls it back.
     other = _device(db_session, organization, "pi-2")
-    shared = DeploymentDevice(deployment_id=failed_deployment, device_id=other.id, status="succeeded")
+    shared = DeploymentDevice(
+        deployment_id=failed_deployment, device_id=other.id, status="succeeded", activated_at=datetime.now(UTC)
+    )
     db_session.add(shared)
     db_session.commit()
     refused = client.post(rollback_url, headers=headers)
     assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_rollback_shared")
-    db_session.delete(shared)
+    # A device the Deploy skipped is not moved by a rollback, so it does not count.
+    shared.status = "skipped"
     db_session.commit()
 
     done = client.post(rollback_url, headers=headers)
