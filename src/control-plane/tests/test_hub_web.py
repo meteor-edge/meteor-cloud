@@ -128,6 +128,13 @@ def test_web_address_by_name_on_several_devices(
         assert install(device, web_name="plant").status_code == 201
     assert expected <= {row.hostname for row in _endpoints(db_session)}
     assert len(_endpoints(db_session)) == 3
+    # The manual address goes away: the app keeps plant-2 all the same, links to it keep working.
+    manual = next(row for row in _endpoints(db_session) if row.port == 9000)
+    db_session.delete(manual)
+    db_session.commit()
+    assert install(second, web_name="plant").status_code == 201
+    assert f"plant-2-{second.public_id}.meteor-edge.com" in {row.hostname for row in _endpoints(db_session)}
+    assert len(_endpoints(db_session)) == 2
 
     both = install(first, web_name="plant", web_hostname=f"plant-{first.public_id}.meteor-edge.com")
     assert (both.status_code, both.json()["error"]["code"]) == (422, "invalid_hostname")

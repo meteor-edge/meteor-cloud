@@ -166,18 +166,18 @@ class EndpointService:
 
     def name_hostname(self, *, device: Device, name: str, current: ApplicationEndpoint | None) -> str | None:
         """``<name>-<public ID>.<domain>``: ``current``'s own address when it is that, else the first free one."""
+        candidates: list[str] = []
         for number in range(1, MAX_SUGGESTION_ATTEMPTS + 1):
             try:
-                hostname = self.validate_device_hostname(
-                    self._hostname(device, app_name_label(name, number)), device=device
+                candidates.append(
+                    self.validate_device_hostname(self._hostname(device, app_name_label(name, number)), device=device)
                 )
             except HostnameRejected:  # Reserved by the site (APPS_RESERVED_NAMES).
                 continue
-            if current is not None and hostname == current.hostname:
-                return hostname  # Already this app's: installing again never moves it.
-            if self.endpoints.get_by_hostname(hostname) is None:
-                return hostname
-        return None
+        if current is not None and current.hostname in candidates:
+            # Already this app's (plant-2 too, when plant was taken then): installing again never moves it.
+            return current.hostname
+        return next((hostname for hostname in candidates if self.endpoints.get_by_hostname(hostname) is None), None)
 
     def _reject_reserved_port(self, port: int) -> None:
         # Public app routing must never front the device's SSH daemon.
