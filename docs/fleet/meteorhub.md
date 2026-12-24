@@ -20,6 +20,12 @@ On the MeteorHub page, each installed app has:
 - **Open** when it has a web address.
 - Its state, which links to the deployment, where **Rollback** returns to the version before.
 
+## Apps with a USB stick
+
+**Zigbee2MQTT** and **Z-Wave JS UI** use a USB stick on the device. The install form asks for its path; use `/dev/serial/by-id/…` (run `ls /dev/serial/by-id` on the device) so it stays the same after a restart. The device type must allow that path in its **Host access** settings under Devices, for example `/dev/serial/by-id/*` ([device types](device-types.md)). Otherwise the install is refused with `422 hub_host_access` before anything is deployed.
+
+Each Zigbee device becomes the thing `zigbee:<IEEE address>` and each Z-Wave node `zwave:<node id>`, with a stream per thing under App data. Pair or include devices on the app's own web page (give it a web address), with the password from the install form.
+
 ## What an install does
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.

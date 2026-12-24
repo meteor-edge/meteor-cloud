@@ -148,7 +148,7 @@ def test_install_brings_the_broker_and_the_bridge(
 
     # Passwords are sealed in the database and never in the stored stacks.
     logins = db_session.scalars(select(HubLocalLogin)).all()
-    assert {row.username for row in logins} == {"bridge", "tbgw"}
+    assert {row.username for row in logins} == {app.local_bus.user for app in catalog().values() if app.local_bus}
     for artifact in artifacts.values():
         stored = object_storage.objects[artifact.storage_key][0]
         for row in logins:
@@ -197,7 +197,8 @@ def test_a_second_app_install_reuses_the_broker_and_bridge(client: TestClient, d
     second = _device(db_session, organization, "pi-2")
     assert _install(client, organization, headers, second).status_code == 201
     assert len(db_session.scalars(select(Artifact).where(Artifact.hub_app == "meteor-bridge")).all()) == 1
-    assert len(db_session.scalars(select(HubLocalLogin)).all()) == 2
+    # One broker login per catalog app, made once for the organization.
+    assert len(db_session.scalars(select(HubLocalLogin)).all()) == sum(1 for a in catalog().values() if a.local_bus)
 
     installed = client.get(_url(organization, "/installed"), headers=headers).json()
     assert sorted((i["device_name"], i["app"]) for i in installed) == [

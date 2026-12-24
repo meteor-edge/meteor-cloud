@@ -11,10 +11,17 @@ func FuzzProfiles(f *testing.F) {
 	f.Add("v1/gateway/attributes", []byte(`{"d":{"a":"b"}}`))
 	f.Add("v1/gateway/connect", []byte(`{"device":"d"}`))
 	f.Add("sensors/a/state", []byte(`{"data":{"t":1},"ts":1797933600}`))
+	f.Add("zigbee2mqtt/bridge/devices", []byte(`[{"ieee_address":"0x1","friendly_name":"a"}]`))
+	f.Add("zigbee2mqtt/a", []byte(`{"temperature":1}`))
+	f.Add("zigbee2mqtt/a/availability", []byte(`offline`))
+	f.Add("zwave/5/49/0/Air_temperature", []byte(`{"propertyName":"Air temperature","value":1,"lastUpdate":1797933601000}`))
+	f.Add("zwave/5/status", []byte(`{"value":true}`))
 	tb, _ := Build("thingsboard-gateway", Settings{})
+	z2m, _ := Build("zigbee2mqtt", Settings{})
+	zw, _ := Build("zwave-js-ui", Settings{})
 	gj, _ := NewGenericJSON([]byte(`[{"filter":"sensors/+/state","protocol":"wifi","thing_id":"topic:1","values":"data","time":"ts","time_format":"unix_s"}]`))
 	f.Fuzz(func(t *testing.T, topic string, payload []byte) {
-		for _, p := range []Profile{tb, gj} {
+		for _, p := range []Profile{tb, gj, z2m, zw} {
 			msgs, err := p.Map(Input{Topic: topic, Payload: payload, Received: time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)})
 			if err != nil {
 				continue

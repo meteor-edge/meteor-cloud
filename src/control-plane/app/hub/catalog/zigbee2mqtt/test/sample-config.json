@@ -1,0 +1,5 @@
+{
+  "serial_port": "/dev/serial/by-id/usb-Example_Zigbee_Stick_0001-if00-port0",
+  "adapter": "zstack",
+  "web_password": "pair-me-123"
+}

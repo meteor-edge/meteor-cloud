@@ -1,0 +1,63 @@
+schema = 1
+slug = "zwave-js-ui"
+title = "Z-Wave JS UI"
+summary = "Include Z-Wave sensors, switches and meters with a USB Z-Wave stick and send their readings to MeteorCloud."
+categories = ["connectivity", "wireless", "home"]
+version = "11.28.1-1"
+maturity = "beta"
+license = { spdx = "MIT", file = "LICENSE.md" }
+homepage = "https://zwave-js.github.io/zwave-js-ui/"
+architectures = ["amd64", "arm64", "armv7"]
+requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 256, disk_mb = 500 }
+local_bus = { user = "zwave", password_env = "ZWAVE_MQTT_PASSWORD", acl = ["topic readwrite zwave/#"] }
+data = { profile = "zwave-js-ui" }
+web = { service = "zwave-js-ui", port = 8091, label = "Open Z-Wave JS UI", login = "app" }
+upstream = { registry = "docker.io", repository = "zwavejs/zwave-js-ui", tag_pattern = '^\d+\.\d+\.\d+$', track = "minor", notes = "https://github.com/zwave-js/zwave-js-ui/releases" }
+
+[[form]]
+name = "serial_port"
+label = "Z-Wave stick"
+help = "The stick's path on the device. Use /dev/serial/by-id/… (run ls /dev/serial/by-id on the device) so it stays the same after a restart."
+type = "string"
+required = true
+default = "/dev/ttyACM0"
+max_length = 200
+pattern = '^/dev/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'
+
+[[form]]
+name = "web_password"
+label = "Web page password"
+help = "For the user admin on Z-Wave JS UI's web page, where you include devices. Changing it here changes it there."
+type = "password"
+required = true
+max_length = 128
+
+[stack]
+local_bus = true
+health_check = { timeout_seconds = 180, stable_seconds = 30, rollback = true }
+
+# The official image, unmodified. Z-Wave JS UI keeps its settings in its store, so
+# meteor-settings.mjs writes our part of them (broker, topics, login) at every start
+# and leaves the rest (security keys, the user's own choices) as it is.
+[[stack.services]]
+name = "zwave-js-ui"
+image = "zwavejs/zwave-js-ui:11.28.1"
+image_digest = "sha256:3cb6d586b87213e376a91705ad0ad1bbf22e30189e2e26c63e3aadfce79b2f5e"
+command = ["sh", "-c", "node /meteor/meteor-settings.mjs && exec node server/bin/www"]
+networks = ["meteor-local", "default"]
+ports = ["8091:8091"]
+volumes = ["zwave-js-ui-store:/usr/src/app/store"]
+files = ["./meteor-settings.mjs:/meteor/meteor-settings.mjs:ro"]
+host_devices = [{ field = "serial_port", target = "/dev/zwave" }]
+secret_env = ["ZWAVE_MQTT_PASSWORD", "WEB_PASSWORD"]
+resources = { memory_mb = 256 }
+
+[stack.services.environment]
+TZ = "UTC"
+ZWAVE_PORT = "/dev/zwave"
+MQTT_HOST = "mosquitto"
+MQTT_USER = "zwave"
+
+[[stack.bundle]]
+path = "meteor-settings.mjs"
+source = "files/meteor-settings.mjs"
