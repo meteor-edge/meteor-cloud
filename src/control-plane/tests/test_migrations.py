@@ -95,3 +95,56 @@ def test_seeded_catalog_matches_the_application(migrations_url: str) -> None:
     assert permissions == {(p.resource, p.action, p.label, p.description) for p in PERMISSIONS}
     assert roles == {(role.key, role.name, role.description) for role in SYSTEM_ROLES}
     assert links == {(role.key, name) for role in SYSTEM_ROLES for name in role.permissions}
+
+
+def test_auto_created_applications_get_receive_commands(migrations_url: str) -> None:
+    """0004 turns on commands only for applications still exactly as a Deploy created them."""
+    _alembic(migrations_url, "upgrade", "head")
+    _alembic(migrations_url, "downgrade", "0003_assistant_connected")
+    auto = (
+        '{"publish": ["%s.**"], "subscribe": ["%s.**"], "read": ["%s.**"], '
+        '"receive_commands": false, "send_commands": []}'
+    )
+    note = "Created automatically when this app was deployed."
+    engine = create_engine(migrations_url)
+    try:
+        with engine.begin() as connection:
+            user = connection.execute(
+                text(
+                    "INSERT INTO users (id, email, full_name, password_hash) "
+                    "VALUES (gen_random_uuid(), 'm0004@example.com', 'm', 'x') RETURNING id"
+                )
+            ).scalar_one()
+            org = connection.execute(
+                text(
+                    "INSERT INTO organizations (id, name, slug, created_by_user_id) "
+                    "VALUES (gen_random_uuid(), 'm', 'm-0004', :user) RETURNING id"
+                ),
+                {"user": user},
+            ).scalar_one()
+            for slug, description, permissions in [
+                ("auto", note, auto % ("auto", "auto", "auto")),
+                ("edited", note, auto.replace('"read": ["%s.**"]', '"read": []') % ("edited", "edited")),
+                ("manual", None, auto % ("manual", "manual", "manual")),
+            ]:
+                connection.execute(
+                    text(
+                        "INSERT INTO applications (id, organization_id, slug, name, description, permissions) "
+                        "VALUES (gen_random_uuid(), :org, :slug, :slug, :description, CAST(:permissions AS jsonb))"
+                    ),
+                    {"org": org, "slug": slug, "description": description, "permissions": permissions},
+                )
+        _alembic(migrations_url, "upgrade", "head")
+        with engine.connect() as connection:
+            receives = dict(
+                connection.execute(
+                    text(
+                        "SELECT slug, (permissions->>'receive_commands')::boolean "
+                        "FROM applications WHERE organization_id = :org"
+                    ),
+                    {"org": org},
+                ).all()
+            )
+    finally:
+        engine.dispose()
+    assert receives == {"auto": True, "edited": False, "manual": False}
