@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpCircle, ExternalLink, RefreshCw, Rocket } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, Clock, ExternalLink, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fleet";
 import { AppActions } from "@/components/apps/AppActions";
 import { useDeployedApps } from "@/components/apps/useDeployedApps";
 import { osPhaseLabel } from "@/lib/osUpdate";
+import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -44,26 +45,78 @@ function deployedAt(row: DeviceSoftware): string {
   return row.desired?.deployed_at ?? row.installed?.deployed_at ?? row.created_at;
 }
 
-/** The Deploy a workload came from: its page has Rollback, Uninstall and Deploy again. */
-function DeployLink({
-  organizationId,
-  summary,
-  workload,
+/** ``2.5.13-1+62fac28a43`` → ``2.5.13-1``: the build part after ``+`` is noise in a list. */
+function shortVersion(version: string): string {
+  const plus = version.indexOf("+");
+  return plus > 0 ? version.slice(0, plus) : version;
+}
+
+/** ``2.0`` → ``v2.0``, without doubling a ``v`` the version already has. */
+function versionLabel(version: string): string {
+  const short = shortVersion(version);
+  return /^v\d/.test(short) ? short : `v${short}`;
+}
+
+/**
+ * The row's status: the rollout while it is not in sync, else the runtime health. A rollout
+ * that is not in sync still shows an app that is down or stopped. The error links to the
+ * software page, where it is shown whole.
+ */
+function RowStatus({
+  row,
+  deviceOnline,
+  detailHref,
 }: {
-  organizationId: string;
-  summary: NonNullable<DeviceSoftware["desired"]>;
-  workload: string;
+  row: DeviceSoftware;
+  deviceOnline: boolean;
+  detailHref: string;
 }) {
+  const phase = osPhaseLabel(row.phase);
+  const details = [
+    row.last_error,
+    row.reported_at ? `Reported ${formatRelativeTime(row.reported_at)}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const health = row.stopped_by_user ? (
+    <StoppedBadge />
+  ) : (
+    <HealthBadge status={row.health} stale={!deviceOnline} />
+  );
+  let badges: ReactNode;
+  if (row.sync_status !== "in_sync") {
+    const failed = row.sync_status === "failed" || row.sync_status === "rolled_back";
+    badges = (
+      <>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+            failed ? "bg-ember text-midnight" : "bg-muted text-muted-foreground",
+          )}
+        >
+          {SYNC_LABELS[row.sync_status] ?? row.sync_status}
+          {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
+        </span>
+        {(row.stopped_by_user || row.health === "unhealthy") && health}
+      </>
+    );
+  } else {
+    badges = health;
+  }
   return (
-    <Link
-      to={`/organizations/${organizationId}/deployments/${summary.deployment_id}`}
-      aria-label={`Deploy of ${workload}: ${summary.deployment_name || `${summary.name} ${summary.version}`}`}
-      title="Open this Deploy to roll back, uninstall or deploy again"
-      className="mt-1 flex items-center gap-1 text-xs text-link hover:underline"
-    >
-      <Rocket className="h-3 w-3 shrink-0" />
-      <span className="truncate">{summary.deployment_name || "Deploy"}</span>
-    </Link>
+    <span className="flex min-w-0 items-center gap-1.5" title={details || undefined}>
+      {badges}
+      {phase && <span className="shrink-0 text-xs text-muted-foreground">{phase}</span>}
+      {row.last_error && (
+        <Link
+          to={detailHref}
+          className="flex min-w-0 items-center gap-1 text-xs text-ember hover:underline"
+        >
+          <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{row.last_error}</span>
+        </Link>
+      )}
+    </span>
   );
 }
 
@@ -196,18 +249,15 @@ export function DeviceSoftwarePanel({
     <div className="space-y-4">
       {toolbar}
       <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full min-w-[720px] text-left text-sm">
+        <table className="w-full min-w-[640px] table-fixed text-left text-sm">
           <thead className="border-b border-border bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
-              <th className="px-4 py-2.5 font-medium">Workload</th>
-              <th className="px-4 py-2.5 font-medium">Version</th>
-              <th className="px-4 py-2.5 font-medium">Sync</th>
-              <th className="px-4 py-2.5 font-medium">Health</th>
-              {showActions && (
-                <th className="px-4 py-2.5 text-right font-medium">
-                  <span className="sr-only">Actions</span>
-                </th>
-              )}
+              <th className="w-[30%] px-4 py-2.5 font-medium">App</th>
+              <th className="w-[18%] px-4 py-2.5 font-medium">Version</th>
+              <th className="px-4 py-2.5 font-medium">Status</th>
+              <th className="w-[15rem] px-4 py-2.5 text-right font-medium">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -219,136 +269,122 @@ export function DeviceSoftwarePanel({
               );
               const app = apps.get(row.workload_key);
               const canUpdate = canDeploy && row.newer && row.sync_status !== "uninstalling";
-              const installedDiffers =
-                row.installed && row.installed.deployment_id !== row.desired?.deployment_id;
+              const running = row.installed ? row.installed.version : row.installed_version;
+              // The device runs another Deploy or build: show it, with the build when that is all that differs.
+              const runsOther = Boolean(
+                running &&
+                row.desired &&
+                (running !== row.desired.version ||
+                  (row.installed && row.installed.deployment_id !== row.desired.deployment_id)),
+              );
+              const runningLabel =
+                running &&
+                row.desired &&
+                shortVersion(running) === shortVersion(row.desired.version)
+                  ? running
+                  : running && versionLabel(running);
+              const detailHref = `/organizations/${organizationId}/devices/${deviceId}/software/${row.id}`;
+              const needsLogs = canViewLogs && (row.health === "unhealthy" || row.last_error);
               return (
-                <tr key={row.id} className="border-b border-border align-top last:border-0">
-                  <td className="max-w-[18rem] px-4 py-3">
-                    <Link
-                      to={`/organizations/${organizationId}/devices/${deviceId}/software/${row.id}`}
-                      className="font-medium text-link hover:underline"
-                    >
-                      {row.workload_key}
-                    </Link>
-                    {endpoints.map((endpoint) => (
-                      <div key={endpoint.id} className="mt-1 text-xs text-muted-foreground">
-                        <PublicUrlLink
-                          endpoint={endpoint}
-                          className="flex items-center gap-1 hover:text-link hover:underline"
-                        >
-                          <ExternalLink className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{endpoint.hostname}</span>
-                        </PublicUrlLink>
-                      </div>
-                    ))}
+                <tr key={row.id} className="border-b border-border last:border-0 hover:bg-muted/20">
+                  <td className="max-w-0 px-4 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Link
+                        to={detailHref}
+                        className="truncate font-medium text-link hover:underline"
+                        title={row.workload_key}
+                      >
+                        {row.workload_key}
+                      </Link>
+                      {endpoints.map((endpoint) =>
+                        httpsPending(endpoint) ? (
+                          <span
+                            key={endpoint.id}
+                            className="shrink-0 text-muted-foreground"
+                            title={httpsMessage(endpoint)}
+                          >
+                            <Clock aria-hidden className="h-3.5 w-3.5" />
+                            <span className="sr-only">{httpsMessage(endpoint)}</span>
+                          </span>
+                        ) : (
+                          <PublicUrlLink
+                            key={endpoint.id}
+                            endpoint={endpoint}
+                            className="shrink-0 text-muted-foreground hover:text-link"
+                          >
+                            <ExternalLink aria-hidden className="h-3.5 w-3.5" />
+                            <span className="sr-only">{endpoint.hostname}</span>
+                          </PublicUrlLink>
+                        ),
+                      )}
+                    </div>
                   </td>
-                  <td className="max-w-[14rem] px-4 py-3">
+                  <td className="max-w-0 px-4 py-2.5">
                     {row.desired ? (
                       <span
-                        className="rounded-full border border-border px-2 py-0.5 font-mono text-xs"
-                        title={`${row.desired.name} version ${row.desired.version}`}
+                        className="block truncate font-mono text-xs"
+                        title={`${row.desired.name} ${row.desired.version}${
+                          runsOther ? ` (device runs ${running})` : ""
+                        }`}
                       >
-                        v{row.desired.version}
+                        {versionLabel(row.desired.version)}
+                        {runsOther && (
+                          <span className="text-muted-foreground"> · runs {runningLabel}</span>
+                        )}
+                      </span>
+                    ) : running ? (
+                      <span className="block truncate font-mono text-xs" title={running}>
+                        {versionLabel(running)}
                       </span>
                     ) : (
                       <span className="text-muted-foreground">—</span>
                     )}
-                    {installedDiffers || (!row.installed && row.installed_version) ? (
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        running{" "}
-                        <span className="font-mono">
-                          {row.installed ? row.installed.version : row.installed_version}
-                        </span>
-                      </p>
-                    ) : null}
-                    {row.desired && (
-                      <DeployLink
-                        organizationId={organizationId}
-                        summary={row.desired}
-                        workload={row.workload_key}
-                      />
-                    )}
-                    {installedDiffers && (
-                      <DeployLink
-                        organizationId={organizationId}
-                        summary={row.installed!}
-                        workload={row.workload_key}
-                      />
-                    )}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3">
-                    {SYNC_LABELS[row.sync_status] ?? row.sync_status}
-                    {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
-                    {osPhaseLabel(row.phase) && (
-                      <span className="block text-xs text-muted-foreground">
-                        {osPhaseLabel(row.phase)}
-                      </span>
-                    )}
+                  <td className="max-w-0 px-4 py-2.5">
+                    <RowStatus row={row} deviceOnline={deviceOnline} detailHref={detailHref} />
                   </td>
-                  <td className="max-w-[16rem] px-4 py-3">
-                    {row.stopped_by_user ? (
-                      <StoppedBadge />
-                    ) : (
-                      <HealthBadge status={row.health} stale={!deviceOnline} />
-                    )}
-                    {row.reported_at && (
-                      <p className="mt-1 whitespace-nowrap text-xs text-muted-foreground">
-                        reported {formatRelativeTime(row.reported_at)}
-                      </p>
-                    )}
-                    {row.last_error && (
-                      <p
-                        className="mt-1 line-clamp-3 break-all text-xs text-destructive"
-                        title={row.last_error}
-                      >
-                        {row.last_error}
-                      </p>
-                    )}
-                    {canViewLogs && (row.health === "unhealthy" || row.last_error) && (
-                      <Link
-                        to={deviceLogsHref(organizationId, deviceId, {
-                          kind: row.kind,
-                          workloadKey: row.workload_key,
-                        })}
-                        className="mt-1 inline-block whitespace-nowrap text-xs text-link hover:underline"
-                      >
-                        View logs
-                      </Link>
-                    )}
+                  <td className="px-4 py-2.5">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {needsLogs && (
+                        <Link
+                          to={deviceLogsHref(organizationId, deviceId, {
+                            kind: row.kind,
+                            workloadKey: row.workload_key,
+                          })}
+                          className="text-xs text-link hover:underline"
+                        >
+                          View logs
+                        </Link>
+                      )}
+                      {canUpdate && (
+                        <Button type="button" size="sm" asChild>
+                          <Link
+                            to={updateHref(row)}
+                            aria-label={`Update ${row.workload_key} to ${row.newer!.version}`}
+                            title={
+                              row.newer!.version === row.desired?.version
+                                ? `A newer ${row.newer!.version} was pushed`
+                                : `Version ${row.newer!.version} is available`
+                            }
+                          >
+                            <ArrowUpCircle className="mr-1 h-3.5 w-3.5" />
+                            {row.newer!.version === row.desired?.version
+                              ? "Update"
+                              : `Update to ${shortVersion(row.newer!.version)}`}
+                          </Link>
+                        </Button>
+                      )}
+                      {showActions && app && (
+                        <AppActions
+                          token={token}
+                          organizationId={organizationId}
+                          deviceId={deviceId}
+                          app={app}
+                          offerImageUpdates={!canUpdate}
+                        />
+                      )}
+                    </div>
                   </td>
-                  {showActions && (
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        {canUpdate && (
-                          <Button type="button" size="sm" asChild>
-                            <Link
-                              to={updateHref(row)}
-                              aria-label={`Update ${row.workload_key} to ${row.newer!.version}`}
-                              title={
-                                row.newer!.version === row.desired?.version
-                                  ? `A newer ${row.newer!.version} was pushed`
-                                  : `Version ${row.newer!.version} is available`
-                              }
-                            >
-                              <ArrowUpCircle className="mr-1 h-3.5 w-3.5" />
-                              {row.newer!.version === row.desired?.version
-                                ? "Update"
-                                : `Update to ${row.newer!.version}`}
-                            </Link>
-                          </Button>
-                        )}
-                        {app && (
-                          <AppActions
-                            token={token}
-                            organizationId={organizationId}
-                            deviceId={deviceId}
-                            app={app}
-                            offerImageUpdates={!canUpdate}
-                          />
-                        )}
-                      </div>
-                    </td>
-                  )}
                 </tr>
               );
             })}
