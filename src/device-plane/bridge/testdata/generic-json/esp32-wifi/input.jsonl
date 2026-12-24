@@ -1,0 +1,7 @@
+{"topic": "sensors/greenhouse-1/state", "payload": {"name": "Greenhouse", "ts": 1797933600, "data": {"temperature_c": 24.1, "soil": {"moisture_pct": 31}}}, "received": "2026-12-23T10:00:01Z"}
+{"topic": "sensors/greenhouse-1/state", "payload": {"data": {"temperature_c": 24.3}}, "received": "2026-12-23T10:01:00Z"}
+{"topic": "buttons/door", "payload": {"id": "Door Button #2", "action": "single"}, "received": "2026-12-23T10:02:00Z"}
+{"topic": "sensors/x/state", "payload": {"data": "not an object"}, "received": "2026-12-23T10:03:00Z"}
+{"topic": "buttons/door", "payload": {"action": "single"}, "received": "2026-12-23T10:04:00Z"}
+{"topic": "buttons/a", "payload_text": "{\"id\": 9007199254740993, \"action\": \"single\"}", "received": "2026-12-23T10:05:00Z"}
+{"topic": "buttons/b", "payload_text": "{\"id\": 9007199254740992, \"action\": \"single\"}", "received": "2026-12-23T10:05:00Z"}

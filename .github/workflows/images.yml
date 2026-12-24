@@ -63,6 +63,8 @@ jobs:
           - { name: data-api, context: src/data-plane/go }
           - { name: mosquitto, context: src/data-plane/broker/mosquitto }
           - { name: console, context: console, build_contexts: docs=docs }
+          # Runs on devices (MeteorHub app), so it also builds for 32-bit Raspberry Pi.
+          - { name: meteor-bridge, context: src/device-plane/bridge, platforms: "linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6" }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -90,7 +92,8 @@ jobs:
         with:
           context: ${{ matrix.context }}
           build-contexts: ${{ matrix.build_contexts }}
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platforms || 'linux/amd64,linux/arm64' }}
+          build-args: VERSION=${{ steps.meta.outputs.version }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

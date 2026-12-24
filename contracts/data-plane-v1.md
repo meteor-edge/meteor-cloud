@@ -78,6 +78,37 @@ Ordering: events are ordered by `time`, then `id`. The data plane does not reord
 - **MQTT publishers have no reply channel.** A message published over MQTT that cannot be accepted is written to the dead-letter table with a reason. The broker is acknowledged (QoS 1) only after the message is stored or dead-lettered.
 - **Commands are at least once.** A command is redelivered with exponential backoff until the target acknowledges `received` or the command expires. Handlers must tolerate repeats.
 
+## Thing messages (`meteor.thing/v1`)
+
+Devices behind a gateway (Modbus, Zigbee, LoRaWAN, Wi-Fi sensors) reach the data API as ordinary messages whose `data` has one shared shape. The MeteorHub Bridge (`src/device-plane/bridge`) maps each protocol app's local MQTT messages to it and sends them with `POST /v1/messages`, so a new protocol needs no cloud change.
+
+```json
+{
+  "id": "tb-7c1d0e...",
+  "kind": "telemetry",
+  "stream": "things.modbus.boiler-1-e493ff66",
+  "time": "2026-12-23T10:00:00Z",
+  "data": {
+    "schema": "meteor.thing/v1",
+    "thing": {"key": "modbus:Boiler 1", "protocol": "modbus", "source": "thingsboard-gateway", "name": "Boiler 1"},
+    "values": {"temperature_c": 61.5, "pump_on": true},
+    "units": {"temperature_c": "Cel"}
+  }
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `stream` | `things.<protocol>.<thing segment>`: one stream per thing, so the data pages, rules and exports work per thing. An id that already is a segment is used as it is, unless it ends in `-` and 8 hex characters. Any other id is lowercased, other characters become `-` and 8 hex characters of a hash of the exact id are added (`Boiler 1` becomes `boiler-1-e493ff66`), so two things never share a stream |
+| `kind` | `telemetry` (readings) or `event` (`thing.connected`, `thing.disconnected`, `thing.attributes`, ...) in `type` |
+| `id` | Derived from the gateway device, thing, kind, type, time and values, so a repeat is reported `duplicate`. A message without its own time gets the time it reached the bridge |
+| `data.thing.key` | `<protocol>:<native id>`, unique on that gateway (Zigbee and LoRaWAN ids are unique worldwide) |
+| `data.thing.protocol` | `[a-z][a-z0-9-]{0,30}`, for example `modbus`, `zigbee`, `lorawan`, `wifi` |
+| `data.values` | Numbers, booleans, strings and nested objects. Lists are dropped |
+| `data.units`, `quality`, `link`, `raw` | Optional: units per value, `good`/`bad`/`uncertain`, radio link details, the original payload |
+
+The bridge also sends a `bridge.status` telemetry message (`kind: telemetry`) every minute (stream `bridge.status`): counts of received, spooled, uploaded, ignored, broken, rejected, expired and dropped messages, the spool size and whether the local broker is up.
+
 ## HTTP API
 
 Base: the public listener (`:8082`). All bodies are JSON. Errors:
