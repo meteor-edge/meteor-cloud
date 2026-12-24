@@ -10,7 +10,7 @@ An **application** is the identity your code runs as. It is separate from the de
 
 ## Console
 
-**Software → Applications** lists applications and lets you change stream permissions. A Docker or Compose Deploy binds itself to an application named after the artifact (creating that application if needed). The device mounts the token and sets the SDK environment; you do not copy a token onto the device.
+**Software → Applications** lists applications. Most apps need nothing there: a Docker or Compose Deploy binds itself to an application named after the artifact, creating it if needed, and the app can publish to any stream and receive commands. The device mounts the token and sets the SDK environment; you do not copy a token onto the device. **Settings** on an application turns commands off or limits its streams (under **Limit streams (advanced)**).
 
 ## Quick start
 
@@ -40,6 +40,7 @@ APP=$(curl -s $API/organizations/$ORG/applications -H "authorization: Bearer $TO
 
 ```json
 {
+  "publish_any": false,
   "publish":   ["energy.**", "alerts.*"],
   "subscribe": ["energy.**"],
   "read":      ["energy.**"],
@@ -48,7 +49,7 @@ APP=$(curl -s $API/organizations/$ORG/applications -H "authorization: Bearer $TO
 }
 ```
 
-`*` matches one name segment and a trailing `**` matches one or more. A bare `**` is refused, so no application can be granted everything by accident. `send_commands` lists application slugs of the same organization. An application with empty permissions can do nothing. Changing permissions (`PATCH .../applications/{id}`) takes effect within seconds, without new tokens.
+`publish_any: true` lets the application publish to every stream except the reserved `meteor.*`. That is safe because identity comes from the token, never the message: every stored message carries the application and device that sent it, so one app cannot pass as another, and MQTT clients may only publish under their own application and device topics. New applications from the console and from a Deploy get `publish_any: true`. `*` matches one name segment and a trailing `**` matches one or more. A bare `**` is refused, so read and subscribe can never grant everything by accident. `send_commands` lists application slugs of the same organization. An application with empty permissions can do nothing. Changing permissions (`PATCH .../applications/{id}`) takes effect within seconds, without new tokens.
 
 ## API
 
@@ -79,7 +80,7 @@ Roles: viewers read applications; operators also send commands; developers, admi
 
 ## Applications deployed to devices
 
-Every Docker or Docker Compose Deploy is bound to an application. The default slug is the artifact name (`team/meter` → `meter`). If that application does not exist, the Deploy creates it with publish, subscribe and read limited to `meter.**`, and lets it receive commands. So name your streams `meter.<something>`, or click **Edit permissions** under **Software → Applications** to add the streams the app uses (the change applies within seconds, no redeploy). A refused publish (`forbidden_stream`) names the streams the application may use. To bind a different existing application, set `meteorcloud` on the artifact spec or the Deploy overrides. `"meteorcloud": null` opts a Deploy out. A Deploy whose named application is disabled is refused.
+Every Docker or Docker Compose Deploy is bound to an application. The default slug is the artifact name (`team/meter` → `meter`). If that application does not exist, the Deploy creates it with `publish_any`, commands on, and read and subscribe limited to `meter.**`. No JSON or permission step is needed. A refused publish (`forbidden_stream`) names the streams the application may use. To bind a different existing application, set `meteorcloud` on the artifact spec or the Deploy overrides. `"meteorcloud": null` opts a Deploy out. A Deploy whose named application is disabled is refused.
 
 ```json
 {"name": "meter", "version": "1.0.0", "kind": "docker",

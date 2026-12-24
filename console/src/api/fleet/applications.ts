@@ -2,6 +2,8 @@ import { apiRequest } from "@/api/http";
 
 /** An application registered in the organization (SDK credentials, permissions). */
 export type ApplicationPermissions = {
+  /** Any stream that is not reserved; messages stay tagged with the app and device. */
+  publish_any?: boolean;
   publish?: string[];
   subscribe?: string[];
   read?: string[];

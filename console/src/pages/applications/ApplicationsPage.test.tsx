@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,41 +34,69 @@ beforeEach(() => {
   });
 });
 
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/organizations/org-1/applications"]}>
+        <Routes>
+          <Route
+            path="/organizations/:organizationId/applications"
+            element={<ApplicationsPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 describe("ApplicationsPage", () => {
-  it("creates an application from the form", async () => {
+  it("creates an application from just a name: any stream, receives commands", async () => {
     const user = userEvent.setup();
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/organizations/org-1/applications"]}>
-          <Routes>
-            <Route
-              path="/organizations/:organizationId/applications"
-              element={<ApplicationsPage />}
-            />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    renderPage();
 
     expect(await screen.findByText("No applications yet.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Only send to")).not.toBeVisible();
     await user.type(screen.getByLabelText("Name"), "sample-python-env");
-    await user.type(screen.getByLabelText("Publish streams"), "sample.env.**");
     await user.click(screen.getByRole("button", { name: "Create application" }));
 
     expect(createApplication).toHaveBeenCalledWith("t", "org-1", {
       slug: "sample-python-env",
       name: "sample-python-env",
       permissions: {
-        publish: ["sample.env.**"],
-        read: ["sample.env.**"],
-        subscribe: ["sample.env.**"],
-        receive_commands: false,
+        publish_any: true,
+        publish: [],
+        read: [],
+        subscribe: [],
+        receive_commands: true,
       },
     });
   });
 
-  it("edits the permissions of an auto-created application", async () => {
+  it("limits streams only when asked to", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText("No applications yet.");
+    await user.type(screen.getByLabelText("Name"), "meter");
+    await user.click(screen.getByText("Limit streams (advanced)"));
+    await user.type(screen.getByLabelText("Only send to"), "energy.**");
+    await user.click(screen.getByRole("button", { name: "Create application" }));
+
+    expect(createApplication).toHaveBeenCalledWith("t", "org-1", {
+      slug: "meter",
+      name: "meter",
+      permissions: {
+        publish_any: false,
+        publish: ["energy.**"],
+        read: [],
+        subscribe: [],
+        receive_commands: true,
+      },
+    });
+  });
+
+  it("opens an old pattern-limited application to any stream", async () => {
     const user = userEvent.setup();
     vi.mocked(listApplications).mockResolvedValue([
       {
@@ -88,30 +116,19 @@ describe("ApplicationsPage", () => {
       },
     ]);
     vi.mocked(updateApplication).mockResolvedValue({} as never);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/organizations/org-1/applications"]}>
-          <Routes>
-            <Route
-              path="/organizations/:organizationId/applications"
-              element={<ApplicationsPage />}
-            />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "Edit permissions" }));
-    const publish = screen.getByLabelText("May publish");
-    await user.clear(publish);
-    await user.type(publish, "go-machine-monitor.**, sample.machine.**");
-    await user.click(screen.getByLabelText("May receive commands"));
-    await user.click(screen.getByRole("button", { name: "Save permissions" }));
+    expect(await screen.findByText("Sends data to go-machine-monitor.** only")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const form = within(screen.getByRole("form", { name: "Settings of go-machine-monitor" }));
+    await user.clear(form.getByLabelText("Only send to"));
+    await user.click(form.getByLabelText("Receives commands"));
+    await user.click(form.getByRole("button", { name: "Save" }));
 
     expect(updateApplication).toHaveBeenCalledWith("t", "org-1", "app-2", {
       permissions: {
-        publish: ["go-machine-monitor.**", "sample.machine.**"],
+        publish_any: true,
+        publish: [],
         read: ["go-machine-monitor.**"],
         subscribe: ["go-machine-monitor.**"],
         receive_commands: true,

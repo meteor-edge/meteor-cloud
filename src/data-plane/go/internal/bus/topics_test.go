@@ -98,3 +98,30 @@ func TestACL(t *testing.T) {
 		t.Errorf("cloud instance ACL: %+v", cloud)
 	}
 }
+
+func TestACLPublishAny(t *testing.T) {
+	id := &identity.Identity{OrganizationID: org, Application: "collector", DeviceID: "dev1",
+		Permissions: identity.Permissions{PublishAny: true}}
+	acl := BuildACL(id)
+	base := TopicPrefix + org
+	for _, topic := range []string{
+		base + "/apps/collector/devices/dev1/telemetry/sample/machine/metrics",
+		base + "/apps/collector/devices/dev1/events/temperature",
+		base + "/apps/collector/devices/dev1/inference/a/b/c",
+	} {
+		if !acl.Allows("publish", topic) {
+			t.Errorf("publish_any should allow %s", topic)
+		}
+	}
+	for _, c := range [][2]string{
+		{"publish", base + "/apps/detector/devices/dev1/telemetry/x"},  // still only its own application
+		{"publish", base + "/apps/collector/devices/dev2/telemetry/x"}, // and its own device
+		{"publish", base + "/apps/collector/devices/dev1/commands"},
+		{"publish", base + "/live/x"},
+		{"subscribe", base + "/live/x"},
+	} {
+		if acl.Allows(c[0], c[1]) {
+			t.Errorf("publish_any should deny %s %s", c[0], c[1])
+		}
+	}
+}

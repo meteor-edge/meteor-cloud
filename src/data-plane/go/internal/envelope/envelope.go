@@ -107,6 +107,9 @@ func ValidID(id string) bool {
 // forbiddenPublishMessage names the streams the application may publish to, so the
 // fix (rename the stream or widen the application) is clear from the app's own log.
 func forbiddenPublishMessage(stream string, allowed []string) string {
+	if streams.IsReserved(stream) {
+		return fmt.Sprintf("stream %q is reserved for the platform", stream)
+	}
 	if len(allowed) == 0 {
 		return fmt.Sprintf("this application may not publish to stream %q; it has no publish permission", stream)
 	}

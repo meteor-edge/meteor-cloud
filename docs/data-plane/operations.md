@@ -126,7 +126,7 @@ Logs are JSON lines on stdout. Tokens, credentials and message payloads are neve
 ## Security
 
 - **Identity from the token only.** Organization, application, device and environment are taken from the credential. Request bodies and MQTT payloads cannot override them.
-- **Least privilege.** An application can do nothing until permissions are granted, and patterns cannot grant everything (`**` alone is refused).
+- **Identity from the token.** Organization, application and device come from the credential, never the message, so data is always attributed to who sent it. New applications may publish to any non-reserved stream (`publish_any`); reading, live subscriptions and sending commands still need explicit grants, and patterns cannot grant everything (`**` alone is refused).
 - **Tenant isolation.** Every storage query and every live match is bound to the caller's organization. Command targets are resolved inside the sender's organization.
 - **Tokens.** Opaque, 256 bits of randomness, only the SHA-256 hash is stored. They expire, can be rotated and revoked. When the control plane is reachable, revocation reaches HTTP/WebSocket clients within one policy poll (`DATAPLANE_POLICY_INTERVAL`). If the control plane is unreachable, the data plane keeps serving from its last snapshot until `DATAPLANE_POLICY_MAX_STALE`, then refuses all credentials. Direct MQTT is a further exception: a connected MQTT client keeps its session until its broker token expires (`DATAPLANE_MQTT_TOKEN_TTL`); see the known limits in the [contract](../../contracts/data-plane-v1.md#mqtt).
 - **Fail closed.** No policy, or a policy older than `DATAPLANE_POLICY_MAX_STALE`, means every request is refused.
@@ -154,7 +154,7 @@ Logs are JSON lines on stdout. Tokens, credentials and message payloads are neve
 | `/readyz` says `policy: ...` | The control plane is unreachable or the internal token differs. `curl -H "X-Data-Plane-Internal-Token: ..." $CONTROL_PLANE_URL/internal/data-plane/policy` must answer 200 |
 | `/readyz` says `transport: not connected` | Broker address, CA or platform password. The log shows each attempt |
 | SDK: `AuthenticationError invalid_credentials` | Token expired, revoked, application disabled, or wrong endpoint. A token created seconds ago needs one policy poll; the SDK retries that by itself |
-| SDK: `PublishError forbidden_stream` | The application's `publish` permission does not cover the stream; the message lists what it may publish. An app deployed without a chosen application may only publish under its artifact name (`<name>.**`): rename the stream or use **Edit permissions** under **Software → Applications** |
+| SDK: `PublishError forbidden_stream` | The stream is reserved (`meteor.*`) or the application's stream limits do not cover it; the message lists what it may publish. Clear **Only send to** under the application's **Settings** in **Software → Applications** to allow any stream |
 | SDK: `ConfigurationError` about the token file | The container is not bound to an application, or runs outside MeteorCloud without `METEORCLOUD_TOKEN_FILE` |
 | Workload failed with "no data plane address" | Set `DATA_PLANE_PUBLIC_URL` on the control plane, or `METEORCLOUD_ENDPOINT` in the workload env |
 | Workload failed with "Could not obtain application credentials" | The application named in the spec does not exist or is disabled |

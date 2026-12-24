@@ -35,6 +35,13 @@ class ApplicationPermissions(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    publish_any: bool = Field(
+        default=False,
+        description=(
+            "May publish to any stream that is not reserved. What it stores is still tagged with this "
+            "application and the device of its token, so it cannot pass as another app or device."
+        ),
+    )
     publish: list[str] = Field(default_factory=list, description="Streams this app may publish telemetry/events to.")
     subscribe: list[str] = Field(default_factory=list, description="Streams this app may receive live.")
     read: list[str] = Field(default_factory=list, description="Streams this app may query history for.")
