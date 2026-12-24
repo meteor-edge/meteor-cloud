@@ -231,7 +231,9 @@ def test_agent_mints_device_scoped_credential_for_bound_workload(client: TestCli
     # No bound workload yet: a device cannot mint tokens for arbitrary applications.
     assert client.post(mint, headers=device_headers, json={"workload_key": "collector"}).status_code == 404
     _deploy_bound(client, org, headers, reg["device_id"], application=None)
-    assert client.post(mint, headers=device_headers, json={"workload_key": "collector"}).status_code == 404
+    minted = client.post(mint, headers=device_headers, json={"workload_key": "collector"})
+    assert minted.status_code == 201, minted.text
+    assert minted.json()["application"] == "collector"
 
     _deploy_bound(client, org, headers, reg["device_id"], application="energy-collector")
     desired = client.get("/api/v1/agent/software", headers=device_headers)
@@ -275,6 +277,102 @@ def test_agent_mints_device_scoped_credential_for_bound_workload(client: TestCli
     assert _policy(client)["credentials"] == []
 
     assert client.post(mint, json={"workload_key": "collector"}).status_code == 401
+
+
+def test_deploy_refuses_a_missing_or_disabled_application(client: TestClient, db_session: Session) -> None:
+    org, headers = _org(client, db_session)
+    token = client.post(
+        f"/api/v1/organizations/{org.id}/registration-tokens", headers=headers, json={"name": "t"}
+    ).json()["token"]
+    device = _register_device(client, token, name="pi-bind", mac="aa:bb:cc:dd:ee:21")
+    artifact = make_artifact(
+        client,
+        org.id,
+        headers,
+        name="collector",
+        version="1.0.0",
+        kind="docker",
+        spec={"container_name": "collector", "image": "example/collector:1"},
+    )
+    body = {
+        "artifact_id": artifact["id"],
+        "target": {"device_ids": [device["device_id"]]},
+        "overrides": {"meteorcloud": {"application": "sample-python-env"}},
+    }
+    preview = client.post(f"/api/v1/organizations/{org.id}/deployments/preview", headers=headers, json=body)
+    assert preview.status_code == 422, preview.text
+    assert preview.json()["error"]["code"] == "application_not_found"
+    refused = client.post(f"/api/v1/organizations/{org.id}/deployments", headers=headers, json=body)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "application_not_found"
+
+    app = _app(client, org, headers, slug="sample-python-env")
+    disabled = client.patch(
+        f"/api/v1/organizations/{org.id}/applications/{app['id']}",
+        headers=headers,
+        json={"enabled": False},
+    )
+    assert disabled.status_code == 200, disabled.text
+    still = client.post(f"/api/v1/organizations/{org.id}/deployments", headers=headers, json=body)
+    assert still.status_code == 422 and still.json()["error"]["code"] == "application_not_found"
+
+    client.patch(
+        f"/api/v1/organizations/{org.id}/applications/{app['id']}",
+        headers=headers,
+        json={"enabled": True},
+    )
+    deployed = client.post(f"/api/v1/organizations/{org.id}/deployments", headers=headers, json=body)
+    assert deployed.status_code == 201, deployed.text
+
+
+def test_docker_deploy_binds_sdk_by_default(client: TestClient, db_session: Session) -> None:
+    org, headers = _org(client, db_session)
+    token = client.post(
+        f"/api/v1/organizations/{org.id}/registration-tokens", headers=headers, json={"name": "t"}
+    ).json()["token"]
+    device = _register_device(client, token, name="pi-sdk", mac="aa:bb:cc:dd:ee:31")
+    artifact = make_artifact(
+        client,
+        org.id,
+        headers,
+        name="collector",
+        version="1.0.0",
+        kind="docker",
+        spec={"container_name": "collector", "image": "example/collector:1"},
+    )
+    deployed = client.post(
+        f"/api/v1/organizations/{org.id}/deployments",
+        headers=headers,
+        json={"artifact_id": artifact["id"], "target": {"device_ids": [device["device_id"]]}},
+    )
+    assert deployed.status_code == 201, deployed.text
+    apps = client.get(f"/api/v1/organizations/{org.id}/applications", headers=headers).json()
+    collector = next(item for item in apps if item["slug"] == "collector")
+    assert collector["permissions"]["publish"] == ["collector.**"]
+    desired = client.get(
+        "/api/v1/agent/software",
+        headers={"Authorization": f"Bearer {device['device_token']}"},
+    )
+    assert desired.json()[0]["spec"]["meteorcloud"] == {
+        "application": "collector",
+        "environment": "production",
+    }
+
+    opted = client.post(
+        f"/api/v1/organizations/{org.id}/deployments",
+        headers=headers,
+        json={
+            "artifact_id": artifact["id"],
+            "target": {"device_ids": [device["device_id"]]},
+            "overrides": {"meteorcloud": None},
+        },
+    )
+    assert opted.status_code == 201, opted.text
+    desired = client.get(
+        "/api/v1/agent/software",
+        headers={"Authorization": f"Bearer {device['device_token']}"},
+    )
+    assert "meteorcloud" not in desired.json()[0]["spec"]
 
 
 def test_unbound_artifact_spec_is_unchanged(client: TestClient, db_session: Session) -> None:

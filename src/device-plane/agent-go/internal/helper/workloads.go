@@ -83,6 +83,9 @@ type DockerRunRequest struct {
 	Devices    []string `json:"devices,omitempty"`
 	Binds      []string `json:"binds,omitempty"`
 	Privileged bool     `json:"privileged,omitempty"`
+	// ExtraHosts are docker --add-host entries. Bound SDK containers get
+	// data-api:host-gateway so METEORCLOUD_ENDPOINT can use that name.
+	ExtraHosts []string `json:"extra_hosts,omitempty"`
 }
 
 func (r *DockerRunRequest) validate(h Host) error {
