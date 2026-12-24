@@ -20,7 +20,7 @@ from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
 from app.hub.catalog import CATALOG_DIR, catalog
 from app.hub.models import HubLocalLogin
-from app.hub.service import hub_architecture
+from app.hub.service import HubService, hub_architecture
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
 from tests.storage import InMemoryObjectStorage
@@ -36,6 +36,27 @@ SAMPLE = json.loads((CATALOG_DIR / "thingsboard-gateway" / "test" / "sample-conf
 @pytest.fixture(autouse=True)
 def platform_tag(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "hub_platform_image_tag", "1.2.3")
+
+
+@pytest.fixture(autouse=True)
+def devices_finish(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each install's Deploys finish at once, as if the device were quick, so a test can install again.
+
+    A second install while one still runs is refused; mark a test ``deploys_running`` to keep them running.
+    """
+    if request.node.get_closest_marker("deploys_running"):
+        return
+    original = HubService._install
+
+    def install(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        for step in result.steps:
+            if step.deployment is not None:
+                self.session.get(Deployment, step.deployment.id).status = "completed"
+        self.session.commit()
+        return result
+
+    monkeypatch.setattr(HubService, "_install", install)
 
 
 @pytest.fixture
