@@ -1,0 +1,14 @@
+{
+  "interval": 2,
+  "opcua": "on",
+  "opcua_name": "Press 7",
+  "opcua_endpoint": "opc.tcp://opcplc:50000",
+  "opcua_nodes": [
+    { "name": "step_up", "namespace": "3", "identifier_type": "s", "identifier": "StepUp" },
+    { "name": "alternating", "namespace": "3", "identifier_type": "s", "identifier": "AlternatingBoolean" },
+    { "name": "random", "namespace": "3", "identifier_type": "s", "identifier": "RandomSignedInt32" }
+  ],
+  "system": "on",
+  "history": "influxdb",
+  "influxdb_token": "apiv3_sample-token-0123456789abcdef"
+}

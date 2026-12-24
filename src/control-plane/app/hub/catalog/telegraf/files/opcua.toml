@@ -1,0 +1,15 @@
+# MeteorHub: one OPC UA server, its stream is things.opcua.<machine name>.
+[[inputs.opcua]]
+  name = "opcua"
+  endpoint = ${opcua_endpoint}
+  security_policy = ${opcua_security}
+  security_mode = "auto"
+  auth_method = ${opcua_auth}
+  username = ${opcua_username}
+  password = "$OPCUA_PASSWORD"
+  connect_timeout = "10s"
+  request_timeout = "5s"
+  nodes = ${opcua_nodes}
+  [inputs.opcua.tags]
+    meteor_protocol = "opcua"
+    meteor_thing = ${opcua_name}

@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,7 @@ def _render(slug: str, values: dict | None = None):
 
 def test_initial_apps_are_in_the_catalog() -> None:
     shipped = {"mosquitto", "meteor-bridge", "thingsboard-gateway", "zigbee2mqtt", "zwave-js-ui", "chirpstack"}
-    shipped |= {"node-red", "home-assistant", "uptime-kuma"}
+    shipped |= {"node-red", "home-assistant", "uptime-kuma", "telegraf", "influxdb"}
     assert shipped <= set(APPS)
 
 
@@ -136,7 +137,9 @@ def test_mosquitto_password_hash_format() -> None:
 def test_bridge_is_bound_and_reads_every_profile() -> None:
     rendered = _render("meteor-bridge")
     assert rendered.spec["meteorcloud"] == {"application": "hub-bridge"}
-    assert 'BRIDGE_PROFILES: "chirpstack,thingsboard-gateway,zigbee2mqtt,zwave-js-ui"' in rendered.compose
+    profiles = sorted({app.data.profile for app in APPS.values() if app.data})
+    assert "telegraf" in profiles
+    assert f'BRIDGE_PROFILES: "{",".join(profiles)}"' in rendered.compose
     with pytest.raises(ValueError):
         render(APPS["meteor-bridge"], {}, platform=platform_values(APPS, PASSWORDS), platform_image=_image,
                local_bus_password="x")
@@ -318,3 +321,61 @@ def test_a_password_is_limited_in_bytes_for_bcrypt() -> None:
     clean_values(app, {"web_password": "ü" * 36})  # 72 bytes
     with pytest.raises(FormError, match="bytes"):
         clean_values(app, {"web_password": "ü" * 37})
+
+
+def test_toml_templates_get_toml_tables() -> None:
+    rendered = _render("telegraf")
+    opcua = tomllib.loads(rendered.files["opcua.toml"].decode())["inputs"]["opcua"][0]
+    assert opcua["endpoint"] == "opc.tcp://opcplc:50000"
+    assert opcua["nodes"][0] == {"name": "step_up", "namespace": "3", "identifier_type": "s", "identifier": "StepUp"}
+    assert opcua["tags"] == {"meteor_protocol": "opcua", "meteor_thing": "Press 7"}
+    # A name with quotes stays one TOML string.
+    values = json.loads((CATALOG_DIR / "telegraf" / "test" / "sample-config.json").read_text())
+    values["opcua_nodes"] = [{"name": "a_b", "namespace": "2", "identifier_type": "s", "identifier": 'x\\y "z" = 1'}]
+    nodes = tomllib.loads(_render("telegraf", values).files["opcua.toml"].decode())["inputs"]["opcua"][0]["nodes"]
+    assert nodes == values["opcua_nodes"]
+
+
+def test_telegraf_files_follow_the_form() -> None:
+    values = {"opcua": "off", "system": "on", "history": "off"}
+    rendered = _render("telegraf", values)
+    assert sorted(rendered.files) == ["system.toml", "telegraf.toml"]
+    (service,) = rendered.spec["services"]
+    assert all("opcua" not in mount and "influxdb" not in mount for mount in service["files"])
+    assert "$LOCAL_MQTT_PASSWORD" in rendered.files["telegraf.toml"].decode()
+
+
+def test_influxdb_takes_its_token_from_the_form() -> None:
+    rendered = _render("influxdb")
+    assert rendered.secrets == {"INFLUXDB_TOKEN": "apiv3_sample-token-0123456789abcdef"}
+    assert "--admin-token-file" in rendered.files["start.sh"].decode()
+    with pytest.raises(FormError):
+        _render("influxdb", {"influxdb_token": "too-short"})
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"name": "", "identifier": "a"},
+        {"name": "ok", "identifier": ""},
+        {"name": "ok", "namespace": "abc", "identifier": "a"},
+        {"name": "ok", "identifier": "$LOCAL_MQTT_PASSWORD"},
+    ],
+)
+def test_telegraf_refuses_nodes_it_cannot_read(row: dict) -> None:
+    values = {"opcua_endpoint": "opc.tcp://plc:4840", "opcua_nodes": [row]}
+    with pytest.raises(FormError):
+        clean_values(APPS["telegraf"], values)
+
+
+def test_a_unique_column_refuses_the_same_value_twice() -> None:
+    row = {"name": "temp", "namespace": "2", "identifier_type": "s", "identifier": "a"}
+    values = {"opcua_endpoint": "opc.tcp://plc:4840", "opcua_nodes": [row, row | {"identifier": "b"}]}
+    with pytest.raises(FormError, match="two rows"):
+        clean_values(APPS["telegraf"], values)
+
+
+def test_telegraf_always_has_an_input() -> None:
+    rendered = _render("telegraf", {"opcua": "off", "system": "off", "history": "off"})
+    config = tomllib.loads(rendered.files["telegraf.toml"].decode())
+    assert "internal" in config["inputs"] and config["outputs"]["mqtt"][0]["namedrop"] == ["internal*"]
