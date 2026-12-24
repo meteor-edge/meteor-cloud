@@ -128,7 +128,7 @@ func TestApplyBuildsTheRunRequest(t *testing.T) {
 	_ = json.Unmarshal(h.params["docker.run"], &req)
 	if req.Restart != "" || !slices.Equal(req.Command, []string{"nginx", "-g", "daemon off;"}) ||
 		req.Env["METEORCLOUD_ENDPOINT"] != "https://own" || req.Env["METEORCLOUD_APP_ID"] != "a" || req.Env["A"] != "1" ||
-		req.TokenFile != w.App.TokenFile {
+		req.TokenFile != w.App.TokenFile || !slices.Equal(req.ExtraHosts, []string{"data-api:host-gateway"}) {
 		t.Fatalf("request %+v", req)
 	}
 	if _, called := h.params["docker.load"]; called {

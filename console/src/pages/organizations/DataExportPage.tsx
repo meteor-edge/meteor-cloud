@@ -96,9 +96,9 @@ export function DataExportPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Data export</h1>
           <p className="mt-2 max-w-2xl text-muted-foreground">
-            Copy what your applications send to your own S3-compatible bucket as Parquet files,
-            every hour or every day. Analysts and data scientists read them with any warehouse or
-            query engine. Files in the bucket are yours: deleting an export leaves them there.
+            Add your S3 bucket and MeteorCloud copies what your applications send there every hour
+            as Parquet files. Analysts and data scientists read them with any warehouse or query
+            engine. Files in the bucket are yours: deleting an export leaves them there.
           </p>
         </div>
         <Button variant="secondary" asChild>
@@ -389,11 +389,15 @@ const emptyConnection: DestinationConnection = {
   endpoint_url: "",
   region: "us-east-1",
   bucket: "",
-  prefix: "",
+  prefix: "meteorcloud",
   path_style: false,
   access_key_id: "",
   secret_access_key: "",
 };
+
+function awsS3Endpoint(region: string): string {
+  return `https://s3.${region.trim() || "us-east-1"}.amazonaws.com`;
+}
 
 function DestinationForm({
   organizationId,
@@ -406,30 +410,51 @@ function DestinationForm({
   available: boolean;
   onDone: () => void;
 }) {
-  const [name, setName] = useState("");
+  const [store, setStore] = useState<"aws" | "other">("aws");
   const [conn, setConn] = useState<DestinationConnection>(emptyConnection);
   const [result, setResult] = useState<ConnectionTestResult | null>(null);
   const set = (patch: Partial<DestinationConnection>) => {
     setConn((c) => ({ ...c, ...patch }));
     setResult(null);
   };
-  const body = (): DestinationConnection => ({
-    ...conn,
-    endpoint_url: conn.endpoint_url.trim(),
-    bucket: conn.bucket.trim(),
-    prefix: conn.prefix.trim(),
-    region: conn.region.trim() || "us-east-1",
-    access_key_id: conn.access_key_id.trim(),
-  });
+  const body = (): DestinationConnection => {
+    const region = conn.region.trim() || "us-east-1";
+    return {
+      ...conn,
+      endpoint_url: store === "aws" ? awsS3Endpoint(region) : conn.endpoint_url.trim(),
+      bucket: conn.bucket.trim(),
+      prefix: conn.prefix.trim(),
+      region,
+      path_style: store === "aws" ? false : conn.path_style,
+      access_key_id: conn.access_key_id.trim(),
+    };
+  };
   const test = useMutation({
     mutationFn: () => testConnection(token!, organizationId, body()),
     onSuccess: setResult,
   });
   const save = useMutation({
-    mutationFn: () => createDestination(token!, organizationId, { ...body(), name: name.trim() }),
+    mutationFn: async () => {
+      const destination = await createDestination(token!, organizationId, {
+        ...body(),
+        name: conn.bucket.trim(),
+      });
+      await createExport(token!, organizationId, {
+        name: `${destination.bucket}-hourly`.slice(0, 120),
+        destination_id: destination.id,
+        application_ids: [],
+        streams: [],
+        schedule: "hourly",
+        format: "parquet",
+        columns: [],
+        include_data: true,
+        activate: true,
+      });
+      return destination;
+    },
     onSuccess: () => {
-      setName("");
       setConn(emptyConnection);
+      setStore("aws");
       setResult(null);
       onDone();
     },
@@ -457,28 +482,39 @@ function DestinationForm({
     >
       <h2 className="text-lg font-semibold">Add a bucket</h2>
       <p className="text-sm text-muted-foreground">
-        Any S3-compatible store. Use keys that may only write to this bucket and prefix. MeteorCloud
-        writes and deletes a small check file to test the connection before it saves the bucket; the
-        secret key is stored encrypted and never shown again.
+        Saving a bucket starts an hourly Parquet export of every application stream. Use keys that
+        may only write to this bucket and prefix. MeteorCloud writes and deletes a small check file
+        before it saves; the secret key is stored encrypted and never shown again. The endpoint must
+        use HTTPS.
       </p>
       <div className="grid gap-3 md:grid-cols-2">
         <div>
-          <Label htmlFor="dest-name">Name</Label>
-          <Input
-            id="dest-name"
-            className="mt-1"
-            value={name}
-            required
-            onChange={(e) => setName(e.target.value)}
-          />
+          <Label htmlFor="dest-store">Storage</Label>
+          <select
+            id="dest-store"
+            className={selectClass}
+            value={store}
+            onChange={(e) => {
+              const next = e.target.value as "aws" | "other";
+              setStore(next);
+              set({
+                path_style: next === "other",
+                endpoint_url: next === "aws" ? "" : conn.endpoint_url,
+              });
+            }}
+          >
+            <option value="aws">Amazon S3</option>
+            <option value="other">Other S3-compatible store</option>
+          </select>
         </div>
-        {field("dest-endpoint", "Endpoint URL", "endpoint_url", {
-          required: true,
-          placeholder: "https://s3.eu-central-1.amazonaws.com",
-        })}
         {field("dest-bucket", "Bucket", "bucket", { required: true })}
+        {field("dest-region", "Region", "region", { required: true, placeholder: "eu-central-1" })}
+        {store === "other" &&
+          field("dest-endpoint", "Endpoint URL", "endpoint_url", {
+            required: true,
+            placeholder: "https://s3.example.com",
+          })}
         {field("dest-prefix", "Prefix (optional)", "prefix", { placeholder: "meteorcloud" })}
-        {field("dest-region", "Region", "region")}
         {field("dest-key-id", "Access key ID", "access_key_id", {
           required: true,
           autoComplete: "off",
@@ -488,14 +524,16 @@ function DestinationForm({
           type: "password",
           autoComplete: "new-password",
         })}
-        <label className="flex items-center gap-2 self-end text-sm">
-          <input
-            type="checkbox"
-            checked={conn.path_style}
-            onChange={(e) => set({ path_style: e.target.checked })}
-          />
-          Path-style addressing (MinIO, Ceph and most self-hosted stores)
-        </label>
+        {store === "other" && (
+          <label className="flex items-center gap-2 self-end text-sm">
+            <input
+              type="checkbox"
+              checked={conn.path_style}
+              onChange={(e) => set({ path_style: e.target.checked })}
+            />
+            Path-style addressing (MinIO, Ceph and most self-hosted stores)
+          </label>
+        )}
       </div>
       {result && (
         <p
@@ -593,7 +631,11 @@ function ExportForm({
         save.mutate();
       }}
     >
-      <h2 className="text-lg font-semibold">Create an export</h2>
+      <h2 className="text-lg font-semibold">Custom export</h2>
+      <p className="text-sm text-muted-foreground">
+        Optional. Saving a bucket already starts an hourly Parquet export of every stream. Use this
+        for CSV, a daily schedule, or a subset of applications and streams.
+      </p>
       <div className="grid gap-3 md:grid-cols-2">
         <div>
           <Label htmlFor="export-name">Export name</Label>
