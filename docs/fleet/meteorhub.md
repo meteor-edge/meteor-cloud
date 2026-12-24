@@ -6,9 +6,9 @@ The catalog format is in [`app/hub/catalog/README.md`](../../src/control-plane/a
 
 ## In the console
 
-**Software → MeteorHub** lists the apps, with a search and categories, and the hub apps on your devices with their state and any newer version. Open an app to read what it does and what it needs, then **Install**: choose a device, and the form says right away when the device cannot run the app and why. Each step of the install links to its deployment.
+**Software → MeteorHub** lists the apps, with a search and categories, and the hub apps on your devices with their state and any newer version. Open an app to read what it does and what it needs, then **Install**: tick one or more devices (find them by name) or add every device of a group, and the form says right away which devices cannot run the app and why. Those are left out; the others install one after another, and the result names any device that refused. Each step of the install links to its deployment.
 
-An app with its own web page (Node-RED, Home Assistant and others) can get a **web address**, `<app>-<public ID>.<apps domain>`, over the device's secure tunnel ([endpoints](endpoints.md)). **Give it a web address** in the install form is on by default for apps with their own login; you can name the address. An update keeps the address, and turning it off keeps an existing one until you delete it on the Endpoints page.
+An app with its own web page (Node-RED, Home Assistant and others) can get a **web address**, `<app>-<public ID>.<apps domain>`, over the device's secure tunnel ([endpoints](endpoints.md)). **Give it a web address** in the install form is on by default for apps with their own login. Type only the name: each device adds its public ID and the apps domain (a number is added when the name is taken there). The address reaches the app's port on the device through the tunnel, so no port forwarding is needed. An update keeps the address, and turning it off keeps an existing one until you delete it on the Endpoints page.
 
 When an app has a build per device type (variants), each device gets the build that fits its type's family and board, its architecture and capabilities. The install form names the build, and the installed list shows it.
 
@@ -73,7 +73,7 @@ All under `/api/v1/organizations/{org}/hub`:
 | `GET /apps` | The catalog. Apps with `hidden: true` come with other apps |
 | `GET /apps/{slug}` | One app with its README, license and install form |
 | `POST /apps/{slug}/preview` `{"device_ids": [...]}` | Which devices can run it, and why not |
-| `POST /apps/{slug}/install` `{"device_id": "...", "values": {...}, "web": true, "web_hostname": null}` | Install on one device. The answer lists a step per app. `web` and `web_hostname` are optional |
+| `POST /apps/{slug}/install` `{"device_id": "...", "values": {...}, "web": true, "web_name": "home"}` | Install on one device (the console calls it once per device). The answer lists a step per app. `web`, `web_name` (the name part only) and `web_hostname` (the whole address) are optional; give at most one of the last two |
 | `GET /installed?device_id=` | Hub apps on devices, with the newest catalog version, the build (`variant`) and the web address (`url`) |
 | `GET /devices/{device}/apps/{slug}` | One installed app: its settings (no passwords) and which passwords are set |
 | `POST /devices/{device}/apps/{slug}/update` | Install the newest version with the same settings. `422 hub_settings_needed` when it needs a new setting |

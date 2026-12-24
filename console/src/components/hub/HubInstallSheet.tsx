@@ -2,7 +2,7 @@ import { FormEvent, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
-import { listDevices } from "@/api/fleet";
+import { suggestHostname } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import {
   installHubApp,
@@ -11,13 +11,12 @@ import {
   type HubInstall,
   type HubInstalledDetail,
 } from "@/api/hub";
+import { HubDevicePicker, type HubTarget } from "@/components/hub/HubDevicePicker";
 import { HubFormFields } from "@/components/hub/HubFormFields";
 import { formPayload, initialValues, type FormValues } from "@/components/hub/hubForm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-
-const selectClass = "h-10 w-full rounded-md border border-border bg-background px-3 text-sm";
 
 type Props = {
   token: string;
@@ -31,22 +30,20 @@ type Props = {
   onClose: () => void;
 };
 
-function Result({
+/** What one device's install gave: its steps, or why it failed. */
+type Outcome = { target: HubTarget; install?: HubInstall; error?: string };
+
+function Steps({
   organizationId,
   install,
   titles,
-  onClose,
 }: {
   organizationId: string;
   install: HubInstall;
   titles: Record<string, string>;
-  onClose: () => void;
 }) {
   return (
-    <div className="space-y-4">
-      <p className="text-sm">
-        The device is installing the app. Each step is a deployment you can follow.
-      </p>
+    <>
       <ul className="space-y-2">
         {install.steps.map((step) => (
           <li
@@ -75,6 +72,53 @@ function Result({
           {warning}
         </p>
       ))}
+    </>
+  );
+}
+
+function Result({
+  organizationId,
+  outcomes,
+  titles,
+  onClose,
+}: {
+  organizationId: string;
+  outcomes: Outcome[];
+  titles: Record<string, string>;
+  onClose: () => void;
+}) {
+  const failed = outcomes.filter((outcome) => outcome.error);
+  if (outcomes.length === 1 && outcomes[0].install) {
+    return (
+      <div className="space-y-4">
+        <p className="text-sm">
+          The device is installing the app. Each step is a deployment you can follow.
+        </p>
+        <Steps organizationId={organizationId} install={outcomes[0].install} titles={titles} />
+        <Button onClick={onClose}>Done</Button>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-4">
+      <p className="text-sm">
+        {outcomes.length - failed.length} of {outcomes.length} devices are installing the app.
+        {failed.length > 0 ? " The others refused; the reason is under each." : ""}
+      </p>
+      <ul className="space-y-3">
+        {outcomes.map((outcome) => (
+          <li key={outcome.target.id} className="space-y-2">
+            <p className="text-sm font-medium">{outcome.target.name}</p>
+            {outcome.install ? (
+              <Steps organizationId={organizationId} install={outcome.install} titles={titles} />
+            ) : (
+              <p className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
+                {outcome.error}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
       <Button onClick={onClose}>Done</Button>
     </div>
   );
@@ -92,47 +136,67 @@ export function HubInstallSheet({
   const fixedDevice = installed?.device_id ?? chosenDevice;
   const kept = installed?.passwords_set ?? [];
   const queryClient = useQueryClient();
-  const [deviceId, setDeviceId] = useState(fixedDevice ?? "");
+  const [targets, setTargets] = useState<HubTarget[]>(() =>
+    fixedDevice ? [{ id: fixedDevice, name: installed?.device_name ?? "" }] : [],
+  );
   const [values, setValues] = useState<FormValues>(() =>
     initialValues(app.form, installed?.values),
   );
   const [problem, setProblem] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
   // A web address for the app's page: on by default for apps with their own login.
   const [web, setWeb] = useState(() =>
     installed ? Boolean(installed.url) : Boolean(app.web && !app.web.default_off),
   );
-  const [hostname, setHostname] = useState(() =>
-    installed?.url ? installed.url.replace(/^https?:\/\//, "") : "",
-  );
+  // Only the name part of the address; null until the user types (then the server's default).
+  const [name, setName] = useState<string | null>(null);
 
-  const devices = useQuery({
-    queryKey: ["devices", organizationId, "hub-install", search, token],
-    queryFn: () =>
-      listDevices(token, organizationId, {
-        page_size: 100,
-        sort: "name",
-        order: "asc",
-        search: search.trim() || undefined,
-      }),
-    enabled: !fixedDevice,
-  });
+  const ids = targets.map((target) => target.id);
+  const single = targets.length === 1 ? targets[0].id : null;
   const fit = useQuery({
-    queryKey: ["hub-preview", organizationId, app.slug, deviceId, token],
-    queryFn: () => previewHubApp(token, organizationId, app.slug, [deviceId]),
-    enabled: Boolean(deviceId),
+    queryKey: ["hub-preview", organizationId, app.slug, ids, token],
+    queryFn: () => previewHubApp(token, organizationId, app.slug, ids),
+    enabled: ids.length > 0,
   });
-  const device = fit.data?.devices[0];
+  const suggestion = useQuery({
+    queryKey: ["hub-web-name", organizationId, app.slug, single, token],
+    queryFn: () => suggestHostname(token, organizationId, single, app.slug),
+    enabled: Boolean(app.web) && web,
+  });
+  const fits = fit.data?.devices ?? [];
+  const ready = fits.filter((device) => device.can_install);
+  const unfit = fits.filter((device) => !device.can_install);
+  const reinstalled = fits.filter((device) => device.installed_version);
+  const nameOfDevice = (id: string) =>
+    fits.find((device) => device.device_id === id)?.device_name ??
+    targets.find((target) => target.id === id)?.name ??
+    id;
+
   const mutation = useMutation({
-    mutationFn: (payload: Record<string, unknown>) =>
-      installHubApp(
-        token,
-        organizationId,
-        app.slug,
-        deviceId,
-        payload,
-        app.web ? { enabled: web, hostname: web ? hostname : undefined } : undefined,
-      ),
+    mutationFn: async (payload: Record<string, unknown>): Promise<Outcome[]> => {
+      const outcomes: Outcome[] = [];
+      // One device after another: each install checks its own device and orders its own Deploys.
+      for (const device of ready) {
+        const target = { id: device.device_id, name: device.device_name };
+        try {
+          const install = await installHubApp(
+            token,
+            organizationId,
+            app.slug,
+            device.device_id,
+            payload,
+            app.web ? { enabled: web, name: web && name !== null ? name : undefined } : undefined,
+          );
+          outcomes.push({ target, install });
+        } catch (error) {
+          if (ready.length === 1) throw error;
+          outcomes.push({
+            target,
+            error: error instanceof ApiError ? error.message : "The install failed.",
+          });
+        }
+      }
+      return outcomes;
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
     },
@@ -143,6 +207,10 @@ export function HubInstallSheet({
     const result = formPayload(app.form, values, kept);
     if ("problem" in result) {
       setProblem(result.problem);
+      return;
+    }
+    if (web && name !== null && name.trim() && !/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(name.trim())) {
+      setProblem("Web address: use letters, digits and hyphens only.");
       return;
     }
     setProblem(null);
@@ -157,6 +225,12 @@ export function HubInstallSheet({
         ? "The install failed."
         : null);
   const needed = app.requires_apps.map((slug) => titles[slug] ?? slug);
+  const publicId = suggestion.data?.device_public_id;
+  // The device already runs the app: left empty, its current address stays.
+  const keeping = Boolean(installed?.url) || (single !== null && reinstalled.length > 0);
+  const shownName = name ?? (keeping ? "" : (suggestion.data?.name ?? app.slug));
+  const suffix = `-${single && publicId ? publicId : "<device ID>"}.${suggestion.data?.apps_domain ?? "…"}`;
+  const deviceTitle = installed?.device_name ?? (single ? nameOfDevice(single) : "");
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
@@ -178,65 +252,74 @@ export function HubInstallSheet({
         {mutation.data ? (
           <Result
             organizationId={organizationId}
-            install={mutation.data}
+            outcomes={mutation.data}
             titles={titles}
             onClose={onClose}
           />
         ) : (
           <form className="space-y-5" onSubmit={onSubmit}>
             {!fixedDevice && (
-              <div className="space-y-1">
-                <Label htmlFor="hub-device">Device</Label>
-                {(devices.data?.total ?? 0) > (devices.data?.items.length ?? 0) || search ? (
-                  <Input
-                    aria-label="Find a device"
-                    placeholder="Find a device by name"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                ) : null}
-                <select
-                  id="hub-device"
-                  className={selectClass}
-                  value={deviceId}
-                  onChange={(event) => setDeviceId(event.target.value)}
-                  required
+              <HubDevicePicker
+                token={token}
+                organizationId={organizationId}
+                selected={targets}
+                onChange={setTargets}
+              />
+            )}
+            {fit.isError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+              >
+                <span>
+                  {fit.error instanceof ApiError
+                    ? fit.error.message
+                    : "The devices could not be checked."}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void fit.refetch()}
                 >
-                  <option value="">Choose a device</option>
-                  {deviceId && !devices.data?.items.some((item) => item.id === deviceId) && (
-                    <option value={deviceId}>{device?.device_name ?? "The chosen device"}</option>
-                  )}
-                  {devices.data?.items.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
+                  Try again
+                </Button>
               </div>
             )}
-            {device && !device.can_install && (
-              <p
+            {unfit.length > 0 && (
+              <div
                 role="alert"
-                className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+                className="space-y-1 rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
               >
-                {device.reason}
-              </p>
+                {unfit.length < fits.length && (
+                  <p>
+                    {unfit.length === 1 ? "1 device is" : `${unfit.length} devices are`} left out:
+                  </p>
+                )}
+                {unfit.map((device) => (
+                  <p key={device.device_id}>{device.reason}</p>
+                ))}
+              </div>
             )}
-            {device?.can_install && device.variant && app.variants.length > 1 && (
-              <p className="text-sm text-muted-foreground">
-                {device.device_name} gets the <span className="font-medium">{device.variant}</span>{" "}
-                build.
-              </p>
-            )}
-            {device?.installed_version && !installed && (
-              <p className="text-sm text-muted-foreground">
-                {device.device_name} runs version {device.installed_version}. Installing again
-                replaces its settings.
-              </p>
-            )}
+            {app.variants.length > 1 &&
+              ready
+                .filter((device) => device.variant)
+                .map((device) => (
+                  <p key={device.device_id} className="text-sm text-muted-foreground">
+                    {device.device_name} gets the{" "}
+                    <span className="font-medium">{device.variant}</span> build.
+                  </p>
+                ))}
+            {!installed &&
+              reinstalled.map((device) => (
+                <p key={device.device_id} className="text-sm text-muted-foreground">
+                  {device.device_name} runs version {device.installed_version}. Installing again
+                  replaces its settings.
+                </p>
+              ))}
             {needed.length > 0 && !installed && (
               <p className="text-sm text-muted-foreground">
-                Also installs {needed.join(" and ")} on the device, when it does not have them.
+                Also installs {needed.join(" and ")} on each device, when it does not have them.
               </p>
             )}
 
@@ -263,13 +346,27 @@ export function HubInstallSheet({
                 </p>
                 {web && (
                   <div className="space-y-1">
-                    <Label htmlFor="hub-web-hostname">Address (optional)</Label>
-                    <Input
-                      id="hub-web-hostname"
-                      value={hostname}
-                      placeholder="Suggested: the app's name and the device's public ID"
-                      onChange={(event) => setHostname(event.target.value)}
-                    />
+                    <Label htmlFor="hub-web-name">Address</Label>
+                    <div className="flex items-center gap-1 text-sm">
+                      <span className="text-muted-foreground">https://</span>
+                      <Input
+                        id="hub-web-name"
+                        className="max-w-56"
+                        value={shownName}
+                        placeholder={keeping ? "Unchanged" : undefined}
+                        onChange={(event) => setName(event.target.value)}
+                      />
+                      <span className="break-all text-muted-foreground">{suffix}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Type only the name.{" "}
+                      {keeping
+                        ? `Left empty, it keeps ${installed?.url ?? "its current address"}. `
+                        : ""}
+                      {targets.length > 1 ? "Each device adds its own ID. " : ""}
+                      The address forwards to port {app.web.port} on the device, through its tunnel:
+                      no port forwarding on your router is needed.
+                    </p>
                   </div>
                 )}
               </div>
@@ -286,14 +383,23 @@ export function HubInstallSheet({
             <div className="flex gap-2">
               <Button
                 type="submit"
-                disabled={!deviceId || mutation.isPending || device?.can_install === false}
+                disabled={ready.length === 0 || fit.isFetching || mutation.isPending}
               >
-                {mutation.isPending ? "Installing..." : installed ? "Save and install" : "Install"}
+                {mutation.isPending
+                  ? "Installing..."
+                  : installed
+                    ? "Save and install"
+                    : ready.length > 1
+                      ? `Install on ${ready.length} devices`
+                      : "Install"}
               </Button>
               <Button type="button" variant="secondary" onClick={onClose}>
                 Cancel
               </Button>
             </div>
+            {deviceTitle && !installed && ready.length === 1 && (
+              <p className="text-xs text-muted-foreground">Installs on {deviceTitle}.</p>
+            )}
           </form>
         )}
       </div>

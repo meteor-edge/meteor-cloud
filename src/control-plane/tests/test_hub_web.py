@@ -98,6 +98,42 @@ def test_web_address_off_or_named(client: TestClient, db_session: Session, org, 
     assert [row.hostname for row in _endpoints(db_session)] == [f"plant-{device.public_id}.meteor-edge.com"]
 
 
+def test_web_address_by_name_on_several_devices(
+    client: TestClient, db_session: Session, org, web_catalog
+) -> None:
+    """Only the name is given: each device gets <name>-<its public ID>, and a reinstall keeps it."""
+    organization, headers = org
+    first, second = _device(db_session, organization), _device(db_session, organization)
+    # On the second device "plant" is already a manual address of something else (port 9000).
+    db_session.add(
+        ApplicationEndpoint(
+            organization_id=organization.id,
+            device_id=second.id,
+            hostname=f"plant-{second.public_id}.meteor-edge.com",
+            port=9000,
+        )
+    )
+    db_session.commit()
+
+    def install(device, **extra):
+        body = {"device_id": str(device.id), "values": SAMPLE, **extra}
+        return client.post(_url(organization, f"/apps/{GATEWAY}/install"), headers=headers, json=body)
+
+    for device in (first, second):
+        assert install(device, web_name="Plant").status_code == 201
+    expected = {f"plant-{first.public_id}.meteor-edge.com", f"plant-2-{second.public_id}.meteor-edge.com"}
+    assert expected <= {row.hostname for row in _endpoints(db_session)}
+    # Installing again with the same name keeps each address (no "-2", no "-3").
+    for device in (first, second):
+        assert install(device, web_name="plant").status_code == 201
+    assert expected <= {row.hostname for row in _endpoints(db_session)}
+    assert len(_endpoints(db_session)) == 3
+
+    both = install(first, web_name="plant", web_hostname=f"plant-{first.public_id}.meteor-edge.com")
+    assert (both.status_code, both.json()["error"]["code"]) == (422, "invalid_hostname")
+    assert install(first, web_name="no spaces").status_code == 422
+
+
 def test_web_address_needs_a_web_page(client: TestClient, db_session: Session, org) -> None:
     organization, headers = org
     device = _device(db_session, organization)
