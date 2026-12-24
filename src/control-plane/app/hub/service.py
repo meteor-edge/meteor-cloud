@@ -361,7 +361,8 @@ class HubService:
         device = self._device(membership, device_id)
         if self._installed(device, app) is None:
             raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
-        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        # Waits for an install, an update or another rollback of the app on the device, then reads what it left.
+        row = self._lock(device, app)
         assert row is not None and row.desired_deployment_id is not None
         deployment = self.session.get(Deployment, row.desired_deployment_id)
         assert deployment is not None
@@ -799,6 +800,14 @@ class HubService:
             )
         )
 
+    def _lock(self, device: Device, app: HubApp) -> DeviceSoftware | None:
+        """Hold (device, app) until this request commits, and read the app's desired state fresh."""
+        key = f"hub-install:{device.id}:{app.project_name}"
+        self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+        return self.deployments.software_rows.get_by_workload(
+            device_id=device.id, workload_key=app.project_name, for_update=True
+        )
+
     def _one_at_a_time(self, device: Device, app: HubApp) -> None:
         """One install of an app on a device at a time: a second click waits for the first, then is refused.
 
@@ -806,11 +815,7 @@ class HubService:
         together run one after the other, and the second reads what the first committed. Only this
         device's own progress counts, not other devices of the same Deploy.
         """
-        key = f"hub-install:{device.id}:{app.project_name}"
-        self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
-        row = self.deployments.software_rows.get_by_workload(
-            device_id=device.id, workload_key=app.project_name, for_update=True
-        )
+        row = self._lock(device, app)
         if row is None or row.desired_deployment_id is None:
             return
         on_device = self.session.scalar(
