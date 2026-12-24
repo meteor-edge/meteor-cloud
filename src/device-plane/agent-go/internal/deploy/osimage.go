@@ -217,7 +217,7 @@ func (c *cycle) ensureOSImage(ctx context.Context, key, id, expected string) err
 		percent := int(min(99, received*100/total)) / 2
 		if percent/5 != bucket {
 			bucket = percent / 5
-			c.progress(ctx, key, percent)
+			c.progress(ctx, updating(key, percent, phaseDownloading, runtime.Unknown))
 		}
 	}
 	sum, err := c.r.d.API.DownloadResume(ctx, c.token, id, expected, f, need, onProgress)

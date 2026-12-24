@@ -3,7 +3,7 @@ slug = "node-red"
 title = "Node-RED"
 summary = "Build flows in the browser that read the device's sensors and machines, transform the data and act on it."
 categories = ["automation", "connectivity"]
-version = "5.0.12-1"
+version = "5.0.12-2"
 maturity = "beta"
 license = { spdx = "Apache-2.0", file = "LICENSE.md" }
 homepage = "https://nodered.org/"
@@ -39,6 +39,8 @@ volumes = ["node-red-data:/data"]
 files = ["./settings.js:/meteor/settings.js:ro"]
 environment = { TZ = "UTC", LOCAL_MQTT_HOST = "mosquitto", LOCAL_MQTT_USER = "nodered" }
 secret_env = ["LOCAL_MQTT_PASSWORD", "WEB_PASSWORD"]
+# The image's own check reads /data/settings.js, which this app does not have.
+healthcheck = { test = ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:1880/"], interval_seconds = 10, timeout_seconds = 5, retries = 5, start_period_seconds = 120 }
 resources = { memory_mb = 256 }
 
 [[stack.bundle]]

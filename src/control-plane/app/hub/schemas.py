@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -116,6 +117,12 @@ class HubInstalledApp(BaseModel):
     workload_key: str
     deployment_id: uuid.UUID
     sync_status: str
+    # Where the install is (downloading, installing, verifying), and healthy | unhealthy | unknown.
+    phase: str | None = None
+    health: str
+    # When this version was ordered, and when the device last reported.
+    ordered_at: datetime
+    device_last_seen_at: datetime | None = None
     variant: str | None = None
     # The app's web address (https://...), when it has one.
     url: str | None = None

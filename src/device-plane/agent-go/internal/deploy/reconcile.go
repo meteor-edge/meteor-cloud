@@ -25,12 +25,14 @@ type cycle struct {
 	verifier *signing.Verifier
 	creds    creds
 	refused  bool // the token was refused during this cycle
+	// recorded: workloads whose report went out as soon as their install ended.
+	recorded map[string]bool
 	// reboot: an OS update asks for a reboot once the reports are sent.
 	reboot bool
 }
 
-// run returns the reports of this cycle, and the reports that came from an
-// install attempt (for events).
+// run returns the reports of this cycle that are not recorded yet, and which
+// of them came from an install attempt (for events).
 func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]bool) {
 	d := c.r.d
 	raw, err := d.API.Software(ctx, c.token)
@@ -163,10 +165,13 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 			if _, revision, ok := it.identity(); ok {
 				rep["revision"] = revision
 			}
-			reports = append(reports, rep)
 			if attempted {
-				attempts[it.key()] = true
+				// At once: the next item may pull images for many minutes.
+				c.r.record(ctx, c.token, map[string]bool{it.key(): true}, rep)
+				c.recorded[it.key()] = true
+				continue
 			}
+			reports = append(reports, rep)
 		}
 	}
 	return reports, attempts
@@ -291,7 +296,17 @@ func (c *cycle) install(ctx context.Context, it item, rec workload, had, wasAppl
 	}
 	g := gateOf(it.spec())
 	if g != nil && rep.status() == statusInSync {
-		check := func(ctx context.Context) runtime.Health { return c.check1(ctx, it) }
+		c.progress(ctx, updating(key, 100, phaseVerifying, runtime.Unknown))
+		answered := false
+		check := func(ctx context.Context) runtime.Health {
+			h := c.check1(ctx, it)
+			if h.Status == runtime.Healthy && !answered {
+				// Its address can open now; the gate goes on watching it.
+				answered = true
+				c.progress(ctx, updating(key, 100, phaseVerifying, runtime.Healthy))
+			}
+			return h
+		}
 		if why := g.wait(ctx, check, c.r.probe, c.r.clock); why != "" {
 			rep = failed(key, "Health check failed: "+why)
 		} else {
@@ -340,7 +355,7 @@ func (c *cycle) apply(ctx context.Context, it item, app *runtime.App, wasApplied
 	case it.spec().Text("image", "") == "":
 		return failed(key, "docker deploy needs an image name or a tarball artifact."), nil
 	}
-	c.progress(ctx, key, 100)
+	c.progress(ctx, updating(key, 100, phaseInstalling, runtime.Unknown))
 	if c.refused {
 		return nil, errAuth
 	}

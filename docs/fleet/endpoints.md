@@ -52,7 +52,9 @@ Create body: `{ "device_id", "hostname", "port", "protocol": "http" }`.
 
 Availability (`unknown` / `ready` / `unhealthy` / `offline`) is separate from
 Deploy status. Traefik only sends traffic to **enabled** + **ready** endpoints; any other
-endpoint keeps its hostname with a "This app is not running" page (HTTP 503), not the console. Manual
+endpoint keeps its hostname with a "This app is not running" page (HTTP 503), not the console. While an
+app is installed or updated the page says so and reloads until the app answers; during an update the
+address stays on the version that runs. Manual
 endpoints (no workload or Deploy) are `ready` when the device’s WireGuard
 session is active, otherwise `offline`.
 
@@ -109,7 +111,8 @@ next poll stops sending traffic to it.
 An address that is not ready, turned off, or on an offline device routes to a service with no
 servers (503). With `ROUTING_ERROR_PAGE_URL` set (Compose: `http://console:80`, the default), a
 502, 503 or 504 at an app address shows the console's `/app-unavailable.html` ("This app is not
-running"), so a device that refuses or times out does too. A subdomain of `PLATFORM_DOMAIN` with
+running"), so a device that refuses or times out does too; `/app-installing.html` while a Deploy of the
+app is not finished on a connected device. A subdomain of `PLATFORM_DOMAIN` with
 no app address shows the same page (`apps-unknown` in `deploy/compose/traefik/dynamic.yml`) instead
 of the console. Helm leaves `ROUTING_ERROR_PAGE_URL` empty: Traefik's own 503 text.
 

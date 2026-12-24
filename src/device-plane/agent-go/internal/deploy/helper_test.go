@@ -312,6 +312,20 @@ func (e *env) progress() []int {
 	return out
 }
 
+// phases returns "phase/health" of the progress-only heartbeats, in order.
+func (e *env) phases() []string {
+	var out []string
+	for _, c := range e.cp.Calls("POST", "/api/v1/agent/heartbeat") {
+		list, _ := c.Body["software_report"].([]any)
+		for _, r := range list {
+			if m, ok := r.(map[string]any); ok && m["sync_status"] == statusUpdating {
+				out = append(out, fmt.Sprintf("%v/%v", m["phase"], m["health"]))
+			}
+		}
+	}
+	return out
+}
+
 // fakeClock advances only when the gate sleeps.
 type fakeClock struct {
 	mu  sync.Mutex

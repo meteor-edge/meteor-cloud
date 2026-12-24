@@ -358,7 +358,7 @@
             "verifying",
             "rolling_back"
           ],
-          "description": "OS updates (workload 'os'): where the A/B update is. Absent when none runs and in progress-only reports. Added in v1 (additive)."
+          "description": "Where the work is. OS updates (workload 'os'): the A/B update; absent when none runs. Other workloads: only in 'updating' reports: downloading (the artifact), installing (images are pulled and containers start), verifying (the health check watches it; health is healthy once it answers). Added in v1 (additive)."
         }
       }
     },

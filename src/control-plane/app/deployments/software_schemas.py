@@ -106,7 +106,7 @@ class SoftwareReportItem(BaseModel):
     stopped_by_user: bool = False
     # Added in v1 (additive): the desired revision this report is about.
     revision: int | None = Field(default=None, ge=0)
-    # Added in v1 (additive): OS updates, the A/B update phase (absent when none runs).
+    # Added in v1 (additive): where an install or an A/B OS update is (absent when none runs).
     phase: Literal["downloading", "installing", "rebooting", "verifying", "rolling_back"] | None = None
     # Added in v1 (additive): with a refusal of an older revision, the revision the device has
     # applied (it was enrolled again, or the server's database was restored).

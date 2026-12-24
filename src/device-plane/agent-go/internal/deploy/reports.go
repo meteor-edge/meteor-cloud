@@ -16,6 +16,13 @@ const (
 	statusRolledBack = "rolled_back"
 )
 
+// Phases of an install (common.json#/$defs/software_report_item, phase).
+const (
+	phaseDownloading = "downloading" // the artifact
+	phaseInstalling  = "installing"  // docker pulls the images and starts the containers
+	phaseVerifying   = "verifying"   // the health gate watches it
+)
+
 // maxError bounds last_error, as the Python agent did (the API takes 2000).
 const maxError = 500
 
@@ -68,8 +75,10 @@ func endedByUninstall(key string, revision, ended int) report {
 	}
 }
 
-func updating(key string, percent int) report {
-	return report{"workload_key": key, "sync_status": statusUpdating, "progress_percent": percent, "health": runtime.Unknown}
+// updating says where an install is (software_report_item.phase). health is
+// healthy once a workload that is still being watched answers its check.
+func updating(key string, percent int, phase, health string) report {
+	return report{"workload_key": key, "sync_status": statusUpdating, "progress_percent": percent, "phase": phase, "health": health}
 }
 
 // inSync says the item is installed. health is healthy, unhealthy or unknown.

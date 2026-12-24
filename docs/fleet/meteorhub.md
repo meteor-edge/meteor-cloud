@@ -69,6 +69,8 @@ The first install in an organization also:
 
 An app runs once per device: its stack is always the Compose project `hub-<app>`, so installing again replaces it and never starts a second copy. While an install of an app on a device is still running, another install, update or settings change of that app on that device is refused (`409 hub_install_in_progress`), also when two arrive at once; wait for it to finish, or cancel its deployment. The same app with the same settings is the same stack. Installing an app again deploys it again (a repair, or new passwords); the broker and the bridge are deployed again only when they are broken or another version. If an app's Deploy is refused (a port taken), the broker and bridge ordered before it stay.
 
+Installed apps show where an install is: **Queued** (a device installs one app at a time), **Downloading and starting**, **Starting** (the device waits for the app to answer), then **Running**. The first install of a large app, such as Home Assistant, takes several minutes, almost all of it the image download. **Waiting for the device** means the device is offline.
+
 ## API
 
 All under `/api/v1/organizations/{org}/hub`:

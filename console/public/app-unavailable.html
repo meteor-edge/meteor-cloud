@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   Shown by Traefik at an app address (<name>-<public ID>.<domain>) when the app cannot be
-  reached: it is not running yet, stopped, its device is offline, or nothing is published there.
+  reached: it stopped or failed to start, its device is offline, or nothing is published there.
   The status code stays 502, 503 or 504. Served from the app's own hostname, so it loads nothing else (and runs no script: the console's CSP).
 -->
 <html lang="en">
@@ -69,7 +69,6 @@
         Nothing answered at this address. This usually means:
       </p>
       <ul>
-        <li>the app is still being installed or is starting,</li>
         <li>the app stopped or failed to start on its device,</li>
         <li>the device is offline, or</li>
         <li>no app is published at this address.</li>

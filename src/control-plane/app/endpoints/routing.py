@@ -17,6 +17,8 @@ from app.endpoints.validation import tls_domain
 # error page shown for them and for a device that refuses or times out.
 UNAVAILABLE = "app-unavailable"
 UNAVAILABLE_PAGE = "app-unavailable-page"
+# The page of an app that is being installed: it says so and reloads until the app answers.
+INSTALLING_PAGE = "app-installing-page"
 
 router = APIRouter(prefix="/internal/routing", tags=["internal-routing"], include_in_schema=False)
 
@@ -43,10 +45,10 @@ def traefik_http_provider(
     error_page = settings.routing_error_page_url.strip()
     if error_page:
         # Traefik's 502 (device refused), 503 (no upstream) or 504 (timed out) gets this page instead.
-        middlewares[UNAVAILABLE_PAGE] = {
-            "errors": {"status": ["502-504"], "service": UNAVAILABLE_PAGE, "query": "/app-unavailable.html"}
-        }
+        for page, path in ((UNAVAILABLE_PAGE, "/app-unavailable.html"), (INSTALLING_PAGE, "/app-installing.html")):
+            middlewares[page] = {"errors": {"status": ["502-504"], "service": UNAVAILABLE_PAGE, "query": path}}
         services[UNAVAILABLE_PAGE] = {"loadBalancer": {"servers": [{"url": error_page}]}}
+    installing = service.installing()
     for endpoint, upstream in service.routes():
         name = f"app-{endpoint.id.hex}"
         router: dict[str, Any] = {
@@ -57,7 +59,7 @@ def traefik_http_provider(
             "entryPoints": ["websecure"] if use_tls else ["web"],
         }
         if error_page:
-            router["middlewares"] = [UNAVAILABLE_PAGE]
+            router["middlewares"] = [INSTALLING_PAGE if endpoint.id in installing else UNAVAILABLE_PAGE]
         if use_tls:
             # One wildcard for all apps (*.<domain>); addresses from before public IDs have their own.
             router["tls"] = {
