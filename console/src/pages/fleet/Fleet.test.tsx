@@ -966,18 +966,18 @@ describe("Device detail", () => {
     expect(await screen.findByText("18.4%")).toBeInTheDocument();
     expect(screen.getByText("42.1%")).toBeInTheDocument();
     await user.click(await screen.findByRole("tab", { name: "MQTT" }));
-    expect(await screen.findByText("MQTT Connection")).toBeInTheDocument();
-    expect(screen.getAllByText("aa:bb:cc:dd:ee:ff").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("devices/device-1/status").length).toBeGreaterThan(0);
-    expect(screen.getByText("devices/device-1/metrics")).toBeInTheDocument();
-    expect(screen.getByText(/meteorcli mqtt-test/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /test connection/i }));
+    expect(await screen.findByRole("heading", { name: "MQTT test" })).toBeInTheDocument();
+    expect(screen.getByText("devices/device-1/commands")).toBeInTheDocument();
+    expect(screen.getByText("devices/device-1/events")).toBeInTheDocument();
+    expect(screen.getAllByText("meteorcli mqtt-listen").length).toBeGreaterThan(0);
+    expect(screen.getByText(/meteorcli mqtt-test events/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /ping device/i }));
     expect(await screen.findByText(/connection test successful/i)).toBeInTheDocument();
     expect(screen.getByText(/round trip: 120 ms/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /test connection/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /ping device/i })).toBeEnabled();
   });
 
-  it("disables Test Connection while the ping is in flight", async () => {
+  it("disables Ping device while the ping is in flight", async () => {
     const user = userEvent.setup();
     let resolvePing: (value: fleetApi.DevicePingResult) => void = () => {};
     vi.mocked(fleetApi.getDevice).mockResolvedValue(device);
@@ -990,7 +990,7 @@ describe("Device detail", () => {
 
     renderApp(["/organizations/org-1/devices/device-1"]);
     await user.click(await screen.findByRole("tab", { name: "MQTT" }));
-    const button = await screen.findByRole("button", { name: /test connection/i });
+    const button = await screen.findByRole("button", { name: /ping device/i });
     await user.click(button);
     expect(button).toBeDisabled();
     resolvePing({

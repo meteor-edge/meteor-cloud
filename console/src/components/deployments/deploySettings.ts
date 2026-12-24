@@ -14,7 +14,7 @@ import {
 export type SettingsForm = {
   /** The settings the kind has, in the same form as Run an app. */
   workload: WorkloadSettings;
-  /** Any other overrides as a JSON object (health_check, command, restart, ...). */
+  /** Overrides the Settings form does not edit (health_check, command, restart, ...). */
   extra: string;
 };
 
@@ -45,11 +45,9 @@ export function settingsForm(
   const extra = Object.fromEntries(
     Object.entries(overrides).filter(([key]) => !edited.includes(key)),
   );
+  const merged = { ...defaults, ...overrides };
   return {
-    workload: workloadSettingsFrom(
-      { ...defaults, ...overrides },
-      supportsSecrets(kind) ? reusedSecrets : [],
-    ),
+    workload: workloadSettingsFrom(merged, supportsSecrets(kind) ? reusedSecrets : []),
     extra: Object.keys(extra).length ? JSON.stringify(extra, null, 2) : "",
   };
 }
@@ -92,7 +90,8 @@ export function buildSettings(
   form: SettingsForm,
 ): { overrides: Record<string, unknown>; secrets: Record<string, string> } {
   const options = workloadOptions(kind);
-  const edited = editedFields(options);
+  const fieldKeys = editedFields(options);
+  const edited = fieldKeys;
   let overrides: Record<string, unknown> = {};
   if (form.extra.trim()) {
     let parsed: unknown;
@@ -123,7 +122,7 @@ export function buildSettings(
   const { fields, secrets: given, kept } = workloadFields(form.workload);
   // A secret row left empty sets nothing (an artifact's secret names are listed to be filled).
   const secrets = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== ""));
-  for (const key of edited as (keyof WorkloadFields)[]) {
+  for (const key of fieldKeys as (keyof WorkloadFields)[]) {
     if (!sameJson(fields[key], defaultOf(key, defaults))) overrides[key] = fields[key];
   }
   if (!options.secrets) return { overrides, secrets: {} };
