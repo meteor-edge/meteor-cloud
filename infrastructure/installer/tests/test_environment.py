@@ -166,10 +166,20 @@ def test_build_ansible_extra_vars_enables_registry() -> None:
     assert "registry_storage_bucket" not in extra
 
 
-def test_build_ansible_extra_vars_disables_registry_by_default() -> None:
+def test_registry_is_off_without_https_and_on_with_a_domain_by_default() -> None:
     config = load_configuration(EXAMPLE)
     extra = build_ansible_extra_vars(config, _outputs())
     assert extra["registry_enabled"] == "false"
+
+    with_domain = config.model_dump()
+    with_domain["platform"]["domain"] = "meteor-edge.io"
+    with_domain["services"]["registry"]["enabled"] = None
+    on = type(config).model_validate(with_domain)
+    assert on.services.registry.enabled is True
+    assert build_ansible_extra_vars(on, _outputs())["registry_enabled"] == "true"
+
+    with_domain["services"]["registry"]["enabled"] = False
+    assert type(config).model_validate(with_domain).services.registry.enabled is False
 
 
 def test_build_ansible_extra_vars_enables_device_history_with_mqtt() -> None:

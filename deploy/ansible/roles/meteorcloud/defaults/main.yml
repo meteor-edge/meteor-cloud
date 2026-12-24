@@ -121,7 +121,8 @@ object_storage_secret_access_key: >-
 
 # Container registry for the organizations' images (docs/registry.md). Uses the storage above:
 # {{ platform_root }}/data/registry, or S3 (a bucket of its own, or a prefix in the artifact bucket).
-registry_enabled: false
+# On by default when the platform has a domain and HTTPS (make up does both); false turns it off.
+registry_enabled: "{{ (platform_domain | length > 0) and (platform_public_url is match('https://')) }}"
 registry_public_host: "{{ 'registry.' ~ platform_domain if platform_domain else '' }}"
 registry_storage_bucket: ""
 registry_storage_prefix: registry

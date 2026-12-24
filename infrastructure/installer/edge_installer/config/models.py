@@ -171,7 +171,9 @@ class RegistryServiceSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = False
+    # Left out: on when the platform has HTTPS (a domain with allow_https, or an https public_url)
+    # and cloud_app is on, since Docker only pushes over HTTPS. false turns it off.
+    enabled: bool | None = None
     # Empty: registry.<platform.domain>. Set this when TLS ends at another proxy.
     public_host: str = ""
     storage_bucket: str = ""
@@ -250,4 +252,14 @@ class InstallationConfig(BaseModel):
         provider = self.installation.provider
         if provider == "aws" and self.aws is None:
             raise ValueError("aws settings are required when installation.provider is aws")
+        return self
+
+    @model_validator(mode="after")
+    def default_registry(self) -> InstallationConfig:
+        registry = self.services.registry
+        if registry.enabled is None:
+            public = (self.platform.public_url or "").strip()
+            domain = (self.platform.domain or "").strip()
+            https = public.startswith("https://") or (bool(domain) and self.network.allow_https)
+            registry.enabled = https and self.services.cloud_app.enabled
         return self

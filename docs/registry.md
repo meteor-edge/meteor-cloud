@@ -4,7 +4,7 @@ An organization can push its container images to MeteorCloud with plain `docker 
 registry is [CNCF Distribution](https://distribution.github.io/distribution/) v3 (`registry:3.1.2`,
 Apache 2.0). It stores images; the control plane decides who may push and pull.
 
-It is **off by default**. You can push, pull and browse images, and deploy them to devices. More is
+It is **on by default** wherever the platform has HTTPS and a name for it (below). You can push, pull and browse images, and deploy them to devices. More is
 planned ([#143](https://github.com/meteor-edge/meteor-cloud/issues/143)).
 
 ## Push an image
@@ -248,17 +248,22 @@ echo "$REGISTRY_TOKEN" | docker login registry.example.com -u robot --password-s
 Permissions: `image.read` (every role), `image.push` (owner, admin, developer), `image.delete`
 (owner, admin). See [RBAC](authorization/rbac.md).
 
-## Enable it
+## Turn it on or off
 
-You need a host name for the registry, normally `registry.<domain>` ([DNS](dns.md)).
+It needs a host name, normally `registry.<domain>` ([DNS](dns.md); the `*` record covers it), and HTTPS.
 
-**AWS (`make aws-up`)**: set `services.registry.enabled: true` in `installation.yaml`.
-The installer passes that to Ansible. Needs `platform.domain` (HTTPS) or an `https://` `platform.public_url`.
+**AWS (`make aws-up`)**: on when `platform.domain` (HTTPS) or an `https://` `platform.public_url` is set.
+`services.registry.enabled: false` in `installation.yaml` turns it off.
 
-**Ansible / `make up`**: set `registry_enabled: true` (needs an `https://` `platform_public_url` and `platform_domain`; or
-`registry_public_host` instead of the domain when your own proxy ends TLS), then run the install again.
+**Ansible / `make up`**: on when `platform_domain` is set and `platform_public_url` is `https://` (what
+`make up PLATFORM_DOMAIN=…` does). `registry_enabled: false` turns it off; set `registry_public_host` when
+your own proxy ends TLS. Run the install again after a change.
 
-**Compose**: add `registry` to `COMPOSE_PROFILES` and set:
+**Helm**: on once `registry.host` is set (with `ingress.enabled` and `config.publicUrl`);
+`registry.enabled: false` turns it off.
+
+**Compose** (`make dev`): `.env.example` has `registry` in `COMPOSE_PROFILES` and the laptop values below
+(`localhost:5000`). Remove both to turn it off. The variables:
 
 | Variable | Example | Meaning |
 | --- | --- | --- |
