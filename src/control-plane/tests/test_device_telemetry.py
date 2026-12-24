@@ -60,7 +60,7 @@ def test_telemetry_is_authorized_and_forwarded(client: TestClient, db_session: S
     call = fake.calls[0]
     assert call["organization_id"] == org.id and str(call["device_id"]) == device_id
     assert call["bucket"] == "15m" and call["start"].endswith("Z")
-    assert call["names"].split(",")[:4] == ["cpu_percent", "memory_percent", "disk_percent", "temperature_c"]
+    assert call["names"].split(",") == ["cpu_percent", "memory_percent", "temperature_c", "load_1m"]
 
     assert client.get(url + "?range=1h", headers=headers).status_code == 200
     assert fake.calls[-1]["bucket"] == "1m"

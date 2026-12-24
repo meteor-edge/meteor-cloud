@@ -13,6 +13,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.adapters import deployment_provider as resolve_deployment_provider
+from app.applications.models import Application
+from app.applications.service import (
+    ApplicationService,
+    application_slug_from_spec,
+    default_application_slug,
+)
 from app.artifacts.kinds import host_access_problem, host_needs, stack_host_access
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
@@ -591,6 +597,8 @@ class DeploymentService:
             if kind == WorkloadKind.DOCKER_COMPOSE and spec.get("registry_images"):
                 self.authz.require(membership, "image.read")
                 spec = RegistryImages(self.session).pin_all(organization_id, spec, None)
+            spec = self._with_default_sdk_binding(artifact, kind, spec, overrides)
+        self._require_bound_application(organization_id, spec, artifact)
         install = install_of(artifact, kind, spec)
         devices = self.expand_targets(
             membership=membership,
@@ -699,6 +707,55 @@ class DeploymentService:
             devices=devices,
             outcomes=outcomes,
             endpoint_hostnames=endpoint_hostnames,
+        )
+
+    def _with_default_sdk_binding(
+        self,
+        artifact: Artifact,
+        kind: WorkloadKind,
+        spec: dict[str, Any],
+        overrides: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Docker and Compose workloads get SDK credentials unless the Deploy opts out."""
+        if kind not in {WorkloadKind.DOCKER, WorkloadKind.DOCKER_COMPOSE}:
+            return spec
+        if "meteorcloud" in overrides and overrides["meteorcloud"] is None:
+            cleaned = dict(spec)
+            cleaned.pop("meteorcloud", None)
+            return cleaned
+        if application_slug_from_spec(spec) is not None:
+            return spec
+        bound = dict(spec)
+        bound["meteorcloud"] = {
+            "application": default_application_slug(artifact.name),
+            "environment": "production",
+        }
+        return bound
+
+    def _require_bound_application(
+        self, organization_id: uuid.UUID, spec: dict[str, Any], artifact: Artifact
+    ) -> None:
+        """A bound Deploy needs an enabled application; the device cannot mint a token otherwise.
+
+        The artifact's default application may be missing until create provisions it.
+        """
+        binding = application_slug_from_spec(spec)
+        if binding is None:
+            return
+        slug, _environment = binding
+        application = self.session.scalar(
+            select(Application).where(
+                Application.organization_id == organization_id,
+                Application.slug == slug,
+            )
+        )
+        if application is not None and application.enabled:
+            return
+        if application is None and slug == default_application_slug(artifact.name):
+            return
+        raise ValidationAppError(
+            "application_not_found",
+            f"No enabled application named {slug}. Create it under Applications, then deploy again.",
         )
 
     def preview_deployment(
@@ -821,6 +878,14 @@ class DeploymentService:
             plan.secrets,
             plan.install,
         )
+        binding = application_slug_from_spec(spec)
+        if binding is not None and restore is None:
+            ApplicationService(self.session).ensure_for_deploy(
+                actor=actor,
+                organization_id=organization_id,
+                slug=binding[0],
+                artifact_name=artifact.name,
+            )
         devices = plan.devices
         all_device_ids = [device.id for device in devices]
         rollout = payload.rollout.to_record()

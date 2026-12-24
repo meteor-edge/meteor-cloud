@@ -44,7 +44,6 @@ describe("DeviceTelemetryCharts", () => {
       series: [
         { name: "cpu_percent", points: [point(0, 10), point(1, 30)] },
         { name: "memory_percent", points: [point(0, 40)] },
-        { name: "disk_percent", points: [] },
         { name: "temperature_c", points: [point(0, 48.25)] },
         { name: "load_1m", points: [] },
       ],
@@ -54,7 +53,7 @@ describe("DeviceTelemetryCharts", () => {
     expect(
       await screen.findByRole("img", { name: /CPU over the last 24h: latest 30.0%, peak 31.0%/ }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /Disk: no data/ })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /Disk/ })).not.toBeInTheDocument();
     expect(
       screen.getByRole("img", { name: /Temperature over the last 24h: latest 48.3 °C/ }),
     ).toBeInTheDocument();

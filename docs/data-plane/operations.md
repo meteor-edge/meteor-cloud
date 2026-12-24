@@ -71,7 +71,7 @@ Stored data is deleted after a period that depends on what it is. The data API c
 
 | Setting | Default | What |
 | --- | --- | --- |
-| `DATAPLANE_RETENTION_METRICS_DAYS` | `30` | Per-minute device metrics (`device_metrics`): CPU, memory, disk, temperature, load, network, Wi-Fi, per-app. The console's charts and **Devices online** go back 30 days |
+| `DATAPLANE_RETENTION_METRICS_DAYS` | `30` | Device metrics (`device_metrics`): CPU, memory, temperature, load, network, Wi-Fi, per-app every minute; disk once per UTC day. The console's charts and **Devices online** go back 30 days |
 | `DATAPLANE_RETENTION_METRICS_1H_DAYS` | `730` | Hourly summaries of device metrics (`device_metrics_1h`): min, max, sum and count per device, key and hour ([Device telemetry](device-telemetry.md#storage)). ClickHouse only |
 | `DATAPLANE_RETENTION_METRIC_SNAPSHOTS_DAYS` | `7` | The agent's raw metrics JSON (`meteor.device.metrics` in `events`). ClickHouse only: the values are also in `device_metrics`. A device's **Apps** table reads the latest snapshot, so a device silent for longer shows no app readings. With PostgreSQL storage, metrics follow `METRICS_DAYS` |
 | `DATAPLANE_RETENTION_DEVICE_LOGS_DAYS` | `30` | Journal warnings from devices (`meteor.device.logs`) |
@@ -158,6 +158,7 @@ Logs are JSON lines on stdout. Tokens, credentials and message payloads are neve
 | SDK: `ConfigurationError` about the token file | The container is not bound to an application, or runs outside MeteorCloud without `METEORCLOUD_TOKEN_FILE` |
 | Workload failed with "no data plane address" | Set `DATA_PLANE_PUBLIC_URL` on the control plane, or `METEORCLOUD_ENDPOINT` in the workload env |
 | Workload failed with "Could not obtain application credentials" | The application named in the spec does not exist or is disabled |
+| SDK cannot reach `data-api` | The device agent release must include `sdkproxy`. Containers need `data-api:host-gateway` |
 | `503 overloaded` | Ingestion queue full. Check storage latency; the SDK retries |
 | Subscriber misses events | It was disconnected (`slow_consumer` or network). Live delivery is not replayed: read the gap with `query` |
 | Command stays `DISPATCHED`, then `TIMEOUT` | The target application is not connected, has no handler running, or lacks `receive_commands` |
