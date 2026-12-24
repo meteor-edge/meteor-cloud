@@ -475,6 +475,11 @@ def test_an_app_address_stays_open_during_an_update_and_opens_as_soon_as_the_app
     org, headers, token, _release = _setup_release(client, db_session)
     reg = _register_device(client, token, name="pi-update", mac="aa:bb:cc:dd:00:11")
     device_id = uuid.UUID(reg["device_id"])
+    client.post(
+        "/api/v1/agent/connectivity/wireguard",
+        headers=_device_headers(reg["device_token"]),
+        json={"public_key": WG_KEY_B},
+    )
     created = client.post(
         f"/api/v1/organizations/{org.id}/endpoints",
         headers=headers,

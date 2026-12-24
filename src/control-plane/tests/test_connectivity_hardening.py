@@ -605,7 +605,11 @@ def test_unreachable_app_addresses_get_the_error_page(client: TestClient, db_ses
     # While its app is being installed the page says so, instead of "not running".
     endpoint = db_session.get(ApplicationEndpoint, uuid.UUID(created.json()["id"]))
     software = DeviceSoftware(
-        organization_id=org.id, device_id=uuid.UUID(reg["device_id"]), workload_key="kid", kind="docker", sync_status="updating"
+        organization_id=org.id,
+        device_id=uuid.UUID(reg["device_id"]),
+        workload_key="kid",
+        kind="docker",
+        sync_status="updating",
     )
     db_session.add(software)
     endpoint.workload_key = "kid"
