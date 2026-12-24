@@ -154,4 +154,30 @@ describe("DevicePicker", () => {
     fireEvent.focus(box);
     expect(await screen.findByRole("option", { name: "pi-003" })).toBeInTheDocument();
   });
+
+  it("compact stays open while its own buttons are clicked", async () => {
+    fleet(3);
+    renderPicker({ single: true, compact: true });
+    fireEvent.focus(screen.getByRole("searchbox", { name: "Devices" }));
+    const online = await screen.findByRole("button", { name: "Online" });
+    expect(fireEvent.mouseDown(online)).toBe(false); // the search box keeps focus
+    fireEvent.click(online);
+    expect(await screen.findByText("2 devices match")).toBeInTheDocument();
+  });
+
+  it("lists a device once when pages overlap", async () => {
+    const page1 = Array.from({ length: 50 }, (_, i) => device(i + 1));
+    vi.mocked(listDevices)
+      .mockResolvedValueOnce({ items: page1, total: 60, page: 1, page_size: 50 })
+      .mockResolvedValueOnce({
+        items: [device(50), device(51)],
+        total: 60,
+        page: 2,
+        page_size: 50,
+      });
+    renderPicker();
+    fireEvent.click(await screen.findByRole("button", { name: /Show more/ }));
+    await screen.findByRole("option", { name: "pi-051" });
+    expect(screen.getAllByRole("option", { name: "pi-050" })).toHaveLength(1);
+  });
 });

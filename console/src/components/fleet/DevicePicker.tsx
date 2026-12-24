@@ -105,7 +105,12 @@ export function DevicePicker({
       last.page * last.page_size < last.total ? last.page + 1 : undefined,
     enabled: Boolean(token && organizationId),
   });
-  const devices = pages.data?.pages.flatMap((page) => page.items) ?? [];
+  // Offset pages can overlap when devices are added between loads: keep each device once.
+  const devices = [
+    ...new Map(
+      (pages.data?.pages.flatMap((page) => page.items) ?? []).map((d) => [d.id, d]),
+    ).values(),
+  ];
   const total = pages.data?.pages[0]?.total ?? 0;
   for (const device of devices) {
     seen.current.set(device.id, device);
@@ -157,6 +162,11 @@ export function DevicePicker({
     <div
       className={cn("space-y-2", disabled && "opacity-60")}
       onFocus={() => setFocused(true)}
+      // Compact: a click inside must not blur the search box, or the list closes mid-click
+      // (Safari does not focus buttons on click, so the blur has no related target).
+      onMouseDown={(event) => {
+        if (compact && !(event.target instanceof HTMLInputElement)) event.preventDefault();
+      }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
       }}
