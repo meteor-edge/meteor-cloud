@@ -123,6 +123,7 @@ beforeEach(() => {
       deployment_id: "dep1",
       sync_status: "in_sync",
       variant: null,
+      url: null,
     },
   ]);
   vi.mocked(listDevices).mockResolvedValue({
@@ -190,6 +191,7 @@ describe("MeteorHub installed apps", () => {
       sync_status: "in_sync",
       values: { modbus_host: "10.0.0.5" },
       passwords_set: ["api_key"],
+      url: null,
     });
     vi.mocked(previewHubApp).mockResolvedValue({
       app: "thingsboard-gateway",
@@ -223,9 +225,16 @@ describe("MeteorHub installed apps", () => {
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Save and install" }));
     await waitFor(() =>
-      expect(installHubApp).toHaveBeenCalledWith("test-token", "o1", "thingsboard-gateway", "d1", {
-        modbus_host: "10.0.0.5",
-      }),
+      expect(installHubApp).toHaveBeenCalledWith(
+        "test-token",
+        "o1",
+        "thingsboard-gateway",
+        "d1",
+        {
+          modbus_host: "10.0.0.5",
+        },
+        undefined,
+      ),
     );
   });
 
@@ -254,6 +263,30 @@ describe("MeteorHub installed apps", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "and MeteorCloud Bridge and Mosquitto, which nothing else needs.",
     );
+  });
+
+  it("opens an app's web address", async () => {
+    vi.mocked(listHubInstalled).mockResolvedValue([
+      {
+        app: "node-red",
+        title: "Node-RED",
+        version: "4.1.0-1",
+        latest_version: "4.1.0-1",
+        device_id: "d1",
+        device_name: "pi-1",
+        workload_key: "hub-node-red",
+        deployment_id: "dep9",
+        sync_status: "in_sync",
+        variant: "standard",
+        url: "https://node-red-k7m2x.example.com",
+      },
+    ]);
+    renderAt("/organizations/o1/hub");
+    expect(await screen.findByRole("link", { name: "Open Node-RED on pi-1" })).toHaveAttribute(
+      "href",
+      "https://node-red-k7m2x.example.com",
+    );
+    expect(screen.getByText("standard build")).toBeInTheDocument();
   });
 
   it("lets an operator update but not uninstall", async () => {
@@ -324,14 +357,83 @@ describe("MeteorHub app page", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Install" }));
     await waitFor(() =>
-      expect(installHubApp).toHaveBeenCalledWith("test-token", "o1", "thingsboard-gateway", "d1", {
-        modbus_host: "10.0.0.5",
-      }),
+      expect(installHubApp).toHaveBeenCalledWith(
+        "test-token",
+        "o1",
+        "thingsboard-gateway",
+        "d1",
+        {
+          modbus_host: "10.0.0.5",
+        },
+        undefined,
+      ),
     );
     expect(await within(dialog).findByText("Already on the device")).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: "Installing" })).toHaveAttribute(
       "href",
       "/organizations/o1/deployments/dep3",
+    );
+  });
+
+  it("gives an app with a web page an address, and names the device's build", async () => {
+    vi.mocked(getHubApp).mockResolvedValue({
+      ...DETAIL,
+      form: [],
+      variants: ["jetson", "standard"],
+      web: {
+        service: "gateway",
+        port: 8088,
+        label: "Open the gateway",
+        login: "app",
+        default_off: false,
+      },
+    });
+    vi.mocked(previewHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.6-1",
+      devices: [
+        {
+          device_id: "d1",
+          device_name: "pi-1",
+          can_install: true,
+          reason: null,
+          variant: "jetson",
+          installed_version: null,
+        },
+      ],
+    });
+    vi.mocked(installHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      device_id: "d1",
+      warnings: [],
+      steps: [],
+    });
+    renderAt("/organizations/o1/hub/thingsboard-gateway");
+    expect(await screen.findByText(/One per device type \(jetson, standard\)/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const dialog = screen.getByRole("dialog");
+    await within(dialog).findByRole("option", { name: "pi-1" });
+    fireEvent.change(within(dialog).getByLabelText("Device"), { target: { value: "d1" } });
+    expect(await within(dialog).findByText(/gets the/)).toHaveTextContent(
+      "pi-1 gets the jetson build.",
+    );
+    expect(within(dialog).getByLabelText("Give it a web address")).toBeChecked();
+    fireEvent.change(within(dialog).getByLabelText("Address (optional)"), {
+      target: { value: "plant-k7m2x.example.com" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Install" }));
+    await waitFor(() =>
+      expect(installHubApp).toHaveBeenCalledWith(
+        "test-token",
+        "o1",
+        "thingsboard-gateway",
+        "d1",
+        {},
+        {
+          enabled: true,
+          hostname: "plant-k7m2x.example.com",
+        },
+      ),
     );
   });
 

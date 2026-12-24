@@ -173,6 +173,9 @@ export function InstalledHubApps({
                 </td>
                 <td className="py-2">
                   {item.version}
+                  {item.variant && (
+                    <span className="ml-2 text-xs text-muted-foreground">{item.variant} build</span>
+                  )}
                   {outdated && (
                     <span className="ml-2 text-xs text-muted-foreground">
                       {item.latest_version} available
@@ -191,6 +194,17 @@ export function InstalledHubApps({
                 <td className="py-2">
                   {own && (
                     <div className="flex flex-wrap justify-end gap-1">
+                      {item.url && (
+                        <a
+                          className="inline-flex h-8 items-center rounded-md border border-border px-3 text-sm"
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open ${item.title} on ${item.device_name}`}
+                        >
+                          Open
+                        </a>
+                      )}
                       {canInstall && outdated && (
                         <Button
                           size="sm"

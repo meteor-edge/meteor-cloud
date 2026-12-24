@@ -101,6 +101,8 @@ export type HubInstalledApp = {
   deployment_id: string;
   sync_status: string;
   variant: string | null;
+  /** The app's web address, when it has one. */
+  url: string | null;
 };
 
 const base = (organizationId: string) => `/api/v1/organizations/${organizationId}/hub`;
@@ -137,12 +139,18 @@ export function installHubApp(
   slug: string,
   deviceId: string,
   values: Record<string, unknown>,
+  /** A web address for the app's page; leave out for the app's default (or as it is). */
+  web?: { enabled: boolean; hostname?: string },
 ): Promise<HubInstall> {
   return apiRequest<HubInstall>(
     `${base(organizationId)}/apps/${encodeURIComponent(slug)}/install`,
     {
       token,
-      body: { device_id: deviceId, values },
+      body: {
+        device_id: deviceId,
+        values,
+        ...(web ? { web: web.enabled, web_hostname: web.hostname?.trim() || null } : {}),
+      },
     },
   );
 }
@@ -168,6 +176,7 @@ export type HubInstalledDetail = {
   values: Record<string, unknown>;
   /** Password fields with a value on the device; left empty, they keep it. */
   passwords_set: string[];
+  url: string | null;
 };
 
 const deviceApp = (organizationId: string, deviceId: string, slug: string) =>
