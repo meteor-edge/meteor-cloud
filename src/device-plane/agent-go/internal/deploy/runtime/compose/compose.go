@@ -210,6 +210,7 @@ func writeOverride(path string, services []string, w runtime.Workload) error {
 	addition := map[string]any{
 		"environment": runtime.BoundEnv(own, w.App),
 		"volumes":     []string{w.App.TokenFile + ":" + runtime.TokenMountPath + ":ro"},
+		"extra_hosts": []string{"data-api:host-gateway"},
 	}
 	all := map[string]any{}
 	for _, s := range services {

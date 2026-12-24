@@ -11,6 +11,7 @@ import {
 } from "@/api/fleet/history";
 import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { Link } from "react-router-dom";
+import { ChevronDown } from "lucide-react";
 
 import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
@@ -278,6 +279,7 @@ export function DeviceAppsPanel({
     retry: noRetryOnApiError,
   });
   const { refreshing, refresh } = useRefreshAction(() => query.refetch());
+  const [changesOpen, setChangesOpen] = useState(false);
   const data = query.data;
   // Nothing to show on devices without containers or without the data API.
   if (!data || (!data.apps.length && !data.events.length)) {
@@ -354,22 +356,35 @@ export function DeviceAppsPanel({
       ) : null}
       {data.events.length ? (
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          <button
+            type="button"
+            aria-expanded={changesOpen}
+            onClick={() => setChangesOpen((open) => !open)}
+            className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+          >
+            <ChevronDown
+              className={cn(
+                "h-3.5 w-3.5 transition-transform",
+                changesOpen ? "rotate-0" : "-rotate-90",
+              )}
+            />
             Recent changes
-          </p>
-          <ul className="mt-2 space-y-1 text-sm">
-            {data.events.slice(0, 15).map((event, i) => (
-              <li key={`${event.t}-${i}`} className="flex flex-wrap gap-x-3">
-                <span className="tabular-nums text-muted-foreground">
-                  {formatDateTime(event.t)}
-                </span>
-                <span className="font-medium">{event.app ?? "—"}</span>
-                <span className={BAD_EVENTS.has(event.type) ? "text-ember" : undefined}>
-                  {describeEvent(event)}
-                </span>
-              </li>
-            ))}
-          </ul>
+          </button>
+          {changesOpen ? (
+            <ul className="mt-2 space-y-1 text-sm">
+              {data.events.slice(0, 15).map((event, i) => (
+                <li key={`${event.t}-${i}`} className="flex flex-wrap gap-x-3">
+                  <span className="tabular-nums text-muted-foreground">
+                    {formatDateTime(event.t)}
+                  </span>
+                  <span className="font-medium">{event.app ?? "—"}</span>
+                  <span className={BAD_EVENTS.has(event.type) ? "text-ember" : undefined}>
+                    {describeEvent(event)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </div>
       ) : null}
     </div>

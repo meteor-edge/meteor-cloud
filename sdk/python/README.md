@@ -243,8 +243,8 @@ CMD ["python", "app.py"]
 
 In MeteorCloud:
 
-1. Create the application and give it permissions, for example publish `energy.**` and receive commands.
-2. Create a Docker release and bind it to the application by adding `meteorcloud` to the spec:
+1. Deploy the Docker image. MeteorCloud binds it to an application named after the artifact and mounts the SDK token and environment. In the console: **Software → Applications** to widen stream permissions if the app publishes outside `{artifact}.**`.
+2. To bind a different application, add `meteorcloud` to the spec:
 
    ```json
    {
@@ -259,7 +259,7 @@ In MeteorCloud:
 
 3. Deploy the release to devices.
 
-On each device the agent obtains a token that is valid for that application on that device only, mounts it read-only at `/run/secrets/meteorcloud-token`, sets `METEORCLOUD_ENDPOINT` and starts your container. `docker_compose` releases work the same way and every service of the project gets the mount.
+On each device the agent obtains a token that is valid for that application on that device only, mounts it read-only at `/run/secrets/meteorcloud-token`, sets `METEORCLOUD_ENDPOINT=http://data-api:8082` and starts your container. `docker_compose` releases work the same way and every service of the project gets the mount.
 
 A complete example is in [examples/edge-app](examples/edge-app). [examples/cloud_dashboard.py](examples/cloud_dashboard.py) is the cloud side: it reads history, watches live data and sends a command. [examples/stream-to-database](examples/stream-to-database) copies your streams into a PostgreSQL or SQLite database you own, with no gaps and no duplicates. [examples/heating-sim](examples/heating-sim) simulates the heat pumps of five devices, one device-scoped credential each, to try app charts without hardware.
 

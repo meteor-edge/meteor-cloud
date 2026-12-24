@@ -31,6 +31,13 @@ import (
 // TokenMountPath is where a bound container finds its application token.
 const TokenMountPath = "/run/secrets/meteorcloud-token"
 
+// LocalEndpoint is the address containers use. The agent proxies it to the
+// installation's public data plane, so apps talk to the internal name data-api.
+const LocalEndpoint = "http://data-api:8082"
+
+// UpstreamFile is the public data-plane URL the local proxy forwards to.
+const UpstreamFile = "data-plane.url"
+
 // metaVersion is the meta.json format.
 const metaVersion = 1
 
@@ -208,7 +215,13 @@ func (s Store) Mint(ctx context.Context, client *api.Client, token, key string, 
 		"METEORCLOUD_ORGANIZATION_ID": issued.OrganizationID,
 	}
 	if issued.Endpoint != nil && *issued.Endpoint != "" {
-		env["METEORCLOUD_ENDPOINT"] = *issued.Endpoint
+		if err := os.MkdirAll(s.Root, 0o700); err != nil {
+			return nil, err
+		}
+		if err := config.WriteFileAtomic(filepath.Join(s.Root, UpstreamFile), []byte(*issued.Endpoint+"\n"), 0o600); err != nil {
+			return nil, err
+		}
+		env["METEORCLOUD_ENDPOINT"] = LocalEndpoint
 	}
 	unlock, err := s.lock()
 	if err != nil {

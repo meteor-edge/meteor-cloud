@@ -556,6 +556,7 @@ if [[ "${MQTT}" != off ]]; then
 fi
 if [[ "${DATA_API}" -eq 1 ]]; then
   export EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN="${EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN:-$(rand 24)}"
+  export EDGE_PLATFORM_EXPORT_WORKER_TOKEN="${EDGE_PLATFORM_EXPORT_WORKER_TOKEN:-$(rand 24)}"
 fi
 if [[ "${STORAGE}" == minio ]]; then
   export EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID="${EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID:-$(rand 10)}"
@@ -581,6 +582,9 @@ write_secrets() {
     fi
     if [[ -n "${EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN:-}" ]]; then
       printf 'EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN=%s\n' "${EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN}"
+    fi
+    if [[ -n "${EDGE_PLATFORM_EXPORT_WORKER_TOKEN:-}" ]]; then
+      printf 'EDGE_PLATFORM_EXPORT_WORKER_TOKEN=%s\n' "${EDGE_PLATFORM_EXPORT_WORKER_TOKEN}"
     fi
     if [[ -n "${EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID:-}" ]]; then
       printf 'EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID=%s\n' "${EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID}"
@@ -722,6 +726,7 @@ if [[ "${MQTT}" != off ]]; then
 fi
 if [[ "${DATA_API}" -eq 1 ]]; then
   PLAY_ARGS+=(-e "data_plane_internal_token=${EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN}")
+  PLAY_ARGS+=(-e "export_worker_token=${EDGE_PLATFORM_EXPORT_WORKER_TOKEN}")
 fi
 if [[ "${OBS}" -eq 1 ]]; then
   PLAY_ARGS+=(-e "grafana_admin_password=${EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD}")

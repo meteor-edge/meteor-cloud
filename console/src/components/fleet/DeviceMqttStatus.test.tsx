@@ -44,7 +44,7 @@ describe("mqttStateOf", () => {
 });
 
 describe("DeviceMqttStatus", () => {
-  it("shows a green connected state and healthy messaging", () => {
+  it("shows a green connected state and the last message", () => {
     const { container } = render(
       <DeviceMqttStatus
         now={NOW}
@@ -52,7 +52,7 @@ describe("DeviceMqttStatus", () => {
       />,
     );
     expect(screen.getByText("Connected")).toBeInTheDocument();
-    expect(screen.getByText("Healthy")).toBeInTheDocument();
+    expect(screen.getByText(/Last message/)).toBeInTheDocument();
     expect(container.querySelector(".bg-green-500")).not.toBeNull();
   });
 });
