@@ -411,7 +411,7 @@ func TestBoundComposeAppGetsCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	creds := e.d.Paths.AppCredentialsDir()
-	for _, want := range []string{`"web"`, `"worker"`, `"METEORCLOUD_ENDPOINT": "https://data.example"`, creds, ":/run/secrets/meteorcloud-token:ro"} {
+	for _, want := range []string{`"web"`, `"worker"`, `"METEORCLOUD_ENDPOINT": "http://data-api:8082"`, `"data-api:host-gateway"`, creds, ":/run/secrets/meteorcloud-token:ro"} {
 		if !strings.Contains(string(override), want) {
 			t.Errorf("override lacks %s:\n%s", want, override)
 		}
