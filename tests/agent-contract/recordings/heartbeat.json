@@ -102,6 +102,7 @@
             "systemd": true,
             "docker": true,
             "docker_compose": true,
+            "container_engine": "docker",
             "wireguard": true,
             "ssh": true,
             "actions": [
@@ -122,6 +123,15 @@
               "systemd",
               "docker",
               "docker_compose"
+            ],
+            "deploy_features": [
+              "registry",
+              "run_options",
+              "compose_registry",
+              "compose_secrets",
+              "host_access",
+              "systemd_bundle",
+              "local_bus"
             ],
             "modules": {
               "actions": {
@@ -159,6 +169,11 @@
                 "restarts": 0,
                 "since": "<timestamp>"
               },
+              "sdkproxy": {
+                "state": "running",
+                "restarts": 0,
+                "since": "<timestamp>"
+              },
               "socket": {
                 "state": "running",
                 "restarts": 0,
@@ -180,16 +195,6 @@
                 "since": "<timestamp>"
               }
             },
-            "deploy_features": [
-              "registry",
-              "run_options",
-              "compose_registry",
-              "compose_secrets",
-              "host_access",
-              "systemd_bundle",
-              "local_bus"
-            ],
-            "container_engine": "docker",
             "os_updates": false,
             "board": "<host>",
             "unsupported": "<host>"
@@ -285,6 +290,7 @@
             "systemd": true,
             "docker": true,
             "docker_compose": true,
+            "container_engine": "docker",
             "wireguard": true,
             "ssh": true,
             "actions": [
@@ -305,6 +311,15 @@
               "systemd",
               "docker",
               "docker_compose"
+            ],
+            "deploy_features": [
+              "registry",
+              "run_options",
+              "compose_registry",
+              "compose_secrets",
+              "host_access",
+              "systemd_bundle",
+              "local_bus"
             ],
             "modules": {
               "actions": {
@@ -342,6 +357,11 @@
                 "restarts": 0,
                 "since": "<timestamp>"
               },
+              "sdkproxy": {
+                "state": "running",
+                "restarts": 0,
+                "since": "<timestamp>"
+              },
               "socket": {
                 "state": "running",
                 "restarts": 0,
@@ -363,16 +383,6 @@
                 "since": "<timestamp>"
               }
             },
-            "deploy_features": [
-              "registry",
-              "run_options",
-              "compose_registry",
-              "compose_secrets",
-              "host_access",
-              "systemd_bundle",
-              "local_bus"
-            ],
-            "container_engine": "docker",
             "os_updates": false,
             "board": "<host>",
             "unsupported": "<host>"
