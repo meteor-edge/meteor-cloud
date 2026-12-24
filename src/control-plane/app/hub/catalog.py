@@ -278,8 +278,9 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
     if app.slug != folder.name:
         problem(f"slug does not match the folder {folder.name}")
     for name in ("icon.svg", "README.md", app.license.file):
-        if not (folder / name).is_file():
-            problem(f"{name} is missing")
+        path = (folder / name).resolve()
+        if not path.is_file() or folder.resolve() not in path.parents:
+            problem(f"{name} is missing (or not a file of the app)")
     icon = folder / "icon.svg"
     if icon.is_file():
         data = icon.read_bytes()

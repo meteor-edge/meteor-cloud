@@ -48,6 +48,7 @@ from app.exports.router import router as exports_router
 from app.history import recorder as history_recorder
 from app.history.relay import run_relay
 from app.hub.catalog import catalog as hub_catalog
+from app.hub.router import platform_router as hub_platform_router
 from app.hub.router import router as hub_router
 from app.identity.router import router as identity_router
 from app.mqtt.internal_router import router as mqtt_internal_router
@@ -136,6 +137,7 @@ def create_app() -> FastAPI:
     application.include_router(organizations_router)
     application.include_router(fleet_router)
     application.include_router(hub_router)
+    application.include_router(hub_platform_router)
     application.include_router(artifacts_router)
     application.include_router(public_os_images_router)
     application.include_router(registry_token_router)

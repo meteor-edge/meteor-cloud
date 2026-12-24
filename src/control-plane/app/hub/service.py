@@ -14,6 +14,8 @@ import io
 import logging
 import secrets
 import uuid
+from functools import cached_property
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -38,8 +40,9 @@ from app.device_actions.models import KIND_WORKLOAD_UNINSTALL
 from app.device_actions.service import DeviceActionService, advertised_actions
 from app.devices.models import Device, DeviceType
 from app.endpoints.models import ApplicationEndpoint
-from app.hub.catalog import HubApp, app_folder, catalog, local_bus_users
-from app.hub.models import HubLocalLogin
+from app.hub.catalog import HubApp, local_bus_users
+from app.hub.models import HubLocalLogin, HubPublishedApp
+from app.hub.published import HubCatalog
 from app.hub.render import FormError, RenderedStack, pick_variant, platform_values, render
 from app.hub.schemas import (
     HubAppDetail,
@@ -100,12 +103,13 @@ def _install_order(apps: dict[str, HubApp], slug: str) -> list[HubApp]:
     return order
 
 
-def _icon(app: HubApp) -> str:
-    data = (app_folder(app.slug) / "icon.svg").read_bytes()
+def _icon(folder: Path) -> str:
+    data = (folder / "icon.svg").read_bytes()
     return "data:image/svg+xml;base64," + base64.b64encode(data).decode()
 
 
-def _summary(app: HubApp, apps: dict[str, HubApp]) -> dict[str, Any]:
+def _summary(app: HubApp, hub: HubCatalog) -> dict[str, Any]:
+    apps = hub.apps
     return {
         "slug": app.slug,
         "title": app.title,
@@ -122,7 +126,8 @@ def _summary(app: HubApp, apps: dict[str, HubApp]) -> dict[str, Any]:
         "disk_mb": app.requires.disk_mb,
         "sends_data": app.data is not None,
         "web": app.web,
-        "icon": _icon(app),
+        "icon": _icon(hub.folder(app.slug)),
+        "published": hub.entries[app.slug].published,
     }
 
 
@@ -135,22 +140,27 @@ class HubService:
         self.storage = storage
         self.settings = settings
 
+    @cached_property
+    def hub(self) -> HubCatalog:
+        """Shipped and published apps, read once per request."""
+        return HubCatalog(self.session)
+
     # ------------------------------------------------------------------ catalog
     def list_apps(self, *, actor: User, organization_id: uuid.UUID) -> list[HubAppSummary]:
         self._membership(actor, organization_id, "hub.read")
-        apps = catalog()
+        hub = self.hub
         return [
-            HubAppSummary(**_summary(app, apps))
-            for app in sorted(apps.values(), key=lambda item: (item.hidden, item.title.lower()))
+            HubAppSummary(**_summary(entry.app, hub))
+            for entry in sorted(hub.entries.values(), key=lambda item: (item.app.hidden, item.app.title.lower()))
+            if entry.listed
         ]
 
     def get_app(self, *, actor: User, organization_id: uuid.UUID, slug: str) -> HubAppDetail:
         self._membership(actor, organization_id, "hub.read")
-        apps = catalog()
         app = self._app(slug)
-        folder = app_folder(slug)
+        folder = self.hub.folder(slug)
         return HubAppDetail(
-            **_summary(app, apps),
+            **_summary(app, self.hub),
             readme=(folder / "README.md").read_text(encoding="utf-8"),
             license_text=(folder / app.license.file).read_text(encoding="utf-8"),
             form=app.form,
@@ -188,7 +198,7 @@ class HubService:
     def _unfit_reason(self, app: HubApp, device: Device) -> str | None:
         if not device.is_enabled:
             return f"{device.name} is disabled."
-        for item in _install_order(catalog(), app.slug):
+        for item in _install_order(self.hub.apps, app.slug):
             reason = self._unfit_one(item, device)
             if reason is not None:
                 return reason
@@ -257,6 +267,9 @@ class HubService:
         if app.web is None and (web or web_hostname):
             raise ValidationAppError("hub_app_has_no_web", f"{app.title} has no web page to give an address.")
         device = self._device(membership, device_id)
+        if not self.hub.entries[app.slug].listed and self._installed(device, app) is None:
+            # Unlisted by a platform admin: devices that run it keep it (settings, updates), no new ones.
+            raise ValidationAppError("hub_app_unlisted", f"{app.title} is no longer offered for new installs.")
         return self._install(
             actor, membership, app, device, values, action="hub.install", web=web, web_hostname=web_hostname
         )
@@ -338,7 +351,7 @@ class HubService:
         device = self._device(membership, device_id)
         if self._installed(device, app) is None:
             raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
-        apps = catalog()
+        apps = self.hub.apps
         still_needed: set[str] = set()
         for other in self._hub_apps_on(device):
             if other == app.slug or (other in apps and apps[other].hidden):
@@ -409,6 +422,13 @@ class HubService:
         web_hostname: str | None = None,
     ) -> HubInstallResponse:
         organization_id = membership.organization_id
+        if self.hub.entries[app.slug].published:
+            # Held until the install commits, so a platform admin's remove waits and then sees it.
+            locked = self.session.scalar(
+                select(HubPublishedApp.id).where(HubPublishedApp.slug == app.slug).with_for_update(read=True)
+            )
+            if locked is None:
+                raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
         endpoint = self._web_endpoint(membership, app, device, web, web_hostname)
         self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
         reason = self._unfit_reason(app, device)
@@ -416,7 +436,7 @@ class HubService:
             raise ValidationAppError("hub_device_unfit", reason)
         values = self._keep_passwords(app, device, values)
 
-        apps = catalog()
+        apps = self.hub.apps
         passwords = self._local_passwords(organization_id)
         platform = platform_values(apps, passwords)
         order = _install_order(apps, app.slug)
@@ -433,6 +453,7 @@ class HubService:
                     local_bus_password=passwords[item.local_bus.user] if item.local_bus else None,
                     variant=self._variant(item, device),
                     application=BRIDGE_APPLICATION if item.stack.meteorcloud else None,
+                    folder=self.hub.folder(item.slug),
                 )
             except FormError as exc:
                 raise ValidationAppError("hub_form_invalid", str(exc)) from exc
@@ -508,7 +529,7 @@ class HubService:
         self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID | None = None
     ) -> list[HubInstalledApp]:
         membership = self._membership(actor, organization_id, "hub.read")
-        apps = catalog()
+        apps = self.hub.apps
         statement = (
             select(DeviceSoftware, Deployment, Artifact, Device)
             .join(Deployment, Deployment.id == DeviceSoftware.desired_deployment_id)
@@ -564,9 +585,9 @@ class HubService:
         self.authz.require(membership, permission)
         return membership
 
-    @staticmethod
-    def _app(slug: str) -> HubApp:
-        app = catalog().get(slug)
+    def _app(self, slug: str) -> HubApp:
+        entry = self.hub.entries.get(slug)
+        app = entry.app if entry is not None else None
         if app is None:
             raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
         return app
@@ -690,7 +711,7 @@ class HubService:
 
     def _local_passwords(self, organization_id: uuid.UUID) -> dict[str, str]:
         """Every catalog login on the local broker, made the first time it is needed."""
-        users = sorted(local_bus_users())
+        users = sorted(local_bus_users(self.hub.apps))
         for user in users:
             password = secrets.token_urlsafe(24)
             self.session.execute(

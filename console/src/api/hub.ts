@@ -1,4 +1,4 @@
-import { apiRequest } from "@/api/http";
+import { apiRequest, apiUpload } from "@/api/http";
 
 export type HubWeb = {
   service: string;
@@ -28,6 +28,8 @@ export type HubApp = {
   web: HubWeb | null;
   /** data: URL of the app's SVG icon. */
   icon: string;
+  /** Published on this installation by a platform admin, not shipped with MeteorCloud. */
+  published?: boolean;
 };
 
 export type HubTableColumn = {
@@ -213,5 +215,48 @@ export function uninstallHubApp(
   return apiRequest(`${deviceApp(organizationId, deviceId, slug)}/uninstall`, {
     token,
     body: { delete_data: deleteData },
+  });
+}
+
+/** A hub app a platform admin published (the whole installation, not one organization). */
+export type PublishedHubApp = {
+  slug: string;
+  title: string;
+  version: string;
+  listed: boolean;
+  size_bytes: number;
+  checksum_sha256: string;
+  installed_on: number;
+  updated_at: string;
+};
+
+const platformBase = "/api/v1/platform/hub/apps";
+
+export function listPublishedHubApps(token: string): Promise<PublishedHubApp[]> {
+  return apiRequest<PublishedHubApp[]>(platformBase, { token });
+}
+
+export function publishHubApp(token: string, file: File): Promise<PublishedHubApp> {
+  const form = new FormData();
+  form.set("file", file, file.name);
+  return apiUpload<PublishedHubApp>(platformBase, token, form);
+}
+
+export function setPublishedHubAppListed(
+  token: string,
+  slug: string,
+  listed: boolean,
+): Promise<PublishedHubApp> {
+  return apiRequest<PublishedHubApp>(`${platformBase}/${encodeURIComponent(slug)}`, {
+    token,
+    method: "PATCH",
+    body: { listed },
+  });
+}
+
+export function removePublishedHubApp(token: string, slug: string): Promise<void> {
+  return apiRequest<void>(`${platformBase}/${encodeURIComponent(slug)}`, {
+    token,
+    method: "DELETE",
   });
 }
