@@ -1,0 +1,49 @@
+schema = 1
+slug = "uptime-kuma"
+title = "Uptime Kuma"
+summary = "Watches websites, services and machines on the device's network and alerts when one goes down."
+categories = ["monitoring"]
+version = "2.5.13-1"
+maturity = "beta"
+license = { spdx = "MIT", file = "LICENSE.md" }
+homepage = "https://github.com/louislam/uptime-kuma"
+architectures = ["amd64", "arm64", "armv7"]
+requires = { memory_mb = 256, disk_mb = 500 }
+web = { service = "uptime-kuma", port = 3001, label = "Open Uptime Kuma", login = "app" }
+upstream = { registry = "docker.io", repository = "louislam/uptime-kuma", tag_pattern = '^\d+\.\d+\.\d+$', track = "major", notes = "https://github.com/louislam/uptime-kuma/releases" }
+
+[[form]]
+name = "web_password"
+label = "Admin password"
+help = "For the user admin on Uptime Kuma's web page. Changing it here changes it there and signs everyone out; a password changed on Uptime Kuma's own page is kept until you change this one. 8 to 72 characters."
+type = "password"
+required = true
+pattern = "^.{8,}$"
+# bcrypt reads at most 72 bytes.
+max_length = 72
+
+[stack]
+health_check = { timeout_seconds = 480, stable_seconds = 30, rollback = true }
+
+# The official image, unmodified. start.sh sets the login from the install form with
+# Uptime Kuma's own code (files/meteor_owner.js) before the web page opens to the network.
+[[stack.services]]
+name = "uptime-kuma"
+image = "louislam/uptime-kuma:2.5.13"
+image_digest = "sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e"
+entrypoint = ["/usr/bin/dumb-init", "--", "sh"]
+command = ["/meteor/start.sh"]
+ports = ["3001:3001"]
+volumes = ["uptime-kuma-data:/app/data"]
+files = ["./start.sh:/meteor/start.sh:ro", "./meteor_owner.js:/meteor/meteor_owner.js:ro"]
+secret_env = ["WEB_PASSWORD"]
+healthcheck = { test = ["CMD-SHELL", "test -f /tmp/meteorhub-ready && curl -fsS -o /dev/null http://127.0.0.1:3001/api/entry-page"], interval_seconds = 15, timeout_seconds = 5, retries = 5, start_period_seconds = 180 }
+resources = { memory_mb = 256 }
+
+[[stack.bundle]]
+path = "start.sh"
+source = "files/start.sh"
+
+[[stack.bundle]]
+path = "meteor_owner.js"
+source = "files/meteor_owner.js"
