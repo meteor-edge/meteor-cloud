@@ -200,7 +200,8 @@ class Settings(BaseSettings):
     # Internal URL the control plane calls (commands); empty disables command forwarding.
     data_plane_api_url: str = Field(default="", alias="DATA_PLANE_API_URL")
     # MeteorHub apps built with MeteorCloud itself (the bridge): "<prefix><name>:<tag>".
-    # The tag is the platform release (images.yml); empty: APP_VERSION.
+    # The tag is the platform release (images.yml). Empty: the images `make up` built from the
+    # source and pushed to this installation's registry (hub/<name>:latest).
     hub_platform_image_prefix: str = Field(
         default="ghcr.io/meteor-edge/meteorcloud-", alias="HUB_PLATFORM_IMAGE_PREFIX"
     )

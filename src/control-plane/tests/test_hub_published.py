@@ -26,6 +26,7 @@ from app.hub.publishing import HubPublishing, pin_images
 from app.identity.models import User
 from tests.conftest import auth_header, create_user
 from tests.test_hub_api import _device, _install, _url, devices_finish, org, platform_tag  # noqa: F401
+from tests.test_registry_catalog import FakeRegistry
 
 URL = "/api/v1/platform/hub/apps"
 PASSWORD = {"web_password": "correct-horse-battery"}
@@ -324,11 +325,10 @@ def test_digests_belong_to_their_image(monkeypatch: pytest.MonkeyPatch, db_sessi
         assert pinned(wrong, _unreachable) == wrong  # left to the full check
 
     # MeteorHub's own images come from this installation's registry, not over the internet.
-    class Registry:
-        def digest(self, repository: str, reference: str) -> str | None:
-            return NEW_DIGEST if (repository, reference) == ("hub/web", "1.0") else None
-
-    monkeypatch.setattr("app.hub.publishing.registry_client", lambda session, settings: Registry())
+    registry = FakeRegistry()
+    registry.images["hub/web"] = {"1.0": NEW_DIGEST}
+    monkeypatch.setattr("app.registry.catalog.registry_client", lambda session, settings: registry)
+    monkeypatch.setattr(get_settings(), "registry_provider", "distribution")
     monkeypatch.setattr(get_settings(), "registry_public_host", "registry.example.com")
     publishing = HubPublishing(db_session)
     assert publishing._digest("registry.example.com/hub/web:1.0") == NEW_DIGEST

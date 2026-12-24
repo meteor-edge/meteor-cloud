@@ -49,6 +49,14 @@ def registry_client(session: Session, settings: Settings) -> ContainerRegistry |
     )
 
 
+def hub_image_digest(session: Session, settings: Settings, repository: str, reference: str) -> str | None:
+    """Digest of ``hub/<repository>:<reference>`` in this installation's registry; None when it is not there."""
+    registry = registry_client(session, settings)
+    if registry is None or session.get(RegistryNamespace, HUB_NAMESPACE) is not None:
+        return None
+    return registry.digest(f"{HUB_NAMESPACE}/{repository}", reference)
+
+
 class CatalogService:
     def __init__(
         self, session: Session, settings: Settings | None = None, registry: ContainerRegistry | None = None

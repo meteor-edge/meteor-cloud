@@ -42,6 +42,7 @@ from app.devices.models import Device, DeviceType
 from app.devices.status import offline_cutoff
 from app.endpoints.models import ApplicationEndpoint
 from app.hub.catalog import HubApp, local_bus_users
+from app.hub.catalog import HubService as HubAppService
 from app.hub.models import HubLocalLogin, HubPublishedApp
 from app.hub.published import HubCatalog, version_key
 from app.hub.render import FormError, RenderedStack, pick_variant, platform_values, render
@@ -59,8 +60,11 @@ from app.hub.schemas import (
     HubUninstallResponse,
 )
 from app.identity.models import User
+from app.ports.registry import RegistryUnavailableError
 from app.ports.storage import ObjectStorage
+from app.registry.catalog import hub_image_digest
 from app.registry.images import image_architecture
+from app.registry.models import HUB_NAMESPACE
 from app.tenancy.models import OrganizationMembership
 
 logger = logging.getLogger(__name__)
@@ -150,6 +154,11 @@ class HubService:
         self.settings = settings
 
     @cached_property
+    def _built_images(self) -> dict[str, str]:
+        """What _platform_image found, asked once per request."""
+        return {}
+
+    @cached_property
     def hub(self) -> HubCatalog:
         """Shipped and published apps, read once per request."""
         return HubCatalog(self.session)
@@ -214,10 +223,10 @@ class HubService:
         return None
 
     def _unfit_one(self, app: HubApp, device: Device) -> str | None:
-        if not self.settings.hub_platform_image_tag and any(s.platform_image for s in app.stack.services):
+        if any(service.platform_image and not self._platform_image(service.image) for service in app.stack.services):
             return (
-                f"{app.title} uses an image built with MeteorCloud, and this server does not say which release "
-                "to pull. Set HUB_PLATFORM_IMAGE_TAG."
+                f"{app.title} uses an image built with MeteorCloud, and this server does not have it yet. "
+                "Run make up on the server again: it builds the image. Or set HUB_PLATFORM_IMAGE_TAG to a release."
             )
         architecture = hub_architecture(device.architecture)
         if architecture is not None and architecture not in app.architectures:
@@ -228,6 +237,8 @@ class HubService:
         spec: dict[str, Any] = {"project_name": app.project_name, "local_bus": app.stack.local_bus}
         if any(service.secret_env for service in app.stack.services):
             spec["secret_env"] = ["X"]
+        if any(self._own_registry(service) for service in app.stack.services):
+            spec["registry_images"] = ["X"]
         missing = self.deployments.missing_feature(device, spec)
         if missing is not None:
             return missing
@@ -565,6 +576,7 @@ class HubService:
                     values if item is app else {},
                     platform=platform,
                     platform_image=self._platform_image,
+                    registry_host=self.settings.registry_public_host,
                     local_bus_password=passwords[item.local_bus.user] if item.local_bus else None,
                     variant=self._variant(item, device),
                     application=BRIDGE_APPLICATION if item.stack.meteorcloud else None,
@@ -729,8 +741,22 @@ class HubService:
             raise NotFoundError("device_not_found", "Device was not found.")
         return device
 
+    def _own_registry(self, service: HubAppService) -> bool:
+        image = self._platform_image(service.image) if service.platform_image else service.image
+        return bool(self.settings.registry_public_host) and image.startswith(f"{self.settings.registry_public_host}/")
+
     def _platform_image(self, name: str) -> str:
-        return f"{self.settings.hub_platform_image_prefix}{name}:{self.settings.hub_platform_image_tag}"
+        """The release's image, or the one built on this server, with its digest; empty when there is none."""
+        if self.settings.hub_platform_image_tag:
+            return f"{self.settings.hub_platform_image_prefix}{name}:{self.settings.hub_platform_image_tag}"
+        if name not in self._built_images:
+            try:
+                digest = hub_image_digest(self.session, self.settings, name, "latest")
+            except RegistryUnavailableError as exc:
+                raise AppError("registry_unavailable", str(exc), status_code=503) from exc
+            image = f"{self.settings.registry_public_host}/{HUB_NAMESPACE}/{name}:latest@{digest}"
+            self._built_images[name] = image if digest else ""
+        return self._built_images[name]
 
     def _current_endpoint(self, device: Device, app: HubApp) -> ApplicationEndpoint | None:
         return self.deployments._current_endpoint(

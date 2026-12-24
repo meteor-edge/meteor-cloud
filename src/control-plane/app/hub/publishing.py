@@ -30,7 +30,7 @@ from app.hub.models import HubPublishedApp
 from app.hub.published import Entry, HubCatalog, check_upload, manifest_of, version_key
 from app.identity.models import User
 from app.ports.registry import RegistryUnavailableError
-from app.registry.catalog import registry_client
+from app.registry.catalog import hub_image_digest
 from app.registry.models import HUB_NAMESPACE
 
 
@@ -259,13 +259,12 @@ class HubPublishing:
     def _digest(self, image: str) -> str:
         """The image's digest, from its registry; MeteorHub's own namespace is asked directly."""
         settings = get_settings()
-        registry = registry_client(self.session, settings)
-        name = image.removeprefix(f"{settings.registry_public_host}/")
-        if registry is None or name == image or not name.startswith(f"{HUB_NAMESPACE}/"):
+        prefix = f"{settings.registry_public_host}/{HUB_NAMESPACE}/"
+        if settings.registry_provider == "none" or not image.startswith(prefix):
             return resolve_image_digest(image)
-        repository, _, tag = name.partition(":")
+        repository, _, tag = image.removeprefix(prefix).partition(":")
         try:
-            digest = registry.digest(repository, tag or "latest")
+            digest = hub_image_digest(self.session, settings, repository, tag or "latest")
         except RegistryUnavailableError as exc:
             raise DigestResolutionError(str(exc)) from exc
         if digest is None:

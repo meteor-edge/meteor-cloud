@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import uuid
 import zipfile
 
 import pytest
@@ -21,9 +22,11 @@ from app.devices.models import Device
 from app.hub.catalog import CATALOG_DIR, catalog
 from app.hub.models import HubLocalLogin
 from app.hub.service import HubService, hub_architecture
+from app.registry.images import RegistryImages
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
 from tests.storage import InMemoryObjectStorage
+from tests.test_registry_catalog import FakeRegistry
 
 CAPS = {
     "docker": True,
@@ -286,6 +289,36 @@ def test_platform_images_need_a_release_tag(
     response = _install(client, organization, headers, device)
     assert response.json()["error"]["code"] == "hub_device_unfit"
     assert "HUB_PLATFORM_IMAGE_TAG" in response.json()["error"]["message"]
+
+
+def test_images_built_on_the_server_come_from_its_registry(
+    client: TestClient, db_session: Session, org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    organization, headers = org
+    settings, registry = get_settings(), FakeRegistry()
+    monkeypatch.setattr(settings, "hub_platform_image_tag", "")
+    monkeypatch.setattr(settings, "registry_provider", "distribution")
+    monkeypatch.setattr(settings, "registry_public_host", "registry.example.com")
+    for module in ("catalog", "images"):
+        monkeypatch.setattr(f"app.registry.{module}.registry_client", lambda session, settings: registry)
+    device = _device(db_session, organization)
+    assert "make up" in _install(client, organization, headers, device).json()["error"]["message"]
+
+    for name in ("meteor-bridge", "hub-tb-gateway"):
+        registry.push(f"hub/{name}", "latest")
+        registry.push(f"hub/{name}", "sha256:" + "a" * 64)  # found by digest too
+    # The agent must be able to sign in for a Compose pull.
+    assert _install(client, organization, headers, device).status_code == 422
+    device.metadata_ = {"capabilities": {**CAPS, "deploy_features": [*CAPS["deploy_features"], "compose_registry"]}}
+    db_session.commit()
+    installed = _install(client, organization, headers, device)
+    assert installed.status_code == 201, installed.text
+    bridge = next(s for s in installed.json()["steps"] if s["app"] == "meteor-bridge")
+    pinned = f"registry.example.com/hub/meteor-bridge:latest@sha256:{'a' * 64}"
+    assert db_session.get(Deployment, uuid.UUID(bridge["deployment"]["id"])).spec["registry_images"] == [pinned]
+    # The device may pull what it was given.
+    images = RegistryImages(db_session, settings, registry)
+    assert images._desired_repositories(device, "hub-meteor-bridge") == {"hub/meteor-bridge"}
 
 
 def test_hub_stacks_are_not_offered_as_updates_or_packages(client: TestClient, db_session: Session, org) -> None:

@@ -16,6 +16,7 @@ from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.identity.models import User
 from app.registry import images as registry_images
+from app.registry.access import sign_platform_push_password
 from app.registry.images import RegistryImages
 from app.registry.models import RegistryNamespace
 from app.tenancy.models import Organization
@@ -157,3 +158,28 @@ def test_hub_images_get_no_pin_tag(registry: TestClient, db_session: Session, fa
         org.id, {"registry_images": [f"{HOST}/hub/gateway:1.0"]}, None
     )
     assert set(fake.images["hub/gateway"]) == {"1.0"}
+
+
+def test_the_installers_password_pushes_only_meteorclouds_own_images(
+    registry: TestClient,  # noqa: F811
+    db_session: Session,
+) -> None:
+    password = sign_platform_push_password(db_session, registry_settings())
+    db_session.commit()
+    allowed = _access(
+        registry,
+        db_session,
+        password,
+        "repository:hub/meteor-bridge:pull,push,delete",
+        "repository:hub/other:pull,push",
+        "repository:acme/app:pull,push",
+        "registry:catalog:*",
+    )
+    assert allowed == {"hub/meteor-bridge": ["pull", "push"]}
+
+    # Not while an organization owns the name.
+    owner = create_user(db_session, email="early@example.com")
+    early, _ = create_org_with_owner(db_session, owner, slug="early")
+    db_session.add(RegistryNamespace(name="hub", organization_id=early.id))
+    db_session.commit()
+    assert _access(registry, db_session, password, "repository:hub/meteor-bridge:pull,push") == {}

@@ -91,7 +91,7 @@ Reading needs `hub.read`. Installing and updating need `hub.install` and `deploy
 
 ## New app versions
 
-Every catalog image is pinned by digest, so installs and rollbacks are exact. The workflow **MeteorHub updates** (`.github/workflows/hub-update.yml`, Mondays and on demand) looks for newer upstream releases and opens one PR per app, such as `hub: ThingsBoard IoT Gateway 3.8.6 -> 3.8.7`. A new major version is only taken for apps with `track = "major"`, and its PR is labelled `needs-review`. After the merge, the next control-plane image has the new version, and installed apps show it with **Update**. Nothing changes on a device until someone updates it. For an app that runs an image built with MeteorCloud (the gateway), devices get the new version only after a MeteorCloud release builds it and `HUB_PLATFORM_IMAGE_TAG` is set to that release; the PR says so.
+Every catalog image is pinned by digest, so installs and rollbacks are exact. The workflow **MeteorHub updates** (`.github/workflows/hub-update.yml`, Mondays and on demand) looks for newer upstream releases and opens one PR per app, such as `hub: ThingsBoard IoT Gateway 3.8.6 -> 3.8.7`. A new major version is only taken for apps with `track = "major"`, and its PR is labelled `needs-review`. After the merge, the next control-plane image has the new version, and installed apps show it with **Update**. Nothing changes on a device until someone updates it. For an app that runs an image built with MeteorCloud (the gateway), devices get the new version after the next `make up`, or once a MeteorCloud release has it and `HUB_PLATFORM_IMAGE_TAG` is set to that release.
 
 To set it up, turn on **Settings → Actions → Allow GitHub Actions to create and approve pull requests**. PRs opened with the default token do not start CI, so add the secret `HUB_UPDATE_TOKEN` (a token with contents and pull requests write) to have the checks run by themselves.
 
@@ -130,4 +130,9 @@ Users see published apps with a **Published here** label and install them like t
 
 ## Images built with MeteorCloud
 
-The bridge and our ThingsBoard gateway image (`hub-tb-gateway`) come with each platform release, not from the catalog. Set `HUB_PLATFORM_IMAGE_TAG` to the release your devices pull; while it is empty, apps that use these images cannot be installed, and `HUB_PLATFORM_IMAGE_PREFIX` when you mirror them ([variables](../development.md)).
+The bridge (which Zigbee2MQTT, Z-Wave JS UI, ChirpStack, Telegraf and the ThingsBoard gateway need) and our ThingsBoard gateway image come from the MeteorCloud source, not from the catalog. Where devices get them:
+
+- **`make up`, Ansible (images built on the server):** the installer builds both for arm64, amd64 and arm/v7 and pushes them to your own [registry](../registry.md) as `hub/meteor-bridge` and `hub/hub-tb-gateway`. Nothing to set. It needs the registry, which is on by default with a domain and HTTPS. When a build fails, the install goes on and says so; run it again. An unchanged image is not built again. Off: `hub_images_build: false`.
+- **Release images, Helm, a mirror:** set `HUB_PLATFORM_IMAGE_TAG` (Ansible: `hub_platform_image_tag`) to the release your devices pull, and `HUB_PLATFORM_IMAGE_PREFIX` when you mirror them ([variables](../development.md)). This wins over the images built on the server.
+
+Without either, apps that use these images cannot be installed, and the install form says so. Devices need a `meteorcli` that can pull a stack's images from the registry.

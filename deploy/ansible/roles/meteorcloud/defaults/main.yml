@@ -134,6 +134,13 @@ registry_storage_prefix: registry
 # Image bytes one organization may store; 0 = unlimited.
 registry_org_quota_bytes: 0
 
+# MeteorHub apps that run an image built with MeteorCloud (the bridge, which Zigbee2MQTT and others
+# need). Built from the source and pushed to the registry above when images are built on the host;
+# with image_source=registry set the release instead: devices then pull <prefix><name>:<tag>.
+hub_images_build: "{{ image_source in ['git', 'archive'] and registry_enabled | bool and hub_platform_image_tag | length == 0 }}"
+hub_platform_image_tag: ""
+hub_platform_image_prefix: ghcr.io/meteor-edge/meteorcloud-
+
 # MQTT device connectivity (data plane). mqtt_broker: bundled or external.
 mqtt_enabled: false
 mqtt_broker: bundled

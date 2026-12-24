@@ -241,7 +241,7 @@ Copy `deploy/compose/.env.example` to `deploy/compose/.env` and adjust as needed
 | `DATA_PLANE_API_URL` | Where the control plane reaches the data API's private listener to send operator commands, for example `http://data-api:8092`. Empty: operator commands answer 503 |
 | `DATA_PLANE_PUBLIC_URL` | Address applications use as `METEORCLOUD_ENDPOINT`, for example `https://cloud.example.com`. Devices must be able to reach it. Empty: the agent cannot hand a bound release its endpoint |
 | `HUB_PLATFORM_IMAGE_PREFIX` | Where MeteorHub pulls the images built with MeteorCloud (`meteor-bridge`, `hub-tb-gateway`). Default `ghcr.io/meteor-edge/meteorcloud-` |
-| `HUB_PLATFORM_IMAGE_TAG` | Their tag, a platform release ([release images](release-images.md)). Empty: apps that use them cannot be installed |
+| `HUB_PLATFORM_IMAGE_TAG` | Their tag, a platform release ([release images](release-images.md)). Empty: the ones `make up` built and pushed to this installation's registry ([MeteorHub](fleet/meteorhub.md#images-built-with-meteorcloud)) |
 | `DATA_PLANE_INTERNAL_TOKEN` | Shared secret between the control plane and the data API (policy feed and operator commands). Same value on both. Empty: the policy feed refuses everyone and the data API does not start |
 | `CONTROL_PLANE_URL` | Data plane → control-plane ingest/auth origin |
 | `TELEMETRY_PROVIDER` | Last-value store (`postgresql` only; timescale/clickhouse reserved) |

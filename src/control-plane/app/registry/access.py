@@ -78,12 +78,49 @@ def sign_pull_password(
 
 def verify_pull_password(session: Session, settings: Settings, password: str) -> dict[str, Any]:
     """Raises ``jwt.PyJWTError`` for anything but a current pull password."""
+    return _verify(session, settings, password, _PULL_AUDIENCE)
+
+
+# The images MeteorHub apps use that are built with MeteorCloud, in the hub/ namespace.
+PLATFORM_IMAGES = ("meteor-bridge", "hub-tb-gateway")
+_PLATFORM_PUSH_AUDIENCE = "meteorcloud-registry-platform-push"
+_PLATFORM_PUSH_SECONDS = 3600
+
+
+def sign_platform_push_password(session: Session, settings: Settings) -> str:
+    """What the installer signs in with to push PLATFORM_IMAGES, and nothing else. Only the
+    server's command line makes one (``app.cli platform-images-password``), never the API."""
+    now = datetime.now(UTC)
+    key_id, private_key = RegistryKeys(session, settings).signing_key()
+    return jwt.encode(
+        {
+            "iss": TOKEN_ISSUER,
+            "aud": _PLATFORM_PUSH_AUDIENCE,
+            "sub": "platform-images",
+            "iat": now,
+            "exp": now + timedelta(seconds=_PLATFORM_PUSH_SECONDS),
+        },
+        private_key,
+        algorithm="ES256",
+        headers={"kid": key_id},
+    )
+
+
+def is_platform_push_password(session: Session, settings: Settings, password: str) -> bool:
+    try:
+        _verify(session, settings, password, _PLATFORM_PUSH_AUDIENCE)
+    except jwt.PyJWTError:
+        return False
+    return True
+
+
+def _verify(session: Session, settings: Settings, password: str, audience: str) -> dict[str, Any]:
     jwk = RegistryKeys(session, settings).jwks()["keys"][0]
     return jwt.decode(
         password,
         jwt.PyJWK(jwk).key,
         algorithms=["ES256"],
-        audience=_PULL_AUDIENCE,
+        audience=audience,
         issuer=TOKEN_ISSUER,
         options={"require": ["exp", "sub", "aud", "iss"]},
     )

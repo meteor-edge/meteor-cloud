@@ -350,6 +350,28 @@ def registry_config(directory: str, *, rotate: bool = False) -> int:
     return 0
 
 
+def platform_images_password() -> int:
+    """Print a one-hour password that can only push the images built with MeteorCloud."""
+    from app.registry.access import sign_platform_push_password
+    from app.registry.service import hub_namespace_free
+
+    settings = get_settings()
+    if settings.registry_provider == "none":
+        logger.error("The container registry is not enabled.")
+        return 1
+    session = SessionLocal()
+    try:
+        if not hub_namespace_free(session):
+            logger.error("An organization owns the registry namespace hub, so MeteorHub cannot use it.")
+            return 1
+        password = sign_platform_push_password(session, settings)
+        session.commit()
+        print(password)
+        return 0
+    finally:
+        session.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -359,6 +381,9 @@ def main(argv: list[str] | None = None) -> int:
     subparsers.add_parser("create-admin", help="Create the initial administrator if missing.")
     subparsers.add_parser("create-demo", help="Create Demo Organization for the administrator.")
     subparsers.add_parser("registry-reconcile", help="Compare the image list with the registry now.")
+    subparsers.add_parser(
+        "platform-images-password", help="Print a one-hour registry password for the images built with MeteorCloud."
+    )
     subparsers.add_parser("sync-device-types", help="Add built-in device types that organizations were never offered.")
     target_parser = subparsers.add_parser("shell-target", help="Resolve a device for meteorcloud-ssh.")
     target_parser.add_argument("target", help="Device ID or WireGuard address")
@@ -389,6 +414,8 @@ def main(argv: list[str] | None = None) -> int:
         return create_admin()
     if args.command == "create-demo":
         return create_demo()
+    if args.command == "platform-images-password":
+        return platform_images_password()
     if args.command == "sync-device-types":
         return sync_device_types()
     if args.command == "shell-target":
