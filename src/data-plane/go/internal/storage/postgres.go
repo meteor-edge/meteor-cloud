@@ -163,6 +163,11 @@ func (p *Postgres) Ping(ctx context.Context) error { return p.pool.Ping(ctx) }
 func (p *Postgres) Close()                         { p.pool.Close() }
 
 func (p *Postgres) InsertEvents(ctx context.Context, events []*envelope.Event) ([]bool, error) {
+	seen, err := p.diskDays(ctx, events)
+	if err != nil {
+		return nil, err
+	}
+	payloads := diskHistoryPayloads(events, seen)
 	n := len(events)
 	orgs, ids, strms, kinds, types := make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	appIDs, apps, devs, envs := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
@@ -173,7 +178,7 @@ func (p *Postgres) InsertEvents(ctx context.Context, events []*envelope.Event) (
 	for i, ev := range events {
 		orgs[i], ids[i], strms[i], kinds[i], types[i] = ev.OrganizationID, ev.ID, ev.Stream, ev.Kind, ev.Type
 		appIDs[i], apps[i], devs[i], envs[i] = ev.ApplicationID, ev.Application, ev.DeviceID, ev.Environment
-		tss[i], recvs[i], seqs[i], vers[i], datas[i] = ev.Time, ev.ReceivedAt, ev.Seq, int32(ev.SchemaVersion), string(ev.Data)
+		tss[i], recvs[i], seqs[i], vers[i], datas[i] = ev.Time, ev.ReceivedAt, ev.Seq, int32(ev.SchemaVersion), string(payloads[i])
 	}
 	rows, err := p.pool.Query(ctx, `
 		INSERT INTO dataplane.events
@@ -208,6 +213,40 @@ func (p *Postgres) InsertEvents(ctx context.Context, events []*envelope.Event) (
 		}
 	}
 	return inserted, nil
+}
+
+func (p *Postgres) diskDays(ctx context.Context, events []*envelope.Event) (diskDaySet, error) {
+	seen := diskDaySet{}
+	orgs, start, end, ok := diskHistoryWindow(events)
+	if !ok {
+		return seen, nil
+	}
+	for org, devices := range orgs {
+		rows, err := p.pool.Query(ctx, `
+			SELECT device_id, to_char(ts AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+			FROM dataplane.events
+			WHERE organization_id = $1 AND stream = $2 AND device_id = ANY($3)
+			  AND ts >= $4 AND ts < $5
+			  AND jsonb_typeof(data->'disk_percent') = 'number'`,
+			org, DeviceMetricsStream, devices, start, end)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var device, day string
+			if err := rows.Scan(&device, &day); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			seen[diskDayID(org, device, day)] = struct{}{}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return seen, nil
 }
 
 func (q *Query) where(args *[]any) string {

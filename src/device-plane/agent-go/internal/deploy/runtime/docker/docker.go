@@ -102,6 +102,7 @@ func (r Runtime) Apply(ctx context.Context, w runtime.Workload) (runtime.Result,
 	}
 	if w.App != nil {
 		req.TokenFile = w.App.TokenFile
+		req.ExtraHosts = []string{"data-api:host-gateway"}
 	}
 	// An image from a verified artifact runs as loaded: when the tarball does
 	// not hold the named image, docker run fails instead of pulling a tag

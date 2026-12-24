@@ -57,6 +57,7 @@ def build_ansible_extra_vars(
         **_mqtt_extra_vars(config),
         **_registry_extra_vars(config),
         **_history_extra_vars(config),
+        **_export_extra_vars(config),
     }
     # Staging / throwaway MQTT live suites register many devices from one address.
     if config.installation.environment == "staging":
@@ -131,6 +132,13 @@ def _history_extra_vars(config: InstallationConfig) -> dict[str, str]:
     }
 
 
+def _export_extra_vars(config: InstallationConfig) -> dict[str, str]:
+    """App-data exports need the data API and ClickHouse. The worker stays off without them."""
+    history = _history_extra_vars(config)
+    enabled = history["data_api_enabled"] == "true" and history["dataplane_storage"] == "clickhouse"
+    return {"exports_enabled": "true" if enabled else "false"}
+
+
 def secret_env_vars() -> dict[str, str]:
     keys = (
         "EDGE_PLATFORM_POSTGRES_PASSWORD",
@@ -144,6 +152,7 @@ def secret_env_vars() -> dict[str, str]:
         "EDGE_PLATFORM_MQTT_INTERNAL_TOKEN",
         "EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN",
         "EDGE_PLATFORM_CLICKHOUSE_PASSWORD",
+        "EDGE_PLATFORM_EXPORT_WORKER_TOKEN",
         "EDGE_PLATFORM_NATS_INGEST_PASSWORD",
         "EDGE_PLATFORM_NATS_RULES_PASSWORD",
         "EDGE_PLATFORM_NATS_CHWRITER_PASSWORD",
