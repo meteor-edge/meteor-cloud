@@ -117,12 +117,12 @@ function ContainerTable({
       <table className="w-full min-w-[720px] table-fixed text-left text-sm">
         <colgroup>
           <col className="w-[20%]" />
-          <col className="w-[24%]" />
+          <col className="w-[22%]" />
           <col className="w-[16%]" />
-          <col className="w-[16%]" />
-          <col className="w-[8%]" />
-          <col className="w-[8%]" />
-          <col className="w-[8%]" />
+          <col className="w-[14%]" />
+          <col className="w-[7%]" />
+          <col className="w-[11%]" />
+          <col className="w-[10%]" />
         </colgroup>
         <thead className="text-xs text-muted-foreground">
           <tr>
@@ -473,7 +473,10 @@ export function SoftwareOverview({
             <p className="text-sm text-muted-foreground">No containers exist right now.</p>
           ) : (
             <>
-              <ContainerTable containers={snapshot.containers} now={now} live={live} />
+              {/* A summary row per service; one service is shown by its card alone. */}
+              {snapshot.containers.length > 1 && (
+                <ContainerTable containers={snapshot.containers} now={now} live={live} />
+              )}
               <ul className="space-y-3">
                 {snapshot.containers.map((c) => (
                   <ContainerCard
