@@ -1118,8 +1118,6 @@ class DeploymentService:
             bindings = [b for b in docker_host_ports(dict(install.spec)) if b.protocol == "tcp"]
             owner = "This container"
         elif install.kind == WorkloadKind.DOCKER_COMPOSE and artifact_spec.get("services"):
-            if any(service.get("network_mode") == "host" for service in artifact_spec["services"]):
-                return  # its ports are the device's, and only the app knows them
             # A stack from the stack builder lists its services; an uploaded Compose file is not read here.
             bindings = [
                 b
@@ -1132,6 +1130,8 @@ class DeploymentService:
             return
         # The tunnel connects to <device WireGuard IP>:<port>, so the port is the host side.
         match = next((b for b in bindings if b.port == port), None)
+        if match is None and any(s.get("network_mode") == "host" for s in artifact_spec.get("services") or []):
+            return  # a service on the device's own network may serve it; only the app knows
         if match is None:
             listed = ", ".join(str(b.port) for b in bindings)
             raise ValidationAppError(

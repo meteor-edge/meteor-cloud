@@ -230,6 +230,10 @@ class HubService:
             lacking = sorted(set(app.requires.agent_features) - set(features))
             if lacking:
                 return f"The agent on {device.name} is too old for {app.title}. Update meteorcli on the device."
+        if any(service.network_mode == "host" for service in app.stack.services):
+            refused = self.deployments._host_access_mismatch(device, [("host_network", app.title)])
+            if refused is not None:
+                return refused
         if app.variants and self._variant(app, device) is None:
             return f"There is no build of {app.title} for {device.name}'s hardware."
         return None

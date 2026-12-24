@@ -17,8 +17,9 @@ local_bus = true
 health_check = { timeout_seconds = 60, stable_seconds = 10, rollback = true }
 
 # Apps reach it on the internal local network. The port is on the device's loopback only, for an app
-# on the device's own network (Home Assistant): nothing outside the device reaches it. It is not 1883,
-# which a broker of the device itself may use.
+# on the device's own network (Home Assistant): only the device itself reaches it (before
+# Docker 28, a machine on the same network could route to it; it would still need a login). It is
+# not 1883, which a broker of the device itself may use.
 # The login files are copied to files only the broker's user can read before it starts.
 [[stack.services]]
 name = "mosquitto"
