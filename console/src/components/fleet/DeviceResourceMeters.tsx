@@ -1,7 +1,7 @@
 import { UnsupportedNote } from "@/components/fleet/UnsupportedNote";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { UPDATE_AGENT_HINT } from "@/lib/deviceSupport";
-import { cn } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 
 type Severity = "ok" | "warn" | "critical";
 
@@ -61,18 +61,29 @@ const severityStyles: Record<
   },
 };
 
+function diskFreeText(metrics: Record<string, unknown> | null): string | null {
+  const used = metricNumber(metrics, "disk_used_bytes");
+  const total = metricNumber(metrics, "disk_total_bytes");
+  if (used == null || total == null || total <= 0 || used < 0 || used > total) {
+    return null;
+  }
+  return `${formatBytes(total - used)} free of ${formatBytes(total)}`;
+}
+
 function Meter({
   label,
   value,
   display,
   fillPercent,
   severity,
+  detail,
 }: {
   label: string;
   value: number;
   display: string;
   fillPercent: number;
   severity: Severity;
+  detail?: string | null;
 }) {
   const width = Math.max(0, Math.min(100, fillPercent));
   const tone = severityStyles[severity];
@@ -106,6 +117,9 @@ function Meter({
           <p className={cn("mt-1 text-2xl font-semibold tabular-nums tracking-tight", tone.value)}>
             {display}
           </p>
+          {detail ? (
+            <p className="mt-1 text-xs tabular-nums text-muted-foreground">{detail}</p>
+          ) : null}
         </div>
         <span
           className={cn(
@@ -249,6 +263,7 @@ export function DeviceResourceMeters({
               display={temperature ? `${value.toFixed(1)} °C` : `${value.toFixed(1)}%`}
               fillPercent={value}
               severity={temperature ? temperatureSeverity(value) : percentSeverity(value)}
+              detail={reading.key === "disk_percent" ? diskFreeText(metrics) : null}
             />
           );
         })}

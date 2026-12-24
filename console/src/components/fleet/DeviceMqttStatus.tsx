@@ -25,34 +25,20 @@ const STATES: Record<MqttState, { label: string; dot: string; hint: string }> = 
   },
 };
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
-      <div className="mt-1 text-sm">{children}</div>
-    </div>
-  );
-}
-
-/** Broker connection and message health, styled like the WireGuard status. */
+/** One line: broker connection state and the last message, with a hint when it is not healthy. */
 export function DeviceMqttStatus({ device, now }: { device: MqttFields; now?: number }) {
   const state = mqttStateOf(device, now);
   const shown = STATES[state];
   const last = latest(device.mqtt_status_at, device.mqtt_metrics_at);
   return (
-    <div className="space-y-2">
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Status">
-          <span className="flex items-center gap-2">
-            <span className={`h-2 w-2 rounded-full ${shown.dot}`} />
-            {shown.label}
-          </span>
-        </Field>
-        <Field label="Messaging">
-          {state === "connected" ? "Healthy" : state === "stale" ? "Stalled" : "—"}
-        </Field>
-        <Field label="Last message">{last ? formatDateTime(last) : "Never"}</Field>
-      </div>
+    <div className="space-y-1">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        <span className={`h-2 w-2 rounded-full ${shown.dot}`} />
+        <span className="font-medium">{shown.label}</span>
+        <span className="text-muted-foreground">
+          · Last message {last ? formatDateTime(last) : "never"}
+        </span>
+      </p>
       {shown.hint && <p className="text-sm text-muted-foreground">{shown.hint}</p>}
     </div>
   );
