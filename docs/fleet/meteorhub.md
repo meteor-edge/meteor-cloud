@@ -45,6 +45,12 @@ All under `/api/v1/organizations/{org}/hub`:
 
 Reading needs `hub.read`. Installing and updating need `hub.install` and `deployment.create`; uninstalling needs `deployment.uninstall` ([permissions](../authorization/rbac.md)). The audit log has `hub.install`, `hub.update` and `hub.uninstall`.
 
+## New app versions
+
+Every catalog image is pinned by digest, so installs and rollbacks are exact. The workflow **MeteorHub updates** (`.github/workflows/hub-update.yml`, Mondays and on demand) looks for newer upstream releases and opens one PR per app, such as `hub: ThingsBoard IoT Gateway 3.8.6 -> 3.8.7`. A new major version is only taken for apps with `track = "major"`, and its PR is labelled `needs-review`. After the merge, the next control-plane image has the new version, and installed apps show it with **Update**. Nothing changes on a device until someone updates it. For an app that runs an image built with MeteorCloud (the gateway), devices get the new version only after a MeteorCloud release builds it and `HUB_PLATFORM_IMAGE_TAG` is set to that release; the PR says so.
+
+To set it up, turn on **Settings → Actions → Allow GitHub Actions to create and approve pull requests**. PRs opened with the default token do not start CI, so add the secret `HUB_UPDATE_TOKEN` (a token with contents and pull requests write) to have the checks run by themselves.
+
 ## Testing without hardware
 
 `make hub-e2e` (CI job `hub-e2e`) installs the ThingsBoard gateway through the API and runs the three stacks the device gets on Docker, next to a simulated Modbus device and a stand-in data API. It passes when the machine's values arrive on `things.modbus.<machine>` ([details](../../tests/hub-e2e/README.md)).

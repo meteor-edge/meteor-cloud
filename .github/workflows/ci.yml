@@ -161,6 +161,9 @@ jobs:
       # Every pinned digest exists and has the architectures its app lists.
       - name: Check images
         run: python3 scripts/hub/check-images.py
+      # The weekly update job's script, against a fake registry.
+      - name: Test the update script
+        run: python3 -m unittest discover -s scripts/hub -p 'test_*.py'
 
   hub-e2e:
     name: MeteorHub end to end (Docker, simulated Modbus device)
