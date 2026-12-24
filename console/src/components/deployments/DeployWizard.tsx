@@ -938,8 +938,7 @@ export function DeployWizard({
                 )}
                 {selected.kind === "systemd" && (
                   <p className="text-sm text-muted-foreground">
-                    A systemd service takes its settings from its unit file. Its health check and
-                    whether it starts are under Other settings.
+                    A systemd service takes its settings from its unit file.
                   </p>
                 )}
                 <WorkloadSettingsFields
@@ -955,26 +954,6 @@ export function DeployWizard({
                   lockStoredSecrets
                   requiredSecrets={requiredSecrets(selected.kind, selected.spec)}
                 />
-                <details
-                  className="rounded-md border border-border p-3"
-                  open={Boolean(settings.extra)}
-                >
-                  <summary className="cursor-pointer text-sm font-medium">
-                    Other settings (JSON)
-                  </summary>
-                  <textarea
-                    aria-label="Other settings (JSON)"
-                    className="mt-2 min-h-[100px] w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-sm"
-                    placeholder={'{ "health_check": { "timeout_seconds": 120 } }'}
-                    value={settings.extra}
-                    onChange={(event) => setSettings({ ...settings, extra: event.target.value })}
-                    spellCheck={false}
-                  />
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Any other field of the spec, such as command, restart, health_check or a
-                    different container or project name. The image or file comes from the artifact.
-                  </p>
-                </details>
                 <details className="rounded-md border border-border p-3">
                   <summary className="cursor-pointer text-sm font-medium">
                     Artifact defaults

@@ -1,6 +1,14 @@
 import { apiRequest } from "@/api/http";
 
 /** An application registered in the organization (SDK credentials, permissions). */
+export type ApplicationPermissions = {
+  publish?: string[];
+  subscribe?: string[];
+  read?: string[];
+  receive_commands?: boolean;
+  send_commands?: string[];
+};
+
 export type Application = {
   id: string;
   organization_id: string;
@@ -8,13 +16,44 @@ export type Application = {
   name: string;
   description: string | null;
   enabled: boolean;
-  permissions: { publish?: string[] } & Record<string, unknown>;
+  permissions: ApplicationPermissions;
+};
+
+export type ApplicationCreate = {
+  slug: string;
+  name: string;
+  description?: string | null;
+  permissions?: ApplicationPermissions;
 };
 
 export function listApplications(token: string, organizationId: string): Promise<Application[]> {
   return apiRequest<Application[]>(`/api/v1/organizations/${organizationId}/applications`, {
     token,
   });
+}
+
+export function createApplication(
+  token: string,
+  organizationId: string,
+  body: ApplicationCreate,
+): Promise<Application> {
+  return apiRequest<Application>(`/api/v1/organizations/${organizationId}/applications`, {
+    token,
+    method: "POST",
+    body,
+  });
+}
+
+export function updateApplication(
+  token: string,
+  organizationId: string,
+  applicationId: string,
+  body: { enabled?: boolean; name?: string; permissions?: ApplicationPermissions },
+): Promise<Application> {
+  return apiRequest<Application>(
+    `/api/v1/organizations/${organizationId}/applications/${applicationId}`,
+    { token, method: "PATCH", body },
+  );
 }
 
 /** Streams the application may publish, without wildcard patterns. */
