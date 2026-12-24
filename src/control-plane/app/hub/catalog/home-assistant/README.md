@@ -22,6 +22,6 @@ Changing the password in the app's settings in MeteorHub changes it in Home Assi
 ## Notes
 
 - Runs on the stack's own network, not the device's: integrations that discover devices on the local network by broadcast (mDNS, UPnP) do not find them. Add those devices by address.
-- The web address reaches Home Assistant through a proxy, so MeteorHub adds an `http:` block that trusts private addresses (`use_x_forwarded_for`, `trusted_proxies`) to `configuration.yaml`, unless the file already has one. If you write your own `http:` block, keep those two settings.
+- The web address reaches Home Assistant through a proxy, so at each start MeteorHub turns on `use_x_forwarded_for` and trusts private addresses (`trusted_proxies`) in Home Assistant's web settings (`.storage/http`), unless they are set already. Home Assistant no longer reads them from `configuration.yaml`. If you change them on its page, keep those two settings.
 - USB sticks for Zigbee or Z-Wave belong to the Zigbee2MQTT and Z-Wave JS UI apps, not to Home Assistant here.
 - Its configuration, history and integrations stay in the app's data on the device. Uninstalling with data deleted removes them.
