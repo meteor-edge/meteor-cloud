@@ -179,6 +179,7 @@ def test_build_ansible_extra_vars_enables_device_history_with_mqtt() -> None:
     assert extra["data_api_enabled"] == "true"
     assert extra["nats_enabled"] == "true"
     assert extra["dataplane_storage"] == "clickhouse"
+    assert extra["exports_enabled"] == "true"
 
 
 def test_build_ansible_extra_vars_disables_mqtt() -> None:
@@ -191,6 +192,7 @@ def test_build_ansible_extra_vars_disables_mqtt() -> None:
     assert extra["data_api_enabled"] == "false"
     assert extra["nats_enabled"] == "false"
     assert extra["dataplane_storage"] == "postgres"
+    assert extra["exports_enabled"] == "false"
 
 
 def test_build_ansible_extra_vars_passes_observability_components() -> None:
@@ -235,10 +237,12 @@ def test_grafana_password_reaches_ansible(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD", "grafana-secret")
     monkeypatch.setenv("EDGE_PLATFORM_CLICKHOUSE_PASSWORD", "ch-secret")
     monkeypatch.setenv("EDGE_PLATFORM_NATS_INGEST_PASSWORD", "nats-secret")
+    monkeypatch.setenv("EDGE_PLATFORM_EXPORT_WORKER_TOKEN", "export-secret-token-32chars-min")
 
     assert secret_env_vars()["EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD"] == "grafana-secret"
     assert secret_env_vars()["EDGE_PLATFORM_CLICKHOUSE_PASSWORD"] == "ch-secret"
     assert secret_env_vars()["EDGE_PLATFORM_NATS_INGEST_PASSWORD"] == "nats-secret"
+    assert secret_env_vars()["EDGE_PLATFORM_EXPORT_WORKER_TOKEN"] == "export-secret-token-32chars-min"
 
 
 def test_secrets_reach_ansible_only_while_the_playbook_runs(

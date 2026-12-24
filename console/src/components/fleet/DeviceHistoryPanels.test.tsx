@@ -133,6 +133,11 @@ describe("device history panels", () => {
     expect(await screen.findByText("Unhealthy")).toBeInTheDocument();
     expect(screen.getByText("3.5%")).toBeInTheDocument();
     expect(screen.getByText("10.0 MB")).toBeInTheDocument();
+    const changes = screen.getByRole("button", { name: "Recent changes" });
+    expect(changes).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Exited · exit 137 · out of memory")).not.toBeInTheDocument();
+    fireEvent.click(changes);
+    expect(changes).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Exited · exit 137 · out of memory")).toBeInTheDocument();
   });
 
