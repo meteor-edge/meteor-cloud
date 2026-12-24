@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { parseAllowlist } from "@/lib/autoApprove";
+import { toLocalInput } from "@/lib/localDateTime";
 
 function readText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -21,15 +22,6 @@ function readText(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error);
     reader.readAsText(file);
   });
-}
-
-function toLocalInput(iso: string | null | undefined): string {
-  if (!iso) {
-    return "";
-  }
-  const date = new Date(iso);
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 }
 
 type AutoApproveRuleDialogProps = {
@@ -52,7 +44,7 @@ export function AutoApproveRuleDialog({
   const [groupId, setGroupId] = useState(rule?.device_group_id ?? "");
   const [allowlistText, setAllowlistText] = useState((rule?.allowlist ?? []).join("\n"));
   const [maxDevices, setMaxDevices] = useState(rule?.max_devices ? String(rule.max_devices) : "");
-  const [until, setUntil] = useState(toLocalInput(rule?.until));
+  const [until, setUntil] = useState(rule?.until ? toLocalInput(new Date(rule.until)) : "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 

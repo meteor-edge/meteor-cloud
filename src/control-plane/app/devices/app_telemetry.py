@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
 
@@ -29,6 +29,8 @@ MAX_FIELDS = 16
 # Longest "fields" query value: MAX_FIELDS paths of 64 + "." + 64, comma-separated.
 FIELDS_PARAM_MAX = MAX_FIELDS * 129 + MAX_FIELDS - 1
 REMOVED_APP = "Removed app"
+# Longest window of one download, as the data plane bounds it.
+MAX_DOWNLOAD_WINDOW = timedelta(days=31)
 
 
 class AppStreamInfo(BaseModel):
@@ -188,6 +190,21 @@ def get_device_app_telemetry(
     )
 
 
+def _download_window(start: datetime | None, end: datetime | None) -> tuple[datetime, datetime] | None:
+    """The chosen start and end in UTC, or None when the request names neither."""
+    if start is None and end is None:
+        return None
+    if start is None or end is None:
+        raise AppError("invalid_window", "Give both start and end, or neither.", status_code=422)
+    if end <= start:
+        raise AppError("invalid_window", "The end must be after the start.", status_code=422)
+    if end - start > MAX_DOWNLOAD_WINDOW:
+        raise AppError(
+            "invalid_window", f"One download covers at most {MAX_DOWNLOAD_WINDOW.days} days.", status_code=422
+        )
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
 def download_device_app_telemetry_csv(
     data_plane: DataPlaneApi | None,
     *,
@@ -198,19 +215,27 @@ def download_device_app_telemetry_csv(
     fields: list[str],
     range_: TelemetryRange,
     now: datetime,
+    start: datetime | None = None,
+    end: datetime | None = None,
 ) -> tuple[str, Iterator[bytes]]:
     """Raw values of fields of one application stream as CSV: file name and body.
 
     One row per event: ``time`` (UTC), then one column per field, empty where
-    the event did not carry it. Same window as the chart range. Caller must
-    already have checked that the user may read the device and the
-    organization's applications.
+    the event did not carry it. The window is ``start`` to ``end`` when given,
+    else the same as the chart range. Caller must already have checked that
+    the user may read the device and the organization's applications.
     """
     api = _require(data_plane)
     _check_stream(stream)
-    window, _ = RANGES[range_]
-    end = now.replace(microsecond=0)
-    start = end - window
+    stamp = "%Y%m%dT%H%MZ"
+    chosen = _download_window(start, end)
+    if chosen:
+        start, end = chosen
+        name = f"{stream}-{start.strftime(stamp)}-{end.strftime(stamp)}.csv"
+    else:
+        end = now.replace(microsecond=0)
+        start = end - RANGES[range_][0]
+        name = f"{stream}-{end.strftime(stamp)}-{range_}.csv"
     body = api.open_device_app_metrics_csv(
         organization_id=organization_id,
         device_id=device_id,
@@ -222,4 +247,4 @@ def download_device_app_telemetry_csv(
             "end": _iso(end),
         },
     )
-    return f"{stream}-{end.strftime('%Y%m%dT%H%MZ')}-{range_}.csv", body
+    return name, body

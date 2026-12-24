@@ -161,6 +161,13 @@ type ACL struct {
 // BuildACL derives the per-identity topic ACL from the application's permissions.
 func BuildACL(id *identity.Identity) ACL {
 	acl := ACL{Publish: []string{}, Subscribe: []string{}}
+	if id.Permissions.PublishAny {
+		// Any stream under this instance's own ingress topics; ingest still refuses
+		// reserved streams.
+		for _, kind := range []string{"telemetry", "events", "inference"} {
+			acl.Publish = append(acl.Publish, IngressTopic(id.OrganizationID, id.Application, id.DeviceID, kind, "**"))
+		}
+	}
 	for _, pattern := range id.Permissions.Publish {
 		if streams.ValidatePattern(pattern) != nil || streams.IsReserved(strings.Split(pattern, ".")[0]) {
 			continue

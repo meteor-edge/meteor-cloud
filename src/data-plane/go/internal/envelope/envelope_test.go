@@ -168,3 +168,28 @@ func TestNormalizeRejectsUnstorableWithoutFailingSiblingSemantics(t *testing.T) 
 		t.Fatalf("good: %v", rej)
 	}
 }
+
+func TestForbiddenStreamNamesAllowedStreams(t *testing.T) {
+	_, rej := Normalize(&Message{Stream: "water.flow", Data: json.RawMessage(`{}`)}, ident(), time.Now(), DefaultLimits())
+	if rej == nil || !strings.Contains(rej.Message, `"water.flow"`) || !strings.Contains(rej.Message, "may publish to energy.*") {
+		t.Fatalf("message should name the allowed streams: %v", rej)
+	}
+	none := ident()
+	none.Permissions.Publish = nil
+	_, rej = Normalize(&Message{Stream: "water.flow", Data: json.RawMessage(`{}`)}, none, time.Now(), DefaultLimits())
+	if rej == nil || !strings.Contains(rej.Message, "no publish permission") {
+		t.Fatalf("message should say there is no publish permission: %v", rej)
+	}
+}
+
+func TestPublishAnyStillRefusesReservedStreams(t *testing.T) {
+	id := ident()
+	id.Permissions = identity.Permissions{PublishAny: true}
+	if _, rej := Normalize(&Message{Stream: "sample.machine.metrics", Data: json.RawMessage(`{}`)}, id, time.Now(), DefaultLimits()); rej != nil {
+		t.Fatalf("publish_any should accept an ordinary stream: %v", rej)
+	}
+	_, rej := Normalize(&Message{Stream: "meteor.lifecycle", Data: json.RawMessage(`{}`)}, id, time.Now(), DefaultLimits())
+	if rej == nil || rej.Code != CodeForbiddenStream || !strings.Contains(rej.Message, "reserved") {
+		t.Fatalf("reserved stream accepted or unclear: %v", rej)
+	}
+}
