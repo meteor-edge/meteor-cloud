@@ -29,6 +29,9 @@ var (
 
 // Permissions is what an application may do. The zero value grants nothing.
 type Permissions struct {
+	// PublishAny allows every non-reserved stream. Messages still carry the
+	// application and device of the credential, so they cannot pass as another's.
+	PublishAny      bool     `json:"publish_any"`
 	Publish         []string `json:"publish"`
 	Subscribe       []string `json:"subscribe"`
 	Read            []string `json:"read"`
@@ -54,7 +57,7 @@ type Identity struct {
 }
 
 func (id *Identity) CanPublish(stream string) bool {
-	return !streams.IsReserved(stream) && streams.MatchAny(id.Permissions.Publish, stream)
+	return !streams.IsReserved(stream) && (id.Permissions.PublishAny || streams.MatchAny(id.Permissions.Publish, stream))
 }
 
 func (id *Identity) CanRead(stream string) bool {

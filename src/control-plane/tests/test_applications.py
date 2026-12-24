@@ -348,7 +348,9 @@ def test_docker_deploy_binds_sdk_by_default(client: TestClient, db_session: Sess
     assert deployed.status_code == 201, deployed.text
     apps = client.get(f"/api/v1/organizations/{org.id}/applications", headers=headers).json()
     collector = next(item for item in apps if item["slug"] == "collector")
-    assert collector["permissions"]["publish"] == ["collector.**"]
+    assert collector["permissions"]["publish_any"] is True
+    assert collector["permissions"]["read"] == ["collector.**"]
+    assert collector["permissions"]["receive_commands"] is True
     desired = client.get(
         "/api/v1/agent/software",
         headers={"Authorization": f"Bearer {device['device_token']}"},
