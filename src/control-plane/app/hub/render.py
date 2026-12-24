@@ -18,10 +18,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.artifacts.kinds import DockerComposeSpec, check_devices
+from app.artifacts.kinds import DockerComposeSpec, HealthCheck, check_devices
 from app.artifacts.stack_bundles import manifest
 from app.artifacts.stacks import compose_document, to_yaml
 from app.hub.catalog import LOCAL_BUS_NETWORK, PLATFORM_PREFIX, FormField, HubApp, Variant, app_folder
+
+# For an app whose app.toml has no health_check: up within 3 minutes, then 30 s without a break.
+DEFAULT_HEALTH_CHECK = HealthCheck(timeout_seconds=180, stable_seconds=30, rollback=True)
 
 _PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -342,8 +345,9 @@ def render(
     }
     if app.stack.meteorcloud:
         spec["meteorcloud"] = {"application": application}
-    if app.stack.health_check is not None:
-        spec["health_check"] = app.stack.health_check.model_dump()
+    # Every hub app is watched after an install or update, and goes back to the version before if
+    # it does not come up (docs/fleet/rollback.md). An app without its own check gets this one.
+    spec["health_check"] = (app.stack.health_check or DEFAULT_HEALTH_CHECK).model_dump()
     # The same checks an uploaded stack gets.
     DockerComposeSpec.model_validate(spec)
     document = compose_document(spec)

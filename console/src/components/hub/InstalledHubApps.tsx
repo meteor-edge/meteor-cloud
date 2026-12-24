@@ -6,6 +6,7 @@ import { ApiError } from "@/api/http";
 import {
   getHubApp,
   getHubInstalled,
+  rollbackHubApp,
   uninstallHubApp,
   updateHubApp,
   type HubApp,
@@ -90,6 +91,7 @@ export function InstalledHubApps({
   apps,
   canInstall,
   canUninstall,
+  canRollback = false,
 }: {
   token: string;
   organizationId: string;
@@ -97,11 +99,14 @@ export function InstalledHubApps({
   apps: HubApp[];
   canInstall: boolean;
   canUninstall: boolean;
+  /** hub.install and deployment.rollback. */
+  canRollback?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [settings, setSettings] = useState<HubInstalledApp | null>(null);
   const [removing, setRemoving] = useState<HubInstalledApp | null>(null);
   const [deleteData, setDeleteData] = useState(false);
+  const [goingBack, setGoingBack] = useState<HubInstalledApp | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const titles = Object.fromEntries(apps.map((app) => [app.slug, app.title]));
   const hidden = new Set(apps.filter((app) => app.hidden).map((app) => app.slug));
@@ -116,6 +121,19 @@ export function InstalledHubApps({
       void refresh();
     },
     onError: (error) => setNotice(message(error, "The update failed.")),
+  });
+  const rollback = useMutation({
+    mutationFn: (item: HubInstalledApp) =>
+      rollbackHubApp(token, organizationId, item.device_id, item.app),
+    onSuccess: (result, item) => {
+      setGoingBack(null);
+      setNotice(`Putting ${item.title} ${result.version} back on ${item.device_name}.`);
+      void refresh();
+    },
+    onError: (error) => {
+      setGoingBack(null);
+      setNotice(message(error, "The rollback failed."));
+    },
   });
   const uninstall = useMutation({
     mutationFn: (item: HubInstalledApp) =>
@@ -172,7 +190,16 @@ export function InstalledHubApps({
                   </Link>
                 </td>
                 <td className="py-2">
-                  {item.version}
+                  {item.running_version ? (
+                    <>
+                      {item.running_version}
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        {item.version} did not start
+                      </span>
+                    </>
+                  ) : (
+                    item.version
+                  )}
                   {item.variant && (
                     <span className="ml-2 text-xs text-muted-foreground">{item.variant} build</span>
                   )}
@@ -190,6 +217,9 @@ export function InstalledHubApps({
                   >
                     {SYNC_LABEL[item.sync_status] ?? item.sync_status}
                   </Link>
+                  {item.last_error && (
+                    <p className="mt-1 max-w-xs text-xs text-muted-foreground">{item.last_error}</p>
+                  )}
                 </td>
                 <td className="py-2">
                   {own && (
@@ -213,6 +243,16 @@ export function InstalledHubApps({
                           onClick={() => update.mutate(item)}
                         >
                           Update
+                        </Button>
+                      )}
+                      {canRollback && item.previous_version && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          aria-label={`Roll back ${item.title} on ${item.device_name}`}
+                          onClick={() => setGoingBack(item)}
+                        >
+                          Roll back
                         </Button>
                       )}
                       {canInstall && (
@@ -278,6 +318,36 @@ export function InstalledHubApps({
               Uninstall
             </Button>
             <Button size="sm" variant="secondary" onClick={() => setRemoving(null)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {goingBack && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Roll back"
+          className="rounded-lg border border-border bg-card p-4 text-sm"
+        >
+          <p className="font-medium">
+            Put {goingBack.title} {goingBack.previous_version} back on {goingBack.device_name}?
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            The device installs the earlier version again, with the settings and passwords it had
+            then. Its data stays. An app that changed its data for the newer version may not read it
+            any more.
+          </p>
+          <div className="mt-3 flex gap-2">
+            <Button
+              size="sm"
+              disabled={rollback.isPending}
+              onClick={() => rollback.mutate(goingBack)}
+            >
+              Roll back
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setGoingBack(null)}>
               Cancel
             </Button>
           </div>

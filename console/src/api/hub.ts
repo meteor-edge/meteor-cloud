@@ -105,6 +105,18 @@ export type HubInstalledApp = {
   variant: string | null;
   /** The app's web address, when it has one. */
   url: string | null;
+  /** What the device runs now, when it went back after a failed update; and its reason. */
+  running_version?: string | null;
+  last_error?: string | null;
+  /** The earlier version that worked on the device: what Roll back installs again. */
+  previous_version?: string | null;
+};
+
+export type HubRollback = {
+  app: string;
+  device_id: string;
+  version: string;
+  deployment_id: string;
 };
 
 const base = (organizationId: string) => `/api/v1/organizations/${organizationId}/hub`;
@@ -209,6 +221,18 @@ export function updateHubApp(
   slug: string,
 ): Promise<HubInstall> {
   return apiRequest<HubInstall>(`${deviceApp(organizationId, deviceId, slug)}/update`, {
+    method: "POST",
+    token,
+  });
+}
+
+export function rollbackHubApp(
+  token: string,
+  organizationId: string,
+  deviceId: string,
+  slug: string,
+): Promise<HubRollback> {
+  return apiRequest<HubRollback>(`${deviceApp(organizationId, deviceId, slug)}/rollback`, {
     method: "POST",
     token,
   });
