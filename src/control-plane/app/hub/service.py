@@ -1,0 +1,549 @@
+"""MeteorHub: browse the catalog, check which devices fit an app, and install it.
+
+An install renders the app (and the apps it needs: the local broker, the bridge) into a
+Compose stack, stores it as an organization artifact marked with ``hub_app`` (hidden from
+the Artifacts list), and starts an ordinary Deploy of it to one device. The same rendered
+stack is the same artifact, so installing an app again with the same settings changes nothing.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import logging
+import secrets
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.applications.models import Application
+from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
+from app.artifacts.models import Artifact
+from app.artifacts.service import build_storage_key
+from app.artifacts.stack_bundles import BUNDLE_CONTENT_TYPE, BUNDLE_FILE_NAME, build_bundle
+from app.artifacts.stacks import COMPOSE_CONTENT_TYPE, COMPOSE_FILE_NAME
+from app.core.config import Settings
+from app.core.exceptions import AppError, ConflictError, NotFoundError, ValidationAppError
+from app.core.secretbox import seal, unseal
+from app.deployments.models import Deployment
+from app.deployments.schemas import DeploymentCreate, DeployTarget
+from app.deployments.service import DeploymentService
+from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
+from app.devices.models import Device, DeviceType
+from app.hub.catalog import HubApp, app_folder, catalog, local_bus_users
+from app.hub.models import HubLocalLogin
+from app.hub.render import FormError, RenderedStack, pick_variant, platform_values, render
+from app.hub.schemas import (
+    HubAppDetail,
+    HubAppSummary,
+    HubDeviceFit,
+    HubInstalledApp,
+    HubInstallResponse,
+    HubInstallStep,
+    HubLicense,
+    HubPreviewResponse,
+)
+from app.identity.models import User
+from app.ports.storage import ObjectStorage
+from app.registry.images import image_architecture
+from app.tenancy.models import OrganizationMembership
+
+logger = logging.getLogger(__name__)
+
+# The MeteorCloud application the bridge sends the hub apps' data as (contracts/data-plane-v1.md).
+BRIDGE_APPLICATION = "meteorhub-bridge"
+BRIDGE_PERMISSIONS = {
+    "publish": ["things.**", "bridge.status"],
+    "subscribe": [],
+    "read": [],
+    "receive_commands": False,
+    "send_commands": [],
+}
+_ARM_VERSIONS = {"armv6": 6, "armv6l": 6}
+
+
+def hub_architecture(device_architecture: str | None) -> str | None:
+    """The catalog's name for what the device runs (amd64, arm64, armv7), or "" when nothing
+    in the catalog runs there (ARMv6, 32-bit x86), or None when the device never said."""
+    if not device_architecture:
+        return None
+    architecture = image_architecture(device_architecture)
+    if architecture in {"amd64", "arm64"}:
+        return architecture
+    if architecture == "arm":
+        return "" if device_architecture.strip().lower() in _ARM_VERSIONS else "armv7"
+    return ""
+
+
+def _install_order(apps: dict[str, HubApp], slug: str) -> list[HubApp]:
+    """The app's required apps first (each once), then the app."""
+    order: list[HubApp] = []
+
+    def visit(name: str) -> None:
+        app = apps[name]
+        for needed in app.requires.apps:
+            visit(needed)
+        if app not in order:
+            order.append(app)
+
+    visit(slug)
+    return order
+
+
+def _icon(app: HubApp) -> str:
+    data = (app_folder(app.slug) / "icon.svg").read_bytes()
+    return "data:image/svg+xml;base64," + base64.b64encode(data).decode()
+
+
+def _summary(app: HubApp, apps: dict[str, HubApp]) -> dict[str, Any]:
+    return {
+        "slug": app.slug,
+        "title": app.title,
+        "summary": app.summary,
+        "categories": app.categories,
+        "version": app.version,
+        "maturity": app.maturity,
+        "hidden": app.hidden,
+        "license": HubLicense(spdx=app.license.spdx, notes=app.license.notes),
+        "homepage": app.homepage,
+        "architectures": list(app.architectures),
+        "requires_apps": [item.slug for item in _install_order(apps, app.slug)[:-1]],
+        "memory_mb": app.requires.memory_mb,
+        "disk_mb": app.requires.disk_mb,
+        "sends_data": app.data is not None,
+        "web": app.web,
+        "icon": _icon(app),
+    }
+
+
+class HubService:
+    def __init__(self, deployments: DeploymentService, storage: ObjectStorage, settings: Settings) -> None:
+        self.session: Session = deployments.session
+        self.deployments = deployments
+        self.authz = deployments.authz
+        self.audit = deployments.audit
+        self.storage = storage
+        self.settings = settings
+
+    # ------------------------------------------------------------------ catalog
+    def list_apps(self, *, actor: User, organization_id: uuid.UUID) -> list[HubAppSummary]:
+        self._membership(actor, organization_id, "hub.read")
+        apps = catalog()
+        return [
+            HubAppSummary(**_summary(app, apps))
+            for app in sorted(apps.values(), key=lambda item: (item.hidden, item.title.lower()))
+        ]
+
+    def get_app(self, *, actor: User, organization_id: uuid.UUID, slug: str) -> HubAppDetail:
+        self._membership(actor, organization_id, "hub.read")
+        apps = catalog()
+        app = self._app(slug)
+        folder = app_folder(slug)
+        return HubAppDetail(
+            **_summary(app, apps),
+            readme=(folder / "README.md").read_text(encoding="utf-8"),
+            license_text=(folder / app.license.file).read_text(encoding="utf-8"),
+            form=app.form,
+            variants=[variant.key for variant in app.variants],
+        )
+
+    # ------------------------------------------------------------------ fit
+    def preview(
+        self, *, actor: User, organization_id: uuid.UUID, slug: str, device_ids: list[uuid.UUID]
+    ) -> HubPreviewResponse:
+        membership = self._membership(actor, organization_id, "hub.read")
+        app = self._app(slug)
+        fits = []
+        for device_id in dict.fromkeys(device_ids):
+            device = self._device(membership, device_id)
+            fits.append(self._fit(app, device))
+        return HubPreviewResponse(app=app.slug, version=app.version, devices=fits)
+
+    def _fit(self, app: HubApp, device: Device) -> HubDeviceFit:
+        installed = self._installed(device, app)
+        fit = HubDeviceFit(
+            device_id=device.id,
+            device_name=device.name,
+            can_install=True,
+            installed_version=installed.hub_version if installed is not None else None,
+        )
+        reason = self._unfit_reason(app, device)
+        if reason is not None:
+            fit.can_install, fit.reason = False, reason
+            return fit
+        variant = self._variant(app, device)
+        fit.variant = variant.key if variant is not None else None
+        return fit
+
+    def _unfit_reason(self, app: HubApp, device: Device) -> str | None:
+        if not device.is_enabled:
+            return f"{device.name} is disabled."
+        for item in _install_order(catalog(), app.slug):
+            reason = self._unfit_one(item, device)
+            if reason is not None:
+                return reason
+        return None
+
+    def _unfit_one(self, app: HubApp, device: Device) -> str | None:
+        if not self.settings.hub_platform_image_tag and any(s.platform_image for s in app.stack.services):
+            return (
+                f"{app.title} uses an image built with MeteorCloud, and this server does not say which release "
+                "to pull. Set HUB_PLATFORM_IMAGE_TAG."
+            )
+        architecture = hub_architecture(device.architecture)
+        if architecture is not None and architecture not in app.architectures:
+            return (
+                f"{app.title} runs on {', '.join(app.architectures)}; {device.name} is "
+                f"{device.architecture}."
+            )
+        unsupported = self.deployments.unsupported_reason(device, "docker_compose")
+        if unsupported is not None:
+            return unsupported
+        spec: dict[str, Any] = {"project_name": app.project_name, "local_bus": app.stack.local_bus}
+        if any(service.secret_env for service in app.stack.services):
+            spec["secret_env"] = ["X"]
+        missing = self.deployments.missing_feature(device, spec)
+        if missing is not None:
+            return missing
+        caps = (device.metadata_ or {}).get("capabilities")
+        features = caps.get("deploy_features") if isinstance(caps, dict) else None
+        if isinstance(features, list):
+            lacking = sorted(set(app.requires.agent_features) - set(features))
+            if lacking:
+                return f"The agent on {device.name} is too old for {app.title}. Update meteorcli on the device."
+        if app.variants and self._variant(app, device) is None:
+            return f"There is no build of {app.title} for {device.name}'s hardware."
+        return None
+
+    def _variant(self, app: HubApp, device: Device):
+        if not app.variants:
+            return None
+        device_type = self.session.get(DeviceType, device.device_type_id) if device.device_type_id else None
+        caps = (device.metadata_ or {}).get("capabilities")
+        caps = caps if isinstance(caps, dict) else {}
+        board = caps.get("board") if isinstance(caps.get("board"), str) else None
+        flags = {name for name, value in caps.items() if value is True}
+        return pick_variant(
+            app,
+            family=device_type.family if device_type is not None else board,
+            board=board,
+            architecture=hub_architecture(device.architecture),
+            capabilities=flags,
+        )
+
+    # ------------------------------------------------------------------ install
+    def install(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        slug: str,
+        device_id: uuid.UUID,
+        values: dict[str, Any],
+    ) -> HubInstallResponse:
+        membership = self._membership(actor, organization_id, "hub.install")
+        app = self._app(slug)
+        if app.hidden:
+            raise ValidationAppError(
+                "hub_app_not_installable", f"{app.title} is installed with the apps that need it."
+            )
+        device = self._device(membership, device_id)
+        self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
+        reason = self._unfit_reason(app, device)
+        if reason is not None:
+            raise ValidationAppError("hub_device_unfit", reason)
+
+        apps = catalog()
+        passwords = self._local_passwords(organization_id)
+        platform = platform_values(apps, passwords)
+        order = _install_order(apps, app.slug)
+        # Render everything before anything is stored: a bad form value refuses the whole install.
+        # A Deploy refused later (a port taken) leaves the earlier steps ordered; they are harmless alone.
+        rendered: list[tuple[HubApp, RenderedStack]] = []
+        for item in order:
+            try:
+                stack = render(
+                    item,
+                    values if item is app else {},
+                    platform=platform,
+                    platform_image=self._platform_image,
+                    local_bus_password=passwords[item.local_bus.user] if item.local_bus else None,
+                    variant=self._variant(item, device),
+                    application=BRIDGE_APPLICATION if item.stack.meteorcloud else None,
+                )
+            except FormError as exc:
+                raise ValidationAppError("hub_form_invalid", str(exc)) from exc
+            rendered.append((item, stack))
+        for item, _ in rendered:
+            self._check_workload_free(device, item)
+
+        if any(item.stack.meteorcloud for item in order):
+            self._ensure_bridge_application(actor, organization_id)
+        # Store every stack before the first Deploy: a storage failure then orders nothing.
+        artifacts = [self._artifact(actor, organization_id, item, stack) for item, stack in rendered]
+        warnings = [warning for _, stack in rendered for warning in stack.warnings]
+        steps: list[HubInstallStep] = []
+        for (item, stack), artifact in zip(rendered, artifacts, strict=True):
+            if item is not app and self._runs(device, item, artifact):
+                # The broker and the bridge stay as they are when they run this version, healthy.
+                steps.append(
+                    HubInstallStep(app=item.slug, version=item.version, status="installed", artifact_id=artifact.id)
+                )
+                continue
+            # The app itself is always deployed: installing again repairs it or changes its passwords.
+            deployment = self.deployments.create_deployment(
+                actor=actor,
+                organization_id=organization_id,
+                payload=DeploymentCreate(
+                    artifact_id=artifact.id,
+                    target=DeployTarget(device_ids=[device.id]),
+                    name=f"MeteorHub: {item.title} on {device.name}"[:255],
+                    force=item is app,
+                    # Only the bridge sends to the data API; the other apps get no SDK token.
+                    overrides={} if item.stack.meteorcloud else {"meteorcloud": None},
+                ),
+                secret_values=stack.secrets,
+            )
+            steps.append(
+                HubInstallStep(
+                    app=item.slug,
+                    version=item.version,
+                    status="installing",
+                    artifact_id=artifact.id,
+                    deployment=deployment,
+                )
+            )
+        self.audit.record(
+            actor=actor,
+            organization_id=organization_id,
+            action="hub.install",
+            resource_type="device",
+            resource_id=device.id,
+            metadata={
+                "app": app.slug,
+                "version": app.version,
+                "steps": [{"app": step.app, "status": step.status} for step in steps],
+                # Names only: a form value can be a password.
+                "fields": sorted(values),
+            },
+        )
+        self.session.commit()
+        return HubInstallResponse(app=app.slug, device_id=device.id, steps=steps, warnings=warnings)
+
+    def list_installed(
+        self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID | None = None
+    ) -> list[HubInstalledApp]:
+        membership = self._membership(actor, organization_id, "hub.read")
+        apps = catalog()
+        statement = (
+            select(DeviceSoftware, Deployment, Artifact, Device)
+            .join(Deployment, Deployment.id == DeviceSoftware.desired_deployment_id)
+            .join(Artifact, Artifact.id == Deployment.artifact_id)
+            .join(Device, Device.id == DeviceSoftware.device_id)
+            .where(DeviceSoftware.organization_id == organization_id, Artifact.hub_app.isnot(None))
+            .order_by(Device.name, Artifact.hub_app)
+        )
+        if device_id is not None:
+            statement = statement.where(DeviceSoftware.device_id == device_id)
+        out = []
+        for row, deployment, artifact, device in self.session.execute(statement).all():
+            if row.sync_status == SoftwareSyncStatus.CANCELLED.value:
+                continue
+            if not self.authz.allows_device_group(membership, device.device_group_id):
+                continue
+            app = apps.get(artifact.hub_app or "")
+            out.append(
+                HubInstalledApp(
+                    app=artifact.hub_app or "",
+                    title=app.title if app is not None else artifact.hub_app or "",
+                    version=artifact.hub_version or "",
+                    latest_version=app.version if app is not None else artifact.hub_version or "",
+                    device_id=device.id,
+                    device_name=device.name,
+                    workload_key=row.workload_key,
+                    deployment_id=deployment.id,
+                    sync_status=row.sync_status,
+                    variant=(artifact.metadata_ or {}).get("hub_variant"),
+                )
+            )
+        return out
+
+    # ------------------------------------------------------------------ helpers
+    def _membership(self, actor: User, organization_id: uuid.UUID, permission: str) -> OrganizationMembership:
+        membership = self.authz.require_membership(user_id=actor.id, organization_id=organization_id)
+        self.authz.require(membership, permission)
+        return membership
+
+    @staticmethod
+    def _app(slug: str) -> HubApp:
+        app = catalog().get(slug)
+        if app is None:
+            raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
+        return app
+
+    def _device(self, membership: OrganizationMembership, device_id: uuid.UUID) -> Device:
+        device = self.deployments.devices.get(organization_id=membership.organization_id, device_id=device_id)
+        if device is None or not self.authz.allows_device_group(membership, device.device_group_id):
+            raise NotFoundError("device_not_found", "Device was not found.")
+        return device
+
+    def _platform_image(self, name: str) -> str:
+        return f"{self.settings.hub_platform_image_prefix}{name}:{self.settings.hub_platform_image_tag}"
+
+    def _installed(self, device: Device, app: HubApp) -> Artifact | None:
+        """The hub artifact of ``app`` the device should run now, if any."""
+        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        if row is None or row.desired_deployment_id is None or row.sync_status == SoftwareSyncStatus.CANCELLED.value:
+            return None
+        deployment = self.session.get(Deployment, row.desired_deployment_id)
+        artifact = self.session.get(Artifact, deployment.artifact_id) if deployment is not None else None
+        return artifact if artifact is not None and artifact.hub_app == app.slug else None
+
+    def _runs(self, device: Device, app: HubApp, artifact: Artifact) -> bool:
+        """Whether the device runs this exact stack, or is installing it now, and it is not broken."""
+        current = self._installed(device, app)
+        if current is None or current.id != artifact.id:
+            return False
+        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        if row is None:
+            return False
+        if row.sync_status in {SoftwareSyncStatus.PENDING.value, SoftwareSyncStatus.UPDATING.value}:
+            return True
+        return row.sync_status == SoftwareSyncStatus.IN_SYNC.value and row.health != SoftwareHealth.UNHEALTHY.value
+
+    def _check_workload_free(self, device: Device, app: HubApp) -> None:
+        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        if row is None or row.desired_deployment_id is None or row.sync_status == SoftwareSyncStatus.CANCELLED.value:
+            return
+        if self._installed(device, app) is None:
+            raise ConflictError(
+                "hub_name_taken",
+                f"{device.name} already runs other software named {app.project_name}. Remove it first.",
+            )
+
+    def _local_passwords(self, organization_id: uuid.UUID) -> dict[str, str]:
+        """Every catalog login on the local broker, made the first time it is needed."""
+        users = sorted(local_bus_users())
+        for user in users:
+            password = secrets.token_urlsafe(24)
+            self.session.execute(
+                insert(HubLocalLogin)
+                .values(
+                    id=uuid.uuid4(),
+                    organization_id=organization_id,
+                    username=user,
+                    sealed_password=seal(self.settings, password, context=self._login_context(organization_id, user)),
+                )
+                .on_conflict_do_nothing(constraint="uq_hub_local_logins_org_username")
+            )
+        rows = self.session.scalars(
+            select(HubLocalLogin).where(
+                HubLocalLogin.organization_id == organization_id, HubLocalLogin.username.in_(users)
+            )
+        ).all()
+        return {
+            row.username: unseal(
+                self.settings, row.sealed_password, context=self._login_context(organization_id, row.username)
+            )
+            for row in rows
+        }
+
+    @staticmethod
+    def _login_context(organization_id: uuid.UUID, user: str) -> str:
+        return f"hub-local-login:{organization_id}:{user}"
+
+    def _ensure_bridge_application(self, actor: User, organization_id: uuid.UUID) -> None:
+        inserted = self.session.execute(
+            insert(Application)
+            .values(
+                id=uuid.uuid4(),
+                organization_id=organization_id,
+                slug=BRIDGE_APPLICATION,
+                name="MeteorHub Bridge",
+                description="Sends the data of MeteorHub apps on devices (things.* streams). Made by MeteorHub.",
+                permissions=BRIDGE_PERMISSIONS,
+                created_by_user_id=actor.id,
+            )
+            .on_conflict_do_nothing(constraint="uq_applications_org_slug")
+            .returning(Application.id)
+        ).scalar()
+        if inserted is not None:
+            self.audit.record(
+                actor=actor,
+                organization_id=organization_id,
+                action="application.create",
+                resource_type="application",
+                resource_id=inserted,
+                metadata={"slug": BRIDGE_APPLICATION, "via": "hub"},
+            )
+
+    def _artifact(self, actor: User, organization_id: uuid.UUID, app: HubApp, stack: RenderedStack) -> Artifact:
+        """The hub artifact of this exact rendered stack: the stored one, or a new one."""
+        if stack.files:
+            data = build_bundle(stack.compose, stack.files)
+            file_name, content_type = BUNDLE_FILE_NAME, BUNDLE_CONTENT_TYPE
+        else:
+            data, file_name, content_type = stack.compose.encode(), COMPOSE_FILE_NAME, COMPOSE_CONTENT_TYPE
+        checksum = hashlib.sha256(data).hexdigest()
+        spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, stack.spec) or stack.spec
+        name = app.project_name
+        version = f"{app.version}+{checksum[:10]}"
+        existing = self.session.scalar(
+            select(Artifact).where(
+                Artifact.organization_id == organization_id,
+                Artifact.hub_app == app.slug,
+                Artifact.version == version,
+                Artifact.checksum_sha256 == checksum,
+            )
+        )
+        if existing is not None:
+            return existing
+        artifact_id = uuid.uuid4()
+        key = build_storage_key(organization_id, artifact_id, file_name)
+        try:
+            self.storage.put(key, io.BytesIO(data), content_type=content_type)
+        except Exception as exc:
+            logger.exception("MeteorHub stack upload to object storage failed", extra={"storage_key": key})
+            raise AppError(
+                "storage_unavailable", "The app could not be stored. Please try again later.", status_code=503
+            ) from exc
+        artifact = Artifact(
+            id=artifact_id,
+            organization_id=organization_id,
+            device_types=[],
+            name=name,
+            version=version,
+            kind=ArtifactKind.DOCKER_COMPOSE,
+            source=ArtifactSource.FILE,
+            spec=spec,
+            description=f"MeteorHub: {app.title} {app.version}",
+            file_name=file_name,
+            content_type=content_type,
+            storage_key=key,
+            size_bytes=len(data),
+            checksum_sha256=checksum,
+            platforms=[],
+            metadata_={
+                "stack": True,
+                **({"bundle": True} if stack.files else {}),
+                **({"hub_variant": stack.variant} if stack.variant else {}),
+            },
+            hub_app=app.slug,
+            hub_version=app.version,
+            created_by_user_id=actor.id,
+        )
+        self.session.add(artifact)
+        self.session.flush()
+        self.audit.record(
+            actor=actor,
+            organization_id=organization_id,
+            action="artifact.create",
+            resource_type="artifact",
+            resource_id=artifact.id,
+            metadata={"name": name, "version": version, "hub_app": app.slug},
+        )
+        return artifact

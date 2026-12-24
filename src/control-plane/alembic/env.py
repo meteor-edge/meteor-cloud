@@ -24,6 +24,7 @@ from app.devices import models as fleet_models  # noqa: F401
 from app.endpoints import models as endpoint_models  # noqa: F401
 from app.exports import models as export_models  # noqa: F401
 from app.history import models as history_models  # noqa: F401
+from app.hub import models as hub_models  # noqa: F401
 from app.identity import models as identity_models  # noqa: F401
 from app.network import models as network_models  # noqa: F401
 from app.registry import models as registry_models  # noqa: F401

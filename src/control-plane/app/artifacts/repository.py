@@ -104,7 +104,8 @@ class ArtifactRepository:
         case-insensitive match: with kind it lists the versions of one artifact. ``version_exact``
         matches the version exactly (case-insensitive) instead.
         """
-        statement = select(Artifact).where(Artifact.organization_id == organization_id)
+        # MeteorHub's stacks are the hub's, not the organization's own uploads.
+        statement = select(Artifact).where(Artifact.organization_id == organization_id, Artifact.hub_app.is_(None))
         if kind is not None:
             statement = statement.where(Artifact.kind == kind)
         if source is not None:
@@ -168,7 +169,7 @@ class ArtifactRepository:
             .over(partition_by=package, order_by=(Artifact.created_at.desc(), Artifact.id.asc()))
             .label("rank"),
             func.count().over(partition_by=package).label("version_count"),
-        ).where(Artifact.organization_id == organization_id)
+        ).where(Artifact.organization_id == organization_id, Artifact.hub_app.is_(None))
         if kind is not None:
             ranked = ranked.where(Artifact.kind == kind)
         if device_type_id is not None:
@@ -193,6 +194,7 @@ class ArtifactRepository:
                 other.organization_id == Artifact.organization_id,
                 other.kind == Artifact.kind,
                 func.lower(other.name) == func.lower(Artifact.name),
+                other.hub_app.is_(None),
             )
             .correlate(Artifact)
             .scalar_subquery()
@@ -213,6 +215,9 @@ class ArtifactRepository:
 
         A version for named device types fits only those types; one for none fits every device.
         """
+        if artifact.hub_app is not None:
+            # Each install of a hub app is rendered for its device; MeteorHub offers its updates.
+            return None
         statement = select(Artifact).where(
             Artifact.organization_id == artifact.organization_id,
             Artifact.kind == artifact.kind,

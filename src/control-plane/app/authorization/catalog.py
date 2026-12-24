@@ -75,6 +75,13 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "Set stack host access",
         "Choose what stacks may use of a device type's devices: device files, host paths, host network, privileged.",
     ),
+    PermissionDef("hub", "read", "View MeteorHub", "Browse the ready-made apps of MeteorHub and where they run."),
+    PermissionDef(
+        "hub",
+        "install",
+        "Install MeteorHub apps",
+        "Install ready-made apps from MeteorHub on devices. Also needs the right to create deployments.",
+    ),
     PermissionDef("artifact", "read", "View artifacts", "List and download artifacts."),
     PermissionDef("artifact", "create", "Upload artifacts", "Upload new artifact versions."),
     PermissionDef("artifact", "update", "Update artifacts", "Edit artifact metadata."),
@@ -182,6 +189,7 @@ _VIEWER = frozenset(
         "device.read",
         "device_type.read",
         "artifact.read",
+        "hub.read",
         "image.read",
         "deployment.read",
         "endpoint.read",
@@ -211,6 +219,7 @@ _DEVELOPER = _VIEWER | frozenset(
         "device_type.delete",
         # device_type.host_access (what stacks may use of the device) is owner/admin only.
         "artifact.create",
+        "hub.install",
         "artifact.update",
         "artifact.delete",
         "image.push",
@@ -236,6 +245,7 @@ _OPERATOR = _VIEWER | frozenset(
         # device.reboot / device.update_agent / device.shell / device.users are owner/admin only.
         "device.logs",
         "software.manage",
+        "hub.install",
         "deployment.create",
         "deployment.cancel",
         "endpoint.create",

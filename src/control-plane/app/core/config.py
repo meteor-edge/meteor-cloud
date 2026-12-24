@@ -199,6 +199,12 @@ class Settings(BaseSettings):
     # Application data plane (Go service, contracts/data-plane-v1.md).
     # Internal URL the control plane calls (commands); empty disables command forwarding.
     data_plane_api_url: str = Field(default="", alias="DATA_PLANE_API_URL")
+    # MeteorHub apps built with MeteorCloud itself (the bridge): "<prefix><name>:<tag>".
+    # The tag is the platform release (images.yml); empty: APP_VERSION.
+    hub_platform_image_prefix: str = Field(
+        default="ghcr.io/meteor-edge/meteorcloud-", alias="HUB_PLATFORM_IMAGE_PREFIX"
+    )
+    hub_platform_image_tag: str = Field(default="", alias="HUB_PLATFORM_IMAGE_TAG")
     # Public URL handed to applications as METEORCLOUD_ENDPOINT.
     data_plane_public_url: str = Field(default="", alias="DATA_PLANE_PUBLIC_URL")
     # Shared secret for /internal/data-plane/* (policy snapshot) and data-plane /internal/v1/*.

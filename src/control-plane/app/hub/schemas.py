@@ -1,0 +1,109 @@
+"""MeteorHub API bodies."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.deployments.schemas import DeploymentResponse
+from app.hub.catalog import FormField, Web
+
+
+class HubLicense(BaseModel):
+    spdx: str
+    notes: str = ""
+
+
+class HubAppSummary(BaseModel):
+    slug: str
+    title: str
+    summary: str
+    categories: list[str]
+    version: str
+    maturity: str
+    # Installed only with another app (the local broker, the bridge).
+    hidden: bool
+    license: HubLicense
+    homepage: str
+    architectures: list[str]
+    # Other hub apps installed with this one, in install order.
+    requires_apps: list[str]
+    memory_mb: int
+    disk_mb: int
+    # Whether the app sends its data to MeteorCloud (through the bridge).
+    sends_data: bool
+    web: Web | None = None
+    # data:image/svg+xml;base64,... so the console needs no second, authenticated request.
+    icon: str
+
+
+class HubAppDetail(HubAppSummary):
+    readme: str
+    license_text: str
+    form: list[FormField]
+    variants: list[str]
+
+
+class HubPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
+
+
+class HubDeviceFit(BaseModel):
+    device_id: uuid.UUID
+    device_name: str
+    can_install: bool
+    # Why not, in words; None when it can.
+    reason: str | None = None
+    # Which build of the app the device gets (per device type), when the app has several.
+    variant: str | None = None
+    # The version the device runs now, when the app is installed there.
+    installed_version: str | None = None
+
+
+class HubPreviewResponse(BaseModel):
+    app: str
+    version: str
+    devices: list[HubDeviceFit]
+
+
+class HubInstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: uuid.UUID
+    # The install form (HubAppDetail.form): field name -> value.
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class HubInstallStep(BaseModel):
+    app: str
+    version: str
+    # "installing": a Deploy was made; "installed": the device already runs this exact version.
+    status: str
+    artifact_id: uuid.UUID
+    deployment: DeploymentResponse | None = None
+
+
+class HubInstallResponse(BaseModel):
+    app: str
+    device_id: uuid.UUID
+    # The required apps first (the local broker, the bridge), then the app itself.
+    steps: list[HubInstallStep]
+    warnings: list[str] = Field(default_factory=list)
+
+
+class HubInstalledApp(BaseModel):
+    app: str
+    title: str
+    version: str
+    # The newest version in the catalog; differs from version when an update is available.
+    latest_version: str
+    device_id: uuid.UUID
+    device_name: str
+    workload_key: str
+    deployment_id: uuid.UUID
+    sync_status: str
+    variant: str | None = None
