@@ -39,16 +39,36 @@ func (m *Memory) InsertEvents(_ context.Context, events []*envelope.Event) ([]bo
 		return nil, context.DeadlineExceeded
 	}
 	inserted := make([]bool, len(events))
+	payloads := diskHistoryPayloads(events, m.diskDaysLocked(events))
 	for i, ev := range events {
 		key := ev.OrganizationID + "\x00" + ev.ID
 		if _, ok := m.events[key]; ok {
 			continue
 		}
 		copied := *ev
+		copied.Data = payloads[i]
 		m.events[key] = &copied
 		inserted[i] = true
 	}
 	return inserted, nil
+}
+
+func (m *Memory) diskDaysLocked(events []*envelope.Event) diskDaySet {
+	seen := diskDaySet{}
+	_, start, end, ok := diskHistoryWindow(events)
+	if !ok {
+		return seen
+	}
+	for _, ev := range m.events {
+		if ev.Stream != DeviceMetricsStream || ev.DeviceID == "" || !hasNumericDisk(ev.Data) {
+			continue
+		}
+		if ev.Time.Before(start) || !ev.Time.Before(end) {
+			continue
+		}
+		seen[diskDayID(ev.OrganizationID, ev.DeviceID, diskDay(ev.Time))] = struct{}{}
+	}
+	return seen
 }
 
 func matches(ev *envelope.Event, q *Query) bool {

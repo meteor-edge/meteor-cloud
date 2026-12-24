@@ -106,9 +106,13 @@ func TestMint(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(cred.TokenFile)
-	if string(data) != "tok-app-1\n" || cred.Env["METEORCLOUD_ENDPOINT"] != "https://data.example" ||
+	if string(data) != "tok-app-1\n" || cred.Env["METEORCLOUD_ENDPOINT"] != LocalEndpoint ||
 		cred.Env["METEORCLOUD_TOKEN_FILE"] != TokenMountPath {
 		t.Fatalf("token %q env %v", data, cred.Env)
+	}
+	upstream, _ := os.ReadFile(filepath.Join(s.Root, UpstreamFile))
+	if string(upstream) != "https://data.example\n" {
+		t.Fatalf("upstream %q", upstream)
 	}
 	if m, ok := s.Meta("web"); !ok || m.WorkloadKey != "web" || m.Version != metaVersion {
 		t.Fatalf("meta %+v", m)
