@@ -105,12 +105,12 @@ On **MeteorHub → Publish apps** there are three ways:
 - **New version of an app:** opens an app's files (`app.toml`, `README.md`, `files/` ...) in an editor, also for apps that come with MeteorCloud, such as Home Assistant. The next version number is already filled in. **Edit files** on the app's page opens the same editor.
 - **Upload a zip:** the app folder with `app.toml` as a `.zip` or `.tar.gz` (at most 5 MB, 20 MB unpacked, 300 files). To work on an app on your computer, open it in the editor, press **Download current zip**, change it, raise `version` and upload it.
 
-What the files mean is in the [catalog README](../../src/control-plane/app/hub/catalog/README.md). Images are pinned by digest: leave `image_digest` out, or change only the tag, and MeteorCloud looks the digest up when you publish. Put your own images in the registry's `hub/` namespace ([Registry](../registry.md#meteorhub-images-hub)).
+What the files mean is in the [catalog README](../../src/control-plane/app/hub/catalog/README.md). Images are pinned by digest: leave `image_digest` out, or change only the tag, and MeteorCloud looks the digest up when you publish (public registries and your own `hub/` images; for others, write it yourself). Put your own images in the registry's `hub/` namespace ([Registry](../registry.md#meteorhub-images-hub)).
 
-Every way runs the same checks as the shipped catalog, and errors list every problem. An app cannot need an app that is not shipped, be `hidden`, use a shipped app's local broker login, or use an image built with MeteorCloud (only a new version of an app that already does may).
+Every way runs the same checks as the shipped catalog, and errors list every problem. An app can only require the local broker and the bridge, and cannot be `hidden`, use a shipped app's local broker login, or use an image built with MeteorCloud (only a new version of an app that already does may).
 
 - **New version:** needs a higher `version`. Devices keep what they run; the hub shows **Update**.
-- **Your version of a built-in app** replaces the built-in one on this installation, until a MeteorCloud upgrade brings the same or a newer version. **Use built-in version** goes back at once; devices keep what they run. The local broker and the bridge cannot be replaced.
+- **Your version of a built-in app** replaces the built-in one on this installation, until a MeteorCloud upgrade brings the same or a newer version. The editor suggests a version such as `2026.12.3-4-1`, between the built-in `-4` and the next `-5`. **Use built-in version** goes back at once; devices keep what they run and are not offered the older version. The local broker and the bridge cannot be replaced.
 - **Unlist:** no new installs. Devices that run it keep it, and its settings and updates still work.
 - **Remove:** for your own apps, only when no device of any organization runs it.
 

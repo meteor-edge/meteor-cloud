@@ -26,7 +26,8 @@ image = "two:2"
 describe("app.toml quick fields", () => {
   it("reads and writes the app's own values and leaves the rest alone", () => {
     expect(manifestValue(TOML, "title")).toBe('Shop "floor"');
-    expect(manifestValue(TOML, "summary")).toBe("");
+    expect(manifestValue(TOML, "summary")).toBeNull();
+    expect(manifestValue('summary = """\nlong"""\n', "summary")).toBeNull();
     const changed = setManifestValue(TOML, "title", 'A "new" $& name');
     expect(manifestValue(changed, "title")).toBe('A "new" $& name');
     expect(changed.replace('A \\"new\\" $& name', 'Shop \\"floor\\"')).toBe(TOML);
@@ -42,6 +43,8 @@ describe("app.toml quick fields", () => {
   it("counts the packaging revision up", () => {
     expect(nextVersion("2026.12.3-9")).toBe("2026.12.3-10");
     expect(nextVersion("1.0")).toBe("1.0-1");
+    expect(nextVersion("2026.12.3-4", true)).toBe("2026.12.3-4-1");
+    expect(nextVersion("2026.12.3-4-1")).toBe("2026.12.3-4-2");
   });
 
   it("lists app.toml first and the app's own files last", () => {

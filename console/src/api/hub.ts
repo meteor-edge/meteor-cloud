@@ -318,6 +318,7 @@ export type HubAppDraft = {
   homepage: string;
   license: string;
   image: string;
+  architectures: string[];
   memory_mb: number;
   web_port: number | null;
   device_port: number | null;

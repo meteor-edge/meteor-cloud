@@ -61,7 +61,7 @@ describe("HubPublishPage", () => {
     vi.mocked(publishHubAppFiles).mockResolvedValue({ slug: "home-assistant" } as never);
     renderAt("/organizations/org-1/hub/home-assistant/edit");
 
-    expect(await screen.findByLabelText("Version")).toHaveProperty("value", "2026.12.3-5");
+    expect(await screen.findByLabelText("Version")).toHaveProperty("value", "2026.12.3-4-1");
     fireEvent.change(screen.getByLabelText("Container image"), { target: { value: "ha:2" } });
     fireEvent.click(screen.getByRole("button", { name: "logo.png" }));
     expect(screen.getByText(/Not a text file/)).toBeTruthy();
@@ -72,7 +72,7 @@ describe("HubPublishPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
 
     expect(await screen.findByText("App page")).toBeTruthy();
-    expect(sentToml()).toBe(TOML.replace("3-4", "3-5").replace("ha:1", "ha:2"));
+    expect(sentToml()).toBe(TOML.replace("3-4", "3-4-1").replace("ha:1", "ha:2"));
     const sent = vi.mocked(publishHubAppFiles).mock.calls[0][1];
     expect(sent).toContainEqual({ path: "files/start.sh", text: "echo two" });
     expect(sent).toContainEqual({ path: "logo.png", base64: "AAE=" });
@@ -103,6 +103,7 @@ describe("HubPublishPage", () => {
     expect(await screen.findByLabelText("Version")).toHaveProperty("value", "1.29-1");
     expect(vi.mocked(draftHubApp).mock.calls[0][1]).toMatchObject({
       web_port: 80,
+      architectures: ["arm64", "amd64"],
       device_port: null,
       memory_mb: 256,
       data_folders: ["/data", "/etc/app"],

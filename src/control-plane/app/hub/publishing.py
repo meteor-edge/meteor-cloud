@@ -6,6 +6,7 @@ import hashlib
 import re
 import tempfile
 from base64 import b64decode, b64encode
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from app.artifacts.image_digest import DigestResolutionError, resolve_image_dige
 from app.artifacts.models import Artifact
 from app.audit.service import AuditRecorder
 from app.authorization.platform import is_platform_admin
+from app.core.config import get_settings
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
 from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware, SoftwareSyncStatus
@@ -25,8 +27,11 @@ from app.hub.archive import MAX_ARCHIVE_BYTES, MAX_FILES, check_files, pack, pac
 from app.hub.catalog import CatalogError, HubApp, catalog
 from app.hub.drafts import HubAppDraft, draft_files
 from app.hub.models import HubPublishedApp
-from app.hub.published import Entry, HubCatalog, check_upload, manifest_of
+from app.hub.published import Entry, HubCatalog, check_upload, manifest_of, version_key
 from app.identity.models import User
+from app.ports.registry import RegistryUnavailableError
+from app.registry.catalog import registry_client
+from app.registry.models import HUB_NAMESPACE
 
 
 class PublishedAppResponse(BaseModel):
@@ -81,27 +86,37 @@ class AppFiles(BaseModel):
     files: list[AppFile] = Field(min_length=1, max_length=MAX_FILES)
 
 
-def pin_images(text: str, manifest: dict[str, Any], previous: HubApp | None) -> str:
+def pin_images(text: str, manifest: dict[str, Any], previous: HubApp | None, lookup: Callable[[str], str]) -> str:
     """app.toml with the digest of every image that has none, or whose image changed while its
-    digest did not (devices pull by digest, so they would keep getting the old image)."""
-    services = (manifest.get("stack") or {}).get("services")
+    digest did not. Devices pull by digest, so one of another image is refused."""
+    stack = manifest.get("stack")
+    services = stack.get("services") if isinstance(stack, dict) else None
     if not isinstance(services, list) or not all(isinstance(service, dict) for service in services):
         return text  # the full check says what is wrong
     before = {(s.image, s.image_digest) for s in previous.stack.services} if previous is not None else set()
-    old_digests = {digest for _, digest in before if digest}
+    old_digests = {digest for _, digest in before}
     blocks = re.split(r"(?m)^(?=[ \t]*\[\[[ \t]*stack\.services[ \t]*\]\])", text)
     if len(blocks) != len(services) + 1:
         return text  # written another way: its digests are its author's to keep
     for number, service in enumerate(services, start=1):
         image, digest = service.get("image"), service.get("image_digest")
-        if not isinstance(image, str) or service.get("platform_image"):
+        if not isinstance(image, str) or not isinstance(digest, str | None) or service.get("platform_image"):
             continue
-        if digest and ((image, digest) in before or digest not in old_digests):
+        if digest and (image, digest) in before:
             continue
         try:
-            found = resolve_image_digest(image)
+            found = lookup(image)
         except DigestResolutionError as exc:
+            if digest and digest not in old_digests:
+                continue  # a registry only the devices can read: the author's digest is all there is
             raise CatalogError(f"could not look up the image {image}: {exc} Add its image_digest to app.toml.") from exc
+        if digest == found:
+            continue
+        if digest and digest not in old_digests:
+            raise CatalogError(
+                f"image_digest is not the one of {image}, which is {found}. "
+                "Delete the image_digest line to have it looked up."
+            )
         line = f'image_digest = "{found}"'
         block = re.sub(r"(?m)^[ \t]*image_digest[ \t]*=.*\n?", "", blocks[number], count=1)
         blocks[number] = re.sub(r"(?m)^([ \t]*image[ \t]*=.*)$", rf"\g<1>\n{line}", block, count=1)
@@ -170,7 +185,8 @@ class HubPublishing:
                         "hub_app_version_exists",
                         f"{previous.title} {previous.version} exists already. Raise the version.",
                     )
-                files["app.toml"] = pin_images(files["app.toml"].decode("utf-8"), manifest, previous).encode("utf-8")
+                text = pin_images(files["app.toml"].decode("utf-8"), manifest, previous, self._digest)
+                files["app.toml"] = text.encode("utf-8")
                 app = check_upload(files, others, Path(scratch), previous)
                 data = pack(files)
                 if len(data) > MAX_ARCHIVE_BYTES:
@@ -178,14 +194,16 @@ class HubPublishing:
             except CatalogError as exc:
                 raise ValidationAppError("hub_app_invalid", str(exc)) from exc
         row = self.session.scalar(select(HubPublishedApp).where(HubPublishedApp.slug == app.slug).with_for_update())
-        if row is not None and row.version == app.version:
+        if row is not None and version_key(row.version) >= version_key(app.version):  # published meanwhile
             raise ConflictError(
-                "hub_app_version_exists", f"{app.slug} {app.version} is published already. Raise the version."
+                "hub_app_version_exists", f"{app.slug} {row.version} is published already. Raise the version."
             )
         previous = row.version if row is not None else None
         if row is None:
             row = HubPublishedApp(slug=app.slug, listed=True)
             self.session.add(row)
+        elif entry is not None and not entry.published:
+            row.listed = True  # the shipped version was in use again: it stays in the hub
         row.version, row.title = app.version, app.title
         row.archive, row.size_bytes = data, len(data)
         row.checksum_sha256 = hashlib.sha256(data).hexdigest()
@@ -237,6 +255,22 @@ class HubPublishing:
         )
         self.session.delete(row)
         self.session.commit()
+
+    def _digest(self, image: str) -> str:
+        """The image's digest, from its registry; MeteorHub's own namespace is asked directly."""
+        settings = get_settings()
+        registry = registry_client(self.session, settings)
+        name = image.removeprefix(f"{settings.registry_public_host}/")
+        if registry is None or name == image or not name.startswith(f"{HUB_NAMESPACE}/"):
+            return resolve_image_digest(image)
+        repository, _, tag = name.partition(":")
+        try:
+            digest = registry.digest(repository, tag or "latest")
+        except RegistryUnavailableError as exc:
+            raise DigestResolutionError(str(exc)) from exc
+        if digest is None:
+            raise DigestResolutionError("it is not in this installation's registry.")
+        return digest
 
     def _entry(self, slug: str) -> Entry:
         entry = HubCatalog(self.session).entries.get(slug)

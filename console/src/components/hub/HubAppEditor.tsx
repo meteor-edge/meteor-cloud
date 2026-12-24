@@ -21,7 +21,7 @@ const FIELDS: { key: ManifestKey; label: string; help?: string }[] = [
   {
     key: "version",
     label: "Version",
-    help: "Must be higher than the current one. The number after the last dash is your own revision.",
+    help: "Must be higher than the current one, so users get the update.",
   },
 ];
 
@@ -43,17 +43,22 @@ export function HubAppEditor({
   return (
     <div className="space-y-6">
       <div className="grid gap-4 rounded-lg border border-border bg-card p-5 sm:grid-cols-2">
-        {FIELDS.map(({ key, label, help }) => (
-          <div key={key} className={key === "summary" ? "sm:col-span-2" : undefined}>
-            <Label htmlFor={`app-${key}`}>{label}</Label>
-            <Input
-              id={`app-${key}`}
-              value={manifestValue(toml, key)}
-              onChange={(event) => setToml(setManifestValue(toml, key, event.target.value))}
-            />
-            {help && <p className="mt-1 text-xs text-muted-foreground">{help}</p>}
-          </div>
-        ))}
+        {FIELDS.map(({ key, label, help }) => {
+          const value = manifestValue(toml, key);
+          return (
+            <div key={key} className={key === "summary" ? "sm:col-span-2" : undefined}>
+              <Label htmlFor={`app-${key}`}>{label}</Label>
+              <Input
+                id={`app-${key}`}
+                value={value ?? ""}
+                disabled={value === null}
+                placeholder={value === null ? "Change it in app.toml below" : undefined}
+                onChange={(event) => setToml(setManifestValue(toml, key, event.target.value))}
+              />
+              {help && <p className="mt-1 text-xs text-muted-foreground">{help}</p>}
+            </div>
+          );
+        })}
         {manifestImages(toml).map((image, index) => (
           <div key={index}>
             <Label htmlFor={`app-image-${index}`}>

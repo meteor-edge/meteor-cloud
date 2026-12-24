@@ -8,6 +8,7 @@ import {
   getHubAppFiles,
   publishHubAppFiles,
   type HubAppFile,
+  type HubAppSource,
 } from "@/api/hub";
 import { useAuth } from "@/auth/AuthContext";
 import { HubAppEditor } from "@/components/hub/HubAppEditor";
@@ -38,13 +39,13 @@ export function HubPublishPage() {
     gcTime: 0,
   });
   // The editor opens with the next version already filled in.
-  const next = (files: HubAppFile[], version: string) =>
+  const next = ({ files, version, builtin }: HubAppSource) =>
     withFile(
       files,
       "app.toml",
-      setManifestValue(fileText(files, "app.toml"), "version", nextVersion(version)),
+      setManifestValue(fileText(files, "app.toml"), "version", nextVersion(version, builtin)),
     );
-  const files = edited ?? (source.data ? next(source.data.files, source.data.version) : null);
+  const files = edited ?? (source.data ? next(source.data) : null);
 
   const draft = useMutation({
     mutationFn: (form: Parameters<typeof draftHubApp>[1]) => draftHubApp(token!, form),

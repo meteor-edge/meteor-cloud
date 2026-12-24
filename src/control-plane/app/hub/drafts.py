@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -36,6 +37,8 @@ class HubAppDraft(BaseModel):
     homepage: str = Field(pattern=r"^https://\S+$", max_length=300)
     license: str = Field(default="Proprietary", min_length=2, max_length=64)
     image: str = Field(min_length=1, max_length=400)
+    # What the image is built for.
+    architectures: list[Literal["amd64", "arm64", "armv7"]] = Field(default=["amd64", "arm64"], min_length=1)
     # The web page's port in the container, and the device's port it gets.
     web_port: int | None = Field(default=None, ge=1, le=65535)
     device_port: int | None = Field(default=None, ge=1, le=65535)
@@ -61,10 +64,10 @@ def _text(value: object) -> str:
 
 
 def slug_of(title: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-")
-    if not re.match(r"[a-z]", slug):
-        slug = f"app-{slug}".strip("-")
-    return slug
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    if not re.match(r"[a-z].", slug):
+        slug = f"app-{slug}"
+    return slug[:40].strip("-")
 
 
 def draft_files(draft: HubAppDraft) -> dict[str, bytes]:
@@ -85,7 +88,7 @@ def draft_files(draft: HubAppDraft) -> dict[str, bytes]:
         'maturity = "beta"',
         f'license = {{ spdx = {_text(draft.license)}, file = "LICENSE.md" }}',
         f"homepage = {_text(draft.homepage)}",
-        'architectures = ["amd64", "arm64"]',
+        f"architectures = {_text(draft.architectures)}",
         f"requires = {{ memory_mb = {draft.memory_mb} }}",
     ]
     port = draft.device_port or draft.web_port
@@ -111,8 +114,9 @@ def draft_files(draft: HubAppDraft) -> dict[str, bytes]:
         lines.append(f"volumes = {_text(volumes)}")
     lines.append(f"resources = {{ memory_mb = {draft.memory_mb} }}")
     if draft.environment:
+        # "$" doubled: Compose must not expand it.
         lines += ["", "[stack.services.environment]"]
-        lines += [f"{variable.name} = {_text(variable.value)}" for variable in draft.environment]
+        lines += [f"{variable.name} = {_text(variable.value.replace('$', '$$'))}" for variable in draft.environment]
     readme = f"# {draft.title}\n\n{draft.summary}\n\nMore at {draft.homepage}\n"
     return {
         "app.toml": ("\n".join(lines) + "\n").encode(),

@@ -110,7 +110,7 @@ class HubInstalledApp(BaseModel):
     app: str
     title: str
     version: str
-    # The newest version in the catalog; differs from version when an update is available.
+    # The newest version, installed or in the catalog; differs from version when an update is available.
     latest_version: str
     device_id: uuid.UUID
     device_name: str

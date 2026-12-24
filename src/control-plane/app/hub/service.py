@@ -43,7 +43,7 @@ from app.devices.status import offline_cutoff
 from app.endpoints.models import ApplicationEndpoint
 from app.hub.catalog import HubApp, local_bus_users
 from app.hub.models import HubLocalLogin, HubPublishedApp
-from app.hub.published import HubCatalog
+from app.hub.published import HubCatalog, version_key
 from app.hub.render import FormError, RenderedStack, pick_variant, platform_values, render
 from app.hub.schemas import (
     HubAppDetail,
@@ -103,6 +103,13 @@ def _install_order(apps: dict[str, HubApp], slug: str) -> list[HubApp]:
 
     visit(slug)
     return order
+
+
+def _latest(app: HubApp | None, installed: str) -> str:
+    """The catalog's version, or the installed one when that is newer (a published version since removed)."""
+    if app is None or version_key(installed) > version_key(app.version):
+        return installed
+    return app.version
 
 
 def _icon(folder: Path) -> str:
@@ -337,7 +344,7 @@ class HubService:
         return HubInstalledDetail(
             app=app.slug,
             version=current.hub_version or "",
-            latest_version=app.version,
+            latest_version=_latest(app, current.hub_version or ""),
             device_id=device.id,
             device_name=device.name,
             deployment_id=row.desired_deployment_id,
@@ -683,7 +690,7 @@ class HubService:
                     app=artifact.hub_app or "",
                     title=app.title if app is not None else artifact.hub_app or "",
                     version=artifact.hub_version or "",
-                    latest_version=app.version if app is not None else artifact.hub_version or "",
+                    latest_version=_latest(app, artifact.hub_version or ""),
                     device_id=device.id,
                     device_name=device.name,
                     workload_key=row.workload_key,

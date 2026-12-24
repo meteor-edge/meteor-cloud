@@ -3,7 +3,7 @@
 A published app is the same folder as a shipped one (``app.toml``, ``README.md``,
 ``LICENSE.md``, ``icon.svg``, ``files/``), kept packed in PostgreSQL (``hub_published_apps``).
 It passes the same checks as the shipped catalog, plus a few more: it may not take a shipped
-app's broker login, may need only shipped apps, and may not use images built with MeteorCloud.
+app's broker login, may need only the shipped helper apps, and may not use images built with MeteorCloud.
 Under a shipped app's name it is a newer version of that app and replaces it, until
 MeteorCloud ships the same or a newer version. Each process unpacks it once into a cache
 folder named by its checksum, so the code that renders shipped apps renders it too.
@@ -58,6 +58,10 @@ def manifest_of(files: dict[str, bytes]) -> dict:
     return raw
 
 
+def _bus_user(app: HubApp) -> str | None:
+    return app.local_bus.user if app.local_bus else None
+
+
 def check_upload(
     files: dict[str, bytes], others: dict[str, HubApp], into: Path, previous: HubApp | None = None
 ) -> HubApp:
@@ -84,9 +88,8 @@ def check_upload(
     if previous is not None:
         if version_key(app.version) <= version_key(previous.version):
             problem(f"version {app.version} is not newer than {previous.version}")
-        old_user = previous.local_bus.user if previous.local_bus else None
-        new_user = app.local_bus.user if app.local_bus else None
-        if old_user != new_user:
+        old_user = _bus_user(previous)
+        if old_user != _bus_user(app):
             # Devices still on the old version log in to their local broker with the old name.
             problem(f"the local bus user must stay {old_user or 'unset'} across versions")
 
@@ -99,9 +102,11 @@ def check_upload(
     for service in app.stack.services:
         if service.platform_image and service.image not in own_images:
             problem(f"{service.name}: only shipped apps use images built with MeteorCloud")
+    # Only the helpers, which no upload replaces: so no app can end up needing itself.
+    helpers = [slug for slug, other in shipped.items() if other.hidden]
     for required in app.requires.apps:
-        if required not in shipped:
-            problem(f"requires {required}, which is not a shipped app")
+        if required not in helpers:
+            problem(f"requires {required}; an app can only require {' and '.join(helpers)}")
     if app.local_bus is not None:
         for slug, other in {**shipped, **others}.items():
             if slug != app.slug and other.local_bus is not None and other.local_bus.user == app.local_bus.user:
@@ -130,13 +135,15 @@ class HubCatalog:
             select(HubPublishedApp).options(defer(HubPublishedApp.archive)).order_by(HubPublishedApp.slug)
         )
         for row in rows:
-            shipped = self.entries.get(row.slug)
-            if shipped is not None and version_key(shipped.app.version) >= version_key(row.version):
+            builtin = self.entries.get(row.slug)
+            if builtin is not None and version_key(builtin.app.version) >= version_key(row.version):
                 continue  # MeteorCloud ships this version or a newer one by now
             try:
                 app, folder = _cached(row)
             except CatalogError:
                 continue  # checked on publish; unreadable now only after a format change
+            if builtin is not None and (builtin.app.hidden or _bus_user(builtin.app) != _bus_user(app)):
+                continue  # published before MeteorCloud took the name for another app
             self.entries[row.slug] = Entry(app, folder, row.listed, True)
 
     @property

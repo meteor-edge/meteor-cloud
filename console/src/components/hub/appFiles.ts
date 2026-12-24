@@ -4,7 +4,7 @@ import type { HubAppFile } from "@/api/hub";
 export type ManifestKey = "title" | "summary" | "version";
 
 const line = (key: string) =>
-  new RegExp(`^([ \\t]*${key}[ \\t]*=[ \\t]*)("(?:[^"\\\\\\n]|\\\\.)*")`, "m");
+  new RegExp(`^([ \\t]*${key}[ \\t]*=[ \\t]*)("(?:[^"\\\\\\n]|\\\\.)*")(?!")`, "m");
 
 function unquote(text: string): string {
   try {
@@ -14,10 +14,10 @@ function unquote(text: string): string {
   }
 }
 
-/** A `key = "value"` of the first part of app.toml, before any [table]. */
-export function manifestValue(toml: string, key: ManifestKey): string {
+/** A `key = "value"` of the first part of app.toml, before any [table]; null when written another way. */
+export function manifestValue(toml: string, key: ManifestKey): string | null {
   const found = line(key).exec(toml.split(/^[ \t]*\[/m, 1)[0]);
-  return found ? unquote(found[2]) : "";
+  return found ? unquote(found[2]) : null;
 }
 
 export function setManifestValue(toml: string, key: ManifestKey, value: string): string {
@@ -42,8 +42,12 @@ export function setManifestImage(toml: string, index: number, value: string): st
   );
 }
 
-/** "2026.12.3-4" becomes "2026.12.3-5": the same app, packaged again. */
-export function nextVersion(version: string): string {
+/**
+ * "1.0-1" becomes "1.0-2". A built-in "1.0-1" becomes "1.0-1-1", then "1.0-1-2": newer than what
+ * MeteorCloud has, and never the number of its own next version, "1.0-2".
+ */
+export function nextVersion(version: string, builtin = false): string {
+  if (builtin) return `${version}-1`;
   const found = /^(.*-)(\d+)$/.exec(version);
   return found ? `${found[1]}${Number(found[2]) + 1}` : `${version}-1`;
 }

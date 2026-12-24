@@ -5,6 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
+const ARCHITECTURES = [
+  ["arm64", "arm64 (Raspberry Pi, Jetson)"],
+  ["amd64", "amd64 (PC)"],
+  ["armv7", "armv7 (32-bit ARM)"],
+];
+
 const lines = (text: string) =>
   text
     .split("\n")
@@ -42,6 +48,7 @@ export function NewHubAppForm({
       homepage: text("homepage"),
       license: text("license"),
       image: text("image"),
+      architectures: form.getAll("architectures").map(String),
       memory_mb: Number(text("memory_mb")),
       web_port: page ? Number(text("web_port")) : null,
       device_port: page && text("device_port") ? Number(text("device_port")) : null,
@@ -103,6 +110,20 @@ export function NewHubAppForm({
         "Of the software in the image.",
       )}
       {field("memory_mb", "Memory limit (MB)", { type: "number", min: 16, defaultValue: 256 })}
+      <fieldset className="space-y-2 text-sm">
+        <legend className="font-medium">The image is built for</legend>
+        {ARCHITECTURES.map(([value, label]) => (
+          <label key={value} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              name="architectures"
+              value={value}
+              defaultChecked={value !== "armv7"}
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
       <div className="space-y-2 text-sm sm:col-span-2">
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={page} onChange={(e) => setPage(e.target.checked)} />

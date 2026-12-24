@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import io
+import re
 import shutil
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -16,14 +18,27 @@ from sqlalchemy.orm import Session
 
 from app.artifacts.image_digest import DigestResolutionError
 from app.audit.models import AuditEvent
-from app.hub.catalog import CATALOG_DIR
+from app.core.config import get_settings
+from app.hub.catalog import CATALOG_DIR, CatalogError
+from app.hub.drafts import slug_of
 from app.hub.models import HubPublishedApp
+from app.hub.publishing import HubPublishing, pin_images
 from app.identity.models import User
 from tests.conftest import auth_header, create_user
 from tests.test_hub_api import _device, _install, _url, devices_finish, org, platform_tag  # noqa: F401
 
 URL = "/api/v1/platform/hub/apps"
 PASSWORD = {"web_password": "correct-horse-battery"}
+
+
+def _unreachable(image: str) -> str:
+    raise DigestResolutionError("Registry unreachable.")
+
+
+@pytest.fixture(autouse=True)
+def no_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks a real registry; those that need an answer give their own."""
+    monkeypatch.setattr("app.hub.publishing.resolve_image_digest", _unreachable)
 
 
 def _admin(client: TestClient, db: Session, email: str = "root@example.com") -> dict[str, str]:
@@ -120,15 +135,8 @@ def _refused(client: TestClient, headers, data: bytes) -> str:
     return response.json()["error"]["message"]
 
 
-def test_uploads_are_checked(
-    client: TestClient, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: Path) -> None:
     admin = _admin(client, db_session)
-
-    def unreachable(image: str) -> str:
-        raise DigestResolutionError("Registry unreachable.")
-
-    monkeypatch.setattr("app.hub.publishing.resolve_image_digest", unreachable)
     # A shipped app, unchanged.
     shipped = tmp_path / "s" / "uptime-kuma"
     shutil.copytree(CATALOG_DIR / "uptime-kuma", shipped)
@@ -280,7 +288,7 @@ def test_a_new_app_from_the_form(
         "device_port": 8088,
         "web_login": False,
         "data_folders": ["/data", "/var/cache/nginx"],
-        "environment": [{"name": "GREETING", "value": 'say "hi" \\ bye'}],
+        "environment": [{"name": "GREETING", "value": 'say "hi" \\ $bye'}],
         "memory_mb": 64,
     }
     assert client.post(f"{URL}/draft", headers=headers, json=form).status_code == 403
@@ -288,6 +296,7 @@ def test_a_new_app_from_the_form(
     assert draft.status_code == 200, draft.text
     assert draft.json()["slug"] == "my-web-page" and draft.json()["version"] == "1.29.1-1"
     assert db_session.scalar(select(HubPublishedApp)) is None
+    assert "$$bye" in next(f["text"] for f in draft.json()["files"] if f["path"] == "app.toml")
     created = client.post(f"{URL}/files", headers=admin, json={"files": draft.json()["files"]})
     assert created.status_code == 201, created.text
     device = _device(db_session, organization)
@@ -299,3 +308,68 @@ def test_a_new_app_from_the_form(
     small = {k: form[k] for k in ("summary", "homepage")} | {"title": "Worker", "image": "busybox"}
     files = client.post(f"{URL}/draft", headers=admin, json=small).json()["files"]
     assert client.post(f"{URL}/files", headers=admin, json={"files": files}).status_code == 201
+
+
+def test_digests_belong_to_their_image(monkeypatch: pytest.MonkeyPatch, db_session: Session) -> None:
+    text = f'[stack]\n\n[[stack.services]]\nimage = "web:2"\nimage_digest = "{NEW_DIGEST}"\n'
+
+    def pinned(text: str, lookup) -> str:
+        return pin_images(text, tomllib.loads(text), None, lookup)
+
+    assert pinned(text, lambda image: NEW_DIGEST) == text
+    assert pinned(text, _unreachable) == text  # a registry only the devices can read
+    with pytest.raises(CatalogError, match="not the one of web:2"):
+        pinned(text, lambda image: "sha256:" + "cd" * 32)
+    for wrong in ("[[stack]]\nservices = 1\n", '[stack]\n[[stack.services]]\nimage = "a"\nimage_digest = ["x"]\n'):
+        assert pinned(wrong, _unreachable) == wrong  # left to the full check
+
+    # MeteorHub's own images come from this installation's registry, not over the internet.
+    class Registry:
+        def digest(self, repository: str, reference: str) -> str | None:
+            return NEW_DIGEST if (repository, reference) == ("hub/web", "1.0") else None
+
+    monkeypatch.setattr("app.hub.publishing.registry_client", lambda session, settings: Registry())
+    monkeypatch.setattr(get_settings(), "registry_public_host", "registry.example.com")
+    publishing = HubPublishing(db_session)
+    assert publishing._digest("registry.example.com/hub/web:1.0") == NEW_DIGEST
+    with pytest.raises(DigestResolutionError, match="not in this installation"):
+        publishing._digest("registry.example.com/hub/web:2.0")
+
+
+def test_a_version_of_a_shipped_app_cannot_break_the_hub(client: TestClient, db_session: Session, org) -> None:
+    organization, headers = org
+    admin = _admin(client, db_session)
+
+    def publish(**changes: str):
+        files = _edited(client, admin, "uptime-kuma", **changes)
+        return client.post(f"{URL}/files", headers=admin, json={"files": files})
+
+    circle = publish(**{"2.5.13-1": "2.5.13-1-1", "requires = { ": 'requires = { apps = ["uptime-kuma"], '})
+    assert circle.status_code == 422 and "can only require" in circle.json()["error"]["message"]
+
+    assert publish(**{"2.5.13-1": "2.5.13-1-1"}).status_code == 201
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device, PASSWORD, slug="uptime-kuma").status_code == 201
+    assert client.patch(f"{URL}/uptime-kuma", headers=admin, json={"listed": False}).status_code == 200
+
+    # MeteorCloud has caught up: its version is in use, and devices are not offered an older one.
+    row = db_session.scalar(select(HubPublishedApp))
+    row.version = "2.5.12-9"
+    db_session.commit()
+    item = client.get(_url(organization, "/installed"), headers=headers).json()[0]
+    assert item["version"] == item["latest_version"] == "2.5.13-1-1"
+    # The next version of one's own is in the hub again, whatever the old one was.
+    assert publish(**{"2.5.13-1": "2.5.13-1-2"}).json()["listed"] is True
+
+    # A name MeteorCloud took for a helper app since is MeteorCloud's.
+    row = db_session.scalar(select(HubPublishedApp))
+    row.slug = "mosquitto"
+    row.version = "99.0-1"
+    db_session.commit()
+    source = client.get(f"{URL}/mosquitto/files", headers=admin).json()
+    assert source["builtin"] is True and source["version"] != "99.0-1"
+
+
+@pytest.mark.parametrize("title", ["3D printer monitoring for the whole shop floor", "C++", "--", "Größe & Gewicht"])
+def test_every_name_gives_a_valid_slug(title: str) -> None:
+    assert re.fullmatch(r"[a-z][a-z0-9-]{1,40}", slug_of(title))
