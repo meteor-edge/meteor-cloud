@@ -107,3 +107,31 @@ class HubInstalledApp(BaseModel):
     deployment_id: uuid.UUID
     sync_status: str
     variant: str | None = None
+
+
+class HubInstalledDetail(BaseModel):
+    app: str
+    version: str
+    latest_version: str
+    device_id: uuid.UUID
+    device_name: str
+    deployment_id: uuid.UUID
+    sync_status: str
+    # The install form as last given (no passwords): the settings form starts from it.
+    values: dict[str, Any]
+    # Password fields with a value on the device; left empty in a new install, they keep it.
+    passwords_set: list[str]
+
+
+class HubUninstallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Also delete the app's volumes (its data) on the device.
+    delete_data: bool = False
+
+
+class HubUninstallResponse(BaseModel):
+    app: str
+    device_id: uuid.UUID
+    # Apps ordered removed: the app, then the broker and bridge when nothing else needs them.
+    removed: list[str]

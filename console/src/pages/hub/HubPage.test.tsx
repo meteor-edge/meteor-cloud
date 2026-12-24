@@ -6,10 +6,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listDevices } from "@/api/fleet";
 import {
   getHubApp,
+  getHubInstalled,
   installHubApp,
   listHubApps,
   listHubInstalled,
   previewHubApp,
+  uninstallHubApp,
+  updateHubApp,
   type HubApp,
   type HubAppDetail,
 } from "@/api/hub";
@@ -26,6 +29,9 @@ vi.mock("@/api/hub", () => ({
   previewHubApp: vi.fn(),
   installHubApp: vi.fn(),
   listHubInstalled: vi.fn(),
+  getHubInstalled: vi.fn(),
+  updateHubApp: vi.fn(),
+  uninstallHubApp: vi.fn(),
 }));
 
 function app(slug: string, title: string, extra: Partial<HubApp> = {}): HubApp {
@@ -150,6 +156,112 @@ describe("MeteorHub page", () => {
       "href",
       "/organizations/o1/deployments/dep1",
     );
+  });
+});
+
+describe("MeteorHub installed apps", () => {
+  it("updates an app to the newest version", async () => {
+    vi.mocked(updateHubApp).mockResolvedValue({} as never);
+    renderAt("/organizations/o1/hub");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Update ThingsBoard IoT Gateway on pi-1" }),
+    );
+    await waitFor(() =>
+      expect(updateHubApp).toHaveBeenCalledWith("test-token", "o1", "d1", "thingsboard-gateway"),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Updating ThingsBoard IoT Gateway on pi-1.",
+    );
+  });
+
+  it("changes settings, keeping a password left empty", async () => {
+    const form = [
+      ...DETAIL.form,
+      { ...DETAIL.form[0], name: "api_key", label: "API key", type: "password" as const },
+    ];
+    vi.mocked(getHubApp).mockResolvedValue({ ...DETAIL, form });
+    vi.mocked(getHubInstalled).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.5-1",
+      latest_version: "3.8.6-1",
+      device_id: "d1",
+      device_name: "pi-1",
+      deployment_id: "dep1",
+      sync_status: "in_sync",
+      values: { modbus_host: "10.0.0.5" },
+      passwords_set: ["api_key"],
+    });
+    vi.mocked(previewHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.6-1",
+      devices: [
+        {
+          device_id: "d1",
+          device_name: "pi-1",
+          can_install: true,
+          reason: null,
+          variant: null,
+          installed_version: "3.8.5-1",
+        },
+      ],
+    });
+    vi.mocked(installHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      device_id: "d1",
+      warnings: [],
+      steps: [],
+    });
+    renderAt("/organizations/o1/hub");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Settings of ThingsBoard IoT Gateway on pi-1" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: /on pi-1/ });
+    expect(within(dialog).getByLabelText(/Address of the PLC/)).toHaveValue("10.0.0.5");
+    expect(within(dialog).getByLabelText(/API key/)).toHaveAttribute(
+      "placeholder",
+      "Unchanged (type to replace)",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save and install" }));
+    await waitFor(() =>
+      expect(installHubApp).toHaveBeenCalledWith("test-token", "o1", "thingsboard-gateway", "d1", {
+        modbus_host: "10.0.0.5",
+      }),
+    );
+  });
+
+  it("uninstalls, optionally with its data, and names what went with it", async () => {
+    vi.mocked(uninstallHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      device_id: "d1",
+      removed: ["thingsboard-gateway", "meteor-bridge", "mosquitto"],
+    });
+    renderAt("/organizations/o1/hub");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Uninstall ThingsBoard IoT Gateway from pi-1" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Uninstall" });
+    fireEvent.click(within(dialog).getByLabelText("Also delete its data on the device"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Uninstall" }));
+    await waitFor(() =>
+      expect(uninstallHubApp).toHaveBeenCalledWith(
+        "test-token",
+        "o1",
+        "d1",
+        "thingsboard-gateway",
+        true,
+      ),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "and MeteorCloud Bridge and Mosquitto, which nothing else needs.",
+    );
+  });
+
+  it("lets an operator update but not uninstall", async () => {
+    renderAt("/organizations/o1/hub", "operator");
+    expect(
+      await screen.findByRole("button", { name: "Update ThingsBoard IoT Gateway on pi-1" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Uninstall/ })).not.toBeInTheDocument();
   });
 });
 

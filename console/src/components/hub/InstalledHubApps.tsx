@@ -1,0 +1,287 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+
+import { ApiError } from "@/api/http";
+import {
+  getHubApp,
+  getHubInstalled,
+  uninstallHubApp,
+  updateHubApp,
+  type HubApp,
+  type HubInstalledApp,
+} from "@/api/hub";
+import { HubInstallSheet } from "@/components/hub/HubInstallSheet";
+import { Button } from "@/components/ui/button";
+
+const SYNC_LABEL: Record<string, string> = {
+  in_sync: "Running",
+  pending: "Installing",
+  updating: "Installing",
+  failed: "Failed",
+  rolled_back: "Rolled back",
+  uninstalling: "Removing",
+};
+
+function message(error: unknown, fallback: string): string {
+  return error instanceof ApiError ? error.message : fallback;
+}
+
+function SettingsSheet({
+  token,
+  organizationId,
+  item,
+  titles,
+  onClose,
+}: {
+  token: string;
+  organizationId: string;
+  item: HubInstalledApp;
+  titles: Record<string, string>;
+  onClose: () => void;
+}) {
+  const app = useQuery({
+    queryKey: ["hub-app", organizationId, item.app, token],
+    queryFn: () => getHubApp(token, organizationId, item.app),
+  });
+  const installed = useQuery({
+    queryKey: ["hub-installed-app", organizationId, item.device_id, item.app, token],
+    queryFn: () => getHubInstalled(token, organizationId, item.device_id, item.app),
+    gcTime: 0,
+  });
+  if (app.data && installed.data) {
+    return (
+      <HubInstallSheet
+        token={token}
+        organizationId={organizationId}
+        app={app.data}
+        titles={titles}
+        installed={installed.data}
+        onClose={onClose}
+      />
+    );
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        className="h-full w-full max-w-3xl border-l border-border bg-card p-6"
+      >
+        <p className="text-sm text-muted-foreground">
+          {app.isError || installed.isError
+            ? "Could not load the settings."
+            : "Loading settings..."}
+        </p>
+        <Button className="mt-4" variant="secondary" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Hub apps on devices, with Update, Settings and Uninstall for the apps users installed. */
+export function InstalledHubApps({
+  token,
+  organizationId,
+  items,
+  apps,
+  canInstall,
+  canUninstall,
+}: {
+  token: string;
+  organizationId: string;
+  items: HubInstalledApp[];
+  apps: HubApp[];
+  canInstall: boolean;
+  canUninstall: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const [settings, setSettings] = useState<HubInstalledApp | null>(null);
+  const [removing, setRemoving] = useState<HubInstalledApp | null>(null);
+  const [deleteData, setDeleteData] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const titles = Object.fromEntries(apps.map((app) => [app.slug, app.title]));
+  const hidden = new Set(apps.filter((app) => app.hidden).map((app) => app.slug));
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
+
+  const update = useMutation({
+    mutationFn: (item: HubInstalledApp) =>
+      updateHubApp(token, organizationId, item.device_id, item.app),
+    onSuccess: (_, item) => {
+      setNotice(`Updating ${item.title} on ${item.device_name}.`);
+      void refresh();
+    },
+    onError: (error) => setNotice(message(error, "The update failed.")),
+  });
+  const uninstall = useMutation({
+    mutationFn: (item: HubInstalledApp) =>
+      uninstallHubApp(token, organizationId, item.device_id, item.app, deleteData),
+    onSuccess: (result, item) => {
+      const others = result.removed
+        .filter((slug) => slug !== item.app)
+        .map((slug) => titles[slug] ?? slug);
+      setNotice(
+        `Removing ${item.title} from ${item.device_name}` +
+          (others.length ? `, and ${others.join(" and ")}, which nothing else needs.` : "."),
+      );
+      setRemoving(null);
+      void refresh();
+    },
+    onError: (error) => setNotice(message(error, "The uninstall failed.")),
+  });
+
+  if (items.length === 0) {
+    return <p className="text-sm text-muted-foreground">No MeteorHub app is installed yet.</p>;
+  }
+  return (
+    <div className="space-y-3">
+      {notice && (
+        <p role="status" className="rounded-md border border-border bg-card px-3 py-2 text-sm">
+          {notice}
+        </p>
+      )}
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-muted-foreground">
+            <th className="py-2 font-medium">App</th>
+            <th className="py-2 font-medium">Device</th>
+            <th className="py-2 font-medium">Version</th>
+            <th className="py-2 font-medium">State</th>
+            <th className="py-2 font-medium">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => {
+            const own = !hidden.has(item.app);
+            const outdated = item.latest_version !== item.version;
+            return (
+              <tr key={`${item.device_id}-${item.app}`} className="border-t border-border">
+                <td className="py-2">{item.title}</td>
+                <td className="py-2">
+                  <Link
+                    className="underline"
+                    to={`/organizations/${organizationId}/devices/${item.device_id}`}
+                  >
+                    {item.device_name}
+                  </Link>
+                </td>
+                <td className="py-2">
+                  {item.version}
+                  {outdated && (
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      {item.latest_version} available
+                    </span>
+                  )}
+                </td>
+                <td className="py-2">
+                  {/* The deployment page has its history and Rollback. */}
+                  <Link
+                    className="underline"
+                    to={`/organizations/${organizationId}/deployments/${item.deployment_id}`}
+                  >
+                    {SYNC_LABEL[item.sync_status] ?? item.sync_status}
+                  </Link>
+                </td>
+                <td className="py-2">
+                  {own && (
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {canInstall && outdated && (
+                        <Button
+                          size="sm"
+                          disabled={update.isPending}
+                          aria-label={`Update ${item.title} on ${item.device_name}`}
+                          onClick={() => update.mutate(item)}
+                        >
+                          Update
+                        </Button>
+                      )}
+                      {canInstall && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          aria-label={`Settings of ${item.title} on ${item.device_name}`}
+                          onClick={() => setSettings(item)}
+                        >
+                          Settings
+                        </Button>
+                      )}
+                      {canUninstall && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Uninstall ${item.title} from ${item.device_name}`}
+                          onClick={() => {
+                            setDeleteData(false);
+                            setRemoving(item);
+                          }}
+                        >
+                          Uninstall
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      {removing && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Uninstall"
+          className="rounded-lg border border-border bg-card p-4 text-sm"
+        >
+          <p className="font-medium">
+            Uninstall {removing.title} from {removing.device_name}?
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            The local broker and the bridge go too when no other MeteorHub app on the device needs
+            them.
+          </p>
+          <label className="mt-3 flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={deleteData}
+              onChange={(event) => setDeleteData(event.target.checked)}
+            />
+            Also delete its data on the device
+          </label>
+          <div className="mt-3 flex gap-2">
+            <Button
+              size="sm"
+              disabled={uninstall.isPending}
+              onClick={() => uninstall.mutate(removing)}
+            >
+              Uninstall
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setRemoving(null)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {settings && (
+        <SettingsSheet
+          token={token}
+          organizationId={organizationId}
+          item={settings}
+          titles={titles}
+          onClose={() => {
+            setSettings(null);
+            void refresh();
+          }}
+        />
+      )}
+    </div>
+  );
+}

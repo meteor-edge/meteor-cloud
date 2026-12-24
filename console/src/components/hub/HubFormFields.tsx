@@ -138,10 +138,13 @@ export function HubFormFields({
   form,
   values,
   onChange,
+  kept = [],
 }: {
   form: HubFormField[];
   values: FormValues;
   onChange: (values: FormValues) => void;
+  /** Password fields the device already has: shown as unchanged when left empty. */
+  kept?: string[];
 }) {
   const set = (name: string, value: FormValues[string]) => onChange({ ...values, [name]: value });
   return (
@@ -205,6 +208,11 @@ export function HubFormFields({
                     field.type === "integer" || field.type === "number" ? "decimal" : undefined
                   }
                   maxLength={field.max_length}
+                  placeholder={
+                    field.type === "password" && kept.includes(field.name)
+                      ? "Unchanged (type to replace)"
+                      : undefined
+                  }
                   value={String(values[field.name] ?? "")}
                   onChange={(event) => set(field.name, event.target.value)}
                 />

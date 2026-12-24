@@ -170,7 +170,9 @@ def uninstall_deployment(
     deployment_id: uuid.UUID,
     delete_data: bool,
     device_ids: list[uuid.UUID] | None = None,
+    commit: bool = True,
 ) -> UninstallResponse:
+    """``commit=False`` leaves the commit (and waking the devices) to a caller that orders several."""
     membership = service._require_membership(organization_id, actor.id)
     service.authz.require(membership, "deployment.uninstall")
     service._require_deployment(organization_id, deployment_id)
@@ -260,6 +262,9 @@ def uninstall_deployment(
             "skipped_devices": len(skipped),
         },
     )
+    if not commit:
+        service.session.flush()
+        return UninstallResponse(devices=ordered, skipped=skipped)
     service.session.commit()
     from app.device_actions.service import DeviceActionService
 
