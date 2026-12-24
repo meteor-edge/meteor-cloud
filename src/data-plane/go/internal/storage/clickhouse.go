@@ -284,6 +284,11 @@ func (c *ClickHouse) InsertEvents(ctx context.Context, events []*envelope.Event)
 			known[org+"\x00"+id] = struct{}{}
 		}
 	}
+	seen, err := c.diskDays(ctx, events)
+	if err != nil {
+		return nil, err
+	}
+	payloads := diskHistoryPayloads(events, seen)
 	var body bytes.Buffer
 	enc := json.NewEncoder(&body)
 	for i, ev := range events {
@@ -296,7 +301,7 @@ func (c *ClickHouse) InsertEvents(ctx context.Context, events []*envelope.Event)
 		// Reserve the key only after encode succeeds so a failed row cannot suppress a
 		// later valid event with the same id in this batch.
 		var data bytes.Buffer
-		if err := json.Compact(&data, ev.Data); err != nil {
+		if err := json.Compact(&data, payloads[i]); err != nil {
 			continue
 		}
 		if err := enc.Encode(chEventRow{
@@ -325,6 +330,41 @@ func (c *ClickHouse) InsertEvents(ctx context.Context, events []*envelope.Event)
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
 	return inserted, nil
+}
+
+func (c *ClickHouse) diskDays(ctx context.Context, events []*envelope.Event) (diskDaySet, error) {
+	seen := diskDaySet{}
+	orgs, start, end, ok := diskHistoryWindow(events)
+	if !ok {
+		return seen, nil
+	}
+	for org, devices := range orgs {
+		err := c.query(ctx, `SELECT device_id, toString(toDate(ts, 'UTC')) AS day
+			FROM `+c.database+`.device_metrics
+			WHERE organization_id = {org:String} AND name = 'disk_percent'
+			  AND device_id IN {devs:Array(String)}
+			  AND ts >= {start:DateTime64(6, 'UTC')} AND ts < {end:DateTime64(6, 'UTC')}
+			GROUP BY device_id, day`,
+			map[string]string{
+				"org": chString(org), "devs": chArray(devices),
+				"start": chTime(start), "end": chTime(end),
+			},
+			func(line []byte) error {
+				var row struct {
+					DeviceID string `json:"device_id"`
+					Day      string `json:"day"`
+				}
+				if err := json.Unmarshal(line, &row); err != nil {
+					return err
+				}
+				seen[diskDayID(org, row.DeviceID, row.Day)] = struct{}{}
+				return nil
+			})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return seen, nil
 }
 
 // where builds the conditions of q with typed parameters.
