@@ -18,7 +18,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -578,6 +578,7 @@ class HubService:
         ]
         warnings = [warning for _, stack in rendered for warning in stack.warnings]
         steps: list[HubInstallStep] = []
+        reused: uuid.UUID | None = None
         for (item, stack), artifact in zip(rendered, artifacts, strict=True):
             if item is not app and self._runs(device, item, artifact):
                 # The broker and the bridge stay as they are when they run this version, healthy.
@@ -585,7 +586,23 @@ class HubService:
                     HubInstallStep(app=item.slug, version=item.version, status="installed", artifact_id=artifact.id)
                 )
                 continue
-            # The app itself is always deployed: installing again repairs it or changes its passwords.
+            if item is app:
+                self._lock_install(device, app)
+                same = self._same_install_running(device, app, artifact, stack.secrets, endpoint)
+                if same is not None:
+                    # The same install clicked again while it runs: no second Deploy, the device keeps one copy.
+                    reused = same.id
+                    steps.append(
+                        HubInstallStep(
+                            app=item.slug,
+                            version=item.version,
+                            status="installing",
+                            artifact_id=artifact.id,
+                            deployment=self.deployments._to_response(same, include_devices=True),
+                        )
+                    )
+                    continue
+            # The app itself is deployed again otherwise: installing again repairs it or changes its passwords.
             deployment = self.deployments.create_deployment(
                 actor=actor,
                 organization_id=organization_id,
@@ -619,6 +636,8 @@ class HubService:
                 "app": app.slug,
                 "version": app.version,
                 "steps": [{"app": step.app, "status": step.status} for step in steps],
+                # Set when this was the same install clicked again: nothing new was ordered.
+                **({"reused_deployment_id": str(reused)} if reused is not None else {}),
                 # Names only: a form value can be a password.
                 "fields": sorted(values),
             },
@@ -839,6 +858,45 @@ class HubService:
         if row.sync_status in {SoftwareSyncStatus.PENDING.value, SoftwareSyncStatus.UPDATING.value}:
             return True
         return row.sync_status == SoftwareSyncStatus.IN_SYNC.value and row.health != SoftwareHealth.UNHEALTHY.value
+
+    def _lock_install(self, device: Device, app: HubApp) -> None:
+        """One install of ``app`` on ``device`` at a time, until the next commit: a second click waits
+        here, then finds the first click's Deploy (``_same_install_running``). An advisory lock, so
+        the device's own writes (heartbeats) never wait for it."""
+        self.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"hub-install:{device.id}:{app.slug}"}
+        )
+
+    def _same_install_running(
+        self,
+        device: Device,
+        app: HubApp,
+        artifact: Artifact,
+        secrets: dict[str, str],
+        endpoint: EndpointSpec | None,
+    ) -> Deployment | None:
+        """The Deploy still installing exactly this (stack, settings, passwords, address) on the device."""
+        # Read what another click committed, not this request's earlier copy (expire_on_commit is off).
+        row = self.deployments.software_rows.get_by_workload(
+            device_id=device.id, workload_key=app.project_name, for_update=True
+        )
+        if row is None or row.desired_deployment_id is None:
+            return None
+        if row.sync_status not in {SoftwareSyncStatus.PENDING.value, SoftwareSyncStatus.UPDATING.value}:
+            return None
+        deployment = self.session.get(Deployment, row.desired_deployment_id, populate_existing=True)
+        if deployment is None or deployment.status != "in_progress" or deployment.artifact_id != artifact.id:
+            return None
+        try:
+            if DeploymentSecrets(self.session, self.settings).values(deployment.id) != secrets:
+                return None
+        except AppError:
+            return None  # Its passwords cannot be read (a new key): this install repairs it.
+        if endpoint is not None:
+            current = self._current_endpoint(device, app)
+            if current is None or not current.enabled or endpoint.hostname not in (None, current.hostname):
+                return None
+        return deployment
 
     def _check_workload_free(self, device: Device, app: HubApp) -> None:
         row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)

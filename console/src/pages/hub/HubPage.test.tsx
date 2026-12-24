@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -517,6 +517,45 @@ describe("MeteorHub app page", () => {
         },
       ),
     );
+  });
+
+  it("orders an install once however often Install is clicked", async () => {
+    vi.mocked(getHubApp).mockResolvedValue({ ...DETAIL, form: [] });
+    vi.mocked(previewHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.6-1",
+      devices: [
+        {
+          device_id: "d1",
+          device_name: "pi-1",
+          can_install: true,
+          reason: null,
+          variant: null,
+          installed_version: null,
+        },
+      ],
+    });
+    let finish: (value: never) => void = () => {};
+    vi.mocked(installHubApp).mockImplementation(
+      () => new Promise((resolve) => (finish = resolve as (value: never) => void)),
+    );
+    renderAt("/organizations/o1/hub/thingsboard-gateway");
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: "pi-1" }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Install" })).toBeEnabled(),
+    );
+    const form = within(dialog).getByRole("button", { name: "Install" }).closest("form")!;
+    // Two clicks (or Enter twice) before React disables the button.
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(installHubApp).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      finish({ app: "thingsboard-gateway", device_id: "d1", warnings: [], steps: [] } as never);
+    });
+    expect(installHubApp).toHaveBeenCalledTimes(1);
   });
 
   it("installs on every device of a group, leaving out those that cannot run it", async () => {

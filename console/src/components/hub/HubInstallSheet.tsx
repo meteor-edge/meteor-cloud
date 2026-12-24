@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
@@ -171,6 +171,7 @@ export function HubInstallSheet({
     targets.find((target) => target.id === id)?.name ??
     id;
 
+  const submitting = useRef(false);
   const mutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>): Promise<Outcome[]> => {
       const outcomes: Outcome[] = [];
@@ -204,6 +205,8 @@ export function HubInstallSheet({
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
+    // A second click or Enter before the button is disabled: never order the install twice.
+    if (mutation.isPending || submitting.current) return;
     const result = formPayload(app.form, values, kept);
     if ("problem" in result) {
       setProblem(result.problem);
@@ -214,7 +217,12 @@ export function HubInstallSheet({
       return;
     }
     setProblem(null);
-    mutation.mutate(result.values);
+    submitting.current = true;
+    mutation.mutate(result.values, {
+      onSettled: () => {
+        submitting.current = false;
+      },
+    });
   }
 
   const error =

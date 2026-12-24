@@ -67,7 +67,7 @@ The first install in an organization also:
 - makes one login per app on the local broker, with a random password sealed in the database (the same on every device);
 - makes the application `meteorhub-bridge`, which may publish `things.**` and `bridge.status`. The bridge sends its data as this application.
 
-The same app with the same settings is the same stack. Installing an app again deploys it again (a repair, or new passwords); the broker and the bridge are deployed again only when they are broken or another version. If an app's Deploy is refused (a port taken), the broker and bridge ordered before it stay.
+The same app with the same settings is the same stack. A device runs one copy of each app: its Compose project is `hub-<slug>`, whatever the number of installs. Installing an app again deploys it again (a repair, or new passwords), except while the same install (same settings, passwords and address) is still installing there: then the answer is that Deploy and nothing new is ordered, so clicking Install (or Update) several times orders it once, also when the clicks arrive together. The broker and the bridge are deployed again only when they are broken or another version. If an app's Deploy is refused (a port taken), the broker and bridge ordered before it stay.
 
 ## API
 

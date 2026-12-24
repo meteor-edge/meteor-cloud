@@ -378,3 +378,66 @@ def test_roll_back_needs_install_rights(client: TestClient, db_session: Session,
     assert refused.status_code == 403
     hidden = client.post(_url(organization, f"/devices/{device.id}/apps/mosquitto/rollback"), headers=headers)
     assert (hidden.status_code, hidden.json()["error"]["code"]) == (422, "hub_app_not_installable")
+
+
+def test_install_clicked_again_while_it_runs_orders_no_second_deploy(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+
+    def app_deploys() -> list[Deployment]:
+        return [
+            d
+            for d in db_session.scalars(select(Deployment).order_by(Deployment.created_at))
+            if db_session.get(Artifact, d.artifact_id).hub_app == GATEWAY
+        ]
+
+    first = _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-1"})
+    assert first.status_code == 201, first.text
+    again = _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-1"})
+    assert again.status_code == 201, again.text
+    # The same Deploy, still installing: the device gets one copy of the app.
+    step = again.json()["steps"][-1]
+    assert (step["status"], step["deployment"]["id"]) == ("installing", first.json()["steps"][-1]["deployment"]["id"])
+    assert len(app_deploys()) == 1
+
+    # Other settings or another password while it runs: that install replaces it.
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-2"}).status_code == 201
+    assert len(app_deploys()) == 2
+    db_session.expire_all()
+    # Once it finished, Install again repairs it with a new Deploy, as before.
+    _finish(db_session)
+    for row in db_session.scalars(select(DeviceSoftware)):
+        row.sync_status = "in_sync"
+    db_session.commit()
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-2"}).status_code == 201
+    assert len(app_deploys()) == 3
+
+
+def test_update_clicked_twice_orders_one_deploy(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-1"}).status_code == 201
+    _finish(db_session)
+    for row in db_session.scalars(select(DeviceSoftware)):
+        row.sync_status = "in_sync"
+    db_session.commit()
+    shipped = hub_catalog.catalog()[GATEWAY].version
+    test_catalog(f'version = "{shipped}"', 'version = "9.9.9-1"')
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update")
+    first = client.post(url, headers=headers)
+    second = client.post(url, headers=headers)
+    assert (first.status_code, second.status_code) == (201, 201), second.text
+    ids = {response.json()["steps"][-1]["deployment"]["id"] for response in (first, second)}
+    assert len(ids) == 1
+    updates = [e for e in db_session.scalars(select(AuditEvent)) if e.action == "hub.update"]
+    assert [bool(e.metadata_.get("reused_deployment_id")) for e in updates] == [False, True]
