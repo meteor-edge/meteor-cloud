@@ -71,7 +71,9 @@ def test_every_app_renders_a_valid_stack(slug: str) -> None:
             assert value not in blob
     if APPS[slug].stack.local_bus:
         assert rendered.spec["local_bus"] is True
-        assert '    external: true\n    name: "meteor-local"' in rendered.compose
+        # A service on the device's own network reaches the broker at its loopback port instead.
+        on_device = all(service.get("network_mode") == "host" for service in rendered.spec["services"])
+        assert ('    external: true\n    name: "meteor-local"' in rendered.compose) is not on_device
 
 
 def test_every_app_rolls_back_after_a_failed_update(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -193,7 +195,7 @@ def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
         ("mosquitto", lambda t: t.replace('image_digest = "sha256:fa1', 'image_digest = "sha256:xa1'), "image_digest"),
         (
             "mosquitto",
-            lambda t: t.replace('networks = ["meteor-local"]', 'networks = ["meteor-local"]\nprivileged = true'),
+            lambda t: t.replace('networks = ["meteor-local",', 'privileged = true\nnetworks = ["meteor-local",'),
             "privileged",
         ),
         ("mosquitto", lambda t: t.replace('slug = "mosquitto"', 'slug = "broker"'), "folder"),
@@ -311,9 +313,10 @@ def test_home_assistant_makes_its_owner_before_it_starts() -> None:
     rendered = _render("home-assistant")
     (service,) = rendered.spec["services"]
     assert service["entrypoint"] == ["sh"] and service["command"] == ["/meteor/start.sh"]
+    assert service["network_mode"] == "host"  # finds devices in the home by broadcast
     start = rendered.files["start.sh"].decode()
     assert start.index("meteor_owner.py") < start.index("exec /init")
-    assert rendered.secrets == {"WEB_PASSWORD": "home-pass-123"}
+    assert rendered.secrets == {"WEB_PASSWORD": "home-pass-123", "LOCAL_MQTT_PASSWORD": "hass-password"}
     assert all(b"home-pass-123" not in content for content in rendered.files.values())
 
 
@@ -423,10 +426,12 @@ def _home_assistant_owner_script():
         "homeassistant.auth.providers.homeassistant",
         "homeassistant.components",
         "homeassistant.components.http",
+        "homeassistant.config_entries",
         "homeassistant.core",
         "homeassistant.helpers",
         "homeassistant.helpers.device_registry",
         "homeassistant.helpers.storage",
+        "homeassistant.util",
     ]
     stubs = {}
     for name in names:
@@ -480,3 +485,27 @@ def test_home_assistant_trusts_the_web_address_proxy() -> None:
     assert script.without_old_block(extended) == extended
     own_yaml = "http:\n  server_port: 8123\n"
     assert script.without_old_block(own_yaml) == own_yaml
+
+
+def test_home_assistant_gets_the_local_broker_once_and_keeps_the_owners_choice() -> None:
+    script = _home_assistant_owner_script()
+    now = "2026-12-24T17:00:00+00:00"
+    entries, done = script.with_local_broker([], "one", False, now)
+    assert done.startswith("added")
+    assert entries[0]["domain"] == "mqtt"
+    assert entries[0]["data"] == {"broker": "127.0.0.1", "port": 11883, "username": "hass", "password": "one"}
+    # The port and login are the ones the broker and the app have.
+    apps = catalog()
+    assert "127.0.0.1:11883:1883" in apps["mosquitto"].stack.services[0].ports
+    assert apps["home-assistant"].local_bus.user == "hass"
+
+    # A new password reaches it; what the owner set on it stays.
+    entries[0]["options"] = {"birth_message": {}}
+    again, _ = script.with_local_broker(entries, "two", True, now)
+    assert again[0]["data"]["password"] == "two" and again[0]["options"] == {"birth_message": {}}
+
+    own = [{"entry_id": "abc", "domain": "mqtt", "data": {"broker": "10.0.0.9"}}]
+    assert script.with_local_broker(own, "one", False, now)[0] == own  # an MQTT of the owner's
+    assert script.with_local_broker([], "one", True, now)[0] == []  # the owner removed ours
+    moved = [{**entries[0], "data": {**entries[0]["data"], "broker": "10.0.0.9"}}]
+    assert script.with_local_broker(moved, "two", True, now)[0] == moved

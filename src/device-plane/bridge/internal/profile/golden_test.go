@@ -211,3 +211,16 @@ func TestUnknownProfile(t *testing.T) {
 		t.Fatalf("got %v, want a settings error", err)
 	}
 }
+
+func TestZigbeeButtonPressAsTextIsIgnored(t *testing.T) {
+	p, err := Build("zigbee2mqtt", Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Map(Input{Topic: "zigbee2mqtt/Remote/action", Payload: []byte("single")}); !errors.Is(err, ErrIgnored) {
+		t.Fatalf("got %v, want ErrIgnored", err)
+	}
+	if _, err := p.Map(Input{Topic: "zigbee2mqtt/Remote", Payload: []byte("single")}); err == nil || errors.Is(err, ErrIgnored) {
+		t.Fatalf("got %v, want an error about the output format", err)
+	}
+}

@@ -1130,6 +1130,8 @@ class DeploymentService:
             return
         # The tunnel connects to <device WireGuard IP>:<port>, so the port is the host side.
         match = next((b for b in bindings if b.port == port), None)
+        if match is None and any(s.get("network_mode") == "host" for s in artifact_spec.get("services") or []):
+            return  # a service on the device's own network may serve it; only the app knows
         if match is None:
             listed = ", ".join(str(b.port) for b in bindings)
             raise ValidationAppError(

@@ -3,12 +3,14 @@ slug = "home-assistant"
 title = "Home Assistant"
 summary = "Home and building automation on the device: dashboards, automations and thousands of integrations."
 categories = ["automation", "home"]
-version = "2026.12.3-3"
+version = "2026.12.3-4"
 maturity = "beta"
 license = { spdx = "Apache-2.0", file = "LICENSE.md" }
 homepage = "https://www.home-assistant.io/"
 architectures = ["amd64", "arm64"]
-requires = { memory_mb = 1024, disk_mb = 2000 }
+requires = { apps = ["mosquitto"], memory_mb = 1024, disk_mb = 2000 }
+# Reads what Zigbee2MQTT announces and controls its devices.
+local_bus = { user = "hass", password_env = "LOCAL_MQTT_PASSWORD", acl = ["topic readwrite homeassistant/#", "topic readwrite zigbee2mqtt/#"] }
 web = { service = "home-assistant", port = 8123, label = "Open Home Assistant", login = "app" }
 upstream = { registry = "docker.io", repository = "homeassistant/home-assistant", tag_pattern = '^\d{4}\.\d+\.\d+$', track = "major", notes = "https://www.home-assistant.io/blog/categories/release-notes/" }
 
@@ -23,21 +25,24 @@ pattern = "^.{8,}$"
 max_length = 72
 
 [stack]
+local_bus = true
 health_check = { timeout_seconds = 300, stable_seconds = 60, rollback = true }
 
 # The official image, unmodified. start.sh makes the owner account from the install form
 # with Home Assistant's own code (files/meteor_owner.py) before the web page starts.
+# On the device's own network: it finds devices by broadcast (mDNS, SSDP), which does not
+# reach a container's own network. The device type must allow it.
 [[stack.services]]
 name = "home-assistant"
 image = "homeassistant/home-assistant:2026.12.3"
 image_digest = "sha256:fa89e5dd48140095bf5294949a4c8fdf5fd1bcf25bd2ef5b94638a68a140bbae"
 entrypoint = ["sh"]
 command = ["/meteor/start.sh"]
-ports = ["8123:8123"]
+network_mode = "host"
 volumes = ["home-assistant-config:/config"]
 files = ["./start.sh:/meteor/start.sh:ro", "./meteor_owner.py:/meteor/meteor_owner.py:ro"]
 environment = { TZ = "UTC" }
-secret_env = ["WEB_PASSWORD"]
+secret_env = ["LOCAL_MQTT_PASSWORD", "WEB_PASSWORD"]
 healthcheck = { test = ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8123/manifest.json"], interval_seconds = 15, timeout_seconds = 5, retries = 5, start_period_seconds = 240 }
 resources = { memory_mb = 1024 }
 

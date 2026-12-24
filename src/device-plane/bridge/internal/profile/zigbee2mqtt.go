@@ -88,6 +88,10 @@ func (p *zigbee2MQTT) Map(in Input) ([]thing.Message, error) {
 	}
 	var body map[string]any
 	if err := json.Unmarshal(in.Payload, &body); err != nil {
+		if last == "action" {
+			// A button press again as plain text, for Home Assistant; it was in the reading too.
+			return nil, ErrIgnored
+		}
 		return nil, fmt.Errorf("%s is not a JSON object (set Zigbee2MQTT's output to json): %w", in.Topic, err)
 	}
 	for key := range zigbeeSkip {

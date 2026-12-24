@@ -18,6 +18,9 @@ Runs with Home Assistant's own Python before it starts.
   (stable) web settings with Home Assistant's own store. Settings the owner
   set are left as they are. The http: block earlier versions added to
   configuration.yaml is taken out again.
+- Zigbee: adds the MQTT integration once, connected to the device's local
+  broker, where Zigbee2MQTT from MeteorHub announces its devices. Not when the
+  owner already has an MQTT integration, or removed this one.
 
 The other setup steps (location, analytics) are left for the owner on the web page.
 """
@@ -32,12 +35,18 @@ from homeassistant.auth import auth_manager_from_config
 from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.auth.providers.homeassistant import InvalidUser
 from homeassistant.components.http import config as http_config
+from homeassistant.config_entries import ConfigEntryStore
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 CONFIG = "/config"
 USERNAME = "admin"
+# The local broker's port on the device itself (mosquitto/app.toml), and this app's login on it.
+BROKER = {"broker": "127.0.0.1", "port": 11883, "username": "hass"}
+MQTT_ENTRY_ID = "meteorhublocalbroker"
+MQTT_MARKER = Path(CONFIG, ".storage", "meteorhub_mqtt")
 MARKER = Path(CONFIG, ".storage", "meteorhub_owner")
 
 # The proxy that serves the app's web address reaches the device over its tunnel
@@ -116,6 +125,50 @@ async def trust_the_proxy(hass: HomeAssistant) -> None:
     print(f"meteorhub: {done}", flush=True)
 
 
+def with_local_broker(entries: list[dict], password: str, added_before: bool, now: str) -> tuple[list[dict], str]:
+    """Home Assistant's integrations with MQTT on the device's local broker, and what was done (for the log)."""
+    data = {**BROKER, "password": password}
+    ours = next((entry for entry in entries if entry["entry_id"] == MQTT_ENTRY_ID), None)
+    if ours is not None:
+        if {name: ours["data"].get(name) for name in BROKER} != BROKER:
+            return entries, "the MQTT integration was changed by the owner, left as it is"
+        updated = {**ours, "data": {**ours["data"], **data}}
+        return [updated if entry is ours else entry for entry in entries], "MQTT uses the local broker"
+    if added_before or any(entry["domain"] == "mqtt" for entry in entries):
+        return entries, "MQTT is the owner's to set up, left as it is"
+    entry = {
+        "created_at": now,
+        "data": data,
+        "disabled_by": None,
+        "discovery_keys": {},
+        "domain": "mqtt",
+        "entry_id": MQTT_ENTRY_ID,
+        "minor_version": 1,
+        "modified_at": now,
+        "options": {},
+        "pref_disable_new_entities": None,
+        "pref_disable_polling": None,
+        "source": "user",
+        "subentries": [],
+        "title": "MeteorHub local broker",
+        "unique_id": None,
+        "version": 2,
+    }
+    return [*entries, entry], "added MQTT on the local broker"
+
+
+async def use_local_broker(hass: HomeAssistant, password: str) -> None:
+    store = ConfigEntryStore(hass)
+    stored = await store.async_load() or {"entries": []}
+    entries, done = with_local_broker(
+        stored["entries"], password, MQTT_MARKER.exists(), dt_util.utcnow().isoformat()
+    )
+    if entries != stored["entries"]:
+        await store.async_save({**stored, "entries": entries})
+        MQTT_MARKER.touch(mode=0o600)
+    print(f"meteorhub: {done}", flush=True)
+
+
 def form_password_changed(password: bytes) -> bool:
     if not MARKER.exists():
         return True
@@ -156,13 +209,18 @@ async def set_owner(hass: HomeAssistant, password: str) -> bool:
     return True
 
 
-async def main(password: str) -> None:
+async def main(password: str, broker_password: str) -> None:
     hass = HomeAssistant(CONFIG)
     try:
         try:
             await trust_the_proxy(hass)
         except Exception as error:  # noqa: BLE001 - Home Assistant must start anyway, only its web address fails
             print(f"meteorhub: could not set the web address proxy in the web settings: {error!r}", flush=True)
+        try:
+            if broker_password:
+                await use_local_broker(hass, broker_password)
+        except Exception as error:  # noqa: BLE001 - only the Zigbee devices are missing then
+            print(f"meteorhub: could not set up MQTT on the local broker: {error!r}", flush=True)
         secret = password.encode()
         if form_password_changed(secret) and await set_owner(hass, password):
             MARKER.parent.mkdir(parents=True, exist_ok=True)
@@ -176,4 +234,4 @@ if __name__ == "__main__":
     secret = os.environ.pop("WEB_PASSWORD", "")
     if not secret:
         sys.exit("meteorhub: WEB_PASSWORD is not set")
-    asyncio.run(main(secret))
+    asyncio.run(main(secret, os.environ.pop("LOCAL_MQTT_PASSWORD", "")))

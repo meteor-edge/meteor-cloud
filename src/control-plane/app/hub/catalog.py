@@ -300,8 +300,6 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
     for service in app.stack.services:
         if service.privileged:
             problem(f"{service.name}: privileged containers are not allowed in the hub")
-        if service.network_mode == "host":
-            problem(f"{service.name}: host networking is not allowed in the hub")
         if service.platform_image:
             if service.image_digest:
                 problem(f"{service.name}: a platform image gets its digest from the platform")
@@ -336,7 +334,9 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
         if app.web.login == "none" and not app.web.default_off:
             problem("a web address without a login must be off by default")
         web_service = services.get(app.web.service)
-        if web_service is not None and not any(
+        # On the device's own network the app opens its port on the device itself.
+        on_device = web_service is not None and web_service.network_mode == "host"
+        if web_service is not None and not on_device and not any(
             binding.port == app.web.port and binding.protocol == "tcp" and not binding.loopback_only
             for binding in docker_host_ports({"ports": web_service.ports})
         ):

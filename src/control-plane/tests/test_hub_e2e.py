@@ -24,10 +24,13 @@ from sqlalchemy.orm import Session
 
 from app.artifacts.models import Artifact
 from app.core.config import get_settings
+from app.core.secretbox import unseal
 from app.deployments.models import Deployment
 from app.deployments.secrets import DeploymentSecrets
-from app.devices.models import Device
+from app.devices.models import Device, DeviceType
 from app.hub.catalog import CATALOG_DIR, catalog
+from app.hub.models import HubLocalLogin
+from app.hub.service import HubService
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.storage import InMemoryObjectStorage
 
@@ -125,7 +128,19 @@ def _install_and_run(client, db_session, object_storage, projects, tmp_path, mon
     owner = create_user(db_session, email="owner@example.com")
     org, _ = create_org_with_owner(db_session, owner, slug="acme")
     headers = auth_header(client, "owner@example.com")
-    device = Device(organization_id=org.id, name="gateway-1", architecture="x86_64", metadata_={"capabilities": CAPS})
+    # Home Assistant runs on the device's own network, which a device type must allow.
+    kind = DeviceType(
+        organization_id=org.id, name="Gateway", slug="gateway", capabilities={"stack": {"host_network": True}}
+    )
+    db_session.add(kind)
+    db_session.flush()
+    device = Device(
+        organization_id=org.id,
+        name="gateway-1",
+        architecture="x86_64",
+        device_type_id=kind.id,
+        metadata_={"capabilities": CAPS},
+    )
     db_session.add(device)
     db_session.commit()
 
@@ -237,6 +252,45 @@ def test_app_installs_and_runs(
     except urllib.error.HTTPError as err:
         status = err.code
     assert status in (200, 401), f"the web page answered {status}"
+
+
+def test_home_assistant_finds_zigbee_devices(
+    client: TestClient,
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    device_host,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What Zigbee2MQTT announces on the local broker becomes a device in Home Assistant by itself."""
+    projects, _, _ = device_host
+    sample = json.loads((CATALOG_DIR / "home-assistant" / "test" / "sample-config.json").read_text())
+    _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, "home-assistant", sample)
+
+    # The announcement as Zigbee2MQTT sends it, with Zigbee2MQTT's own login: its ACL is tested too.
+    login = db_session.scalar(select(HubLocalLogin).where(HubLocalLogin.username == "z2m"))
+    password = unseal(
+        get_settings(), login.sealed_password, context=HubService._login_context(login.organization_id, "z2m")
+    )
+    announcement = {
+        "name": "Temperature",
+        "unique_id": "0x00158d0001_temperature_zigbee2mqtt",
+        "state_topic": "zigbee2mqtt/Kitchen sensor",
+        "value_template": "{{ value_json.temperature }}",
+        "device": {"identifiers": ["zigbee2mqtt_0x00158d0001"], "name": "Kitchen sensor"},
+    }
+    docker(
+        "exec", "hub-mosquitto-mosquitto-1", "mosquitto_pub", "-u", "z2m", "-P", password, "-r", "-q", "1",
+        "-t", "homeassistant/sensor/0x00158d0001/temperature/config", "-m", json.dumps(announcement),
+    )
+    registry = ""
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and "Kitchen sensor" not in registry:
+        registry = docker(
+            "exec", "hub-home-assistant-home-assistant-1", "cat", "/config/.storage/core.device_registry", check=False
+        ).stdout
+        time.sleep(3)
+    assert "Kitchen sensor" in registry, "Home Assistant did not add the announced Zigbee device"
 
 
 def test_modbus_values_reach_meteorcloud(

@@ -3,7 +3,7 @@ slug = "mosquitto"
 title = "Mosquitto (local broker)"
 summary = "The device's own MQTT broker that MeteorHub apps share. Installed with the apps that need it."
 categories = ["connectivity"]
-version = "2.1.4-1"
+version = "2.1.4-2"
 maturity = "beta"
 hidden = true
 license = { spdx = "EPL-2.0 OR EDL-1.0", file = "LICENSE.md" }
@@ -16,14 +16,18 @@ upstream = { registry = "docker.io", repository = "eclipse-mosquitto", tag_patte
 local_bus = true
 health_check = { timeout_seconds = 60, stable_seconds = 10, rollback = true }
 
-# Only on the internal local network, with no host port: nothing outside the device reaches it.
+# Apps reach it on the internal local network. The port is on the device's loopback only, for an app
+# on the device's own network (Home Assistant): only the device itself reaches it (before
+# Docker 28, a machine on the same network could route to it; it would still need a login). It is
+# not 1883, which a broker of the device itself may use.
 # The login files are copied to files only the broker's user can read before it starts.
 [[stack.services]]
 name = "mosquitto"
 image = "eclipse-mosquitto:2.1.4-alpine"
 image_digest = "sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"
 command = ["sh", "-c", "install -m 600 -o mosquitto -g mosquitto /meteor/passwd /meteor/acl /mosquitto/config/ && exec mosquitto -c /meteor/mosquitto.conf"]
-networks = ["meteor-local"]
+networks = ["meteor-local", "default"]
+ports = ["127.0.0.1:11883:1883"]
 volumes = ["mosquitto-data:/mosquitto/data"]
 files = ["./mosquitto.conf:/meteor/mosquitto.conf:ro", "./passwd:/meteor/passwd:ro", "./acl:/meteor/acl:ro"]
 resources = { memory_mb = 128 }
