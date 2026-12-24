@@ -1,4 +1,4 @@
-"""Device telemetry history (CPU, memory, disk, temperature) for console charts.
+"""Device telemetry history (CPU, memory, temperature, load) for console charts.
 
 The agent publishes a metrics snapshot every minute over MQTT. The data plane
 stores it in ClickHouse (MQTT -> device-ingest -> NATS JetStream ->
@@ -30,9 +30,9 @@ RANGES: dict[str, tuple[timedelta, str]] = {
     "30d": (timedelta(days=30), "6h"),
 }
 
-# Metrics the console charts. Every meteorcli agent sends the first four; load
-# averages come from agent 0.3.4 and later.
-DEFAULT_METRICS = ("cpu_percent", "memory_percent", "disk_percent", "temperature_c", "load_1m")
+# Metrics the console charts. Disk stays on the live usage meter; history keeps
+# one disk sample per UTC day and is not charted. Load comes from agent 0.3.4.
+DEFAULT_METRICS = ("cpu_percent", "memory_percent", "temperature_c", "load_1m")
 
 
 class TelemetryPoint(BaseModel):

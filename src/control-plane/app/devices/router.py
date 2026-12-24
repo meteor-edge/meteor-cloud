@@ -449,7 +449,7 @@ def get_device_telemetry_history(
     data_plane: Annotated[DataPlaneApi | None, Depends(get_data_plane_api)],
     range_: Annotated[TelemetryRange, Query(alias="range")] = "24h",
 ) -> DeviceTelemetryResponse:
-    """CPU, memory, disk and temperature history, bucketed for charts (stored in ClickHouse)."""
+    """CPU, memory, temperature and load history, bucketed for charts (stored in ClickHouse)."""
     # Same permission as reading the device; raises 404/403 before the data plane is asked.
     service.get_device(actor=current_user, organization_id=organization_id, device_id=device_id)
     return get_device_telemetry(
