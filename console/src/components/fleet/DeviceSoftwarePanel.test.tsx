@@ -391,6 +391,28 @@ describe("DeviceSoftwarePanel", () => {
     expect(screen.getByText("Updating (40%)")).toBeInTheDocument();
   });
 
+  it("shows the running build when only the build differs", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({
+        desired: { ...inSyncRow().desired!, deployment_id: "dep-2", version: "2.1+bbb" },
+        installed: { ...inSyncRow().installed!, version: "2.1+aaa" },
+        installed_version: "2.1+aaa",
+        sync_status: "failed",
+        health: "unhealthy",
+        last_error: "pull failed",
+      }),
+    ]);
+    renderPanel();
+    expect(await screen.findByText("· runs 2.1+aaa")).toBeInTheDocument();
+    // Failed rollout and an app that is down: both are shown.
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("Unhealthy")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "pull failed" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/devices/dev-1/software/sw-1",
+    );
+  });
+
   it("drops the build part of a version in the row", async () => {
     listMock.mockResolvedValue([
       inSyncRow({

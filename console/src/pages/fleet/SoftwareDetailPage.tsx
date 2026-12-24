@@ -278,6 +278,14 @@ export function SoftwareDetailPage() {
               />
             </>
           )}
+          {software.desired &&
+            software.installed &&
+            software.installed.deployment_id !== software.desired.deployment_id && (
+              <>
+                {" · runs "}
+                <DeployOf organizationId={organizationId} summary={software.installed} />
+              </>
+            )}
         </p>
         {(endpointsQuery.data ?? [])
           .filter(

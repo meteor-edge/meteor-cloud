@@ -57,42 +57,64 @@ function versionLabel(version: string): string {
   return /^v\d/.test(short) ? short : `v${short}`;
 }
 
-/** One status for the row: the rollout while it is not in sync, else the runtime health. */
-function RowStatus({ row, deviceOnline }: { row: DeviceSoftware; deviceOnline: boolean }) {
+/**
+ * The row's status: the rollout while it is not in sync, else the runtime health. A rollout
+ * that is not in sync still shows an app that is down or stopped. The error links to the
+ * software page, where it is shown whole.
+ */
+function RowStatus({
+  row,
+  deviceOnline,
+  detailHref,
+}: {
+  row: DeviceSoftware;
+  deviceOnline: boolean;
+  detailHref: string;
+}) {
+  const phase = osPhaseLabel(row.phase);
   const details = [
     row.last_error,
-    osPhaseLabel(row.phase),
     row.reported_at ? `Reported ${formatRelativeTime(row.reported_at)}` : null,
   ]
     .filter(Boolean)
     .join("\n");
-  let badge: ReactNode;
+  const health = row.stopped_by_user ? (
+    <StoppedBadge />
+  ) : (
+    <HealthBadge status={row.health} stale={!deviceOnline} />
+  );
+  let badges: ReactNode;
   if (row.sync_status !== "in_sync") {
     const failed = row.sync_status === "failed" || row.sync_status === "rolled_back";
-    badge = (
-      <span
-        className={cn(
-          "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-          failed ? "bg-ember text-midnight" : "bg-muted text-muted-foreground",
-        )}
-      >
-        {SYNC_LABELS[row.sync_status] ?? row.sync_status}
-        {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
-      </span>
+    badges = (
+      <>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+            failed ? "bg-ember text-midnight" : "bg-muted text-muted-foreground",
+          )}
+        >
+          {SYNC_LABELS[row.sync_status] ?? row.sync_status}
+          {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
+        </span>
+        {(row.stopped_by_user || row.health === "unhealthy") && health}
+      </>
     );
-  } else if (row.stopped_by_user) {
-    badge = <StoppedBadge />;
   } else {
-    badge = <HealthBadge status={row.health} stale={!deviceOnline} />;
+    badges = health;
   }
   return (
     <span className="flex min-w-0 items-center gap-1.5" title={details || undefined}>
-      {badge}
+      {badges}
+      {phase && <span className="shrink-0 text-xs text-muted-foreground">{phase}</span>}
       {row.last_error && (
-        <>
-          <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0 text-ember" />
-          <span className="min-w-0 truncate text-xs text-ember">{row.last_error}</span>
-        </>
+        <Link
+          to={detailHref}
+          className="flex min-w-0 items-center gap-1 text-xs text-ember hover:underline"
+        >
+          <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{row.last_error}</span>
+        </Link>
       )}
     </span>
   );
@@ -233,7 +255,7 @@ export function DeviceSoftwarePanel({
               <th className="w-[30%] px-4 py-2.5 font-medium">App</th>
               <th className="w-[18%] px-4 py-2.5 font-medium">Version</th>
               <th className="px-4 py-2.5 font-medium">Status</th>
-              <th className="w-[13rem] px-4 py-2.5 text-right font-medium">
+              <th className="w-[15rem] px-4 py-2.5 text-right font-medium">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>
@@ -248,18 +270,27 @@ export function DeviceSoftwarePanel({
               const app = apps.get(row.workload_key);
               const canUpdate = canDeploy && row.newer && row.sync_status !== "uninstalling";
               const running = row.installed ? row.installed.version : row.installed_version;
+              // The device runs another Deploy or build: show it, with the build when that is all that differs.
               const runsOther = Boolean(
                 running &&
                 row.desired &&
-                shortVersion(running) !== shortVersion(row.desired.version),
+                (running !== row.desired.version ||
+                  (row.installed && row.installed.deployment_id !== row.desired.deployment_id)),
               );
+              const runningLabel =
+                running &&
+                row.desired &&
+                shortVersion(running) === shortVersion(row.desired.version)
+                  ? running
+                  : running && versionLabel(running);
+              const detailHref = `/organizations/${organizationId}/devices/${deviceId}/software/${row.id}`;
               const needsLogs = canViewLogs && (row.health === "unhealthy" || row.last_error);
               return (
                 <tr key={row.id} className="border-b border-border last:border-0 hover:bg-muted/20">
                   <td className="max-w-0 px-4 py-2.5">
                     <div className="flex min-w-0 items-center gap-2">
                       <Link
-                        to={`/organizations/${organizationId}/devices/${deviceId}/software/${row.id}`}
+                        to={detailHref}
                         className="truncate font-medium text-link hover:underline"
                         title={row.workload_key}
                       >
@@ -298,10 +329,7 @@ export function DeviceSoftwarePanel({
                       >
                         {versionLabel(row.desired.version)}
                         {runsOther && (
-                          <span className="text-muted-foreground">
-                            {" "}
-                            · runs {versionLabel(running!)}
-                          </span>
+                          <span className="text-muted-foreground"> · runs {runningLabel}</span>
                         )}
                       </span>
                     ) : running ? (
@@ -313,10 +341,10 @@ export function DeviceSoftwarePanel({
                     )}
                   </td>
                   <td className="max-w-0 px-4 py-2.5">
-                    <RowStatus row={row} deviceOnline={deviceOnline} />
+                    <RowStatus row={row} deviceOnline={deviceOnline} detailHref={detailHref} />
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2.5">
-                    <div className="flex items-center justify-end gap-2">
+                  <td className="px-4 py-2.5">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       {needsLogs && (
                         <Link
                           to={deviceLogsHref(organizationId, deviceId, {

@@ -195,6 +195,24 @@ describe("SoftwareDetailPage", () => {
     );
   });
 
+  it("also links the Deploy the device still runs", async () => {
+    vi.mocked(getDeviceSoftware).mockResolvedValue(
+      detail({
+        desired_deployment_id: "dep-2",
+        desired: { ...detail().desired!, deployment_id: "dep-2", deployment_name: "Shop v3" },
+      }),
+    );
+    renderPage();
+    expect(await screen.findByRole("link", { name: "Deploy Shop v3" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-2",
+    );
+    expect(screen.getByRole("link", { name: "Deploy shop 2.0" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-1",
+    );
+  });
+
   it("shows the public URL when this workload has one", async () => {
     vi.mocked(listEndpoints).mockResolvedValue([
       {
