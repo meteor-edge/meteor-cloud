@@ -77,6 +77,11 @@ export function canManageDeployments(role: string | undefined): boolean {
   return role === "owner" || role === "admin" || role === "operator" || role === "developer";
 }
 
+/** application.create / application.update: developers, admins and owners. */
+export function canManageApplications(role: string | undefined): boolean {
+  return role === "owner" || role === "admin" || role === "developer";
+}
+
 export function canManageEndpoints(role: string | undefined): boolean {
   return role === "owner" || role === "admin" || role === "operator" || role === "developer";
 }

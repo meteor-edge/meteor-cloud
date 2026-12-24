@@ -76,6 +76,11 @@ func (r *DockerRunRequest) validateOptions() error {
 		}
 		targets[target] = true
 	}
+	for _, h := range r.ExtraHosts {
+		if h != "data-api:host-gateway" {
+			return badRequest("%q is not an allowed extra host", h)
+		}
+	}
 	if r.MemoryMB != 0 && (r.MemoryMB < minMemoryMB || r.MemoryMB > maxMemoryMB) {
 		return badRequest("memory_mb must be %d to %d", minMemoryMB, maxMemoryMB)
 	}
@@ -120,6 +125,9 @@ func (r *DockerRunRequest) optionArgs() []string {
 	}
 	if r.CPUMillis > 0 {
 		args = append(args, "--cpus", strconv.FormatFloat(float64(r.CPUMillis)/1000, 'f', -1, 64))
+	}
+	for _, h := range r.ExtraHosts {
+		args = append(args, "--add-host", h)
 	}
 	return args
 }

@@ -71,6 +71,17 @@
   until: nats_health.status == 200 and ('ok' in (nats_health.content | default('')))
   when: nats_enabled | bool
 
+- name: Check the export worker is healthy
+  ansible.builtin.command:
+    cmd: "{{ platform_compose }} exec -T export-worker export-worker healthcheck"
+    chdir: "{{ platform_compose_dir }}"
+  register: export_worker_health
+  changed_when: false
+  retries: 20
+  delay: 5
+  until: export_worker_health.rc == 0
+  when: exports_enabled | bool and data_api_enabled | bool and dataplane_storage == 'clickhouse'
+
 - name: Check device-ingest is healthy
   ansible.builtin.command:
     cmd: "{{ platform_compose }} exec -T device-ingest device-ingest healthcheck"
