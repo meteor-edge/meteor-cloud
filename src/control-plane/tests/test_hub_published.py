@@ -17,7 +17,7 @@ from app.hub.catalog import CATALOG_DIR
 from app.hub.models import HubPublishedApp
 from app.identity.models import User
 from tests.conftest import auth_header, create_user
-from tests.test_hub_api import _device, _install, _url, org, platform_tag  # noqa: F401
+from tests.test_hub_api import _device, _install, _url, devices_finish, org, platform_tag  # noqa: F401
 
 URL = "/api/v1/platform/hub/apps"
 PASSWORD = {"web_password": "correct-horse-battery"}

@@ -530,6 +530,7 @@ class HubService:
             )
             if locked is None:
                 raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
+        self._one_at_a_time(device, app)
         endpoint = self._web_endpoint(membership, app, device, web, web_hostname, web_name)
         self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
         reason = self._unfit_reason(app, device)
@@ -797,6 +798,24 @@ class HubService:
                 )
             )
         )
+
+    def _one_at_a_time(self, device: Device, app: HubApp) -> None:
+        """One install of an app on a device at a time: a second click waits for the first, then is refused.
+
+        The device row is locked until this request commits, so two installs sent together run one
+        after the other; the second then sees the first's Deploy still running.
+        """
+        self.session.scalar(select(Device.id).where(Device.id == device.id).with_for_update())
+        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        if row is None or row.desired_deployment_id is None:
+            return
+        deployment = self.session.get(Deployment, row.desired_deployment_id)
+        if deployment is not None and deployment.status == "in_progress":
+            raise ConflictError(
+                "hub_install_in_progress",
+                f"{app.title} is already being installed on {device.name}. Wait for it to finish, or cancel its "
+                "deployment, then install again.",
+            )
 
     def _artifact_of(self, deployment: Deployment | None) -> Artifact | None:
         return self.session.get(Artifact, deployment.artifact_id) if deployment is not None else None

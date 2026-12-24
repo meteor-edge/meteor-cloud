@@ -17,7 +17,7 @@ from app.deployments.models import Deployment
 from app.devices.models import DeviceType
 from app.endpoints.models import ApplicationEndpoint
 from app.hub.catalog import CatalogError, load
-from tests.test_hub_api import SAMPLE, _device, _install, _url, org, platform_tag  # noqa: F401
+from tests.test_hub_api import SAMPLE, _device, _install, _url, devices_finish, org, platform_tag  # noqa: F401
 
 GATEWAY = "thingsboard-gateway"
 WEB = 'web = { service = "gateway", port = 8088, label = "Open the gateway", login = "app" }\n'
