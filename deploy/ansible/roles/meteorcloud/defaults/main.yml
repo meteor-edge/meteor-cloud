@@ -75,6 +75,11 @@ dataplane_bus: memory
 dataplane_storage: postgres
 clickhouse_password: "{{ EDGE_PLATFORM_CLICKHOUSE_PASSWORD | default(lookup('env', 'EDGE_PLATFORM_CLICKHOUSE_PASSWORD'), true) }}"
 dataplane_clickhouse_url: http://clickhouse:8123
+# App-data exports (docs/data-plane/exports.md). On when the data API and ClickHouse run.
+# Needs EDGE_PLATFORM_EXPORT_WORKER_TOKEN (32+ characters). Private bucket endpoints stay refused.
+exports_enabled: true
+export_worker_token: "{{ EDGE_PLATFORM_EXPORT_WORKER_TOKEN | default(lookup('env', 'EDGE_PLATFORM_EXPORT_WORKER_TOKEN'), true) }}"
+export_allow_private_endpoints: false
 # Days each kind of data is kept, overriding the data API's defaults (0 keeps it forever). Keys:
 # metrics (30), metric_snapshots (7), device_logs (30), history (365), app (90).
 # docs/data-plane/operations.md#data-retention. Example: {metrics: 14, app: 30}
