@@ -467,6 +467,8 @@ class HubService:
                     name=f"MeteorHub: {item.title} on {device.name}"[:255],
                     force=item is app,
                     endpoint=endpoint if item is app else None,
+                    # Only the bridge sends to the data API; the other apps get no SDK token.
+                    overrides={} if item.stack.meteorcloud else {"meteorcloud": None},
                 ),
                 secret_values=stack.secrets,
             )
