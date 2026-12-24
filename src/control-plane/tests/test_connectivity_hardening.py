@@ -617,8 +617,12 @@ def test_unreachable_app_addresses_get_the_error_page(client: TestClient, db_ses
     installing = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]
     assert installing["routers"][name]["middlewares"] == ["app-installing-page"]
     assert installing["middlewares"]["app-installing-page"]["errors"]["query"] == "/app-installing.html"
-    software.sync_status = "in_sync"
+    # A device that is off installs nothing: the usual page, which names that as a cause.
+    device = db_session.get(Device, uuid.UUID(reg["device_id"]))
+    device.last_seen_at = datetime.now(UTC) - timedelta(hours=1)
     db_session.commit()
+    off = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]
+    assert off["routers"][name]["middlewares"] == ["app-unavailable-page"]
 
     client.post(f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}/disable", headers=headers)
     down = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]

@@ -80,6 +80,7 @@ export function InstalledHubApps({
   token,
   organizationId,
   items,
+  now,
   apps,
   canInstall,
   canUninstall,
@@ -88,6 +89,8 @@ export function InstalledHubApps({
   token: string;
   organizationId: string;
   items: HubInstalledApp[];
+  /** When items were read: also re-renders the elapsed time when nothing else changed. */
+  now: number;
   apps: HubApp[];
   canInstall: boolean;
   canUninstall: boolean;
@@ -170,7 +173,7 @@ export function InstalledHubApps({
           {items.map((item) => {
             const own = !hidden.has(item.app);
             const outdated = item.latest_version !== item.version;
-            const state = installState(item);
+            const state = installState(item, now);
             return (
               <tr key={`${item.device_id}-${item.app}`} className="border-t border-border">
                 <td className="py-2">{item.title}</td>

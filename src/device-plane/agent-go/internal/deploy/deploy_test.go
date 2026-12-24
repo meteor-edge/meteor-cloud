@@ -119,7 +119,7 @@ func TestProgressSaysWhereAnInstallIs(t *testing.T) {
 	gate := map[string]any{"timeout_seconds": 6, "stable_seconds": 2}
 	e.desire(dockerItem(rel1, "1", 1, map[string]any{"image": "nginx", "health_check": gate}))
 	e.cycle()
-	want := []string{"installing/unknown", "verifying/unknown", "verifying/healthy"}
+	want := []string{"1 installing/unknown", "1 verifying/unknown", "1 verifying/healthy"}
 	if got := e.phases(); !slices.Equal(got, want) {
 		t.Fatalf("phases %v, want %v", got, want)
 	}

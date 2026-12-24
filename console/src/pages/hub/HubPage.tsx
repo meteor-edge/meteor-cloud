@@ -147,6 +147,7 @@ export function HubPage() {
             token={token}
             organizationId={organizationId}
             items={installed.data}
+            now={installed.dataUpdatedAt}
             apps={apps.data ?? []}
             canInstall={canInstallHubApps(role)}
             canUninstall={canUninstallHubApps(role)}

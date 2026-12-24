@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
-from app.connectivity.models import ConnectivityStatus, DeviceConnectivity
+from app.connectivity.models import ConnectivityStatus
 from app.connectivity.repository import ConnectivityRepository
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
@@ -19,6 +19,7 @@ from app.deployments.software_models import DeviceSoftware, SoftwareHealth, Soft
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.devices.models import Device
 from app.devices.repository import DeviceRepository
+from app.devices.status import offline_cutoff
 from app.endpoints import certificates
 from app.endpoints.models import ApplicationEndpoint, EndpointAvailability
 from app.endpoints.repository import EndpointRepository
@@ -481,8 +482,9 @@ class EndpointService:
             ):
                 row.availability = EndpointAvailability.READY.value
             elif software.sync_status in INSTALLING:
-                # The version before, if there is one, runs on while the device downloads the new one.
-                continue
+                if software.health == SoftwareHealth.UNHEALTHY.value:
+                    row.availability = EndpointAvailability.UNKNOWN.value
+                # Else the version before, if there is one, runs on while the device downloads the new one.
             elif software.sync_status == SoftwareSyncStatus.FAILED.value:
                 row.availability = EndpointAvailability.UNHEALTHY.value
             else:
@@ -504,7 +506,8 @@ class EndpointService:
         return result
 
     def installing(self) -> set[uuid.UUID]:
-        """The app addresses whose app is being installed or updated on a connected device."""
+        """The app addresses whose app is being installed or updated on a device that is online."""
+        cutoff = offline_cutoff(offline_threshold_seconds=self.settings.device_offline_threshold_seconds)
         return set(
             self.session.scalars(
                 select(ApplicationEndpoint.id)
@@ -515,11 +518,11 @@ class EndpointService:
                         DeviceSoftware.workload_key == ApplicationEndpoint.workload_key,
                     ),
                 )
-                .join(DeviceConnectivity, DeviceConnectivity.device_id == ApplicationEndpoint.device_id)
+                .join(Device, Device.id == ApplicationEndpoint.device_id)
                 .where(
                     ApplicationEndpoint.enabled.is_(True),
                     DeviceSoftware.sync_status.in_(INSTALLING),
-                    DeviceConnectivity.status == ConnectivityStatus.ACTIVE.value,
+                    Device.last_seen_at >= cutoff,
                 )
             )
         )

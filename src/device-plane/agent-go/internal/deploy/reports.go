@@ -75,10 +75,15 @@ func endedByUninstall(key string, revision, ended int) report {
 	}
 }
 
-// updating says where an install is (software_report_item.phase). health is
-// healthy once a workload that is still being watched answers its check.
-func updating(key string, percent int, phase, health string) report {
-	return report{"workload_key": key, "sync_status": statusUpdating, "progress_percent": percent, "phase": phase, "health": health}
+// updating says where an install is (software_report_item.phase). health says
+// whether a workload that is still being watched answers. The revision lets the
+// server ignore an install that was cancelled or replaced meanwhile.
+func updating(it item, percent int, phase, health string) report {
+	rep := report{"workload_key": it.key(), "sync_status": statusUpdating, "progress_percent": percent, "phase": phase, "health": health}
+	if _, revision, ok := it.identity(); ok {
+		rep["revision"] = revision
+	}
+	return rep
 }
 
 // inSync says the item is installed. health is healthy, unhealthy or unknown.

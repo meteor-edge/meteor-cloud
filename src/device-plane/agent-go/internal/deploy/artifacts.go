@@ -25,7 +25,8 @@ func (c *cycle) artifactPath(id string) string { return filepath.Join(c.r.d.Path
 // ensureArtifact downloads an artifact, or reuses the cached copy when its
 // checksum file matches. expected is the signed manifest's artifact_sha256
 // ("" when unsigned). Progress goes to the server while it downloads.
-func (c *cycle) ensureArtifact(ctx context.Context, key, id, expected string) (string, error) {
+func (c *cycle) ensureArtifact(ctx context.Context, it item, id, expected string) (string, error) {
+	key := it.key()
 	if !api.ValidArtifactID(id) {
 		return "", fmt.Errorf("invalid artifact id %q", id)
 	}
@@ -34,7 +35,7 @@ func (c *cycle) ensureArtifact(ctx context.Context, key, id, expected string) (s
 	if cached(dest, expected) {
 		return dest, nil
 	}
-	c.progress(ctx, updating(key, 0, phaseDownloading, runtime.Unknown))
+	c.progress(ctx, updating(it, 0, phaseDownloading, runtime.Unknown))
 	if c.refused {
 		return "", errAuth
 	}
@@ -51,7 +52,7 @@ func (c *cycle) ensureArtifact(ctx context.Context, key, id, expected string) (s
 			return
 		}
 		bucket = percent / 10
-		c.progress(ctx, updating(key, percent, phaseDownloading, runtime.Unknown))
+		c.progress(ctx, updating(it, percent, phaseDownloading, runtime.Unknown))
 		if c.refused {
 			cancel()
 		}

@@ -502,6 +502,7 @@ def test_an_app_address_stays_open_during_an_update_and_opens_as_soon_as_the_app
 
     assert after("updating", "unknown") == "unknown"  # the first install: nothing answers yet
     assert after("updating", "healthy") == "ready"  # it answers; the device still watches it
+    assert after("updating", "unhealthy") == "unknown"  # it stopped answering while watched
     assert after("in_sync", "healthy") == "ready"
     assert after("pending", "unknown") == "ready"  # an update: the running version keeps the address
     assert after("updating", "unknown") == "ready"

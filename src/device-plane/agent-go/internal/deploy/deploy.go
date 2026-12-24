@@ -175,7 +175,7 @@ func (m *Module) reconcile(ctx context.Context) {
 	}
 	if m.osImage {
 		// capabilities.os comes from what the engine said in this boot.
-		c.osManager().RefreshIfStale(ctx)
+		c.osManager(nil).RefreshIfStale(ctx)
 	}
 	reports, attempts := c.run(ctx)
 	m.record(ctx, token, attempts, reports...)

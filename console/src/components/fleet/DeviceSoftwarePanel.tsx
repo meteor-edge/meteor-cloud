@@ -279,7 +279,7 @@ export function DeviceSoftwarePanel({
                   <td className="whitespace-nowrap px-4 py-3">
                     {SYNC_LABELS[row.sync_status] ?? row.sync_status}
                     {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
-                    {osPhaseLabel(row.phase) && (
+                    {row.kind === "os_update" && osPhaseLabel(row.phase) && (
                       <span className="block text-xs text-muted-foreground">
                         {osPhaseLabel(row.phase)}
                       </span>

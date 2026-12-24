@@ -120,9 +120,10 @@ class HubInstalledApp(BaseModel):
     # Where the install is (downloading, installing, verifying), and healthy | unhealthy | unknown.
     phase: str | None = None
     health: str
-    # When this version was ordered, and when the device last reported.
+    # A user stopped it on the device page.
+    stopped_by_user: bool = False
     ordered_at: datetime
-    device_last_seen_at: datetime | None = None
+    device_online: bool
     variant: str | None = None
     # The app's web address (https://...), when it has one.
     url: str | None = None

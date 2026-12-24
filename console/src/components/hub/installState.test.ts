@@ -12,7 +12,7 @@ function state(item: Partial<HubInstalledApp>) {
       sync_status: "updating",
       health: "unknown",
       ordered_at: ago(60),
-      device_last_seen_at: ago(5),
+      device_online: true,
       ...item,
     } as HubInstalledApp,
     NOW,
@@ -31,9 +31,10 @@ describe("installState", () => {
     [{ sync_status: "in_sync", health: "unhealthy" }, "Not healthy"],
     [{ sync_status: "in_sync", health: "unknown" }, "Starting"],
     [{ sync_status: "failed" }, "Failed"],
-    [{ device_last_seen_at: ago(600) }, "Waiting for the device"],
-    [{ sync_status: "pending", device_last_seen_at: null }, "Waiting for the device"],
-    [{ sync_status: "in_sync", health: "healthy", device_last_seen_at: ago(600) }, "Running"],
+    [{ device_online: false }, "Waiting for the device"],
+    [{ sync_status: "pending", device_online: false }, "Waiting for the device"],
+    [{ sync_status: "in_sync", health: "healthy", device_online: false }, "Running"],
+    [{ sync_status: "in_sync", health: "unknown", stopped_by_user: true }, "Stopped"],
   ])("%j is %s", (item, label) => {
     expect(state(item).label).toBe(label);
   });

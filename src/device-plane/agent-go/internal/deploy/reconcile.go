@@ -140,7 +140,7 @@ func (c *cycle) run(ctx context.Context) (reports []report, attempts map[string]
 	if !wantOS && c.r.osImage {
 		// The OS release was cancelled or removed mid-update: finish the swap
 		// (commit or roll back) so the device ends on a committed OS.
-		if res, ok := c.osManager().Resume(ctx); ok && res.Reboot {
+		if res, ok := c.osManager(nil).Resume(ctx); ok && res.Reboot {
 			c.reboot = true
 		}
 	}
@@ -296,18 +296,17 @@ func (c *cycle) install(ctx context.Context, it item, rec workload, had, wasAppl
 	}
 	g := gateOf(it.spec())
 	if g != nil && rep.status() == statusInSync {
-		c.progress(ctx, updating(key, 100, phaseVerifying, runtime.Unknown))
-		answered := false
-		check := func(ctx context.Context) runtime.Health {
-			h := c.check1(ctx, it)
-			if h.Status == runtime.Healthy && !answered {
-				// Its address can open now; the gate goes on watching it.
-				answered = true
-				c.progress(ctx, updating(key, 100, phaseVerifying, runtime.Healthy))
+		c.progress(ctx, updating(it, 100, phaseVerifying, runtime.Unknown))
+		check := func(ctx context.Context) runtime.Health { return c.check1(ctx, it) }
+		// Its address opens as soon as it answers, while the gate goes on watching it.
+		changed := func(healthy bool) {
+			health := runtime.Unhealthy
+			if healthy {
+				health = runtime.Healthy
 			}
-			return h
+			c.progress(ctx, updating(it, 100, phaseVerifying, health))
 		}
-		if why := g.wait(ctx, check, c.r.probe, c.r.clock); why != "" {
+		if why := g.wait(ctx, check, c.r.probe, changed, c.r.clock); why != "" {
 			rep = failed(key, "Health check failed: "+why)
 		} else {
 			rep = inSync(it, runtime.Healthy, "")
@@ -343,7 +342,7 @@ func (c *cycle) apply(ctx context.Context, it item, app *runtime.App, wasApplied
 	artifact := ""
 	switch {
 	case it.artifactID() != "":
-		path, err := c.ensureArtifact(ctx, key, it.artifactID(), it.artifactSHA256())
+		path, err := c.ensureArtifact(ctx, it, it.artifactID(), it.artifactSHA256())
 		if err != nil {
 			return nil, c.check(err)
 		}
@@ -355,7 +354,7 @@ func (c *cycle) apply(ctx context.Context, it item, app *runtime.App, wasApplied
 	case it.spec().Text("image", "") == "":
 		return failed(key, "docker deploy needs an image name or a tarball artifact."), nil
 	}
-	c.progress(ctx, updating(key, 100, phaseInstalling, runtime.Unknown))
+	c.progress(ctx, updating(it, 100, phaseInstalling, runtime.Unknown))
 	if c.refused {
 		return nil, errAuth
 	}

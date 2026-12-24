@@ -106,7 +106,9 @@ export type HubInstalledApp = {
   phase?: string | null;
   health: string;
   ordered_at: string;
-  device_last_seen_at?: string | null;
+  device_online: boolean;
+  /** Stopped from the device page. */
+  stopped_by_user?: boolean;
   variant: string | null;
   /** The app's web address, when it has one. */
   url: string | null;

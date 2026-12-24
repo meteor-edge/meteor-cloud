@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func TestGate(t *testing.T) {
 				return h
 			}
 			probe := func(context.Context, string) string { return tc.probe }
-			if got := tc.gate.wait(context.Background(), check, probe, &fakeClock{now: time.Unix(0, 0)}); got != tc.want {
+			if got := tc.gate.wait(context.Background(), check, probe, nil, &fakeClock{now: time.Unix(0, 0)}); got != tc.want {
 				t.Fatalf("wait = %q, want %q", got, tc.want)
 			}
 		})
@@ -160,11 +161,42 @@ func TestGateDoesNotCountASlowCheckAsStableTime(t *testing.T) {
 		return runtime.Health{Status: runtime.Healthy}
 	}
 	g := gate{Timeout: 60 * time.Second, Stable: 10 * time.Second}
-	if why := g.wait(context.Background(), check, nil, clk); why != "" {
+	if why := g.wait(context.Background(), check, nil, nil, clk); why != "" {
 		t.Fatal(why)
 	}
 	if last := at[len(at)-1]; last < 50*time.Second {
 		t.Fatalf("passed at %v, before 10 s of healthy observations (checks at %v)", last, at)
+	}
+}
+
+func TestGateSaysWhenHealthChangesAndDoesNotCountTheReport(t *testing.T) {
+	clk := &fakeClock{now: time.Unix(0, 0)}
+	checks := []string{runtime.Healthy, runtime.Unhealthy, runtime.Unhealthy, runtime.Healthy}
+	i := 0
+	check := func(context.Context) runtime.Health {
+		h := checks[min(i, len(checks)-1)]
+		i++
+		return runtime.Health{Status: h}
+	}
+	answers := 0
+	probe := func(context.Context, string) string { // the URL answers from the second try on
+		if answers++; answers < 2 {
+			return "no answer"
+		}
+		return ""
+	}
+	checks = append([]string{runtime.Healthy}, checks...)
+	var said []bool
+	changed := func(healthy bool) {
+		said = append(said, healthy)
+		clk.now = clk.now.Add(15 * time.Second) // a control plane that does not answer
+	}
+	g := gate{Timeout: 14 * time.Second, Stable: 4 * time.Second, URL: "http://x"}
+	if why := g.wait(context.Background(), check, probe, changed, clk); why != "" {
+		t.Fatal(why)
+	}
+	if want := []bool{true, false, true}; !slices.Equal(said, want) {
+		t.Fatalf("changes %v, want %v", said, want)
 	}
 }
 

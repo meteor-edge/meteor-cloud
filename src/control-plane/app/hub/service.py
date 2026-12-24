@@ -39,6 +39,7 @@ from app.deployments.software_models import DeviceSoftware, SoftwareHealth, Soft
 from app.device_actions.models import KIND_WORKLOAD_UNINSTALL
 from app.device_actions.service import DeviceActionService, advertised_actions
 from app.devices.models import Device, DeviceType
+from app.devices.status import offline_cutoff
 from app.endpoints.models import ApplicationEndpoint
 from app.hub.catalog import HubApp, local_bus_users
 from app.hub.models import HubLocalLogin, HubPublishedApp
@@ -633,6 +634,7 @@ class HubService:
     ) -> list[HubInstalledApp]:
         membership = self._membership(actor, organization_id, "hub.read")
         apps = self.hub.apps
+        cutoff = offline_cutoff(offline_threshold_seconds=self.settings.device_offline_threshold_seconds)
         statement = (
             select(DeviceSoftware, Deployment, Artifact, Device)
             .join(Deployment, Deployment.id == DeviceSoftware.desired_deployment_id)
@@ -686,7 +688,8 @@ class HubService:
                     phase=row.phase,
                     health=row.health,
                     ordered_at=deployment.created_at,
-                    device_last_seen_at=device.last_seen_at,
+                    stopped_by_user=row.stopped_by_user,
+                    device_online=device.last_seen_at is not None and device.last_seen_at >= cutoff,
                     variant=(artifact.metadata_ or {}).get("hub_variant"),
                     url=f"https://{address}" if address else None,
                     running_version=running if running != artifact.hub_version else None,
