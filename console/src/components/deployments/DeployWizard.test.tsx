@@ -564,7 +564,7 @@ describe("DeployWizard", () => {
     });
   });
 
-  it("refuses changing the image in other settings", async () => {
+  it("does not show Other settings JSON on the Settings step", async () => {
     useDockerArtifact(["8080:80"]);
     const user = userEvent.setup();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -576,11 +576,9 @@ describe("DeployWizard", () => {
     await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
     await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
     await user.click(screen.getByRole("button", { name: "Next" }));
-    const extra = await screen.findByLabelText("Other settings (JSON)");
-    await user.click(extra);
-    await user.paste('{"image": "evil:1"}');
-    expect(screen.getByText(/come from the artifact/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(screen.queryByLabelText("Application")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Other settings (JSON)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Other settings (JSON)")).not.toBeInTheDocument();
   });
 
   it("starts from an earlier Deploy: version, settings, secrets and targets", async () => {
@@ -915,5 +913,29 @@ describe("DeployWizard", () => {
       overrides: { command: "serve" },
       target: { device_ids: ["dev-2"], group_ids: [] },
     });
+  });
+});
+
+describe("DeployWizard SDK defaults", () => {
+  it("does not ask which application a container Deploy uses", async () => {
+    useDockerArtifact(["8080:80"]);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.queryByLabelText("Application")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2].overrides ?? {}).not.toHaveProperty(
+      "meteorcloud",
+    );
   });
 });

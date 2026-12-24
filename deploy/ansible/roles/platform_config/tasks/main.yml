@@ -76,6 +76,9 @@
       - >-
         not (object_storage_provider == 's3' and minio_enabled | bool)
         or (object_storage_access_key_id | length > 0 and object_storage_secret_access_key | length >= 8)
+      - >-
+        not (exports_enabled | bool and data_api_enabled | bool and dataplane_storage == 'clickhouse')
+        or (export_worker_token | length >= 32)
     fail_msg: >-
       Missing configuration. Set EDGE_PLATFORM_JWT_SECRET (16+ chars), EDGE_PLATFORM_POSTGRES_PASSWORD
       (or EDGE_PLATFORM_DATABASE_URL for postgres_provider=external), EDGE_PLATFORM_REDIS_URL for
@@ -83,6 +86,7 @@
       when mqtt_enabled (plus mqtt_broker_host for an external broker),
       EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN when data_api_enabled or nats_enabled,
       EDGE_PLATFORM_CLICKHOUSE_PASSWORD when dataplane_storage=clickhouse (data API or NATS),
+      EDGE_PLATFORM_EXPORT_WORKER_TOKEN (32+ chars) when exports_enabled with the data API and ClickHouse,
       EDGE_PLATFORM_NATS_*_PASSWORD when nats_enabled,
       EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID and EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY
       (8+ chars) for bundled MinIO, and EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD when observability_enabled with the dashboards component.

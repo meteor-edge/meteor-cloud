@@ -1,0 +1,201 @@
+import { FormEvent, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useParams } from "react-router-dom";
+
+import {
+  createApplication,
+  listApplications,
+  updateApplication,
+  type Application,
+} from "@/api/fleet/applications";
+import { useAuth } from "@/auth/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { canManageApplications, slugify } from "@/lib/permissions";
+import { cardClass, errorText, useOrgRole } from "@/pages/rules/shared";
+
+function patterns(value: string): string[] {
+  return value
+    .split(/[,\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function permissionText(app: Application): string {
+  const publish = app.permissions.publish ?? [];
+  return publish.length ? `publish ${publish.join(", ")}` : "no publish streams";
+}
+
+export function ApplicationsPage() {
+  const { organizationId = "" } = useParams();
+  const { token } = useAuth();
+  const queryClient = useQueryClient();
+  const canManage = canManageApplications(useOrgRole(organizationId));
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [publish, setPublish] = useState("");
+  const [read, setRead] = useState("");
+  const [subscribe, setSubscribe] = useState("");
+  const [receiveCommands, setReceiveCommands] = useState(false);
+  const enabled = Boolean(token && organizationId);
+  const applications = useQuery({
+    queryKey: ["applications", organizationId, token],
+    queryFn: () => listApplications(token!, organizationId),
+    enabled,
+  });
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: ["applications", organizationId] });
+  const create = useMutation({
+    mutationFn: () =>
+      createApplication(token!, organizationId, {
+        slug: slugify(slug || name),
+        name: name.trim(),
+        permissions: {
+          publish: patterns(publish),
+          read: patterns(read || publish),
+          subscribe: patterns(subscribe || publish),
+          receive_commands: receiveCommands,
+        },
+      }),
+    onSuccess: () => {
+      setName("");
+      setSlug("");
+      setPublish("");
+      setRead("");
+      setSubscribe("");
+      setReceiveCommands(false);
+      refresh();
+    },
+  });
+  const toggle = useMutation({
+    mutationFn: (app: Application) =>
+      updateApplication(token!, organizationId, app.id, { enabled: !app.enabled }),
+    onSuccess: refresh,
+  });
+
+  function onCreate(event: FormEvent) {
+    event.preventDefault();
+    create.mutate();
+  }
+
+  return (
+    <section className="mx-auto max-w-6xl space-y-6">
+      <div>
+        <h1 className="text-3xl font-semibold tracking-tight">Applications</h1>
+        <p className="mt-2 max-w-2xl text-muted-foreground">
+          An application is the identity an SDK app runs as. Create it here, then bind a Docker or
+          Compose Deploy to it. The device mounts the token; you do not copy one onto the device.
+        </p>
+      </div>
+      {(applications.error || create.error || toggle.error) && (
+        <p className="text-sm text-destructive" role="alert">
+          {errorText(
+            applications.error ?? create.error ?? toggle.error,
+            "Could not load applications.",
+          )}
+        </p>
+      )}
+      {applications.data && (
+        <ul className={`divide-y divide-border text-sm ${cardClass}`}>
+          {applications.data.length === 0 && (
+            <li className="py-3 text-muted-foreground">No applications yet.</li>
+          )}
+          {applications.data.map((app) => (
+            <li key={app.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              <div>
+                <span className="font-medium">{app.name}</span>{" "}
+                <span className="text-muted-foreground">{app.slug}</span>
+                {!app.enabled && <span className="ml-2 text-xs text-muted-foreground">off</span>}
+                <div className="text-muted-foreground">{permissionText(app)}</div>
+              </div>
+              {canManage && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={toggle.isPending}
+                  onClick={() => toggle.mutate(app)}
+                >
+                  {app.enabled ? "Disable" : "Enable"}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canManage && (
+        <form className={`space-y-4 ${cardClass}`} onSubmit={onCreate}>
+          <h2 className="text-lg font-semibold">Create an application</h2>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div>
+              <Label htmlFor="app-name">Name</Label>
+              <Input
+                id="app-name"
+                className="mt-1"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+                maxLength={120}
+              />
+            </div>
+            <div>
+              <Label htmlFor="app-slug">Slug</Label>
+              <Input
+                id="app-slug"
+                className="mt-1"
+                value={slug}
+                onChange={(event) => setSlug(event.target.value)}
+                placeholder={slugify(name) || "meter"}
+                maxLength={63}
+              />
+            </div>
+            <div className="md:col-span-2">
+              <Label htmlFor="app-publish">Publish streams</Label>
+              <Input
+                id="app-publish"
+                className="mt-1"
+                value={publish}
+                onChange={(event) => setPublish(event.target.value)}
+                placeholder="energy.**"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Comma-separated patterns. Read and subscribe default to the same patterns.
+              </p>
+            </div>
+            <div>
+              <Label htmlFor="app-read">Read streams</Label>
+              <Input
+                id="app-read"
+                className="mt-1"
+                value={read}
+                onChange={(event) => setRead(event.target.value)}
+                placeholder="same as publish"
+              />
+            </div>
+            <div>
+              <Label htmlFor="app-subscribe">Subscribe streams</Label>
+              <Input
+                id="app-subscribe"
+                className="mt-1"
+                value={subscribe}
+                onChange={(event) => setSubscribe(event.target.value)}
+                placeholder="same as publish"
+              />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={receiveCommands}
+              onChange={(event) => setReceiveCommands(event.target.checked)}
+            />
+            Receive commands
+          </label>
+          <Button type="submit" disabled={create.isPending || !name.trim()}>
+            {create.isPending ? "Creating…" : "Create application"}
+          </Button>
+        </form>
+      )}
+    </section>
+  );
+}
