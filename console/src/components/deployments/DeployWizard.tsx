@@ -14,6 +14,7 @@ import {
   previewDeployment,
   type Deployment,
   type DeploymentCreatePayload,
+  type Device,
   type RolloutPhase,
 } from "@/api/fleet";
 import {
@@ -36,6 +37,7 @@ import {
 } from "@/components/artifacts/artifactTypes";
 import { ApiError } from "@/api/http";
 import { AppAddressPicker } from "@/components/fleet/AppAddressPicker";
+import { DevicePicker } from "@/components/fleet/DevicePicker";
 import { GroupAddressPicker, type GroupAddress } from "@/components/deployments/GroupAddressPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -139,6 +141,7 @@ export function DeployWizard({
   const [step, setStep] = useState(1);
   const [artifactId, setArtifactId] = useState(initialArtifactId ?? "");
   const [deviceIds, setDeviceIds] = useState<string[]>(initialDeviceId ? [initialDeviceId] : []);
+  const [pickedDevices, setPickedDevices] = useState<Map<string, Device>>(() => new Map());
   const [groupIds, setGroupIds] = useState<string[]>([]);
   // Device-type targets of an earlier Deploy: the guided steps cannot pick them, but they are kept.
   const [deviceTypeIds, setDeviceTypeIds] = useState<string[]>([]);
@@ -440,7 +443,12 @@ export function DeployWizard({
     if (!selected) return undefined;
     return { kind: selected.kind, spec: { ...selected.spec, ...settingsResult.overrides } };
   }, [selected, settingsResult.overrides]);
-  const devices = devicesQuery.data?.items ?? [];
+  // The first page of devices plus every device picked from the list, for the skip checks.
+  const devices = useMemo(() => {
+    const byId = new Map(pickedDevices);
+    for (const device of devicesQuery.data?.items ?? []) byId.set(device.id, device);
+    return [...byId.values()];
+  }, [devicesQuery.data, pickedDevices]);
   const groups = groupsQuery.data ?? [];
 
   const skippedDevices = useMemo(() => {
@@ -1026,23 +1034,24 @@ export function DeployWizard({
                 </div>
                 <div>
                   <p className="text-sm font-medium">Devices</p>
-                  <div className="mt-2 max-h-48 space-y-2 overflow-y-auto rounded-md border border-border p-3">
-                    {devices.length === 0 && (
-                      <p className="text-sm text-muted-foreground">No enabled devices.</p>
-                    )}
-                    {devices.map((device) => (
-                      <label key={device.id} className="flex items-center gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          checked={deviceIds.includes(device.id)}
-                          onChange={() => {
-                            toggleId(deviceIds, device.id, setDeviceIds);
-                            setEndpointHostname(null);
-                          }}
-                        />
-                        {device.name}
-                      </label>
-                    ))}
+                  <div className="mt-2">
+                    <DevicePicker
+                      token={token}
+                      organizationId={organizationId}
+                      label="Devices"
+                      enabledOnly
+                      emptyText="No enabled devices."
+                      value={deviceIds}
+                      onChange={(ids, picked) => {
+                        setDeviceIds(ids);
+                        setPickedDevices((known) => {
+                          const next = new Map(known);
+                          for (const device of picked) next.set(device.id, device);
+                          return next;
+                        });
+                        setEndpointHostname(null);
+                      }}
+                    />
                   </div>
                 </div>
                 <div className="flex justify-between gap-2 pt-2">

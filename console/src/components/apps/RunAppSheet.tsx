@@ -6,7 +6,6 @@ import {
   getDeployment,
   getDevice,
   getDeviceType,
-  listDevices,
   listEndpoints,
   redeployApp,
   runApp,
@@ -24,6 +23,7 @@ import { stackHostAccess } from "@/components/fleet/StackHostAccessCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DevicePicker } from "@/components/fleet/DevicePicker";
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
 import {
   firstProblem,
@@ -265,11 +265,6 @@ export function RunAppSheet({
     queryKey: ["registry", organizationId, token],
     queryFn: () => getRegistry(token, organizationId),
   });
-  const devices = useQuery({
-    queryKey: ["devices", organizationId, "run-app", token],
-    queryFn: () => listDevices(token, organizationId, { page_size: 100 }),
-    enabled: !fixedDevice,
-  });
   const ownRegistry = Boolean(registry.data?.enabled);
   const fromRegistry = app
     ? app.spec.registry === "meteorcloud"
@@ -434,24 +429,18 @@ export function RunAppSheet({
 
             {!fixedDevice && (
               <div>
-                <Label htmlFor="run-device">Device</Label>
-                <select
-                  id="run-device"
-                  className={selectClass}
-                  value={deviceId}
-                  onChange={(event) => {
-                    setDeviceId(event.target.value);
+                <p className="mb-1 text-sm font-medium">Device</p>
+                <DevicePicker
+                  token={token}
+                  organizationId={organizationId}
+                  label="Device"
+                  single
+                  value={deviceId ? [deviceId] : []}
+                  onChange={(ids) => {
+                    setDeviceId(ids[0] ?? "");
                     setHostname(null);
                   }}
-                  required
-                >
-                  <option value="">Choose a device</option>
-                  {(devices.data?.items ?? []).map((device) => (
-                    <option key={device.id} value={device.id}>
-                      {device.name} ({device.status})
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
             )}
 
