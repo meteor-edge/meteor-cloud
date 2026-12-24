@@ -119,6 +119,12 @@ class HubInstalledApp(BaseModel):
     variant: str | None = None
     # The app's web address (https://...), when it has one.
     url: str | None = None
+    # The version the device runs now, when it differs from ``version`` (it went back after a
+    # failed update), and the device's reason.
+    running_version: str | None = None
+    last_error: str | None = None
+    # The earlier version that worked on this device: what Roll back installs again, or null.
+    previous_version: str | None = None
 
 
 class HubInstalledDetail(BaseModel):
@@ -142,6 +148,14 @@ class HubUninstallRequest(BaseModel):
 
     # Also delete the app's volumes (its data) on the device.
     delete_data: bool = False
+
+
+class HubRollbackResponse(BaseModel):
+    app: str
+    device_id: uuid.UUID
+    # The version the device goes back to, with the settings and passwords it had then.
+    version: str
+    deployment_id: uuid.UUID
 
 
 class HubUninstallResponse(BaseModel):

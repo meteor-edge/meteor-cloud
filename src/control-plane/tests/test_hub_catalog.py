@@ -17,6 +17,7 @@ from app.deployments.service import DeploymentService
 from app.devices.models import Device
 from app.hub.catalog import CATALOG_DIR, CatalogError, Variant, catalog, load
 from app.hub.render import (
+    DEFAULT_HEALTH_CHECK,
     FormError,
     clean_values,
     mosquitto_passwd,
@@ -71,6 +72,17 @@ def test_every_app_renders_a_valid_stack(slug: str) -> None:
     if APPS[slug].stack.local_bus:
         assert rendered.spec["local_bus"] is True
         assert '    external: true\n    name: "meteor-local"' in rendered.compose
+
+
+def test_every_app_rolls_back_after_a_failed_update(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An app with no health_check of its own (an admin-published one) still gets one."""
+    for slug in APPS:
+        assert _render(slug).spec["health_check"]["rollback"] is True
+    bare = APPS["node-red"].model_copy(
+        update={"stack": APPS["node-red"].stack.model_copy(update={"health_check": None})}
+    )
+    monkeypatch.setitem(APPS, "node-red", bare)
+    assert _render("node-red").spec["health_check"] == DEFAULT_HEALTH_CHECK.model_dump()
 
 
 def test_thingsboard_gateway_renders_the_modbus_config() -> None:

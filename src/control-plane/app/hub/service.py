@@ -31,7 +31,7 @@ from app.artifacts.stacks import COMPOSE_CONTENT_TYPE, COMPOSE_FILE_NAME
 from app.core.config import Settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError, ValidationAppError
 from app.core.secretbox import seal, unseal
-from app.deployments.models import Deployment
+from app.deployments.models import Deployment, DeploymentDevice
 from app.deployments.schemas import DeploymentCreate, DeployTarget, EndpointSpec
 from app.deployments.secrets import DeploymentSecrets
 from app.deployments.service import DeploymentService
@@ -54,6 +54,7 @@ from app.hub.schemas import (
     HubInstallStep,
     HubLicense,
     HubPreviewResponse,
+    HubRollbackResponse,
     HubUninstallResponse,
 )
 from app.identity.models import User
@@ -345,6 +346,58 @@ class HubService:
             else None,
         )
 
+    def rollback(
+        self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, slug: str
+    ) -> HubRollbackResponse:
+        """Go back to the earlier version that worked on the device, with the settings it had then.
+
+        Only the app itself: the broker and the bridge stay as they are. The device's own rollback
+        after a failed health check already runs that version; this makes it the desired one too.
+        """
+        membership = self._membership(actor, organization_id, "hub.install")
+        app = self._app(slug)
+        if app.hidden:
+            raise ValidationAppError("hub_app_not_installable", f"{app.title} goes back with the apps that need it.")
+        device = self._device(membership, device_id)
+        if self._installed(device, app) is None:
+            raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
+        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        assert row is not None and row.desired_deployment_id is not None
+        deployment = self.session.get(Deployment, row.desired_deployment_id)
+        assert deployment is not None
+        previous = self._previous(deployment, device.id)
+        if previous is None:
+            raise ValidationAppError(
+                "hub_no_previous_version",
+                f"{device.name} has no earlier working version of {app.title} to go back to.",
+            )
+        version = previous.hub_version or ""
+        result = self.deployments.rollback_deployment(
+            actor=actor, organization_id=organization_id, deployment_id=deployment.id
+        )
+        if not result.deployments:
+            failed = result.failed[0] if result.failed else None
+            raise ValidationAppError(
+                failed.code if failed else "hub_no_previous_version",
+                failed.message if failed else f"{device.name} has nothing to go back to.",
+            )
+        self.audit.record(
+            actor=actor,
+            organization_id=organization_id,
+            action="hub.rollback",
+            resource_type="device",
+            resource_id=device.id,
+            metadata={
+                "app": app.slug,
+                "from": (self._artifact_of(deployment) or Artifact()).hub_version,
+                "to": version,
+            },
+        )
+        self.session.commit()
+        return HubRollbackResponse(
+            app=app.slug, device_id=device.id, version=version, deployment_id=result.deployments[0].id
+        )
+
     def uninstall(
         self,
         *,
@@ -570,6 +623,13 @@ class HubService:
                 continue
             app = apps.get(artifact.hub_app or "")
             address = addresses.get((device.id, row.workload_key))
+            running = None
+            went_back = row.sync_status in {SoftwareSyncStatus.FAILED.value, SoftwareSyncStatus.ROLLED_BACK.value}
+            if went_back and row.installed_deployment_id not in (None, deployment.id):
+                installed = self._artifact_of(self.session.get(Deployment, row.installed_deployment_id))
+                if installed is not None and installed.hub_app == artifact.hub_app:
+                    running = installed.hub_version
+            previous = self._previous(deployment, device.id)
             if address and not self.authz.check(membership, "endpoint.read", device_group_id=device.device_group_id):
                 address = None
             out.append(
@@ -585,6 +645,9 @@ class HubService:
                     sync_status=row.sync_status,
                     variant=(artifact.metadata_ or {}).get("hub_variant"),
                     url=f"https://{address}" if address else None,
+                    running_version=running if running != artifact.hub_version else None,
+                    last_error=row.last_error if went_back else None,
+                    previous_version=previous.hub_version if previous is not None else None,
                 )
             )
         return out
@@ -696,6 +759,27 @@ class HubService:
                 )
             )
         )
+
+    def _artifact_of(self, deployment: Deployment | None) -> Artifact | None:
+        return self.session.get(Artifact, deployment.artifact_id) if deployment is not None else None
+
+    def _previous(self, deployment: Deployment, device_id: uuid.UUID) -> Artifact | None:
+        """The hub artifact a rollback of ``deployment`` would put back on the device, or None."""
+        if deployment.uninstalled_at is not None:
+            return None
+        row = self.session.scalar(
+            select(DeploymentDevice).where(
+                DeploymentDevice.deployment_id == deployment.id, DeploymentDevice.device_id == device_id
+            )
+        )
+        if row is None or row.activated_at is None:
+            return None
+        target = self.deployments._rollback_target(deployment, row)
+        artifact = self._artifact_of(self.session.get(Deployment, target)) if target is not None else None
+        current = self._artifact_of(deployment)
+        if artifact is None or current is None or artifact.hub_app != current.hub_app:
+            return None
+        return artifact
 
     def _installed(self, device: Device, app: HubApp) -> Artifact | None:
         """The hub artifact of ``app`` the device should run now, if any."""

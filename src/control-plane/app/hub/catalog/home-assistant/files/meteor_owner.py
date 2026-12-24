@@ -58,6 +58,14 @@ async def trust_the_proxy(hass: HomeAssistant) -> None:
     if not any(line.startswith("http:") for line in text.splitlines()):
         path.write_text(text.rstrip("\n") + "\n" + HTTP_BLOCK, encoding="utf-8")
         print("meteorhub: configuration.yaml trusts the web address proxy", flush=True)
+    else:
+        # The user's own http: section wins. Without use_x_forwarded_for and these trusted_proxies
+        # the web address answers 400 Bad Request.
+        print(
+            "meteorhub: configuration.yaml has its own http: section, left as it is. For the web address it "
+            "needs use_x_forwarded_for: true and trusted_proxies with 10.0.0.0/8 and 172.16.0.0/12",
+            flush=True,
+        )
 
 
 def form_password_changed(password: bytes) -> bool:
