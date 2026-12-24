@@ -1,0 +1,46 @@
+schema = 1
+slug = "node-red"
+title = "Node-RED"
+summary = "Build flows in the browser that read the device's sensors and machines, transform the data and act on it."
+categories = ["automation", "connectivity"]
+version = "5.0.12-1"
+maturity = "beta"
+license = { spdx = "Apache-2.0", file = "LICENSE.md" }
+homepage = "https://nodered.org/"
+architectures = ["amd64", "arm64"]
+requires = { apps = ["mosquitto"], memory_mb = 256, disk_mb = 500 }
+# Flows may read what every app on the device publishes, and write under nodered/.
+local_bus = { user = "nodered", password_env = "LOCAL_MQTT_PASSWORD", acl = ["topic read #", "topic readwrite nodered/#"] }
+web = { service = "node-red", port = 1880, label = "Open Node-RED", login = "app" }
+upstream = { registry = "docker.io", repository = "nodered/node-red", tag_pattern = '^\d+\.\d+\.\d+$', track = "minor", notes = "https://github.com/node-red/node-red/releases" }
+
+[[form]]
+name = "web_password"
+label = "Editor password"
+help = "For the user admin in the Node-RED editor and the flows' web endpoints. Changing it here changes it there. At most 72 characters."
+type = "password"
+required = true
+# bcrypt reads at most 72 bytes.
+max_length = 72
+
+[stack]
+local_bus = true
+health_check = { timeout_seconds = 180, stable_seconds = 30, rollback = true }
+
+# The official image, unmodified, with our settings file (it reads the password from the environment).
+[[stack.services]]
+name = "node-red"
+image = "nodered/node-red:5.0.12"
+image_digest = "sha256:00fffe22270e5d7428240f1ba249dcb5ef7559e2744ffe0878d6d5eb94d032c8"
+command = ["--settings", "/meteor/settings.js"]
+networks = ["meteor-local", "default"]
+ports = ["1880:1880"]
+volumes = ["node-red-data:/data"]
+files = ["./settings.js:/meteor/settings.js:ro"]
+environment = { TZ = "UTC", LOCAL_MQTT_HOST = "mosquitto", LOCAL_MQTT_USER = "nodered" }
+secret_env = ["LOCAL_MQTT_PASSWORD", "WEB_PASSWORD"]
+resources = { memory_mb = 256 }
+
+[[stack.bundle]]
+path = "settings.js"
+source = "files/settings.js"
