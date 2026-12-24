@@ -263,7 +263,7 @@ your own proxy ends TLS. Run the install again after a change.
 `registry.enabled: false` turns it off.
 
 **Compose** (`make dev`): `.env.example` has `registry` in `COMPOSE_PROFILES` and the laptop values below
-(`localhost:5000`). Remove both to turn it off. The variables:
+(`localhost:5001`). Remove both to turn it off. The variables:
 
 | Variable | Example | Meaning |
 | --- | --- | --- |
@@ -278,7 +278,7 @@ your own proxy ends TLS. Run the install again after a change.
 | `REGISTRY_TOKEN_TTL_SECONDS` | `300` | Lifetime of access tokens |
 | `REGISTRY_TOKEN_RATE_LIMIT_REQUESTS` | `600` | Token requests per source IP per minute |
 
-On a laptop use `REGISTRY_PUBLIC_HOST=localhost:5000` and
+On a laptop use `REGISTRY_PUBLIC_HOST=localhost:5001` and
 `REGISTRY_TOKEN_REALM=http://localhost:8000/api/v1/registry/token`; Docker accepts plain HTTP on
 `localhost` only. A registry on a private address (such as `192.168.1.20:5000`) needs that address
 in Docker's `insecure-registries`. `meteorcli stack push` builds in BuildKit, which does not read
@@ -286,7 +286,7 @@ that setting: for a localhost or private-address registry it makes a builder of 
 `meteorcli-<host>` (such as `meteorcli-192-168-1-20-5000`), on the host's network and with plain HTTP
 for that host only (`~/.config/meteorcli/buildkitd-<host>.toml`). With `--builder NAME` configure
 that builder yourself. `meteorcli login` uses plain HTTP for localhost and for a private
-address, and `meteorcli login localhost:5000` follows a private sign-in URL and saves the host the
+address, and `meteorcli login localhost:5001` follows a private sign-in URL and saves the host the
 server reports. The token is not sent to any other HTTP address. Traefik gets a certificate for the
 registry host when `PLATFORM_DOMAIN` is set.
 
