@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircuitBoard,
+  HeartPulse,
   House,
   Layers,
   LayoutDashboard,
@@ -30,6 +31,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 
 import { useAuth } from "@/auth/AuthContext";
+import { usePlatformAdmin } from "@/auth/usePlatformAdmin";
 import { BrandMark } from "@/components/BrandMark";
 import { useOrganizationContext } from "@/context/OrganizationContext";
 import { resolveDocsBaseUrl } from "@/lib/docsUrl";
@@ -145,6 +147,7 @@ function SubLink({
 
 export function Sidebar() {
   const { isAuthenticated } = useAuth();
+  const platformAdmin = usePlatformAdmin();
   const { selectedOrganization } = useOrganizationContext();
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(
@@ -374,6 +377,16 @@ export function Sidebar() {
         )}
       </nav>
       <div className={cn("border-t border-border", collapsed ? "p-3" : "p-4")}>
+        {platformAdmin && (
+          <NavLink
+            to="/system-health"
+            className={(state) => linkClass(state, collapsed)}
+            title="System health"
+          >
+            <HeartPulse className="h-4 w-4" />
+            <span className={collapsed ? "sr-only" : undefined}>System health</span>
+          </NavLink>
+        )}
         <a
           href={resolveDocsBaseUrl()}
           target="_blank"

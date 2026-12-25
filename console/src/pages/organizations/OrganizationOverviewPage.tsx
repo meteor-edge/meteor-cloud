@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { FleetOnlineChart } from "@/components/fleet/FleetOnlineChart";
+import { SystemHealthCard } from "@/components/health/SystemHealthCard";
 import { Button } from "@/components/ui/button";
 import { canManageMembers, canUpdateOrganization } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
@@ -82,6 +83,8 @@ export function OrganizationOverviewPage() {
           <p className="mt-1 text-sm">{formatDateTime(organization.created_at)}</p>
         </div>
       </div>
+
+      <SystemHealthCard token={token} />
 
       {token ? <FleetOnlineChart token={token} organizationId={organization.id} /> : null}
 

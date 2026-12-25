@@ -307,6 +307,10 @@ print_dns_guide() {
 
 if [[ "${ASK_VPN}" -eq 1 && -n "${ENABLE_VPN:-}" ]]; then VPN="${ENABLE_VPN}"; fi
 if [[ "${ASK_MQTT}" -eq 1 && -n "${MQTT_MODE:-}" ]]; then MQTT="${MQTT_MODE}"; fi
+# Installs from before ENABLE_DATA_API was saved: keep a data API that was switched off.
+if [[ -z "${ENABLE_DATA_API:-}" ]] && grep -qs '^data_api_enabled: false' "${INV}/group_vars/platform.yml"; then
+  ENABLE_DATA_API=0
+fi
 if [[ "${ASK_DATA_API}" -eq 1 && -n "${ENABLE_DATA_API:-}" ]]; then DATA_API="${ENABLE_DATA_API}"; fi
 if [[ "${ASK_STORAGE}" -eq 1 && -n "${STORAGE_MODE:-}" ]]; then STORAGE="${STORAGE_MODE}"; fi
 if [[ "${ASK_DEMO}" -eq 1 && -n "${ENABLE_DEMO:-}" ]]; then DEMO="${ENABLE_DEMO}"; fi
@@ -523,6 +527,7 @@ fi
 {
   printf 'PLATFORM_DOMAIN=%s\n' "${DOMAIN}"
   printf 'ENABLE_VPN=%s\n' "${VPN}"
+  printf 'ENABLE_DATA_API=%s\n' "${DATA_API}"
   printf 'STORAGE_MODE=%s\n' "${STORAGE}"
   printf 'ENABLE_DEMO=%s\n' "${DEMO}"
   printf 'ENABLE_OBSERVABILITY=%s\n' "${OBS}"
@@ -558,6 +563,20 @@ if [[ "${DATA_API}" -eq 1 ]]; then
   export EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN="${EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN:-$(rand 24)}"
   export EDGE_PLATFORM_EXPORT_WORKER_TOKEN="${EDGE_PLATFORM_EXPORT_WORKER_TOKEN:-$(rand 24)}"
 fi
+# Telemetry lives in ClickHouse. The device path (device charts, alert rules) also needs MQTT.
+DATAPLANE_STORAGE=postgres
+NATS_ENABLED=false
+if [[ "${DATA_API}" -eq 1 ]]; then
+  DATAPLANE_STORAGE=clickhouse
+  export EDGE_PLATFORM_CLICKHOUSE_PASSWORD="${EDGE_PLATFORM_CLICKHOUSE_PASSWORD:-$(rand 16)}"
+  if [[ "${MQTT}" != off ]]; then
+    NATS_ENABLED=true
+    export EDGE_PLATFORM_NATS_INGEST_PASSWORD="${EDGE_PLATFORM_NATS_INGEST_PASSWORD:-$(rand 16)}"
+    export EDGE_PLATFORM_NATS_RULES_PASSWORD="${EDGE_PLATFORM_NATS_RULES_PASSWORD:-$(rand 16)}"
+    export EDGE_PLATFORM_NATS_CHWRITER_PASSWORD="${EDGE_PLATFORM_NATS_CHWRITER_PASSWORD:-$(rand 16)}"
+    export EDGE_PLATFORM_NATS_ADMIN_PASSWORD="${EDGE_PLATFORM_NATS_ADMIN_PASSWORD:-$(rand 16)}"
+  fi
+fi
 if [[ "${STORAGE}" == minio ]]; then
   export EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID="${EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID:-$(rand 10)}"
   export EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY="${EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY:-$(rand 12)}"
@@ -586,6 +605,12 @@ write_secrets() {
     if [[ -n "${EDGE_PLATFORM_EXPORT_WORKER_TOKEN:-}" ]]; then
       printf 'EDGE_PLATFORM_EXPORT_WORKER_TOKEN=%s\n' "${EDGE_PLATFORM_EXPORT_WORKER_TOKEN}"
     fi
+    for name in CLICKHOUSE NATS_INGEST NATS_RULES NATS_CHWRITER NATS_ADMIN; do
+      name="EDGE_PLATFORM_${name}_PASSWORD"
+      if [[ -n "${!name:-}" ]]; then
+        printf '%s=%s\n' "${name}" "${!name}"
+      fi
+    done
     if [[ -n "${EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID:-}" ]]; then
       printf 'EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID=%s\n' "${EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID}"
       printf 'EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY=%s\n' "${EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY}"
@@ -674,6 +699,8 @@ mqtt_broker_host: ${MQTT_BROKER_HOST}
 mqtt_broker_port: ${MQTT_BROKER_PORT}
 mqtt_public_host: ${MQTT_PUBLIC_HOST}
 data_api_enabled: $([[ "${DATA_API}" -eq 1 ]] && echo true || echo false)
+dataplane_storage: ${DATAPLANE_STORAGE}
+nats_enabled: ${NATS_ENABLED}
 observability_enabled: $([[ "${OBS}" -eq 1 ]] && echo true || echo false)
 dataplane_bus: memory
 firewall_enabled: false
@@ -709,6 +736,8 @@ PLAY_ARGS=(
   -e "mqtt_enabled=${MQTT_ENABLED}"
   -e "mqtt_broker=${MQTT_BROKER}"
   -e "data_api_enabled=$([[ "${DATA_API}" -eq 1 ]] && echo true || echo false)"
+  -e "dataplane_storage=${DATAPLANE_STORAGE}"
+  -e "nats_enabled=${NATS_ENABLED}"
   -e "observability_enabled=$([[ "${OBS}" -eq 1 ]] && echo true || echo false)"
   -e "demo_data=$([[ "${DEMO}" -eq 1 ]] && echo true || echo false)"
 )
@@ -727,6 +756,17 @@ fi
 if [[ "${DATA_API}" -eq 1 ]]; then
   PLAY_ARGS+=(-e "data_plane_internal_token=${EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN}")
   PLAY_ARGS+=(-e "export_worker_token=${EDGE_PLATFORM_EXPORT_WORKER_TOKEN}")
+fi
+if [[ "${DATAPLANE_STORAGE}" == clickhouse ]]; then
+  PLAY_ARGS+=(-e "clickhouse_password=${EDGE_PLATFORM_CLICKHOUSE_PASSWORD}")
+fi
+if [[ "${NATS_ENABLED}" == true ]]; then
+  PLAY_ARGS+=(
+    -e "nats_ingest_password=${EDGE_PLATFORM_NATS_INGEST_PASSWORD}"
+    -e "nats_rules_password=${EDGE_PLATFORM_NATS_RULES_PASSWORD}"
+    -e "nats_chwriter_password=${EDGE_PLATFORM_NATS_CHWRITER_PASSWORD}"
+    -e "nats_admin_password=${EDGE_PLATFORM_NATS_ADMIN_PASSWORD}"
+  )
 fi
 if [[ "${OBS}" -eq 1 ]]; then
   PLAY_ARGS+=(-e "grafana_admin_password=${EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD}")

@@ -57,6 +57,7 @@ func run() error {
 	if cfg.MQTTEnabled {
 		sess := mqttfwd.NewSession(cfg, pipe, metrics, log)
 		api.Broker = sess
+		api.Ready = sess.Ready
 		drain := func(limit time.Duration) {
 			deadline := time.Now().Add(limit)
 			for !pipe.Idle() && time.Now().Before(deadline) {
