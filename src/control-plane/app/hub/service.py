@@ -333,9 +333,12 @@ class HubService:
         # Fields and table columns this version no longer has are left out.
         stored = {f.name: given[f.name] for f in app.form if f.name in given}
         for f in app.form:
-            if f.type == "table" and f.name in stored:
+            rows = stored.get(f.name)
+            if f.type == "table" and isinstance(rows, list):
                 columns = {column.name for column in f.columns}
-                stored[f.name] = [{k: v for k, v in row.items() if k in columns} for row in stored[f.name]]
+                stored[f.name] = [
+                    {k: v for k, v in row.items() if k in columns} if isinstance(row, dict) else row for row in rows
+                ]
         try:
             # An update keeps the web address the app has (if on), and adds none.
             current = self._current_endpoint(device, app)
@@ -576,6 +579,7 @@ class HubService:
         if reason is not None:
             raise ValidationAppError("hub_device_unfit", reason)
         self._one_at_a_time(device, app)
+        before = self._desired_deployment(device, app)
         values = self._keep_passwords(app, device, values)
 
         apps = self.hub.apps
@@ -633,11 +637,12 @@ class HubService:
             self._lock_device(device)
             if item is app:
                 there = {other.hub_app for other in self._hub_apps_on(device)}
-                gone = [helper.title for helper in order[:-1] if helper.slug not in there]
-                if gone:
+                if self._desired_deployment(device, app) != before or any(
+                    helper.slug not in there for helper in order[:-1]
+                ):
                     raise ConflictError(
                         "hub_install_in_progress",
-                        f"{' and '.join(gone)} was just removed from {device.name}. Install {app.title} again.",
+                        f"The apps on {device.name} changed while {app.title} was being installed. Try again.",
                     )
             if item is not app and self._runs(device, item, artifact):
                 # The broker and the bridge stay as they are when they run this version, healthy.
@@ -953,6 +958,14 @@ class HubService:
         if artifact is None or current is None or artifact.hub_app != current.hub_app:
             return None
         return artifact
+
+    def _desired_deployment(self, device: Device, app: HubApp) -> uuid.UUID | None:
+        """Read as a column: the session keeps the rows it loaded before another request committed."""
+        return self.session.scalar(
+            select(DeviceSoftware.desired_deployment_id).where(
+                DeviceSoftware.device_id == device.id, DeviceSoftware.workload_key == app.project_name
+            )
+        )
 
     def _installed(self, device: Device, app: HubApp) -> Artifact | None:
         """The hub artifact of ``app`` the device should run now, if any."""

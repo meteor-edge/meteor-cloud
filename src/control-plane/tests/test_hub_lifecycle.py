@@ -231,26 +231,37 @@ def test_uninstall_keeps_what_another_app_needs(
     assert left == {"second-gateway", "meteor-bridge", "mosquitto"}
 
 
+@pytest.mark.parametrize("gone", ["hub-mosquitto", "hub-thingsboard-gateway"])
 def test_an_install_notices_an_uninstall_that_came_between(
-    client: TestClient, db_session: Session, org, test_catalog, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, db_session: Session, org, test_catalog, monkeypatch: pytest.MonkeyPatch, gone: str
 ) -> None:
-    """Each Deploy of an install commits, so an uninstall can take the broker before the app is ordered."""
+    """Each Deploy of an install commits, so an uninstall can take the broker, or the app, before it is ordered."""
     organization, headers = org
     device = _device(db_session, organization)
+    if gone != "hub-mosquitto":
+        assert _install(client, organization, headers, device).status_code == 201
+        _finish(db_session)
+        bridge = _software(db_session, device, "hub-meteor-bridge")
+        bridge.sync_status, bridge.health = "in_sync", "unhealthy"  # So it is deployed again.
+        db_session.commit()
     real = DeploymentService.create_deployment
 
     def broker_goes(self, **kwargs):
         result = real(self, **kwargs)
         if "MeteorCloud Bridge" in kwargs["payload"].name:
-            row = _software(db_session, device, "hub-mosquitto")
-            row.desired_deployment_id, row.sync_status = None, "uninstalling"
-            db_session.commit()
+            # In a session of its own, as another request has.
+            with Session(db_session.get_bind()) as other:
+                row = _software(other, device, gone)
+                row.desired_deployment_id, row.sync_status = None, "uninstalling"
+                other.commit()
         return result
 
     monkeypatch.setattr(DeploymentService, "create_deployment", broker_goes)
     refused = _install(client, organization, headers, device)
     assert (refused.status_code, refused.json()["error"]["code"]) == (409, "hub_install_in_progress")
-    assert _software(db_session, device) is None
+    db_session.expire_all()
+    row = _software(db_session, device)
+    assert row is None or row.desired_deployment_id is None
     monkeypatch.setattr(DeploymentService, "create_deployment", real)
     assert _install(client, organization, headers, device).status_code == 201
 
