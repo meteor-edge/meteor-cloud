@@ -81,6 +81,13 @@ def get_current_user(
     return user
 
 
+def require_platform_admin(current_user: Annotated[User, Depends(get_current_user)]) -> User:
+    """A platform admin, checked in the database. For everything they change or that is private."""
+    if not current_user.is_superuser:
+        raise ForbiddenError("platform_admin_required", "Only platform admins can do this.")
+    return current_user
+
+
 CurrentUser = Annotated[User, Depends(get_current_user)]
 AuthService = Annotated[AuthenticationService, Depends(get_authentication_service)]
 

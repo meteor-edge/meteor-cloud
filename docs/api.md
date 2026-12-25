@@ -14,6 +14,10 @@ Internal MQTT callbacks (`/internal/mqtt/*`) are **not** operator APIs; they req
 | `GET` | `/health` |
 | `GET` | `/api/v1/health` |
 | `GET` | `/api/v1/system/services` (platform admins only): status and description of every platform service |
+| `GET` | `/api/v1/system/uptime?days=30` (platform admins only): uptime per service and UTC day (up to 90), past problems |
+| `GET`, `POST` | `/api/v1/system/alert-channels` (platform admins only): who is told when a service fails or recovers |
+| `DELETE` | `/api/v1/system/alert-channels/{id}` |
+| `POST` | `/api/v1/system/alert-channels/{id}/test`: send a test message |
 
 ## Auth (operators)
 

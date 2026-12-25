@@ -1,14 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
-import type { ServiceHealth } from "@/api/systemHealth";
+import { getSystemUptime, type ServiceHealth, type ServiceUptime } from "@/api/systemHealth";
 import { useAuth } from "@/auth/AuthContext";
 import { usePlatformAdmin } from "@/auth/usePlatformAdmin";
+import { AlertChannels } from "@/components/health/AlertChannels";
+import { PastProblems } from "@/components/health/PastProblems";
 import { ServiceStatusBadge } from "@/components/health/ServiceStatusBadge";
+import { UptimeBar } from "@/components/health/UptimeBar";
 import { byUrgency, isBroken, useSystemHealth } from "@/components/health/useSystemHealth";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { fetchHealth } from "@/lib/api";
+
+const DAYS = 30;
 
 export function HealthPage() {
   const { token } = useAuth();
@@ -42,8 +47,15 @@ function SystemHealth({ token }: { token: string }) {
     retry: false,
   });
   const health = useSystemHealth(token);
+  // Comes from the database, so the page must do without it while that is down.
+  const uptime = useQuery({
+    queryKey: ["system-uptime", token],
+    queryFn: () => getSystemUptime(token, DAYS),
+    refetchInterval: 60_000,
+    retry: false,
+  });
   const { refreshing, refresh } = useRefreshAction(() =>
-    Promise.all([server.refetch(), health.refetch()]),
+    Promise.all([server.refetch(), health.refetch(), uptime.refetch()]),
   );
   const services = byUrgency(health.data?.services ?? []);
 
@@ -81,9 +93,15 @@ function SystemHealth({ token }: { token: string }) {
             <Summary services={services} checkedAt={health.data.checked_at} />
             <ul className="divide-y divide-border rounded-lg border border-border bg-card shadow-glow">
               {services.map((service) => (
-                <ServiceRow key={service.key} service={service} />
+                <ServiceRow
+                  key={service.key}
+                  service={service}
+                  uptime={uptime.data?.services.find((item) => item.key === service.key)}
+                />
               ))}
             </ul>
+            {uptime.data && <PastProblems incidents={uptime.data.incidents} days={DAYS} />}
+            {uptime.data?.monitoring && <AlertChannels token={token} />}
           </>
         )
       )}
@@ -107,7 +125,7 @@ function Summary({ services, checkedAt }: { services: ServiceHealth[]; checkedAt
   );
 }
 
-function ServiceRow({ service }: { service: ServiceHealth }) {
+function ServiceRow({ service, uptime }: { service: ServiceHealth; uptime?: ServiceUptime }) {
   return (
     <li className="flex items-start justify-between gap-4 p-5">
       <div className="min-w-0">
@@ -126,6 +144,7 @@ function ServiceRow({ service }: { service: ServiceHealth }) {
             {service.impact}
           </p>
         )}
+        {uptime && service.status !== "off" && <UptimeBar uptime={uptime} />}
       </div>
       <ServiceStatusBadge status={service.status} />
     </li>
