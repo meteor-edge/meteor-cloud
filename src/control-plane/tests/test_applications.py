@@ -315,6 +315,7 @@ def test_deploy_refuses_a_missing_or_disabled_application(client: TestClient, db
     assert disabled.status_code == 200, disabled.text
     still = client.post(f"/api/v1/organizations/{org.id}/deployments", headers=headers, json=body)
     assert still.status_code == 422 and still.json()["error"]["code"] == "application_not_found"
+    assert "is turned off" in still.json()["error"]["message"]
 
     client.patch(
         f"/api/v1/organizations/{org.id}/applications/{app['id']}",
@@ -560,3 +561,49 @@ def test_rate_limit_is_set_cleared_and_sent_to_the_data_plane(client: TestClient
 
     for bad in ({"per_second": 0}, {"per_second": 10_001}, {"per_second": 5, "burst": 0}, {"per_second": 5, "x": 1}):
         assert client.patch(url, headers=headers, json={"rate_limit": bad}).status_code == 422, bad
+
+
+def test_applications_of_an_artifact(client: TestClient, db_session: Session) -> None:
+    """The console's on/off switch shows every application an artifact runs as, and who shares it."""
+    org, headers = _org(client, db_session)
+    base = f"/api/v1/organizations/{org.id}"
+    token = client.post(f"{base}/registration-tokens", headers=headers, json={"name": "t"}).json()["token"]
+    first = _register_device(client, token, name="pi-a", mac="aa:bb:cc:dd:ee:41")["device_id"]
+    second = _register_device(client, token, name="pi-b", mac="aa:bb:cc:dd:ee:42")["device_id"]
+    _app(client, org, headers, slug="shared")
+
+    def artifact(name: str, version: str = "1.0.0", **spec: object) -> str:
+        spec = {"container_name": "web", "image": "example/web:1", **spec}
+        return make_artifact(client, org.id, headers, name=name, version=version, kind="docker", spec=spec)["id"]
+
+    def deploy(artifact_id: str, device_id: str, **overrides: object) -> None:
+        body = {"artifact_id": artifact_id, "target": {"device_ids": [device_id]}, "overrides": overrides}
+        response = client.post(f"{base}/deployments", headers=headers, json=body)
+        assert response.status_code == 201, response.text
+
+    def found(artifact_id: str) -> dict[str, list[str]]:
+        response = client.get(f"{base}/applications/by-artifact/{artifact_id}", headers=headers)
+        assert response.status_code == 200, response.text
+        return {item["slug"]: item["other_artifacts"] for item in response.json()}
+
+    meter = artifact("team-a/meter")
+    assert found(meter) == {}  # never deployed
+    deploy(meter, first)
+    assert found(meter) == {"meter": []}
+
+    # Another artifact with the same last name part runs as the same application.
+    other = artifact("team-b/meter")
+    deploy(other, second)
+    assert found(meter) == {"meter": ["team-b/meter"]}
+    assert found(other) == {"meter": ["team-a/meter"]}
+
+    # A newer version bound elsewhere does not hide what the devices still run as.
+    newer = artifact("team-a/meter", "2.0.0", meteorcloud={"application": "shared"})
+    assert found(newer) == {"meter": ["team-b/meter"], "shared": []}
+
+    # A Deploy may name another application.
+    deploy(other, second, meteorcloud={"application": "shared"})
+    assert found(other) == {"meter": ["team-a/meter"], "shared": []}
+
+    missing = client.get(f"{base}/applications/by-artifact/{uuid.uuid4()}", headers=headers)
+    assert missing.status_code == 404
