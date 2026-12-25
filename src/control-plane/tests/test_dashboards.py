@@ -16,6 +16,7 @@ from app.audit.models import AuditEvent
 from app.authorization.models import AccessBinding, ScopeType
 from app.core.exceptions import AppError
 from app.dashboards.metrics import describe
+from app.dashboards.service import _bucket_for
 from app.devices.models import Device, DeviceGroup
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
@@ -31,6 +32,7 @@ class _FakeDataPlane:
         self.catalog: list[dict] = []
         self.more = 0
         self.silent: set[str] = set()
+        self.forgotten: set[str] = set()  # only the history knows them
         self.values: dict[str, float] = {}
         self.age = timedelta(minutes=1)
 
@@ -40,19 +42,22 @@ class _FakeDataPlane:
 
     def metrics_latest(self, *, organization_id, body):
         self.calls.append(("latest", body))
-        at = (datetime.now(UTC) - self.age).isoformat().replace("+00:00", "Z")
+        newest = datetime.fromisoformat(body["until"]) if "until" in body else datetime.now(UTC)
+        at = (newest - self.age).isoformat().replace("+00:00", "Z")
         return {
             "values": [
                 {"metric": i, "device_id": d, "value": self.values.get(d, 10.0) + i, "at": at}
                 for i in range(len(body["metrics"]))
                 for d in body["device_ids"]
-                if d not in self.silent
+                if d not in self.silent and ("until" in body or d not in self.forgotten)
             ]
         }
 
     def metrics_query(self, *, organization_id, body):
         self.calls.append(("query", body))
         point = {"t": body["start"], "avg": 5.0, "min": 1.0, "max": 9.0, "count": 3}
+        if body["combine"]:
+            point["devices"] = len(body["device_ids"])
         devices = [""] if body["combine"] else body["device_ids"]
         return {
             "bucket_seconds": 900,
@@ -60,6 +65,10 @@ class _FakeDataPlane:
                 {"metric": i, "device_id": d, "points": [point]} for i in range(len(body["metrics"])) for d in devices
             ],
         }
+
+    def metric_retention(self):
+        self.calls.append(("retention", {}))
+        return {"device_days": 730, "device_minute_days": 30, "app_days": 0}
 
     def last(self, kind: str) -> dict:
         return next(body for name, body in reversed(self.calls) if name == kind)
@@ -152,9 +161,7 @@ def test_dashboard_lifecycle_and_conflicts(world: _World) -> None:
 
     assert world.client.delete(url, headers=world.headers).status_code == 204
     assert world.client.get(url, headers=world.headers).status_code == 404
-    actions = set(
-        world.session.scalars(select(AuditEvent.action).where(AuditEvent.resource_type == "dashboard")).all()
-    )
+    actions = set(world.session.scalars(select(AuditEvent.action).where(AuditEvent.resource_type == "dashboard")).all())
     assert actions == {"dashboard.create", "dashboard.update", "dashboard.delete"}
 
 
@@ -225,7 +232,8 @@ def test_line_panel_follows_the_dashboard_device(world: _World) -> None:
     assert world.data({}).json()["error"]["code"] == "device_required"
     body = world.data({}, device_id=device, range="7d").json()
     assert body["bucket_seconds"] == 900 and body["devices_total"] == 1
-    assert body["metrics"] == [{"label": "CPU usage", "unit": "%", "application_name": ""}]
+    metric = {"label": "CPU usage", "unit": "%", "application_name": ""}
+    assert body["metrics"] == [{**metric, "aggregate": None, "highest": None, "lowest": None}]
     assert body["series"][0]["device_name"] == "press-1" and body["series"][0]["points"][0]["avg"] == 5.0
     query = world.plane.last("query")
     assert query["bucket"] == "1h" and query["combine"] is False and query["device_ids"] == [device]
@@ -247,6 +255,87 @@ def test_line_panel_shows_reporting_devices_up_to_the_limit(world: _World) -> No
     body = world.data({"devices": {"mode": "all"}, "combine": True}).json()
     assert body["devices_shown"] == 24 and len(world.plane.last("query")["device_ids"]) == 24
     assert body["series"][0]["device_id"] is None
+
+
+POWER = {"source": "device", "name": "power_kw"}
+
+
+def test_a_dashboard_shows_a_group_as_one(world: _World) -> None:
+    line = world.group("Line 1")
+    a, b, c = (world.device(n, line) for n in ("Alpha", "beta", "Gamma"))
+    world.device("elsewhere")
+    world.plane.values = {a: 20.0, b: 90.0, c: 40.0}
+    group = {"device_group_id": str(line.id)}
+
+    body = world.data({}, **group).json()
+    assert body["devices_total"] == 3 and len(body["series"]) == 1
+    point = body["series"][0]["points"][0]
+    assert body["metrics"][0]["aggregate"] == "average" and (point["min"], point["avg"], point["max"]) == (1, 5, 9)
+    assert body["metrics"][0]["highest"] == {"device_id": b, "device_name": "beta", "value": 90.0}
+    assert body["metrics"][0]["lowest"]["device_name"] == "Alpha"
+
+    # Asked for something else, that is the line; it has no band.
+    for show, line_at, number in (("highest", 9, 90), ("lowest", 1, 20)):
+        point = world.data({}, show=show, **group).json()["series"][0]["points"][0]
+        assert (point["min"], point["avg"], point["max"]) == (line_at,) * 3
+        assert world.data({"type": "number"}, show=show, **group).json()["value"]["value"] == number
+    each = world.data({}, show="each", **group).json()
+    assert len(each["series"]) == 3 and each["metrics"][0]["aggregate"] is None
+    # The person's choice wins over the panel's, which wins over what suits the metric.
+    assert world.data({"aggregate": "lowest"}, **group).json()["metrics"][0]["aggregate"] == "lowest"
+    assert world.data({"aggregate": "lowest"}, show="highest", **group).json()["metrics"][0]["aggregate"] == "highest"
+    # All devices at once, and one device as before.
+    assert world.data({}, all_devices=True).json()["devices_total"] == 4
+    assert world.data({}, device_id=a, show="total").json()["metrics"][0]["aggregate"] is None
+
+
+def test_totals_only_where_they_mean_something(world: _World) -> None:
+    line = world.group("Line 1")
+    ids = [world.device(n, line) for n in ("a", "b")]
+    group = {"device_group_id": str(line.id)}
+    world.plane.values = {ids[0]: 2.0, ids[1]: 3.0}
+    # kW adds up by itself; % does not even when asked.
+    body = world.data({"metrics": [POWER, CPU]}, show="total", **group).json()
+    assert [m["aggregate"] for m in body["metrics"]] == ["total", "average"]
+    assert [s["points"][0]["avg"] for s in body["series"]] == [10.0, 5.0]  # 5 on each of 2 devices
+    body = world.data({"type": "number", "metrics": [POWER]}, range="1h", **group).json()
+    assert body["metrics"][0]["aggregate"] == "total" and body["value"]["value"] == 5.0
+
+
+def test_too_many_lines_keep_the_devices_that_stand_out(world: _World) -> None:
+    ids = [world.device(f"press-{i:02}") for i in range(12)]
+    world.plane.values = {d: float(i) for i, d in enumerate(ids)}
+    body = world.data({}, all_devices=True, show="each").json()
+    assert (body["devices_reporting"], body["devices_shown"]) == (12, 8)
+    assert [s["device_name"] for s in body["series"]] == [f"press-{i:02}" for i in range(4, 12)]
+
+
+def test_a_dashboard_opens_on_a_group(world: _World) -> None:
+    line1, line2 = world.group("Line 1"), world.group("Line 2")
+    device = world.device("press-1", line1)
+    url = f"{world.url}/dashboards"
+    body = {"name": "Line", "panels": [], "default_device_group_id": str(line1.id)}
+    saved = world.client.post(url, headers=world.headers, json=body).json()
+    assert saved["default_device_group_id"] == str(line1.id) and saved["default_all_devices"] is False
+    both = world.client.post(url, headers=world.headers, json={**body, "default_device_id": device})
+    assert both.status_code == 422
+    gone = world.client.post(url, headers=world.headers, json={**body, "default_device_group_id": str(uuid.uuid4())})
+    assert gone.status_code == 404
+    assert world.data({}, device_id=device, all_devices=True).status_code == 422
+    # Someone limited to another group renames it: the group they can't see stays.
+    scoped = world.member(OrganizationRole.DEVELOPER, "scoped@example.com", line2)
+    change = {**body, "name": "Renamed", "version": 1}
+    assert world.client.put(f"{url}/{saved['id']}", headers=scoped, json=change).status_code == 200
+    refused = world.client.post(url, headers=scoped, json=body)
+    assert refused.status_code == 403
+    change = {"name": "Line", "panels": [], "default_all_devices": True, "version": 2}
+    after = world.client.put(f"{url}/{saved['id']}", headers=world.headers, json=change).json()
+    assert after["default_device_group_id"] is None and after["default_all_devices"] is True
+    # The metric list of a group.
+    params = {"device_group_id": str(line1.id)}
+    assert world.client.get(f"{world.url}/metrics", headers=world.headers, params=params).status_code == 200
+    assert world.plane.last("catalog")["device_ids"] == [device]
+    assert world.client.get(f"{world.url}/metrics", headers=scoped, params=params).status_code == 403
 
 
 def test_number_and_table_panels(world: _World) -> None:
@@ -419,7 +508,7 @@ def test_a_number_is_shown_even_when_its_trend_fails(world: _World) -> None:
 def test_no_database_connection_is_held_during_data_plane_calls(world: _World, db_session: Session) -> None:
     world.device("press-1")
     held = []
-    for name in ("metric_catalog", "metrics_latest", "metrics_query"):
+    for name in ("metric_catalog", "metrics_latest", "metrics_query", "metric_retention"):
         call = getattr(world.plane, name)
 
         def spy(call=call, **kwargs):
@@ -429,4 +518,80 @@ def test_no_database_connection_is_held_during_data_plane_calls(world: _World, d
         setattr(world.plane, name, spy)
     assert world.data({"devices": {"mode": "all"}}).status_code == 200
     assert world.client.get(f"{world.url}/metrics", headers=world.headers).status_code == 200
-    assert held == [False, False, False]
+    assert world.client.get(f"{world.url}/metrics/retention", headers=world.headers).status_code == 200
+    assert held == [False, False, False, False]
+
+
+def test_a_chosen_range_reads_the_past(world: _World) -> None:
+    device = world.device("press-1")
+    body = world.data(
+        {"type": "number"}, device_id=device, start="2026-11-01T00:00:00+01:00", end="2026-11-08T00:00:00+01:00"
+    ).json()
+    assert body["range"] is None and body["start"] == "2026-10-31T23:00:00Z" and body["end"] == "2026-11-07T23:00:00Z"
+    assert body["value"]["at"] == "2026-11-07T22:59:00Z"
+    latest, query = world.plane.last("latest"), world.plane.last("query")
+    assert latest["since"] == query["start"] == "2026-10-31T23:00:00Z"
+    assert latest["until"] == query["end"] == "2026-11-07T23:00:00Z"
+    assert query["bucket"] == "1h"
+    # A range that ends now takes the newest value there is.
+    world.data({}, device_id=device)
+    assert "until" not in world.plane.last("latest")
+
+
+def test_a_chosen_range_never_ends_in_the_future(world: _World) -> None:
+    device, now = world.device("press-1"), datetime.now(UTC)
+    ends = {"start": (now - timedelta(hours=5)).isoformat(), "end": (now + timedelta(hours=5)).isoformat()}
+    body = world.data({}, device_id=device, **ends).json()
+    assert datetime.fromisoformat(body["end"]) <= datetime.now(UTC)
+    ends["start"] = (now + timedelta(hours=1)).isoformat()
+    refused = world.data({}, device_id=device, **ends)
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "range_in_future"
+
+
+def test_a_range_up_to_now_reads_the_history_only_for_silent_devices(world: _World) -> None:
+    ids = [world.device("press-1"), world.device("press-2")]
+    now = datetime.now(UTC)
+    ends = {"start": (now - timedelta(days=300)).isoformat(), "end": (now + timedelta(hours=5)).isoformat()}
+    panel = {"type": "table", "devices": {"mode": "all"}}
+    world.data(panel, **ends)
+    assert [("until" in body) for kind, body in world.plane.calls if kind == "latest"] == [False]
+    # The newest values no longer hold a device that went silent long ago; its history does.
+    world.plane.forgotten, world.plane.calls = {ids[1]}, []
+    rows = world.data(panel, **ends).json()["rows"]
+    assert {row["device_id"] for row in rows} == set(ids)
+    newest, history = (body for kind, body in world.plane.calls if kind == "latest")
+    assert "until" not in newest and "until" in history and history["device_ids"] == [ids[1]]
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        {"start": "2026-11-01T00:00:00Z"},
+        {"start": "2026-11-02T00:00:00Z", "end": "2026-11-01T00:00:00Z"},
+        {"start": "2026-11-01T00:00:00", "end": "2026-11-02T00:00:00"},  # whose midnight?
+        {"range": "7d", "start": "2026-11-01T00:00:00Z", "end": "2026-11-02T00:00:00Z"},
+        {"start": "1926-11-01T00:00:00Z", "end": "2026-11-02T00:00:00Z"},
+    ],
+)
+def test_bad_ranges_are_refused(world: _World, window: dict) -> None:
+    assert world.data({}, device_id=world.device("press-1"), **window).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("days", "bucket"),
+    [(1, "15m"), (3, "30m"), (7, "1h"), (15, "2h"), (30, "6h"), (180, "1d"), (181, "2d"), (730, "5d")],
+)
+def test_a_chart_has_a_readable_number_of_points(days: int, bucket: str) -> None:
+    assert _bucket_for(timedelta(days=days)) == bucket
+
+
+def test_metric_retention(world: _World) -> None:
+    url = f"{world.url}/metrics/retention"
+    # The data plane says 0 for "kept forever".
+    assert world.client.get(url, headers=world.headers).json() == {
+        "device_days": 730,
+        "device_minute_days": 30,
+        "app_days": None,
+    }
+    create_user(world.session, email="other@example.com")
+    assert world.client.get(url, headers=auth_header(world.client, "other@example.com")).status_code == 404

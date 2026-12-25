@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -6,27 +6,37 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   deleteDashboard,
   getDashboard,
+  getMetricRetention,
   updateDashboard,
   type Dashboard,
   type Panel,
 } from "@/api/dashboards";
-import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
+import { DashboardRangePicker } from "@/components/dashboards/DashboardRangePicker";
 import { PanelEditor } from "@/components/dashboards/PanelEditor";
 import { PanelView } from "@/components/dashboards/PanelView";
-import { DevicePicker } from "@/components/fleet/DevicePicker";
-import { RangePicker } from "@/components/fleet/DeviceTelemetryCharts";
+import { ScopePicker } from "@/components/dashboards/ScopePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
+import { keptFor, rangeFromParams, rangeToParams } from "@/lib/dashboardRange";
+import {
+  defaultScope,
+  scopeDefaults,
+  scopeFromParams,
+  scopeToParams,
+  showFromParams,
+  type DashboardScope,
+} from "@/lib/dashboardScope";
 import { MAX_PANELS } from "@/lib/dashboards";
 import { canEditRules, canManageDashboards } from "@/lib/permissions";
 import { errorText, useOrgRole } from "@/pages/rules/shared";
 
-const RANGES: TelemetryRange[] = ["1h", "6h", "24h", "7d", "30d"];
+// How far back the date pickers go while the server has not said how long data is kept.
+const KEPT_AT_LEAST = { days: 30, text: "You can go back 30 days." };
 
 const iconClass =
   "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
@@ -97,7 +107,7 @@ export function DashboardPage() {
   const queryClient = useQueryClient();
   const role = useOrgRole(organizationId);
   const canManage = canManageDashboards(role);
-  // Device and range live in the address, so a link shows someone else the same view.
+  // Devices and range live in the address, so a link shows someone else the same view.
   const [params, setParams] = useSearchParams();
   const queryKey = ["dashboard", organizationId, dashboardId, token];
   const dashboard = useQuery({
@@ -105,23 +115,26 @@ export function DashboardPage() {
     queryFn: () => getDashboard(token!, organizationId, dashboardId),
     enabled: Boolean(token && organizationId && dashboardId),
   });
+  const retention = useQuery({
+    queryKey: ["metric-retention", organizationId, token],
+    queryFn: () => getMetricRetention(token!, organizationId),
+    enabled: Boolean(token && organizationId),
+    staleTime: 3_600_000,
+  });
   const { refreshing, refresh } = useRefreshAction(() =>
     queryClient.invalidateQueries({ queryKey: ["panel-data", organizationId] }),
   );
-  const setParam = (key: string, value: string) =>
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        next.set(key, value);
-        return next;
-      },
-      { replace: true },
-    );
 
   // The copy being edited, with the version it started from. null: just looking.
   const [draft, setDraft] = useState<Dashboard | null>(null);
+  // What the edited dashboard opens on, kept apart while a group is still to be chosen.
+  const [draftScope, setDraftScope] = useState<DashboardScope | null>(null);
   const [editing, setEditing] = useState<Panel | "new" | null>(null);
   const saved = dashboard.data;
+  const edit = (dashboard: Dashboard | null) => {
+    setDraft(dashboard);
+    setDraftScope(null);
+  };
   const change = (values: Partial<Dashboard>) =>
     setDraft((current) => current && { ...current, ...values });
   const dirty = Boolean(draft && saved && JSON.stringify(draft) !== JSON.stringify(saved));
@@ -154,12 +167,14 @@ export function DashboardPage() {
         name: edited.name.trim(),
         panels: edited.panels,
         default_device_id: edited.default_device_id,
+        default_device_group_id: edited.default_device_group_id,
+        default_all_devices: edited.default_all_devices,
         version: edited.version,
       }),
     onSuccess: (stored) => {
       queryClient.setQueryData(queryKey, stored);
       void queryClient.invalidateQueries({ queryKey: ["dashboards", organizationId] });
-      setDraft(null);
+      edit(null);
     },
   });
   const remove = useMutation({
@@ -175,14 +190,14 @@ export function DashboardPage() {
   function stopEditing() {
     if (dirty && !window.confirm("Leave without saving your changes?")) return;
     save.reset();
-    setDraft(null);
+    edit(null);
   }
 
   async function loadNewest() {
     const { data: newest } = await dashboard.refetch();
     if (!newest) return;
     save.reset();
-    setDraft(newest);
+    edit(newest);
   }
 
   function savePanel(panel: Panel) {
@@ -205,12 +220,14 @@ export function DashboardPage() {
   }
 
   const data = draft ?? saved;
-  const range = RANGES.find((r) => r === params.get("range")) ?? "24h";
-  // An empty `device` means cleared on purpose, not "use the default".
-  const deviceId = draft
-    ? draft.default_device_id
-    : (params.get("device") ?? saved?.default_device_id) || null;
-  const usesDevice = data?.panels.some((p) => p.devices.mode === "dashboard") ?? false;
+  const range = useMemo(() => rangeFromParams(params), [params]);
+  const scope = draft
+    ? (draftScope ?? defaultScope(draft))
+    : (scopeFromParams(params) ?? defaultScope(saved));
+  const show = showFromParams(params);
+  const followed = data?.panels.some((p) => p.devices.mode === "dashboard") ?? false;
+  // From a group to one of its devices, on the same dashboard.
+  const deviceLink = (id: string) => `?${scopeToParams(params, { mode: "device", id })}`;
 
   return (
     <section className="mx-auto max-w-6xl space-y-6">
@@ -249,9 +266,15 @@ export function DashboardPage() {
               spinning={refreshing}
               onClick={() => void refresh()}
             />
-            <RangePicker value={range} onChange={(value) => setParam("range", value)} />
+            <DashboardRangePicker
+              value={range}
+              kept={retention.data ? keptFor(retention.data, data?.panels ?? []) : KEPT_AT_LEAST}
+              onChange={(value) =>
+                setParams((current) => rangeToParams(current, value), { replace: true })
+              }
+            />
             {canManage && saved && !draft && (
-              <Button type="button" variant="secondary" onClick={() => setDraft(saved)}>
+              <Button type="button" variant="secondary" onClick={() => edit(saved)}>
                 Edit
               </Button>
             )}
@@ -263,7 +286,7 @@ export function DashboardPage() {
                 <Button
                   type="button"
                   disabled={!draft.name.trim() || save.isPending}
-                  onClick={() => (dirty ? save.mutate(draft) : setDraft(null))}
+                  onClick={() => (dirty ? save.mutate(draft) : edit(null))}
                 >
                   Save
                 </Button>
@@ -302,23 +325,34 @@ export function DashboardPage() {
 
       {data && token && (
         <>
-          {usesDevice && (
+          {followed && (
             <div className="relative z-10 flex flex-wrap items-start gap-3">
-              <span className="pt-1 text-sm text-muted-foreground">
-                {draft ? "Device shown first" : "Device"}
-              </span>
-              <div className="min-w-0 max-w-md flex-1">
-                <DevicePicker
+              {draft && <span className="pt-1.5 text-sm text-muted-foreground">Opens on</span>}
+              <div className="min-w-0 flex-1">
+                <ScopePicker
                   token={token}
                   organizationId={organizationId}
-                  label="Device shown on this dashboard"
-                  single
-                  compact
-                  value={deviceId ? [deviceId] : []}
-                  onChange={(ids) =>
-                    draft
-                      ? change({ default_device_id: ids[0] ?? null })
-                      : setParam("device", ids[0] ?? "")
+                  label={draft ? "What the dashboard opens on" : "What the dashboard shows"}
+                  value={scope}
+                  onChange={(next) => {
+                    if (draft) {
+                      setDraftScope(next);
+                      change(scopeDefaults(next));
+                    } else {
+                      setParams((current) => scopeToParams(current, next), { replace: true });
+                    }
+                  }}
+                  show={show}
+                  onShow={(next) =>
+                    setParams(
+                      (current) => {
+                        const changed = new URLSearchParams(current);
+                        if (next) changed.set("show", next);
+                        else changed.delete("show");
+                        return changed;
+                      },
+                      { replace: true },
+                    )
                   }
                 />
               </div>
@@ -332,7 +366,7 @@ export function DashboardPage() {
                   type="button"
                   className="mt-4"
                   onClick={() => {
-                    if (!draft) setDraft(data);
+                    if (!draft) edit(data);
                     setEditing("new");
                   }}
                 >
@@ -349,7 +383,9 @@ export function DashboardPage() {
                   token={token}
                   organizationId={organizationId}
                   panel={panel}
-                  deviceId={deviceId}
+                  scope={scope}
+                  show={show}
+                  deviceLink={draft ? null : deviceLink}
                   range={range}
                   canCreateAlert={canEditRules(role)}
                   actions={
@@ -407,7 +443,7 @@ export function DashboardPage() {
               token={token}
               organizationId={organizationId}
               panel={editing === "new" ? undefined : editing}
-              deviceId={deviceId}
+              scope={scope}
               range={range}
               onSave={savePanel}
               onClose={() => setEditing(null)}

@@ -110,6 +110,7 @@ export function MetricChart({
   end,
   bucketSeconds,
   range,
+  current,
 }: {
   spec: MetricSpec;
   series: TelemetrySeries;
@@ -117,6 +118,8 @@ export function MetricChart({
   end: string;
   bucketSeconds: number;
   range: TelemetryRange;
+  /** The newest value itself. Without it, the average of the newest bucket stands in. */
+  current?: number | null;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const points = series.points;
@@ -129,7 +132,8 @@ export function MetricChart({
     [points, t0, t1, domain[0], domain[1], bucketSeconds],
   );
   const latest = points.length ? points[points.length - 1] : null;
-  const peak = points.reduce((m, p) => Math.max(m, p.max), -Infinity);
+  const newest = current ?? latest?.avg ?? 0;
+  const peak = points.reduce((m, p) => Math.max(m, p.max), current ?? -Infinity);
 
   const line = (seg: TelemetryPoint[]) =>
     seg
@@ -175,7 +179,7 @@ export function MetricChart({
           {latest ? (
             <>
               <span className="text-base font-semibold text-foreground">
-                {formatValue(latest.avg, spec)}
+                {formatValue(newest, spec)}
               </span>{" "}
               latest · peak {formatValue(peak, spec)}
             </>
@@ -209,7 +213,7 @@ export function MetricChart({
             role="img"
             aria-label={
               latest
-                ? `${spec.label} over the last ${range}: latest ${formatValue(latest.avg, spec)}, peak ${formatValue(peak, spec)}`
+                ? `${spec.label} over the last ${range}: latest ${formatValue(newest, spec)}, peak ${formatValue(peak, spec)}`
                 : `${spec.label}: no data in the last ${range}`
             }
           >
@@ -325,17 +329,24 @@ export function MetricChart({
 export function RangePicker({
   value,
   onChange,
+  longestDays = null,
 }: {
-  value: TelemetryRange;
+  /** null: none of them. */
+  value: TelemetryRange | null;
   onChange: (range: TelemetryRange) => void;
+  /** Leaves out ranges of more days than this. */
+  longestDays?: number | null;
 }) {
+  const ranges = RANGES.filter(
+    (r) => longestDays === null || !r.value.endsWith("d") || parseInt(r.value) <= longestDays,
+  );
   return (
     <div
       role="radiogroup"
       aria-label="Time range"
       className="inline-flex rounded-md border border-border bg-field p-0.5"
     >
-      {RANGES.map((r) => (
+      {ranges.map((r) => (
         <button
           key={r.value}
           type="button"

@@ -22,6 +22,11 @@ vi.mock("@/api/dashboards", () => ({
   listDashboards: vi.fn(async () => []),
   getDashboard: vi.fn(),
   getPanelData: vi.fn(),
+  getMetricRetention: vi.fn(async () => ({
+    device_days: 730,
+    device_minute_days: 30,
+    app_days: 90,
+  })),
   createDashboard: vi.fn(),
   updateDashboard: vi.fn(),
   deleteDashboard: vi.fn(async () => undefined),
@@ -65,6 +70,8 @@ const stored: api.Dashboard = {
     newPanel({ id: "b", title: "Second", metrics: [cpu], type: "table" }),
   ],
   default_device_id: "dev-1",
+  default_device_group_id: null,
+  default_all_devices: false,
   version: 4,
   created_at: "2026-12-25T10:00:00Z",
   updated_at: "2026-12-25T10:00:00Z",
@@ -114,7 +121,16 @@ beforeEach(() => {
     start: "2026-12-24T12:00:00Z",
     end: "2026-12-25T12:00:00Z",
     bucket_seconds: 300,
-    metrics: [{ label: "Metric", unit: "", application_name: "" }],
+    metrics: [
+      {
+        label: "Metric",
+        unit: "",
+        application_name: "",
+        aggregate: null,
+        highest: null,
+        lowest: null,
+      },
+    ],
     devices_total: 1,
     devices_reporting: 0,
     devices_shown: 0,
@@ -140,8 +156,33 @@ describe("editing a dashboard", () => {
       name: "Boilers",
       panels: [stored.panels[1]],
       default_device_id: "dev-1",
+      default_device_group_id: null,
+      default_all_devices: false,
       version: 4,
     });
+  });
+
+  it("can be made to open on a group", async () => {
+    open("/dash-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Device group" }));
+    await screen.findByRole("option", { name: "Hall A" });
+    fireEvent.change(screen.getByRole("combobox", { name: /opens on: group/ }), {
+      target: { value: "grp-1" },
+    });
+    click("Save");
+    await waitFor(() =>
+      expect(api.updateDashboard).toHaveBeenCalledWith(
+        "test-token",
+        "org-1",
+        "dash-1",
+        expect.objectContaining({
+          default_device_id: null,
+          default_device_group_id: "grp-1",
+          default_all_devices: false,
+        }),
+      ),
+    );
   });
 
   it("asks before dropping changes", async () => {
@@ -195,6 +236,9 @@ describe("editing a dashboard", () => {
     await dialog.findByRole("option", { name: "Hall A" });
     fireEvent.change(dialog.getByLabelText("Device group"), { target: { value: "grp-1" } });
     fireEvent.click(dialog.getByLabelText(/One line for all devices/));
+    fireEvent.change(dialog.getByLabelText("How devices are combined"), {
+      target: { value: "highest" },
+    });
     fireEvent.change(dialog.getByLabelText("Title"), { target: { value: "Hall A" } });
     click("Add panel", dialog);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -208,6 +252,7 @@ describe("editing a dashboard", () => {
       metrics: [temp],
       devices: { mode: "group", device_ids: [], device_group_id: "grp-1" },
       combine: true,
+      aggregate: "highest",
       sort: "highest",
       unit: null,
       width: 1,
@@ -254,6 +299,31 @@ describe("a new dashboard", () => {
     expect(body.name).toBe("Heating app");
     expect(body.default_device_id).toBe("dev-1");
     expect(body.panels.map((p) => [p.metrics, p.devices.mode])).toEqual([[[temp], "dashboard"]]);
+  });
+
+  it("starts from a group, with the devices that stand out first", async () => {
+    open("?new=1");
+    fireEvent.click(await screen.findByRole("radio", { name: "Device group" }));
+    await screen.findByRole("option", { name: "Hall A" });
+    fireEvent.change(screen.getByRole("combobox", { name: /group/ }), {
+      target: { value: "grp-1" },
+    });
+    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("Heating app"));
+    expect(api.listMetrics).toHaveBeenLastCalledWith(
+      "test-token",
+      "org-1",
+      expect.objectContaining({ groupId: "grp-1", deviceId: null }),
+    );
+    click("Create dashboard");
+    await waitFor(() => expect(api.createDashboard).toHaveBeenCalled());
+    const body = vi.mocked(api.createDashboard).mock.calls[0][2];
+    expect(body.default_device_group_id).toBe("grp-1");
+    expect(body.default_device_id).toBeNull();
+    expect(body.panels.map((p) => [p.type, p.devices.mode])).toEqual([
+      ["table", "dashboard"],
+      ["line", "dashboard"],
+      ["line", "dashboard"],
+    ]);
   });
 
   it("starts with device health on a device", async () => {

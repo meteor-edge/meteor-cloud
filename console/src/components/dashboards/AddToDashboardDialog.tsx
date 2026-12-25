@@ -58,6 +58,8 @@ export function AddToDashboardDialog({
           name: name.trim(),
           panels,
           default_device_id: deviceId,
+          default_device_group_id: null,
+          default_all_devices: false,
         });
       }
       const append = async () => {
@@ -66,6 +68,8 @@ export function AddToDashboardDialog({
           name: current.name,
           panels: [...current.panels, ...panels],
           default_device_id: current.default_device_id,
+          default_device_group_id: current.default_device_group_id,
+          default_all_devices: current.default_all_devices,
           version: current.version,
         });
       };

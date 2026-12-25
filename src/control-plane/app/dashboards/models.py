@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import ForeignKey, Index, Integer, String, text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,6 +27,13 @@ class Dashboard(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # The device shown first by panels that follow the dashboard's device picker.
     default_device_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True
+    )
+    # Or a group, or all devices. At most one of the three is set.
+    default_device_group_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("device_groups.id", ondelete="SET NULL"), nullable=True
+    )
+    default_all_devices: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     # Goes up with every save, so two people editing do not overwrite each other.
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))

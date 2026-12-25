@@ -48,3 +48,16 @@ def describe(source: str, name: str) -> tuple[str, str]:
         words = words[:-1]
     label = " ".join(words) or name
     return label[0].upper() + label[1:], unit
+
+
+# Units whose values add up across devices to something people ask for.
+_TOTAL_BY_DEFAULT = {"W", "kW", "kWh"}
+# Units of a level or a rate of one machine: the sum of 40 °C and 50 °C says nothing.
+_NO_TOTAL = {"%", "°C", "°F", "Hz", "V", "dBm", "ppm", "bar", "hPa", "lx", "ms", "s"}
+
+
+def aggregate_for(unit: str, asked: str | None) -> str:
+    """How several devices become one value: as asked, where that means something."""
+    if asked is None:
+        return "total" if unit in _TOTAL_BY_DEFAULT else "average"
+    return "average" if asked == "total" and unit in _NO_TOTAL else asked

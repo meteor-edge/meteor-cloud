@@ -2,6 +2,15 @@ import { ApiError, apiRequest, type ApiErrorBody } from "@/api/http";
 import { resolveApiBaseUrl } from "@/lib/apiBase";
 import type { TelemetryRange, TelemetrySeries } from "@/api/fleet/telemetry";
 
+/** A numeric field, as people read it, with its newest value in the range. */
+export type AppMetric = {
+  name: string;
+  label: string;
+  unit: string;
+  value: number | null;
+  at: string | null;
+};
+
 export type AppStream = {
   application_id: string;
   /** Slug the events were sent with. */
@@ -10,6 +19,8 @@ export type AppStream = {
   application_name: string;
   stream: string;
   fields: string[];
+  /** Absent from a control plane before this one. */
+  metrics?: AppMetric[];
   more_fields: number;
   last_seen: string;
 };

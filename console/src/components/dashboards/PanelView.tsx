@@ -3,11 +3,18 @@ import { useQuery } from "@tanstack/react-query";
 import { BellPlus, Download } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { getPanelData, type Panel, type PanelData } from "@/api/dashboards";
-import type { TelemetryRange } from "@/api/fleet/telemetry";
+import {
+  getPanelData,
+  type DashboardRange,
+  type Panel,
+  type PanelData,
+  type PanelMetric,
+} from "@/api/dashboards";
 import { ApiError } from "@/api/http";
 import { Loading } from "@/components/ui/loading";
-import { chartGroups, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
+import { formatRange, isOver, rangeRequest } from "@/lib/dashboardRange";
+import { chartGroups, combinedName, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
+import { isChosen, scopeRequest, type DashboardScope, type Show } from "@/lib/dashboardScope";
 import { createAlertLink } from "@/lib/telemetry";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
@@ -16,7 +23,7 @@ import { LineChart } from "./LineChart";
 const iconClass =
   "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-function saveCsv(data: PanelData, title: string) {
+function saveCsv(data: PanelData, title: string, range: DashboardRange) {
   const url = URL.createObjectURL(new Blob([panelCsv(data)], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
@@ -25,7 +32,7 @@ function saveCsv(data: PanelData, title: string) {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "") || "panel"
-  }-${data.range}.csv`;
+  }-${typeof range === "string" ? range : `${range.from}-to-${range.to}`}.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -38,17 +45,74 @@ function Message({ children }: { children: ReactNode }) {
   );
 }
 
-/** Which devices the panel leaves out, when it does. */
+/** The two ends of a group: where to look next. */
+function Extremes({
+  metric,
+  linkTo,
+}: {
+  metric: PanelMetric;
+  linkTo: ((deviceId: string) => string) | null;
+}) {
+  // Nobody stands out when all have the same value.
+  if (!metric.highest || !metric.lowest || metric.highest.value === metric.lowest.value) {
+    return null;
+  }
+  return (
+    <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {[
+        { label: "Highest", device: metric.highest },
+        { label: "Lowest", device: metric.lowest },
+      ].map(({ label, device }) => (
+        <span key={label} className="inline-flex min-w-0 max-w-full gap-1">
+          {label}
+          {linkTo ? (
+            <Link
+              className="min-w-0 truncate text-link hover:underline"
+              to={linkTo(device.device_id)}
+              title={device.device_name}
+            >
+              {device.device_name}
+            </Link>
+          ) : (
+            <span className="min-w-0 truncate" title={device.device_name}>
+              {device.device_name}
+            </span>
+          )}
+          <span className="shrink-0 tabular-nums text-foreground">
+            {formatReading(device.value, metric.unit)}
+          </span>
+        </span>
+      ))}
+    </p>
+  );
+}
+
+/** What single devices report: an alert watches each of them, never their total. */
+function alertPoints(data: PanelData | undefined) {
+  const series = data?.series.find((s) => s.metric === 0);
+  const { aggregate, highest } = data?.metrics[0] ?? {};
+  if (!series || !highest || (aggregate !== "total" && aggregate !== "lowest")) {
+    return series?.points;
+  }
+  const { value } = highest;
+  return [{ ...series.points[0], avg: value, min: value, max: value }];
+}
+
+/** How devices were combined, and which the panel leaves out. */
 function Coverage({ panel, data }: { panel: Panel; data: PanelData }) {
   const parts: string[] = [];
+  const combined = data.metrics.filter((m) => m.aggregate);
+  const same = new Set(combined.map((m) => m.aggregate)).size === 1;
   if (data.devices_shown < data.devices_reporting) {
     parts.push(
-      `Showing ${data.devices_shown} of ${data.devices_reporting} devices${panel.type === "line" ? ". Combine them into one line to cover all." : ""}`,
+      `Showing ${data.devices_shown} of ${data.devices_reporting} devices${panel.type === "line" ? `, the ${panel.sort} ones` : ""}`,
     );
-  } else if (panel.type === "number" && data.devices_reporting > 1) {
-    parts.push(`Average of ${data.devices_reporting} devices`);
-  } else if (panel.type === "line" && panel.combine && data.devices_reporting > 1) {
-    parts.push(`${data.devices_reporting} devices. The band runs from the lowest to the highest.`);
+  } else if (combined.length > 0) {
+    // Panels with several metrics name each line instead.
+    if (same) parts.push(combinedName(combined[0].aggregate, data.devices_reporting));
+    if (panel.type === "line" && data.series.length === 1 && combined[0].aggregate === "average") {
+      parts.push("The band runs from the lowest to the highest");
+    }
   }
   const silent = data.devices_total - data.devices_reporting;
   if (silent > 0) {
@@ -67,7 +131,7 @@ function DataTable({ data }: { data: PanelData }) {
         <table className="w-full text-left tabular-nums">
           <thead>
             <tr>
-              {["Time", "Line", "Average", "Lowest", "Highest"].map((head) => (
+              {["Time", "Line", "Value", "Lowest", "Highest"].map((head) => (
                 <th key={head} className="py-1 pr-3 font-medium">
                   {head}
                 </th>
@@ -99,19 +163,29 @@ function DataTable({ data }: { data: PanelData }) {
 
 function PanelBody({
   data,
+  range,
   panel,
   organizationId,
 }: {
   data: PanelData;
+  range: DashboardRange;
   panel: Panel;
   organizationId: string;
 }) {
   const groups = useMemo(() => chartGroups(data), [data]);
+  const period = typeof range === "string" ? `the last ${range}` : formatRange(range);
+  const nothing = (
+    <Message>
+      {typeof range === "string"
+        ? `Nothing was reported in ${period}. Try a longer range.`
+        : `There is no data for ${period}.`}
+    </Message>
+  );
   if (data.devices_total === 0) {
     return <Message>No devices to show here.</Message>;
   }
   if (data.devices_reporting === 0) {
-    return <Message>Nothing was reported in the last {data.range}. Try a longer range.</Message>;
+    return nothing;
   }
   if (panel.type === "table") {
     return (
@@ -172,7 +246,7 @@ function PanelBody({
         start={data.start}
         end={data.end}
         bucketSeconds={data.bucket_seconds}
-        range={data.range}
+        period={period}
       />
     </div>
   ));
@@ -194,11 +268,7 @@ function PanelBody({
       </div>
     );
   }
-  return charts.length ? (
-    <div className="space-y-5">{charts}</div>
-  ) : (
-    <Message>Nothing was reported in the last {data.range}. Try a longer range.</Message>
-  );
+  return charts.length ? <div className="space-y-5">{charts}</div> : nothing;
 }
 
 /** One panel: loads its own data, so a slow or broken panel never holds up the others. */
@@ -206,7 +276,9 @@ export function PanelView({
   token,
   organizationId,
   panel,
-  deviceId,
+  scope,
+  show = null,
+  deviceLink,
   range,
   canCreateAlert = false,
   actions,
@@ -214,30 +286,38 @@ export function PanelView({
   token: string;
   organizationId: string;
   panel: Panel;
-  /** The device chosen on the dashboard, for panels that follow it. */
-  deviceId: string | null;
-  range: TelemetryRange;
+  /** What is chosen on the dashboard, for panels that follow it. */
+  scope: DashboardScope;
+  show?: Show;
+  /** Where the highest and lowest device lead. Default: their pages. null: nowhere, while editing. */
+  deviceLink?: ((deviceId: string) => string) | null;
+  range: DashboardRange;
   canCreateAlert?: boolean;
   /** Replaces the usual buttons (while editing). */
   actions?: ReactNode;
 }) {
   const follows = panel.devices.mode === "dashboard";
-  const waiting = follows && !deviceId;
+  const waiting = follows && !isChosen(scope);
+  const chosen = follows ? scopeRequest(scope, show) : {};
   // Title and width change nothing about the data.
   const shape = { ...panel, title: "", width: 1 };
   const query = useQuery({
-    queryKey: ["panel-data", organizationId, token, shape, follows ? deviceId : null, range],
+    queryKey: ["panel-data", organizationId, token, shape, chosen, range],
     queryFn: () =>
-      getPanelData(token, organizationId, { panel, device_id: follows ? deviceId : null, range }),
+      getPanelData(token, organizationId, {
+        panel,
+        ...chosen,
+        ...rangeRequest(range),
+      }),
     enabled: !waiting,
-    refetchInterval: range === "1h" ? 60_000 : 300_000,
+    refetchInterval: isOver(range) ? false : range === "1h" ? 60_000 : 300_000,
     retry: (count, error) => !(error instanceof ApiError) && count < 1,
   });
   const data = query.data;
   const title = panelTitle(panel, data?.metrics);
   const apps = [...new Set((data?.metrics ?? []).map((m) => m.application_name).filter(Boolean))];
   const first = panel.metrics[0];
-  const firstSeries = data?.series.find((s) => s.metric === 0);
+  const usual = alertPoints(data);
 
   return (
     <section
@@ -270,7 +350,7 @@ export function PanelView({
                       ? { application_id: first.application_id, stream: first.stream }
                       : null,
                     first.name,
-                    firstSeries && { name: first.name, points: firstSeries.points },
+                    usual && { name: first.name, points: usual },
                   )}
                   aria-label={`Create alert for ${title}`}
                   title="Create alert"
@@ -282,7 +362,7 @@ export function PanelView({
                 <button
                   type="button"
                   className={iconClass}
-                  onClick={() => saveCsv(data, title)}
+                  onClick={() => saveCsv(data, title, range)}
                   aria-label={`Download ${title} as CSV`}
                   title="Download what is shown as CSV"
                 >
@@ -294,7 +374,7 @@ export function PanelView({
         </div>
       </header>
       {waiting ? (
-        <Message>Choose a device at the top to see this panel.</Message>
+        <Message>Choose a device or a group at the top to see this panel.</Message>
       ) : query.isLoading ? (
         <Loading size="sm" className="min-h-40 justify-center" />
       ) : query.isError ? (
@@ -305,7 +385,18 @@ export function PanelView({
         </Message>
       ) : data ? (
         <>
-          <PanelBody data={data} panel={panel} organizationId={organizationId} />
+          <PanelBody data={data} range={range} panel={panel} organizationId={organizationId} />
+          {panel.type !== "table" && data.metrics.length === 1 && (
+            <Extremes
+              metric={data.metrics[0]}
+              linkTo={
+                deviceLink === null
+                  ? null
+                  : (follows && deviceLink) ||
+                    ((id) => `/organizations/${organizationId}/devices/${id}`)
+              }
+            />
+          )}
           <Coverage panel={panel} data={data} />
           {data.series.length > 0 && <DataTable data={data} />}
         </>

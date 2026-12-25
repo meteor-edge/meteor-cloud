@@ -76,8 +76,12 @@ func TestClickHouseMetricQuery(t *testing.T) {
 		if got, err = QueryMetrics(ctx, ch, q); err != nil || len(got) != 2 {
 			t.Fatalf("%s: combined: %+v %v", step, got, err)
 		}
-		if p := got[0].Points; got[0].DeviceID != "" || len(p) != 1 || p[0].Avg != 50 || p[0].Min != 10 || p[0].Max != 80 || p[0].Count != 4 {
+		if p := got[0].Points; got[0].DeviceID != "" || len(p) != 2 || p[0].Avg != 50 || p[0].Min != 10 || p[0].Max != 80 || p[0].Count != 4 || p[0].Devices != 2 {
 			t.Fatalf("%s: combined cpu: %+v", step, got[0])
+		}
+		// Quiet in the next bucket, they still count there with their last values.
+		if p := got[0].Points[1]; p.Avg != 50 || p.Count != 0 || p.Devices != 2 || !p.Start.Equal(base.Add(time.Hour)) {
+			t.Fatalf("%s: held cpu: %+v", step, p)
 		}
 	}
 	check("raw")
@@ -128,5 +132,103 @@ func TestClickHouseMetricQuery(t *testing.T) {
 	}
 	if got, err := QueryMetricCatalog(ctx, ch, MetricCatalogQuery{OrganizationID: org, DeviceIDs: q.DeviceIDs, Since: base}); err != nil || len(got.Metrics) != 3 {
 		t.Fatalf("5000 devices, catalog: %+v %v", got, err)
+	}
+}
+
+// Devices that report at different moments all count in every bucket, until an hour of silence.
+func TestClickHouseCombinedHoldsQuietDevices(t *testing.T) {
+	ch := openTestClickHouse(t, "dataplane_metric_query_test")
+	ctx := context.Background()
+	org, app := uuid.NewString(), uuid.NewString()
+	devs := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	base := time.Now().UTC().Add(-8 * time.Hour).Truncate(time.Hour)
+	var events []*envelope.Event
+	for i, dev := range devs {
+		for q := range 16 { // four hours, every 15 minutes, 5 minutes apart
+			if i == 2 && q >= 8 {
+				break // the third stops after two hours
+			}
+			at := base.Add(time.Duration(q)*15*time.Minute + time.Duration(i)*5*time.Minute)
+			events = append(events, appEvent(org, dev, app, "meter", uuid.NewString(), "meter.metrics", at, `{"power_kw":5}`))
+		}
+	}
+	if _, err := ch.InsertEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	got, err := QueryMetrics(ctx, ch, MetricsQuery{OrganizationID: org, DeviceIDs: devs, Combine: true, Bucket: 5 * time.Minute,
+		Metrics: []MetricRef{{Source: MetricSourceApp, ApplicationID: app, Stream: "meter.metrics", Name: "power_kw"}},
+		Start:   base.Add(32 * time.Minute), End: base.Add(4*time.Hour - 3*time.Minute)})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	points := got[0].Points
+	if first, last := points[0].Start, points[len(points)-1].Start; !first.Equal(base.Add(30*time.Minute)) || !last.Equal(base.Add(235*time.Minute)) {
+		t.Fatalf("from %s to %s", first, last)
+	}
+	silent := base.Add(115*time.Minute + time.Hour) // an hour after the third one's last value
+	for _, p := range points {
+		want := int64(3)
+		if p.Start.After(silent) {
+			want = 2
+		}
+		if p.Devices != want || p.Avg != 5 {
+			t.Fatalf("%s after the start: %+v, want %d devices", p.Start.Sub(base), p, want)
+		}
+	}
+}
+
+func TestClickHouseLatestBefore(t *testing.T) {
+	ch := openTestClickHouse(t, "dataplane_metric_past_test")
+	ctx := context.Background()
+	for _, table := range []string{"retention_progress", "device_metrics", "device_metrics_1h"} {
+		if err := ch.exec(ctx, "TRUNCATE TABLE "+ch.database+"."+table, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	org, app := uuid.NewString(), uuid.NewString()
+	dev1, dev2 := "00000000"+uuid.NewString()[8:], "11111111"+uuid.NewString()[8:]
+	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -6)
+	events := []*envelope.Event{
+		// dev1 last reported long before the window's end, dev2 just before it.
+		deviceSnapshot(org, dev1, "p1", day.Add(time.Hour), `{"cpu_percent":10}`),
+		deviceSnapshot(org, dev1, "p2", day.Add(time.Hour+time.Minute), `{"cpu_percent":30}`),
+		deviceSnapshot(org, dev2, "p3", day.Add(71*time.Hour), `{"cpu_percent":50}`),
+		deviceSnapshot(org, dev2, "p4", day.Add(71*time.Hour+time.Minute), `{"cpu_percent":70}`),
+		deviceSnapshot(org, dev1, "p5", day.Add(72*time.Hour), `{"cpu_percent":99}`), // the end is not included
+		appEvent(org, dev1, app, "press", "b1", "press.metrics", day.Add(2*time.Hour), `{"rpm":1000}`),
+		appEvent(org, dev1, app, "press", "b2", "press.metrics", day.Add(80*time.Hour), `{"rpm":2000}`),
+	}
+	if _, err := ch.InsertEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	q := LatestQuery{OrganizationID: org, DeviceIDs: []string{dev1, dev2}, Since: day, Until: day.Add(72 * time.Hour),
+		Metrics: []MetricRef{{Source: MetricSourceDevice, Name: "cpu_percent"},
+			{Source: MetricSourceApp, ApplicationID: app, Stream: "press.metrics", Name: "rpm"}}}
+	check := func(step string, dev1CPU float64, dev1At time.Time) {
+		t.Helper()
+		got, err := QueryLatestValues(ctx, ch, q)
+		if err != nil || len(got) != 3 {
+			t.Fatalf("%s: %+v %v", step, got, err)
+		}
+		if got[0].Value != dev1CPU || !got[0].At.Equal(dev1At) {
+			t.Fatalf("%s: dev1 cpu: %+v", step, got[0])
+		}
+		if got[1].Value != 70 || got[2].Value != 1000 || got[2].Metric != 1 {
+			t.Fatalf("%s: %+v", step, got)
+		}
+	}
+	check("raw", 30, day.Add(time.Hour+time.Minute))
+	if _, err := ch.rollup(ctx, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	// Two days before the end and earlier, the last hour's average answers.
+	check("hourly", 20, day.Add(time.Hour))
+	// So does it once the minutes are deleted.
+	if err := ch.exec(ctx, "TRUNCATE TABLE "+ch.database+".device_metrics", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := QueryLatestValues(ctx, ch, q)
+	if err != nil || len(got) != 3 || got[0].Value != 20 || got[1].Value != 60 {
+		t.Fatalf("minutes deleted: %+v %v", got, err)
 	}
 }
