@@ -29,6 +29,7 @@ import {
   scopeFromParams,
   scopeToParams,
   showFromParams,
+  type DashboardScope,
 } from "@/lib/dashboardScope";
 import { MAX_PANELS } from "@/lib/dashboards";
 import { canEditRules, canManageDashboards } from "@/lib/permissions";
@@ -126,8 +127,14 @@ export function DashboardPage() {
 
   // The copy being edited, with the version it started from. null: just looking.
   const [draft, setDraft] = useState<Dashboard | null>(null);
+  // What the edited dashboard opens on, kept apart while a group is still to be chosen.
+  const [draftScope, setDraftScope] = useState<DashboardScope | null>(null);
   const [editing, setEditing] = useState<Panel | "new" | null>(null);
   const saved = dashboard.data;
+  const edit = (dashboard: Dashboard | null) => {
+    setDraft(dashboard);
+    setDraftScope(null);
+  };
   const change = (values: Partial<Dashboard>) =>
     setDraft((current) => current && { ...current, ...values });
   const dirty = Boolean(draft && saved && JSON.stringify(draft) !== JSON.stringify(saved));
@@ -167,7 +174,7 @@ export function DashboardPage() {
     onSuccess: (stored) => {
       queryClient.setQueryData(queryKey, stored);
       void queryClient.invalidateQueries({ queryKey: ["dashboards", organizationId] });
-      setDraft(null);
+      edit(null);
     },
   });
   const remove = useMutation({
@@ -183,14 +190,14 @@ export function DashboardPage() {
   function stopEditing() {
     if (dirty && !window.confirm("Leave without saving your changes?")) return;
     save.reset();
-    setDraft(null);
+    edit(null);
   }
 
   async function loadNewest() {
     const { data: newest } = await dashboard.refetch();
     if (!newest) return;
     save.reset();
-    setDraft(newest);
+    edit(newest);
   }
 
   function savePanel(panel: Panel) {
@@ -214,7 +221,9 @@ export function DashboardPage() {
 
   const data = draft ?? saved;
   const range = useMemo(() => rangeFromParams(params), [params]);
-  const scope = draft ? defaultScope(draft) : (scopeFromParams(params) ?? defaultScope(saved));
+  const scope = draft
+    ? (draftScope ?? defaultScope(draft))
+    : (scopeFromParams(params) ?? defaultScope(saved));
   const show = showFromParams(params);
   const followed = data?.panels.some((p) => p.devices.mode === "dashboard") ?? false;
   // From a group to one of its devices, on the same dashboard.
@@ -265,7 +274,7 @@ export function DashboardPage() {
               }
             />
             {canManage && saved && !draft && (
-              <Button type="button" variant="secondary" onClick={() => setDraft(saved)}>
+              <Button type="button" variant="secondary" onClick={() => edit(saved)}>
                 Edit
               </Button>
             )}
@@ -277,7 +286,7 @@ export function DashboardPage() {
                 <Button
                   type="button"
                   disabled={!draft.name.trim() || save.isPending}
-                  onClick={() => (dirty ? save.mutate(draft) : setDraft(null))}
+                  onClick={() => (dirty ? save.mutate(draft) : edit(null))}
                 >
                   Save
                 </Button>
@@ -325,11 +334,14 @@ export function DashboardPage() {
                   organizationId={organizationId}
                   label={draft ? "What the dashboard opens on" : "What the dashboard shows"}
                   value={scope}
-                  onChange={(next) =>
-                    draft
-                      ? change(scopeDefaults(next))
-                      : setParams((current) => scopeToParams(current, next), { replace: true })
-                  }
+                  onChange={(next) => {
+                    if (draft) {
+                      setDraftScope(next);
+                      change(scopeDefaults(next));
+                    } else {
+                      setParams((current) => scopeToParams(current, next), { replace: true });
+                    }
+                  }}
                   show={show}
                   onShow={(next) =>
                     setParams(
@@ -354,7 +366,7 @@ export function DashboardPage() {
                   type="button"
                   className="mt-4"
                   onClick={() => {
-                    if (!draft) setDraft(data);
+                    if (!draft) edit(data);
                     setEditing("new");
                   }}
                 >
@@ -373,7 +385,7 @@ export function DashboardPage() {
                   panel={panel}
                   scope={scope}
                   show={show}
-                  deviceLink={draft ? undefined : deviceLink}
+                  deviceLink={draft ? null : deviceLink}
                   range={range}
                   canCreateAlert={canEditRules(role)}
                   actions={
@@ -432,7 +444,6 @@ export function DashboardPage() {
               organizationId={organizationId}
               panel={editing === "new" ? undefined : editing}
               scope={scope}
-              show={show}
               range={range}
               onSave={savePanel}
               onClose={() => setEditing(null)}

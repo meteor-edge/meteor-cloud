@@ -13,7 +13,7 @@ A dashboard shows the numbers a team cares about: readings of the device agent (
 
 For several devices, **Show** says how they become one: *Average* (with a band from the lowest to the highest), *Highest*, *Lowest*, *Total*, or *Each device* (up to 8 lines, the devices with the highest values). *What suits each metric* takes the total of W, kW and kWh and the average of everything else. Percentages, temperatures, pressures and the like have no total, so they show their average. Each panel says what it shows, and names the devices with the highest and the lowest newest value; click one to see the same dashboard for that device.
 
-A total adds up the devices that reported in each time step, so it drops while a device is offline. The number is made of each device's newest value in the range.
+A device that goes quiet still counts with its last value for up to an hour (on long ranges, for one more time step). After that it is left out, and a total drops. The number is made of each device's newest value in the range.
 
 **Custom** as the time range shows whole days of your choice (in your time zone), as far back as [data is kept](data-plane/operations.md#data-retention): by default two years for device readings, 90 days for app data. Device readings older than 30 days are hourly averages. In a past range, number and table panels show the last value of that range. Some panels always show a group or all devices, and say how many devices they leave out.
 

@@ -76,8 +76,12 @@ func TestClickHouseMetricQuery(t *testing.T) {
 		if got, err = QueryMetrics(ctx, ch, q); err != nil || len(got) != 2 {
 			t.Fatalf("%s: combined: %+v %v", step, got, err)
 		}
-		if p := got[0].Points; got[0].DeviceID != "" || len(p) != 1 || p[0].Avg != 50 || p[0].Min != 10 || p[0].Max != 80 || p[0].Count != 4 || p[0].Devices != 2 {
+		if p := got[0].Points; got[0].DeviceID != "" || len(p) != 2 || p[0].Avg != 50 || p[0].Min != 10 || p[0].Max != 80 || p[0].Count != 4 || p[0].Devices != 2 {
 			t.Fatalf("%s: combined cpu: %+v", step, got[0])
+		}
+		// Quiet in the next bucket, they still count there with their last values.
+		if p := got[0].Points[1]; p.Avg != 50 || p.Count != 0 || p.Devices != 2 || !p.Start.Equal(base.Add(time.Hour)) {
+			t.Fatalf("%s: held cpu: %+v", step, p)
 		}
 	}
 	check("raw")
@@ -128,6 +132,48 @@ func TestClickHouseMetricQuery(t *testing.T) {
 	}
 	if got, err := QueryMetricCatalog(ctx, ch, MetricCatalogQuery{OrganizationID: org, DeviceIDs: q.DeviceIDs, Since: base}); err != nil || len(got.Metrics) != 3 {
 		t.Fatalf("5000 devices, catalog: %+v %v", got, err)
+	}
+}
+
+// Devices that report at different moments all count in every bucket, until an hour of silence.
+func TestClickHouseCombinedHoldsQuietDevices(t *testing.T) {
+	ch := openTestClickHouse(t, "dataplane_metric_query_test")
+	ctx := context.Background()
+	org, app := uuid.NewString(), uuid.NewString()
+	devs := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
+	base := time.Now().UTC().Add(-8 * time.Hour).Truncate(time.Hour)
+	var events []*envelope.Event
+	for i, dev := range devs {
+		for q := range 16 { // four hours, every 15 minutes, 5 minutes apart
+			if i == 2 && q >= 8 {
+				break // the third stops after two hours
+			}
+			at := base.Add(time.Duration(q)*15*time.Minute + time.Duration(i)*5*time.Minute)
+			events = append(events, appEvent(org, dev, app, "meter", uuid.NewString(), "meter.metrics", at, `{"power_kw":5}`))
+		}
+	}
+	if _, err := ch.InsertEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	got, err := QueryMetrics(ctx, ch, MetricsQuery{OrganizationID: org, DeviceIDs: devs, Combine: true, Bucket: 5 * time.Minute,
+		Metrics: []MetricRef{{Source: MetricSourceApp, ApplicationID: app, Stream: "meter.metrics", Name: "power_kw"}},
+		Start:   base.Add(32 * time.Minute), End: base.Add(4*time.Hour - 3*time.Minute)})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	points := got[0].Points
+	if first, last := points[0].Start, points[len(points)-1].Start; !first.Equal(base.Add(30*time.Minute)) || !last.Equal(base.Add(235*time.Minute)) {
+		t.Fatalf("from %s to %s", first, last)
+	}
+	silent := base.Add(115*time.Minute + time.Hour) // an hour after the third one's last value
+	for _, p := range points {
+		want := int64(3)
+		if p.Start.After(silent) {
+			want = 2
+		}
+		if p.Devices != want || p.Avg != 5 {
+			t.Fatalf("%s after the start: %+v, want %d devices", p.Start.Sub(base), p, want)
+		}
 	}
 }
 

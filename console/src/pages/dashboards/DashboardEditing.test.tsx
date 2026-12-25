@@ -162,6 +162,29 @@ describe("editing a dashboard", () => {
     });
   });
 
+  it("can be made to open on a group", async () => {
+    open("/dash-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Device group" }));
+    await screen.findByRole("option", { name: "Hall A" });
+    fireEvent.change(screen.getByRole("combobox", { name: /opens on: group/ }), {
+      target: { value: "grp-1" },
+    });
+    click("Save");
+    await waitFor(() =>
+      expect(api.updateDashboard).toHaveBeenCalledWith(
+        "test-token",
+        "org-1",
+        "dash-1",
+        expect.objectContaining({
+          default_device_id: null,
+          default_device_group_id: "grp-1",
+          default_all_devices: false,
+        }),
+      ),
+    );
+  });
+
   it("asks before dropping changes", async () => {
     vi.mocked(window.confirm).mockReturnValue(false);
     open("/dash-1");

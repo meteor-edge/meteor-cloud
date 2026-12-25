@@ -353,6 +353,11 @@ describe("DashboardPage", () => {
       }),
     );
     expect(await screen.findByText("Total of 12 devices")).toBeInTheDocument();
+    // An alert watches each device, so it starts above the highest one, not above the total.
+    expect(screen.getByRole("link", { name: /Create alert/ })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/%3Agt%3A7$/),
+    );
 
     fireEvent.change(screen.getByRole("combobox", { name: "Show" }), {
       target: { value: "lowest" },

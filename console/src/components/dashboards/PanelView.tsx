@@ -51,7 +51,7 @@ function Extremes({
   linkTo,
 }: {
   metric: PanelMetric;
-  linkTo: (deviceId: string) => string;
+  linkTo: ((deviceId: string) => string) | null;
 }) {
   // Nobody stands out when all have the same value.
   if (!metric.highest || !metric.lowest || metric.highest.value === metric.lowest.value) {
@@ -65,13 +65,19 @@ function Extremes({
       ].map(({ label, device }) => (
         <span key={label} className="inline-flex min-w-0 max-w-full gap-1">
           {label}
-          <Link
-            className="min-w-0 truncate text-link hover:underline"
-            to={linkTo(device.device_id)}
-            title={device.device_name}
-          >
-            {device.device_name}
-          </Link>
+          {linkTo ? (
+            <Link
+              className="min-w-0 truncate text-link hover:underline"
+              to={linkTo(device.device_id)}
+              title={device.device_name}
+            >
+              {device.device_name}
+            </Link>
+          ) : (
+            <span className="min-w-0 truncate" title={device.device_name}>
+              {device.device_name}
+            </span>
+          )}
           <span className="shrink-0 tabular-nums text-foreground">
             {formatReading(device.value, metric.unit)}
           </span>
@@ -79,6 +85,17 @@ function Extremes({
       ))}
     </p>
   );
+}
+
+/** What single devices report: an alert watches each of them, never their total. */
+function alertPoints(data: PanelData | undefined) {
+  const series = data?.series.find((s) => s.metric === 0);
+  const { aggregate, highest } = data?.metrics[0] ?? {};
+  if (!series || !highest || (aggregate !== "total" && aggregate !== "lowest")) {
+    return series?.points;
+  }
+  const { value } = highest;
+  return [{ ...series.points[0], avg: value, min: value, max: value }];
 }
 
 /** How devices were combined, and which the panel leaves out. */
@@ -272,8 +289,8 @@ export function PanelView({
   /** What is chosen on the dashboard, for panels that follow it. */
   scope: DashboardScope;
   show?: Show;
-  /** Where the name of a device leads. Default: its page. */
-  deviceLink?: (deviceId: string) => string;
+  /** Where the highest and lowest device lead. Default: their pages. null: nowhere, while editing. */
+  deviceLink?: ((deviceId: string) => string) | null;
   range: DashboardRange;
   canCreateAlert?: boolean;
   /** Replaces the usual buttons (while editing). */
@@ -300,7 +317,7 @@ export function PanelView({
   const title = panelTitle(panel, data?.metrics);
   const apps = [...new Set((data?.metrics ?? []).map((m) => m.application_name).filter(Boolean))];
   const first = panel.metrics[0];
-  const firstSeries = data?.series.find((s) => s.metric === 0);
+  const usual = alertPoints(data);
 
   return (
     <section
@@ -333,7 +350,7 @@ export function PanelView({
                       ? { application_id: first.application_id, stream: first.stream }
                       : null,
                     first.name,
-                    firstSeries && { name: first.name, points: firstSeries.points },
+                    usual && { name: first.name, points: usual },
                   )}
                   aria-label={`Create alert for ${title}`}
                   title="Create alert"
@@ -373,8 +390,10 @@ export function PanelView({
             <Extremes
               metric={data.metrics[0]}
               linkTo={
-                (follows && deviceLink) ||
-                ((id) => `/organizations/${organizationId}/devices/${id}`)
+                deviceLink === null
+                  ? null
+                  : (follows && deviceLink) ||
+                    ((id) => `/organizations/${organizationId}/devices/${id}`)
               }
             />
           )}

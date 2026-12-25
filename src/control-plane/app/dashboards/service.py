@@ -81,18 +81,6 @@ def _window(request: PanelDataRequest) -> tuple[datetime, datetime, str]:
     return start, end, _bucket_for(end - start)
 
 
-def _whole_buckets(start: datetime, end: datetime, bucket: str) -> tuple[datetime, datetime, str]:
-    """The window without its cut-off ends. In a bucket that has only begun some devices have
-    not reported yet, so a total would seem to drop. Agents report once a minute, some a little
-    late: a minute is too short to hold them all."""
-    if bucket == "1m":
-        bucket = "5m"
-    width = int(bucket[:-1]) * _UNIT[bucket[-1]]
-    epoch = datetime(1970, 1, 1, tzinfo=UTC)
-    first, last = epoch - (epoch - start) // width * width, epoch + (end - epoch) // width * width
-    return (first, last, bucket) if last > first else (start, end, bucket)
-
-
 _COMBINE = {"average": lambda values: sum(values) / len(values), "highest": max, "lowest": min, "total": sum}
 
 
@@ -470,8 +458,6 @@ class DashboardService:
             shown = [d for d in shown if d in first]
         if not combine:
             data.devices_shown = len(shown)
-        if combine and any(m.aggregate == "total" for m in metrics):
-            start, end, bucket = _whole_buckets(start, end, bucket)
         try:
             answer = api.metrics_query(
                 organization_id=organization_id,

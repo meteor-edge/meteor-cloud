@@ -300,12 +300,6 @@ def test_totals_only_where_they_mean_something(world: _World) -> None:
     assert [s["points"][0]["avg"] for s in body["series"]] == [10.0, 5.0]  # 5 on each of 2 devices
     body = world.data({"type": "number", "metrics": [POWER]}, range="1h", **group).json()
     assert body["metrics"][0]["aggregate"] == "total" and body["value"]["value"] == 5.0
-    # Whole steps only: in one that has just begun, some devices are still missing.
-    query = world.plane.last("query")
-    assert query["bucket"] == "5m"
-    for edge in ("start", "end"):
-        t = datetime.fromisoformat(query[edge])
-        assert (t.minute % 5, t.second) == (0, 0) and t <= datetime.now(UTC)
 
 
 def test_too_many_lines_keep_the_devices_that_stand_out(world: _World) -> None:

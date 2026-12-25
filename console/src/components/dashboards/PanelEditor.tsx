@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { isChosen, type DashboardScope, type Show } from "@/lib/dashboardScope";
+import { isChosen, type DashboardScope } from "@/lib/dashboardScope";
 import { MAX_PANEL_METRICS, newPanel } from "@/lib/dashboards";
 import { cn } from "@/lib/utils";
 import { selectClass } from "@/pages/rules/shared";
@@ -55,7 +55,6 @@ export function PanelEditor({
   organizationId,
   panel,
   scope,
-  show,
   range,
   onSave,
   onClose,
@@ -65,7 +64,6 @@ export function PanelEditor({
   /** Leave out to add one. */
   panel?: Panel;
   scope: DashboardScope;
-  show: Show;
   range: DashboardRange;
   onSave: (panel: Panel) => void;
   onClose: () => void;
@@ -300,7 +298,7 @@ export function PanelEditor({
                 organizationId={organizationId}
                 panel={{ ...draft, width: 1 }}
                 scope={isChosen(scope) ? scope : previewScope}
-                show={show}
+                deviceLink={null}
                 range={range}
                 actions={<></>}
               />

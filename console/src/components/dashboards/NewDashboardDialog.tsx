@@ -170,7 +170,8 @@ export function NewDashboardDialog({
                   deviceId={deviceId}
                   groupId={groupId}
                   value={metrics}
-                  max={MAX_PANELS}
+                  // A group's dashboard starts with a table.
+                  max={scope.mode === "device" ? MAX_PANELS : MAX_PANELS - 1}
                   onChange={setPicked}
                 />
               </div>

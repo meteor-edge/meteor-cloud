@@ -46,6 +46,8 @@ export function panelTitle(panel: Panel, metrics?: PanelMetric[]): string {
 export function chartGroups(data: PanelData): ChartGroup[] {
   const severalMetrics = data.metrics.length > 1;
   const severalDevices = new Set(data.series.map((s) => s.device_id)).size > 1;
+  // A total next to an average: each line says which it is.
+  const mixed = new Set(data.metrics.map((m) => m.aggregate)).size > 1;
   const groups = new Map<string, ChartGroup>();
   data.series.forEach((series, index) => {
     const metric = data.metrics[series.metric];
@@ -58,7 +60,9 @@ export function chartGroups(data: PanelData): ChartGroup[] {
         ? device
         : severalDevices
           ? `${metric.label} · ${device}`
-          : metric.label,
+          : mixed && metric.aggregate
+            ? `${metric.label} (${metric.aggregate})`
+            : metric.label,
       // By place in the whole panel, so a line keeps its colour next to its neighbours.
       color: `var(--series-${(index % 8) + 1})`,
       points: series.points,
