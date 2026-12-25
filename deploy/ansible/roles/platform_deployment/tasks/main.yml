@@ -201,13 +201,11 @@
   when: hub_images_build | bool
 
 - name: Build the MeteorHub images and push them to this server's registry
-  ansible.builtin.shell:
+  ansible.builtin.command:
     cmd: >-
-      set -o pipefail;
-      {{ platform_compose }} exec -T backend python -m app.cli platform-images-password
-      | {{ platform_root }}/push-hub-images.sh {{ platform_source_dir | quote }} {{ registry_public_host | quote }}
+      {{ platform_root }}/push-hub-images.sh {{ platform_source_dir | quote }} {{ registry_public_host | quote }}
+      {{ platform_compose }} exec -T backend python -m app.cli platform-images-grant
     chdir: "{{ platform_compose_dir }}"
-    executable: /bin/bash
   register: platform_hub_images
   retries: 2
   delay: 20

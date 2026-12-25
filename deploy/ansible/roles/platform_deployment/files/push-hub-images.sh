@@ -3,19 +3,26 @@
 # registry as hub/<name>:<the version of its catalog app>, for every CPU devices have. The Dockerfiles run nothing of
 # another CPU, so this needs no QEMU.
 #
-#   app.cli platform-images-password | push-hub-images.sh SOURCE_DIR REGISTRY_HOST
+#   push-hub-images.sh SOURCE_DIR REGISTRY_HOST GRANT_COMMAND...
+#
+# GRANT_COMMAND (app.cli platform-images-grant) gets the hash of a key made here and prints a
+# grant that works only together with that key, so no secret is ever printed.
 #
 # Each build also gets a tag named by its source (src-<hash>), so an image a device still runs
 # keeps a tag when it is built again. A build whose tag is there already is not built again.
 set -eu
 source_dir=$1
 host=$2
+shift 2
+
+key=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+grant=$("$@" "$(printf %s "$key" | sha256sum | cut -d' ' -f1)" </dev/null)
 
 # The sign-in lives only as long as this script; ~/.docker is not touched.
 DOCKER_CONFIG=$(mktemp -d)
 export DOCKER_CONFIG
 trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-docker login "$host" --username platform --password-stdin >/dev/null 2>"$DOCKER_CONFIG/login" || {
+printf %s "$grant.$key" | docker login "$host" --username platform --password-stdin >/dev/null 2>"$DOCKER_CONFIG/login" || {
     cat "$DOCKER_CONFIG/login" >&2
     exit 1
 }

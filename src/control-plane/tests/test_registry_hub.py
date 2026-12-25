@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 
 import pytest
@@ -16,12 +17,12 @@ from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.identity.models import User
 from app.registry import images as registry_images
-from app.registry.access import sign_platform_push_password
+from app.registry.access import sign_platform_push_grant
 from app.registry.images import RegistryImages
 from app.registry.models import RegistryNamespace
 from app.tenancy.models import Organization
 from tests.conftest import create_org_with_owner, create_user
-from tests.test_registry import HOST, _access, _setup, _token, registry, registry_settings  # noqa: F401
+from tests.test_registry import HOST, _access, _login, _setup, _token, registry, registry_settings  # noqa: F401
 from tests.test_registry_catalog import FakeRegistry
 from tests.test_registry_device_pull import _device
 
@@ -164,8 +165,15 @@ def test_the_installers_password_pushes_only_meteorclouds_own_images(
     registry: TestClient,  # noqa: F811
     db_session: Session,
 ) -> None:
-    password = sign_platform_push_password(db_session, registry_settings())
+    key = "installer-key"
+    grant = sign_platform_push_grant(
+        db_session, registry_settings(), key_sha256=hashlib.sha256(key.encode()).hexdigest()
+    )
     db_session.commit()
+    # The grant is printed on the server, so it opens nothing without the key.
+    for useless in (grant, f"{grant}.", f"{grant}.other-key"):
+        assert _login(registry, useless).status_code == 401
+    password = f"{grant}.{key}"
     allowed = _access(
         registry,
         db_session,

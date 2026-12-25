@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -87,9 +89,10 @@ _PLATFORM_PUSH_AUDIENCE = "meteorcloud-registry-platform-push"
 _PLATFORM_PUSH_SECONDS = 3600
 
 
-def sign_platform_push_password(session: Session, settings: Settings) -> str:
-    """What the installer signs in with to push PLATFORM_IMAGES, and nothing else. Only the
-    server's command line makes one (``app.cli platform-images-password``), never the API."""
+def sign_platform_push_grant(session: Session, settings: Settings, *, key_sha256: str) -> str:
+    """Lets whoever holds the key behind ``key_sha256`` push PLATFORM_IMAGES, and nothing else.
+    No secret: the installer makes the key and signs in with ``<grant>.<key>``. Only the
+    server's command line makes one (``app.cli platform-images-grant``), never the API."""
     now = datetime.now(UTC)
     key_id, private_key = RegistryKeys(session, settings).signing_key()
     return jwt.encode(
@@ -97,6 +100,7 @@ def sign_platform_push_password(session: Session, settings: Settings) -> str:
             "iss": TOKEN_ISSUER,
             "aud": _PLATFORM_PUSH_AUDIENCE,
             "sub": "platform-images",
+            "key_sha256": key_sha256,
             "iat": now,
             "exp": now + timedelta(seconds=_PLATFORM_PUSH_SECONDS),
         },
@@ -107,11 +111,12 @@ def sign_platform_push_password(session: Session, settings: Settings) -> str:
 
 
 def is_platform_push_password(session: Session, settings: Settings, password: str) -> bool:
+    grant, _, key = password.rpartition(".")
     try:
-        _verify(session, settings, password, _PLATFORM_PUSH_AUDIENCE)
+        claims = _verify(session, settings, grant, _PLATFORM_PUSH_AUDIENCE)
     except jwt.PyJWTError:
         return False
-    return True
+    return hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), str(claims.get("key_sha256")))
 
 
 def _verify(session: Session, settings: Settings, password: str, audience: str) -> dict[str, Any]:
