@@ -338,26 +338,27 @@ export function RuleEditorPage() {
       </div>
 
       <div className={`relative z-20 space-y-3 ${cardClass}`}>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-lg font-semibold">Definition</h2>
-          <a
-            className="text-sm text-muted-foreground underline"
-            href="https://github.com/meteor-edge/meteor-cloud/blob/master/contracts/rules-v1.md"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Rule format reference
-          </a>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Tabs
+            label="Edit as"
+            tabs={[
+              { id: "form", label: "Form" },
+              { id: "json", label: "JSON" },
+            ]}
+            active={mode}
+            onChange={switchMode}
+          />
+          {mode === "json" && (
+            <a
+              className="text-sm text-muted-foreground underline"
+              href="https://github.com/meteor-edge/meteor-cloud/blob/master/contracts/rules-v1.md"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Rule format reference
+            </a>
+          )}
         </div>
-        <Tabs
-          label="Edit as"
-          tabs={[
-            { id: "form", label: "Form" },
-            { id: "json", label: "JSON" },
-          ]}
-          active={mode}
-          onChange={switchMode}
-        />
         {formNote && (
           <p className="text-sm text-muted-foreground" role="status">
             {formNote}
@@ -407,28 +408,32 @@ export function RuleEditorPage() {
                 setForm({ ...form, rest: { ...form.rest, enabled: event.target.checked } })
               }
             />
-            Activate the alarm as soon as it is created
+            Switch the rule on as soon as it is created
           </label>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            onClick={() => {
-              const d = definition();
-              if (d) validate.mutate(d);
-            }}
-          >
-            Validate
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              const d = definition();
-              if (d) previewing.mutate(d);
-            }}
-          >
-            Preview devices
-          </Button>
+          {mode === "json" && (
+            <>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const d = definition();
+                  if (d) validate.mutate(d);
+                }}
+              >
+                Validate
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const d = definition();
+                  if (d) previewing.mutate(d);
+                }}
+              >
+                Preview devices
+              </Button>
+            </>
+          )}
           {canEdit && (
             <Button
               disabled={save.isPending}
@@ -488,93 +493,97 @@ export function RuleEditorPage() {
         )}
       </div>
 
-      <div className={`space-y-3 ${cardClass}`}>
-        <h2 className="text-lg font-semibold">Test with sample events</h2>
-        <p className="text-sm text-muted-foreground">
-          Runs the definition above over these events with a virtual clock. Nothing is stored and no
-          action runs.
-        </p>
-        <label htmlFor="rule-events" className="sr-only">
-          Sample events (JSON)
-        </label>
-        <textarea
-          id="rule-events"
-          className={textareaClass}
-          rows={10}
-          spellCheck={false}
-          value={eventsText}
-          onChange={(event) => setEventsText(event.target.value)}
-        />
-        <Button
-          variant="outline"
-          className="mr-2"
-          onClick={() => {
-            const def = definition();
-            const asForm = def && fromDefinition(def);
-            if (asForm) setEventsText(pretty(sampleEvents(asForm)));
-            else if (def)
-              setLocalError("Sample events can only be made for rules the form can show.");
-          }}
-        >
-          Make events for this rule
-        </Button>
-        <Button
-          variant="outline"
-          disabled={testing.isPending}
-          onClick={() => {
-            const def = definition();
-            const events = parse<TestEvent[]>(eventsText);
-            if (events.error) {
-              setLocalError(`The sample events are not valid JSON: ${events.error}`);
-              return;
-            }
-            if (def) testing.mutate({ def, events: events.value! });
-          }}
-        >
-          Run test
-        </Button>
-        {testing.isError && (
-          <p className="text-sm text-destructive" role="alert">
-            {errorText(testing.error, "The test could not run.")}
+      <details className={cardClass}>
+        <summary className="cursor-pointer text-lg font-semibold">Test with sample events</summary>
+        <div className="mt-3 space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Runs the definition above over these events with a virtual clock. Nothing is stored and
+            no action runs.
           </p>
-        )}
-        {steps && (
-          <table className="min-w-full text-left text-sm">
-            <thead className={tableHeadClass}>
-              <tr>
-                <th className="px-3 py-2 font-semibold">At</th>
-                <th className="px-3 py-2 font-semibold">Phase</th>
-                <th className="px-3 py-2 font-semibold">Transitions</th>
-                <th className="px-3 py-2 font-semibold">Values</th>
-              </tr>
-            </thead>
-            <tbody>
-              {steps.map((step, index) => (
-                <tr key={index} className="border-b border-border last:border-0">
-                  <td className="whitespace-nowrap px-3 py-2">
-                    {new Date(step.at).toLocaleTimeString()}
-                    {step.timer && <span className="text-xs text-muted-foreground"> (timer)</span>}
-                  </td>
-                  <td className="px-3 py-2">{step.phase}</td>
-                  <td className="px-3 py-2 font-semibold">
-                    {(step.transitions ?? [])
-                      .map((t) => t.transition + (t.reason ? ` (${t.reason})` : ""))
-                      .join(", ")}
-                    {step.skipped && (
-                      <span className="font-normal text-muted-foreground">
-                        skipped: {step.skipped}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
-                    {formatReadings(step.values, readingMetrics)}
-                  </td>
+          <label htmlFor="rule-events" className="sr-only">
+            Sample events (JSON)
+          </label>
+          <textarea
+            id="rule-events"
+            className={textareaClass}
+            rows={10}
+            spellCheck={false}
+            value={eventsText}
+            onChange={(event) => setEventsText(event.target.value)}
+          />
+          <Button
+            variant="outline"
+            className="mr-2"
+            onClick={() => {
+              const def = definition();
+              const asForm = def && fromDefinition(def);
+              if (asForm) setEventsText(pretty(sampleEvents(asForm)));
+              else if (def)
+                setLocalError("Sample events can only be made for rules the form can show.");
+            }}
+          >
+            Make events for this rule
+          </Button>
+          <Button
+            variant="outline"
+            disabled={testing.isPending}
+            onClick={() => {
+              const def = definition();
+              const events = parse<TestEvent[]>(eventsText);
+              if (events.error) {
+                setLocalError(`The sample events are not valid JSON: ${events.error}`);
+                return;
+              }
+              if (def) testing.mutate({ def, events: events.value! });
+            }}
+          >
+            Run test
+          </Button>
+          {testing.isError && (
+            <p className="text-sm text-destructive" role="alert">
+              {errorText(testing.error, "The test could not run.")}
+            </p>
+          )}
+          {steps && (
+            <table className="min-w-full text-left text-sm">
+              <thead className={tableHeadClass}>
+                <tr>
+                  <th className="px-3 py-2 font-semibold">At</th>
+                  <th className="px-3 py-2 font-semibold">Phase</th>
+                  <th className="px-3 py-2 font-semibold">Transitions</th>
+                  <th className="px-3 py-2 font-semibold">Values</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+              </thead>
+              <tbody>
+                {steps.map((step, index) => (
+                  <tr key={index} className="border-b border-border last:border-0">
+                    <td className="whitespace-nowrap px-3 py-2">
+                      {new Date(step.at).toLocaleTimeString()}
+                      {step.timer && (
+                        <span className="text-xs text-muted-foreground"> (timer)</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">{step.phase}</td>
+                    <td className="px-3 py-2 font-semibold">
+                      {(step.transitions ?? [])
+                        .map((t) => t.transition + (t.reason ? ` (${t.reason})` : ""))
+                        .join(", ")}
+                      {step.skipped && (
+                        <span className="font-normal text-muted-foreground">
+                          skipped: {step.skipped}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
+                      {formatReadings(step.values, readingMetrics)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </details>
 
       {!isNew && (
         <div className={`space-y-3 ${cardClass}`}>

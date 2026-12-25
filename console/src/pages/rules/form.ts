@@ -283,7 +283,7 @@ export function formProblems(form: RuleForm): string[] {
   if (form.scope.application_id !== undefined || form.streams.length) {
     const bad = form.streams.filter((s) => !validStream(s));
     if (readsAppData(form) && form.streams.length === 0)
-      out.push("Enter the stream the app publishes, for example heating.metrics.");
+      out.push("Choose a metric that the app sends.");
     if (bad.length)
       out.push(
         `Stream names are up to 8 dot-separated parts (128 characters in all), each 1 to 63 lowercase letters, digits, - and _, starting with a letter or digit: ${bad.join(", ")}.`,

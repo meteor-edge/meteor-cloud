@@ -383,6 +383,7 @@ describe("RuleEditorPage", () => {
       condition_hash: null,
     });
     editor();
+    fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
     fireEvent.click(screen.getByRole("button", { name: "Validate" }));
     await waitFor(() =>
       expect(screen.getByText("must be info, warning or critical")).toBeInTheDocument(),
@@ -401,13 +402,13 @@ describe("RuleEditorPage", () => {
       condition_hash: "abc",
     });
     editor();
+    fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
     fireEvent.click(screen.getByRole("button", { name: "Validate" }));
     const list = await screen.findByRole("list", { name: "Warnings" });
     expect(list).toHaveTextContent("source.streams[0]");
     expect(list).toHaveTextContent("does not receive this stream");
     expect(screen.getByText("The rule is valid.")).toBeInTheDocument();
     // An edit makes the last check stale.
-    fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
     fireEvent.change(screen.getByLabelText("Rule definition (JSON)"), {
       target: { value: "{}" },
     });
@@ -464,7 +465,7 @@ describe("RuleEditorPage", () => {
     expect(api.createRule).not.toHaveBeenCalled();
     await screen.findByRole("option", { name: "Stores" });
     fireEvent.change(screen.getByLabelText("Device group"), { target: { value: "grp-1" } });
-    fireEvent.click(screen.getByLabelText("Activate the alarm as soon as it is created"));
+    fireEvent.click(screen.getByLabelText("Switch the rule on as soon as it is created"));
     expect(screen.getByTestId("rule-summary")).toHaveTextContent(
       "When Memory usage is above 85%, for at least 5 minutes: open a warning alert and notify 1 channel.",
     );
@@ -580,7 +581,7 @@ describe("RuleEditorPage", () => {
         "Total active power of all devices is above 150 kW",
       ),
     );
-    expect(screen.queryByRole("option", { name: "No data received" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Sends no data/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
     await waitFor(() => expect(api.createRule).toHaveBeenCalled());
     expect(vi.mocked(api.createRule).mock.calls[0][2]).toMatchObject({
@@ -614,7 +615,7 @@ describe("RuleEditorPage", () => {
   it("names a rule after its conditions until the person names it", async () => {
     editor();
     await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("High CPU"));
-    fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add another condition" }));
     await waitFor(() =>
       expect(screen.getByLabelText("Name")).toHaveValue(
         "CPU usage is above 80% and Memory usage is above 80%",
@@ -633,7 +634,7 @@ describe("RuleEditorPage", () => {
     expect(screen.getByLabelText("Name")).toHaveValue("Boiler room");
   });
 
-  it("does not pick what was found for earlier words, and keeps the stream field open", async () => {
+  it("does not pick what was found for earlier words", async () => {
     editor();
     const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
     fireEvent.focus(picker);
@@ -643,15 +644,6 @@ describe("RuleEditorPage", () => {
     fireEvent.keyDown(picker, { key: "Enter" });
     fireEvent.keyDown(picker, { key: "Escape" });
     expect(picker).toHaveValue("CPU usage");
-
-    fireEvent.click(screen.getByText("Read an app stream by name"));
-    fireEvent.change(screen.getByLabelText("Data from"), { target: { value: "*" } });
-    await screen.findByRole("option", { name: "App: Heating" });
-    fireEvent.change(screen.getByLabelText("Data from"), { target: { value: "app-1" } });
-    fireEvent.change(screen.getByLabelText("Streams"), { target: { value: "h" } });
-    expect(screen.getByLabelText("Streams")).toBeVisible();
-    // An app may name a field like a device reading.
-    expect(picker).toHaveValue("cpu_percent");
   });
 
   it("starts from a device health filter", async () => {
@@ -670,9 +662,8 @@ describe("RuleEditorPage", () => {
       "/organizations/:organizationId/rules/:ruleId",
       <RuleEditorPage />,
     );
-    await waitFor(() => expect(screen.getByLabelText("Data from")).toHaveValue("app-1"));
-    expect(screen.getByLabelText("Streams")).toHaveValue("heating.metrics");
     expect(screen.getByLabelText("Condition 1 metric")).toHaveValue("temperature_c");
+    expect(await screen.findByText("Sent by Heating")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^(Create|Save)/ }));
     await waitFor(() => expect(api.createRule).toHaveBeenCalled());
     const definition = vi.mocked(api.createRule).mock.calls[0][2] as api.RuleDefinition;
@@ -680,47 +671,90 @@ describe("RuleEditorPage", () => {
     expect(definition.source).toEqual({ streams: ["heating.metrics"] });
   });
 
-  it("switching back to device metrics drops the app", async () => {
-    renderAt(
-      "/organizations/org-1/rules/new?all=1&app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
-      "/organizations/:organizationId/rules/:ruleId",
-      <RuleEditorPage />,
-    );
-    await waitFor(() => expect(screen.getByLabelText("Data from")).toHaveValue("app-1"));
-    fireEvent.change(screen.getByLabelText("Data from"), { target: { value: "device" } });
-    expect(screen.queryByLabelText("Streams")).not.toBeInTheDocument();
-  });
-
-  it("keeps the streams text as typed and saves the parsed list", async () => {
+  it("groups metrics by the app that sent them, and a device reading drops the app", async () => {
     vi.mocked(api.createRule).mockResolvedValue({ id: "rule-9", warnings: [] } as never);
-    renderAt(
-      "/organizations/org-1/rules/new?all=1&app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
-      "/organizations/:organizationId/rules/:ruleId",
-      <RuleEditorPage />,
-    );
-    const streams = await screen.findByLabelText("Streams");
-    fireEvent.change(streams, { target: { value: "heating.metrics, " } });
-    fireEvent.change(streams, { target: { value: "heating.metrics," } });
-    expect(streams).toHaveValue("heating.metrics,");
-    fireEvent.click(screen.getByRole("button", { name: /^(Create|Save)/ }));
+    open("?all=1&app=app-1&stream=heating.metrics&c=temperature_c:gt:31");
+    const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
+    fireEvent.focus(picker);
+    await screen.findByRole("option", { name: /Energy/ });
+    const list = screen.getByRole("listbox", { name: "Condition 1 metric options" });
+    expect(list).toHaveTextContent(/Heating.*heating\.metrics.*Energy.*Device.*CPU usage/);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(list).not.toHaveTextContent("CPU usage");
+    fireEvent.click(screen.getByRole("button", { name: "Device" }));
+    expect(list).not.toHaveTextContent("Energy");
+    fireEvent.click(screen.getByRole("option", { name: /CPU usage/ }));
+    expect(screen.queryByText(/Sent by/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
     await waitFor(() => expect(api.createRule).toHaveBeenCalled());
     const definition = vi.mocked(api.createRule).mock.calls[0][2] as api.RuleDefinition;
-    expect(definition.source).toEqual({ streams: ["heating.metrics"] });
+    expect(definition.scope).toEqual({ type: "organization" });
+    expect(definition.source).toBeUndefined();
   });
 
-  it("any app without a stream is refused, not saved as a device rule", async () => {
+  it("alerts when an app goes quiet, picked from the apps that sent something", async () => {
+    vi.mocked(api.createRule).mockResolvedValue({ id: "rule-9", warnings: [] } as never);
+    editor();
+    fireEvent.change(screen.getByLabelText("Condition 1 reading"), {
+      target: { value: "absence" },
+    });
+    const from = screen.getByRole("combobox", { name: "Condition 1 data from" });
+    expect(from).toHaveValue("The device itself");
+    fireEvent.focus(from);
+    fireEvent.click(await screen.findByRole("option", { name: /Heating/ }));
+    await waitFor(() => expect(from).toHaveValue("Heating · heating.metrics"));
+    fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
+    await waitFor(() => expect(api.createRule).toHaveBeenCalled());
+    expect(vi.mocked(api.createRule).mock.calls[0][2]).toMatchObject({
+      scope: { type: "organization", application_id: "app-1" },
+      source: { streams: ["heating.metrics"] },
+      condition: { type: "duration", condition: { type: "absence", duration: "5m" } },
+    });
+  });
+
+  it("offers a typed name only when nothing sent matches", async () => {
+    editor();
+    const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: "energy" } });
+    await screen.findByRole("option", { name: /Energy/ });
+    expect(screen.queryByRole("option", { name: /Use it anyway/ })).not.toBeInTheDocument();
+    vi.mocked(listCatalog).mockResolvedValue({ metrics: [], more: 0 });
+    fireEvent.change(picker, { target: { value: "salinity" } });
+    fireEvent.click(await screen.findByRole("option", { name: /salinity.*Use it anyway/ }));
+    expect(picker).toHaveValue("salinity");
+  });
+
+  it("says what a rule written for any app reads, and keeps it", async () => {
+    const definition = {
+      schema_version: 1,
+      name: "Too hot",
+      scope: { type: "organization" },
+      source: { streams: ["heating.metrics"] },
+      condition: { type: "comparison", field: "temp", operator: "gt", value: 80 },
+    };
+    vi.mocked(api.getRule).mockResolvedValue({
+      id: "rule-1",
+      name: "Too hot",
+      current_version: 1,
+      enabled: true,
+      definition,
+    } as unknown as api.Rule);
+    vi.mocked(api.updateRule).mockResolvedValue({ id: "rule-1" } as api.Rule);
     renderAt(
-      "/organizations/org-1/rules/new?all=1&app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
+      "/organizations/org-1/rules/rule-1",
       "/organizations/:organizationId/rules/:ruleId",
       <RuleEditorPage />,
     );
-    await waitFor(() => expect(screen.getByLabelText("Data from")).toHaveValue("app-1"));
-    fireEvent.change(screen.getByLabelText("Data from"), { target: { value: "*" } });
-    fireEvent.change(screen.getByLabelText("Streams"), { target: { value: "" } });
-    expect(screen.getByLabelText("Data from")).toHaveValue("*");
-    fireEvent.click(screen.getByRole("button", { name: /^(Create|Save)/ }));
-    expect(await screen.findByText(/Enter the stream the app publishes/)).toBeInTheDocument();
-    expect(api.createRule).not.toHaveBeenCalled();
+    expect(await screen.findByText(/This rule reads/)).toHaveTextContent(
+      "This rule reads heating.metrics of any app. Pick a metric above to read one app only.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save new version" }));
+    await waitFor(() => expect(api.updateRule).toHaveBeenCalled());
+    expect(vi.mocked(api.updateRule).mock.calls[0][3]).toMatchObject({
+      scope: definition.scope,
+      source: definition.source,
+    });
   });
 
   it("saving a rule that is switched off keeps it off", async () => {

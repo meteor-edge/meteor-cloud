@@ -75,15 +75,19 @@ Under **Monitoring** in the sidebar:
   channels) or the same rule as JSON, switchable at any time. A new rule first asks which
   devices it watches: chosen ones, a group, a type or all. *Compare* then says how: each on
   its own (one alert per device), their average or their total
-  ([devices as one](#devices-as-one)). The metric list holds device readings and the numbers apps
-  publish, limited to a chosen device or group; picking an app's metric sets
-  `scope.application_id` and the stream. Under each condition stand the lowest and highest
+  ([devices as one](#devices-as-one)). The metric search lists what apps and devices have sent,
+  grouped by app, limited to a chosen device or group; picking an app's metric sets
+  `scope.application_id` and the stream. *Sends no data for* watches the device itself or one
+  app's stream. Under each condition stand the lowest and highest
   value now, and under the rule how many devices would alert. A number that only counts up,
   such as `energy_kwh`, stays above any limit for good: the form then offers its rise in a
   time window. *Create alert* under a chart fills in the metric and the devices the chart
-  shows. *Read an app stream by name* is for a stream or field that is not listed yet.
+  shows. A name nothing has sent yet can be typed; a stream by name (any app, or several
+  streams) is written as JSON. *More options* holds the limit that closes the alert, the wait
+  before the next one and the description.
   A rule the form cannot show in full (for example nested conditions) is edited as JSON,
-  so nothing is ever dropped. Also *Validate*, *Preview devices*, *Run test* (sample events
+  so nothing is ever dropped. JSON also has *Validate* and *Preview devices*. Below are
+  *Test with sample events* (runs them
   through the engine with a virtual clock), the status per device, and earlier versions.
   A rule on a stream the engine does not receive is saved with a warning: a misspelt
   `meteor.*` stream, or an application's own stream while app events are off (see
