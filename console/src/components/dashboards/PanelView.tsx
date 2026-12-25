@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { getPanelData, type Panel, type PanelData } from "@/api/dashboards";
 import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
+import { Loading } from "@/components/ui/loading";
 import { chartGroups, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
 import { createAlertLink } from "@/lib/telemetry";
 import { cn, formatRelativeTime } from "@/lib/utils";
@@ -295,7 +296,7 @@ export function PanelView({
       {waiting ? (
         <Message>Choose a device at the top to see this panel.</Message>
       ) : query.isLoading ? (
-        <Message>Loading…</Message>
+        <Loading size="sm" className="min-h-40 justify-center" />
       ) : query.isError ? (
         <Message>
           {query.error instanceof ApiError

@@ -7,6 +7,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { PanelView } from "@/components/dashboards/PanelView";
 import { DevicePicker } from "@/components/fleet/DevicePicker";
 import { RangePicker } from "@/components/fleet/DeviceTelemetryCharts";
+import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { canEditRules } from "@/lib/permissions";
@@ -69,7 +70,7 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {dashboard.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {dashboard.isLoading && <Loading label="Loading dashboard…" />}
       {dashboard.isError && (
         <p className="text-sm text-destructive" role="alert">
           {errorText(dashboard.error, "Could not load the dashboard.")}

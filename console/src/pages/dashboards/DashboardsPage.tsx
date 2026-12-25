@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { listDashboards } from "@/api/dashboards";
 import { useAuth } from "@/auth/AuthContext";
+import { Loading } from "@/components/ui/loading";
 import { formatRelativeTime } from "@/lib/utils";
 import { errorText } from "@/pages/rules/shared";
 
@@ -29,7 +30,7 @@ export function DashboardsPage() {
         </div>
       </div>
 
-      {dashboards.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {dashboards.isLoading && <Loading label="Loading dashboards…" />}
       {dashboards.isError && (
         <p className="text-sm text-destructive" role="alert">
           {errorText(dashboards.error, "Could not load dashboards.")}
