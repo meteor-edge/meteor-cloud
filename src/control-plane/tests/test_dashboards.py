@@ -32,6 +32,7 @@ class _FakeDataPlane:
         self.catalog: list[dict] = []
         self.more = 0
         self.silent: set[str] = set()
+        self.forgotten: set[str] = set()  # only the history knows them
         self.values: dict[str, float] = {}
         self.age = timedelta(minutes=1)
 
@@ -48,7 +49,7 @@ class _FakeDataPlane:
                 {"metric": i, "device_id": d, "value": self.values.get(d, 10.0) + i, "at": at}
                 for i in range(len(body["metrics"]))
                 for d in body["device_ids"]
-                if d not in self.silent
+                if d not in self.silent and ("until" in body or d not in self.forgotten)
             ]
         }
 
@@ -461,6 +462,21 @@ def test_a_chosen_range_never_ends_in_the_future(world: _World) -> None:
     ends["start"] = (now + timedelta(hours=1)).isoformat()
     refused = world.data({}, device_id=device, **ends)
     assert refused.status_code == 422 and refused.json()["error"]["code"] == "range_in_future"
+
+
+def test_a_range_up_to_now_reads_the_history_only_for_silent_devices(world: _World) -> None:
+    ids = [world.device("press-1"), world.device("press-2")]
+    now = datetime.now(UTC)
+    ends = {"start": (now - timedelta(days=300)).isoformat(), "end": (now + timedelta(hours=5)).isoformat()}
+    panel = {"type": "table", "devices": {"mode": "all"}}
+    world.data(panel, **ends)
+    assert [("until" in body) for kind, body in world.plane.calls if kind == "latest"] == [False]
+    # The newest values no longer hold a device that went silent long ago; its history does.
+    world.plane.forgotten, world.plane.calls = {ids[1]}, []
+    rows = world.data(panel, **ends).json()["rows"]
+    assert {row["device_id"] for row in rows} == set(ids)
+    newest, history = (body for kind, body in world.plane.calls if kind == "latest")
+    assert "until" not in newest and "until" in history and history["device_ids"] == [ids[1]]
 
 
 @pytest.mark.parametrize(

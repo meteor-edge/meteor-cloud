@@ -1,9 +1,11 @@
 package storage
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -118,18 +120,65 @@ func (c *ClickHouse) LatestValues(ctx context.Context, q LatestQuery) ([]LatestV
 // read minute by minute; before that the hourly summaries answer.
 const exactLatestWindow = 48 * time.Hour
 
+// latestBefore looks at the end of the window first, where most devices have their
+// newest value, and reads the rest only for the devices that lack one.
 func (c *ClickHouse) latestBefore(ctx context.Context, q LatestQuery) ([]LatestValue, error) {
 	rolled, err := c.rolledFor(ctx, time.Hour)
 	if err != nil {
 		return nil, err
 	}
+	recent := q
+	// A whole hour, so that no summary is cut in two.
+	if from := q.Until.Add(-exactLatestWindow).Truncate(time.Hour); from.After(q.Since) {
+		recent.Since = from
+	}
+	out, err := c.latestIn(ctx, recent, recent.Since, rolled)
+	if err != nil || recent.Since.Equal(q.Since) {
+		return out, err
+	}
+	type key struct {
+		metric int
+		device string
+	}
+	found, count := map[key]bool{}, map[string]int{}
+	for _, v := range out {
+		found[key{v.Metric, v.DeviceID}] = true
+		count[v.DeviceID]++
+	}
+	older := q
+	older.Until, older.DeviceIDs = recent.Since, nil
+	for _, d := range q.DeviceIDs {
+		if count[d] < len(q.Metrics) {
+			older.DeviceIDs = append(older.DeviceIDs, d)
+		}
+	}
+	if len(older.DeviceIDs) == 0 {
+		return out, nil
+	}
+	rest, err := c.latestIn(ctx, older, older.Until, rolled)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range rest {
+		if !found[key{v.Metric, v.DeviceID}] {
+			out = append(out, v)
+		}
+	}
+	slices.SortFunc(out, func(a, b LatestValue) int {
+		return cmp.Or(cmp.Compare(a.Metric, b.Metric), cmp.Compare(a.DeviceID, b.DeviceID))
+	})
+	return out, nil
+}
+
+// latestIn reads the newest values in a window from the history. Device readings
+// come from the minutes after exact and from the hourly summaries.
+func (c *ClickHouse) latestIn(ctx context.Context, q LatestQuery, exact, rolled time.Time) ([]LatestValue, error) {
 	params := map[string]string{"org": chString(q.OrganizationID), "start": chTime(q.Since), "end": chTime(q.Until)}
 	scope := "organization_id = {org:String} AND " + deviceFilter(params, q.DeviceIDs)
 	const window = " AND ts >= {start:DateTime64(6, 'UTC')} AND ts < {end:DateTime64(6, 'UTC')}"
 	from, to, hourly := hourlyRange(q.Since, q.Until, time.Hour, rolled)
 	raw := window
 	if hourly {
-		exact := q.Until.Add(-exactLatestWindow)
 		if to.Before(exact) {
 			exact = to // hours not summarized yet
 		}

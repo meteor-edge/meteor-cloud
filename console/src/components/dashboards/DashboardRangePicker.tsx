@@ -42,7 +42,7 @@ export function DashboardRangePicker({
   function toggle() {
     if (!open) {
       const week = addDays(today, -6);
-      setFrom(custom ? value.from : oldest && oldest > week ? oldest : week);
+      setFrom(custom ? value.from : oldest > week ? oldest : week);
       setTo(custom ? value.to : today);
     }
     setOpen(!open);
@@ -57,7 +57,7 @@ export function DashboardRangePicker({
   const problem =
     !from || !to
       ? "Choose a first and a last day."
-      : oldest && from < oldest
+      : from < oldest
         ? `${kept.text} The first day can be ${formatDay(oldest)} or later.`
         : to > today
           ? "The last day can be today at the latest."
@@ -114,7 +114,7 @@ export function DashboardRangePicker({
                 type="date"
                 autoFocus
                 className="px-2"
-                min={oldest ?? undefined}
+                min={oldest}
                 max={to && to < today ? to : today}
                 value={from}
                 onChange={(event) => setFrom(event.target.value)}
@@ -126,7 +126,7 @@ export function DashboardRangePicker({
                 id={`${id}-to`}
                 type="date"
                 className="px-2"
-                min={from || oldest || undefined}
+                min={from || oldest}
                 max={today}
                 value={to}
                 onChange={(event) => setTo(event.target.value)}
@@ -140,18 +140,14 @@ export function DashboardRangePicker({
             {problem ?? kept.text}
           </p>
           <div className="flex items-center justify-between gap-2">
-            {oldest ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => apply({ from: oldest, to: today })}
-              >
-                All kept data
-              </Button>
-            ) : (
-              <span />
-            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => apply({ from: oldest, to: today })}
+            >
+              All kept data
+            </Button>
             <Button type="submit" size="sm" disabled={Boolean(problem)}>
               Show
             </Button>

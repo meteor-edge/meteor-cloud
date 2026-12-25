@@ -82,7 +82,9 @@ describe("how long data is kept", () => {
     const kept = keptFor({ ...retention, app_days: null }, showing("app", "device"));
     expect(kept.days).toBeNull();
     expect(kept.text).toContain("app data without a time limit");
-    expect(oldestDay(null)).toBeNull();
+    // One range reaches at most ten years back, or the server refuses it.
+    expect(oldestDay(null)).toBe(addDays(toDay(new Date()), -3649));
+    expect(oldestDay(5475)).toBe(oldestDay(null));
   });
 
   it("counts today as the last kept day", () => {

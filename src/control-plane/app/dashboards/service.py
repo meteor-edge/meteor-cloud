@@ -386,21 +386,8 @@ class DashboardService:
         self.session.commit()
         wire = _wire(panel.metrics)
         since = [_reaches_back(m, start, end) for m in panel.metrics]
-        latest = api.metrics_latest(
-            organization_id=organization_id,
-            body={
-                "device_ids": list(names),
-                "metrics": wire,
-                "since": _iso(min(since)),
-                # A chosen range may lie in the past, where the newest value is not today's.
-                **({} if request.range else {"until": _iso(end)}),
-            },
-        )
-        values = [
-            PanelReading(**v)
-            for v in latest.get("values", [])
-            if v["device_id"] in names and datetime.fromisoformat(v["at"]) >= since[v["metric"]]
-        ]
+        found = self._latest_values(api, organization_id, request, list(names), min(since), end)
+        values = [v for v in found if v.device_id in names and v.at >= since[v.metric]]
         reporting = {v.device_id for v in values}
         data = PanelData(
             range=request.range,
@@ -459,6 +446,43 @@ class DashboardService:
                 at=max(v.at for v in values),
             )
         return data
+
+    @staticmethod
+    def _latest_values(
+        api: DataPlaneApi,
+        organization_id: uuid.UUID,
+        request: PanelDataRequest,
+        devices: list[str],
+        since: datetime,
+        end: datetime,
+    ) -> list[PanelReading]:
+        metrics = request.panel.metrics
+
+        def read(device_ids: list[str], which: list[int], **until: str) -> list[PanelReading]:
+            answer = api.metrics_latest(
+                organization_id=organization_id,
+                body={
+                    "device_ids": device_ids,
+                    "metrics": _wire([metrics[i] for i in which]),
+                    "since": _iso(since),
+                    **until,
+                },
+            )
+            return [PanelReading(**{**v, "metric": which[v["metric"]]}) for v in answer.get("values", [])]
+
+        everything = list(range(len(metrics)))
+        if request.end is not None and end == request.end:  # in the past, where the newest value is not today's
+            return read(devices, everything, until=_iso(end))
+        values = read(devices, everything)
+        if request.range is None:
+            # The list of newest values forgets a device's readings long before its history does.
+            own = [i for i in everything if metrics[i].source == "device"]
+            known = {(v.device_id, v.metric) for v in values}
+            silent = [d for d in devices if any((d, i) not in known for i in own)]
+            if silent:
+                older = read(silent, own, until=_iso(end))
+                values += [v for v in older if (v.device_id, v.metric) not in known]
+        return values
 
     @staticmethod
     def _rows(panel: Panel, names: dict[str, str], values: list[PanelReading]) -> list[PanelRow]:

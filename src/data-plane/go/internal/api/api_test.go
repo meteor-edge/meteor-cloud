@@ -1223,6 +1223,11 @@ func TestMetricRetention(t *testing.T) {
 	if _, body = e.internal("GET", path, internalTok, nil); body["device_days"] != 0.0 {
 		t.Fatalf("0 is forever, not the shortest: %v", body)
 	}
+	e.server.opts.Retention.MetricsDays, e.server.opts.Retention.Metrics1hDays = 0, 90 // long windows need the summaries
+	if _, body = e.internal("GET", path, internalTok, nil); body["device_days"] != 90.0 {
+		t.Fatalf("minutes kept longer than the summaries: %v", body)
+	}
+	e.server.opts.Retention.MetricsDays = 30
 
 	device, app := []storage.MetricRef{{Source: storage.MetricSourceDevice}}, []storage.MetricRef{{Source: storage.MetricSourceApp}}
 	now := time.Now()

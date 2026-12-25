@@ -238,12 +238,9 @@ func (s *Server) keptBucket(q storage.MetricsQuery) time.Duration {
 // GET /internal/v1/metrics/retention
 func (s *Server) handleInternalRetention(w http.ResponseWriter, _ *http.Request) {
 	r := s.opts.Retention
-	device := max(r.MetricsDays, r.Metrics1hDays)
-	if r.MetricsDays == 0 || r.Metrics1hDays == 0 {
-		device = 0
-	}
 	writeJSON(w, http.StatusOK, map[string]int{
-		"device_days":        device,
+		// Long windows read the hourly summaries, also where the minutes are kept longer.
+		"device_days":        r.Metrics1hDays,
 		"device_minute_days": r.MetricsDays, // older readings are hourly summaries
 		"app_days":           r.AppDays,
 	})

@@ -101,9 +101,12 @@ export function keptFor(
   return { days, text: `Data is kept ${say(days)}.` };
 }
 
-/** The oldest day that can still have data. */
-export function oldestDay(days: number | null): string | null {
-  return days === null ? null : addDays(toDay(new Date()), 1 - days);
+/** The server answers at most 3660 days at once. */
+const LONGEST_DAYS = 3650;
+
+/** The oldest day that can be chosen: data is still kept, and up to today is one range. */
+export function oldestDay(days: number | null): string {
+  return addDays(toDay(new Date()), 1 - Math.min(days ?? LONGEST_DAYS, LONGEST_DAYS));
 }
 
 export function formatDays(days: number): string {
