@@ -82,6 +82,10 @@ services:
     restart: unless-stopped
     pull_policy: ${IMAGE_PULL_POLICY:-missing}
 
+  export-worker:
+    restart: unless-stopped
+    pull_policy: ${IMAGE_PULL_POLICY:-missing}
+
   console:
     image: ${CONSOLE_IMAGE:-meteorcloud/console:dev}
     build:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -52,48 +52,16 @@ def _run(service: Service, probe: Probe) -> ServiceStatus:
     return "working"
 
 
-def check_services(
-    probes: dict[str, Probe], *, profiles: frozenset[str], deadline: float = DEADLINE_SECONDS
-) -> SystemHealthResponse:
-    """``profiles`` are the Compose profiles in use; empty when unknown (Kubernetes)."""
-    pool = ThreadPoolExecutor(max_workers=max(1, len(probes)), thread_name_prefix="system-health")
-    futures = {
-        service.key: pool.submit(_run, service, probes[service.key]) for service in SERVICES if service.key in probes
-    }
-    wait(futures.values(), timeout=deadline)
-    pool.shutdown(wait=False, cancel_futures=True)
-
-    services = []
-    for service in SERVICES:
-        future = futures.get(service.key)
-        if future is None and service.hide_unused:
-            continue
-        status: ServiceStatus
-        if service.key == "control-plane":
-            status = "working"  # it is answering this request
-        elif future is None:
-            status = "off"
-        else:
-            status = future.result() if future.done() and not future.cancelled() else "down"
-            if status == "down" and service.profile and profiles and service.profile not in profiles:
-                status = "off"
-        services.append(
-            ServiceHealth(
-                key=service.key,
-                name=service.name,
-                technical_name=service.technical_name,
-                description=service.description,
-                impact=service.impact,
-                status=status,
-            )
-        )
-    return SystemHealthResponse(checked_at=datetime.now(UTC), services=services)
-
-
 class SystemHealthChecker:
-    def __init__(self, probes: dict[str, Probe], *, profiles: frozenset[str]) -> None:
+    def __init__(
+        self, probes: dict[str, Probe], *, profiles: frozenset[str] | None, deadline: float = DEADLINE_SECONDS
+    ) -> None:
+        """``profiles`` are the Compose profiles in use; None when it is not a Compose install."""
         self._probes = probes
         self._profiles = profiles
+        self._deadline = deadline
+        self._pool = ThreadPoolExecutor(max_workers=max(1, len(probes)), thread_name_prefix="system-health")
+        self._running: dict[str, Future[ServiceStatus]] = {}
         self._lock = threading.Lock()
         self._last: SystemHealthResponse | None = None
         self._expires = 0.0
@@ -101,6 +69,47 @@ class SystemHealthChecker:
     def check(self) -> SystemHealthResponse:
         with self._lock:
             if self._last is None or time.monotonic() >= self._expires:
-                self._last = check_services(self._probes, profiles=self._profiles)
+                self._last = self._check()
                 self._expires = time.monotonic() + CACHE_SECONDS
             return self._last
+
+    def _check(self) -> SystemHealthResponse:
+        for service in SERVICES:
+            running = self._running.get(service.key)
+            # A probe that still hangs from last time is not started again, so they cannot pile up.
+            if service.key in self._probes and (running is None or running.done()):
+                self._running[service.key] = self._pool.submit(_run, service, self._probes[service.key])
+        wait(self._running.values(), timeout=self._deadline)
+
+        services = []
+        for service in SERVICES:
+            status = self._status(service)
+            if status == "off" and service.hide_unused:
+                continue
+            services.append(
+                ServiceHealth(
+                    key=service.key,
+                    name=service.name,
+                    technical_name=service.technical_name,
+                    description=service.description,
+                    impact=service.impact,
+                    status=status,
+                )
+            )
+        return SystemHealthResponse(checked_at=datetime.now(UTC), services=services)
+
+    def _status(self, service: Service) -> ServiceStatus:
+        if service.key == "control-plane":
+            return "working"  # it is answering this request
+        future = self._running.get(service.key)
+        if future is None:
+            return "off"
+        status = future.result() if future.done() else "down"
+        if (
+            status == "down"
+            and service.profile is not None
+            and self._profiles is not None
+            and service.profile not in self._profiles
+        ):
+            return "off"
+        return status

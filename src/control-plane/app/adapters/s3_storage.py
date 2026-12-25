@@ -151,3 +151,37 @@ class S3ObjectStorage:
 def _error_code(exc: ClientError) -> str:
     """Return the storage error code as text, or an empty string if absent."""
     return str(exc.response.get("Error", {}).get("Code", ""))
+
+
+def check_bucket(settings: Settings, *, timeout: float) -> str | None:
+    """Ask the bucket for an object that does not exist: None when it works, else its error code.
+
+    GET and not HEAD, because only GET says why it failed. Connection errors propagate.
+    """
+    client = boto3.client(
+        "s3",
+        endpoint_url=settings.object_storage_endpoint_url or None,
+        region_name=settings.object_storage_region or None,
+        aws_access_key_id=settings.object_storage_access_key_id or None,
+        aws_secret_access_key=settings.object_storage_secret_access_key or None,
+        config=Config(
+            s3={"addressing_style": "path"},
+            signature_version="s3v4",
+            connect_timeout=timeout,
+            read_timeout=timeout,
+            retries={"total_max_attempts": 1},
+        ),
+    )
+    try:
+        client.get_object(Bucket=settings.object_storage_bucket, Key="system-health-check")
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code", ""))
+        # AccessDenied is what a key without s3:ListBucket gets for a missing object: uploads can still work.
+        if code in {"NoSuchKey", "AccessDenied"}:
+            return None
+        if code == "NoSuchBucket" and settings.object_storage_auto_create_bucket:
+            return None  # created with the first upload
+        return code or "unknown error"
+    finally:
+        client.close()
+    return None

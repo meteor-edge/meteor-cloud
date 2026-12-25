@@ -314,6 +314,10 @@ print_dns_guide() {
 
 if [[ "${ASK_VPN}" -eq 1 && -n "${ENABLE_VPN:-}" ]]; then VPN="${ENABLE_VPN}"; fi
 if [[ "${ASK_MQTT}" -eq 1 && -n "${MQTT_MODE:-}" ]]; then MQTT="${MQTT_MODE}"; fi
+# Installs from before ENABLE_DATA_API was saved: keep a data API that was switched off.
+if [[ -z "${ENABLE_DATA_API:-}" ]] && grep -qs '^data_api_enabled: false' "${INV}/group_vars/platform.yml"; then
+  ENABLE_DATA_API=0
+fi
 if [[ "${ASK_DATA_API}" -eq 1 && -n "${ENABLE_DATA_API:-}" ]]; then DATA_API="${ENABLE_DATA_API}"; fi
 if [[ "${ASK_CHARTS}" -eq 1 && -n "${ENABLE_CHARTS:-}" ]]; then CHARTS="${ENABLE_CHARTS}"; fi
 if [[ "${ASK_STORAGE}" -eq 1 && -n "${STORAGE_MODE:-}" ]]; then STORAGE="${STORAGE_MODE}"; fi
@@ -531,6 +535,7 @@ fi
 {
   printf 'PLATFORM_DOMAIN=%s\n' "${DOMAIN}"
   printf 'ENABLE_VPN=%s\n' "${VPN}"
+  printf 'ENABLE_DATA_API=%s\n' "${DATA_API}"
   printf 'ENABLE_CHARTS=%s\n' "${CHARTS}"
   printf 'STORAGE_MODE=%s\n' "${STORAGE}"
   printf 'ENABLE_DEMO=%s\n' "${DEMO}"

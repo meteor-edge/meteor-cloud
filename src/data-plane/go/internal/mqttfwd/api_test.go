@@ -141,3 +141,19 @@ func TestAPIUnavailable(t *testing.T) {
 		t.Fatalf("publish error = %v", v)
 	}
 }
+
+func TestReadyzFollowsTheMQTTSession(t *testing.T) {
+	a, h := newAPI(&fakeBroker{}, false)
+	up := false
+	a.Ready = func() bool { return up }
+	if rec := do(h, "GET", "/readyz", "", false); rec.Code != 503 {
+		t.Fatalf("not subscribed: %d", rec.Code)
+	}
+	if rec := do(h, "GET", "/health", "", false); rec.Code != 200 {
+		t.Fatalf("health must stay up while reconnecting: %d", rec.Code)
+	}
+	up = true
+	if rec := do(h, "GET", "/readyz", "", false); rec.Code != 200 {
+		t.Fatalf("subscribed: %d", rec.Code)
+	}
+}

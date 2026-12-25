@@ -31,7 +31,7 @@ export function SystemHealthCard({ token }: { token: string | null }) {
       {health.isError && (
         <p className="mt-3 text-muted-foreground">The services could not be checked right now.</p>
       )}
-      {health.data && (
+      {health.data && !health.isError && (
         <>
           <p className="mt-3 text-foreground">
             {broken.length === 0

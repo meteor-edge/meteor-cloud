@@ -19,8 +19,10 @@ router = APIRouter(prefix="/api/v1/system", tags=["health"])
 @lru_cache
 def get_system_health_checker() -> SystemHealthChecker:
     settings = get_settings()
+    if settings.compose_profiles is None:
+        return SystemHealthChecker(service_probes(settings), profiles=None)
     profiles = frozenset(name.strip() for name in settings.compose_profiles.split(",") if name.strip())
-    if profiles and url_host(settings.health_clickhouse_url) != "clickhouse":
+    if url_host(settings.health_clickhouse_url) != "clickhouse":
         profiles |= {"clickhouse"}  # a ClickHouse of the operator's own: in use, without the profile
     return SystemHealthChecker(service_probes(settings), profiles=profiles)
 

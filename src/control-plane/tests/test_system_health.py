@@ -5,8 +5,10 @@ from __future__ import annotations
 import threading
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
+from app.adapters.s3_storage import check_bucket
 from app.adapters.service_probes import service_probes
 from app.core.config import Settings, get_settings
 from app.core.security import create_access_token
@@ -14,7 +16,7 @@ from app.main import app
 from app.ports.service_health import ServiceNotReadyError
 from app.system_health.catalog import SERVICES
 from app.system_health.router import get_system_health_checker
-from app.system_health.service import SystemHealthChecker, check_services
+from app.system_health.service import SystemHealthChecker
 
 URL = "/api/v1/system/services"
 
@@ -31,8 +33,8 @@ def _not_ready() -> None:
     raise ServiceNotReadyError("nats: not connected")
 
 
-def _statuses(probes, profiles=frozenset(), **kwargs) -> dict[str, str]:
-    return {s.key: s.status for s in check_services(probes, profiles=profiles, **kwargs).services}
+def _statuses(probes, profiles=None, **kwargs) -> dict[str, str]:
+    return {s.key: s.status for s in SystemHealthChecker(probes, profiles=profiles, **kwargs).check().services}
 
 
 def test_each_kind_of_status() -> None:
@@ -51,6 +53,47 @@ def test_a_silent_service_outside_the_compose_profiles_is_off_not_down() -> None
     assert statuses["nats"] == "off"
     assert statuses["clickhouse"] == "down"
     assert statuses["postgres"] == "down"
+    assert _statuses(probes, frozenset())["nats"] == "off"  # Compose without any profile
+    assert _statuses(probes, None)["nats"] == "down"  # Kubernetes: the address is only set when it is used
+
+
+def test_a_hanging_probe_is_not_started_again(monkeypatch) -> None:
+    monkeypatch.setattr("app.system_health.service.CACHE_SECONDS", 0)
+    release, calls = threading.Event(), []
+
+    def hang() -> None:
+        calls.append(1)
+        release.wait(30)
+
+    checker = SystemHealthChecker({"storage": hang}, profiles=None, deadline=0.05)
+    try:
+        checker.check()
+        checker.check()
+    finally:
+        release.set()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("code", "auto_create", "problem"),
+    [
+        ("NoSuchKey", True, None),
+        ("AccessDenied", True, None),
+        ("NoSuchBucket", True, None),
+        ("NoSuchBucket", False, "NoSuchBucket"),
+        ("InvalidAccessKeyId", True, "InvalidAccessKeyId"),
+    ],
+)
+def test_bucket_check(monkeypatch, code, auto_create, problem) -> None:
+    class Client:
+        def get_object(self, **_):
+            raise ClientError({"Error": {"Code": code}}, "GetObject")
+
+        def close(self) -> None: ...
+
+    monkeypatch.setattr("app.adapters.s3_storage.boto3.client", lambda *_a, **_k: Client())
+    settings = Settings(_env_file=None, OBJECT_STORAGE_AUTO_CREATE_BUCKET=auto_create)
+    assert check_bucket(settings, timeout=1) == problem
 
 
 def test_a_hanging_service_does_not_hold_up_the_page() -> None:
@@ -65,7 +108,7 @@ def test_a_hanging_service_does_not_hold_up_the_page() -> None:
 
 def test_checks_are_shared_for_a_few_seconds() -> None:
     calls = []
-    checker = SystemHealthChecker({"postgres": lambda: calls.append(1)}, profiles=frozenset())
+    checker = SystemHealthChecker({"postgres": lambda: calls.append(1)}, profiles=None)
     checker.check()
     checker.check()
     assert len(calls) == 1
@@ -102,7 +145,7 @@ def test_probes_follow_the_settings() -> None:
 
 @pytest.fixture
 def broken_checker():
-    checker = SystemHealthChecker({"postgres": _down, "nats": _not_ready}, profiles=frozenset())
+    checker = SystemHealthChecker({"postgres": _down, "nats": _not_ready}, profiles=None)
     app.dependency_overrides[get_system_health_checker] = lambda: checker
     yield
     app.dependency_overrides.pop(get_system_health_checker, None)

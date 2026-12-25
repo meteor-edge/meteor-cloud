@@ -15,12 +15,14 @@ from app.core.config import Settings
 from app.ports.service_health import Probe, ServiceNotReadyError
 
 TIMEOUT_SECONDS = 3.0
+# Services take up to 3 s to ask their own dependencies before they answer "not ready".
+HTTP_TIMEOUT_SECONDS = 4.0
 
 
 def _http(url: str) -> Probe:
     def probe() -> None:
         try:
-            with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS):
+            with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_SECONDS):
                 pass
         except urllib.error.HTTPError as exc:
             body = exc.read(2000).decode("utf-8", "replace")
@@ -77,10 +79,11 @@ def _storage(settings: Settings) -> Probe:
         return probe_directory
 
     def probe_bucket() -> None:
-        from app.adapters import object_storage
+        from app.adapters.s3_storage import check_bucket
 
-        # A missing object is fine: the bucket answered.
-        object_storage(settings).exists("system-health-check")
+        problem = check_bucket(settings, timeout=TIMEOUT_SECONDS)
+        if problem:
+            raise ServiceNotReadyError(problem)
 
     return probe_bucket
 
@@ -94,10 +97,10 @@ def service_probes(settings: Settings) -> dict[str, Probe]:
         probes["registry"] = _http(settings.registry_internal_url.rstrip("/") + "/")
     if settings.mqtt_enabled:
         probes["mqtt-broker"] = _tcp(settings.mqtt_broker_host, settings.mqtt_broker_port)
-        probes["mqtt-forwarder"] = _http(settings.data_plane_url.rstrip("/") + "/health")
+        probes["mqtt-forwarder"] = _http(settings.data_plane_url.rstrip("/") + "/readyz")
     urls: dict[str, tuple[str, str]] = {
         "data-api": (settings.data_plane_api_url, "/readyz"),
-        "export-worker": (settings.export_worker_url, "/readyz"),
+        "export-worker": (settings.export_worker_url, "/status"),
         "clickhouse": (settings.health_clickhouse_url, "/ping"),
         "nats": (settings.health_nats_url, "/healthz?js-enabled-only=true"),
         "device-ingest": (settings.health_device_ingest_url, "/readyz"),

@@ -127,5 +127,6 @@ SERVICES: tuple[Service, ...] = (
         name="Data export",
         description="Copies app data to your own cloud storage, if you set that up.",
         impact="Data is not copied to your storage. Charts here are not affected.",
+        profile="export",
     ),
 )

@@ -215,7 +215,8 @@ class Settings(BaseSettings):
     health_clickhouse_writer_url: str = Field(default="", alias="HEALTH_CLICKHOUSE_WRITER_URL")
     health_rule_processor_url: str = Field(default="", alias="HEALTH_RULE_PROCESSOR_URL")
     # Compose profiles of this installation: tells a service that is switched off from one that is down.
-    compose_profiles: str = Field(default="", alias="COMPOSE_PROFILES")
+    # Empty means Compose without profiles; unset means not Compose (Kubernetes).
+    compose_profiles: str | None = Field(default=None, alias="COMPOSE_PROFILES")
     # Shared secret between the control plane and the export-worker only (/internal/exports/* and the
     # worker's internal API). Separate from DATA_PLANE_INTERNAL_TOKEN: the snapshot holds customers'
     # bucket keys, so the other data-plane services must not be able to read it.

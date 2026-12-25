@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"meteorcloud/dataplane/internal/exporter"
@@ -118,6 +119,15 @@ func run() error {
 		Token: token, Metrics: metrics,
 		NewBucket: func(d exporter.Destination) (exporter.Checker, error) { return newClient(d) },
 	})
+	// For the control plane's System health page; not used by probes, see above.
+	var exporting atomic.Bool
+	ops.Handler.(*http.ServeMux).HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
+		if !exporting.Load() {
+			http.Error(w, "clickhouse: not connected", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 	errs := make(chan error, 1)
 	go service.Serve(ops, errs)
 
@@ -134,6 +144,7 @@ func run() error {
 		return err
 	}
 	defer ch.Close()
+	exporting.Store(true)
 
 	runner := &exporter.Runner{
 		Cfg: cfg, Source: ch, Metrics: metrics, Log: log, Now: time.Now,
