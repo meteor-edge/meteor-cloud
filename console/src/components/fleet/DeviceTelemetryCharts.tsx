@@ -325,17 +325,24 @@ export function MetricChart({
 export function RangePicker({
   value,
   onChange,
+  longestDays = null,
 }: {
-  value: TelemetryRange;
+  /** null: none of them. */
+  value: TelemetryRange | null;
   onChange: (range: TelemetryRange) => void;
+  /** Leaves out ranges of more days than this. */
+  longestDays?: number | null;
 }) {
+  const ranges = RANGES.filter(
+    (r) => longestDays === null || !r.value.endsWith("d") || parseInt(r.value) <= longestDays,
+  );
   return (
     <div
       role="radiogroup"
       aria-label="Time range"
       className="inline-flex rounded-md border border-border bg-field p-0.5"
     >
-      {RANGES.map((r) => (
+      {ranges.map((r) => (
         <button
           key={r.value}
           type="button"

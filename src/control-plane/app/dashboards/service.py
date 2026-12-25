@@ -27,6 +27,7 @@ from app.dashboards.schemas import (
     MetricInfo,
     MetricList,
     MetricRef,
+    MetricRetention,
     Panel,
     PanelData,
     PanelDataRequest,
@@ -52,6 +53,31 @@ MAX_ROWS = 100
 CATALOG_WINDOW = timedelta(days=30)
 # History keeps one disk sample per UTC day, so the newest may be this old.
 DISK_SAMPLE_AGE = timedelta(hours=25)
+
+
+# Bucket sizes for a window of any length: the first that gives at most MAX_POINTS points.
+_BUCKETS = ("1m", "5m", "15m", "30m", "1h", "2h", "6h", "12h", "1d")
+MAX_POINTS = 180
+_UNIT = {"m": timedelta(minutes=1), "h": timedelta(hours=1), "d": timedelta(days=1)}
+
+
+def _bucket_for(window: timedelta) -> str:
+    for bucket in _BUCKETS:
+        if window <= MAX_POINTS * int(bucket[:-1]) * _UNIT[bucket[-1]]:
+            return bucket
+    return f"{-(-window // (MAX_POINTS * timedelta(days=1)))}d"
+
+
+def _window(request: PanelDataRequest) -> tuple[datetime, datetime, str]:
+    """Start, end and bucket size of a panel's data."""
+    now = datetime.now(UTC).replace(microsecond=0)
+    if request.start is None or request.end is None:
+        window, bucket = RANGES[request.range or "24h"]
+        return now - window, now, bucket
+    start, end = request.start.astimezone(UTC), min(request.end.astimezone(UTC), now)
+    if end <= start:
+        raise ValidationAppError("range_in_future", "Choose a start in the past.")
+    return start, end, _bucket_for(end - start)
 
 
 def _reaches_back(metric: MetricRef, start: datetime, end: datetime) -> datetime:
@@ -284,6 +310,13 @@ class DashboardService:
         more = max(0, len(metrics) - limit) + (0 if terms else int(answer.get("more", 0)))
         return MetricList(metrics=metrics[:limit], more=more)
 
+    def metric_retention(self, *, actor: User, organization_id: uuid.UUID) -> MetricRetention:
+        """How far back a panel can reach, for the date pickers."""
+        self._authorize(actor, organization_id, READ)
+        api = self._api()
+        self.session.commit()  # no database connection held while the data plane answers
+        return MetricRetention(**{kind: days or None for kind, days in api.metric_retention().items()})
+
     @staticmethod
     def _metric_info(item: dict[str, Any], apps: dict[uuid.UUID, str]) -> MetricInfo | None:
         try:
@@ -336,9 +369,7 @@ class DashboardService:
         names, total = self._panel_devices(membership, panel, request.device_id)
         api = self._api()
 
-        window, bucket = RANGES[request.range]
-        end = datetime.now(UTC).replace(microsecond=0)
-        start = end - window
+        start, end, bucket = _window(request)
         apps = self._app_names(organization_id)
         metrics = []
         for m in panel.metrics:
@@ -357,7 +388,13 @@ class DashboardService:
         since = [_reaches_back(m, start, end) for m in panel.metrics]
         latest = api.metrics_latest(
             organization_id=organization_id,
-            body={"device_ids": list(names), "metrics": wire, "since": _iso(min(since))},
+            body={
+                "device_ids": list(names),
+                "metrics": wire,
+                "since": _iso(min(since)),
+                # A chosen range may lie in the past, where the newest value is not today's.
+                **({} if request.range else {"until": _iso(end)}),
+            },
         )
         values = [
             PanelReading(**v)
@@ -440,4 +477,3 @@ class DashboardService:
             PanelRow(device_id=uuid.UUID(d), device_name=names[d], values=cells[d])
             for d in sorted(cells, key=order)[:MAX_ROWS]
         ]
-

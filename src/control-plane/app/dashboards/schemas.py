@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.devices.app_telemetry import FIELD, valid_app_stream
 from app.devices.telemetry import TelemetryPoint, TelemetryRange
@@ -15,6 +15,7 @@ from app.mqtt.payloads import METRIC_NAME
 MAX_PANELS = 30
 MAX_PANEL_METRICS = 4
 MAX_PANEL_DEVICES = 100
+MAX_WINDOW = timedelta(days=3660)  # of a chosen range
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 PanelType = Literal["line", "number", "table"]
@@ -151,7 +152,33 @@ class PanelDataRequest(_Strict):
 
     panel: Panel
     device_id: uuid.UUID | None = None
-    range: TelemetryRange = "24h"
+    # Either a range that ends now, or a start and an end. Neither: the last 24 hours.
+    range: TelemetryRange | None = None
+    start: AwareDatetime | None = None
+    end: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def _one_window(self) -> PanelDataRequest:
+        if (self.start is None) != (self.end is None):
+            raise ValueError("start and end go together")
+        if self.start is None or self.end is None:
+            self.range = self.range or "24h"
+        elif self.range is not None:
+            raise ValueError("send a range, or a start and an end")
+        elif self.end <= self.start:
+            raise ValueError("end must be after start")
+        elif self.end - self.start > MAX_WINDOW:
+            raise ValueError(f"start and end are at most {MAX_WINDOW.days} days apart")
+        return self
+
+
+class MetricRetention(BaseModel):
+    """Days metrics are kept; None is forever."""
+
+    device_days: int | None
+    # Older device readings are summaries of an hour.
+    device_minute_days: int | None
+    app_days: int | None
 
 
 class PanelMetric(BaseModel):
@@ -188,7 +215,7 @@ class PanelRow(BaseModel):
 
 
 class PanelData(BaseModel):
-    range: TelemetryRange
+    range: TelemetryRange | None  # None: a start and an end were asked for
     start: datetime
     end: datetime
     bucket_seconds: int

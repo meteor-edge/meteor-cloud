@@ -66,8 +66,20 @@ export type PanelSeries = {
   points: TelemetryPoint[];
 };
 
+/** What to look at: up to now, or whole days (`YYYY-MM-DD`, the last one included). */
+export type DashboardRange = TelemetryRange | { from: string; to: string };
+
+/** Days metrics are kept; null: forever. */
+export type MetricRetention = {
+  device_days: number | null;
+  /** Older device readings are summaries of an hour. */
+  device_minute_days: number | null;
+  app_days: number | null;
+};
+
 export type PanelData = {
-  range: TelemetryRange;
+  /** null: a start and an end were asked for. */
+  range: TelemetryRange | null;
   start: string;
   end: string;
   bucket_seconds: number;
@@ -98,7 +110,9 @@ export function getDashboard(
 export function getPanelData(
   token: string,
   organizationId: string,
-  body: { panel: Panel; device_id: string | null; range: TelemetryRange },
+  body: { panel: Panel; device_id: string | null } & (
+    { range: TelemetryRange } | { start: string; end: string }
+  ),
 ): Promise<PanelData> {
   return apiRequest(`${base(organizationId)}/dashboards/panel-data`, { token, body });
 }
@@ -156,4 +170,11 @@ export function listMetrics(
   if (options.deviceId) params.set("device_id", options.deviceId);
   if (options.limit) params.set("limit", String(options.limit));
   return apiRequest(`${base(organizationId)}/metrics?${params}`, { token });
+}
+
+export function getMetricRetention(
+  token: string,
+  organizationId: string,
+): Promise<MetricRetention> {
+  return apiRequest(`${base(organizationId)}/metrics/retention`, { token });
 }

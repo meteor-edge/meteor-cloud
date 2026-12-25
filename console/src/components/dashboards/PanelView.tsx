@@ -3,10 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { BellPlus, Download } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { getPanelData, type Panel, type PanelData } from "@/api/dashboards";
-import type { TelemetryRange } from "@/api/fleet/telemetry";
+import { getPanelData, type DashboardRange, type Panel, type PanelData } from "@/api/dashboards";
 import { ApiError } from "@/api/http";
 import { Loading } from "@/components/ui/loading";
+import { formatRange, isOver, rangeRequest } from "@/lib/dashboardRange";
 import { chartGroups, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
 import { createAlertLink } from "@/lib/telemetry";
 import { cn, formatRelativeTime } from "@/lib/utils";
@@ -16,7 +16,7 @@ import { LineChart } from "./LineChart";
 const iconClass =
   "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-function saveCsv(data: PanelData, title: string) {
+function saveCsv(data: PanelData, title: string, range: DashboardRange) {
   const url = URL.createObjectURL(new Blob([panelCsv(data)], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
@@ -25,7 +25,7 @@ function saveCsv(data: PanelData, title: string) {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "") || "panel"
-  }-${data.range}.csv`;
+  }-${typeof range === "string" ? range : `${range.from}-to-${range.to}`}.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -99,19 +99,29 @@ function DataTable({ data }: { data: PanelData }) {
 
 function PanelBody({
   data,
+  range,
   panel,
   organizationId,
 }: {
   data: PanelData;
+  range: DashboardRange;
   panel: Panel;
   organizationId: string;
 }) {
   const groups = useMemo(() => chartGroups(data), [data]);
+  const period = typeof range === "string" ? `the last ${range}` : formatRange(range);
+  const nothing = (
+    <Message>
+      {typeof range === "string"
+        ? `Nothing was reported in ${period}. Try a longer range.`
+        : `There is no data for ${period}.`}
+    </Message>
+  );
   if (data.devices_total === 0) {
     return <Message>No devices to show here.</Message>;
   }
   if (data.devices_reporting === 0) {
-    return <Message>Nothing was reported in the last {data.range}. Try a longer range.</Message>;
+    return nothing;
   }
   if (panel.type === "table") {
     return (
@@ -172,7 +182,7 @@ function PanelBody({
         start={data.start}
         end={data.end}
         bucketSeconds={data.bucket_seconds}
-        range={data.range}
+        period={period}
       />
     </div>
   ));
@@ -194,11 +204,7 @@ function PanelBody({
       </div>
     );
   }
-  return charts.length ? (
-    <div className="space-y-5">{charts}</div>
-  ) : (
-    <Message>Nothing was reported in the last {data.range}. Try a longer range.</Message>
-  );
+  return charts.length ? <div className="space-y-5">{charts}</div> : nothing;
 }
 
 /** One panel: loads its own data, so a slow or broken panel never holds up the others. */
@@ -216,7 +222,7 @@ export function PanelView({
   panel: Panel;
   /** The device chosen on the dashboard, for panels that follow it. */
   deviceId: string | null;
-  range: TelemetryRange;
+  range: DashboardRange;
   canCreateAlert?: boolean;
   /** Replaces the usual buttons (while editing). */
   actions?: ReactNode;
@@ -228,9 +234,13 @@ export function PanelView({
   const query = useQuery({
     queryKey: ["panel-data", organizationId, token, shape, follows ? deviceId : null, range],
     queryFn: () =>
-      getPanelData(token, organizationId, { panel, device_id: follows ? deviceId : null, range }),
+      getPanelData(token, organizationId, {
+        panel,
+        device_id: follows ? deviceId : null,
+        ...rangeRequest(range),
+      }),
     enabled: !waiting,
-    refetchInterval: range === "1h" ? 60_000 : 300_000,
+    refetchInterval: isOver(range) ? false : range === "1h" ? 60_000 : 300_000,
     retry: (count, error) => !(error instanceof ApiError) && count < 1,
   });
   const data = query.data;
@@ -282,7 +292,7 @@ export function PanelView({
                 <button
                   type="button"
                   className={iconClass}
-                  onClick={() => saveCsv(data, title)}
+                  onClick={() => saveCsv(data, title, range)}
                   aria-label={`Download ${title} as CSV`}
                   title="Download what is shown as CSV"
                 >
@@ -305,7 +315,7 @@ export function PanelView({
         </Message>
       ) : data ? (
         <>
-          <PanelBody data={data} panel={panel} organizationId={organizationId} />
+          <PanelBody data={data} range={range} panel={panel} organizationId={organizationId} />
           <Coverage panel={panel} data={data} />
           {data.series.length > 0 && <DataTable data={data} />}
         </>

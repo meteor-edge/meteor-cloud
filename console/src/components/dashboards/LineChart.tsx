@@ -1,6 +1,6 @@
 import { useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import type { TelemetryPoint, TelemetryRange } from "@/api/fleet/telemetry";
+import type { TelemetryPoint } from "@/api/fleet/telemetry";
 import { formatReading, groupSpec, type ChartGroup } from "@/lib/dashboards";
 import { formatAxisValue, splitSegments } from "@/lib/telemetry";
 import { cn } from "@/lib/utils";
@@ -10,20 +10,22 @@ import { formatNumber } from "@/pages/rules/shared";
 const W = 600;
 const H = 160;
 
-function formatTick(t: number, range: TelemetryRange): string {
-  const d = new Date(t);
-  return range === "7d" || range === "30d"
-    ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-    : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-}
+const HOUR = 3_600_000;
 
-function formatWhen(t: number): string {
-  return new Date(t).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+/** Labels that say enough for the window: hours in a day, days in a month, the year if it is not clear. */
+function timeLabels(t0: number, t1: number) {
+  const span = t1 - t0;
+  const time: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+  const day: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+  if (new Date(t0).getFullYear() !== new Date().getFullYear()) day.year = "numeric";
+  // A day of 25 hours, when the clocks change, is still one day.
+  const tick = span <= 25 * HOUR ? time : span <= 72 * HOUR ? { ...day, ...time } : day;
+  return {
+    // A window of whole days ends at midnight: its last day is the one before.
+    tick: (t: number) =>
+      new Date(tick === day && t === t1 ? t - 1 : t).toLocaleString(undefined, tick),
+    when: (t: number) => new Date(t).toLocaleString(undefined, { ...day, ...time }),
+  };
 }
 
 /** Lines over time on one axis. A single line also shows its lowest-highest band. */
@@ -32,18 +34,20 @@ export function LineChart({
   start,
   end,
   bucketSeconds,
-  range,
+  period,
 }: {
   group: ChartGroup;
   start: string;
   end: string;
   bucketSeconds: number;
-  range: TelemetryRange;
+  /** The time shown, in words: "the last 24h". */
+  period: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const { lines, unit } = group;
   const t0 = Date.parse(start);
   const t1 = Date.parse(end);
+  const labels = timeLabels(t0, t1);
   const spec = useMemo(() => groupSpec(group), [group]);
   const [lo, hi] = spec.domain ?? [0, 1];
   // Every time any line has a point, for the crosshair.
@@ -130,7 +134,7 @@ export function LineChart({
           className="relative h-40 min-w-0 flex-1 touch-pan-y rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           tabIndex={0}
           role="group"
-          aria-label={`${group.label} over the last ${range}. Left and right arrows read values.`}
+          aria-label={`${group.label} over ${period}. Left and right arrows read values.`}
           onPointerMove={onMove}
           onPointerLeave={() => setHover(null)}
           onKeyDown={onKeyDown}
@@ -206,7 +210,7 @@ export function LineChart({
                 )}
                 style={{ left: `${left}%` }}
               >
-                <p className="text-muted-foreground">{formatWhen(time)}</p>
+                <p className="text-muted-foreground">{labels.when(time)}</p>
                 {readings.map(({ line, point }) => (
                   <p key={line.key} className="flex items-center gap-1.5">
                     {lines.length > 1 && (
@@ -236,7 +240,7 @@ export function LineChart({
         aria-hidden
       >
         {[t0, (t0 + t1) / 2, t1].map((t) => (
-          <span key={t}>{formatTick(t, range)}</span>
+          <span key={t}>{labels.tick(t)}</span>
         ))}
       </div>
     </div>

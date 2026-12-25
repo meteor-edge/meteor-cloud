@@ -37,12 +37,15 @@ type DeviceSeries struct {
 }
 
 // LatestQuery selects the newest value of several metrics on several devices,
-// leaving out values older than Since.
+// leaving out values older than Since. With Until it is the newest value before
+// that moment, read from the history: for a device reading more than two days
+// before Until that is the average of its last hour.
 type LatestQuery struct {
 	OrganizationID string
 	DeviceIDs      []string
 	Metrics        []MetricRef
 	Since          time.Time
+	Until          time.Time // zero: now
 }
 
 // LatestValue is the newest value of one metric on one device.

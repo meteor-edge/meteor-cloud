@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -6,27 +6,29 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   deleteDashboard,
   getDashboard,
+  getMetricRetention,
   updateDashboard,
   type Dashboard,
   type Panel,
 } from "@/api/dashboards";
-import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
+import { DashboardRangePicker } from "@/components/dashboards/DashboardRangePicker";
 import { PanelEditor } from "@/components/dashboards/PanelEditor";
 import { PanelView } from "@/components/dashboards/PanelView";
 import { DevicePicker } from "@/components/fleet/DevicePicker";
-import { RangePicker } from "@/components/fleet/DeviceTelemetryCharts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
+import { keptFor, rangeFromParams, rangeToParams } from "@/lib/dashboardRange";
 import { MAX_PANELS } from "@/lib/dashboards";
 import { canEditRules, canManageDashboards } from "@/lib/permissions";
 import { errorText, useOrgRole } from "@/pages/rules/shared";
 
-const RANGES: TelemetryRange[] = ["1h", "6h", "24h", "7d", "30d"];
+// How far back the date pickers go while the server has not said how long data is kept.
+const KEPT_AT_LEAST = { days: 30, text: "You can go back 30 days." };
 
 const iconClass =
   "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
@@ -104,6 +106,12 @@ export function DashboardPage() {
     queryKey,
     queryFn: () => getDashboard(token!, organizationId, dashboardId),
     enabled: Boolean(token && organizationId && dashboardId),
+  });
+  const retention = useQuery({
+    queryKey: ["metric-retention", organizationId, token],
+    queryFn: () => getMetricRetention(token!, organizationId),
+    enabled: Boolean(token && organizationId),
+    staleTime: 3_600_000,
   });
   const { refreshing, refresh } = useRefreshAction(() =>
     queryClient.invalidateQueries({ queryKey: ["panel-data", organizationId] }),
@@ -205,7 +213,7 @@ export function DashboardPage() {
   }
 
   const data = draft ?? saved;
-  const range = RANGES.find((r) => r === params.get("range")) ?? "24h";
+  const range = useMemo(() => rangeFromParams(params), [params]);
   // An empty `device` means cleared on purpose, not "use the default".
   const deviceId = draft
     ? draft.default_device_id
@@ -249,7 +257,13 @@ export function DashboardPage() {
               spinning={refreshing}
               onClick={() => void refresh()}
             />
-            <RangePicker value={range} onChange={(value) => setParam("range", value)} />
+            <DashboardRangePicker
+              value={range}
+              kept={retention.data ? keptFor(retention.data, data?.panels ?? []) : KEPT_AT_LEAST}
+              onChange={(value) =>
+                setParams((current) => rangeToParams(current, value), { replace: true })
+              }
+            />
             {canManage && saved && !draft && (
               <Button type="button" variant="secondary" onClick={() => setDraft(saved)}>
                 Edit
