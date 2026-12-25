@@ -47,6 +47,7 @@ import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import {
   canManageDashboards,
@@ -228,7 +229,7 @@ export function DeviceDetailPage() {
   }
 
   if (deviceQuery.isLoading) {
-    return <p className="text-muted-foreground">Loading device…</p>;
+    return <Loading label="Loading device…" />;
   }
   if (!deviceQuery.data) {
     return (

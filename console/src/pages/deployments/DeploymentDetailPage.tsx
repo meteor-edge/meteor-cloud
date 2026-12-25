@@ -18,6 +18,7 @@ import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { LIVE_POLL_MS, LIVE_STATUSES } from "@/components/deployments/liveStatus";
 import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
+import { LoadingRow } from "@/components/ui/loading";
 import {
   canManageDeployments,
   canRollbackDeployments,
@@ -364,6 +365,7 @@ export function DeploymentDetailPage() {
             </tr>
           </thead>
           <tbody>
+            {detailQuery.isLoading && <LoadingRow colSpan={6} label="Loading deployment…" />}
             {rows.map((row) => (
               <tr key={row.id} className="border-b border-border last:border-0">
                 <td className="px-4 py-3">

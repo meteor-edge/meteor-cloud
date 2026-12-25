@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { getMemberAccess } from "@/api/access";
 import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 
 export function MemberAccessPage() {
   const { organizationId = "", membershipId = "" } = useParams();
@@ -16,7 +17,7 @@ export function MemberAccessPage() {
   });
 
   if (accessQuery.isLoading) {
-    return <p className="text-muted-foreground">Loading access…</p>;
+    return <Loading label="Loading access…" />;
   }
   if (!accessQuery.data) {
     return <p className="rounded-md bg-ember px-2 py-1 text-midnight">Member access was not found.</p>;

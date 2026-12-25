@@ -15,6 +15,7 @@ import { AddToDashboardDialog } from "@/components/dashboards/AddToDashboardDial
 import { AppDataDownload } from "@/components/fleet/AppDataDownload";
 import { MetricChart, RangePicker } from "@/components/fleet/DeviceTelemetryCharts";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { createAlertLink, fieldSpec } from "@/lib/telemetry";
@@ -137,7 +138,7 @@ function StreamCharts({
       {!open ? null : fields.length === 0 ? (
         <p className="text-sm text-muted-foreground">This stream has no numeric fields to chart.</p>
       ) : query.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading size="sm" />
       ) : query.isError ? (
         <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>
       ) : data ? (
@@ -264,7 +265,7 @@ export function AppTelemetryCharts({
       </div>
 
       {query.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading app data…</p>
+        <Loading size="sm" label="Loading app data…" />
       ) : query.isError ? (
         <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>
       ) : data && data.streams.length === 0 ? (

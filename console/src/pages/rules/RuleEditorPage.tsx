@@ -21,6 +21,7 @@ import {
 } from "@/api/rules";
 import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { Tabs } from "@/components/ui/tabs";
 import { canEditRules } from "@/lib/permissions";
 
@@ -268,6 +269,9 @@ export function RuleEditorPage() {
 
   const actionError =
     save.error ?? validate.error ?? previewing.error ?? toggle.error ?? remove.error;
+
+  // Not the empty form: it would look like the saved rule and take edits that load() drops.
+  if (rule.isLoading) return <Loading label="Loading rule…" />;
 
   return (
     <section className="mx-auto max-w-6xl space-y-6">
@@ -557,6 +561,7 @@ export function RuleEditorPage() {
       {!isNew && (
         <div className={`space-y-3 ${cardClass}`}>
           <h2 className="text-lg font-semibold">Evaluation status</h2>
+          {status.isLoading && <Loading size="sm" />}
           {status.isError && (
             <p className="text-sm text-muted-foreground">
               {errorText(status.error, "The rule engine is not reachable.")}

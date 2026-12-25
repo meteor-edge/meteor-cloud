@@ -9,6 +9,7 @@ import {
 } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { formatDateTime } from "@/lib/utils";
@@ -106,7 +107,7 @@ export function DeviceNetworkPanel({
     return (
       <div className="space-y-4">
         {refreshButton}
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading size="sm" />
       </div>
     );
   }

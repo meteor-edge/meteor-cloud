@@ -17,6 +17,7 @@ import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading, LoadingRow } from "@/components/ui/loading";
 import { canManageArtifacts, canManageRegistryRobots, canPushImages } from "@/lib/permissions";
 import { formatBytes, formatDateTime } from "@/lib/utils";
 
@@ -136,6 +137,8 @@ function RegistrySettings({ organizationId }: { organizationId: string }) {
           {error ?? "Could not load the registry settings."}
         </p>
       )}
+
+      {registryQuery.isLoading && <Loading label="Loading registry…" />}
 
       {registry && !registry.enabled && (
         <p className="rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground">
@@ -277,6 +280,7 @@ function RegistrySettings({ organizationId }: { organizationId: string }) {
                     </td>
                   </tr>
                 ))}
+                {tokensQuery.isLoading && <LoadingRow colSpan={8} label="Loading tokens…" />}
                 {tokensQuery.isSuccess && tokens.length === 0 && (
                   <tr>
                     <td className="px-4 py-6 text-center text-muted-foreground" colSpan={8}>

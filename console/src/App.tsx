@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
+import { Loading } from "@/components/ui/loading";
 import { AppLayout } from "@/layouts/AppLayout";
 import { AuthLayout } from "@/layouts/AuthLayout";
 import { LoginPage } from "@/pages/auth/LoginPage";
@@ -59,7 +60,7 @@ export function App() {
       <Route
         path="docs/*"
         element={
-          <Suspense fallback={<p className="p-6 text-muted-foreground">Loading docs…</p>}>
+          <Suspense fallback={<Loading label="Loading docs…" className="min-h-[60vh]" />}>
             <DocsPage />
           </Suspense>
         }
