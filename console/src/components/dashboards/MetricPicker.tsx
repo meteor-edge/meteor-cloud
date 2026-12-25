@@ -4,6 +4,7 @@ import { Check, Search, X } from "lucide-react";
 
 import { listMetrics, type MetricInfo, type MetricRef } from "@/api/dashboards";
 import { ApiError } from "@/api/http";
+import { Loading } from "@/components/ui/loading";
 import { metricKey, metricRef } from "@/lib/dashboards";
 import { cn } from "@/lib/utils";
 import { useDebounced } from "@/pages/rules/shared";
@@ -103,7 +104,9 @@ export function MetricPicker({
           className="max-h-56 overflow-y-auto"
         >
           {query.isLoading && (
-            <li className="px-3 py-3 text-sm text-muted-foreground">Loading metrics…</li>
+            <li className="px-3 py-3">
+              <Loading size="sm" label="Loading metrics…" />
+            </li>
           )}
           {query.isError && (
             <li className="px-3 py-3 text-sm text-destructive">
