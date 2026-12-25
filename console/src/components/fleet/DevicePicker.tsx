@@ -288,7 +288,16 @@ export function DevicePicker({
                 className={cn("max-h-64 overflow-y-auto border-t border-border", listClassName)}
               >
                 {pages.isError && (
-                  <li className="px-3 py-3 text-sm text-destructive">Could not load devices.</li>
+                  <li className="flex items-center justify-between gap-2 px-3 py-3 text-sm text-destructive">
+                    Could not load devices.
+                    <button
+                      type="button"
+                      className="text-link hover:underline"
+                      onClick={() => void pages.refetch()}
+                    >
+                      Try again
+                    </button>
+                  </li>
                 )}
                 {pages.data && devices.length === 0 && (
                   <li className="px-3 py-3 text-sm text-muted-foreground">

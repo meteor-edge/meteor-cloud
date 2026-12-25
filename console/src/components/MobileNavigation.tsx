@@ -142,6 +142,13 @@ export function MobileNavigation() {
                         </p>
                         <MobileSubnav>
                           <NavLink
+                            to={`${organizationPath}/hub`}
+                            onClick={() => setOpen(false)}
+                            className={() => sectionClass(isPage("hub"))}
+                          >
+                            MeteorHub
+                          </NavLink>
+                          <NavLink
                             to={`${organizationPath}/artifacts`}
                             onClick={() => setOpen(false)}
                             className={() => sectionClass(isPage("artifacts") && !artifactType)}

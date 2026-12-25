@@ -30,6 +30,10 @@ type Props = {
   onClose: () => void;
 };
 
+/** The request was lost: the server may have ordered the install all the same. */
+const NO_ANSWER =
+  "No answer from the server. Look under Installed on the MeteorHub page before you try again.";
+
 /** What one device's install gave: its steps, or why it failed. */
 type Outcome = { target: HubTarget; install?: HubInstall; error?: string };
 
@@ -62,7 +66,7 @@ function Steps({
                 Installing
               </Link>
             ) : (
-              <span className="text-muted-foreground">Already on the device</span>
+              <span className="text-muted-foreground">Already installed or installing</span>
             )}
           </li>
         ))}
@@ -193,17 +197,16 @@ export function HubInstallSheet({
           if (ready.length === 1) throw error;
           outcomes.push({
             target,
-            error: error instanceof ApiError ? error.message : "The install failed.",
+            error: error instanceof ApiError ? error.message : NO_ANSWER,
           });
         }
       }
       return outcomes;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
-    },
     onSettled: () => {
       sending.current = false;
+      // After an error too: some steps may be ordered already.
+      void queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
     },
   });
 
@@ -229,7 +232,7 @@ export function HubInstallSheet({
     (mutation.error instanceof ApiError
       ? mutation.error.message
       : mutation.error
-        ? "The install failed."
+        ? NO_ANSWER
         : null);
   const needed = app.requires_apps.map((slug) => titles[slug] ?? slug);
   const publicId = suggestion.data?.device_public_id;

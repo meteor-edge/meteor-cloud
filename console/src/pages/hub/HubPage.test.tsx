@@ -29,6 +29,7 @@ vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ token: "test-token" }) 
 vi.mock("@/api/organizations", () => ({ getOrganization: vi.fn() }));
 vi.mock("@/api/fleet", () => ({
   listDevices: vi.fn(),
+  getDevice: vi.fn(async (_token: string, _org: string, id: string) => ({ id, name: id })),
   listDeviceGroups: vi.fn(),
   suggestHostname: vi.fn(),
 }));
@@ -429,7 +430,7 @@ describe("MeteorHub app page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install" }));
 
     const dialog = screen.getByRole("dialog");
-    fireEvent.click(await within(dialog).findByRole("checkbox", { name: "pi-1" }));
+    fireEvent.click(await within(dialog).findByRole("option", { name: "pi-1" }));
     await waitFor(() =>
       expect(previewHubApp).toHaveBeenCalledWith("test-token", "o1", "thingsboard-gateway", ["d1"]),
     );
@@ -458,7 +459,7 @@ describe("MeteorHub app page", () => {
         undefined,
       ),
     );
-    expect(await within(dialog).findByText("Already on the device")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Already installed or installing")).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: "Installing" })).toHaveAttribute(
       "href",
       "/organizations/o1/deployments/dep3",
@@ -502,7 +503,7 @@ describe("MeteorHub app page", () => {
     expect(await screen.findByText(/One per device type \(jetson, standard\)/)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Install" }));
     const dialog = screen.getByRole("dialog");
-    fireEvent.click(await within(dialog).findByRole("checkbox", { name: "pi-1" }));
+    fireEvent.click(await within(dialog).findByRole("option", { name: "pi-1" }));
     expect(await within(dialog).findByText(/gets the/)).toHaveTextContent(
       "pi-1 gets the jetson build.",
     );
@@ -571,7 +572,7 @@ describe("MeteorHub app page", () => {
     fireEvent.change(await within(dialog).findByLabelText("Add a group"), {
       target: { value: "g1" },
     });
-    expect(await within(dialog).findByText("3 devices chosen")).toBeInTheDocument();
+    expect(await within(dialog).findByText(/3 chosen/)).toBeInTheDocument();
     expect(await within(dialog).findByText("The agent on pi-3 is too old.")).toBeInTheDocument();
     const install = await within(dialog).findByRole("button", { name: "Install on 2 devices" });
     await waitFor(() => expect(install).toBeEnabled());
@@ -600,7 +601,7 @@ describe("MeteorHub app page", () => {
     renderAt("/organizations/o1/hub/thingsboard-gateway");
     fireEvent.click(await screen.findByRole("button", { name: "Install" }));
     const dialog = screen.getByRole("dialog");
-    fireEvent.click(await within(dialog).findByRole("checkbox", { name: "pi-1" }));
+    fireEvent.click(await within(dialog).findByRole("option", { name: "pi-1" }));
     expect(await within(dialog).findByText(/too old/)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Install" })).toBeDisabled();
   });
@@ -615,7 +616,7 @@ describe("MeteorHub app page", () => {
     renderAt("/organizations/o1/hub/thingsboard-gateway");
     fireEvent.click(await screen.findByRole("button", { name: "Install" }));
     const dialog = screen.getByRole("dialog");
-    fireEvent.change(await within(dialog).findByLabelText("Find a device"), {
+    fireEvent.change(await within(dialog).findByRole("searchbox", { name: "Find a device" }), {
       target: { value: "boiler" },
     });
     await waitFor(() =>
@@ -625,6 +626,15 @@ describe("MeteorHub app page", () => {
         expect.objectContaining({ search: "boiler" }),
       ),
     );
+  });
+
+  it("offers another try when the devices cannot be loaded", async () => {
+    vi.mocked(listDevices).mockRejectedValueOnce(new Error("offline"));
+    renderAt("/organizations/o1/hub/thingsboard-gateway");
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Try again" }));
+    expect(await within(dialog).findByRole("option", { name: "pi-1" })).toBeInTheDocument();
   });
 
   it("has no Install for a viewer", async () => {
