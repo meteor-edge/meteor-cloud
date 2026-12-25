@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ import (
 // rules as the ClickHouse view: top-level keys and keys one level down
 // ("phases.l1"), booleans as 1 and 0, keys of A-Z a-z 0-9 _ - only, at most
 // AppMetricsMaxFields fields of at most AppMetricsMaxFieldLen characters per
-// event (in PostgreSQL's key order, shortest keys first), platform streams
+// event (top-level keys first, each in PostgreSQL's key order: shortest first), platform streams
 // ("meteor", "meteor.*") and events without a device left out. Fine for the
 // small installations that run without ClickHouse.
 
@@ -43,7 +44,7 @@ var pgAppFields = fmt.Sprintf(`(
 		FROM jsonb_each(CASE WHEN jsonb_typeof(e.data) = 'object' THEN e.data ELSE '{}'::jsonb END) WITH ORDINALITY k1(key, value, n)
 		WHERE k1.n <= %[3]d AND k1.key ~ '^[A-Za-z0-9_-]+$' AND jsonb_typeof(k1.value) IN ('number', 'boolean')
 		UNION ALL
-		SELECT k1.key || '.' || k2.key, %[2]s, k1.n * 1000 + k2.n
+		SELECT k1.key || '.' || k2.key, %[2]s, 1000000 + k1.n * 1000 + k2.n
 		FROM jsonb_each(CASE WHEN jsonb_typeof(e.data) = 'object' THEN e.data ELSE '{}'::jsonb END) WITH ORDINALITY k1(key, value, n)
 		CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(k1.value) = 'object' THEN k1.value ELSE '{}'::jsonb END) WITH ORDINALITY k2(key, value, n)
 		WHERE k1.n <= %[3]d AND k1.key ~ '^[A-Za-z0-9_-]+$' AND jsonb_typeof(k1.value) = 'object'
@@ -58,8 +59,9 @@ func pgFieldValue(a, b string) string {
 	return pgNumber(`CASE WHEN ` + b + ` = '' THEN e.data -> ` + a + ` ELSE e.data -> ` + a + ` -> ` + b + ` END`)
 }
 
-// pgAppStreamsSample is how many of each stream's most recent events discovery
-// reads fields from: a field only older events carried is not listed.
+// pgAppStreamsSample is how many of each stream's most recent events with
+// numbers, booleans or objects discovery reads fields from: a field only older
+// events carried is not listed.
 const pgAppStreamsSample = 100
 
 // AppStreams lists the streams and fields applications on the device sent
@@ -70,7 +72,7 @@ const pgAppStreamsSample = 100
 func (p *Postgres) AppStreams(ctx context.Context, q AppStreamsQuery) (AppStreamsResult, error) {
 	sql := fmt.Sprintf(`
 		WITH s AS (
-			SELECT application_id, max(application) AS application, stream, max(ts) AS last
+			SELECT application_id, max(application) AS application, stream
 			FROM dataplane.events WHERE %[2]s AND ts >= $3
 			GROUP BY application_id, stream
 		), f AS (
@@ -78,15 +80,17 @@ func (p *Postgres) AppStreams(ctx context.Context, q AppStreamsQuery) (AppStream
 			FROM s CROSS JOIN LATERAL (
 				SELECT ts, data FROM dataplane.events
 				WHERE organization_id = $1 AND stream = s.stream AND device_id = $2 AND application_id = s.application_id AND ts >= $3
+					AND jsonb_typeof(data) = 'object' AND EXISTS (SELECT 1 FROM jsonb_each(data) v
+						WHERE jsonb_typeof(v.value) IN ('number', 'boolean', 'object'))
 				ORDER BY ts DESC LIMIT %[5]d
 			) e CROSS JOIN LATERAL %[1]s f
 			GROUP BY s.application_id, s.stream, f.field
 		)
-		SELECT s.application_id, s.application, s.stream, s.last, count(*),
+		SELECT s.application_id, s.application, s.stream, max(f.last) AS last, count(*),
 			(array_agg(f.field ORDER BY f.last DESC, f.field))[1:%[3]d], count(*) OVER ()
 		FROM s JOIN f ON f.application_id = s.application_id AND f.stream = s.stream
-		GROUP BY s.application_id, s.application, s.stream, s.last
-		ORDER BY s.last DESC, s.stream, s.application_id LIMIT %[4]d`,
+		GROUP BY s.application_id, s.application, s.stream
+		ORDER BY last DESC, s.stream, s.application_id LIMIT %[4]d`,
 		pgAppFields, pgAppEvents, AppStreamFieldsMax, AppStreamsMax, pgAppStreamsSample)
 	res := AppStreamsResult{Streams: []AppStream{}}
 	err := p.bounded(ctx, func(tx pgx.Tx) error {
@@ -191,7 +195,9 @@ func (p *Postgres) AppMetricsCSV(ctx context.Context, q AppMetricsQuery, fn func
 			SELECT e.ts, e.event_id, ` + strings.Join(values, ", ") + ` FROM dataplane.events e WHERE ` + pgAppStreamEvents + `
 		) r WHERE coalesce(` + strings.Join(cols, ", ") + `) IS NOT NULL`
 
-	timeout := max(p.queryTimeout, appMetricsDownloadQueryTime)
+	// The rows stream while the client reads them; the request's context ends
+	// a download the API gives up on sooner.
+	timeout := max(p.queryTimeout, pgAppMetricsDownloadTime)
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return err
@@ -253,7 +259,7 @@ func (r *pgCSVReader) Read(b []byte) (int, error) {
 		for _, v := range vals {
 			r.buf.WriteByte(',')
 			if v != nil {
-				r.buf.WriteString(strconv.FormatFloat(*v, 'f', -1, 64))
+				r.buf.WriteString(csvNumber(*v))
 			}
 		}
 		r.buf.WriteByte('\n')
@@ -262,4 +268,16 @@ func (r *pgCSVReader) Read(b []byte) (int, error) {
 		return 0, io.EOF
 	}
 	return r.buf.Read(b)
+}
+
+// pgAppMetricsDownloadTime bounds the CSV statement, which stays open while the file is sent.
+const pgAppMetricsDownloadTime = 5 * time.Minute
+
+// csvNumber writes v in its shortest form, with an exponent only for very large
+// or very small values (as ClickHouse does).
+func csvNumber(v float64) string {
+	if a := math.Abs(v); a != 0 && (a < 1e-6 || a >= 1e21) {
+		return strconv.FormatFloat(v, 'e', -1, 64)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }

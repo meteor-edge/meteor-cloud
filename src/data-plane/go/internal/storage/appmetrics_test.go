@@ -23,7 +23,7 @@ func appEvent(org, dev, appID, app, id, stream string, ts time.Time, data string
 		Data: json.RawMessage(data)}
 }
 
-func TestAppMetricsUnsupportedWithoutClickHouse(t *testing.T) {
+func TestAppMetricsUnsupportedOnMemory(t *testing.T) {
 	ctx := context.Background()
 	m := NewMemory()
 	if _, err := QueryAppStreams(ctx, m, AppStreamsQuery{}); !errors.Is(err, ErrAppMetricsUnsupported) {
@@ -447,8 +447,21 @@ func TestPostgresAppMetricsOddValues(t *testing.T) {
 			t.Fatalf("%s: %+v", s.Name, s.Points)
 		}
 	}
+	// Many newer messages without numbers do not hide the stream's fields, nor
+	// move when it was last seen.
+	var status []*envelope.Event
+	for i := 0; i < pgAppStreamsSample+20; i++ {
+		status = append(status, appEvent(org, dev, app, "energy", fmt.Sprintf("s%d", i), "energy.metrics",
+			base.Add(time.Minute+time.Duration(i)*time.Second), `{"status":"ok"}`))
+	}
+	if _, err := pg.InsertEvents(ctx, status); err != nil {
+		t.Fatal(err)
+	}
 	res, err := QueryAppStreams(ctx, pg, AppStreamsQuery{OrganizationID: org, DeviceID: dev, Since: base.Add(-time.Minute)})
-	if err != nil || len(res.Streams) != 1 || strings.Join(res.Streams[0].Fields, ",") != "x" {
+	if err != nil || len(res.Streams) != 1 || strings.Join(res.Streams[0].Fields, ",") != "x" || !res.Streams[0].LastSeen.Equal(base) {
 		t.Fatalf("streams: %+v %v", res.Streams, err)
+	}
+	if got := csvNumber(1e21) + " " + csvNumber(1e-7) + " " + csvNumber(1500000) + " " + csvNumber(0.25); got != "1e+21 1e-07 1500000 0.25" {
+		t.Fatalf("csv numbers: %s", got)
 	}
 }

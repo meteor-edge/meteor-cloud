@@ -2,8 +2,8 @@
 
 An application deployed to a device publishes JSON with the SDK (for example
 ``energy.metrics`` with ``{"soc_percent": 87}``). The data plane keeps the
-numeric fields per application, stream and field in ClickHouse
-(``app_metrics``) and serves discovery and bucketed series on its internal API.
+numeric fields per application, stream and field (ClickHouse ``app_metrics``,
+or the events themselves in PostgreSQL) and serves discovery and bucketed series on its internal API.
 The control plane only authorizes the request, names the applications and
 picks the bucket for the chosen range, like device telemetry.
 """

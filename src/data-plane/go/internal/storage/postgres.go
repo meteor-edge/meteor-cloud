@@ -90,6 +90,8 @@ var migrations = []string{
 		event      jsonb NOT NULL,
 		created_at timestamptz NOT NULL DEFAULT now()
 	);`,
+	// App data charts list a device's app streams (postgres_app_metrics.go).
+	`CREATE INDEX events_device_ts ON dataplane.events (organization_id, device_id, ts);`,
 }
 
 // Postgres is the durable Store.

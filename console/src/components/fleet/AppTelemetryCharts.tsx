@@ -24,7 +24,7 @@ const retry = (count: number, error: unknown) => !(error instanceof ApiError) &&
 function errorText(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === "telemetry_unavailable") {
-      return "App data charts are not enabled on this installation. They need the data API with ClickHouse.";
+      return "App data charts are not enabled on this installation. They need the data API.";
     }
     return error.message;
   }
