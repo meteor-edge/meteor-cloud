@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { Input } from "@/components/ui/input";
+import { Loading } from "@/components/ui/loading";
 
 type DeviceEndpointsPanelProps = {
   token: string;
@@ -61,7 +62,9 @@ export function DeviceEndpointsPanel({
       <div className="flex justify-end">
         <RefreshButton label="Refresh URLs" spinning={refreshing} onClick={() => void refresh()} />
       </div>
-      {items.length === 0 ? (
+      {query.isLoading ? (
+        <Loading size="sm" label="Loading URLs…" />
+      ) : items.length === 0 ? (
         <p className="text-sm text-muted-foreground">No public URLs on this device.</p>
       ) : (
         <ul className="space-y-2">
