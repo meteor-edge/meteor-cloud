@@ -106,8 +106,8 @@ function Result({
   return (
     <div className="space-y-4">
       <p className="text-sm">
-        {outcomes.length - failed.length} of {outcomes.length} devices are installing the app.
-        {failed.length > 0 ? " The others refused; the reason is under each." : ""}
+        {outcomes.length - failed.length} of {outcomes.length} devices accepted the install.
+        {failed.length > 0 ? " What happened is under each of the others." : ""}
       </p>
       <ul className="space-y-3">
         {outcomes.map((outcome) => (

@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getMyAccess } from "@/api/access";
-import { listDeviceGroups, listDevices, suggestHostname } from "@/api/fleet";
+import { getDevice, listDeviceGroups, listDevices, suggestHostname } from "@/api/fleet";
 import {
   getHubApp,
   getHubInstalled,
@@ -573,14 +573,58 @@ describe("MeteorHub app page", () => {
       target: { value: "g1" },
     });
     expect(await within(dialog).findByText(/3 chosen/)).toBeInTheDocument();
+    // The group's names are known: no request per device.
+    expect(within(dialog).getByRole("button", { name: "Remove pi-3" })).toBeInTheDocument();
+    expect(getDevice).not.toHaveBeenCalled();
     expect(await within(dialog).findByText("The agent on pi-3 is too old.")).toBeInTheDocument();
     const install = await within(dialog).findByRole("button", { name: "Install on 2 devices" });
     await waitFor(() => expect(install).toBeEnabled());
     fireEvent.click(install);
-    expect(await within(dialog).findByText(/1 of 2 devices are installing/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/1 of 2 devices accepted/)).toBeInTheDocument();
     expect(within(dialog).getByText("pi-2 is offline.")).toBeInTheDocument();
     expect(installHubApp).toHaveBeenCalledTimes(2);
     expect(vi.mocked(installHubApp).mock.calls.map((call) => call[3])).toEqual(["d1", "d2"]);
+  });
+
+  it("does not call a lost answer a refusal", async () => {
+    vi.mocked(getHubApp).mockResolvedValue({ ...DETAIL, form: [] });
+    const devices = ["d1", "d2"].map((id) => ({ id, name: id.replace("d", "pi-") }));
+    vi.mocked(listDevices).mockResolvedValue({
+      items: devices,
+      total: 2,
+      page: 1,
+      page_size: 100,
+    } as never);
+    vi.mocked(previewHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.6-1",
+      devices: devices.map(({ id, name }) => ({
+        device_id: id,
+        device_name: name,
+        can_install: true,
+        reason: null,
+        variant: null,
+        installed_version: null,
+      })),
+    });
+    vi.mocked(installHubApp)
+      .mockResolvedValueOnce({
+        app: "thingsboard-gateway",
+        device_id: "d1",
+        warnings: [],
+        steps: [],
+      })
+      .mockRejectedValueOnce(new TypeError("network"));
+    renderAt("/organizations/o1/hub/thingsboard-gateway");
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("option", { name: "pi-1" }));
+    fireEvent.click(within(dialog).getByRole("option", { name: "pi-2" }));
+    const install = await within(dialog).findByRole("button", { name: "Install on 2 devices" });
+    await waitFor(() => expect(install).toBeEnabled());
+    fireEvent.click(install);
+    expect(await within(dialog).findByText(/No answer from the server/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/refused/)).not.toBeInTheDocument();
   });
 
   it("says why a device cannot run the app", async () => {

@@ -96,6 +96,7 @@ export function HubDevicePicker({ token, organizationId, selected, onChange }: P
         organizationId={organizationId}
         label="Find a device"
         value={selected.map((target) => target.id)}
+        names={new Map(selected.map((target) => [target.id, target.name]))}
         onChange={pick}
       />
       {problem && <p className="text-sm text-muted-foreground">{problem}</p>}
