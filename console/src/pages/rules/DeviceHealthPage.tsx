@@ -7,6 +7,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LoadingRow } from "@/components/ui/loading";
 import { canEditRules } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
@@ -342,6 +343,7 @@ export function DeviceHealthPage() {
                 </td>
               </tr>
             ))}
+            {live.isLoading && <LoadingRow colSpan={columns.length + 3} label="Loading devices…" />}
             {live.data && live.data.devices.length === 0 && (
               <tr>
                 <td

@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { KIND_LABEL } from "@/pages/rules/channelKinds";
 import { errorText, selectClass } from "@/pages/rules/shared";
 
@@ -45,6 +46,7 @@ export function AlertChannels({ token }: { token: string }) {
           </Button>
         )}
       </div>
+      {list.isLoading && <Loading size="sm" label="Loading alerts…" className="mt-3" />}
       {list.isError && (
         <p role="alert" className="mt-3 text-sm text-destructive">
           {errorText(list.error, "The alerts could not be loaded.")}

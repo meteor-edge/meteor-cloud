@@ -16,6 +16,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { canManageTeams, roleLabel } from "@/lib/permissions";
 
 const SELECT_CLASS =
@@ -48,7 +49,7 @@ export function TeamDetailPage() {
   });
 
   if (teamQuery.isLoading) {
-    return <p className="text-muted-foreground">Loading team…</p>;
+    return <Loading label="Loading team…" />;
   }
   if (!teamQuery.data) {
     return <p className="rounded-md bg-ember px-2 py-1 text-midnight">Team was not found.</p>;

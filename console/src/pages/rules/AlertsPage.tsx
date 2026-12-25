@@ -18,6 +18,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LoadingRow } from "@/components/ui/loading";
 import { canActOnAlerts } from "@/lib/permissions";
 
 import { SeverityBadge, StatusBadge } from "./badges";
@@ -382,6 +383,7 @@ export function AlertsPage() {
                 </td>
               </tr>
             ))}
+            {alerts.isLoading && <LoadingRow colSpan={7} label="Loading alerts…" />}
             {!alerts.isLoading && rows.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-4 py-6 text-center text-muted-foreground">

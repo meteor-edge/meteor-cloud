@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Cable, Network, Signal, Wifi, type LucideIcon } from "lucide-react";
 
 import { getDeviceWifi, type DeviceWifiStatus, type UplinkType } from "@/api/fleet";
+import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { formatDateTime, formatRelativeTime } from "@/lib/utils";
@@ -57,7 +58,7 @@ export function DeviceUplinkPanel({ token, organizationId, deviceId }: Props) {
     return (
       <div className="space-y-2">
         {refreshButton}
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading size="sm" />
       </div>
     );
   }
