@@ -227,6 +227,48 @@ func (c *ClickHouse) latestIn(ctx context.Context, q LatestQuery, exact, rolled 
 		strings.Join(parts, " UNION ALL ")+") GROUP BY m, dev ORDER BY m, dev", params)
 }
 
+// WindowValues reads raw rows: the window is a day at most. A copy of a sample that has
+// not merged yet counts twice, which hardly moves an average.
+func (c *ClickHouse) WindowValues(ctx context.Context, q LatestQuery) ([]WindowValue, error) {
+	params := map[string]string{"org": chString(q.OrganizationID), "since": chTime(q.Since)}
+	scope := "organization_id = {org:String} AND " + deviceFilter(params, q.DeviceIDs) + " AND ts >= {since:DateTime64(6, 'UTC')}"
+	var parts []string
+	for i, m := range q.Metrics {
+		params[fmt.Sprintf("name%d", i)] = chString(m.Name)
+		table, where := "device_metrics", fmt.Sprintf("name = {name%d:String}", i)
+		if m.Source == MetricSourceApp {
+			params[fmt.Sprintf("app%d", i)], params[fmt.Sprintf("stream%d", i)] = chString(m.ApplicationID), chString(m.Stream)
+			table, where = "app_metrics", fmt.Sprintf("application_id = {app%[1]d:String} AND stream = {stream%[1]d:String} AND field = {name%[1]d:String}", i)
+		}
+		parts = append(parts, fmt.Sprintf(`SELECT %d AS m, device_id AS dev, argMin(value, ts) AS first, argMax(value, ts) AS last,
+				toUnixTimestamp64Micro(min(ts)) AS first_us, toUnixTimestamp64Micro(max(ts)) AS last_us,
+				avg(value) AS av, min(value) AS lo, max(value) AS hi, toInt64(count()) AS n
+			FROM %s.%s WHERE %s AND %s GROUP BY device_id`, i, c.database, table, scope, where))
+	}
+	out := []WindowValue{}
+	err := c.query(ctx, "SELECT * FROM ("+strings.Join(parts, " UNION ALL ")+") ORDER BY m, dev", params, func(line []byte) error {
+		var r struct {
+			M       int     `json:"m"`
+			Dev     string  `json:"dev"`
+			First   float64 `json:"first"`
+			Last    float64 `json:"last"`
+			FirstUS int64   `json:"first_us"`
+			LastUS  int64   `json:"last_us"`
+			Avg     float64 `json:"av"`
+			Min     float64 `json:"lo"`
+			Max     float64 `json:"hi"`
+			N       int64   `json:"n"`
+		}
+		if err := json.Unmarshal(line, &r); err != nil {
+			return err
+		}
+		out = append(out, WindowValue{Metric: r.M, DeviceID: r.Dev, First: r.First, Last: r.Last, Avg: r.Avg, Min: r.Min, Max: r.Max,
+			Count: r.N, FirstAt: time.UnixMicro(r.FirstUS).UTC(), LastAt: time.UnixMicro(r.LastUS).UTC()})
+		return nil
+	})
+	return out, err
+}
+
 func (c *ClickHouse) readLatest(ctx context.Context, sql string, params map[string]string) ([]LatestValue, error) {
 	out := []LatestValue{}
 	err := c.query(ctx, sql, params, func(line []byte) error {

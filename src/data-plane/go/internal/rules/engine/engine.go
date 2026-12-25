@@ -63,7 +63,8 @@ type ActionPayload struct {
 	RuleVersion    int        `json:"rule_version"`
 	RuleName       string     `json:"rule_name"`
 	OrganizationID string     `json:"organization_id"`
-	DeviceID       string     `json:"device_id"`
+	DeviceID       string     `json:"device_id"`         // empty when the rule watches its devices as one
+	Combine        string     `json:"combine,omitempty"` // average or total, with an empty device
 	Severity       string     `json:"severity"`
 	Transition     Transition `json:"event"`
 	Action         dsl.Action `json:"action"`
@@ -338,19 +339,25 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 		e.metrics.EventsDropped.WithLabelValues("duplicate").Inc()
 		return nil
 	}
-	ids := make([]string, len(cands))
-	for i, r := range cands {
-		ids[i] = r.ID
+	batch := &state.Batch{Cursor: cur}
+	wall := e.clock.Now()
+	var single []*Rule
+	var ids []string
+	for _, r := range cands {
+		if r.Combined() {
+			batch.Members = append(batch.Members, members(r, dev, ev, wall)...)
+			continue
+		}
+		single = append(single, r)
+		ids = append(ids, r.ID)
 	}
 	states, err := e.store.LoadStates(ctx, ev.DeviceID, ids)
 	if err != nil {
 		e.metrics.StateErrors.WithLabelValues("load").Inc()
 		return err
 	}
-	wall := e.clock.Now()
-	batch := &state.Batch{Cursor: cur}
 	var trans []pending
-	for _, r := range cands {
+	for _, r := range single {
 		// Lateness is measured against the event's own stream (an app's clock never
 		// makes the agent's metrics late, or the other way round); the rule's clock
 		// (newest of every stream it reads) never moves back.
@@ -570,8 +577,12 @@ func (e *Engine) enqueue(b *state.Batch, ts []pending) {
 			if sev == "" {
 				sev = p.rule.Def.EffectiveSeverity()
 			}
-			payload, _ := json.Marshal(ActionPayload{RuleID: p.rule.ID, RuleVersion: p.rule.Version, RuleName: p.rule.Def.Name,
-				OrganizationID: p.st.OrgID, DeviceID: p.st.DeviceID, Severity: sev, Transition: p.t, Action: a})
+			body := ActionPayload{RuleID: p.rule.ID, RuleVersion: p.rule.Version, RuleName: p.rule.Def.Name,
+				OrganizationID: p.st.OrgID, DeviceID: p.st.DeviceID, Severity: sev, Transition: p.t, Action: a}
+			if combinedSubject(p.st.RuleID, p.st.DeviceID) {
+				body.DeviceID, body.Combine = "", p.rule.Def.Scope.Combine
+			}
+			payload, _ := json.Marshal(body)
 			next := p.t.At
 			if a.Type == dsl.ActionNotification {
 				next = next.Add(e.cfg.NotifyWait)

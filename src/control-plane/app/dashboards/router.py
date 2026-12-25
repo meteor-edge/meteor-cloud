@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -92,6 +92,8 @@ def list_metrics(
     search: Annotated[str, Query(max_length=200)] = "",
     device_id: uuid.UUID | None = None,
     device_group_id: uuid.UUID | None = None,
+    source: Literal["device", "app"] | None = None,
+    application_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> MetricList:
     """Numbers the organization's devices and apps reported in the last 30 days, to pick from."""
@@ -101,6 +103,8 @@ def list_metrics(
         search=search,
         device_id=device_id,
         device_group_id=device_group_id,
+        source=source,
+        application_id=application_id,
         limit=limit,
     )
 

@@ -32,10 +32,11 @@ import {
   newCondition,
   readsAppData,
   sampleEvents,
-  summary,
+  suggestedName,
   toDefinition,
   type FormCondition,
   type FormOperator,
+  type FormScope,
   type RuleForm,
 } from "./form";
 import { RuleFormFields } from "./RuleFormFields";
@@ -90,7 +91,9 @@ function parse<T>(text: string): { value?: T; error?: string } {
 
 /**
  * A new rule's form; filters from the device health page come as
- * ?c=field:operator:value:max, a chart of app data adds &app=<application id>&stream=<stream>.
+ * ?c=field:operator:value:max, a chart of app data adds &app=<application id>&stream=<stream>,
+ * and its devices come as &device=<id> (repeated), &group=<id> or &all=1, watched as one with
+ * &combine=average or total.
  */
 function initialForm(params: URLSearchParams): RuleForm {
   const conditions: FormCondition[] = params
@@ -101,19 +104,30 @@ function initialForm(params: URLSearchParams): RuleForm {
       newCondition({ field, operator: operator as FormOperator, value, max }),
     );
   const stream = params.get("stream");
-  const app = stream
-    ? {
-        scope: { ...emptyForm().scope, application_id: params.get("app") ?? "" },
-        streams: [stream],
-      }
-    : {};
+  const devices = params.getAll("device").filter(Boolean);
+  const group = params.get("group");
+  // The device health page filters all devices; anything else without devices has yet to choose.
+  const all = params.has("all") || (conditions.length > 0 && !stream);
+  const type = devices.length ? "device" : group ? "group" : all ? "organization" : "";
+  const combine = params.get("combine");
+  const app = {
+    scope: {
+      ...emptyForm().scope,
+      type,
+      device_ids: devices,
+      group_id: group ?? "",
+      ...(stream && { application_id: params.get("app") ?? "" }),
+      ...((combine === "average" || combine === "total") && { combine }),
+    } satisfies FormScope,
+    streams: stream ? [stream] : [],
+  };
   if (conditions.length === 0) return emptyForm(app);
   const form = emptyForm({
     ...app,
     conditions,
     match: params.get("match") === "any" ? "any" : "all",
   });
-  return { ...form, name: summary(form, {}).replace(/^When (.*?), for at least.*$/, "$1") };
+  return { ...form, name: suggestedName(form, {}) };
 }
 
 export function RuleEditorPage() {
@@ -145,6 +159,7 @@ export function RuleEditorPage() {
 
   const [params] = useSearchParams();
   const [form, setForm] = useState<RuleForm>(() => initialForm(params));
+  const [named, setNamed] = useState(false);
   const [mode, setMode] = useState<"form" | "json">("form");
   const [formNote, setFormNote] = useState("");
   const [text, setText] = useState("");
@@ -201,6 +216,7 @@ export function RuleEditorPage() {
       setFormNote(NOT_IN_FORM);
       return;
     }
+    if (asForm.name !== form.name) setNamed(true);
     setForm(asForm);
     setFormNote("");
     setMode("form");
@@ -352,6 +368,8 @@ export function RuleEditorPage() {
             organizationId={organizationId}
             form={form}
             isNew={isNew}
+            named={!isNew || named}
+            onNamed={() => setNamed(true)}
             disabled={!canEdit}
             onChange={(next) => {
               setForm(next);
@@ -586,12 +604,16 @@ export function RuleEditorPage() {
                 {status.data.devices.map((device) => (
                   <tr key={device.device_id} className="border-b border-border last:border-0">
                     <td className="px-3 py-2 font-mono text-xs">
-                      <Link
-                        className="hover:underline"
-                        to={`/organizations/${organizationId}/devices/${device.device_id}`}
-                      >
-                        {device.device_id.slice(0, 8)}
-                      </Link>
+                      {device.device_id ? (
+                        <Link
+                          className="hover:underline"
+                          to={`/organizations/${organizationId}/devices/${device.device_id}`}
+                        >
+                          {device.device_id.slice(0, 8)}
+                        </Link>
+                      ) : (
+                        <span className="font-sans text-sm">All together</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">{device.phase}</td>
                     <td className="px-3 py-2">{new Date(device.phase_since).toLocaleString()}</td>

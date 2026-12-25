@@ -63,7 +63,7 @@ func (r *ControlPlaneResolver) Resolve(ctx context.Context, item state.OutboxIte
 	var d Delivery
 	err := r.CP.Post(ctx, "/internal/rules/deliveries", map[string]any{
 		"integration_id": p.Action.IntegrationID, "organization_id": item.OrgID, "rule_id": item.RuleID,
-		"device_id": item.DeviceID, "at": p.Transition.At,
+		"device_id": deviceRef(p), "at": p.Transition.At,
 	}, &d)
 	return &d, err
 }
@@ -213,16 +213,20 @@ func webhookBody(d *Delivery, item state.OutboxItem, p *engine.ActionPayload) ([
 	if d.Kind == "slack" {
 		return json.Marshal(map[string]string{"text": headline(d, p) + "\n" + messageText(d, p)})
 	}
-	return json.Marshal(map[string]any{
+	body := map[string]any{
 		"idempotency_key": item.Key,
 		"rule_id":         p.RuleID,
 		"rule_version":    p.RuleVersion,
 		"rule_name":       p.RuleName,
 		"organization_id": p.OrganizationID,
-		"device_id":       p.DeviceID,
+		"device_id":       deviceRef(p),
 		"device_name":     d.DeviceName,
 		"severity":        p.Severity,
 		"event":           p.Transition,
 		"params":          p.Action.Params,
-	})
+	}
+	if p.Combine != "" {
+		body["combine"] = p.Combine
+	}
+	return json.Marshal(body)
 }

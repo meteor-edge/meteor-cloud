@@ -193,6 +193,8 @@ export function listMetrics(
     search?: string;
     deviceId?: string | null;
     groupId?: string | null;
+    source?: "device" | "app";
+    applicationId?: string;
     limit?: number;
   } = {},
 ): Promise<{ metrics: MetricInfo[]; more: number }> {
@@ -200,6 +202,8 @@ export function listMetrics(
   if (options.search) params.set("search", options.search);
   if (options.deviceId) params.set("device_id", options.deviceId);
   if (options.groupId) params.set("device_group_id", options.groupId);
+  if (options.source) params.set("source", options.source);
+  if (options.applicationId) params.set("application_id", options.applicationId);
   if (options.limit) params.set("limit", String(options.limit));
   return apiRequest(`${base(organizationId)}/metrics?${params}`, { token });
 }

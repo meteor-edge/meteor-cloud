@@ -18,6 +18,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.rules.definition import parse_duration
+
 
 class RuleWrite(BaseModel):
     """A full rule definition (contracts/rules-v1.md). Every save creates a new version."""
@@ -85,7 +87,7 @@ class AlertResponse(BaseModel):
     rule_id: uuid.UUID
     rule_version: int
     rule_name: str
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None  # None: the rule watches its devices as one
     episode: int
     fingerprint: str
     severity: str
@@ -309,6 +311,64 @@ class LiveResult(BaseModel):
     devices: list[LiveDevice]
 
 
+class CheckCondition(BaseModel):
+    """One line of the rule form. Without a value yet, only what devices report is answered."""
+
+    kind: Literal["value", "aggregate", "absence"] = "value"
+    field: str = Field(default="", max_length=256)
+    function: Literal["avg", "min", "max", "sum", "count", "delta", "rate"] = "avg"
+    window: str = Field(default="5m", max_length=32)
+    operator: NumericOperator = "gt"
+    value: float | None = Field(default=None, allow_inf_nan=False)
+    max: float | None = Field(default=None, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _window(self) -> CheckCondition:
+        seconds = parse_duration(self.window)
+        if self.kind == "aggregate" and (seconds is None or not 1 <= seconds <= 86400):
+            raise ValueError("window must be between 1s and 24h")
+        return self
+
+
+class RuleCheckRequest(BaseModel):
+    """What a rule being written watches (scope and streams as in its definition) and compares."""
+
+    scope: dict[str, Any]
+    streams: list[str] = Field(default_factory=list, max_length=10)
+    conditions: list[CheckCondition] = Field(default_factory=list, max_length=20)
+    match: Literal["all", "any"] = "all"
+
+
+class CheckedDevice(BaseModel):
+    device_id: uuid.UUID
+    device_name: str
+    value: float | None  # of the first condition
+
+
+class CheckedCondition(BaseModel):
+    label: str
+    unit: str
+    checked: bool = False  # False: stored values can't answer this condition
+    lowest: CheckedDevice | None = None
+    highest: CheckedDevice | None = None
+    devices: int = 0  # with a value
+    # The average or total of the devices, for a rule that watches them as one.
+    combined: float | None = None
+    # Adding this metric up over devices says something (kW does, °C does not).
+    adds_up: bool = True
+    # It only counts up, so "above a limit" would alert once and never end.
+    running_total: bool = False
+
+
+class RuleCheck(BaseModel):
+    devices_total: int  # the rule watches
+    devices_reporting: int  # any of the metrics
+    conditions: list[CheckedCondition]
+    # Devices over the limits now (for devices watched as one: 1 or 0); None when that can't be told.
+    alerting: int | None
+    devices: list[CheckedDevice]  # the first of them
+
+
 class AlertSummary(BaseModel):
     firing: int
     acknowledged: int
@@ -359,7 +419,7 @@ class AlertTransition(BaseModel):
     rule_version: int
     rule_name: str = Field(max_length=200)
     organization_id: uuid.UUID
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None = None  # None: devices watched as one
     severity: Literal["info", "warning", "critical"]
     event: TransitionEvent
 
@@ -388,7 +448,7 @@ class EngineAction(BaseModel):
     rule_version: int
     rule_name: str = Field(max_length=200)
     organization_id: uuid.UUID
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None = None  # None: devices watched as one
     severity: Literal["info", "warning", "critical"]
     event: TransitionEvent
     action: dict[str, Any] = Field(default_factory=dict)
@@ -400,7 +460,7 @@ class CommandResult(BaseModel):
 
 
 class DeliveryDevice(BaseModel):
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None = None  # None: devices watched as one
     at: datetime
 
 
@@ -408,7 +468,7 @@ class DeliveryRequest(BaseModel):
     integration_id: uuid.UUID
     organization_id: uuid.UUID
     rule_id: uuid.UUID
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None = None  # None: devices watched as one
     at: datetime
     # A message for several devices of the rule: their names and silences in one call.
     devices: list[DeliveryDevice] = Field(default_factory=list, max_length=1000)

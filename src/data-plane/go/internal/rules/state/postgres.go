@@ -87,6 +87,17 @@ var migrations = []string{
 	CREATE INDEX action_outbox_order ON rules.action_outbox (rule_id, device_id, action_type, target, id) WHERE status = 'pending';`,
 	// 4: finding the actions that can share one message.
 	`CREATE INDEX action_outbox_group ON rules.action_outbox (action_type, target, organization_id, next_attempt_at) WHERE status = 'pending';`,
+	// 5: the latest value of each device, for rules that watch devices as one.
+	`CREATE TABLE rules.rule_members (
+		rule_id         text             NOT NULL,
+		source          text             NOT NULL,
+		device_id       text             NOT NULL,
+		field           text             NOT NULL,
+		organization_id text             NOT NULL,
+		value           double precision NOT NULL,
+		at              timestamptz      NOT NULL,
+		PRIMARY KEY (rule_id, source, device_id, field)
+	);`,
 }
 
 // Postgres is the durable Store.
@@ -335,6 +346,24 @@ func applyBatch(ctx context.Context, tx pgx.Tx, b *Batch) error {
 			return err
 		}
 	}
+	for _, c := range b.MembersClear {
+		var before *time.Time
+		if !c.Before.IsZero() {
+			before = &c.Before
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM rules.rule_members WHERE rule_id = $1 AND ($2::timestamptz IS NULL OR at < $2)`,
+			c.RuleID, before); err != nil {
+			return err
+		}
+	}
+	for _, m := range b.Members {
+		if _, err := tx.Exec(ctx, `INSERT INTO rules.rule_members (rule_id, source, device_id, field, organization_id, value, at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT (rule_id, source, device_id, field) DO UPDATE SET value = EXCLUDED.value, at = EXCLUDED.at
+			WHERE rule_members.at <= EXCLUDED.at`, m.RuleID, m.Source, m.DeviceID, m.Field, m.OrgID, m.Value, m.At); err != nil {
+			return err
+		}
+	}
 	for _, o := range b.Outbox {
 		status := o.Status
 		if status == "" {
@@ -395,6 +424,19 @@ func (p *Postgres) StatesForRule(ctx context.Context, ruleID, after string, limi
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+func (p *Postgres) LoadMembers(ctx context.Context, ruleID, source string) ([]Member, error) {
+	rows, err := p.pool.Query(ctx, `SELECT rule_id, source, device_id, organization_id, field, value, at FROM rules.rule_members
+		WHERE rule_id = $1 AND source = $2`, ruleID, source)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
+		var m Member
+		err := row.Scan(&m.RuleID, &m.Source, &m.DeviceID, &m.OrgID, &m.Field, &m.Value, &m.At)
+		return m, err
+	})
 }
 
 func (p *Postgres) RuleIDs(ctx context.Context) ([]string, error) {

@@ -53,6 +53,10 @@ type RuleState struct {
 	LastEventID   string             `json:"last_event_id,omitempty"`
 	LastValues    map[string]float64 `json:"last_values,omitempty"`
 	Nodes         eval.State         `json:"nodes"`
+	// WarmUntil holds a rule on combined devices back until all of them have reported, or
+	// this time; MemberSource is the Member.Source it reads. Empty for other rules.
+	WarmUntil    time.Time `json:"warm_until,omitzero"`
+	MemberSource string    `json:"member_source,omitempty"`
 	// TimerDue is the due time currently stored for this rule and device (zero: none).
 	TimerDue time.Time `json:"timer_due,omitempty"`
 	// Version is the optimistic-lock version: 0 for a record never stored.
@@ -248,6 +252,26 @@ type Timer struct {
 	Due      time.Time `json:"due"`
 }
 
+// Member is the latest value of one field on one device, kept for a rule that watches its
+// devices as one.
+type Member struct {
+	RuleID string
+	// Source stands for the application, streams and fields the rule read when this was
+	// stored: a worker that still has an older version must not mix its values in.
+	Source   string
+	DeviceID string
+	OrgID    string
+	Field    string
+	Value    float64
+	At       time.Time
+}
+
+// MemberClear removes the members of a rule that are older than Before (zero: all).
+type MemberClear struct {
+	RuleID string
+	Before time.Time
+}
+
 // Outbox statuses.
 const (
 	OutboxPending   = "pending"
@@ -283,12 +307,16 @@ type Batch struct {
 	TimersSet   []Timer
 	TimersClear []Key
 	Outbox      []OutboxItem
+	// Members replace older values only; MembersClear runs first.
+	Members      []Member
+	MembersClear []MemberClear
 }
 
 // Empty reports whether the batch writes nothing.
 func (b *Batch) Empty() bool {
 	return b.Cursor == nil && len(b.States) == 0 && len(b.Deleted) == 0 &&
-		len(b.TimersSet) == 0 && len(b.TimersClear) == 0 && len(b.Outbox) == 0
+		len(b.TimersSet) == 0 && len(b.TimersClear) == 0 && len(b.Outbox) == 0 &&
+		len(b.Members) == 0 && len(b.MembersClear) == 0
 }
 
 // Store persists engine records.
@@ -309,6 +337,8 @@ type Store interface {
 	// StatesForRule pages through the states of one rule (status API, reconciling a
 	// changed or removed rule). Pass the last device id seen as after.
 	StatesForRule(ctx context.Context, ruleID, after string, limit int) ([]*RuleState, error)
+	// LoadMembers returns the values kept for a rule on combined devices and this source.
+	LoadMembers(ctx context.Context, ruleID, source string) ([]Member, error)
 	// RuleIDs lists every rule that has stored state, tombstones excluded.
 	RuleIDs(ctx context.Context) ([]string, error)
 	// Counts returns the number of stored timers and pending outbox items.

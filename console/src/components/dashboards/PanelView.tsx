@@ -15,7 +15,7 @@ import { Loading } from "@/components/ui/loading";
 import { formatRange, isOver, rangeRequest } from "@/lib/dashboardRange";
 import { chartGroups, combinedName, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
 import { isChosen, scopeRequest, type DashboardScope, type Show } from "@/lib/dashboardScope";
-import { createAlertLink } from "@/lib/telemetry";
+import { createAlertLink, type AlertDevices } from "@/lib/telemetry";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
 import { LineChart } from "./LineChart";
@@ -87,11 +87,22 @@ function Extremes({
   );
 }
 
-/** What single devices report: an alert watches each of them, never their total. */
+/** An alert from a panel watches the devices the panel shows. */
+function alertDevices({ devices }: Panel, scope: DashboardScope): AlertDevices {
+  if (devices.mode === "devices") return { device: devices.device_ids };
+  if (devices.mode === "group") return { group: devices.device_group_id ?? undefined };
+  if (devices.mode === "all" || scope.mode === "all") return { all: true };
+  if (scope.mode === "group") return { group: scope.id ?? undefined };
+  return { device: scope.id ? [scope.id] : [] };
+}
+
+/** The numbers an alert on this panel compares: each device's, or their average or total. */
 function alertPoints(data: PanelData | undefined) {
   const series = data?.series.find((s) => s.metric === 0);
   const { aggregate, highest } = data?.metrics[0] ?? {};
-  if (!series || !highest || (aggregate !== "total" && aggregate !== "lowest")) {
+  // Its lowest and highest are those of single devices.
+  if (aggregate === "average") return series?.points.map((p) => ({ ...p, min: p.avg, max: p.avg }));
+  if (!series || !highest || aggregate !== "lowest") {
     return series?.points;
   }
   const { value } = highest;
@@ -318,6 +329,7 @@ export function PanelView({
   const apps = [...new Set((data?.metrics ?? []).map((m) => m.application_name).filter(Boolean))];
   const first = panel.metrics[0];
   const usual = alertPoints(data);
+  const combined = data?.metrics[0]?.aggregate;
 
   return (
     <section
@@ -351,6 +363,12 @@ export function PanelView({
                       : null,
                     first.name,
                     usual && { name: first.name, points: usual },
+                    {
+                      ...alertDevices(panel, scope),
+                      ...((combined === "average" || combined === "total") && {
+                        combine: combined,
+                      }),
+                    },
                   )}
                   aria-label={`Create alert for ${title}`}
                   title="Create alert"

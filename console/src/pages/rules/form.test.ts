@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  checkRequest,
+  suggestedName,
   durationText,
   emptyForm,
   formProblems,
@@ -10,6 +12,7 @@ import {
   summary,
   TEMPLATES,
   toDefinition,
+  type FormCondition,
 } from "./form";
 
 // A glob, so the console still type-checks where only its own folder exists (image build).
@@ -211,14 +214,45 @@ describe("app data in the form", () => {
     expect(formProblems({ ...appForm(), streams: ["a.b.c.d.e.f.g.h.i"] }).length).toBe(1);
   });
 
-  it("does not describe app fields with device metric labels", () => {
-    const form = {
-      ...appForm(),
-      conditions: [newCondition({ field: "cpu_percent", value: "50" })],
-    };
-    const metrics = { cpu_percent: { field: "cpu_percent", label: "CPU usage", unit: "%" } };
-    expect(summary(form, metrics as never)).toContain("cpu_percent is above 50");
-    expect(summary(form, metrics as never)).not.toContain("CPU usage");
+  it("keeps devices watched as one through the definition, and says it in words", () => {
+    const form = emptyForm({
+      scope: { ...emptyForm().scope, type: "group", group_id: "g1", combine: "total" },
+      conditions: [newCondition({ kind: "aggregate", field: "kw", value: "200", window: "15m" })],
+      hold: "",
+    });
+    expect(toDefinition(form).scope).toEqual({ type: "group", group_id: "g1", combine: "total" });
+    expect(fromDefinition(toDefinition(form))?.scope.combine).toBe("total");
+    const kw = { kw: { label: "Active power", unit: "kW" } };
+    expect(suggestedName(form, kw, "Hall A")).toBe(
+      "Total active power of Hall A, average over 15 minutes, is above 200 kW",
+    );
+    expect(formProblems(form)).toEqual([]);
+    const refused = (over: Partial<FormCondition>) =>
+      formProblems({ ...form, conditions: [newCondition(over)] }).length;
+    expect(refused({ kind: "absence" })).toBe(1);
+    expect(refused({ kind: "aggregate", fn: "count" })).toBe(1);
+    expect(refused({ kind: "aggregate", fn: "delta" })).toBe(1);
+    expect(refused({ kind: "aggregate", window: "30s" })).toBe(1);
+  });
+
+  it("names a rise in words and asks which devices when none are chosen", () => {
+    const form = emptyForm({
+      scope: { ...emptyForm().scope, type: "" },
+      conditions: [
+        newCondition({ kind: "aggregate", fn: "delta", field: "energy", value: "5", window: "1h" }),
+      ],
+    });
+    expect(suggestedName(form, { energy: { label: "Energy", unit: "kWh" } })).toBe(
+      "Energy rises more than 5 kWh in 1 hour",
+    );
+    expect(formProblems(form)).toContain("Choose which devices the rule watches.");
+    expect(checkRequest(form)).toBeNull();
+    expect(checkRequest({ ...form, scope: { ...form.scope, type: "organization" } })).toMatchObject(
+      {
+        scope: { type: "organization" },
+        conditions: [{ kind: "aggregate", function: "delta", window: "1h", value: 5, max: null }],
+      },
+    );
   });
 
   it("asks for a stream and refuses device streams for one app", () => {

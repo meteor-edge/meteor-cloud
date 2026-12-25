@@ -106,6 +106,17 @@ func TestClickHouseMetricQuery(t *testing.T) {
 	if latest[0].Value != 30 || !latest[0].At.Equal(base.Add(2*time.Minute)) || latest[1].Value != 80 || latest[2].Value != 1500 || latest[2].Metric != 1 {
 		t.Fatalf("latest: %+v", latest)
 	}
+	window, err := QueryWindowValues(ctx, ch, LatestQuery{OrganizationID: org, DeviceIDs: []string{dev1, dev2}, Metrics: []MetricRef{cpu, rpm}, Since: base})
+	if err != nil || len(window) != 3 {
+		t.Fatalf("window: %+v %v", window, err)
+	}
+	if w := window[0]; w.First != 10 || w.Last != 30 || w.Avg != 20 || w.Min != 10 || w.Max != 30 || w.Count != 3 ||
+		!w.FirstAt.Equal(base) || !w.LastAt.Equal(base.Add(2*time.Minute)) {
+		t.Fatalf("window: %+v", w)
+	}
+	if w := window[2]; w.Metric != 1 || w.DeviceID != dev1 || w.Last-w.First != 500 {
+		t.Fatalf("window: %+v", w)
+	}
 	// An older message that arrives late does not replace the newest value.
 	if _, err := ch.InsertEvents(ctx, []*envelope.Event{deviceSnapshot(org, dev1, "late", base.Add(time.Second), `{"cpu_percent":1}`)}); err != nil {
 		t.Fatal(err)

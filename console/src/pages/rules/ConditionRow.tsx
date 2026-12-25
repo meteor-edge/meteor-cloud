@@ -1,9 +1,18 @@
+import type { ReactNode } from "react";
+
 import type { Metric } from "@/api/rules";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import { durationText, FUNCTIONS, OPERATORS, type FormCondition, type FormOperator } from "./form";
-import { MetricPicker } from "./MetricPicker";
+import {
+  COMBINED_FUNCTIONS,
+  durationText,
+  FUNCTIONS,
+  OPERATORS,
+  type FormCondition,
+  type FormOperator,
+} from "./form";
+import { MetricPicker, type AppMetrics, type MetricOption } from "./MetricPicker";
 import { selectClass } from "./shared";
 
 const DURATIONS = ["30s", "1m", "2m", "5m", "10m", "15m", "30m", "1h", "2h", "6h", "12h", "24h"];
@@ -50,22 +59,35 @@ export function ConditionRow({
   index,
   condition,
   metrics,
+  apps,
+  known,
   kinds = true,
+  combined,
   disabled,
+  children,
   onChange,
   onRemove,
 }: {
   index: number;
   condition: FormCondition;
   metrics: Metric[];
+  /** Also offer what apps publish. */
+  apps?: AppMetrics;
+  /** Name and unit of the chosen metric; an app's field can be named like a device reading. */
+  known?: { label: string; unit: string };
   kinds?: boolean;
+  /** The rule watches its devices as one: only what fits one shared value is offered. */
+  combined?: boolean;
   disabled?: boolean;
-  onChange: (condition: FormCondition) => void;
+  /** What the readings say about this condition now. */
+  children?: ReactNode;
+  /** metric is set when another one was picked from the list. */
+  onChange: (condition: FormCondition, metric?: MetricOption) => void;
   onRemove?: () => void;
 }) {
   const n = index + 1;
   const set = (over: Partial<FormCondition>) => onChange({ ...condition, ...over });
-  const unit = metrics.find((m) => m.field === condition.field)?.unit;
+  const unit = (known ?? metrics.find((m) => m.field === condition.field))?.unit;
   return (
     <div
       className="flex flex-wrap items-center gap-2 rounded-md border border-border p-3"
@@ -73,7 +95,7 @@ export function ConditionRow({
       aria-label={`Condition ${n}`}
     >
       {kinds && (
-        <div className="w-full sm:w-44">
+        <div className="w-full sm:w-48">
           <select
             aria-label={`Condition ${n} type`}
             className={plain}
@@ -83,7 +105,9 @@ export function ConditionRow({
           >
             <option value="value">Current value</option>
             <option value="aggregate">Over a time window</option>
-            <option value="absence">No data received</option>
+            {(!combined || condition.kind === "absence") && (
+              <option value="absence">No data received</option>
+            )}
           </select>
         </div>
       )}
@@ -110,7 +134,9 @@ export function ConditionRow({
                 disabled={disabled}
                 onChange={(e) => set({ fn: e.target.value })}
               >
-                {FUNCTIONS.map((f) => (
+                {FUNCTIONS.filter(
+                  (f) => !combined || f.id === condition.fn || COMBINED_FUNCTIONS.includes(f.id),
+                ).map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.label}
                   </option>
@@ -121,20 +147,28 @@ export function ConditionRow({
           <div className="w-full sm:w-64">
             <MetricPicker
               metrics={metrics}
+              apps={apps}
+              valueLabel={known?.label}
               label={`Condition ${n} metric`}
               value={condition.field}
               disabled={disabled}
               onChange={(field, metric) =>
-                set({
-                  field,
-                  ...(metric
-                    ? {
-                        operator: metric.suggested_operator as FormOperator,
-                        value: String(metric.suggested_value),
-                        max: "",
-                      }
-                    : {}),
-                })
+                onChange(
+                  {
+                    ...condition,
+                    field,
+                    ...(metric?.app
+                      ? { value: "", max: "" } // only the person knows a good limit
+                      : metric
+                        ? {
+                            operator: metric.suggested_operator as FormOperator,
+                            value: String(metric.suggested_value),
+                            max: "",
+                          }
+                        : {}),
+                  },
+                  metric,
+                )
               }
             />
           </div>
@@ -206,6 +240,7 @@ export function ConditionRow({
           Remove
         </Button>
       )}
+      {children && <div className="w-full">{children}</div>}
     </div>
   );
 }

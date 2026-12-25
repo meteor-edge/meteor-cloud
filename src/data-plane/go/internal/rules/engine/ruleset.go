@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -54,6 +56,8 @@ type Rule struct {
 	// device itself, every other stream (appStreams) from applications.
 	readsDevice bool
 	appStreams  []string
+	fields      []string // what a combined rule keeps of its devices
+	source      string   // state.Member.Source of those
 }
 
 // reference is the newest event time of the streams that feed the rule: events
@@ -220,7 +224,8 @@ func CompileRule(rec RuleRecord, lim dsl.Limits) (*Rule, error) {
 		return nil, err
 	}
 	r := &Rule{ID: rec.ID, OrgID: rec.OrganizationID, Version: rec.Version, Hash: dsl.ConditionHash(def),
-		Def: def, Prog: prog, Actions: def.EffectiveActions(), devices: map[string]bool{}}
+		Def: def, Prog: prog, Actions: def.EffectiveActions(), devices: map[string]bool{}, fields: def.Fields()}
+	r.source = memberSource(def, r.fields)
 	for _, id := range def.Scope.DeviceIDs {
 		r.devices[id] = true
 	}
@@ -263,6 +268,15 @@ func (rs *RuleSet) Candidates(d *Device, stream, applicationID string) []*Rule {
 		}
 	}
 	return out
+}
+
+// memberSource stands for where a combined rule's values come from. Another limit keeps it,
+// so an edited rule goes on with the values it has.
+func memberSource(def *dsl.Rule, fields []string) string {
+	parts := []any{def.Scope.ApplicationID, slices.Sorted(slices.Values(def.SourceStreams())), slices.Sorted(slices.Values(fields))}
+	b, _ := json.Marshal(parts) // strings only: it cannot fail
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:12])
 }
 
 // MatchingDevices lists the devices a rule applies to (absence seeding, preview).

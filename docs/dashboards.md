@@ -17,7 +17,7 @@ A device that goes quiet still counts with its last value for up to an hour (on 
 
 **Custom** as the time range shows whole days of your choice (in your time zone), as far back as [data is kept](data-plane/operations.md#data-retention): by default two years for device readings, 90 days for app data. Device readings older than 30 days are hourly averages. In a past range, number and table panels show the last value of that range. Some panels always show a group or all devices, and say how many devices they leave out.
 
-Each panel has **Create alert**, which opens the rule editor filled in for its first metric, and **Download**, which saves what the panel shows as CSV. **Show data** under a chart lists its values.
+Each panel has **Create alert**, which opens the rule editor filled in for its first metric and the same device, group or all devices (watched as one when the panel shows their average or total), and **Download**, which saves what the panel shows as CSV. **Show data** under a chart lists its values.
 
 ## Build one
 

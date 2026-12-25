@@ -8,7 +8,7 @@ import { LoadingRow } from "@/components/ui/loading";
 import { canEditRules } from "@/lib/permissions";
 
 import { SeverityBadge } from "./badges";
-import { fromDefinition, summary as describe } from "./form";
+import { fromDefinition, readsAppData, summary as describe } from "./form";
 import { errorText, tableHeadClass, useMetrics, useOrgRole } from "./shared";
 
 export function RulesPage() {
@@ -30,8 +30,10 @@ export function RulesPage() {
   });
   const sentence = (definition: Record<string, unknown>) => {
     const form = fromDefinition(definition);
-    return form ? describe(form, metrics.byField) : "";
+    return form ? describe(form, readsAppData(form) ? {} : metrics.byField) : "";
   };
+  const isCombined = (definition: Record<string, unknown>) =>
+    Boolean((definition.scope as { combine?: string } | undefined)?.combine);
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       setRuleEnabled(token!, organizationId, id, enabled),
@@ -95,6 +97,7 @@ export function RulesPage() {
                 </td>
                 <td className="px-4 py-3 text-muted-foreground">
                   {rule.scope_type.replace("_", " ")}
+                  {isCombined(rule.definition) && ", together"}
                 </td>
                 <td className="px-4 py-3">
                   <SeverityBadge severity={rule.severity} />

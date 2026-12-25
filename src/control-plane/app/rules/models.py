@@ -89,6 +89,14 @@ class Alert(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             unique=True,
             postgresql_where=text("status <> 'resolved'"),
         ),
+        # The same for a rule on combined devices, whose alerts have no device.
+        Index(
+            "uq_alerts_active_combined",
+            "rule_id",
+            "fingerprint",
+            unique=True,
+            postgresql_where=text("status <> 'resolved' AND device_id IS NULL"),
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -99,8 +107,14 @@ class Alert(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     rule_version: Mapped[int] = mapped_column(Integer, nullable=False)
     rule_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    device_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    # NULL: the rule watches its devices as one. Then subject names them ("Hall A (total)") and
+    # device_group_id is the group they are, if the rule is on one.
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("devices.id", ondelete="CASCADE"), nullable=True
+    )
+    subject: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    device_group_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("device_groups.id", ondelete="SET NULL"), nullable=True
     )
     episode: Mapped[int] = mapped_column(Integer, nullable=False)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")

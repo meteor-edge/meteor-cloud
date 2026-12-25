@@ -176,7 +176,7 @@ describe("AppTelemetryCharts", () => {
     // An alert starts just above the highest value in the range.
     expect(screen.getByRole("link", { name: "Create alert" })).toHaveAttribute(
       "href",
-      "/organizations/org/rules/new?app=app-1&stream=energy.metrics&c=soc_percent%3Agt%3A88",
+      "/organizations/org/rules/new?app=app-1&stream=energy.metrics&c=soc_percent%3Agt%3A88&device=dev",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh app data" }));

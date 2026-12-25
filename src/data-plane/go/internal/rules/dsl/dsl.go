@@ -52,6 +52,12 @@ const (
 	NodeAbsence     = "absence"
 )
 
+// How a rule on several devices as one (Scope.Combine) puts their values together.
+const (
+	CombineAverage = "average"
+	CombineTotal   = "total"
+)
+
 // Comparison operators.
 const (
 	OpEq        = "eq"
@@ -170,6 +176,10 @@ type Scope struct {
 	// ApplicationID limits the rule to one application's events (any scope type).
 	// Empty: events from any source on the rule's streams.
 	ApplicationID string `json:"application_id,omitempty"`
+	// Combine watches the devices together: conditions read the average or the total of
+	// their latest values, and there is one alert for all of them. Empty: every device
+	// on its own.
+	Combine string `json:"combine,omitempty"`
 
 	// keys are the JSON keys the scope was written with (nil when built in code).
 	keys map[string]bool
@@ -187,6 +197,8 @@ func (s Scope) has(name string) bool {
 		return s.GroupID != ""
 	case "device_type_id":
 		return s.DeviceTypeID != ""
+	case "combine":
+		return s.Combine != ""
 	}
 	return false
 }
@@ -283,6 +295,27 @@ func (r *Rule) Streams() []string {
 	return out
 }
 
+// Fields returns every field the rule's conditions read.
+func (r *Rule) Fields() []string {
+	var out []string
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
+		}
+		if n.Field != "" && !slices.Contains(out, n.Field) {
+			out = append(out, n.Field)
+		}
+		for _, c := range n.Conditions {
+			walk(c)
+		}
+		walk(n.Condition)
+	}
+	walk(r.Condition)
+	walk(r.Resolve)
+	return out
+}
+
 // EffectiveSeverity returns the severity with its default.
 func (r *Rule) EffectiveSeverity() string {
 	if r.Severity == "" {
@@ -358,7 +391,7 @@ func Parse(raw []byte) (*Rule, error) {
 var (
 	topKeys = keySet("schema_version", "name", "description", "enabled", "severity", "scope", "source",
 		"condition", "resolve", "cooldown", "alerting", "actions", "late_tolerance")
-	scopeKeys    = keySet("type", "device_ids", "group_id", "device_type_id", "labels", "application_id")
+	scopeKeys    = keySet("type", "device_ids", "group_id", "device_type_id", "labels", "application_id", "combine")
 	sourceKeys   = keySet("streams")
 	alertingKeys = keySet("mode", "max_active")
 	actionKeys   = keySet("type", "on", "severity", "integration_id", "command", "params", "timeout")

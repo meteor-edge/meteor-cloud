@@ -103,7 +103,9 @@ function MetricDetail({
       />
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild size="sm" variant="secondary">
-          <Link to={createAlertLink(organizationId, stream, name, series)}>Create alert</Link>
+          <Link to={createAlertLink(organizationId, stream, name, series, { device: [deviceId] })}>
+            Create alert
+          </Link>
         </Button>
         {onAdd && (
           <Button type="button" size="sm" variant="secondary" onClick={onAdd}>
