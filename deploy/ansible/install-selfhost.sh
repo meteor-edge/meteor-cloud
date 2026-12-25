@@ -8,7 +8,6 @@
 #   make up ARGS='--no-vpn --mqtt=off --no-data-api --storage=filesystem --no-demo'
 #   make up OBS=0              # skip Prometheus/Grafana (default on)
 #   make up ARGS='--no-observability'
-#   make up ARGS='--no-charts'  # small server: no charts, history or alerts (saves about 1 GB of memory)
 #   make up ARGS=--route53    # also create the A records in Route53 (never overwrites)
 #   make down
 #   make down ARGS=--destroy-data
@@ -30,8 +29,6 @@ VENV="${HOME}/.meteorcloud-ansible"
 VPN=1
 MQTT=bundled
 DATA_API=1
-# ClickHouse and the NATS device path: device charts, app data, history and alert rules.
-CHARTS=1
 STORAGE=minio
 DEMO=1
 # Prometheus + Grafana (localhost). Default on. Explicit OBS=0|1 from make/env skips the
@@ -42,7 +39,6 @@ DESTROY_DATA=0
 ASK_VPN=1
 ASK_MQTT=1
 ASK_DATA_API=1
-ASK_CHARTS=1
 ASK_STORAGE=1
 ASK_DEMO=1
 ASK_OBS=1
@@ -52,12 +48,11 @@ fi
 OBS="${OBS:-1}"
 
 usage() {
-  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
   echo "Options:"
   echo "  --no-vpn | --vpn"
   echo "  --mqtt=off|bundled|external"
   echo "  --data-api | --no-data-api"
-  echo "  --charts | --no-charts   device charts, app data, history and alerts (default on; needs the data API)"
   echo "  --storage=filesystem|s3|minio"
   echo "  --demo | --no-demo"
   echo "  --observability | --no-observability   Prometheus + Grafana on 127.0.0.1 (default on)"
@@ -76,8 +71,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --data-api) DATA_API=1; ASK_DATA_API=0 ;;
     --no-data-api) DATA_API=0; ASK_DATA_API=0 ;;
-    --charts) CHARTS=1; ASK_CHARTS=0 ;;
-    --no-charts) CHARTS=0; ASK_CHARTS=0 ;;
     --storage=filesystem|--storage=s3|--storage=minio)
       STORAGE="${1#--storage=}"
       ASK_STORAGE=0
@@ -319,7 +312,6 @@ if [[ -z "${ENABLE_DATA_API:-}" ]] && grep -qs '^data_api_enabled: false' "${INV
   ENABLE_DATA_API=0
 fi
 if [[ "${ASK_DATA_API}" -eq 1 && -n "${ENABLE_DATA_API:-}" ]]; then DATA_API="${ENABLE_DATA_API}"; fi
-if [[ "${ASK_CHARTS}" -eq 1 && -n "${ENABLE_CHARTS:-}" ]]; then CHARTS="${ENABLE_CHARTS}"; fi
 if [[ "${ASK_STORAGE}" -eq 1 && -n "${STORAGE_MODE:-}" ]]; then STORAGE="${STORAGE_MODE}"; fi
 if [[ "${ASK_DEMO}" -eq 1 && -n "${ENABLE_DEMO:-}" ]]; then DEMO="${ENABLE_DEMO}"; fi
 if [[ "${ASK_OBS}" -eq 1 && -n "${ENABLE_OBSERVABILITY:-}" ]]; then OBS="${ENABLE_OBSERVABILITY}"; fi
@@ -536,7 +528,6 @@ fi
   printf 'PLATFORM_DOMAIN=%s\n' "${DOMAIN}"
   printf 'ENABLE_VPN=%s\n' "${VPN}"
   printf 'ENABLE_DATA_API=%s\n' "${DATA_API}"
-  printf 'ENABLE_CHARTS=%s\n' "${CHARTS}"
   printf 'STORAGE_MODE=%s\n' "${STORAGE}"
   printf 'ENABLE_DEMO=%s\n' "${DEMO}"
   printf 'ENABLE_OBSERVABILITY=%s\n' "${OBS}"
@@ -572,10 +563,10 @@ if [[ "${DATA_API}" -eq 1 ]]; then
   export EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN="${EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN:-$(rand 24)}"
   export EDGE_PLATFORM_EXPORT_WORKER_TOKEN="${EDGE_PLATFORM_EXPORT_WORKER_TOKEN:-$(rand 24)}"
 fi
-# Charts need the data API; the device path (device charts, alert rules) also needs MQTT.
+# Telemetry lives in ClickHouse. The device path (device charts, alert rules) also needs MQTT.
 DATAPLANE_STORAGE=postgres
 NATS_ENABLED=false
-if [[ "${DATA_API}" -eq 1 && "${CHARTS}" -eq 1 ]]; then
+if [[ "${DATA_API}" -eq 1 ]]; then
   DATAPLANE_STORAGE=clickhouse
   export EDGE_PLATFORM_CLICKHOUSE_PASSWORD="${EDGE_PLATFORM_CLICKHOUSE_PASSWORD:-$(rand 16)}"
   if [[ "${MQTT}" != off ]]; then
