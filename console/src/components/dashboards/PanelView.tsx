@@ -96,11 +96,11 @@ function alertDevices({ devices }: Panel, scope: DashboardScope): AlertDevices {
   return { device: scope.id ? [scope.id] : [] };
 }
 
-/** What single devices report: an alert watches each of them, never their total. */
+/** The numbers an alert on this panel compares: each device's, or their average or total. */
 function alertPoints(data: PanelData | undefined) {
   const series = data?.series.find((s) => s.metric === 0);
   const { aggregate, highest } = data?.metrics[0] ?? {};
-  if (!series || !highest || (aggregate !== "total" && aggregate !== "lowest")) {
+  if (!series || !highest || aggregate !== "lowest") {
     return series?.points;
   }
   const { value } = highest;
@@ -327,6 +327,7 @@ export function PanelView({
   const apps = [...new Set((data?.metrics ?? []).map((m) => m.application_name).filter(Boolean))];
   const first = panel.metrics[0];
   const usual = alertPoints(data);
+  const combined = data?.metrics[0]?.aggregate;
 
   return (
     <section
@@ -360,7 +361,12 @@ export function PanelView({
                       : null,
                     first.name,
                     usual && { name: first.name, points: usual },
-                    alertDevices(panel, scope),
+                    {
+                      ...alertDevices(panel, scope),
+                      ...((combined === "average" || combined === "total") && {
+                        combine: combined,
+                      }),
+                    },
                   )}
                   aria-label={`Create alert for ${title}`}
                   title="Create alert"

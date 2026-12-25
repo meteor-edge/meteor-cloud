@@ -125,14 +125,17 @@ func (e *Engine) tick(ctx context.Context, t state.Timer) error {
 		return err
 	}
 	st := states[t.RuleID]
-	if !okRule || !okDev || !r.Matches(dev) {
+	if okRule && r.Combined() && rs.watches(r, t.DeviceID) {
+		return e.tickCombined(ctx, rs, r, st, t)
+	}
+	if !okRule || !okDev || !rs.watches(r, dev.ID) {
 		// Rule gone or device out of scope: reconciliation resolves and removes state.
 		b := &state.Batch{TimersClear: []state.Key{key}}
 		if st != nil {
 			if !okRule {
 				return e.retire(ctx, st, nil, ReasonRemoved)
 			}
-			return e.retire(ctx, st, r, ReasonNoDevice)
+			return e.retire(ctx, st, r, outOfScope(r, t.DeviceID))
 		}
 		return e.commits.commit(ctx, b)
 	}
@@ -197,6 +200,9 @@ func (e *Engine) tick(ctx context.Context, t state.Timer) error {
 // next alert would look like a replay of an old one and never be sent.
 func (e *Engine) retire(ctx context.Context, st *state.RuleState, r *Rule, reason string) error {
 	b := &state.Batch{TimersClear: []state.Key{st.Key()}}
+	if combinedSubject(st.RuleID, st.DeviceID) {
+		b.MembersClear = []state.MemberClear{{RuleID: st.RuleID}}
+	}
 	var ps []pending
 	if st.Phase == state.PhaseFiring {
 		t := Transition{Kind: TransitionResolved, Reason: reason, Episode: st.Episode, At: e.clock.Now()}
@@ -238,12 +244,11 @@ func (e *Engine) Reconcile(ctx context.Context, cur *RuleSet) error {
 			if st.Retired() {
 				return nil
 			}
-			dev, okDev := cur.Device(st.DeviceID)
 			switch {
 			case !exists:
 				return e.retireLocked(ctx, st, nil, ReasonRemoved)
-			case !okDev || !r.Matches(dev):
-				return e.retireLocked(ctx, st, r, ReasonNoDevice)
+			case !cur.watches(r, st.DeviceID):
+				return e.retireLocked(ctx, st, r, outOfScope(r, st.DeviceID))
 			case st.RuleVersion > r.Version:
 				return nil // another worker has a newer snapshot
 			case st.ConditionHash != r.Hash:
@@ -255,6 +260,11 @@ func (e *Engine) Reconcile(ctx context.Context, cur *RuleSet) error {
 		}
 	}
 	for _, r := range cur.Rules() {
+		if r.Combined() {
+			if err := e.seedCombined(ctx, r); err != nil {
+				return err
+			}
+		}
 		if r.Prog.HasAbsence() {
 			if err := e.seedAbsence(ctx, cur, r); err != nil {
 				return err

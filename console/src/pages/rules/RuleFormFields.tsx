@@ -34,6 +34,7 @@ import {
   suggestedName,
   summary,
   TEMPLATES,
+  type Combine,
   type FormCondition,
   type FormScope,
   type MetricMap,
@@ -88,19 +89,66 @@ const SCOPES: { type: FormScope["type"]; label: string }[] = [
   { type: "device_type", label: "Device type" },
   { type: "organization", label: "All devices" },
 ];
+const TOGETHER: { combine: Combine | undefined; label: string }[] = [
+  { combine: undefined, label: "Each on its own" },
+  { combine: "average", label: "Their average" },
+  { combine: "total", label: "Their total" },
+];
 const narrowSelect = cn(selectClass, "mt-0 h-9 w-auto min-w-44 max-w-full py-0");
 
 const devicesText = (n: number) => `${n} device${n === 1 ? "" : "s"}`;
+
+/** One choice of a few, all of them visible. */
+function Choices<T>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: { value: T; label: string; disabled?: boolean }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex max-w-full flex-wrap rounded-md border border-border bg-field p-0.5"
+    >
+      {options.map((option) => (
+        <button
+          key={option.label}
+          type="button"
+          role="radio"
+          aria-checked={value === option.value}
+          disabled={option.disabled}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "h-8 rounded px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            value === option.value
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground enabled:hover:bg-[var(--tab-hover)] enabled:hover:text-foreground disabled:opacity-50",
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** Real values next to the limit, and a way out when the limit makes no sense. */
 function ConditionCheck({
   condition,
   checked,
+  combine,
   disabled,
   onChange,
 }: {
   condition: FormCondition;
   checked: CheckedCondition | undefined;
+  combine: Combine | undefined;
   disabled?: boolean;
   onChange: (condition: FormCondition) => void;
 }) {
@@ -115,6 +163,11 @@ function ConditionCheck({
     <>
       {highest && lowest && (
         <p className="text-xs text-muted-foreground" data-testid="condition-check">
+          {combine && checked.combined !== null && (
+            <span className="font-medium text-foreground">
+              {`${combine === "total" ? "Total" : "Average"} of ${devicesText(checked.devices)} ${when}: ${formatNumber(checked.combined, unit)}. `}
+            </span>
+          )}
           {highest.device_id === lowest.device_id
             ? `${highest.device_name}, ${when}: ${value(highest)}`
             : `Highest ${when}: ${highest.device_name}, ${value(highest)}. Lowest: ${lowest.device_name}, ${value(lowest)}.`}
@@ -155,15 +208,17 @@ function DevicesOver({ form, check }: { form: RuleForm; check: RuleCheck }) {
   return (
     <p className="mt-1 text-sm text-muted-foreground" data-testid="live-matches">
       {check.alerting === 0
-        ? check.devices_total === 1
+        ? check.devices_total === 1 || form.scope.combine
           ? "It would not alert right now."
           : `None of ${devicesText(check.devices_total)} would alert right now.`
-        : `${check.alerting} of ${devicesText(check.devices_total)} would alert right now${
-            form.hold ? `, if it lasts ${durationText(form.hold)}` : ""
-          }: ${check.devices
-            .slice(0, 5)
-            .map((d) => d.device_name)
-            .join(", ")}${check.alerting > 5 ? " …" : ""}`}
+        : form.scope.combine
+          ? `It would alert right now${form.hold ? `, if it lasts ${durationText(form.hold)}` : ""}.`
+          : `${check.alerting} of ${devicesText(check.devices_total)} would alert right now${
+              form.hold ? `, if it lasts ${durationText(form.hold)}` : ""
+            }: ${check.devices
+              .slice(0, 5)
+              .map((d) => d.device_name)
+              .join(", ")}${check.alerting > 5 ? " …" : ""}`}
     </p>
   );
 }
@@ -267,13 +322,23 @@ export function RuleFormFields({
   useEffect(() => {
     if (byName) setByNameOpen(true); // it stays open while a stream name is typed
   }, [byName]);
-  const rawName = suggestedName(form, {});
-  const goodName = suggestedName(form, known);
+  const whoOf = ({ type, group_id, device_type_id, device_ids }: FormScope) =>
+    type === "group"
+      ? (groups.data?.find((g) => g.id === group_id)?.name ?? "")
+      : type === "device_type"
+        ? (types.data?.find((t) => t.id === device_type_id)?.name ?? "")
+        : type === "device"
+          ? devicesText(device_ids.length)
+          : "all devices";
+  const who = whoOf(form.scope);
+  const goodName = suggestedName(form, known, who);
+  // The names were made before the metric's or the group's own name was known.
+  const early = [{}, known].some((m) =>
+    ["", who].some((w) => form.name === suggestedName(form, m, w)),
+  );
   useEffect(() => {
-    if (!named && form.name === rawName && goodName !== rawName) {
-      onChange({ ...form, name: goodName });
-    }
-  }, [named, form, rawName, goodName, onChange]);
+    if (!named && early && form.name !== goodName) onChange({ ...form, name: goodName });
+  }, [named, form, early, goodName, onChange]);
 
   function changeCondition(index: number, next: FormCondition, metric?: MetricOption) {
     const source = metric
@@ -294,10 +359,21 @@ export function RuleFormFields({
   }
 
   function update(next: RuleForm, names = known) {
-    const renamed = !named && (next.conditions !== form.conditions || next.match !== form.match);
-    onChange(renamed ? { ...next, name: suggestedName(next, names) } : next);
+    const renamed =
+      !named &&
+      (next.conditions !== form.conditions ||
+        next.match !== form.match ||
+        next.scope.combine !== form.scope.combine ||
+        (next.scope.combine && next.scope !== form.scope));
+    onChange(renamed ? { ...next, name: suggestedName(next, names, whoOf(next.scope)) } : next);
   }
   const set = (over: Partial<RuleForm>) => update({ ...form, ...over });
+  // Adding up °C over devices says nothing.
+  const cannotAdd = (checked?.conditions ?? []).find((c) => c.label && !c.adds_up);
+  const several =
+    Boolean(form.scope.type) && (form.scope.type !== "device" || form.scope.device_ids.length > 1);
+  const count =
+    checked && form.scope.labels === undefined ? devicesText(checked.devices_total) : undefined;
   const setScope = (over: Partial<FormScope>) => set({ scope: { ...form.scope, ...over } });
   // A channel that was deleted still shows, so it can be cleared.
   const channels = integrations.data ?? [];
@@ -318,7 +394,7 @@ export function RuleFormFields({
                   onChange(
                     emptyForm({
                       ...t.form,
-                      scope: { ...form.scope, application_id: undefined },
+                      scope: { ...form.scope, application_id: undefined, combine: undefined },
                       channels: form.channels,
                       rest: form.rest,
                     }),
@@ -336,30 +412,12 @@ export function RuleFormFields({
       <fieldset className="space-y-2">
         <legend className="text-sm font-semibold">Which devices</legend>
         <div className="flex flex-wrap items-start gap-3">
-          <div
-            role="radiogroup"
-            aria-label="Which devices"
-            className="inline-flex max-w-full flex-wrap rounded-md border border-border bg-field p-0.5"
-          >
-            {SCOPES.map(({ type, label }) => (
-              <button
-                key={type}
-                type="button"
-                role="radio"
-                aria-checked={form.scope.type === type}
-                disabled={disabled}
-                onClick={() => setScope({ type })}
-                className={cn(
-                  "h-8 rounded px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  form.scope.type === type
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-[var(--tab-hover)] hover:text-foreground",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <Choices
+            label="Which devices"
+            value={form.scope.type}
+            options={SCOPES.map(({ type, label }) => ({ value: type, label, disabled }))}
+            onChange={(type) => setScope({ type })}
+          />
           {form.scope.type === "group" && (
             <select
               aria-label="Device group"
@@ -404,15 +462,41 @@ export function RuleFormFields({
             </div>
           )}
         </div>
+        {(several || form.scope.combine) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="text-sm">Compare</span>
+            <Choices
+              label="Compare"
+              value={form.scope.combine}
+              options={TOGETHER.map(({ combine, label }) => ({
+                value: combine,
+                label,
+                disabled:
+                  disabled ||
+                  (combine === "total" && Boolean(cannotAdd) && form.scope.combine !== "total"),
+              }))}
+              onChange={(combine) => setScope({ combine })}
+            />
+          </div>
+        )}
         <p className="text-xs text-muted-foreground">
-          {form.scope.type
-            ? `Each device is checked on its own, and the alert names the device.${
-                checked && form.scope.labels === undefined
-                  ? ` This is ${devicesText(checked.devices_total)} now.`
-                  : ""
-              }`
-            : "Choose first: the metrics and current values below are those of these devices."}
+          {!form.scope.type
+            ? "Choose first: the metrics and current values below are those of these devices."
+            : form.scope.combine
+              ? `One alert for ${count ? `all ${count}` : "all of them"} together, checked every 30 seconds from 2 minutes after you save. A device that sends nothing for 15 minutes is left out${
+                  form.scope.combine === "total" ? ", so the total gets lower" : ""
+                }.`
+              : `Each device is checked on its own, and the alert names the device.${
+                  count ? ` This is ${count} now.` : ""
+                }`}
         </p>
+        {several && cannotAdd && (
+          <p className="text-xs text-muted-foreground">
+            {form.scope.combine === "total"
+              ? `Adding up ${cannotAdd.unit} of several devices says nothing. Use their average.`
+              : `No total for ${cannotAdd.label}: adding up ${cannotAdd.unit} says nothing.`}
+          </p>
+        )}
         {form.scope.labels !== undefined && (
           <p className="text-xs text-muted-foreground">
             Only devices with labels <code>{JSON.stringify(form.scope.labels)}</code> (change in
@@ -446,6 +530,7 @@ export function RuleFormFields({
               known[condition.field] ??
               (appSource ? { label: condition.field, unit: "" } : undefined)
             }
+            combined={Boolean(form.scope.combine)}
             disabled={disabled}
             onChange={(next, metric) => changeCondition(index, next, metric)}
             onRemove={
@@ -457,6 +542,7 @@ export function RuleFormFields({
             <ConditionCheck
               condition={condition}
               checked={checked?.conditions[index]}
+              combine={form.scope.combine}
               disabled={disabled}
               onChange={(next) => changeCondition(index, next)}
             />
@@ -744,7 +830,7 @@ export function RuleFormFields({
 
       <div className="rounded-md border border-border bg-secondary p-3">
         <p className="text-sm font-medium" data-testid="rule-summary">
-          {summary(form, known)}
+          {summary(form, known, who)}
         </p>
         {checked && <DevicesOver form={form} check={checked} />}
       </div>

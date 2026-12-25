@@ -80,7 +80,18 @@ func envelope(item state.OutboxItem) (map[string]any, error) {
 		return nil, Permanent(err)
 	}
 	m["idempotency_key"] = item.Key
+	if m["device_id"] == "" {
+		m["device_id"] = nil
+	}
 	return m, nil
+}
+
+// deviceRef is the device of an action, nil when the rule watches its devices as one.
+func deviceRef(p *engine.ActionPayload) any {
+	if p.DeviceID == "" {
+		return nil
+	}
+	return p.DeviceID
 }
 
 // AlertSender records alert transitions in the control plane.

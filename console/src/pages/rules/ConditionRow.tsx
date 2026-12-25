@@ -4,7 +4,14 @@ import type { Metric } from "@/api/rules";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import { durationText, FUNCTIONS, OPERATORS, type FormCondition, type FormOperator } from "./form";
+import {
+  COMBINED_FUNCTIONS,
+  durationText,
+  FUNCTIONS,
+  OPERATORS,
+  type FormCondition,
+  type FormOperator,
+} from "./form";
 import { MetricPicker, type AppMetrics, type MetricOption } from "./MetricPicker";
 import { selectClass } from "./shared";
 
@@ -55,6 +62,7 @@ export function ConditionRow({
   apps,
   known,
   kinds = true,
+  combined,
   disabled,
   children,
   onChange,
@@ -68,6 +76,8 @@ export function ConditionRow({
   /** Name and unit of the chosen metric; an app's field can be named like a device reading. */
   known?: { label: string; unit: string };
   kinds?: boolean;
+  /** The rule watches its devices as one: only what fits one shared value is offered. */
+  combined?: boolean;
   disabled?: boolean;
   /** What the readings say about this condition now. */
   children?: ReactNode;
@@ -95,7 +105,9 @@ export function ConditionRow({
           >
             <option value="value">Current value</option>
             <option value="aggregate">Over a time window</option>
-            <option value="absence">No data received</option>
+            {(!combined || condition.kind === "absence") && (
+              <option value="absence">No data received</option>
+            )}
           </select>
         </div>
       )}
@@ -122,7 +134,9 @@ export function ConditionRow({
                 disabled={disabled}
                 onChange={(e) => set({ fn: e.target.value })}
               >
-                {FUNCTIONS.map((f) => (
+                {FUNCTIONS.filter(
+                  (f) => !combined || f.id === condition.fn || COMBINED_FUNCTIONS.includes(f.id),
+                ).map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.label}
                   </option>

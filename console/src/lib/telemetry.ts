@@ -101,7 +101,12 @@ export function fieldSpec(field: string, series: TelemetrySeries | undefined): M
   };
 }
 
-export type AlertDevices = { device?: string[]; group?: string; all?: boolean };
+export type AlertDevices = {
+  device?: string[];
+  group?: string;
+  all?: boolean;
+  combine?: "average" | "total";
+};
 
 /** The rule editor, filled in for an alarm on a device reading or a field of an app stream. */
 export function createAlertLink(
@@ -115,10 +120,11 @@ export function createAlertLink(
   const highs = (series?.points ?? []).map((p) => p.max).filter(Number.isFinite);
   // Start just above the highest value seen in the range; the person adjusts it.
   const value = highs.length ? String(Math.ceil(Math.max(...highs))) : "";
-  const { device, group, all } = devices;
+  const { device, group, all, combine } = devices;
   const params = new URLSearchParams({
     ...(group && { group }),
     ...(all && { all: "1" }),
+    ...(combine && { combine }),
     ...(stream && { app: stream.application_id, stream: stream.stream }),
     c: `${field}:gt:${value}`,
   });

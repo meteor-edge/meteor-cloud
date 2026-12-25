@@ -53,7 +53,8 @@ export type Alert = {
   rule_id: string;
   rule_version: number;
   rule_name: string;
-  device_id: string;
+  /** null: the rule watches its devices as one, and device_name says which. */
+  device_id: string | null;
   episode: number;
   fingerprint: string;
   severity: Severity;
@@ -155,6 +156,12 @@ export type CheckedCondition = {
   checked: boolean;
   lowest: CheckedDevice | null;
   highest: CheckedDevice | null;
+  /** Devices with a value. */
+  devices: number;
+  /** Their average or total, for a rule that watches them as one. */
+  combined: number | null;
+  /** Adding this metric up over devices says something (kW does, °C does not). */
+  adds_up: boolean;
   /** It only counts up, so "above a limit" would alert once and never end. */
   running_total: boolean;
 };
@@ -162,7 +169,7 @@ export type RuleCheck = {
   devices_total: number;
   devices_reporting: number;
   conditions: CheckedCondition[];
-  /** Devices over the limits now; null when that can't be told. */
+  /** Devices over the limits now (watched as one: 1 or 0); null when that can't be told. */
   alerting: number | null;
   devices: CheckedDevice[];
 };
@@ -243,6 +250,7 @@ export type RuleStatus = {
   current_version: number;
   enabled: boolean;
   devices: {
+    /** "": all its devices as one. */
     device_id: string;
     rule_version: number;
     phase: string;

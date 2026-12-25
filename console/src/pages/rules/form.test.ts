@@ -12,6 +12,7 @@ import {
   summary,
   TEMPLATES,
   toDefinition,
+  type FormCondition,
 } from "./form";
 
 // A glob, so the console still type-checks where only its own folder exists (image build).
@@ -211,6 +212,26 @@ describe("app data in the form", () => {
     const problems = formProblems({ ...appForm(), streams: ["Heating.metrics"] });
     expect(problems.some((p) => p.startsWith("Stream names are up to 8"))).toBe(true);
     expect(formProblems({ ...appForm(), streams: ["a.b.c.d.e.f.g.h.i"] }).length).toBe(1);
+  });
+
+  it("keeps devices watched as one through the definition, and says it in words", () => {
+    const form = emptyForm({
+      scope: { ...emptyForm().scope, type: "group", group_id: "g1", combine: "total" },
+      conditions: [newCondition({ kind: "aggregate", field: "kw", value: "200", window: "15m" })],
+      hold: "",
+    });
+    expect(toDefinition(form).scope).toEqual({ type: "group", group_id: "g1", combine: "total" });
+    expect(fromDefinition(toDefinition(form))?.scope.combine).toBe("total");
+    const kw = { kw: { label: "Active power", unit: "kW" } };
+    expect(suggestedName(form, kw, "Hall A")).toBe(
+      "Total active power of Hall A, average over 15 minutes, is above 200 kW",
+    );
+    expect(formProblems(form)).toEqual([]);
+    const refused = (over: Partial<FormCondition>) =>
+      formProblems({ ...form, conditions: [newCondition(over)] }).length;
+    expect(refused({ kind: "absence" })).toBe(1);
+    expect(refused({ kind: "aggregate", fn: "count" })).toBe(1);
+    expect(refused({ kind: "aggregate", window: "30s" })).toBe(1);
   });
 
   it("names a rise in words and asks which devices when none are chosen", () => {

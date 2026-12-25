@@ -73,8 +73,9 @@ Under **Monitoring** in the sidebar:
 - **Rules**: every rule in words, with its active alerts and an on/off switch.
 - **Rule editor**: a form (templates, which devices, conditions, how long it must last,
   channels) or the same rule as JSON, switchable at any time. A new rule first asks which
-  devices it watches: chosen ones, a group, a type or all. Each device is checked on its
-  own, and the alert names it. The metric list holds device readings and the numbers apps
+  devices it watches: chosen ones, a group, a type or all. *Compare* then says how: each on
+  its own (one alert per device), their average or their total
+  ([devices as one](#devices-as-one)). The metric list holds device readings and the numbers apps
   publish, limited to a chosen device or group; picking an app's metric sets
   `scope.application_id` and the stream. Under each condition stand the lowest and highest
   value now, and under the rule how many devices would alert. A number that only counts up,
@@ -95,6 +96,27 @@ Members limited to device groups see only those devices, their metrics and their
 Viewers can read everything; changing rules and channels needs the developer,
 admin or owner role, and acknowledging or silencing also works for operators.
 
+### Devices as one
+
+*Their average* and *Their total* (`scope.combine`: `average` or `total`) compare one number
+for all the rule's devices, and open one alert for them, named after them: `Hall A (total)`.
+
+| Question | Compare | Condition |
+| --- | --- | --- |
+| Does the hall draw too much power? | total | average of active power over 15 minutes above 200 kW |
+| Is the building too warm? | average | temperature above 30 °C, for 5 minutes |
+| Do the inverters together produce too little? | total | power below 50 kW, for 30 minutes |
+| Is any one machine too hot? | each on its own | temperature above 75 °C |
+
+- The number is taken every 30 seconds, from 2 minutes after the rule is saved, from each
+  device's latest value. A device that sent nothing for 15 minutes is left out, so a total
+  gets lower when devices go silent: add a *device offline* rule next to a "total below" one.
+- Percentages, temperatures, pressures and the like have no useful total; the form offers
+  their average only.
+- *No data received*, counting readings and device commands need each device on its own.
+- Members limited to device groups see the alert when the rule is on one of their groups, or
+  on chosen devices of one group.
+
 ## Email and Telegram
 
 - **Email** goes through the platform's mail server (`RULES_SMTP_*`, off by default).
@@ -107,7 +129,7 @@ admin or owner role, and acknowledging or silencing also works for operators.
 - **Grouping**: email, Telegram and Slack messages wait 10 seconds, and all devices the
   same rule fired (or resolved) for by then share one message: the count and the first 20
   names, up to 1,000 devices. Devices under a silence are left out. Webhooks go to programs
-  and stay one request per alert, and the alerts page always has one alert per device.
+  and stay one request per alert, and the alerts page always has one alert per device (one in all for devices as one).
 - Each channel is delivered and retried on its own: one that is down does not delay the
   others. Within a channel, *resolved* never overtakes *firing*.
 - Disabling or deleting a rule resolves its alerts without notifying its channels.
@@ -129,7 +151,7 @@ admin or owner role, and acknowledging or silencing also works for operators.
   device (including device-group scope).
 - **Members limited to device groups** manage only rules whose scope is one of their
   groups or devices in them, and preview, acknowledge and silence only their devices. A
-  silence without a device needs organization-wide access.
+  silence without a device needs organization-wide access, or a rule on only their devices.
 - **Duplicates.** The engine remembers the last 64 event ids per device and source (the
   device itself, or one application on it). An event that is redelivered after more than
   64 newer ones from the same source can count twice.

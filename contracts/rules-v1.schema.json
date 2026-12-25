@@ -113,6 +113,48 @@
       "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "type": "object",
+            "required": [
+              "combine"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "condition": {
+            "$ref": "#/$defs/combinedNode"
+          },
+          "resolve": {
+            "$ref": "#/$defs/combinedNode"
+          },
+          "alerting": {
+            "properties": {
+              "mode": {
+                "const": "single"
+              }
+            }
+          },
+          "actions": {
+            "items": {
+              "properties": {
+                "type": {
+                  "not": {
+                    "const": "command"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "node": {
       "type": "object",
@@ -808,6 +850,12 @@
           "minLength": 1,
           "maxLength": 64,
           "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "combine": {
+          "enum": [
+            "average",
+            "total"
+          ]
         }
       },
       "allOf": [
@@ -900,6 +948,22 @@
               ]
             }
           }
+        },
+        {
+          "if": {
+            "required": [
+              "combine"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "not": {
+                  "const": "platform"
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -924,6 +988,52 @@
           "items": {
             "$ref": "#/$defs/noAbsence"
           }
+        }
+      }
+    },
+    "combinedNode": {
+      "description": "What a rule on combined devices may use.",
+      "properties": {
+        "type": {
+          "enum": [
+            "comparison",
+            "all",
+            "any",
+            "not",
+            "duration",
+            "aggregate"
+          ]
+        },
+        "operator": {
+          "enum": [
+            "eq",
+            "ne",
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "between"
+          ]
+        },
+        "value": {
+          "type": "number"
+        },
+        "function": {
+          "enum": [
+            "avg",
+            "min",
+            "max",
+            "delta",
+            "rate"
+          ]
+        },
+        "conditions": {
+          "items": {
+            "$ref": "#/$defs/combinedNode"
+          }
+        },
+        "condition": {
+          "$ref": "#/$defs/combinedNode"
         }
       }
     }

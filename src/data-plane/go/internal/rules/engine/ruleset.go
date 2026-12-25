@@ -54,6 +54,7 @@ type Rule struct {
 	// device itself, every other stream (appStreams) from applications.
 	readsDevice bool
 	appStreams  []string
+	fields      []string // what a combined rule keeps of its devices
 }
 
 // reference is the newest event time of the streams that feed the rule: events
@@ -220,7 +221,7 @@ func CompileRule(rec RuleRecord, lim dsl.Limits) (*Rule, error) {
 		return nil, err
 	}
 	r := &Rule{ID: rec.ID, OrgID: rec.OrganizationID, Version: rec.Version, Hash: dsl.ConditionHash(def),
-		Def: def, Prog: prog, Actions: def.EffectiveActions(), devices: map[string]bool{}}
+		Def: def, Prog: prog, Actions: def.EffectiveActions(), devices: map[string]bool{}, fields: def.Fields()}
 	for _, id := range def.Scope.DeviceIDs {
 		r.devices[id] = true
 	}

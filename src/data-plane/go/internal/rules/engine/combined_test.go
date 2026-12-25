@@ -1,0 +1,157 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"meteorcloud/dataplane/internal/rules/dsl"
+	"meteorcloud/dataplane/internal/rules/state"
+)
+
+const totalPower = `{"schema_version":1,"name":"Power","scope":{"type":"organization","combine":"total"},
+	"condition":{"type":"comparison","field":"power_kw","operator":"gt","value":100}}`
+
+// every fires the timers each 30 s until to, sending each device's value every minute.
+func (h *harness) every(from, to time.Duration, values map[string]float64) {
+	h.t.Helper()
+	for at := from; at <= to; at += 30 * time.Second {
+		if at%time.Minute == 0 {
+			for d, v := range values {
+				h.send(d, at, fmt.Sprintf(`{"power_kw":%g}`, v))
+			}
+		}
+		h.advance(at)
+	}
+}
+
+func (h *harness) payloads() []ActionPayload {
+	h.t.Helper()
+	var out []ActionPayload
+	for _, o := range h.store.Outbox() {
+		var p ActionPayload
+		if err := json.Unmarshal(o.Payload, &p); err != nil {
+			h.t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func start(t *testing.T, def string) *harness {
+	h := newHarness(t, rule("r1", "org-1", def))
+	if err := h.e.Reconcile(context.Background(), h.e.Rules()); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestCombinedTotalOpensOneAlert(t *testing.T) {
+	h := start(t, totalPower)
+	h.every(0, 4*time.Minute, map[string]float64{"dev-a": 60, "dev-b": 30, "dev-x": 500}) // dev-x: another organization
+	if n := len(h.payloads()); n != 0 {
+		t.Fatalf("90 kW must not alert: %d actions", n)
+	}
+	h.every(5*time.Minute, 7*time.Minute, map[string]float64{"dev-a": 60, "dev-b": 45})
+	got := h.payloads()
+	if len(got) != 1 {
+		t.Fatalf("want one alert for all devices, got %d", len(got))
+	}
+	if p := got[0]; p.DeviceID != "" || p.Combine != "total" || p.Transition.Values["power_kw"] != 105 {
+		t.Fatalf("payload %+v", p)
+	}
+	h.restart()
+	h.every(8*time.Minute, 9*time.Minute, map[string]float64{"dev-a": 20, "dev-b": 45})
+	if got = h.payloads(); len(got) != 2 || got[1].Transition.Kind != TransitionResolved || got[1].DeviceID != "" {
+		t.Fatalf("want it resolved after the restart: %+v", got)
+	}
+}
+
+func TestCombinedAverageOfAGroupInAWindow(t *testing.T) {
+	h := start(t, `{"schema_version":1,"name":"Warm","scope":{"type":"device_type","device_type_id":"rpi","combine":"average"},
+		"condition":{"type":"aggregate","function":"avg","field":"power_kw","window":"5m","operator":"gt","value":30}}`)
+	h.every(0, 8*time.Minute, map[string]float64{"dev-a": 20, "dev-b": 38})
+	if n := len(h.payloads()); n != 0 {
+		t.Fatalf("an average of 29 must not alert: %d", n)
+	}
+	h.every(9*time.Minute, 16*time.Minute, map[string]float64{"dev-a": 24, "dev-b": 38})
+	if got := h.payloads(); len(got) != 1 {
+		t.Fatalf("an average of 31 for 5 minutes must alert once, got %d", len(got))
+	}
+}
+
+// Below a limit: the first devices to report must not look like a low total, a silent
+// device counts with its last value for 15 minutes, and then no longer.
+func TestCombinedWaitsAndForgets(t *testing.T) {
+	h := start(t, `{"schema_version":1,"name":"Low","scope":{"type":"organization","combine":"total"},
+		"condition":{"type":"comparison","field":"power_kw","operator":"lt","value":50}}`)
+	h.send("dev-a", 0, `{"power_kw":40}`)
+	h.advance(30 * time.Second)
+	h.every(time.Minute, 5*time.Minute, map[string]float64{"dev-a": 40, "dev-b": 30})
+	h.every(6*time.Minute, 19*time.Minute, map[string]float64{"dev-a": 40})
+	if n := len(h.payloads()); n != 0 {
+		t.Fatalf("70 kW must not alert: %d", n)
+	}
+	h.every(20*time.Minute, 22*time.Minute, map[string]float64{"dev-a": 40})
+	if n := len(h.payloads()); n != 1 {
+		t.Fatalf("dev-b silent for 15 minutes leaves 40 kW: %d", n)
+	}
+	// No worker for an hour: the values are old, so wait for the devices again.
+	h.send("dev-a", 82*time.Minute, `{"power_kw":60}`)
+	h.advance(82 * time.Minute)
+	if n := len(h.payloads()); n != 1 {
+		t.Fatalf("nothing may change while the devices report again: %d", n)
+	}
+	h.every(83*time.Minute, 85*time.Minute, map[string]float64{"dev-a": 60})
+	if n := len(h.payloads()); n != 2 {
+		t.Fatalf("60 kW must resolve it: %d", n)
+	}
+}
+
+func TestSwitchingBetweenEachAndCombined(t *testing.T) {
+	h := start(t, totalPower)
+	h.every(0, 4*time.Minute, map[string]float64{"dev-a": 60, "dev-b": 60})
+	single := rule("r1", "org-1", `{"schema_version":1,"name":"Power","scope":{"type":"organization"},
+		"condition":{"type":"comparison","field":"power_kw","operator":"gt","value":50}}`)
+	single.Version = 2
+	h.update(single)
+	got := h.payloads()
+	if len(got) != 2 || got[1].Transition.Reason != ReasonUpdated || got[1].DeviceID != "" {
+		t.Fatalf("the alert of all devices must close: %+v", got)
+	}
+	if ms, _ := h.store.LoadMembers(context.Background(), "r1"); len(ms) != 0 {
+		t.Fatalf("values left behind: %v", ms)
+	}
+	h.send("dev-a", 5*time.Minute, `{"power_kw":60}`)
+	again := rule("r1", "org-1", totalPower)
+	again.Version = 3
+	h.update(again)
+	got = h.payloads()
+	if len(got) != 4 || got[3].DeviceID != "dev-a" || got[3].Transition.Kind != TransitionResolved {
+		t.Fatalf("the device's own alert must close: %+v", got)
+	}
+	h.every(6*time.Minute, 10*time.Minute, map[string]float64{"dev-a": 60, "dev-b": 60})
+	if got = h.payloads(); len(got) != 5 || got[4].Transition.Episode != 2 {
+		t.Fatalf("it must alert again as a new episode: %+v", got)
+	}
+	h.update() // the rule is gone
+	if got = h.payloads(); len(got) != 6 || got[5].Transition.Reason != ReasonRemoved || got[5].DeviceID != "" {
+		t.Fatalf("a removed rule closes its alert: %+v", got)
+	}
+}
+
+func TestCombinedRuleTestReadsTheValueItself(t *testing.T) {
+	req := SimRequest{Definition: json.RawMessage(totalPower)}
+	for i, v := range []int{90, 120} {
+		req.Events = append(req.Events, SimEvent{Time: t0.Add(time.Duration(i) * time.Minute), Data: json.RawMessage(fmt.Sprintf(`{"power_kw":%d}`, v))})
+	}
+	res, err := Simulate(context.Background(), req, dsl.DefaultLimits(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := res.Steps[len(res.Steps)-1]; last.Phase != state.PhaseFiring {
+		t.Fatalf("steps %+v", res.Steps)
+	}
+}
