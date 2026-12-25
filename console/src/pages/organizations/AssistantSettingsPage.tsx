@@ -16,6 +16,7 @@ import { ConnectionState } from "@/components/assistant/ConnectionState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 
 const PRESETS: { name: string; url?: string; model?: string }[] = [
   { name: "OpenAI" },
@@ -54,7 +55,7 @@ export function AssistantSettingsPage() {
           <Link to={`/organizations/${organizationId}/settings`}>Back</Link>
         </Button>
       </div>
-      {settings.isLoading && <p className="text-muted-foreground">Loading settings…</p>}
+      {settings.isLoading && <Loading label="Loading settings…" />}
       {settings.error && (
         <p className="text-sm text-destructive" role="alert">
           {settings.error instanceof ApiError

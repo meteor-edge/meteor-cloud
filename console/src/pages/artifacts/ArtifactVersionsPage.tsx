@@ -28,6 +28,7 @@ import { deployArtifactPath } from "@/components/deployments/deployLinks";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { StackUpdateOffers } from "@/components/stacks/StackUpdateOffers";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import {
   canManageApplications,
   canManageArtifacts,
@@ -273,11 +274,13 @@ export function ArtifactVersionsPage() {
         onEditDeviceTypes={setEditTypesOf}
         organizationId={organizationId}
         emptyMessage={
-          versionsQuery.isLoading
-            ? "Loading versions…"
-            : versionsQuery.isError
-              ? "Could not load the versions. Reload the page to try again."
-              : "No versions found."
+          versionsQuery.isLoading ? (
+            <Loading label="Loading versions…" className="py-4" />
+          ) : versionsQuery.isError ? (
+            "Could not load the versions. Reload the page to try again."
+          ) : (
+            "No versions found."
+          )
         }
       />
 

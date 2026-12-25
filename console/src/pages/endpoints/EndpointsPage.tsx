@@ -6,6 +6,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { httpsPending } from "@/components/fleet/httpsStatus";
 import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
 import { AvailabilityBadge } from "@/components/fleet/StatusBadge";
+import { LoadingRow } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 
@@ -58,6 +59,7 @@ export function EndpointsPage() {
               </tr>
             </thead>
             <tbody>
+              {endpointsQuery.isLoading && <LoadingRow colSpan={5} label="Loading endpoints…" />}
               {items.map((item) => (
                 <tr key={item.id} className="border-b border-border last:border-0">
                   <td className="px-4 py-3">
