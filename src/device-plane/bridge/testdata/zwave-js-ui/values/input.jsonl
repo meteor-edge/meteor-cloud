@@ -1,6 +1,6 @@
 {"topic": "zwave/_CLIENTS/ZWAVE_GATEWAY-meteorhub/status", "payload": {"value": true, "time": 1798020000000}, "received": "2026-12-23T10:00:00Z"}
 {"topic": "zwave/5/nodeinfo", "payload": {"id": 5, "name": "Boiler room", "loc": "", "manufacturer": "Acme", "productLabel": "ZSE44", "status": "Alive"}, "received": "2026-12-23T10:00:00.5Z"}
-{"topic": "zwave/5/status", "payload": {"time": 1798020001000, "value": true, "status": "Alive", "nodeId": 5}, "received": "2026-12-23T10:00:01Z"}
+{"topic": "zwave/5/status", "payload": {"time": 1798020001000, "value": true, "status": "Alive", "nodeId": 5}, "received": "2026-12-23T10:00:04Z"}
 {"topic": "zwave/5/49/0/Air_temperature", "payload": {"id": "5-49-0-Air temperature", "nodeId": 5, "commandClass": 49, "commandClassName": "Multilevel Sensor", "endpoint": 0, "property": "Air temperature", "propertyName": "Air temperature", "type": "number", "readable": true, "writeable": false, "label": "Air temperature", "unit": "°C", "value": 21.3, "lastUpdate": 1798020005000}, "received": "2026-12-23T10:00:05.2Z"}
 {"topic": "zwave/5/49/0/Humidity", "payload": {"nodeId": 5, "commandClass": 49, "endpoint": 0, "property": "Humidity", "propertyName": "Humidity", "unit": "%", "value": 44, "lastUpdate": 1798020005000, "commandClassName": "Multilevel Sensor"}, "received": "2026-12-23T10:00:05.3Z"}
 {"topic": "zwave/7/50/2/value/66049", "payload": {"nodeId": 7, "commandClass": 50, "endpoint": 2, "property": "value", "propertyName": "value", "propertyKey": 66049, "propertyKeyName": "Electric_W_Consumed", "unit": "W", "value": 12.7, "lastUpdate": 1798020010000}, "received": "2026-12-23T10:00:10.1Z"}
@@ -13,3 +13,5 @@
 {"topic": "zwave/_EVENTS/ZWAVE_GATEWAY-meteorhub/node/node_ready", "payload": {"data": []}, "received": "2026-12-23T10:00:21Z"}
 {"topic": "zwave/5/49/0/Air_temperature", "payload_text": "21.3", "received": "2026-12-23T10:00:22Z"}
 {"topic": "zwave/5/134/0/firmwareVersions", "payload": {"nodeId": 5, "commandClass": 134, "endpoint": 0, "property": "firmwareVersions", "propertyName": "firmwareVersions", "value": ["1.2"], "lastUpdate": 1798020023000, "commandClassName": "Version"}, "received": "2026-12-23T10:00:23Z"}
+{"topic": "zwave/9/status", "payload": {"time": 1788020001000, "value": true, "status": "Alive", "nodeId": 9}, "received": "2026-12-23T10:05:00Z"}
+{"topic": "zwave/9/status", "payload": {"time": 1798106400000, "value": false, "status": "Dead", "nodeId": 9}, "received": "2026-12-23T10:06:00Z"}

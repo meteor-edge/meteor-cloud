@@ -20,7 +20,7 @@ Each folder is one app that users install from MeteorHub. The control plane load
   - `meteorcloud = true`: the stack gets an app token (the bridge).
   - `health_check = { timeout_seconds, stable_seconds, rollback }`: how long the app has to come up after an install or update before the device goes back to the version before ([automatic rollback](../../../../../docs/fleet/rollback.md)). Default: 180 s, then 30 s healthy. Give slow starters more.
   - `platform_image = true` on a service: an image built with MeteorCloud (`meteor-bridge`, `hub-tb-gateway`); its tag comes from the platform.
-  - `secret_env`: environment variables filled in from Deploy secrets (passwords), never written into files.
+  - `secret_env`: environment variables filled in from Deploy secrets (passwords). MeteorHub never writes them into the stack or its files; an app that reads its settings only from its own store (Z-Wave JS UI, Home Assistant) keeps its broker login there, in its volume.
   - `host_devices = [{ field, target }]` on a service: a USB stick whose path the user types in a form field (a `string` with a `^/dev/` pattern), mapped to `target` in the container. The device type's host access must allow the path.
   - `network_mode = "host"` on a service: the device's own network, only for apps that find devices by broadcast. The device type's host access must allow it. Such a service reaches the local broker at `127.0.0.1:11883`.
   - `[[stack.bundle]]`: files next to `compose.yaml`; `show_if` picks files by a select field.

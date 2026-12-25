@@ -48,6 +48,18 @@ type Replier interface {
 	Replies(in Input) []Reply
 }
 
+// Keeper is a profile that keeps messages of its own until Map can return them.
+// Kept is called when what Map returned last is on disk.
+type Keeper interface {
+	Kept()
+}
+
+// Stater is a profile that needs the retained messages of some topics at every
+// connect, not only in a new session.
+type Stater interface {
+	StateTopics() []string
+}
+
 // Settings are the profile settings from the environment (BRIDGE_<PROFILE>_<NAME>).
 type Settings map[string]string
 

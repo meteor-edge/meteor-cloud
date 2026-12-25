@@ -75,6 +75,17 @@ func (b *Bridge) Filters() []string {
 	return out
 }
 
+// StateTopics lists the topics whose retained messages the profiles need at every connect.
+func (b *Bridge) StateTopics() []string {
+	var out []string
+	for _, p := range b.Profiles {
+		if s, ok := p.(profile.Stater); ok {
+			out = append(out, s.StateTopics()...)
+		}
+	}
+	return out
+}
+
 // Handle is Delivery without a packet id (tests, callers that have none).
 func (b *Bridge) Handle(topic string, payload []byte, received time.Time, dup bool) error {
 	return b.Delivery(topic, payload, received, dup, 0)
@@ -160,6 +171,11 @@ func (b *Bridge) Delivery(topic string, payload []byte, received time.Time, dup 
 			b.recent.forget(key)
 		}
 		return fmt.Errorf("spool: %w", err)
+	}
+	for _, p := range b.Profiles {
+		if k, ok := p.(profile.Keeper); ok && matchesAny(p.Filters(), topic) {
+			k.Kept()
+		}
 	}
 	if timeless {
 		// Only once it is on disk: a failed write is redelivered and must be kept then.

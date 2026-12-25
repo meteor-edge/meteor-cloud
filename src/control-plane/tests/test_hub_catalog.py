@@ -240,6 +240,9 @@ def test_two_folders_may_not_have_the_same_slug(tmp_path: Path) -> None:
 def test_a_blank_value_is_not_filled_in() -> None:
     with pytest.raises(FormError, match="modbus_host: is required"):
         _render("thingsboard-gateway", {"modbus_host": "   "})
+    for slug in ("zigbee2mqtt", "zwave-js-ui"):
+        with pytest.raises(FormError, match="web_password: is required"):
+            _render(slug, {"web_password": "   "})
 
 
 def test_a_variants_environment_is_filled_in() -> None:

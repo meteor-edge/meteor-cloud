@@ -98,6 +98,56 @@ func TestNotAckedIsRedeliveredAndAwayIsQueued(t *testing.T) {
 	}
 }
 
+// A retained state topic is read again in a session that goes on; other retained topics are not.
+func TestStateTopicIsReadAtEveryConnect(t *testing.T) {
+	url := brokerURL(t)
+	base := "test/" + t.Name()
+	addr, _ := address(url)
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	c := paho.NewClient(paho.ClientConfig{Conn: packets.NewThreadSafeConn(conn)})
+	ctx := t.Context()
+	if _, err := c.Connect(ctx, &paho.Connect{ClientID: "test-pub-" + t.Name(), CleanStart: true, KeepAlive: 10}); err != nil {
+		t.Fatal(err)
+	}
+	for _, topic := range []string{"/other", "/list"} {
+		if _, err := c.Publish(ctx, &paho.Publish{Topic: base + topic, QoS: 1, Retain: true, Payload: []byte("x")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var lists, others atomic.Int32
+	r, err := New(Settings{URL: url, ClientID: "bridge-" + t.Name(), Filters: []string{base + "/#"}, StateTopics: []string{base + "/list"}, SessionExpiry: time.Minute},
+		func(topic string, _ []byte, _ time.Time, _ bool, _ uint16) error {
+			if topic == base+"/list" {
+				lists.Add(1)
+			} else {
+				others.Add(1)
+			}
+			return nil
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() {
+		rctx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { r.Run(rctx); close(done) }()
+		waitFor(t, func() bool { return lists.Load() > 0 && others.Load() > 0 })
+		time.Sleep(300 * time.Millisecond) // the list may come once per subscription
+		cancel()
+		<-done
+	}
+	run()
+	lists.Store(0)
+	run()
+	if n := others.Load(); n != 1 {
+		t.Fatalf("the other topic was read %d times, want 1", n)
+	}
+}
+
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
