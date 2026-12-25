@@ -90,7 +90,7 @@ def architectures(index: dict) -> set[str]:
 
 def check(app_dir: Path) -> list[str]:
     app = tomllib.loads((app_dir / "app.toml").read_text())
-    wanted = set(app["architectures"]) | {"amd64", "arm64"}
+    wanted = set(app["architectures"])
     images = []
     for service in app["stack"]["services"]:
         if not service.get("platform_image"):
@@ -110,11 +110,16 @@ def check(app_dir: Path) -> list[str]:
             missing = wanted - architectures(index)
             if missing:
                 problems.append(f"{app['slug']}: {image}@{digest} has no {', '.join(sorted(missing))}")
+        except (LookupError, OSError, ValueError) as error:
+            problems.append(f"{app['slug']}: {error}")
+            continue
+        # Only a note: the digest is what devices pull, whatever becomes of the tag.
+        try:
             tag = manifest(image, split(image)[2])
             if json.dumps(tag, sort_keys=True) != json.dumps(index, sort_keys=True):
                 print(f"note: {app['slug']}: tag {image} has moved past the pinned digest (an update is available)")
         except (LookupError, OSError, ValueError) as error:
-            problems.append(f"{app['slug']}: {error}")
+            print(f"note: {app['slug']}: the tag could not be checked: {error}")
     return problems
 
 

@@ -401,6 +401,8 @@ def load(directory: Path = CATALOG_DIR) -> dict[str, HubApp]:
     folders: dict[str, Path] = {}
     for folder in sorted(path for path in directory.iterdir() if path.is_dir() and not path.name.startswith(".")):
         app = _read_app(folder)
+        if app.slug in apps:
+            raise CatalogError(f"{folder.name}: slug {app.slug} is also {folders[app.slug].name}'s")
         apps[app.slug] = app
         folders[app.slug] = folder
     problems = check_catalog(apps, folders)

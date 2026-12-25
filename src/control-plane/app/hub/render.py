@@ -45,6 +45,7 @@ class RenderedStack:
     files: dict[str, bytes]
     # Deploy secrets by environment name (form passwords, the local broker password).
     secrets: dict[str, str]
+    # As the templates get them: table columns under their "key", so not for another render.
     values: dict[str, Any]
     variant: str | None = None
     warnings: list[str] = field(default_factory=list)
@@ -110,6 +111,8 @@ def clean_values(app: HubApp, raw: dict[str, Any]) -> tuple[dict[str, Any], dict
         if not visible(f.show_if, selects):
             continue
         given = raw.get(f.name)
+        if isinstance(given, str) and f.type in ("string", "password"):
+            given = given.strip()
         if given is None or given == "":
             given = f.default
         if given is None or given == "":
@@ -328,7 +331,10 @@ def render(
             name: _substitute(value, values, platform, _env_value) for name, value in service.environment.items()
         }
         if variant is not None:
-            environment.update(variant.environment.get(service.name, {}))
+            overrides = variant.environment.get(service.name, {})
+            environment |= {
+                name: _substitute(value, values, platform, _env_value) for name, value in overrides.items()
+            }
         for name in service.secret_env:
             environment[name] = "${" + name + "}"
             secret_env.add(name)
