@@ -77,7 +77,8 @@ Under **Monitoring** in the sidebar:
   its own (one alert per device), their average or their total
   ([devices as one](#devices-as-one)). The metric search lists what apps and devices have sent,
   grouped by app, limited to a chosen device or group; picking an app's metric sets
-  `scope.application_id` and the stream. *Sends no data for* watches the device itself or one
+  `scope.application_id` and the stream. The app stands next to the chosen metric and in the
+  suggested name (`Temperature above 30 °C · greenhouse-app`). *Sends no data for* watches the device itself or one
   app's stream. Under each condition stand the lowest and highest
   value now, and under the rule how many devices would alert. A number that only counts up,
   such as `energy_kwh`, stays above any limit for good: the form then offers its rise in a

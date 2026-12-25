@@ -102,12 +102,13 @@ export function ConditionRow({
       role="group"
       aria-label={`Condition ${n}`}
     >
-      <div className="w-full sm:w-64">
+      <div className="w-full sm:w-72">
         <MetricPicker
           metrics={metrics}
           apps={apps}
           sources={absence}
           note={note}
+          source={kinds && !absence ? (from ?? "Device") : undefined}
           valueLabel={absence ? (from ?? DEVICE_ITSELF) : known?.label}
           label={absence ? `Condition ${n} data from` : `Condition ${n} metric`}
           value={condition.field}
@@ -133,7 +134,7 @@ export function ConditionRow({
         />
       </div>
       {kinds && (
-        <div className="w-44">
+        <div className="w-40">
           <select
             aria-label={`Condition ${n} reading`}
             className={plain}

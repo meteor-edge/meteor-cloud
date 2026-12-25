@@ -525,11 +525,13 @@ export function conditionText(
   metrics: MetricMap,
   streams: string[] = [],
   all?: Together,
+  app = "",
 ): string {
   if (c.kind === "absence") {
-    const app = streams.filter((s) => !isPlatformStream(s));
-    return app.length
-      ? `no data arrives on ${app.join(" or ")} for ${durationText(c.window)}`
+    if (app) return `no data arrives from ${app} for ${durationText(c.window)}`;
+    const own = streams.filter((s) => !isPlatformStream(s));
+    return own.length
+      ? `no data arrives on ${own.join(" or ")} for ${durationText(c.window)}`
       : `the device sends no data for ${durationText(c.window)}`;
   }
   const metric = metrics[c.field];
@@ -553,18 +555,31 @@ export function conditionText(
   return `${name} ${operator} ${limit}`;
 }
 
-/** A name for a rule nobody named yet. */
-export const suggestedName = (form: RuleForm, metrics: MetricMap, who = ""): string =>
-  form.conditions
-    .map((c) => conditionText(c, metrics, form.streams, together(form, who)))
-    .join(form.match === "all" ? " and " : " or ")
-    .slice(0, 200);
-
-/** Labels and units: metrics describes the fields of whatever the rule reads. */
-export function summary(form: RuleForm, metrics: MetricMap, who = ""): string {
-  const joined = form.conditions
-    .map((c) => conditionText(c, metrics, form.streams, together(form, who)))
+/** A short name for a rule nobody named yet: "Temperature above 30 °C · greenhouse-app". */
+export function suggestedName(form: RuleForm, metrics: MetricMap, who = "", app = ""): string {
+  const conditions = form.conditions
+    .map((c) =>
+      c.kind === "absence"
+        ? `No data for ${durationText(c.window)}`
+        : conditionText(c, metrics, form.streams, together(form, who)).replace(
+            / is (above|below|at or|between)/,
+            " $1",
+          ),
+    )
     .join(form.match === "all" ? " and " : " or ");
+  // Which "Temperature" it is; a long name loses its end, not the app.
+  const from = app && ` · ${app}`;
+  return conditions.slice(0, Math.max(0, 200 - from.length)) + from;
+}
+
+/** Labels and units: metrics describes the fields of whatever the rule reads, app names its app. */
+export function summary(form: RuleForm, metrics: MetricMap, who = "", app = ""): string {
+  const text = form.conditions
+    .map((c) => conditionText(c, metrics, form.streams, together(form, who), app))
+    .join(form.match === "all" ? " and " : " or ");
+  // "No data arrives from ..." names the app already.
+  const joined =
+    app && form.conditions.some((c) => c.kind !== "absence") ? `${text} (${app})` : text;
   const hold = form.hold ? `, for at least ${durationText(form.hold)}` : "";
   const what = [
     form.alert ? `open a ${form.severity} alert` : "",

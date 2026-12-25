@@ -100,6 +100,13 @@ function range(metric: Metric, narrowed: boolean): string {
   return `${devices} · now ${low === high ? low : `${low} – ${high}`}`;
 }
 
+/** Lower is a better match. */
+function rank(m: MetricOption, search: string[]): number {
+  const label = m.label.toLowerCase();
+  const fit = label.startsWith(search[0]) ? 0 : search.every((w) => label.includes(w)) ? 1 : 2;
+  return fit + (m.devices === 0 ? 3 : 0);
+}
+
 const optionKey = (m: MetricOption) => `${sourceKey(m)} ${m.field}`;
 const CUSTOM = "custom";
 /** The device as a source: any of its readings stands for it. */
@@ -128,6 +135,7 @@ export function MetricPicker({
   apps,
   value,
   valueLabel,
+  source,
   sources,
   note,
   onChange,
@@ -140,6 +148,8 @@ export function MetricPicker({
   value: string;
   /** The chosen metric's name, where metrics does not hold it. */
   valueLabel?: string;
+  /** Where the chosen metric comes from, shown next to it. */
+  source?: string;
   /** Pick where data comes from (the device or an app's stream) instead of one number. */
   sources?: boolean;
   /** Why something may be missing from the list. */
@@ -154,6 +164,7 @@ export function MetricPicker({
   const [search, setSearch] = useState("");
   const [marked, setMarked] = useState("");
   const [place, setPlace] = useState<(typeof PLACES)[number]["id"]>("all");
+  const named = !open && value !== "" && source;
   const shown = valueLabel ?? metrics.find((m) => m.field === value)?.label ?? value;
 
   useEffect(() => {
@@ -180,10 +191,31 @@ export function MetricPicker({
     // Not before the first app metrics are there: they go above, and would move these.
     ...(shownPlace === "apps" || (shownPlace === "all" && appMetrics.first) ? [] : own),
   ];
-  // One block for each app stream, in the order the server found them, then the device.
+  // Browsing: one block for each app stream, in the order the server found them, then the device.
   const blocks = new Map<string, MetricOption[]>();
   for (const m of byPlace) blocks.set(sourceKey(m), [...(blocks.get(sourceKey(m)) ?? []), m]);
-  const found = [...blocks.values()].flatMap((b) => (sources ? b.slice(0, 1) : b)).slice(0, 300);
+  const browsed = [...blocks.values()].flatMap((b) => (sources ? b.slice(0, 1) : b));
+  // Searching: one list, metrics whose own name fits before those of an app whose name fits.
+  const searching = !sources && term.length > 0;
+  const found = (searching ? browsed.sort((a, b) => rank(a, term) - rank(b, term)) : browsed).slice(
+    0,
+    300,
+  );
+  // An app's stream matters only when the app has several.
+  const streams = new Map<string, Set<string>>();
+  for (const { app } of byPlace)
+    if (app)
+      streams.set(
+        app.application_id,
+        (streams.get(app.application_id) ?? new Set()).add(app.stream),
+      );
+  const streamOf = ({ app }: MetricOption) => {
+    const all = [...((app && streams.get(app.application_id)) ?? [])];
+    if (!app || all.length < 2) return "";
+    // "alerts" of app.alerts and app.metrics says enough.
+    const last = (stream: string) => stream.split(".").pop()!;
+    return new Set(all.map(last)).size === all.length ? last(app.stream) : app.stream;
+  };
   const custom = search.trim();
   // For a number nothing has sent yet.
   const offerCustom =
@@ -232,6 +264,9 @@ export function MetricPicker({
         }
         disabled={disabled}
         placeholder={sources ? "Search apps…" : "Search metrics, for example power"}
+        aria-describedby={named ? `${id}-source` : undefined}
+        title={named ? `${shown}, sent by ${source}` : undefined}
+        className={cn(named && "pr-36")}
         value={open ? search : shown}
         onFocus={() => {
           setOpen(true);
@@ -260,6 +295,14 @@ export function MetricPicker({
           }
         }}
       />
+      {named && (
+        <span
+          id={`${id}-source`}
+          className="pointer-events-none absolute inset-y-0 right-3 flex max-w-32 items-center text-xs text-muted-foreground"
+        >
+          <span className="truncate">{source}</span>
+        </span>
+      )}
       {open && (
         <div className="absolute z-30 mt-1 w-full min-w-72 overflow-hidden rounded-md border border-border bg-background shadow-lg sm:min-w-96">
           {filters && (
@@ -302,24 +345,22 @@ export function MetricPicker({
               const unused = metric.devices === 0;
               return (
                 <Fragment key={optionKey(metric)}>
-                  {first && !sources && (
+                  {first && !sources && !searching && (
                     <li
                       role="presentation"
                       className="flex min-w-0 items-baseline gap-2 px-3 pb-1 pt-2.5 text-xs"
                     >
                       <span className="shrink-0 font-semibold">{metric.app?.name ?? "Device"}</span>
-                      {metric.app && (
-                        <span className="truncate text-muted-foreground" title={metric.app.stream}>
-                          {metric.app.stream}
-                        </span>
-                      )}
+                      <span className="truncate text-muted-foreground">{streamOf(metric)}</span>
                     </li>
                   )}
                   <li
                     id={`${id}-${index}`}
                     role="option"
                     aria-selected={!sources && metric.field === value}
-                    title={sources ? undefined : metric.field}
+                    title={[metric.app?.stream, !sources && metric.field]
+                      .filter(Boolean)
+                      .join(" · ")}
                     className={cn(
                       "flex cursor-pointer items-baseline justify-between gap-3 px-3 py-1.5 text-sm",
                       index === cursor ? "bg-secondary" : "hover:bg-secondary",
@@ -332,7 +373,7 @@ export function MetricPicker({
                       <>
                         <span className="shrink-0">{metric.app?.name ?? DEVICE_ITSELF}</span>
                         <span className="truncate text-xs text-muted-foreground">
-                          {metric.app?.stream}
+                          {streamOf(metric)}
                         </span>
                       </>
                     ) : (
@@ -344,7 +385,11 @@ export function MetricPicker({
                           )}
                         </span>
                         <span className="shrink-0 text-xs text-muted-foreground">
-                          {range(metric, narrowed)}
+                          {searching
+                            ? [metric.app?.name ?? "Device", streamOf(metric)]
+                                .filter(Boolean)
+                                .join(" · ")
+                            : range(metric, narrowed)}
                         </span>
                       </>
                     )}
