@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { Link, NavLink, useLocation } from "react-router-dom";
 
 import { useAuth } from "@/auth/AuthContext";
+import { usePlatformAdmin } from "@/auth/usePlatformAdmin";
 import { BrandMark } from "@/components/BrandMark";
 import { Button } from "@/components/ui/button";
 import { useOrganizationContext } from "@/context/OrganizationContext";
@@ -25,6 +26,7 @@ function MobileSubnav({ children }: { children: ReactNode }) {
 export function MobileNavigation() {
   const [open, setOpen] = useState(false);
   const { isAuthenticated } = useAuth();
+  const platformAdmin = usePlatformAdmin();
   const { selectedOrganization } = useOrganizationContext();
   const { pathname, search } = useLocation();
   const organizationId = selectedOrganization?.id;
@@ -277,13 +279,15 @@ export function MobileNavigation() {
                 )}
               </nav>
               <div className="border-t border-border p-4">
-                <Link
-                  to="/system-health"
-                  onClick={() => setOpen(false)}
-                  className={sectionClass(pathname === "/system-health")}
-                >
-                  System health
-                </Link>
+                {platformAdmin && (
+                  <Link
+                    to="/system-health"
+                    onClick={() => setOpen(false)}
+                    className={sectionClass(pathname === "/system-health")}
+                  >
+                    System health
+                  </Link>
+                )}
                 <a
                   href={resolveDocsBaseUrl()}
                   target="_blank"

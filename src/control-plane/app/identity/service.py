@@ -74,7 +74,7 @@ class AuthenticationService:
             str(user.id),
             settings=self.settings,
             expires_delta=expires,
-            extra_claims={"ver": user.token_version or 0},
+            extra_claims={"ver": user.token_version or 0, "platform_admin": user.is_superuser},
         )
         return TokenResponse(
             access_token=token,

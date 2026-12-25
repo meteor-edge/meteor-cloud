@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends
 from app.adapters.service_probes import service_probes
 from app.core.config import get_settings
 from app.core.guarded_http import url_host
-from app.identity.dependencies import require_valid_token
+from app.identity.dependencies import require_platform_admin_token
 from app.system_health.service import SystemHealthChecker, SystemHealthResponse
 
 router = APIRouter(prefix="/api/v1/system", tags=["health"])
@@ -28,7 +28,7 @@ def get_system_health_checker() -> SystemHealthChecker:
 
 
 # The token is checked without the database, so the page can still say that the database is down.
-@router.get("/services", response_model=SystemHealthResponse, dependencies=[Depends(require_valid_token)])
+@router.get("/services", response_model=SystemHealthResponse, dependencies=[Depends(require_platform_admin_token)])
 def list_services(
     checker: Annotated[SystemHealthChecker, Depends(get_system_health_checker)],
 ) -> SystemHealthResponse:

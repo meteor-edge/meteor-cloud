@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import uuid
 
 import pytest
 from botocore.exceptions import ClientError
@@ -11,7 +12,9 @@ from fastapi.testclient import TestClient
 from app.adapters.s3_storage import check_bucket
 from app.adapters.service_probes import service_probes
 from app.core.config import Settings, get_settings
-from app.core.security import create_access_token
+from app.core.security import create_access_token, decode_access_token
+from app.identity.models import User
+from app.identity.service import AuthenticationService
 from app.main import app
 from app.ports.service_health import ServiceNotReadyError
 from app.system_health.catalog import SERVICES
@@ -157,10 +160,30 @@ def test_endpoint_needs_a_token(broken_checker) -> None:
     assert client.get(URL, headers={"Authorization": "Bearer nonsense"}).status_code == 401
 
 
+def _token(**claims) -> dict[str, str]:
+    token = create_access_token(
+        subject="7d0a5b52-58f5-4f0b-9f07-1d9a3b7f4a10", settings=get_settings(), extra_claims=claims
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.parametrize("claims", [{}, {"platform_admin": False}, {"platform_admin": "true"}])
+def test_endpoint_is_for_platform_admins_only(broken_checker, claims) -> None:
+    response = TestClient(app).get(URL, headers=_token(**claims))
+    assert response.status_code == 403
+    assert "services" not in response.text
+
+
+@pytest.mark.parametrize("admin", [True, False])
+def test_sign_in_says_who_is_a_platform_admin(admin) -> None:
+    user = User(id=uuid.uuid4(), is_superuser=admin, token_version=0)
+    issued = AuthenticationService(None, settings=get_settings()).issue_access_token(user)
+    assert decode_access_token(issued.access_token)["platform_admin"] is admin
+
+
 def test_endpoint_answers_without_the_database_and_hides_internals(broken_checker) -> None:
-    # No database fixture: a token alone is enough, or the page could not report a dead database.
-    token = create_access_token(subject="7d0a5b52-58f5-4f0b-9f07-1d9a3b7f4a10", settings=get_settings())
-    response = TestClient(app).get(URL, headers={"Authorization": f"Bearer {token}"})
+    # No database fixture: the token alone is enough, or the page could not report a dead database.
+    response = TestClient(app).get(URL, headers=_token(platform_admin=True))
     assert response.status_code == 200
     services = {s["key"]: s for s in response.json()["services"]}
     assert services["postgres"]["status"] == "down"

@@ -51,15 +51,18 @@ def _token_user_id(
         ) from exc
 
 
-def require_valid_token(
+def require_platform_admin_token(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> None:
-    """A signed, unexpired user token, checked without the database.
+    """The token of a platform admin, checked without the database.
 
-    Only for what every user may see: a disabled user or an ended session passes until the token expires.
+    Only for reading what is not secret: someone who stopped being an admin, was disabled or
+    signed out passes until the token expires.
     """
-    _token_user_id(credentials, settings)
+    _, payload = _token_user_id(credentials, settings)
+    if payload.get("platform_admin") is not True:
+        raise ForbiddenError("platform_admin_required", "Only platform admins can see this.")
 
 
 def get_current_user(

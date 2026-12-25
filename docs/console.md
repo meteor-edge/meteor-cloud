@@ -44,7 +44,9 @@ If you add a third-party script or font to the console, extend the CSP in `nginx
 installation in plain words: what each is for, whether it works, and what stops working without it.
 *Has a problem* means it answers but reports it is not ready; the reason is in the API's log.
 *Switched off* means its Compose profile or setting is not on. The page works while the database is
-down. `GET /api/v1/system/services` returns the same list to any signed-in user.
+down. Only platform admins (`is_superuser`; the first administrator is one) see the page, its link and
+the summary. `GET /api/v1/system/services` returns the same list to them. After someone becomes a
+platform admin, they have to sign in again.
 
 **Images** lists the organization's container images ([registry](registry.md)); **Run** on a tag opens
 the [Run an app](registry.md#run-an-app) sheet. The same sheet is on a device's Software tab.

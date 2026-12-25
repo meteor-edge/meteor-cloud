@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ServiceHealth, ServiceStatus } from "@/api/systemHealth";
 import { getSystemHealth } from "@/api/systemHealth";
 
+/** Platform admins only: the API refuses everyone else. */
 export function useSystemHealth(token: string | null) {
   return useQuery({
     queryKey: ["system-health", token],
