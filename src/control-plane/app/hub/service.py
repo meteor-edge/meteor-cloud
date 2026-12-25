@@ -496,7 +496,9 @@ class HubService:
         still_needed: set[str] = set()
         for other in self._hub_apps_on(device):
             slug = other.hub_app or ""
-            if slug != app.slug and not (slug in apps and apps[slug].hidden):
+            # The broker and bridge need nothing by themselves, but one that is being installed is for an app to come.
+            helper = slug in apps and apps[slug].hidden
+            if slug != app.slug and (not helper or self._being_installed(device, apps[slug])):
                 still_needed |= set(self._requires(other))
         helpers = [apps[slug] for slug in reversed(self._requires(current)) if slug in apps]
         targets: list[tuple[HubApp, uuid.UUID]] = []
@@ -958,6 +960,11 @@ class HubService:
         if artifact is None or current is None or artifact.hub_app != current.hub_app:
             return None
         return artifact
+
+    def _being_installed(self, device: Device, app: HubApp) -> bool:
+        desired = self._desired_deployment(device, app)
+        deployment = self.session.get(Deployment, desired) if desired is not None else None
+        return deployment is not None and deployment.status in {"in_progress", "paused"}
 
     def _desired_deployment(self, device: Device, app: HubApp) -> uuid.UUID | None:
         """Read as a column: the session keeps the rows it loaded before another request committed."""

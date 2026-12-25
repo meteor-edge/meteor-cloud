@@ -230,6 +230,18 @@ def test_uninstall_keeps_what_another_app_needs(
     left = {item["app"] for item in client.get(_url(organization, "/installed"), headers=headers).json()}
     assert left == {"second-gateway", "meteor-bridge", "mosquitto"}
 
+    # This version needs no bridge. One that is being installed is for an app to come: the broker stays for it.
+    again = _install(client, organization, headers, device, slug="second-gateway")
+    assert again.status_code == 201, again.text
+    _finish(db_session)
+    bridge = db_session.get(Deployment, _software(db_session, device, "hub-meteor-bridge").desired_deployment_id)
+    bridge.status = "in_progress"
+    db_session.commit()
+    url = _url(organization, f"/devices/{device.id}/apps/second-gateway/uninstall")
+    removed = client.post(url, headers=headers, json={})
+    assert removed.status_code == 202, removed.text
+    assert removed.json()["removed"] == ["second-gateway"]
+
 
 @pytest.mark.parametrize("gone", ["hub-mosquitto", "hub-thingsboard-gateway"])
 def test_an_install_notices_an_uninstall_that_came_between(
