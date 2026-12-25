@@ -279,10 +279,13 @@ export function RuleFormFields({
       : undefined;
   // Written as JSON: any app that uses the stream name, or several streams.
   const byName = appSource && (!form.scope.application_id || form.streams.length !== 1);
-  const appName =
-    app?.name ??
-    form.conditions.map((c) => picked[c.field]?.app?.name).find(Boolean) ??
-    (form.scope.application_id ? "an app" : "any app");
+  const appId = form.scope.application_id;
+  const appName = appId
+    ? (app?.name ??
+      form.conditions.map((c) => picked[c.field]?.app).find((a) => a?.application_id === appId)
+        ?.name ??
+      "an app")
+    : "any app";
   const whoOf = ({ type, group_id, device_type_id, device_ids }: FormScope) =>
     type === "group"
       ? (groups.data?.find((g) => g.id === group_id)?.name ?? "")

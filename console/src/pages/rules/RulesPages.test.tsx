@@ -454,7 +454,7 @@ describe("RuleEditorPage", () => {
     const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
     fireEvent.focus(picker);
     fireEvent.change(picker, { target: { value: "memory" } });
-    expect(screen.getAllByRole("option", { name: /usage/ })).toHaveLength(1);
+    expect(await screen.findAllByRole("option", { name: /usage/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole("option", { name: /Memory usage/ }));
     fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "85" } });
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Memory" } });
@@ -712,17 +712,42 @@ describe("RuleEditorPage", () => {
     });
   });
 
-  it("offers a typed name only when nothing sent matches", async () => {
+  it("offers a typed name last, and not while a filter hides something", async () => {
     editor();
     const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
     fireEvent.focus(picker);
     fireEvent.change(picker, { target: { value: "energy" } });
+    await screen.findByRole("option", { name: /Not listed yet/ });
+    const options = screen.getAllByRole("option", { name: /energy/i });
+    expect(options.map((o) => o.textContent)).toEqual([
+      expect.stringContaining("Energy kWh"),
+      "Not listed yet? Use the name energy",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Device" }));
+    expect(screen.queryByRole("option", { name: /Not listed yet/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.keyDown(picker, { key: "ArrowDown" });
+    fireEvent.keyDown(picker, { key: "Enter" });
+    expect(picker).toHaveValue("energy");
+  });
+
+  it("waits for app metrics before it lists any, and a filter out of sight hides nothing", async () => {
+    editor();
+    const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
+    fireEvent.focus(picker);
+    // Device readings wait for the app metrics that go above them.
+    expect(screen.queryByRole("option", { name: /CPU usage/ })).not.toBeInTheDocument();
     await screen.findByRole("option", { name: /Energy/ });
-    expect(screen.queryByRole("option", { name: /Use it anyway/ })).not.toBeInTheDocument();
-    vi.mocked(listCatalog).mockResolvedValue({ metrics: [], more: 0 });
-    fireEvent.change(picker, { target: { value: "salinity" } });
-    fireEvent.click(await screen.findByRole("option", { name: /salinity.*Use it anyway/ }));
-    expect(picker).toHaveValue("salinity");
+    fireEvent.click(screen.getByRole("button", { name: "Device" }));
+    fireEvent.keyDown(picker, { key: "Escape" });
+    fireEvent.change(screen.getByLabelText("Condition 1 reading"), {
+      target: { value: "absence" },
+    });
+    const from = screen.getByRole("combobox", { name: "Condition 1 data from" });
+    fireEvent.focus(from);
+    expect(await screen.findByRole("option", { name: /Heating/ })).toBeInTheDocument();
+    fireEvent.change(from, { target: { value: "device itself" } });
+    expect(await screen.findByRole("option", { name: "The device itself" })).toBeInTheDocument();
   });
 
   it("says what a rule written for any app reads, and keeps it", async () => {

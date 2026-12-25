@@ -82,6 +82,8 @@ function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boole
     // While the list still answers the words typed before, only what fits the new ones.
     list: loading ? all.filter((m) => matches(m, words(search))) : all,
     loading,
+    /** Nothing is known yet, not even for earlier words. */
+    first: Boolean(apps && open) && query.isLoading,
     failed: query.isError,
     more: query.data?.more ?? 0,
   };
@@ -97,6 +99,22 @@ function range(metric: Metric, narrowed: boolean): string {
   const high = formatNumber(metric.max, metric.unit);
   return `${devices} · now ${low === high ? low : `${low} – ${high}`}`;
 }
+
+const optionKey = (m: MetricOption) => `${sourceKey(m)} ${m.field}`;
+const CUSTOM = "custom";
+/** The device as a source: any of its readings stands for it. */
+const deviceItself = (metrics: Metric[]): MetricOption => ({
+  field: metrics[0]?.field ?? "cpu_percent",
+  label: DEVICE_ITSELF,
+  unit: "",
+  group: "",
+  description: "",
+  suggested_operator: "gt",
+  suggested_value: 80,
+  devices: 1,
+  min: null,
+  max: null,
+});
 
 const PLACES = [
   { id: "all", label: "All" },
@@ -134,7 +152,7 @@ export function MetricPicker({
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [cursor, setCursor] = useState(0);
+  const [marked, setMarked] = useState("");
   const [place, setPlace] = useState<(typeof PLACES)[number]["id"]>("all");
   const shown = valueLabel ?? metrics.find((m) => m.field === value)?.label ?? value;
 
@@ -148,21 +166,42 @@ export function MetricPicker({
   }, [open]);
 
   const appMetrics = useAppMetrics(apps, search, open);
-  const own: MetricOption[] = metrics
-    .filter((m) => matches(m, words(search)))
-    // Metrics devices report come first.
-    .sort((a, b) => Number(b.devices > 0) - Number(a.devices > 0));
+  const filters = Boolean(apps && !apps.only && !sources);
+  const shownPlace = filters ? place : "all"; // a filter that is not on screen hides nothing
+  const term = words(search);
+  const own: MetricOption[] = sources
+    ? [deviceItself(metrics)].filter((m) => matches(m, term))
+    : metrics
+        .filter((m) => matches(m, term))
+        // Metrics devices report come first.
+        .sort((a, b) => Number(b.devices > 0) - Number(a.devices > 0));
   const byPlace: MetricOption[] = [
-    ...(place === "device" ? [] : appMetrics.list),
-    ...(place === "apps" ? [] : own),
+    ...(shownPlace === "device" ? [] : appMetrics.list),
+    // Not before the first app metrics are there: they go above, and would move these.
+    ...(shownPlace === "apps" || (shownPlace === "all" && appMetrics.first) ? [] : own),
   ];
   // One block for each app stream, in the order the server found them, then the device.
   const blocks = new Map<string, MetricOption[]>();
   for (const m of byPlace) blocks.set(sourceKey(m), [...(blocks.get(sourceKey(m)) ?? []), m]);
   const found = [...blocks.values()].flatMap((b) => (sources ? b.slice(0, 1) : b)).slice(0, 300);
   const custom = search.trim();
-  // Only for a number nothing has sent yet.
-  const offerCustom = !sources && FIELD.test(custom) && !appMetrics.loading && found.length === 0;
+  // For a number nothing has sent yet.
+  const offerCustom =
+    !sources &&
+    shownPlace === "all" &&
+    FIELD.test(custom) &&
+    !appMetrics.loading &&
+    !found.some((m) => m.field === custom);
+  // The marked option stays marked when others arrive around it.
+  const cursor = Math.max(
+    0,
+    marked === CUSTOM ? found.length : found.findIndex((m) => optionKey(m) === marked),
+  );
+  const mark = (index: number) => {
+    const last = found.length - 1 + Number(offerCustom);
+    const next = Math.min(Math.max(index, 0), last);
+    setMarked(found[next] ? optionKey(found[next]) : offerCustom ? CUSTOM : "");
+  };
   const narrowed = Boolean(apps?.deviceId || apps?.groupId);
 
   const choose = (field: string, metric?: MetricOption) => {
@@ -172,40 +211,47 @@ export function MetricPicker({
   };
 
   return (
-    <div className="relative" ref={root}>
+    <div
+      className="relative"
+      ref={root}
+      onBlur={(event) => {
+        if (!root.current?.contains(event.relatedTarget as Node)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setOpen(false);
+      }}
+    >
       <Input
         role="combobox"
         aria-label={label}
         aria-expanded={open}
         aria-controls={`${id}-list`}
         aria-autocomplete="list"
-        aria-activedescendant={open && found[cursor] ? `${id}-${cursor}` : undefined}
+        aria-activedescendant={
+          open && (found[cursor] || offerCustom) ? `${id}-${cursor}` : undefined
+        }
         disabled={disabled}
         placeholder={sources ? "Search apps…" : "Search metrics, for example power"}
         value={open ? search : shown}
         onFocus={() => {
           setOpen(true);
           setSearch("");
-          setCursor(0);
-        }}
-        onBlur={(event) => {
-          if (!root.current?.contains(event.relatedTarget as Node)) setOpen(false);
+          setMarked("");
         }}
         onChange={(event) => {
           setSearch(event.target.value);
           setOpen(true);
-          setCursor(0);
+          setMarked("");
         }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setOpen(false);
           if (event.key === "ArrowDown") {
             event.preventDefault();
             setOpen(true);
-            setCursor((c) => Math.min(c + 1, found.length - 1));
+            mark(cursor + 1);
           }
           if (event.key === "ArrowUp") {
             event.preventDefault();
-            setCursor((c) => Math.max(c - 1, 0));
+            mark(cursor - 1);
           }
           if (event.key === "Enter" && open) {
             event.preventDefault();
@@ -216,7 +262,7 @@ export function MetricPicker({
       />
       {open && (
         <div className="absolute z-30 mt-1 w-full min-w-72 overflow-hidden rounded-md border border-border bg-background shadow-lg sm:min-w-96">
-          {apps && !apps.only && !sources && (
+          {filters && (
             <div
               role="group"
               aria-label="Show metrics of"
@@ -226,10 +272,10 @@ export function MetricPicker({
                 <button
                   key={p.id}
                   type="button"
-                  aria-pressed={place === p.id}
+                  aria-pressed={shownPlace === p.id}
                   className={cn(
                     "rounded px-2.5 py-1 text-xs font-medium",
-                    place === p.id
+                    shownPlace === p.id
                       ? "bg-secondary text-foreground"
                       : "text-muted-foreground hover:text-foreground",
                   )}
@@ -237,7 +283,7 @@ export function MetricPicker({
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     setPlace(p.id);
-                    setCursor(0);
+                    setMarked("");
                   }}
                 >
                   {p.label}
@@ -255,7 +301,7 @@ export function MetricPicker({
               const first = index === 0 || sourceKey(found[index - 1]) !== sourceKey(metric);
               const unused = metric.devices === 0;
               return (
-                <Fragment key={`${sourceKey(metric)} ${metric.field}`}>
+                <Fragment key={optionKey(metric)}>
                   {first && !sources && (
                     <li
                       role="presentation"
@@ -308,19 +354,23 @@ export function MetricPicker({
             })}
             {offerCustom && (
               <li
+                id={`${id}-${found.length}`}
                 role="option"
                 aria-selected={false}
-                className="cursor-pointer px-3 py-2 text-sm hover:bg-secondary"
+                className={cn(
+                  "cursor-pointer px-3 py-2 text-sm hover:bg-secondary",
+                  cursor === found.length && "bg-secondary",
+                )}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(custom)}
               >
-                Nothing sent <code>{custom}</code> yet. Use it anyway
+                Not listed yet? Use the name <code>{custom}</code>
               </li>
             )}
             {appMetrics.loading && (
               <li className="px-3 py-2 text-sm text-muted-foreground">Loading app metrics…</li>
             )}
-            {!appMetrics.loading && appMetrics.more > 0 && place !== "device" && (
+            {!appMetrics.loading && appMetrics.more > 0 && shownPlace !== "device" && (
               <li className="px-3 py-2 text-xs text-muted-foreground">
                 {appMetrics.more} more app metrics. Search to find them.
               </li>
