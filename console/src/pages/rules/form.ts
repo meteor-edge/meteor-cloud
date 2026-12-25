@@ -62,7 +62,7 @@ export const FUNCTIONS = [
   { id: "count", label: "Number of readings" },
 ];
 /** What a value of combined devices can be: one number, taken every 30 seconds. */
-export const COMBINED_FUNCTIONS = ["avg", "max", "min", "delta", "rate"];
+export const COMBINED_FUNCTIONS = ["avg", "max", "min"];
 const OPPOSITE: Partial<Record<FormOperator, "gt" | "lt">> = {
   gt: "lt",
   gte: "lt",

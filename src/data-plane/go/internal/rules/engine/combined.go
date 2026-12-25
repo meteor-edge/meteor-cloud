@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"meteorcloud/dataplane/internal/rules/dsl"
@@ -13,15 +14,15 @@ import (
 // device's latest value; one repeating timer per rule adds them up and evaluates the
 // result like an event of a single device. The rule's own id stands in for the device id
 // of its state, timer and actions, so everything else works on it unchanged.
+//
+// A total of the first few devices looks too low. So a rule that starts, or hears from its
+// devices again after silence, waits until all have reported, at most CombineFresh.
 const (
 	// CombineEvery is how often the value of the devices together is taken.
 	CombineEvery = 30 * time.Second
 	// CombineFresh is how old a device's latest value may be to still count.
 	CombineFresh = 15 * time.Minute
-	// combineWarm is how long a rule waits for its devices to report before it judges
-	// them: a total of the first few would look too low.
-	combineWarm = 2 * time.Minute
-	// combineGap without an evaluation (no worker was running) starts the wait again.
+	// combineGap without an evaluation (no worker was running) makes the rule wait again.
 	combineGap = 5 * time.Minute
 	// combineKeep is how long values that no longer count are kept.
 	combineKeep = 24 * time.Hour
@@ -60,22 +61,27 @@ func members(r *Rule, dev *Device, ev *eval.Event, wall time.Time) []state.Membe
 	var out []state.Member
 	for _, f := range r.fields {
 		if v, ok := ev.Fields[f]; ok && v.Kind == eval.KindNumber {
-			out = append(out, state.Member{RuleID: r.ID, DeviceID: dev.ID, OrgID: dev.OrganizationID, Field: f, Value: v.Num, At: at})
+			out = append(out, state.Member{RuleID: r.ID, Source: r.source, DeviceID: dev.ID, OrgID: dev.OrganizationID, Field: f, Value: v.Num, At: at})
 		}
 	}
 	return out
 }
 
-// combine is the average or total per field over the devices the rule covers now.
-func combine(rs *RuleSet, r *Rule, all []state.Member, now time.Time) map[string]eval.Value {
-	sum, n := map[string]float64{}, map[string]int{}
+// combine is the average or total per field over the devices the rule covers now, and how
+// many of those have a current value of every field.
+func combine(rs *RuleSet, r *Rule, all []state.Member, now time.Time) (map[string]eval.Value, int) {
+	sum, n, per, reported := map[string]float64{}, map[string]int{}, map[string]int{}, 0
 	for _, m := range all {
 		dev, ok := rs.Device(m.DeviceID)
 		if !ok || !r.Matches(dev) || now.Sub(m.At) > CombineFresh {
 			continue
 		}
-		sum[m.Field] += m.Value
+		// Clamped as in eval: the stored state has no infinity.
+		sum[m.Field] = max(-math.MaxFloat64, min(math.MaxFloat64, sum[m.Field]+m.Value))
 		n[m.Field]++
+		if per[m.DeviceID]++; per[m.DeviceID] == len(r.fields) {
+			reported++
+		}
 	}
 	out := make(map[string]eval.Value, len(sum))
 	for f, s := range sum {
@@ -84,7 +90,7 @@ func combine(rs *RuleSet, r *Rule, all []state.Member, now time.Time) map[string
 		}
 		out[f] = eval.Num(s)
 	}
-	return out
+	return out, reported
 }
 
 // tickCombined evaluates a combined rule once and sets its next evaluation.
@@ -92,42 +98,48 @@ func (e *Engine) tickCombined(ctx context.Context, rs *RuleSet, r *Rule, st *sta
 	if st != nil && st.RuleVersion > r.Version {
 		return ErrStale
 	}
+	devices := len(rs.MatchingDevices(r))
+	if devices == 0 { // its timer starts again with the snapshot that has some
+		if st == nil {
+			return e.commits.commit(ctx, &state.Batch{TimersClear: []state.Key{{RuleID: t.RuleID, DeviceID: t.DeviceID}}})
+		}
+		return e.retire(ctx, st, r, ReasonNoDevice)
+	}
 	now := e.clock.Now()
 	b := &state.Batch{}
 	if st == nil {
 		st = e.newState(r, &Device{ID: r.ID, OrganizationID: r.OrgID}, now)
-		st.WarmUntil = now.Add(combineWarm)
-	} else if now.Sub(st.LastEvaluated) > combineGap {
-		st.WarmUntil = now.Add(combineWarm)
 	}
-	changed := st.ConditionHash != r.Hash
+	if st.Retired() || st.MemberSource != r.source || now.Sub(st.LastEvaluated) > combineGap {
+		st.WarmUntil = now.Add(CombineFresh)
+	}
+	if st.MemberSource != r.source {
+		st.MemberSource = r.source
+		b.MembersClear = append(b.MembersClear, state.MemberClear{RuleID: r.ID, Before: now.Add(-CombineFresh)})
+	}
 	ts := e.reconcileVersion(st, r, now)
-	if changed { // values of another source or field must not count
-		st.WarmUntil = now.Add(combineWarm)
-		b.MembersClear = append(b.MembersClear, state.MemberClear{RuleID: r.ID})
+	all, err := e.store.LoadMembers(ctx, r.ID, r.source)
+	if err != nil {
+		e.metrics.StateErrors.WithLabelValues("load").Inc()
+		return err
 	}
 	out := eval.Output{}
-	if now.Before(st.WarmUntil) {
-		out.Deadline = st.WarmUntil
-	} else {
-		all, err := e.store.LoadMembers(ctx, r.ID)
-		if err != nil {
-			e.metrics.StateErrors.WithLabelValues("load").Inc()
-			return err
-		}
-		in := eval.Input{Now: now, LateTolerance: r.Def.LateBy(), ActivatedAt: st.ActivatedAt}
-		if fields := combine(rs, r, all, now); len(fields) > 0 {
-			in.Event = &eval.Event{OrgID: r.OrgID, DeviceID: r.ID, Stream: r.Def.SourceStreams()[0], Time: now, Fields: fields}
-		} // else nobody reports: the last outcome stands, as for a silent device
-		out = r.Prog.Evaluate(in, st.Nodes)
-		ts = append(ts, e.advance(st, r, out, now, in.Event, false)...)
+	fields, reported := combine(rs, r, all, now)
+	if len(fields) == 0 {
+		// Nobody reports: the last outcome stands, and once they do it waits for all again.
+		st.WarmUntil = now.Add(CombineFresh)
+	} else if reported >= devices || !now.Before(st.WarmUntil) {
+		st.WarmUntil = time.Time{}
+		ev := &eval.Event{OrgID: r.OrgID, DeviceID: r.ID, Stream: r.Def.SourceStreams()[0], Time: now, Fields: fields}
+		out = r.Prog.Evaluate(eval.Input{Event: ev, Now: now, LateTolerance: r.Def.LateBy(), ActivatedAt: st.ActivatedAt}, st.Nodes)
+		ts = append(ts, e.advance(st, r, out, now, ev, false)...)
 		e.countOutcome(out)
-		out.Deadline = minTime(out.Deadline, now.Add(CombineEvery))
-		for _, m := range all {
-			if old := now.Add(-combineKeep); m.At.Before(old) {
-				b.MembersClear = append(b.MembersClear, state.MemberClear{RuleID: r.ID, Before: old})
-				break
-			}
+	}
+	out.Deadline = minTime(out.Deadline, now.Add(CombineEvery))
+	for _, m := range all {
+		if old := now.Add(-combineKeep); m.At.Before(old) {
+			b.MembersClear = append(b.MembersClear, state.MemberClear{RuleID: r.ID, Before: old})
+			break
 		}
 	}
 	st.LastEvaluated, st.TimerDue = now, t.Due
@@ -146,7 +158,10 @@ func (e *Engine) tickCombined(ctx context.Context, rs *RuleSet, r *Rule, st *sta
 }
 
 // seedCombined starts the timer of a combined rule that has no state yet.
-func (e *Engine) seedCombined(ctx context.Context, r *Rule) error {
+func (e *Engine) seedCombined(ctx context.Context, rs *RuleSet, r *Rule) error {
+	if len(rs.MatchingDevices(r)) == 0 {
+		return nil
+	}
 	states, err := e.store.LoadStates(ctx, r.ID, []string{r.ID})
 	if err != nil {
 		e.metrics.StateErrors.WithLabelValues("load").Inc()

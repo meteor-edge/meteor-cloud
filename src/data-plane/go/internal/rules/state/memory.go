@@ -27,7 +27,7 @@ type Memory struct {
 	FailCommits int
 }
 
-type memberKey struct{ rule, device, field string }
+type memberKey struct{ rule, source, device, field string }
 
 // NewMemory returns an empty store.
 func NewMemory() *Memory {
@@ -151,7 +151,7 @@ func (m *Memory) commit(b *Batch) error {
 		})
 	}
 	for _, v := range b.Members {
-		k := memberKey{v.RuleID, v.DeviceID, v.Field}
+		k := memberKey{v.RuleID, v.Source, v.DeviceID, v.Field}
 		if old, ok := m.members[k]; !ok || !v.At.Before(old.At) {
 			m.members[k] = v
 		}
@@ -217,12 +217,12 @@ func (m *Memory) StatesForRule(_ context.Context, ruleID, after string, limit in
 	return out, nil
 }
 
-func (m *Memory) LoadMembers(_ context.Context, ruleID string) ([]Member, error) {
+func (m *Memory) LoadMembers(_ context.Context, ruleID, source string) ([]Member, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []Member
 	for k, v := range m.members {
-		if k.rule == ruleID {
+		if k.rule == ruleID && k.source == source {
 			out = append(out, v)
 		}
 	}

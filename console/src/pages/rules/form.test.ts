@@ -231,6 +231,7 @@ describe("app data in the form", () => {
       formProblems({ ...form, conditions: [newCondition(over)] }).length;
     expect(refused({ kind: "absence" })).toBe(1);
     expect(refused({ kind: "aggregate", fn: "count" })).toBe(1);
+    expect(refused({ kind: "aggregate", fn: "delta" })).toBe(1);
     expect(refused({ kind: "aggregate", window: "30s" })).toBe(1);
   });
 

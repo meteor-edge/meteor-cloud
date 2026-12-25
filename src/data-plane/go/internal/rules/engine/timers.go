@@ -261,7 +261,7 @@ func (e *Engine) Reconcile(ctx context.Context, cur *RuleSet) error {
 	}
 	for _, r := range cur.Rules() {
 		if r.Combined() {
-			if err := e.seedCombined(ctx, r); err != nil {
+			if err := e.seedCombined(ctx, cur, r); err != nil {
 				return err
 			}
 		}

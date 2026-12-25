@@ -90,12 +90,13 @@ var migrations = []string{
 	// 5: the latest value of each device, for rules that watch devices as one.
 	`CREATE TABLE rules.rule_members (
 		rule_id         text             NOT NULL,
+		source          text             NOT NULL,
 		device_id       text             NOT NULL,
 		field           text             NOT NULL,
 		organization_id text             NOT NULL,
 		value           double precision NOT NULL,
 		at              timestamptz      NOT NULL,
-		PRIMARY KEY (rule_id, device_id, field)
+		PRIMARY KEY (rule_id, source, device_id, field)
 	);`,
 }
 
@@ -356,10 +357,10 @@ func applyBatch(ctx context.Context, tx pgx.Tx, b *Batch) error {
 		}
 	}
 	for _, m := range b.Members {
-		if _, err := tx.Exec(ctx, `INSERT INTO rules.rule_members (rule_id, device_id, field, organization_id, value, at)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (rule_id, device_id, field) DO UPDATE SET value = EXCLUDED.value, at = EXCLUDED.at
-			WHERE rule_members.at <= EXCLUDED.at`, m.RuleID, m.DeviceID, m.Field, m.OrgID, m.Value, m.At); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO rules.rule_members (rule_id, source, device_id, field, organization_id, value, at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT (rule_id, source, device_id, field) DO UPDATE SET value = EXCLUDED.value, at = EXCLUDED.at
+			WHERE rule_members.at <= EXCLUDED.at`, m.RuleID, m.Source, m.DeviceID, m.Field, m.OrgID, m.Value, m.At); err != nil {
 			return err
 		}
 	}
@@ -425,15 +426,15 @@ func (p *Postgres) StatesForRule(ctx context.Context, ruleID, after string, limi
 	return out, rows.Err()
 }
 
-func (p *Postgres) LoadMembers(ctx context.Context, ruleID string) ([]Member, error) {
-	rows, err := p.pool.Query(ctx, `SELECT rule_id, device_id, organization_id, field, value, at FROM rules.rule_members
-		WHERE rule_id = $1`, ruleID)
+func (p *Postgres) LoadMembers(ctx context.Context, ruleID, source string) ([]Member, error) {
+	rows, err := p.pool.Query(ctx, `SELECT rule_id, source, device_id, organization_id, field, value, at FROM rules.rule_members
+		WHERE rule_id = $1 AND source = $2`, ruleID, source)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Member, error) {
 		var m Member
-		err := row.Scan(&m.RuleID, &m.DeviceID, &m.OrgID, &m.Field, &m.Value, &m.At)
+		err := row.Scan(&m.RuleID, &m.Source, &m.DeviceID, &m.OrgID, &m.Field, &m.Value, &m.At)
 		return m, err
 	})
 }

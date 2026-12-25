@@ -181,10 +181,12 @@ function ConditionCheck({
       {checked.running_total && (
         <div role="note" className="mt-2 flex flex-wrap items-center gap-2 text-sm">
           <span>
-            This number only counts up, so the alert would open once and never close. Watch how much
-            it rises instead.
+            This number only counts up, so the alert would open once and never close.{" "}
+            {combine
+              ? "Compare each device on its own to watch how much it rises."
+              : "Watch how much it rises instead."}
           </span>
-          {!disabled && (
+          {!disabled && !combine && (
             <Button
               type="button"
               size="sm"
@@ -483,7 +485,7 @@ export function RuleFormFields({
           {!form.scope.type
             ? "Choose first: the metrics and current values below are those of these devices."
             : form.scope.combine
-              ? `One alert for ${count ? `all ${count}` : "all of them"} together, checked every 30 seconds from 2 minutes after you save. A device that sends nothing for 15 minutes is left out${
+              ? `One alert for ${count ? `all ${count}` : "all of them"} together, checked every 30 seconds. A new rule starts when all of them have reported, or after 15 minutes. A device that sends nothing for 15 minutes is left out${
                   form.scope.combine === "total" ? ", so the total gets lower" : ""
                 }.`
               : `Each device is checked on its own, and the alert names the device.${

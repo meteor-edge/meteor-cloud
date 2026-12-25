@@ -210,7 +210,9 @@ func (v *validator) combined(r *Rule) {
 		case NodeAbsence, NodeConsecutive, NodeCountWithin:
 			v.add(path+".type", "%s does not apply to combined devices", n.Type)
 		case NodeAggregate:
-			if n.Function == FnSum || n.Function == FnCount {
+			if n.Function != FnAvg && n.Function != FnMin && n.Function != FnMax {
+				// delta and rate too: a device that joins or goes silent changes the combined
+				// value without its metric changing.
 				v.add(path+".function", "%s does not apply to combined devices", n.Function)
 			}
 			if n.Window.D() < MinCombinedWindow {

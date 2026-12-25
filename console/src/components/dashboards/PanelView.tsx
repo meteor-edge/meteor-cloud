@@ -100,6 +100,8 @@ function alertDevices({ devices }: Panel, scope: DashboardScope): AlertDevices {
 function alertPoints(data: PanelData | undefined) {
   const series = data?.series.find((s) => s.metric === 0);
   const { aggregate, highest } = data?.metrics[0] ?? {};
+  // Its lowest and highest are those of single devices.
+  if (aggregate === "average") return series?.points.map((p) => ({ ...p, min: p.avg, max: p.avg }));
   if (!series || !highest || aggregate !== "lowest") {
     return series?.points;
   }

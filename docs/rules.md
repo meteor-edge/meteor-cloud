@@ -108,12 +108,12 @@ for all the rule's devices, and open one alert for them, named after them: `Hall
 | Do the inverters together produce too little? | total | power below 50 kW, for 30 minutes |
 | Is any one machine too hot? | each on its own | temperature above 75 °C |
 
-- The number is taken every 30 seconds, from 2 minutes after the rule is saved, from each
-  device's latest value. A device that sent nothing for 15 minutes is left out, so a total
+- The number is taken every 30 seconds from each device's latest value. A new rule starts when
+  all its devices have reported, or after 15 minutes. A device that sent nothing for 15 minutes is left out, so a total
   gets lower when devices go silent: add a *device offline* rule next to a "total below" one.
 - Percentages, temperatures, pressures and the like have no useful total; the form offers
   their average only.
-- *No data received*, counting readings and device commands need each device on its own.
+- *No data received*, a change over time, counting readings and device commands need each device on its own.
 - Members limited to device groups see the alert when the rule is on one of their groups, or
   on chosen devices of one group.
 

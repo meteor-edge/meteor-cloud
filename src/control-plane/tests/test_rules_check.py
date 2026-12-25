@@ -253,8 +253,6 @@ def test_devices_watched_as_one(world: _World) -> None:
     asked = {"scope": {**total, "application_id": str(app.id)}, "streams": ["press.metrics"]}
     [condition] = world.check({**window, "function": "avg"}, **asked).json()["conditions"]
     assert (condition["combined"], condition["adds_up"]) == (117, True)
-    [condition] = world.check({**window, "function": "delta"}, **asked).json()["conditions"]
-    assert condition["combined"] == 14
     # The highest total is not the total of the highest values.
     [condition] = world.check({**window, "function": "max"}, **asked).json()["conditions"]
     assert (condition["checked"], condition["combined"]) == (False, None)

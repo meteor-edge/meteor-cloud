@@ -269,8 +269,10 @@ class _Validator:
             if t in ("absence", "consecutive", "count_within"):
                 self.add(f"{path}.type", f"{t} does not apply to combined devices")
             elif t == "aggregate":
-                if n.get("function") in ("sum", "count"):
-                    self.add(f"{path}.function", f"{n['function']} does not apply to combined devices")
+                if n.get("function") not in ("avg", "min", "max"):
+                    # delta and rate too: a device that joins or goes silent changes the combined
+                    # value without its metric changing.
+                    self.add(f"{path}.function", f"{n.get('function')} does not apply to combined devices")
                 if (parse_duration(n.get("window")) or 0) < MIN_COMBINED_WINDOW:
                     self.add(f"{path}.window", "must be at least 1m0s for combined devices")
             elif t == "comparison":

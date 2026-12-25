@@ -324,5 +324,24 @@
         "mode": "per_event"
       }
     }
+  },
+  {
+    "reason": "change of combined devices' value",
+    "rule": {
+      "schema_version": 1,
+      "name": "x",
+      "scope": {
+        "type": "organization",
+        "combine": "total"
+      },
+      "condition": {
+        "type": "aggregate",
+        "function": "delta",
+        "field": "a",
+        "window": "1h",
+        "operator": "gt",
+        "value": 1
+      }
+    }
   }
 ]
