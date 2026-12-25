@@ -20,6 +20,7 @@ from app.applications.schemas import (
     ApplicationCreate,
     ApplicationPermissions,
     ApplicationUpdate,
+    ArtifactApplicationResponse,
     CommandCreate,
     CredentialCreate,
     CredentialSecretResponse,
@@ -34,6 +35,7 @@ from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, ConflictError, NotFoundError, ValidationAppError
 from app.deployments.install import default_workload_name
+from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
 from app.devices.tokens import hash_token
@@ -135,31 +137,59 @@ class ApplicationService:
         """Raise unless the actor may read applications (and their data) in the organization."""
         self._authorize(actor, organization_id, "application.read")
 
-    def list_applications(
-        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID | None = None
-    ) -> list[Application]:
+    def list_applications(self, *, actor: User, organization_id: uuid.UUID) -> list[Application]:
         self._authorize(actor, organization_id, "application.read")
-        query = select(Application).where(Application.organization_id == organization_id)
-        if artifact_id is not None:
-            slug = self._artifact_application_slug(organization_id, artifact_id)
-            if slug is None:
-                return []
-            query = query.where(Application.slug == slug)
-        return list(self.session.scalars(query.order_by(Application.slug.asc())))
+        return list(
+            self.session.scalars(
+                select(Application)
+                .where(Application.organization_id == organization_id)
+                .order_by(Application.slug.asc())
+            )
+        )
 
-    def _artifact_application_slug(self, organization_id: uuid.UUID, artifact_id: uuid.UUID) -> str | None:
-        """The application a Deploy of the artifact runs as, unless that Deploy names another one."""
+    def list_artifact_applications(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID
+    ) -> list[ArtifactApplicationResponse]:
+        """The applications this artifact runs as on devices, plus the one its next Deploy would use."""
+        self._authorize(actor, organization_id, "application.read")
         artifact = self.session.scalar(
             select(Artifact).where(Artifact.organization_id == organization_id, Artifact.id == artifact_id)
         )
         if artifact is None:
             raise NotFoundError("artifact_not_found", "Artifact not found.")
+
+        slugs: set[str] = set()
         binding = application_slug_from_spec(artifact.spec)
         if binding is not None:
-            return binding[0]
-        if artifact.kind not in {ArtifactKind.DOCKER, ArtifactKind.DOCKER_COMPOSE}:
-            return None
-        return default_application_slug(artifact.name)
+            slugs.add(binding[0])
+        elif artifact.kind in {ArtifactKind.DOCKER, ArtifactKind.DOCKER_COMPOSE}:
+            slugs.add(default_application_slug(artifact.name))
+
+        # A Deploy can name another application, and older versions may still run as theirs.
+        bound_slug = DeviceSoftware.desired_spec["meteorcloud"]["application"].astext
+        users: dict[str, set[tuple[ArtifactKind, str]]] = {}
+        for slug, kind, name in self.session.execute(
+            select(bound_slug, Artifact.kind, Artifact.name)
+            .join(Deployment, Deployment.id == DeviceSoftware.desired_deployment_id)
+            .join(Artifact, Artifact.id == Deployment.artifact_id)
+            .where(DeviceSoftware.organization_id == organization_id, bound_slug.is_not(None))
+            .distinct()
+        ):
+            users.setdefault(slug, set()).add((kind, name))
+        this = (artifact.kind, artifact.name)
+        slugs.update(slug for slug, artifacts in users.items() if this in artifacts)
+
+        rows = self.session.scalars(
+            select(Application)
+            .where(Application.organization_id == organization_id, Application.slug.in_(slugs))
+            .order_by(Application.slug.asc())
+        )
+        return [
+            ArtifactApplicationResponse.model_validate(row).model_copy(
+                update={"other_artifacts": sorted({name for _kind, name in users.get(row.slug, set()) - {this}})}
+            )
+            for row in rows
+        ]
 
     def get_application(self, *, actor: User, organization_id: uuid.UUID, application_id: uuid.UUID) -> Application:
         self._authorize(actor, organization_id, "application.read")

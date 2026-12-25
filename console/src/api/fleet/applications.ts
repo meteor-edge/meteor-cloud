@@ -27,17 +27,19 @@ export function listApplications(token: string, organizationId: string): Promise
   });
 }
 
-/** The application a Deploy of this artifact runs as. null: never deployed, or it needs none. */
-export async function getArtifactApplication(
+/** `other_artifacts`: other apps on devices that run as the same application. */
+export type ArtifactApplication = Application & { other_artifacts: string[] };
+
+/** The applications an artifact runs as, in any version. Empty: never deployed, or it needs none. */
+export function listArtifactApplications(
   token: string,
   organizationId: string,
   artifactId: string,
-): Promise<Application | null> {
-  const found = await apiRequest<Application[]>(
-    `/api/v1/organizations/${organizationId}/applications?artifact_id=${encodeURIComponent(artifactId)}`,
+): Promise<ArtifactApplication[]> {
+  return apiRequest<ArtifactApplication[]>(
+    `/api/v1/organizations/${organizationId}/applications/by-artifact/${artifactId}`,
     { token },
   );
-  return found[0] ?? null;
 }
 
 export function updateApplication(
