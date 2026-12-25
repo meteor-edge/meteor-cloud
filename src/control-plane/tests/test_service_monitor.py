@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import threading
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, delete, select, text
@@ -229,6 +232,100 @@ def test_a_short_restart_is_not_an_outage(world) -> None:
     assert _all(world, ServiceIncident) == []
 
 
+def test_a_restart_keeps_messages_that_wait(world) -> None:
+    world.delivery.broken = True
+    world.status["nats"] = "down"
+    world.minutes(3)
+    world.monitor.close()
+    world.delivery.broken = False
+    world.minutes(2, world.process())
+    assert world.events == ["service.failed"]
+
+
+def test_a_long_interval_is_not_an_outage(world) -> None:
+    world.monitor._interval = timedelta(minutes=10)
+    world.minutes(1)
+    world.monitor.close()
+    world.now += 8 * MINUTE
+    second = world.process()
+    second._interval = timedelta(minutes=10)
+    world.minutes(1, second)
+    assert world.events == []
+
+
+def test_a_process_that_waited_for_the_lock_does_not_report_an_outage(world) -> None:
+    second = world.process()
+    world.minutes(1)
+    world.now += timedelta(hours=2)  # the lock of a dead host was held that long
+    world.monitor.close()
+    world.minutes(1, second)
+    assert world.events == []
+
+
+def test_the_process_that_watched_the_outage_goes_first(world, monkeypatch) -> None:
+    second = world.process()
+    world.minutes(1)
+    world.status["postgres"] = "down"
+    pid = world.monitor._lock.connection.dbapi_connection.info.backend_pid
+    with world.engine.connect() as connection:
+        connection.execute(text("SELECT pg_terminate_backend(:pid)"), {"pid": pid})
+
+    def refuse(*_args, **_kwargs):
+        raise OperationalError("connect", {}, Exception("refused"))
+
+    monkeypatch.setattr(world.engine, "connect", refuse)
+    for _ in range(10):
+        second.tick()
+        world.minutes(1)
+    monkeypatch.undo()
+    world.status["postgres"] = "working"
+    for _ in range(3):
+        second.tick()
+        world.minutes(1)
+    assert world.events == ["service.failed", "service.recovered"]
+    assert [row.service_key for row in _all(world, ServiceIncident)] == ["postgres"]
+
+
+def test_a_database_that_hangs_does_not_stop_the_checks(world, monkeypatch) -> None:
+    world.minutes(1)
+    world.monitor._database_timeout = 0.05
+    world.status["postgres"] = "down"
+    answer = threading.Event()
+    load = world.monitor._load_channels
+    monkeypatch.setattr(world.monitor, "_load_channels", lambda: (answer.wait(10), load()))
+    world.minutes(4)
+    assert world.events == ["service.failed"]
+    answer.set()
+    world.monitor._database_call.join()
+    world.monitor._database_timeout = 10
+    world.minutes(1)
+    hours = {row.service_key: (row.working, row.total) for row in _all(world, ServiceUptimeHour)}
+    assert hours == {"control-plane": (6, 6), "nats": (6, 6), "postgres": (0, 5)}
+
+
+def test_receivers_that_do_not_answer_do_not_hold_up_the_checks(world, monkeypatch) -> None:
+    monkeypatch.setattr("app.system_health.monitor.SENDING_HEAD_START_SECONDS", 0.01)
+    answer = threading.Event()
+    send = world.delivery.send
+    monkeypatch.setattr(world.delivery, "send", lambda *args: (answer.wait(10), send(*args))[1])
+    world.status["nats"] = "down"
+    world.minutes(8)
+    assert {row.total for row in _all(world, ServiceUptimeHour)} == {8}
+    answer.set()
+    world.monitor._sender.join()
+    world.minutes(1)
+    world.monitor._sender.join()
+    assert world.events == ["service.failed"]
+
+
+def test_ends_the_problem_of_a_service_that_is_no_longer_used(world) -> None:
+    world.status["redis"] = "down"
+    world.minutes(3)
+    del world.status["redis"]
+    world.minutes(1)
+    assert _all(world, ServiceIncident)[0].ended_at is not None
+
+
 # --- API ---
 
 BASE = "/api/v1/system"
@@ -349,7 +446,6 @@ def test_email_needs_a_mail_server_and_encryption() -> None:
 
 def test_email_is_sent() -> None:
     import socketserver
-    import threading
 
     received: list[str] = []
 
@@ -358,13 +454,15 @@ def test_email_is_sent() -> None:
             self.wfile.write(b"220 test\r\n")
             while line := self.rfile.readline().decode():
                 command = line.strip().upper()
-                if command == "DATA":
+                if "gone@" in line:
+                    self.wfile.write(b"550 no such user\r\n")
+                elif command == "DATA":
                     self.wfile.write(b"354 go\r\n")
                     while (line := self.rfile.readline().decode()) != ".\r\n":
                         received.append(line.strip())
                     self.wfile.write(b"250 ok\r\n")
                 elif command == "QUIT":
-                    self.wfile.write(b"221 bye\r\n")
+                    self.wfile.write(b"421 too busy\r\n")
                     return
                 else:
                     self.wfile.write(b"250 ok\r\n")
@@ -377,12 +475,34 @@ def test_email_is_sent() -> None:
             RULES_SMTP_FROM="MeteorCloud <alerts@example.com>",
             RULES_SMTP_TLS="none",
         )
-        DirectAlertDelivery(settings).send(
-            "email", {"recipients": ["ops@example.com"]}, ServiceMessage("Queue is down", "What now")
-        )
+        target = {"recipients": ["ops@example.com", "gone@example.com"]}
+        remark = DirectAlertDelivery(settings).send("email", target, ServiceMessage("Queue is down", "What now"))
+    assert remark == "The mail server refused gone@example.com."  # sent once, not again for the others
     assert "Subject: Queue is down" in received and "What now" in received
 
 
-def test_empty_mail_settings_mean_the_defaults() -> None:
-    settings = Settings(RULES_SMTP_PORT="", RULES_SMTP_TLS="")
-    assert (settings.alert_smtp_port, settings.alert_smtp_tls) == (587, "starttls")
+@pytest.mark.parametrize("name", ["RULES_SMTP_TLS", "RULES_SMTP_PORT"])
+def test_a_wrong_mail_setting_only_stops_email(name) -> None:
+    values = {"RULES_SMTP_HOST": "127.0.0.1", "RULES_SMTP_FROM": "a@example.com", name: "maybe"}
+    with pytest.raises(DeliveryError):
+        DirectAlertDelivery(Settings(**values)).send(
+            "email", {"recipients": ["b@example.com"]}, ServiceMessage("s", "t")
+        )
+
+
+def test_telegram_uses_the_installations_bot_api_server(monkeypatch) -> None:
+    calls = []
+
+    @contextlib.contextmanager
+    def post(url, **options):
+        calls.append((url, options["allowed_private_hosts"]))
+        yield SimpleNamespace(status=200)
+
+    monkeypatch.setattr("app.adapters.alert_delivery.guarded_post", post)
+    target = {"chat_id": "1", "secret": "123:abc"}
+    for value in ("", "http://telegram.internal:8081/"):
+        DirectAlertDelivery(Settings(RULES_TELEGRAM_API_URL=value)).send("telegram", target, ServiceMessage("s", "t"))
+    assert calls == [
+        ("https://api.telegram.org/bot123:abc/sendMessage", frozenset()),
+        ("http://telegram.internal:8081/bot123:abc/sendMessage", frozenset({"telegram.internal"})),
+    ]

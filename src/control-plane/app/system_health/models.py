@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import DateTime, Index, Integer, LargeBinary, String
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.models import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -42,6 +43,8 @@ class ServiceMonitorState(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     last_check_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Messages that could not be delivered yet, so a restart does not lose them.
+    waiting: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, server_default="[]")
 
 
 class ServiceAlertChannel(Base, UUIDPrimaryKeyMixin, TimestampMixin):

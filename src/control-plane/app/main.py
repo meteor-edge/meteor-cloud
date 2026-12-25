@@ -87,9 +87,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if checks_enabled(settings):
         certificates = asyncio.create_task(run_certificate_checks())
     assistant_retention = asyncio.create_task(run_assistant_retention())
-    service_monitor: asyncio.Task[None] | None = None
-    if settings.service_monitor_interval_seconds > 0:
-        service_monitor = asyncio.create_task(run_service_monitor(settings.service_monitor_interval_seconds))
+    service_monitor = asyncio.create_task(run_service_monitor(settings.service_monitor_interval_seconds))
     yield
     for task in (sweeper, relay, reconciler, certificates, assistant_retention, service_monitor):
         if task is not None:

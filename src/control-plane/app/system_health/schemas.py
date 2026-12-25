@@ -72,4 +72,5 @@ class AlertChannelList(BaseModel):
 
 class AlertChannelTestResult(BaseModel):
     delivered: bool
+    # With delivered: only some recipients got it.
     error: str | None = None

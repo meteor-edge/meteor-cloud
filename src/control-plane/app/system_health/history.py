@@ -136,10 +136,10 @@ class ServiceHistory:
         )
         self.session.rollback()  # do not hold a connection while waiting for the receiver
         try:
-            delivery.send(row.kind, target, message)
+            remark = delivery.send(row.kind, target, message)
         except DeliveryError as exc:
             return AlertChannelTestResult(delivered=False, error=str(exc))
-        return AlertChannelTestResult(delivered=True)
+        return AlertChannelTestResult(delivered=True, error=remark)
 
     def _channel(self, channel_id: uuid.UUID) -> ServiceAlertChannel:
         row = self.session.get(ServiceAlertChannel, channel_id)

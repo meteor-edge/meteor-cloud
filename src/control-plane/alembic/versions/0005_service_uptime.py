@@ -41,6 +41,7 @@ def upgrade() -> None:
         "service_monitor_state",
         sa.Column("id", sa.Integer(), primary_key=True, autoincrement=False),
         sa.Column("last_check_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("waiting", postgresql.JSONB(), server_default="[]", nullable=False),
     )
     op.create_table(
         "service_alert_channels",

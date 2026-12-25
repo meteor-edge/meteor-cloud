@@ -21,6 +21,6 @@ class ServiceMessage:
 class AlertDelivery(Protocol):
     def can_email(self) -> bool: ...
 
-    def send(self, kind: str, target: dict[str, Any], message: ServiceMessage) -> None:
-        """Raises DeliveryError."""
+    def send(self, kind: str, target: dict[str, Any], message: ServiceMessage) -> str | None:
+        """Raises DeliveryError when nobody got it. Returns a remark when only some did."""
         ...

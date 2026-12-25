@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_CONNECTIVITY_INTERNAL_TOKEN = "dev-connectivity-internal"
@@ -219,14 +219,16 @@ class Settings(BaseSettings):
     compose_profiles: str | None = Field(default=None, alias="COMPOSE_PROFILES")
     # The service monitor (uptime, alerts) checks every this many seconds; 0 turns it off.
     service_monitor_interval_seconds: float = Field(default=60.0, ge=0, alias="SERVICE_MONITOR_INTERVAL_SECONDS")
-    # Mail server and console address for service alerts: the rule processor's settings, because an
-    # installation has one of each.
+    # Mail server, Bot API and console address for service alerts: the rule processor's settings, as an
+    # installation has one of each. Plain text here: a wrong value must not stop the API.
     alert_smtp_host: str = Field(default="", alias="RULES_SMTP_HOST")
-    alert_smtp_port: int = Field(default=587, alias="RULES_SMTP_PORT")
+    alert_smtp_port: str = Field(default="", alias="RULES_SMTP_PORT")
     alert_smtp_username: str = Field(default="", alias="RULES_SMTP_USERNAME")
     alert_smtp_password: str = Field(default="", alias="RULES_SMTP_PASSWORD", repr=False)
+    alert_smtp_password_file: str = Field(default="", alias="RULES_SMTP_PASSWORD_FILE")
     alert_smtp_from: str = Field(default="", alias="RULES_SMTP_FROM")
-    alert_smtp_tls: Literal["starttls", "tls", "none"] = Field(default="starttls", alias="RULES_SMTP_TLS")
+    alert_smtp_tls: str = Field(default="", alias="RULES_SMTP_TLS")
+    alert_telegram_api_url: str = Field(default="", alias="RULES_TELEGRAM_API_URL")
     rules_console_url: str = Field(default="", alias="RULES_CONSOLE_URL")
     # Shared secret between the control plane and the export-worker only (/internal/exports/* and the
     # worker's internal API). Separate from DATA_PLANE_INTERNAL_TOKEN: the snapshot holds customers'
@@ -420,12 +422,6 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [origin.strip() for origin in self.backend_cors_origins.split(",") if origin.strip()]
-
-    @field_validator("alert_smtp_port", "alert_smtp_tls", mode="before")
-    @classmethod
-    def _empty_smtp_setting(cls, value: object, info: ValidationInfo) -> object:
-        """Set but empty means the default, as in the rule processor."""
-        return cls.model_fields[info.field_name].default if value == "" else value
 
     @field_validator("app_env")
     @classmethod
