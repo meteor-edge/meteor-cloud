@@ -358,3 +358,125 @@ func TestDockerRunWithHostAccess(t *testing.T) {
 		t.Errorf("options after the image: %q", ran)
 	}
 }
+
+func TestComposeUpCreatesTheLocalBusOnce(t *testing.T) {
+	var calls [][]string
+	exists := false
+	inspect := "true 1"
+	h, _ := deployHost(t, &fakeHost{})
+	h.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		calls = append(calls, append([]string{name}, args...))
+		if len(args) > 1 && args[0] == "network" {
+			switch args[1] {
+			case "inspect":
+				if !exists {
+					return []byte("Error: No such network"), errors.New("exit 1")
+				}
+				return []byte(inspect + "\n"), nil
+			case "create":
+				exists = true
+			}
+		}
+		return nil, nil
+	}
+	file := touch(t, filepath.Join(h.ComposeDir, "shop", "compose.yaml"))
+	for i := 0; i < 2; i++ {
+		if res := composeUpWithBus(t, h, file); !res.OK {
+			t.Fatalf("%+v", res)
+		}
+	}
+	var creates []string
+	for _, c := range calls {
+		if len(c) > 2 && c[1] == "network" && c[2] == "create" {
+			creates = append(creates, strings.Join(c, " "))
+		}
+	}
+	if len(creates) != 1 || creates[0] != "docker network create --internal --label io.meteorcloud.local-bus=1 meteor-local" {
+		t.Fatalf("network creates %q", creates)
+	}
+	if last := calls[len(calls)-1]; last[1] != "compose" {
+		t.Fatalf("compose up must come after the network: %v", last)
+	}
+}
+
+func composeUpWithBus(t *testing.T, h Host, file string) DockerOutput {
+	t.Helper()
+	out, err := call(t, h, "compose.up", ComposeRequest{Project: "shop", File: file, LocalBus: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res DockerOutput
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// Two deploys at once: the other one creates the network between our look and our create.
+func TestComposeUpUsesALocalBusAnotherDeployJustCreated(t *testing.T) {
+	h, _ := deployHost(t, &fakeHost{})
+	exists, ran := false, false
+	h.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if len(args) > 1 && args[0] == "network" {
+			if args[1] == "create" {
+				exists = true
+				return []byte("Error: network with name meteor-local already exists"), errors.New("exit 1")
+			}
+			if !exists {
+				return []byte("Error: No such network"), errors.New("exit 1")
+			}
+			return []byte("true 1\n"), nil
+		}
+		ran = ran || args[0] == "compose"
+		return nil, nil
+	}
+	file := touch(t, filepath.Join(h.ComposeDir, "shop", "compose.yaml"))
+	if res := composeUpWithBus(t, h, file); !res.OK || !ran {
+		t.Fatalf("%+v, ran %v", res, ran)
+	}
+}
+
+func TestComposeUpReportsAMissingLocalBus(t *testing.T) {
+	f := &fakeHost{fail: "network"}
+	h, _ := deployHost(t, f)
+	file := touch(t, filepath.Join(h.ComposeDir, "shop", "compose.yaml"))
+	out, err := call(t, h, "compose.up", ComposeRequest{Project: "shop", File: file, LocalBus: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res DockerOutput
+	_ = json.Unmarshal(out, &res)
+	if res.OK || !strings.Contains(res.Output, "meteor-local") {
+		t.Fatalf("%+v", res)
+	}
+	for _, c := range f.calls {
+		if len(c) > 1 && c[1] == "compose" {
+			t.Fatal("compose up ran without the network")
+		}
+	}
+}
+
+func TestComposeUpRefusesAForeignNetworkOfThatName(t *testing.T) {
+	for name, found := range map[string]string{
+		"a plain bridge network":          "false ",
+		"internal, but not the agent's":   "true ",
+		"the agent's label, not internal": "false 1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := deployHost(t, &fakeHost{})
+			ran := false
+			h.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if len(args) > 1 && args[0] == "network" && args[1] == "inspect" {
+					return []byte(found + "\n"), nil
+				}
+				ran = true
+				return nil, nil
+			}
+			file := touch(t, filepath.Join(h.ComposeDir, "shop", "compose.yaml"))
+			res := composeUpWithBus(t, h, file)
+			if res.OK || ran || !strings.Contains(res.Output, "not the agent's internal network") {
+				t.Fatalf("%+v, ran %v", res, ran)
+			}
+		})
+	}
+}
