@@ -78,8 +78,8 @@ export function ConditionRow({
   apps?: AppMetrics;
   /** Name and unit of the chosen metric; an app's field can be named like a device reading. */
   known?: { label: string; unit: string };
-  /** The app the data comes from, in words; without it, the device itself. */
-  from?: string;
+  /** The app the data comes from, and the same with its stream; without it, the device itself. */
+  from?: { app: string; full: string };
   /** Why the metric list may lack something. */
   note?: string;
   kinds?: boolean;
@@ -102,13 +102,15 @@ export function ConditionRow({
       role="group"
       aria-label={`Condition ${n}`}
     >
-      <div className="w-full sm:w-64">
+      <div className="w-full sm:w-72">
         <MetricPicker
           metrics={metrics}
           apps={apps}
           sources={absence}
           note={note}
-          valueLabel={absence ? (from ?? DEVICE_ITSELF) : known?.label}
+          source={kinds && !absence ? (from?.app ?? "Device") : undefined}
+          sourceTitle={from?.full}
+          valueLabel={absence ? (from?.full ?? DEVICE_ITSELF) : known?.label}
           label={absence ? `Condition ${n} data from` : `Condition ${n} metric`}
           value={condition.field}
           disabled={disabled}
@@ -133,7 +135,7 @@ export function ConditionRow({
         />
       </div>
       {kinds && (
-        <div className="w-44">
+        <div className={absence ? "w-44" : "w-40"}>
           <select
             aria-label={`Condition ${n} reading`}
             className={plain}
@@ -183,7 +185,7 @@ export function ConditionRow({
               />
             </div>
           )}
-          <div className="w-40">
+          <div className={absence ? "w-44" : "w-40"}>
             <select
               aria-label={`Condition ${n} operator`}
               className={plain}

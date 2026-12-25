@@ -551,14 +551,14 @@ describe("RuleEditorPage", () => {
     fireEvent.click(await screen.findByRole("option", { name: /Energy/ }));
     expect(screen.getByLabelText("Condition 1 value")).toHaveValue(null);
     fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "70" } });
-    expect(screen.getByLabelText("Name")).toHaveValue("Energy is above 70 kWh");
+    expect(screen.getByLabelText("Name")).toHaveValue("Energy above 70 kWh · Heating");
     expect(await screen.findByText(/Highest now: press-03, 68 kWh/)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Use the rise in 1 hour" }));
     fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
     await waitFor(() => expect(api.createRule).toHaveBeenCalled());
     expect(vi.mocked(api.createRule).mock.calls[0][2]).toMatchObject({
-      name: "Energy rises more than 5 kWh in 1 hour",
+      name: "Energy rises more than 5 kWh in 1 hour · Heating",
       scope: { type: "organization", application_id: "app-1" },
       source: { streams: ["heating.metrics"] },
     });
@@ -578,7 +578,7 @@ describe("RuleEditorPage", () => {
     expect(screen.getByTestId("live-matches")).toHaveTextContent("It would alert right now");
     await waitFor(() =>
       expect(screen.getByLabelText("Name")).toHaveValue(
-        "Total active power of all devices is above 150 kW",
+        "Total active power of all devices above 150 kW · Heating",
       ),
     );
     expect(screen.queryByRole("option", { name: /Sends no data/ })).not.toBeInTheDocument();
@@ -618,15 +618,15 @@ describe("RuleEditorPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add another condition" }));
     await waitFor(() =>
       expect(screen.getByLabelText("Name")).toHaveValue(
-        "CPU usage is above 80% and Memory usage is above 80%",
+        "CPU usage above 80% and Memory usage above 80%",
       ),
     );
     fireEvent.change(screen.getByLabelText("Match"), { target: { value: "any" } });
     expect(screen.getByLabelText("Name")).toHaveValue(
-      "CPU usage is above 80% or Memory usage is above 80%",
+      "CPU usage above 80% or Memory usage above 80%",
     );
     fireEvent.click(screen.getByRole("button", { name: "Remove condition 2" }));
-    expect(screen.getByLabelText("Name")).toHaveValue("CPU usage is above 80%");
+    expect(screen.getByLabelText("Name")).toHaveValue("CPU usage above 80%");
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Boiler room" } });
     fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
     fireEvent.click(screen.getByRole("tab", { name: "Form" }));
@@ -652,7 +652,7 @@ describe("RuleEditorPage", () => {
       "/organizations/:organizationId/rules/:ruleId",
       <RuleEditorPage />,
     );
-    expect(screen.getByLabelText("Name")).toHaveValue("memory_percent is above 80");
+    expect(screen.getByLabelText("Name")).toHaveValue("memory_percent above 80");
   });
 
   it("starts from an app data chart and saves a rule for that app", async () => {
@@ -663,7 +663,10 @@ describe("RuleEditorPage", () => {
       <RuleEditorPage />,
     );
     expect(screen.getByLabelText("Condition 1 metric")).toHaveValue("temperature_c");
-    expect(await screen.findByText("Sent by Heating")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText("Condition 1 metric")).toHaveAccessibleDescription("Heating"),
+    );
+    expect(screen.getByLabelText("Name")).toHaveValue("CPU usage above 31% · Heating");
     fireEvent.click(screen.getByRole("button", { name: /^(Create|Save)/ }));
     await waitFor(() => expect(api.createRule).toHaveBeenCalled());
     const definition = vi.mocked(api.createRule).mock.calls[0][2] as api.RuleDefinition;
@@ -678,13 +681,13 @@ describe("RuleEditorPage", () => {
     fireEvent.focus(picker);
     await screen.findByRole("option", { name: /Energy/ });
     const list = screen.getByRole("listbox", { name: "Condition 1 metric options" });
-    expect(list).toHaveTextContent(/Heating.*heating\.metrics.*Energy.*Device.*CPU usage/);
+    expect(list).toHaveTextContent(/Heating.*Energy.*Device.*CPU usage/);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(list).not.toHaveTextContent("CPU usage");
     fireEvent.click(screen.getByRole("button", { name: "Device" }));
     expect(list).not.toHaveTextContent("Energy");
     fireEvent.click(screen.getByRole("option", { name: /CPU usage/ }));
-    expect(screen.queryByText(/Sent by/)).not.toBeInTheDocument();
+    expect(picker).toHaveAccessibleDescription("Device");
     fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
     await waitFor(() => expect(api.createRule).toHaveBeenCalled());
     const definition = vi.mocked(api.createRule).mock.calls[0][2] as api.RuleDefinition;
@@ -720,7 +723,7 @@ describe("RuleEditorPage", () => {
     await screen.findByRole("option", { name: /Not listed yet/ });
     const options = screen.getAllByRole("option", { name: /energy/i });
     expect(options.map((o) => o.textContent)).toEqual([
-      expect.stringContaining("Energy kWh"),
+      "Energy kWhHeating",
       "Not listed yet? Use the name energy",
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Device" }));
@@ -748,6 +751,50 @@ describe("RuleEditorPage", () => {
     expect(await screen.findByRole("option", { name: /Heating/ })).toBeInTheDocument();
     fireEvent.change(from, { target: { value: "device itself" } });
     expect(await screen.findByRole("option", { name: "The device itself" })).toBeInTheDocument();
+  });
+
+  it("lists the metric that fits before the metrics of an app that fits, each with its app", async () => {
+    const m = (app: string, name: string, label: string) =>
+      ({
+        source: "app",
+        application_id: app,
+        application_name: app,
+        stream: `${app}.metrics`,
+        name,
+        label,
+        unit: "",
+        devices: 1,
+      }) as never;
+    vi.mocked(listCatalog).mockResolvedValue({
+      metrics: [
+        m("power-meter", "frequency", "Frequency"),
+        m("power-meter", "power", "Power"),
+        m("power-meter", "active_energy", "Active energy"),
+        m("machine", "active_power", "Active power"),
+      ],
+      more: 0,
+    });
+    editor();
+    const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: "power" } });
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("option", { name: /machine|power-meter/ }).map((o) => o.textContent),
+      ).toEqual([
+        "Powerpower-meter",
+        "Active powermachine",
+        "Frequencypower-meter",
+        "Active energypower-meter",
+      ]),
+    );
+    // Every word counts: "active" starts one label, but only the other holds both words.
+    fireEvent.change(picker, { target: { value: "active power" } });
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("option", { name: /machine|power-meter/ }).map((o) => o.textContent),
+      ).toEqual(["Active powermachine", "Active energypower-meter"]),
+    );
   });
 
   it("says what a rule written for any app reads, and keeps it", async () => {

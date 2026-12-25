@@ -280,12 +280,17 @@ export function RuleFormFields({
   // Written as JSON: any app that uses the stream name, or several streams.
   const byName = appSource && (!form.scope.application_id || form.streams.length !== 1);
   const appId = form.scope.application_id;
-  const appName = appId
-    ? (app?.name ??
-      form.conditions.map((c) => picked[c.field]?.app).find((a) => a?.application_id === appId)
-        ?.name ??
-      "an app")
-    : "any app";
+  // The app's own name once it is known; "" for a rule on the device or on any app.
+  const ownApp =
+    (appId &&
+      (app?.name ??
+        form.conditions.map((c) => picked[c.field]?.app).find((a) => a?.application_id === appId)
+          ?.name)) ||
+    "";
+  const appName = ownApp || (appId ? "an app" : "any app");
+  const from = appSource
+    ? { app: appName, full: `${appName} · ${form.streams.join(", ")}` }
+    : undefined;
   const whoOf = ({ type, group_id, device_type_id, device_ids }: FormScope) =>
     type === "group"
       ? (groups.data?.find((g) => g.id === group_id)?.name ?? "")
@@ -295,10 +300,10 @@ export function RuleFormFields({
           ? devicesText(device_ids.length)
           : "all devices";
   const who = whoOf(form.scope);
-  const goodName = suggestedName(form, known, who);
-  // The names were made before the metric's or the group's own name was known.
+  const goodName = suggestedName(form, known, who, ownApp);
+  // The names were made before the metric's, the group's or the app's own name was known.
   const early = [{}, known].some((m) =>
-    ["", who].some((w) => form.name === suggestedName(form, m, w)),
+    ["", who].some((w) => ["", ownApp].some((a) => form.name === suggestedName(form, m, w, a))),
   );
   useEffect(() => {
     if (!named && early && form.name !== goodName) onChange({ ...form, name: goodName });
@@ -318,24 +323,27 @@ export function RuleFormFields({
         }
       : {};
     // With more conditions the list only offers what the rule already reads.
+    const only = form.conditions.length === 1;
     const changed: RuleForm = {
       ...form,
-      ...(form.conditions.length === 1 && source),
+      ...(only && source),
       conditions: form.conditions.map((c, i) => (i === index ? next : c)),
     };
     const names = metric ? { ...known, [metric.field]: metric } : known;
     if (metric?.app) setPicked((current) => ({ ...current, [metric.field]: metric }));
-    update(changed, names);
+    update(changed, names, metric && only ? (metric.app?.name ?? "") : ownApp);
   }
 
-  function update(next: RuleForm, names = known) {
+  function update(next: RuleForm, names = known, app = ownApp) {
     const renamed =
       !named &&
       (next.conditions !== form.conditions ||
         next.match !== form.match ||
         next.scope.combine !== form.scope.combine ||
         (next.scope.combine && next.scope !== form.scope));
-    onChange(renamed ? { ...next, name: suggestedName(next, names, whoOf(next.scope)) } : next);
+    onChange(
+      renamed ? { ...next, name: suggestedName(next, names, whoOf(next.scope), app) } : next,
+    );
   }
   const set = (over: Partial<RuleForm>) => update({ ...form, ...over });
   // Adding up °C over devices says nothing.
@@ -502,12 +510,12 @@ export function RuleFormFields({
               known[condition.field] ??
               (appSource ? { label: condition.field, unit: "" } : undefined)
             }
-            from={appSource ? `${appName} · ${form.streams.join(", ")}` : undefined}
+            from={from}
             note={
               form.conditions.length === 1
                 ? undefined
                 : appSource
-                  ? `All conditions of a rule read the same data, here ${form.streams.join(", ")} of ${appName}.`
+                  ? `All conditions of a rule read the same data, here ${from?.full}.`
                   : "All conditions of a rule read the same data. For a metric of an app, remove the other conditions first."
             }
             combined={Boolean(form.scope.combine)}
@@ -519,11 +527,6 @@ export function RuleFormFields({
                 : undefined
             }
           >
-            {appSource && !byName && condition.kind !== "absence" && condition.field && (
-              <p className="text-xs text-muted-foreground" title={form.streams[0]}>
-                Sent by {appName}
-              </p>
-            )}
             <ConditionCheck
               condition={condition}
               checked={checked?.conditions[index]}
@@ -761,7 +764,7 @@ export function RuleFormFields({
 
       <div className="rounded-md border border-border bg-secondary p-3">
         <p className="text-sm font-medium" data-testid="rule-summary">
-          {summary(form, known, who)}
+          {summary(form, known, who, ownApp)}
         </p>
         {checked && <DevicesOver form={form} check={checked} />}
       </div>

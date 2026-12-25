@@ -222,7 +222,7 @@ describe("app data in the form", () => {
     expect(fromDefinition(toDefinition(form))?.scope.combine).toBe("total");
     const kw = { kw: { label: "Active power", unit: "kW" } };
     expect(suggestedName(form, kw, "Hall A")).toBe(
-      "Total active power of Hall A, average over 15 minutes, is above 200 kW",
+      "Total active power of Hall A, average over 15 minutes, above 200 kW",
     );
     expect(formProblems(form)).toEqual([]);
     const refused = (over: Partial<FormCondition>) =>
