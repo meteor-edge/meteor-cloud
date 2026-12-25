@@ -8,7 +8,6 @@ import { LoginPage } from "@/pages/auth/LoginPage";
 import { RegisterPage } from "@/pages/auth/RegisterPage";
 import { HealthPage } from "@/pages/HealthPage";
 import { LandingPage } from "@/pages/LandingPage";
-import { ApplicationsPage } from "@/pages/applications/ApplicationsPage";
 import { ArtifactsPage } from "@/pages/artifacts/ArtifactsPage";
 import { ArtifactVersionsPage } from "@/pages/artifacts/ArtifactVersionsPage";
 import { StackBuilderPage } from "@/pages/artifacts/StackBuilderPage";
@@ -257,14 +256,6 @@ export function App() {
           element={
             <ProtectedRoute>
               <ArtifactVersionsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="organizations/:organizationId/applications"
-          element={
-            <ProtectedRoute>
-              <ApplicationsPage />
             </ProtectedRoute>
           }
         />

@@ -16,7 +16,6 @@ import {
   LogIn,
   Mail,
   Package,
-  Boxes,
   Router,
   Rocket,
   Settings,
@@ -269,7 +268,7 @@ export function Sidebar() {
                 <NavSection
                   icon={Rocket}
                   label="Software"
-                  active={["artifacts", "images", "deployments", "applications"].some(isPage)}
+                  active={["artifacts", "images", "deployments"].some(isPage)}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
@@ -283,13 +282,6 @@ export function Sidebar() {
                   </SubLink>
                   <SubLink to={`${orgPath}/deployments`} icon={Send} active={isPage("deployments")}>
                     Deployments
-                  </SubLink>
-                  <SubLink
-                    to={`${orgPath}/applications`}
-                    icon={Boxes}
-                    active={isPage("applications")}
-                  >
-                    Applications
                   </SubLink>
                 </NavSection>
                 <NavSection

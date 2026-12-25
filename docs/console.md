@@ -59,7 +59,7 @@ is back; use an outside uptime check on `/api/v1/health` to know at once.
 **Images** lists the organization's container images ([registry](registry.md)); **Run** on a tag opens
 the [Run an app](registry.md#run-an-app) sheet. The same sheet is on a device's Software tab.
 
-**Software → Applications** lists the identity each SDK app runs as and its stream permissions. Docker and Compose Deploys bind that identity automatically. See [Applications and credentials](data-plane/applications.md).
+An app's page under **Software → Artifacts** has a **Connection to MeteorCloud** switch once the app was deployed. **Turn off** stops it sending data and receiving commands on every device, and blocks new Deploys of it until you turn it on again. The identity behind it is created by the Deploy; everything else about it is in the API. See [Applications and credentials](data-plane/applications.md).
 
 **Settings → Data export** — owners and admins add an S3 bucket; MeteorCloud then writes hourly
 Parquet files of application data. See [Data exports](data-plane/exports.md).

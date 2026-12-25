@@ -14,6 +14,7 @@ from app.applications.schemas import (
     ApplicationCreate,
     ApplicationResponse,
     ApplicationUpdate,
+    ArtifactApplicationResponse,
     CommandCreate,
     CredentialCreate,
     CredentialResponse,
@@ -31,6 +32,16 @@ router = APIRouter(
 @router.get("", response_model=list[ApplicationResponse])
 def list_applications(organization_id: uuid.UUID, current_user: CurrentUser, service: ApplicationSvc):
     return service.list_applications(actor=current_user, organization_id=organization_id)
+
+
+@router.get("/by-artifact/{artifact_id}", response_model=list[ArtifactApplicationResponse])
+def list_artifact_applications(
+    organization_id: uuid.UUID, artifact_id: uuid.UUID, current_user: CurrentUser, service: ApplicationSvc
+):
+    """The applications an artifact runs as (any version), and which other artifacts share them."""
+    return service.list_artifact_applications(
+        actor=current_user, organization_id=organization_id, artifact_id=artifact_id
+    )
 
 
 @router.post("", response_model=ApplicationResponse, status_code=201)
