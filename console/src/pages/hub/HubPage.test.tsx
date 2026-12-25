@@ -335,7 +335,7 @@ describe("MeteorHub installed apps", () => {
       await screen.findByRole("button", { name: "Uninstall ThingsBoard IoT Gateway from pi-1" }),
     );
     const dialog = screen.getByRole("dialog", { name: "Uninstall" });
-    fireEvent.click(within(dialog).getByLabelText("Also delete its data on the device"));
+    fireEvent.click(within(dialog).getByLabelText("Also delete the data on the device"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Uninstall" }));
     await waitFor(() =>
       expect(uninstallHubApp).toHaveBeenCalledWith(

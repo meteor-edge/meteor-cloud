@@ -136,6 +136,27 @@ def test_update_installs_the_new_version_with_the_same_settings(
     assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_settings_needed")
 
 
+def test_an_update_keeps_the_defaults_it_was_installed_with(
+    client: TestClient, db_session: Session, org, test_catalog
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    reading = {"tag": "level", "address": 1}
+    values = {"device_name": "Tank", "modbus_host": "plc", "registers": [reading]}
+    assert _install(client, organization, headers, device, values).status_code == 201
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}")
+    before = client.get(url, headers=headers).json()["values"]
+    port = next(f for f in hub_catalog.catalog()[GATEWAY].form if f.name == "modbus_port").default
+    assert before["modbus_port"] == port and before["registers"][0].items() > reading.items()
+
+    shipped = hub_catalog.catalog()[GATEWAY].version
+    test_catalog(f'version = "{shipped}"', 'version = "9.9.9-1"')
+    test_catalog(f"default = {port}", "default = 1502")
+    assert client.post(f"{url}/update", headers=headers).status_code == 201
+    after = client.get(url, headers=headers).json()
+    assert after["version"] == "9.9.9-1" and after["values"] == before
+
+
 @pytest.mark.deploys_running
 def test_uninstall_removes_the_broker_and_bridge_only_when_unused(
     client: TestClient,
@@ -156,6 +177,9 @@ def test_uninstall_removes_the_broker_and_bridge_only_when_unused(
     removed = client.post(url, headers=headers, json={})
     assert removed.status_code == 202, removed.text
     assert removed.json()["removed"] == [GATEWAY, "meteor-bridge", "mosquitto"]
+    # The device gets the orders in that order.
+    orders = db_session.scalars(select(DeviceAction.workload_key).order_by(DeviceAction.created_at)).all()
+    assert orders == ["hub-thingsboard-gateway", "hub-meteor-bridge", "hub-mosquitto"]
     rows = db_session.scalars(select(DeviceSoftware).where(DeviceSoftware.device_id == device.id)).all()
     assert {row.sync_status for row in rows} == {"uninstalling"}
     assert client.get(_url(organization, "/installed"), headers=headers).json() == []
@@ -185,6 +209,13 @@ def test_uninstall_keeps_what_another_app_needs(
     assert _install(client, organization, headers, device).status_code == 201
     second = _install(client, organization, headers, device, slug="second-gateway")
     assert second.status_code == 201, second.text
+
+    # A newer version that needs no bridge says nothing about the version that runs.
+    needs = 'apps = ["mosquitto", "meteor-bridge"]'
+    assert needs in text
+    text = text.replace(needs, 'apps = ["mosquitto"]', 1)
+    manifest.write_text("".join(line for line in text.splitlines(True) if not line.startswith("data = ")))
+    hub_catalog.catalog.cache_clear()
 
     _finish(db_session)
     url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/uninstall")

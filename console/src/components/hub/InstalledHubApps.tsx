@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
@@ -75,6 +75,57 @@ function SettingsSheet({
   );
 }
 
+/** A question over the page; the safe choice has the focus. Stays open while the request runs. */
+function ConfirmDialog({
+  label,
+  title,
+  busy,
+  onConfirm,
+  onClose,
+  children,
+}: {
+  /** Names the dialog and its button. */
+  label: string;
+  title: string;
+  busy: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    cancel.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !busy) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-border bg-card p-6 text-sm shadow-lg"
+      >
+        <h2 className="text-base font-semibold">{title}</h2>
+        {children}
+        <div className="mt-4 flex gap-2">
+          <Button size="sm" disabled={busy} onClick={onConfirm}>
+            {label}
+          </Button>
+          <Button ref={cancel} size="sm" variant="secondary" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Hub apps on devices, with Update, Settings and Uninstall for the apps users installed. */
 export function InstalledHubApps({
   token,
@@ -144,7 +195,10 @@ export function InstalledHubApps({
       setRemoving(null);
       void refresh();
     },
-    onError: (error) => setNotice(message(error, "The uninstall failed.")),
+    onError: (error) => {
+      setRemoving(null);
+      setNotice(message(error, "The uninstall failed."));
+    },
   });
 
   if (items.length === 0) {
@@ -287,15 +341,13 @@ export function InstalledHubApps({
       </table>
 
       {removing && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Uninstall"
-          className="rounded-lg border border-border bg-card p-4 text-sm"
+        <ConfirmDialog
+          label="Uninstall"
+          title={`Uninstall ${removing.title} from ${removing.device_name}?`}
+          busy={uninstall.isPending}
+          onConfirm={() => uninstall.mutate(removing)}
+          onClose={() => setRemoving(null)}
         >
-          <p className="font-medium">
-            Uninstall {removing.title} from {removing.device_name}?
-          </p>
           <p className="mt-1 text-muted-foreground">
             The local broker and the bridge go too when no other MeteorHub app on the device needs
             them.
@@ -306,51 +358,31 @@ export function InstalledHubApps({
               checked={deleteData}
               onChange={(event) => setDeleteData(event.target.checked)}
             />
-            Also delete its data on the device
+            Also delete the data on the device
           </label>
-          <div className="mt-3 flex gap-2">
-            <Button
-              size="sm"
-              disabled={uninstall.isPending}
-              onClick={() => uninstall.mutate(removing)}
-            >
-              Uninstall
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => setRemoving(null)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+          {deleteData && (
+            <p className="mt-1 text-muted-foreground">
+              This also deletes the data of the broker and the bridge when they go, with anything
+              not sent to MeteorCloud yet. It cannot be undone.
+            </p>
+          )}
+        </ConfirmDialog>
       )}
 
       {goingBack && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Roll back"
-          className="rounded-lg border border-border bg-card p-4 text-sm"
+        <ConfirmDialog
+          label="Roll back"
+          title={`Put ${goingBack.title} ${goingBack.previous_version} back on ${goingBack.device_name}?`}
+          busy={rollback.isPending}
+          onConfirm={() => rollback.mutate(goingBack)}
+          onClose={() => setGoingBack(null)}
         >
-          <p className="font-medium">
-            Put {goingBack.title} {goingBack.previous_version} back on {goingBack.device_name}?
-          </p>
           <p className="mt-1 text-muted-foreground">
             The device installs the earlier version again, with the settings and passwords it had
             then. Its data stays. An app that changed its data for the newer version may not read it
             any more.
           </p>
-          <div className="mt-3 flex gap-2">
-            <Button
-              size="sm"
-              disabled={rollback.isPending}
-              onClick={() => rollback.mutate(goingBack)}
-            >
-              Roll back
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => setGoingBack(null)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+        </ConfirmDialog>
       )}
 
       {settings && (

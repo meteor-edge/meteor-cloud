@@ -14,9 +14,9 @@ When an app has a build per device type (variants), each device gets the build t
 
 On the MeteorHub page, each installed app has:
 
-- **Update** when the catalog has a newer version. It keeps the app's settings and passwords. When the new version needs a setting it did not have, use **Settings** instead.
+- **Update** when the catalog has a newer version. It keeps the app's settings (also the defaults it was installed with) and passwords. When the new version needs a setting it did not have, use **Settings** instead.
 - **Settings**, the install form filled in with the current values. A password left empty keeps the one on the device.
-- **Uninstall** (owners and admins), optionally with the app's data. The broker and the bridge go too when no other hub app on the device needs them.
+- **Uninstall** (owners and admins), optionally with its data. The broker and the bridge go too when no other hub app on the device needs them; deleting data then also deletes theirs, with any data not sent to MeteorCloud yet.
 - **Open** when it has a web address.
 - **Roll back** (owners, admins, developers) when an earlier version (or earlier settings) worked on that device. It installs that version again with the settings and passwords it had then; only the app goes back, not the broker or the bridge. The app's data stays, so an app that changed its data for the newer version may not read it any more.
 - Its state, which links to the deployment.
@@ -85,7 +85,7 @@ All under `/api/v1/organizations/{org}/hub`:
 | `GET /devices/{device}/apps/{slug}` | One installed app: its settings (no passwords) and which passwords are set |
 | `POST /devices/{device}/apps/{slug}/update` | Install the newest version with the same settings. `422 hub_settings_needed` when it needs a new setting |
 | `POST /devices/{device}/apps/{slug}/rollback` | Install the earlier version that worked on the device again, with its settings and passwords. `422 hub_no_previous_version` after a first install. `GET /installed` gives `previous_version`, and `running_version` plus `last_error` when the device went back on its own |
-| `POST /devices/{device}/apps/{slug}/uninstall` `{"delete_data": false}` | Remove the app, then the broker and bridge if nothing else needs them. Needs a meteorcli that can uninstall |
+| `POST /devices/{device}/apps/{slug}/uninstall` `{"delete_data": false}` | Remove the app, then the broker and bridge if nothing else needs them. `delete_data` deletes the data of all that go, also what the bridge has not sent yet. Needs a meteorcli that can uninstall |
 
 Reading needs `hub.read`. Installing and updating need `hub.install` and `deployment.create` (rolling back also `deployment.rollback`), and a web address `endpoint.create`; uninstalling needs `deployment.uninstall` ([permissions](../authorization/rbac.md)). The audit log has `hub.install`, `hub.update`, `hub.rollback` and `hub.uninstall`.
 

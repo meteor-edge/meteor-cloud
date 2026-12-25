@@ -478,20 +478,20 @@ class HubService:
         if app.hidden:
             raise ValidationAppError("hub_app_not_installable", f"{app.title} goes when the apps that need it go.")
         device = self._device(membership, device_id)
-        if self._installed(device, app) is None:
+        # An install on the device waits, so it does not count on a broker that goes now.
+        self._lock_device(device)
+        current = self._installed(device, app)
+        if current is None:
             raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
         apps = self.hub.apps
         still_needed: set[str] = set()
         for other in self._hub_apps_on(device):
-            if other == app.slug or (other in apps and apps[other].hidden):
-                continue
-            if other not in apps:
-                # No longer in the catalog: what it needs is unknown, so keep everything.
-                still_needed |= {item.slug for item in apps.values() if item.hidden}
-                continue
-            still_needed |= {needed.slug for needed in _install_order(apps, other)[:-1]}
+            slug = other.hub_app or ""
+            if slug != app.slug and not (slug in apps and apps[slug].hidden):
+                still_needed |= set(self._requires(other))
+        helpers = [apps[slug] for slug in reversed(self._requires(current)) if slug in apps]
         targets: list[tuple[HubApp, uuid.UUID]] = []
-        for item in reversed(_install_order(apps, app.slug)):
+        for item in [app, *helpers]:
             if item is not app and (item.slug in still_needed or self._installed(device, item) is None):
                 continue
             row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=item.project_name)
@@ -502,8 +502,13 @@ class HubService:
                 "agent_update_needed", f"The meteorcli on {device.name} cannot uninstall software. Update it first."
             )
         # All or nothing: a Deploy still running would refuse its uninstall after the others went.
+        # Locked before any device row, in one order, as a single uninstall does.
+        locked = {
+            deployment_id: self.deployments._lock_deployment(deployment_id)
+            for deployment_id in sorted(deployment_id for _, deployment_id in targets)
+        }
         for item, deployment_id in targets:
-            deployment = self.session.get(Deployment, deployment_id)
+            deployment = locked[deployment_id]
             if deployment is not None and deployment.status in {"in_progress", "paused"}:
                 raise ConflictError(
                     "hub_install_in_progress",
@@ -602,7 +607,6 @@ class HubService:
         if any(item.stack.meteorcloud for item in order):
             self._ensure_bridge_application(actor, organization_id)
         # Store every stack before the first Deploy: a storage failure then orders nothing.
-        settings = {name: value for name, value in values.items() if (f := app.field(name)) and f.type != "password"}
         # One install at a time per organization from here to the first Deploy: the same stack is stored once.
         self.session.execute(
             select(func.pg_advisory_xact_lock(func.hashtextextended(f"hub-artifacts:{organization_id}", 0)))
@@ -610,7 +614,7 @@ class HubService:
         uploaded: list[str] = []
         try:
             artifacts = [
-                self._artifact(actor, organization_id, item, stack, settings if item is app else None, uploaded)
+                self._artifact(actor, organization_id, item, stack, uploaded)
                 for item, stack in rendered
             ]
         except Exception:
@@ -850,11 +854,22 @@ class HubService:
         current = self._current_endpoint(device, app) if app.web is not None else None
         return f"https://{current.hostname}" if current is not None and current.enabled else None
 
-    def _hub_apps_on(self, device: Device) -> set[str]:
-        """Slugs of every hub app the device should run now, in the catalog or not."""
-        return set(
+    def _requires(self, artifact: Artifact) -> list[str]:
+        """The apps an installed app needs, in install order: as recorded with it, else as the catalog
+        says now, else (gone from the catalog) every helper app."""
+        recorded = (artifact.metadata_ or {}).get("hub_requires")
+        if recorded is not None:
+            return recorded
+        apps = self.hub.apps
+        if artifact.hub_app in apps:
+            return [item.slug for item in _install_order(apps, artifact.hub_app)[:-1]]
+        return [item.slug for item in apps.values() if item.hidden]
+
+    def _hub_apps_on(self, device: Device) -> list[Artifact]:
+        """The stack of every hub app the device should run now, in the catalog or not."""
+        return list(
             self.session.scalars(
-                select(Artifact.hub_app)
+                select(Artifact)
                 .join(Deployment, Deployment.artifact_id == Artifact.id)
                 .join(DeviceSoftware, DeviceSoftware.desired_deployment_id == Deployment.id)
                 .where(
@@ -865,10 +880,14 @@ class HubService:
             )
         )
 
-    def _lock(self, device: Device, app: HubApp) -> DeviceSoftware | None:
-        """Hold (device, app) until this request commits, and read the app's desired state fresh."""
-        key = f"hub-install:{device.id}:{app.project_name}"
+    def _lock_device(self, device: Device) -> None:
+        """One install, rollback or uninstall of hub apps on a device at a time, until the next commit."""
+        key = f"hub-install:{device.id}"
         self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+    def _lock(self, device: Device, app: HubApp) -> DeviceSoftware | None:
+        """Hold the device until this request commits, and read the app's desired state fresh."""
+        self._lock_device(device)
         return self.deployments.software_rows.get_by_workload(
             device_id=device.id, workload_key=app.project_name, for_update=True
         )
@@ -876,7 +895,7 @@ class HubService:
     def _one_at_a_time(self, device: Device, app: HubApp) -> None:
         """One install of an app on a device at a time: a second click waits for the first, then is refused.
 
-        A transaction lock on (device, app) holds until this request commits, so two installs sent
+        A transaction lock on the device holds until this request commits, so two installs sent
         together run one after the other, and the second reads what the first committed. Only this
         device's own progress counts, not other devices of the same Deploy.
         """
@@ -1031,7 +1050,6 @@ class HubService:
         organization_id: uuid.UUID,
         app: HubApp,
         stack: RenderedStack,
-        settings: dict[str, Any] | None,
         uploaded: list[str],
     ) -> Artifact:
         """The hub artifact of this exact rendered stack: the stored one, or a new one.
@@ -1057,10 +1075,14 @@ class HubService:
                 Artifact.checksum_sha256 == checksum,
             )
         )
+        kept = {
+            # The install form without passwords: what settings and updates start from.
+            **({} if app.hidden else {"hub_values": stack.form_values}),
+            # What an uninstall may take along, whatever a later version of the app needs.
+            "hub_requires": [item.slug for item in _install_order(self.hub.apps, app.slug)[:-1]],
+        }
         if existing is not None:
-            if settings is not None and (existing.metadata_ or {}).get("hub_values") != settings:
-                # The same stack from other words (a default typed in), or made before settings were kept.
-                existing.metadata_ = {**(existing.metadata_ or {}), "hub_values": settings}
+            existing.metadata_ = {**(existing.metadata_ or {}), **kept}
             return existing
         artifact_id = uuid.uuid4()
         key = build_storage_key(organization_id, artifact_id, file_name)
@@ -1092,8 +1114,7 @@ class HubService:
                 "stack": True,
                 **({"bundle": True} if stack.files else {}),
                 **({"hub_variant": stack.variant} if stack.variant else {}),
-                # The install form without passwords: what settings and updates start from.
-                **({"hub_values": settings} if settings is not None else {}),
+                **kept,
             },
             hub_app=app.slug,
             hub_version=app.version,
