@@ -1143,3 +1143,63 @@ func TestInternalMetricCatalogValidation(t *testing.T) {
 		t.Fatalf("org must be a UUID: %d", code)
 	}
 }
+
+func TestInternalMetricQueryValidation(t *testing.T) {
+	e := newEnv(t, nil)
+	base := "/internal/v1/organizations/" + orgA + "/metrics/"
+	app := "eeeeeeee-0000-0000-0000-000000000001"
+	cpu := map[string]any{"source": "device", "name": "cpu_percent"}
+	rpm := map[string]any{"source": "app", "application_id": app, "stream": "press.metrics", "name": "rpm"}
+	request := func(change map[string]any) map[string]any {
+		body := map[string]any{"device_ids": []string{dev1}, "metrics": []any{cpu, rpm},
+			"start": "2026-12-01T00:00:00Z", "end": "2026-12-01T06:00:00Z", "bucket": "5m", "since": "2026-12-01T00:00:00Z"}
+		for k, v := range change {
+			body[k] = v
+		}
+		return body
+	}
+	for _, path := range []string{"query", "latest"} {
+		if code, _ := e.internal("POST", base+path, "wrong", request(nil)); code != 401 {
+			t.Fatalf("%s, wrong token: %d", path, code)
+		}
+		if code, body := e.internal("POST", base+path, internalTok, request(nil)); code != 501 {
+			t.Fatalf("%s, a store without metric tables: %d %v", path, code, body)
+		}
+		for name, change := range map[string]map[string]any{
+			"device id":       {"device_ids": []string{"nope"}},
+			"no metrics":      {"metrics": []any{}},
+			"too many":        {"metrics": []any{cpu, cpu, cpu, cpu, cpu, cpu, cpu, cpu, cpu}},
+			"source":          {"metrics": []any{map[string]any{"source": "x", "name": "a"}}},
+			"device + app":    {"metrics": []any{map[string]any{"source": "device", "application_id": app, "name": "a"}}},
+			"snapshot marker": {"metrics": []any{map[string]any{"source": "device", "name": "_snapshot"}}},
+			"platform stream": {"metrics": []any{map[string]any{"source": "app", "application_id": app, "stream": "meteor.device.metrics", "name": "a"}}},
+			"field":           {"metrics": []any{map[string]any{"source": "app", "application_id": app, "stream": "a.b", "name": "a.b.c"}}},
+			"app id":          {"metrics": []any{map[string]any{"source": "app", "application_id": "x", "stream": "a.b", "name": "a"}}},
+		} {
+			if code, _ := e.internal("POST", base+path, internalTok, request(change)); code != 400 {
+				t.Fatalf("%s, %s must be refused: %d", path, name, code)
+			}
+		}
+	}
+	many := make([]string, 11)
+	for i := range many {
+		many[i] = fmt.Sprintf("dddddddd-0000-0000-0000-%012d", i)
+	}
+	for name, change := range map[string]map[string]any{
+		"series":  {"device_ids": many},
+		"buckets": {"start": "2026-01-01T00:00:00Z", "bucket": "1m"},
+		"window":  {"end": "2026-11-01T00:00:00Z"},
+		"start":   {"start": ""},
+		"bucket":  {"bucket": "1500ms"},
+	} {
+		if code, _ := e.internal("POST", base+"query", internalTok, request(change)); code != 400 {
+			t.Fatalf("query, %s must be refused: %d", name, code)
+		}
+	}
+	if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"device_ids": many, "combine": true})); code != 501 {
+		t.Fatalf("combined series are not limited by the number of devices: %d", code)
+	}
+	if code, _ := e.internal("POST", base+"latest", internalTok, request(map[string]any{"since": "yesterday"})); code != 400 {
+		t.Fatalf("since must be a time: %d", code)
+	}
+}
