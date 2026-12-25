@@ -1,12 +1,12 @@
 #!/bin/sh
 # Build the MeteorHub images that come with MeteorCloud and push them to this installation's
-# registry as hub/<name>:latest, for every CPU devices have. The Dockerfiles run nothing of
+# registry as hub/<name>:<the version of its catalog app>, for every CPU devices have. The Dockerfiles run nothing of
 # another CPU, so this needs no QEMU.
 #
 #   app.cli platform-images-password | push-hub-images.sh SOURCE_DIR REGISTRY_HOST
 #
 # Each build also gets a tag named by its source (src-<hash>), so an image a device still runs
-# keeps a tag when latest moves on. A build whose tag is there already is not built again.
+# keeps a tag when it is built again. A build whose tag is there already is not built again.
 set -eu
 source_dir=$1
 host=$2
@@ -23,11 +23,13 @@ docker login "$host" --username platform --password-stdin >/dev/null 2>"$DOCKER_
 push_image() {
     name=$1
     context=$source_dir/$2
-    shift 2
+    # The control plane asks for the version it ships, so it never hands out an older build.
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$source_dir/src/control-plane/app/hub/catalog/$3/app.toml")
+    shift 3
     hash=$(cd "$context" && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)
     image=$host/hub/$name
     if docker buildx imagetools inspect "$image:src-$hash" >/dev/null 2>&1; then
-        docker buildx imagetools create --tag "$image:latest" "$image:src-$hash" >/dev/null 2>&1
+        docker buildx imagetools create --tag "$image:$version" "$image:src-$hash" >/dev/null 2>&1
         echo "$name is up to date"
         return
     fi
@@ -41,9 +43,9 @@ push_image() {
         parts="$parts $part"
     done
     # shellcheck disable=SC2086 # one word per image
-    docker buildx imagetools create --tag "$image:src-$hash" --tag "$image:latest" $parts >/dev/null
-    echo "Pushed $image:src-$hash"
+    docker buildx imagetools create --tag "$image:src-$hash" --tag "$image:$version" $parts >/dev/null
+    echo "Pushed $image:$version"
 }
 
-push_image meteor-bridge src/device-plane/bridge arm64 amd64 arm/v7
-push_image hub-tb-gateway src/device-plane/hub-images/tb-gateway arm64 amd64 arm/v7
+push_image meteor-bridge src/device-plane/bridge meteor-bridge arm64 amd64 arm/v7
+push_image hub-tb-gateway src/device-plane/hub-images/tb-gateway thingsboard-gateway arm64 amd64 arm/v7

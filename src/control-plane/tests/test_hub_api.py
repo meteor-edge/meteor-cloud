@@ -304,18 +304,40 @@ def test_images_built_on_the_server_come_from_its_registry(
     device = _device(db_session, organization)
     assert "make up" in _install(client, organization, headers, device).json()["error"]["message"]
 
-    for name in ("meteor-bridge", "hub-tb-gateway"):
-        registry.push(f"hub/{name}", "latest")
-        registry.push(f"hub/{name}", "sha256:" + "a" * 64)  # found by digest too
+    apps = {"meteor-bridge": "meteor-bridge", "hub-tb-gateway": "thingsboard-gateway"}
+    versions = {name: catalog()[slug].version for name, slug in apps.items()}
+
+    def push(seed: str) -> None:
+        for name, version in versions.items():
+            registry.push(f"hub/{name}", version, seed)
+            registry.push(f"hub/{name}", "sha256:" + seed * 64, seed)  # found by digest too
+
+    registry.push("hub/meteor-bridge", "0.0.1-1")  # of an older MeteorCloud: not what this one ships
+    registry.push("hub/hub-tb-gateway", "0.0.1-1")
+    assert "make up" in _install(client, organization, headers, device).json()["error"]["message"]
+    push("a")
     # The agent must be able to sign in for a Compose pull.
     assert _install(client, organization, headers, device).status_code == 422
     device.metadata_ = {"capabilities": {**CAPS, "deploy_features": [*CAPS["deploy_features"], "compose_registry"]}}
     db_session.commit()
     installed = _install(client, organization, headers, device)
     assert installed.status_code == 201, installed.text
-    bridge = next(s for s in installed.json()["steps"] if s["app"] == "meteor-bridge")
-    pinned = f"registry.example.com/hub/meteor-bridge:latest@sha256:{'a' * 64}"
-    assert db_session.get(Deployment, uuid.UUID(bridge["deployment"]["id"])).spec["registry_images"] == [pinned]
+
+    def bridge_images(response) -> list[str]:
+        step = next(s for s in response.json()["steps"] if s["app"] == "meteor-bridge")
+        return db_session.get(Deployment, uuid.UUID(step["deployment"]["id"])).spec["registry_images"]
+
+    image = f"registry.example.com/hub/meteor-bridge:{versions['meteor-bridge']}"
+    assert bridge_images(installed) == [f"{image}@sha256:{'a' * 64}"]
+    # Built again from changed source: the next install brings the new image.
+    push("b")
+    assert bridge_images(_install(client, organization, headers, device)) == [f"{image}@sha256:{'b' * 64}"]
+    # Release images mirrored into the own registry are pinned and signed in to as well.
+    monkeypatch.setattr(settings, "hub_platform_image_prefix", "registry.example.com/hub/")
+    monkeypatch.setattr(settings, "hub_platform_image_tag", versions["meteor-bridge"])
+    assert "make up" in _install(client, organization, headers, device).json()["error"]["message"]
+    registry.push("hub/hub-tb-gateway", versions["meteor-bridge"], "b")
+    assert _install(client, organization, headers, device).status_code == 201
     # The device may pull what it was given.
     images = RegistryImages(db_session, settings, registry)
     assert images._desired_repositories(device, "hub-meteor-bridge") == {"hub/meteor-bridge"}
