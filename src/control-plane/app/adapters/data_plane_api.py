@@ -97,6 +97,21 @@ class DataPlaneHttpApi:
 
         return chunks()
 
+    def metric_catalog(self, *, organization_id: uuid.UUID, body: dict[str, Any]) -> dict[str, Any]:
+        return self._metrics(organization_id, "catalog", body)
+
+    def metrics_query(self, *, organization_id: uuid.UUID, body: dict[str, Any]) -> dict[str, Any]:
+        return self._metrics(organization_id, "query", body)
+
+    def metrics_latest(self, *, organization_id: uuid.UUID, body: dict[str, Any]) -> dict[str, Any]:
+        return self._metrics(organization_id, "latest", body)
+
+    def _metrics(self, organization_id: uuid.UUID, what: str, body: dict[str, Any]) -> dict[str, Any]:
+        path = f"/internal/v1/organizations/{organization_id}/metrics/{what}"
+        result = self._request("POST", path, body, not_supported_ok=True)
+        assert result is not None
+        return result
+
     def write_events(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         result = self._request("POST", "/internal/v1/events", {"events": events})
         assert result is not None

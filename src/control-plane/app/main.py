@@ -33,6 +33,7 @@ from app.core.logging import configure_logging
 from app.core.metrics import BUILD_INFO, MetricsMiddleware, configure_metrics, metrics_enabled, metrics_response
 from app.core.request_id import RequestIdMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
+from app.dashboards.router import router as dashboards_router
 from app.deployments.router import agent_secrets_router, apps_router
 from app.deployments.router import router as deployments_router
 from app.deployments.sweeper import run_sweeper
@@ -157,6 +158,7 @@ def create_app() -> FastAPI:
     application.include_router(applications_router)
     application.include_router(applications_agent_router)
     application.include_router(applications_internal_router)
+    application.include_router(dashboards_router)
     application.include_router(exports_router)
     application.include_router(exports_internal_router)
     application.include_router(rules_router)

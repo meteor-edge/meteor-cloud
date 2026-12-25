@@ -3,6 +3,7 @@ import {
   BellRing,
   BookOpen,
   Building2,
+  ChartSpline,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -17,7 +18,6 @@ import {
   Mail,
   Package,
   Store,
-  Boxes,
   Router,
   Rocket,
   Settings,
@@ -270,9 +270,7 @@ export function Sidebar() {
                 <NavSection
                   icon={Rocket}
                   label="Software"
-                  active={["hub", "artifacts", "images", "deployments", "applications"].some(
-                    isPage,
-                  )}
+                  active={["hub", "artifacts", "images", "deployments"].some(isPage)}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
@@ -290,21 +288,23 @@ export function Sidebar() {
                   <SubLink to={`${orgPath}/deployments`} icon={Send} active={isPage("deployments")}>
                     Deployments
                   </SubLink>
-                  <SubLink
-                    to={`${orgPath}/applications`}
-                    icon={Boxes}
-                    active={isPage("applications")}
-                  >
-                    Applications
-                  </SubLink>
                 </NavSection>
                 <NavSection
                   icon={BellRing}
                   label="Monitoring"
-                  active={["device-health", "alerts", "rules", "channels"].some(isPage)}
+                  active={["dashboards", "device-health", "alerts", "rules", "channels"].some(
+                    isPage,
+                  )}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
+                  <SubLink
+                    to={`${orgPath}/dashboards`}
+                    icon={ChartSpline}
+                    active={isPage("dashboards")}
+                  >
+                    Dashboards
+                  </SubLink>
                   <SubLink
                     to={`${orgPath}/device-health`}
                     icon={Activity}

@@ -9,6 +9,7 @@ import {
 } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
 import { AvailabilityStrip } from "@/components/fleet/DeviceHistoryPanels";
+import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { formatAxisValue, splitSegments, type MetricSpec } from "@/lib/telemetry";
@@ -418,7 +419,7 @@ export function DeviceTelemetryCharts({
       />
 
       {query.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading telemetry…</p>
+        <Loading size="sm" label="Loading telemetry…" />
       ) : query.isError ? (
         <p className="text-sm text-muted-foreground">
           {query.error instanceof ApiError && query.error.code === "telemetry_unavailable"

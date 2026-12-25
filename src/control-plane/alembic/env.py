@@ -17,6 +17,7 @@ from app.authorization import models as authorization_models  # noqa: F401
 from app.connectivity import models as connectivity_models  # noqa: F401
 from app.core.config import get_settings
 from app.core.models import Base
+from app.dashboards import models as dashboard_models  # noqa: F401
 from app.deployments import models as deployment_models  # noqa: F401
 from app.deployments import software_models  # noqa: F401
 from app.device_actions import models as device_action_models  # noqa: F401

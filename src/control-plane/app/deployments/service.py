@@ -17,6 +17,7 @@ from app.applications.models import Application
 from app.applications.service import (
     ApplicationService,
     application_slug_from_spec,
+    application_unavailable,
     default_application_slug,
 )
 from app.artifacts.kinds import host_access_problem, host_needs, stack_host_access
@@ -762,10 +763,7 @@ class DeploymentService:
             return
         if application is None and slug == default_application_slug(artifact.name):
             return
-        raise ValidationAppError(
-            "application_not_found",
-            f"No enabled application named {slug}. Create it under Applications, then deploy again.",
-        )
+        raise application_unavailable(slug, exists=application is not None)
 
     def preview_deployment(
         self, *, actor: User, organization_id: uuid.UUID, payload: DeploymentCreate

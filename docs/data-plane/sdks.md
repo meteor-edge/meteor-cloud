@@ -25,7 +25,7 @@ Every SDK has all of these; the conformance cases check them.
 
 Differences between languages are only in style: Go takes a `context.Context`, TypeScript uses `async`/`await` and `for await`, C++ blocks and throws exceptions. The C++ SDK also polls for commands while the live connection is down.
 
-Each SDK has a heating example (`examples/heating-sim`) that publishes the same readings as the Python one, for checking the App data charts by hand.
+Each SDK has a heating example (`examples/heating-sim`) that publishes the same readings as the Python one, for checking the charts on a device's Data tab by hand.
 
 To show an app's data **in the app itself** (live charts and a CSV export on its own web page), see the container example [`sdk/python/examples/live-dashboard`](../../sdk/python/examples/live-dashboard/README.md): the service reads its data back with `aggregate`, `subscribe` and `query_all` and keeps the token out of the browser.
 

@@ -35,7 +35,7 @@ device’s current desired software. The agent verifies `X-Checksum-SHA256`.
 1. The software must be an [artifact](artifacts.md) first: a Docker image, a stack or a systemd
    unit, under **Software → Artifacts**.
 2. Click **Deploy** on the artifact version, or open **Deployments → Deploy** and choose it.
-3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in. Docker and Compose apps get SDK credentials automatically (`METEORCLOUD_*` and a token file). Stream permissions are on **Software → Applications**.
+3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in. Docker and Compose apps get SDK credentials automatically (`METEORCLOUD_*` and a token file). Stream limits are set [with the API](../data-plane/applications.md#permissions).
 4. **Targets**: devices or groups.
 5. **Review** shows what each device will do. Choose **Immediate**, **Batched** or **Phased**
    ([Rollout strategies](#rollout-strategies)), then click **Deploy**.

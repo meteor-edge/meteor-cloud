@@ -35,6 +35,12 @@ need() { has "$1" || { echo "error: the backup has $2 but the $1 service is not 
 
 [ -f "$SOURCE/postgres.dump" ] && need postgres "a PostgreSQL dump"
 [ -d "$SOURCE/clickhouse" ] && need clickhouse "ClickHouse tables"
+# Events are in ClickHouse. Without its tables in the backup, newer events would stay next to an older database.
+if [ -f "$SOURCE/postgres.dump" ] && [ ! -d "$SOURCE/clickhouse" ] && has clickhouse && [ "${KEEP_CLICKHOUSE:-}" != 1 ]; then
+  echo "error: the backup has no ClickHouse tables, but clickhouse is running (the backup is older than the switch to ClickHouse?)." >&2
+  echo "       Set KEEP_CLICKHOUSE=1 to restore the rest and keep the events ClickHouse has now." >&2
+  exit 1
+fi
 [ -f "$SOURCE/minio.tar.gz" ] && need minio "MinIO data"
 [ -f "$SOURCE/artifacts.tar.gz" ] && need backend "filesystem artifacts"
 

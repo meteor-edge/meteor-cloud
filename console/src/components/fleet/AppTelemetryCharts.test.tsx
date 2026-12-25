@@ -3,11 +3,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as dashboardsApi from "@/api/dashboards";
 import * as appApi from "@/api/fleet/appTelemetry";
 import { ApiError } from "@/api/http";
 import { AppTelemetryCharts } from "@/components/fleet/AppTelemetryCharts";
 import { fieldSpec, formatAxisValue } from "@/lib/telemetry";
 
+vi.mock("@/api/dashboards", () => ({
+  listDashboards: vi.fn(),
+  getDashboard: vi.fn(),
+  createDashboard: vi.fn(),
+  updateDashboard: vi.fn(),
+}));
 vi.mock("@/api/fleet/appTelemetry", () => ({
   getDeviceAppStreams: vi.fn(),
   getDeviceAppTelemetry: vi.fn(),
@@ -35,12 +42,17 @@ function stream(overrides: Partial<appApi.AppStream> = {}): appApi.AppStream {
   };
 }
 
-function renderCharts() {
+function renderCharts(canManageDashboards = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <MemoryRouter>
       <QueryClientProvider client={client}>
-        <AppTelemetryCharts token="t" organizationId="org" deviceId="dev" />
+        <AppTelemetryCharts
+          token="t"
+          organizationId="org"
+          deviceId="dev"
+          canManageDashboards={canManageDashboards}
+        />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -83,6 +95,10 @@ describe("AppTelemetryCharts", () => {
     expect(
       screen.getByRole("region", { name: "Removed app · energy.metrics" }),
     ).toBeInTheDocument();
+    // Only the newest stream is open: the others load when asked for.
+    await screen.findByRole("img", { name: /soc_percent over the last 24h/ });
+    expect(appApi.getDeviceAppTelemetry).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /Removed app/, expanded: false }));
     await waitFor(() =>
       expect(
         screen.getAllByRole("img", {
@@ -123,6 +139,10 @@ describe("AppTelemetryCharts", () => {
     await waitFor(() =>
       expect(appApi.getDeviceAppStreams).toHaveBeenLastCalledWith("t", "org", "dev", "7d"),
     );
+    // What the person opened stays open.
+    expect(
+      await screen.findByRole("button", { name: /Removed app/, expanded: true }),
+    ).toBeInTheDocument();
   });
 
   it("caps charts per stream and says how many fields are left out", async () => {
@@ -323,5 +343,111 @@ describe("fieldSpec", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
     click.mockRestore();
+  });
+});
+
+describe("adding a chart to a dashboard", () => {
+  const dashboard: dashboardsApi.Dashboard = {
+    id: "dash-1",
+    organization_id: "org",
+    name: "Energy",
+    panels: [],
+    default_device_id: null,
+    version: 3,
+    created_at: start,
+    updated_at: start,
+  };
+  const metric = {
+    source: "app",
+    application_id: "app-1",
+    stream: "energy.metrics",
+    name: "soc_percent",
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
+      device_id: "dev",
+      range: "24h",
+      since: start,
+      streams: [stream()],
+      more_streams: 0,
+    });
+    vi.mocked(appApi.getDeviceAppTelemetry).mockResolvedValue({
+      device_id: "dev",
+      application_id: "app-1",
+      stream: "energy.metrics",
+      range: "24h",
+      start,
+      end,
+      bucket_seconds: 60,
+      series: [],
+    });
+  });
+  afterEach(cleanup);
+
+  const add = async () =>
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Add energy.metrics soc_percent to a dashboard",
+      }),
+    );
+
+  it("appends to an existing dashboard, also when someone saved in between", async () => {
+    vi.mocked(dashboardsApi.listDashboards).mockResolvedValue([
+      { id: "dash-1", name: "Energy", panel_count: 1, updated_at: start, updated_by_name: null },
+      { id: "dash-2", name: "Full", panel_count: 30, updated_at: start, updated_by_name: null },
+    ]);
+    vi.mocked(dashboardsApi.getDashboard)
+      .mockResolvedValueOnce(dashboard)
+      .mockResolvedValueOnce({ ...dashboard, version: 4 });
+    vi.mocked(dashboardsApi.updateDashboard)
+      .mockRejectedValueOnce(new ApiError(409, "dashboard_changed", "changed"))
+      .mockResolvedValueOnce(dashboard);
+    renderCharts(true);
+    await add();
+    expect(await screen.findByRole("radio", { name: /Full/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: /Energy/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("link", { name: "Open dashboard" })).toHaveAttribute(
+      "href",
+      "/organizations/org/dashboards/dash-1?device=dev",
+    );
+    expect(dashboardsApi.updateDashboard).toHaveBeenLastCalledWith(
+      "t",
+      "org",
+      "dash-1",
+      expect.objectContaining({
+        version: 4,
+        panels: [expect.objectContaining({ metrics: [metric], type: "line" })],
+      }),
+    );
+  });
+
+  it("makes a new dashboard when there is none", async () => {
+    vi.mocked(dashboardsApi.listDashboards).mockResolvedValue([]);
+    vi.mocked(dashboardsApi.createDashboard).mockResolvedValue(dashboard);
+    renderCharts(true);
+    await add();
+    fireEvent.change(await screen.findByLabelText("Name of the new dashboard"), {
+      target: { value: "Energy" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await screen.findByRole("link", { name: "Open dashboard" });
+    expect(dashboardsApi.createDashboard).toHaveBeenCalledWith(
+      "t",
+      "org",
+      expect.objectContaining({ name: "Energy", default_device_id: "dev" }),
+    );
+    expect(
+      screen.getByRole("link", { name: "Create dashboard from this device", hidden: true }),
+    ).toHaveAttribute("href", "/organizations/org/dashboards?new=1&device=dev");
+  });
+
+  it("is not offered without the permission", async () => {
+    renderCharts();
+    await screen.findByRole("link", { name: /Create alert on energy.metrics soc_percent/ });
+    expect(screen.queryByRole("button", { name: /to a dashboard/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Create dashboard/ })).not.toBeInTheDocument();
   });
 });

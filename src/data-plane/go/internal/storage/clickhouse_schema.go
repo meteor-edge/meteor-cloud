@@ -39,8 +39,12 @@ import (
 //
 // Version 4 adds export_hold: how far data exports got, so retention keeps app
 // events until they are exported (clickhouse_export.go).
+//
+// Version 5 adds metric_latest, the newest value of every metric per device, with
+// a view on device_metrics and one on app_metrics. The retention job adds the
+// metrics stored before it (clickhouse_metric_latest.go).
 
-const clickhouseSchemaVersion = 4
+const clickhouseSchemaVersion = 5
 
 // retentionClassExpr is StreamClass in SQL. It is only the column default, for
 // rows copied by a migration: InsertEvents sets the class itself, so changing
@@ -224,6 +228,14 @@ func (c *ClickHouse) migrate(ctx context.Context, from int) error {
 			return fmt.Errorf("schema version 4: %w", err)
 		}
 		if err := c.exec(ctx, "INSERT INTO "+c.database+".schema_migrations (version, applied_at) VALUES (4, now64(6))", nil, nil); err != nil {
+			return err
+		}
+	}
+	if from < 5 {
+		if err := c.migrateToV5(ctx); err != nil {
+			return fmt.Errorf("schema version 5: %w", err)
+		}
+		if err := c.exec(ctx, "INSERT INTO "+c.database+".schema_migrations (version, applied_at) VALUES (5, now64(6))", nil, nil); err != nil {
 			return err
 		}
 	}
@@ -436,7 +448,14 @@ func (c *ClickHouse) Expire(ctx context.Context, r Retention, now time.Time) (Ex
 			ferr = fmt.Errorf("app metrics history: %w", ferr)
 		}
 	}
-	return res, errors.Join(rerr, herr, err, ferr)
+	lerr := c.fillMetricLatest(ctx, now)
+	if lerr == nil {
+		lerr = c.expireMetricLatest(ctx, r, now)
+	}
+	if lerr != nil {
+		lerr = fmt.Errorf("metric catalog: %w", lerr)
+	}
+	return res, errors.Join(rerr, herr, err, ferr, lerr)
 }
 
 // dropExpired drops the expired partitions. A raw metrics partition goes only

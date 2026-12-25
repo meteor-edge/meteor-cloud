@@ -9,6 +9,7 @@ import { PastProblems } from "@/components/health/PastProblems";
 import { ServiceStatusBadge } from "@/components/health/ServiceStatusBadge";
 import { UptimeBar } from "@/components/health/UptimeBar";
 import { byUrgency, isBroken, useSystemHealth } from "@/components/health/useSystemHealth";
+import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { fetchHealth } from "@/lib/api";
@@ -81,7 +82,7 @@ function SystemHealth({ token }: { token: string }) {
           </p>
         </div>
       ) : health.isLoading ? (
-        <p className="text-muted-foreground">Checking services…</p>
+        <Loading label="Checking services…" />
       ) : health.isError ? (
         <div role="alert" className="rounded-lg border border-ember bg-card p-6">
           <p className="font-semibold text-foreground">The services could not be checked</p>

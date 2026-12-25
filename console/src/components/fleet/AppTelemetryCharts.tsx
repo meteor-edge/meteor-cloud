@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import type { MetricRef } from "@/api/dashboards";
 import {
   getDeviceAppStreams,
   getDeviceAppTelemetry,
@@ -9,11 +11,15 @@ import {
 } from "@/api/fleet/appTelemetry";
 import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
+import { AddToDashboardDialog } from "@/components/dashboards/AddToDashboardDialog";
 import { AppDataDownload } from "@/components/fleet/AppDataDownload";
 import { MetricChart, RangePicker } from "@/components/fleet/DeviceTelemetryCharts";
+import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { createAlertLink, fieldSpec } from "@/lib/telemetry";
+import { cn } from "@/lib/utils";
 
 /** The control plane serves at most this many fields per request. */
 const MAX_CHARTS_PER_STREAM = 16;
@@ -37,12 +43,19 @@ function StreamCharts({
   deviceId,
   stream,
   range,
+  open,
+  onToggle,
+  onAdd,
 }: {
   token: string;
   organizationId: string;
   deviceId: string;
   stream: AppStream;
   range: TelemetryRange;
+  /** A closed stream loads nothing. */
+  open: boolean;
+  onToggle: () => void;
+  onAdd?: (metric: MetricRef) => void;
 }) {
   const fields = stream.fields.slice(0, MAX_CHARTS_PER_STREAM);
   const hidden = stream.fields.length - fields.length + stream.more_fields;
@@ -64,7 +77,7 @@ function StreamCharts({
         fields,
         range,
       }),
-    enabled: fields.length > 0,
+    enabled: open && fields.length > 0,
     refetchInterval: range === "1h" ? 60_000 : 300_000,
     retry,
   });
@@ -89,16 +102,28 @@ function StreamCharts({
       aria-label={`${stream.application_name} · ${stream.stream}`}
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-foreground">
-          {stream.application_name}
-          <span className="font-normal text-muted-foreground"> · </span>
-          <code className="text-sm font-medium">{stream.stream}</code>
+        <h3 className="min-w-0 text-sm font-semibold text-foreground">
+          <button
+            type="button"
+            className="flex max-w-full items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-expanded={open}
+            onClick={onToggle}
+          >
+            <ChevronRight
+              className={cn("h-4 w-4 shrink-0 transition-transform", open && "rotate-90")}
+              aria-hidden
+            />
+            <span className="truncate" title={`${stream.application_name} · ${stream.stream}`}>
+              {stream.application_name}
+              <span className="text-xs font-normal text-muted-foreground"> · {stream.stream}</span>
+            </span>
+          </button>
         </h3>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-muted-foreground">
             Last data {new Date(stream.last_seen).toLocaleString()}
           </span>
-          {fields.length > 0 ? (
+          {open && fields.length > 0 ? (
             <AppDataDownload
               token={token}
               organizationId={organizationId}
@@ -110,10 +135,10 @@ function StreamCharts({
           ) : null}
         </div>
       </header>
-      {fields.length === 0 ? (
+      {!open ? null : fields.length === 0 ? (
         <p className="text-sm text-muted-foreground">This stream has no numeric fields to chart.</p>
       ) : query.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading size="sm" />
       ) : query.isError ? (
         <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>
       ) : data ? (
@@ -138,6 +163,23 @@ function StreamCharts({
                   >
                     Create alert
                   </Link>
+                  {onAdd && (
+                    <button
+                      type="button"
+                      className="text-xs text-meteor-cyan hover:underline"
+                      aria-label={`Add ${stream.stream} ${field} to a dashboard`}
+                      onClick={() =>
+                        onAdd({
+                          source: "app",
+                          application_id: stream.application_id,
+                          stream: stream.stream,
+                          name: field,
+                        })
+                      }
+                    >
+                      Add to dashboard
+                    </button>
+                  )}
                   <label className="flex items-center gap-1 text-xs text-muted-foreground">
                     <input
                       type="checkbox"
@@ -153,7 +195,7 @@ function StreamCharts({
           })}
         </div>
       ) : null}
-      {hidden > 0 ? (
+      {open && hidden > 0 ? (
         <p className="text-xs text-muted-foreground">
           {hidden} more field{hidden === 1 ? "" : "s"} not shown. Charts show the {fields.length}{" "}
           most recently sent.
@@ -168,11 +210,16 @@ export function AppTelemetryCharts({
   token,
   organizationId,
   deviceId,
+  canManageDashboards = false,
 }: {
   token: string;
   organizationId: string;
   deviceId: string;
+  canManageDashboards?: boolean;
 }) {
+  // Kept here so that a new range or a refresh leaves open what the person opened.
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const [adding, setAdding] = useState<MetricRef | null>(null);
   const [range, setRange] = useState<TelemetryRange>("24h");
   const query = useQuery({
     queryKey: ["device-app-streams", organizationId, deviceId, range, token],
@@ -196,11 +243,18 @@ export function AppTelemetryCharts({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-meteor-cyan">
-            App data
+            Data
           </p>
-          <h2 className="mt-1 text-base font-semibold text-foreground">Application streams</h2>
+          <h2 className="mt-1 text-base font-semibold text-foreground">What apps on it report</h2>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {canManageDashboards && data && data.streams.length > 0 && (
+            <Button asChild size="sm" variant="secondary">
+              <Link to={`/organizations/${organizationId}/dashboards?new=1&device=${deviceId}`}>
+                Create dashboard from this device
+              </Link>
+            </Button>
+          )}
           <RefreshButton
             label="Refresh app data"
             spinning={refreshing}
@@ -211,7 +265,7 @@ export function AppTelemetryCharts({
       </div>
 
       {query.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading app data…</p>
+        <Loading size="sm" label="Loading app data…" />
       ) : query.isError ? (
         <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>
       ) : data && data.streams.length === 0 ? (
@@ -227,16 +281,23 @@ export function AppTelemetryCharts({
         </div>
       ) : data ? (
         <div className="space-y-4">
-          {data.streams.map((stream) => (
-            <StreamCharts
-              key={`${stream.application_id}/${stream.stream}`}
-              token={token}
-              organizationId={organizationId}
-              deviceId={deviceId}
-              stream={stream}
-              range={range}
-            />
-          ))}
+          {data.streams.map((stream, index) => {
+            const key = `${stream.application_id}/${stream.stream}`;
+            const open = opened[key] ?? index === 0;
+            return (
+              <StreamCharts
+                key={key}
+                token={token}
+                organizationId={organizationId}
+                deviceId={deviceId}
+                stream={stream}
+                range={range}
+                open={open}
+                onToggle={() => setOpened((current) => ({ ...current, [key]: !open }))}
+                onAdd={canManageDashboards ? setAdding : undefined}
+              />
+            );
+          })}
           {data.more_streams > 0 ? (
             <p className="text-xs text-muted-foreground">
               {data.more_streams} older stream{data.more_streams === 1 ? "" : "s"} not shown.
@@ -244,6 +305,16 @@ export function AppTelemetryCharts({
           ) : null}
         </div>
       ) : null}
+      {adding && (
+        <AddToDashboardDialog
+          token={token}
+          organizationId={organizationId}
+          deviceId={deviceId}
+          metric={adding}
+          label={adding.name}
+          onClose={() => setAdding(null)}
+        />
+      )}
     </div>
   );
 }

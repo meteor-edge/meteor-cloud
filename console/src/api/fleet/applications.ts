@@ -21,36 +21,32 @@ export type Application = {
   permissions: ApplicationPermissions;
 };
 
-export type ApplicationCreate = {
-  slug: string;
-  name: string;
-  description?: string | null;
-  permissions?: ApplicationPermissions;
-};
-
 export function listApplications(token: string, organizationId: string): Promise<Application[]> {
   return apiRequest<Application[]>(`/api/v1/organizations/${organizationId}/applications`, {
     token,
   });
 }
 
-export function createApplication(
+/** `other_artifacts`: other apps on devices that run as the same application. */
+export type ArtifactApplication = Application & { other_artifacts: string[] };
+
+/** The applications an artifact runs as, in any version. Empty: never deployed, or it needs none. */
+export function listArtifactApplications(
   token: string,
   organizationId: string,
-  body: ApplicationCreate,
-): Promise<Application> {
-  return apiRequest<Application>(`/api/v1/organizations/${organizationId}/applications`, {
-    token,
-    method: "POST",
-    body,
-  });
+  artifactId: string,
+): Promise<ArtifactApplication[]> {
+  return apiRequest<ArtifactApplication[]>(
+    `/api/v1/organizations/${organizationId}/applications/by-artifact/${artifactId}`,
+    { token },
+  );
 }
 
 export function updateApplication(
   token: string,
   organizationId: string,
   applicationId: string,
-  body: { enabled?: boolean; name?: string; permissions?: ApplicationPermissions },
+  body: { enabled: boolean },
 ): Promise<Application> {
   return apiRequest<Application>(
     `/api/v1/organizations/${organizationId}/applications/${applicationId}`,

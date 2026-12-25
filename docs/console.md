@@ -35,7 +35,8 @@ If you add a third-party script or font to the console, extend the CSP in `nginx
 ## Fleet UI
 
 - **Public app addresses** — on a device's page, under its public URLs; a deployed app's address also appears as a link in the device's software list once it is ready. The address is a name plus the device's public ID (`shop-k7m2x.<domain>`): the name starts as the app's name and you can change it. Checked for availability as you type. Create from a device page or optionally when deploying to a single device. See [Endpoints](fleet/endpoints.md).
-- **Device → App data** — charts of the numbers that apps on the device publish to their own streams with the SDK, one card per app and stream, one chart per numeric field (up to 16 per stream), same ranges as device telemetry (`application.read`). Needs the data API with ClickHouse. *Create alert* under a chart opens the rule editor for that app, stream and field. *Download CSV* saves the raw values of the ticked fields in the chosen range (one row per message, at most 1,000,000); the calendar button next to it downloads between two dates instead, at most 31 days. See [Device telemetry](data-plane/device-telemetry.md#app-data).
+- **Monitoring → Dashboards** — the metrics you choose from devices and apps on one page, shared with the organization. The device and time range are in the address, so a link opens the same view. See [Dashboards](dashboards.md).
+- **Device → Data** — the numbers that apps on the device publish to their own streams with the SDK. The app with the newest data is open; open the others to load them. One card per app and stream, one chart per numeric field (up to 16 per stream), same ranges as device telemetry (`application.read`). Needs the data API with ClickHouse. *Create alert* under a chart opens the rule editor for that app, stream and field; *Add to dashboard* puts it on a [dashboard](dashboards.md), and *Create dashboard from this device* builds one from everything it reports. *Download CSV* saves the raw values of the ticked fields in the chosen range (one row per message, at most 1,000,000); the calendar button next to it downloads between two dates instead, at most 31 days. See [Device telemetry](data-plane/device-telemetry.md#app-data).
 - **Device → Terminal** — browser SSH over WireGuard (`device.shell`). See [Connectivity](fleet/connectivity.md).
 - **Device → Software → a workload** — what runs, health history, its logs, and restart, stop and start (`software.manage`). See [Software on a device](fleet/software.md).
 - **Device → Logs** — follow and search systemd, Docker, nginx and journal logs over WireGuard (`device.logs`). See [Device logs](fleet/logs.md).
@@ -59,7 +60,7 @@ is back; use an outside uptime check on `/api/v1/health` to know at once.
 **Images** lists the organization's container images ([registry](registry.md)); **Run** on a tag opens
 the [Run an app](registry.md#run-an-app) sheet. The same sheet is on a device's Software tab.
 
-**Software → Applications** lists the identity each SDK app runs as and its stream permissions. Docker and Compose Deploys bind that identity automatically. See [Applications and credentials](data-plane/applications.md).
+An app's page under **Software → Artifacts** has a **Connection to MeteorCloud** switch once the app was deployed. **Turn off** stops it sending data and receiving commands on every device, and blocks new Deploys of it until you turn it on again. The identity behind it is created by the Deploy; everything else about it is in the API. See [Applications and credentials](data-plane/applications.md).
 
 **Settings → Data export** — owners and admins add an S3 bucket; MeteorCloud then writes hourly
 Parquet files of application data. See [Data exports](data-plane/exports.md).

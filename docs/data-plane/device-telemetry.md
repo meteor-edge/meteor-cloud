@@ -112,6 +112,38 @@ GET /internal/v1/organizations/{org}/devices/{device}/app-metrics.csv
 
 **Download** (`app-metrics.csv`, console *Download CSV*, control plane `GET /api/v1/organizations/{org}/devices/{id}/app-telemetry.csv?application_id&stream&fields&range`, or `&start&end` (RFC 3339 with a UTC offset) instead of `range`): the raw values, not buckets. Header row, then one row per event that sent at least one of the chosen fields, in time order: `time` (UTC, `2026-12-21 06:00:00.000000`), then one column per field (a field named `time` becomes `field_time`), empty where that event did not send the field. At most 31 days and 1,000,000 rows; more answers `413 too_many_rows` before any byte is sent. For whole streams on a schedule use [data exports](exports.md).
 
+## Metric catalog
+
+`metric_latest` (ClickHouse schema version 5) keeps one row per metric and device with its newest time and value, filled by a view on `device_metrics` and one on `app_metrics`. It answers "which metrics exist" without scanning the history:
+
+```http
+POST /internal/v1/organizations/{org}/metrics/catalog
+{"device_ids": ["<uuid>"], "since": "2026-12-18T00:00:00Z", "search": "motor temp"}
+```
+
+- `since` defaults to 7 days ago and goes back at most 90 days. Every word of `search` must appear in the metric name, stream or application slug.
+- `device_ids` is optional. The control plane sends the devices the caller may read when that is not the whole organization.
+- After upgrading, devices that still report appear with their next message. The hourly retention job adds the metrics of the last 35 days once.
+- A metric leaves the catalog when its newest value is older than the retention of its data (`DATAPLANE_RETENTION_METRICS_DAYS`, `DATAPLANE_RETENTION_APP_DAYS`).
+
+## Several devices at once
+
+Dashboard panels read several metrics on several devices with one request:
+
+```http
+POST /internal/v1/organizations/{org}/metrics/query
+{"device_ids": ["<uuid>", "<uuid>"],
+ "metrics": [{"source": "device", "name": "cpu_percent"},
+             {"source": "app", "application_id": "<uuid>", "stream": "press.metrics", "name": "motor_temp_c"}],
+ "start": "...", "end": "...", "bucket": "15m", "combine": false}
+
+POST /internal/v1/organizations/{org}/metrics/latest
+{"device_ids": ["<uuid>"], "metrics": [...], "since": "..."}
+```
+
+- `query` answers one series per metric and device that has data, at most 20 (devices times metrics). With `combine` it answers one series per metric over all devices: `avg` is the mean of the devices' averages, so a device that reports more often does not count more, and `min` and `max` are the lowest and highest value of any device.
+- `latest` answers the newest value of each metric on each device from `metric_latest`, leaving out values older than `since`. Its cost depends on the number of devices, not on the range.
+
 ## Requirements
 
 The history needs the NATS device path and ClickHouse: Compose profiles `nats` and `clickhouse` (plus `data-api`), Ansible `nats_enabled: true` and `dataplane_storage: clickhouse`, or Helm `nats.enabled`, `clickhouse.enabled` and `dataApi.enabled`. `make aws-up` turns those on when `services.mqtt.enabled` is true (the example configuration). Helm leaves them off. See [device event path](jetstream.md#deploy).

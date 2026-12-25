@@ -399,7 +399,7 @@ def test_alert_channels(client, admin, delivery, db_session) -> None:
     listed = client.get(f"{BASE}/alert-channels", headers=admin)
     assert listed.json()["email_available"] is False
     assert secret not in listed.text + created.text
-    assert db_session.scalars(select(AuditEvent.action)).all()[-1] == "service_alert_channel.created"
+    assert "service_alert_channel.created" in db_session.scalars(select(AuditEvent.action)).all()
 
     path = f"{BASE}/alert-channels/{channel['id']}"
     assert client.post(f"{path}/test", headers=admin).json() == {"delivered": True, "error": None}

@@ -99,7 +99,7 @@ data:
   HEALTH_NATS_URL: {{ printf "http://%s-nats:8222" $fullname | quote }}
   HEALTH_DEVICE_INGEST_URL: {{ printf "http://%s-device-ingest:8093" $fullname | quote }}
   HEALTH_CLICKHOUSE_WRITER_URL: {{ printf "http://%s-clickhouse-writer:8095" $fullname | quote }}
-  HEALTH_RULE_PROCESSOR_URL: {{ printf "http://%s-rule-processor:8094" $fullname | quote }}
+  HEALTH_RULE_PROCESSOR_URL: {{ printf "http://%s-rule-processor-ops:8094" $fullname | quote }}
   {{- if and .Values.dataApi.enabled .Values.dataApi.appEventsNats }}
   RULES_APP_EVENTS: "true"
   {{- end }}

@@ -203,6 +203,21 @@ spec:
     - name: api
       port: 8095
       targetPort: api
+---
+# Readiness for the System health page. Private: never on the ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-rule-processor-ops
+  labels:
+    {{- include "meteorcloud.componentLabels" (dict "ctx" . "component" "rule-processor") | nindent 4 }}
+spec:
+  type: ClusterIP
+  # An instance that is not ready must still answer the page.
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "meteorcloud.selectorLabels" (dict "ctx" . "component" "rule-processor") | nindent 4 }}
+  ports:
     - name: ops
       port: 8094
       targetPort: ops
