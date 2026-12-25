@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -7,7 +7,7 @@ import type { Metric } from "@/api/rules";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-import { formatNumber, useDebounced } from "./shared";
+import { DEVICE_ITSELF, formatNumber, useDebounced } from "./shared";
 
 const FIELD = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 
@@ -22,9 +22,18 @@ export type AppMetrics = {
   organizationId: string;
   deviceId?: string;
   groupId?: string;
-  /** Only this app and these streams: the conditions of a rule read the same data. */
+  /** Only this app and these streams: all conditions of a rule read the same data. */
   only?: { application_id: string; streams: string[] };
 };
+
+const words = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
+const matches = (m: MetricOption, search: string[]) => {
+  const text =
+    `${m.field} ${m.label} ${m.group} ${m.description} ${m.app?.name ?? ""}`.toLowerCase();
+  return search.every((w) => text.includes(w));
+};
+const sourceKey = (m: MetricOption) =>
+  m.app ? `${m.app.application_id} ${m.app.stream}` : "device";
 
 /** What apps of the chosen devices report, searched on the server. */
 function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boolean) {
@@ -44,7 +53,9 @@ function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boole
     placeholderData: (previous) => previous,
     retry: false,
   });
-  const list: MetricOption[] = (query.data?.metrics ?? []).flatMap((m) =>
+  const loading =
+    Boolean(apps && open) && (query.isPlaceholderData || query.isLoading || term !== search.trim());
+  const all: MetricOption[] = (query.data?.metrics ?? []).flatMap((m) =>
     m.source !== "app" || !m.application_id || (apps?.only && !apps.only.streams.includes(m.stream))
       ? []
       : [
@@ -68,11 +79,11 @@ function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boole
         ],
   );
   return {
-    list,
-    // Also while the list still answers the words typed before.
-    loading:
-      Boolean(apps && open) &&
-      (query.isPlaceholderData || query.isLoading || term !== search.trim()),
+    // While the list still answers the words typed before, only what fits the new ones.
+    list: loading ? all.filter((m) => matches(m, words(search))) : all,
+    loading,
+    /** Nothing is known yet, not even for earlier words. */
+    first: Boolean(apps && open) && query.isLoading,
     failed: query.isError,
     more: query.data?.more ?? 0,
   };
@@ -89,12 +100,36 @@ function range(metric: Metric, narrowed: boolean): string {
   return `${devices} · now ${low === high ? low : `${low} – ${high}`}`;
 }
 
-/** Search box over every metric rules can use; any field name can also be typed. */
+const optionKey = (m: MetricOption) => `${sourceKey(m)} ${m.field}`;
+const CUSTOM = "custom";
+/** The device as a source: any of its readings stands for it. */
+const deviceItself = (metrics: Metric[]): MetricOption => ({
+  field: metrics[0]?.field ?? "cpu_percent",
+  label: DEVICE_ITSELF,
+  unit: "",
+  group: "",
+  description: "",
+  suggested_operator: "gt",
+  suggested_value: 80,
+  devices: 1,
+  min: null,
+  max: null,
+});
+
+const PLACES = [
+  { id: "all", label: "All" },
+  { id: "apps", label: "Apps" },
+  { id: "device", label: "Device" },
+] as const;
+
+/** Search box over everything the devices and their apps have sent, grouped by where it comes from. */
 export function MetricPicker({
   metrics,
   apps,
   value,
   valueLabel,
+  sources,
+  note,
   onChange,
   label,
   disabled,
@@ -105,6 +140,10 @@ export function MetricPicker({
   value: string;
   /** The chosen metric's name, where metrics does not hold it. */
   valueLabel?: string;
+  /** Pick where data comes from (the device or an app's stream) instead of one number. */
+  sources?: boolean;
+  /** Why something may be missing from the list. */
+  note?: string;
   onChange: (field: string, metric?: MetricOption) => void;
   label: string;
   disabled?: boolean;
@@ -113,7 +152,8 @@ export function MetricPicker({
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [cursor, setCursor] = useState(0);
+  const [marked, setMarked] = useState("");
+  const [place, setPlace] = useState<(typeof PLACES)[number]["id"]>("all");
   const shown = valueLabel ?? metrics.find((m) => m.field === value)?.label ?? value;
 
   useEffect(() => {
@@ -125,25 +165,44 @@ export function MetricPicker({
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
 
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const appMetrics = useAppMetrics(apps, search, open);
-  const own: MetricOption[] = metrics
-    .filter((m) => {
-      const text = `${m.field} ${m.label} ${m.group} ${m.description}`.toLowerCase();
-      return words.every((w) => text.includes(w));
-    })
-    // Metrics devices report come first.
-    .sort((a, b) => Number(b.devices > 0) - Number(a.devices > 0));
-  // App metrics go before readings that no device sends.
-  const reported = own.filter((m) => m.devices > 0);
-  const found = [
-    ...reported,
-    ...(appMetrics.loading ? [] : appMetrics.list),
-    ...own.filter((m) => m.devices === 0),
-  ].slice(0, 200);
+  const filters = Boolean(apps && !apps.only && !sources);
+  const shownPlace = filters ? place : "all"; // a filter that is not on screen hides nothing
+  const term = words(search);
+  const own: MetricOption[] = sources
+    ? [deviceItself(metrics)].filter((m) => matches(m, term))
+    : metrics
+        .filter((m) => matches(m, term))
+        // Metrics devices report come first.
+        .sort((a, b) => Number(b.devices > 0) - Number(a.devices > 0));
+  const byPlace: MetricOption[] = [
+    ...(shownPlace === "device" ? [] : appMetrics.list),
+    // Not before the first app metrics are there: they go above, and would move these.
+    ...(shownPlace === "apps" || (shownPlace === "all" && appMetrics.first) ? [] : own),
+  ];
+  // One block for each app stream, in the order the server found them, then the device.
+  const blocks = new Map<string, MetricOption[]>();
+  for (const m of byPlace) blocks.set(sourceKey(m), [...(blocks.get(sourceKey(m)) ?? []), m]);
+  const found = [...blocks.values()].flatMap((b) => (sources ? b.slice(0, 1) : b)).slice(0, 300);
   const custom = search.trim();
+  // For a number nothing has sent yet.
   const offerCustom =
-    FIELD.test(custom) && !appMetrics.loading && !found.some((m) => m.field === custom);
+    !sources &&
+    shownPlace === "all" &&
+    FIELD.test(custom) &&
+    !appMetrics.loading &&
+    !found.some((m) => m.field === custom);
+  // The marked option stays marked when others arrive around it.
+  const cursor = Math.max(
+    0,
+    marked === CUSTOM ? found.length : found.findIndex((m) => optionKey(m) === marked),
+  );
+  const mark = (index: number) => {
+    const last = found.length - 1 + Number(offerCustom);
+    const next = Math.min(Math.max(index, 0), last);
+    setMarked(found[next] ? optionKey(found[next]) : offerCustom ? CUSTOM : "");
+  };
+  const narrowed = Boolean(apps?.deviceId || apps?.groupId);
 
   const choose = (field: string, metric?: MetricOption) => {
     onChange(field, metric);
@@ -152,42 +211,47 @@ export function MetricPicker({
   };
 
   return (
-    <div className="relative" ref={root}>
+    <div
+      className="relative"
+      ref={root}
+      onBlur={(event) => {
+        if (!root.current?.contains(event.relatedTarget as Node)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setOpen(false);
+      }}
+    >
       <Input
         role="combobox"
         aria-label={label}
         aria-expanded={open}
         aria-controls={`${id}-list`}
         aria-autocomplete="list"
-        aria-activedescendant={open && found[cursor] ? `${id}-${cursor}` : undefined}
-        disabled={disabled}
-        placeholder={
-          metrics.length || apps ? "Search metrics…" : "Type a field, e.g. temperature_c"
+        aria-activedescendant={
+          open && (found[cursor] || offerCustom) ? `${id}-${cursor}` : undefined
         }
+        disabled={disabled}
+        placeholder={sources ? "Search apps…" : "Search metrics, for example power"}
         value={open ? search : shown}
         onFocus={() => {
           setOpen(true);
           setSearch("");
-          setCursor(0);
-        }}
-        onBlur={(event) => {
-          if (!root.current?.contains(event.relatedTarget as Node)) setOpen(false);
+          setMarked("");
         }}
         onChange={(event) => {
           setSearch(event.target.value);
           setOpen(true);
-          setCursor(0);
+          setMarked("");
         }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setOpen(false);
           if (event.key === "ArrowDown") {
             event.preventDefault();
             setOpen(true);
-            setCursor((c) => Math.min(c + 1, found.length - 1));
+            mark(cursor + 1);
           }
           if (event.key === "ArrowUp") {
             event.preventDefault();
-            setCursor((c) => Math.max(c - 1, 0));
+            mark(cursor - 1);
           }
           if (event.key === "Enter" && open) {
             event.preventDefault();
@@ -197,64 +261,133 @@ export function MetricPicker({
         }}
       />
       {open && (
-        <ul
-          id={`${id}-list`}
-          role="listbox"
-          aria-label={`${label} options`}
-          className="absolute z-30 mt-1 max-h-72 w-full min-w-80 overflow-y-auto rounded-md border border-border bg-background shadow-lg"
-        >
-          {found.map((metric, index) => (
-            <li
-              key={metric.app ? Object.values(metric.app).join(" ") + metric.field : metric.field}
-              id={`${id}-${index}`}
-              role="option"
-              aria-selected={metric.field === value}
-              className={cn(
-                "cursor-pointer px-3 py-2 text-sm",
-                index === cursor ? "bg-secondary" : "hover:bg-secondary",
-                metric.devices === 0 && "text-muted-foreground",
-              )}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => choose(metric.field, metric)}
+        <div className="absolute z-30 mt-1 w-full min-w-72 overflow-hidden rounded-md border border-border bg-background shadow-lg sm:min-w-96">
+          {filters && (
+            <div
+              role="group"
+              aria-label="Show metrics of"
+              className="flex gap-1 border-b border-border p-1.5"
             >
-              <div className="flex justify-between gap-2">
-                <span className="font-medium">{metric.label}</span>
-                <span className="text-xs text-muted-foreground">{metric.group}</span>
-              </div>
-              <div className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground">
-                <code className="min-w-0 truncate">
-                  {metric.app ? `${metric.app.stream} · ${metric.field}` : metric.field}
-                </code>
-                <span>{range(metric, Boolean(apps?.deviceId || apps?.groupId))}</span>
-              </div>
-            </li>
-          ))}
-          {offerCustom && (
-            <li
-              role="option"
-              aria-selected={false}
-              className="cursor-pointer px-3 py-2 text-sm hover:bg-secondary"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => choose(custom)}
-            >
-              Use field <code>{custom}</code>
-            </li>
+              {PLACES.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={shownPlace === p.id}
+                  className={cn(
+                    "rounded px-2.5 py-1 text-xs font-medium",
+                    shownPlace === p.id
+                      ? "bg-secondary text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  // The search box keeps the focus.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setPlace(p.id);
+                    setMarked("");
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
           )}
-          {appMetrics.loading && (
-            <li className="px-3 py-2 text-sm text-muted-foreground">Loading app metrics…</li>
+          <ul
+            id={`${id}-list`}
+            role="listbox"
+            aria-label={`${label} options`}
+            className="max-h-72 overflow-y-auto pb-1"
+          >
+            {found.map((metric, index) => {
+              const first = index === 0 || sourceKey(found[index - 1]) !== sourceKey(metric);
+              const unused = metric.devices === 0;
+              return (
+                <Fragment key={optionKey(metric)}>
+                  {first && !sources && (
+                    <li
+                      role="presentation"
+                      className="flex min-w-0 items-baseline gap-2 px-3 pb-1 pt-2.5 text-xs"
+                    >
+                      <span className="shrink-0 font-semibold">{metric.app?.name ?? "Device"}</span>
+                      {metric.app && (
+                        <span className="truncate text-muted-foreground" title={metric.app.stream}>
+                          {metric.app.stream}
+                        </span>
+                      )}
+                    </li>
+                  )}
+                  <li
+                    id={`${id}-${index}`}
+                    role="option"
+                    aria-selected={!sources && metric.field === value}
+                    title={sources ? undefined : metric.field}
+                    className={cn(
+                      "flex cursor-pointer items-baseline justify-between gap-3 px-3 py-1.5 text-sm",
+                      index === cursor ? "bg-secondary" : "hover:bg-secondary",
+                      unused && "text-muted-foreground",
+                    )}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => choose(metric.field, metric)}
+                  >
+                    {sources ? (
+                      <>
+                        <span className="shrink-0">{metric.app?.name ?? DEVICE_ITSELF}</span>
+                        <span className="truncate text-xs text-muted-foreground">
+                          {metric.app?.stream}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="min-w-0 truncate">
+                          {metric.label}
+                          {metric.unit && (
+                            <span className="text-muted-foreground"> {metric.unit}</span>
+                          )}
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {range(metric, narrowed)}
+                        </span>
+                      </>
+                    )}
+                  </li>
+                </Fragment>
+              );
+            })}
+            {offerCustom && (
+              <li
+                id={`${id}-${found.length}`}
+                role="option"
+                aria-selected={false}
+                className={cn(
+                  "cursor-pointer px-3 py-2 text-sm hover:bg-secondary",
+                  cursor === found.length && "bg-secondary",
+                )}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(custom)}
+              >
+                Not listed yet? Use the name <code>{custom}</code>
+              </li>
+            )}
+            {appMetrics.loading && (
+              <li className="px-3 py-2 text-sm text-muted-foreground">Loading app metrics…</li>
+            )}
+            {!appMetrics.loading && appMetrics.more > 0 && shownPlace !== "device" && (
+              <li className="px-3 py-2 text-xs text-muted-foreground">
+                {appMetrics.more} more app metrics. Search to find them.
+              </li>
+            )}
+            {appMetrics.failed && (
+              <li className="px-3 py-2 text-sm text-destructive">Could not load app metrics.</li>
+            )}
+            {found.length === 0 && !offerCustom && !appMetrics.loading && (
+              <li className="px-3 py-2 text-sm text-muted-foreground">
+                {custom ? "No metric matches. Try another word." : "Nothing was sent yet."}
+              </li>
+            )}
+          </ul>
+          {note && (
+            <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">{note}</p>
           )}
-          {!appMetrics.loading && appMetrics.more > 0 && (
-            <li className="px-3 py-2 text-xs text-muted-foreground">
-              {appMetrics.more} more app metrics. Search to find them.
-            </li>
-          )}
-          {appMetrics.failed && (
-            <li className="px-3 py-2 text-sm text-destructive">Could not load app metrics.</li>
-          )}
-          {found.length === 0 && !offerCustom && !appMetrics.loading && (
-            <li className="px-3 py-2 text-sm text-muted-foreground">No metric matches.</li>
-          )}
-        </ul>
+        </div>
       )}
     </div>
   );

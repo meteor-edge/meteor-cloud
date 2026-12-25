@@ -46,11 +46,13 @@ function Harness({
   initial = [],
   single,
   compact,
+  floating,
   onChange,
 }: {
   initial?: string[];
   single?: boolean;
   compact?: boolean;
+  floating?: boolean;
   onChange?: (ids: string[], devices: Device[]) => void;
 }) {
   const [value, setValue] = useState(initial);
@@ -61,6 +63,7 @@ function Harness({
       label="Devices"
       single={single}
       compact={compact}
+      floating={floating}
       value={value}
       onChange={(ids, devices) => {
         setValue(ids);
@@ -163,6 +166,20 @@ describe("DevicePicker", () => {
     expect(fireEvent.mouseDown(online)).toBe(false); // the search box keeps focus
     fireEvent.click(online);
     expect(await screen.findByText("2 devices match")).toBeInTheDocument();
+  });
+
+  it("floating opens over the form, and closes with Escape", async () => {
+    fleet(3000);
+    renderPicker({ floating: true });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    const box = screen.getByRole("searchbox", { name: "Devices" });
+    fireEvent.focus(box);
+    fireEvent.click(await screen.findByRole("option", { name: "pi-003" }));
+    expect(screen.getAllByRole("option")).toHaveLength(50);
+    expect(screen.getByText(/3,000 devices · 1 chosen/)).toBeInTheDocument();
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.getByText("pi-003")).toBeInTheDocument();
   });
 
   it("lists a device once when pages overlap", async () => {

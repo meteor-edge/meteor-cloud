@@ -575,6 +575,7 @@ if [[ "${DATA_API}" -eq 1 ]]; then
     export EDGE_PLATFORM_NATS_RULES_PASSWORD="${EDGE_PLATFORM_NATS_RULES_PASSWORD:-$(rand 16)}"
     export EDGE_PLATFORM_NATS_CHWRITER_PASSWORD="${EDGE_PLATFORM_NATS_CHWRITER_PASSWORD:-$(rand 16)}"
     export EDGE_PLATFORM_NATS_ADMIN_PASSWORD="${EDGE_PLATFORM_NATS_ADMIN_PASSWORD:-$(rand 16)}"
+    export EDGE_PLATFORM_NATS_DATAAPI_PASSWORD="${EDGE_PLATFORM_NATS_DATAAPI_PASSWORD:-$(rand 16)}"
   fi
 fi
 if [[ "${STORAGE}" == minio ]]; then
@@ -605,7 +606,7 @@ write_secrets() {
     if [[ -n "${EDGE_PLATFORM_EXPORT_WORKER_TOKEN:-}" ]]; then
       printf 'EDGE_PLATFORM_EXPORT_WORKER_TOKEN=%s\n' "${EDGE_PLATFORM_EXPORT_WORKER_TOKEN}"
     fi
-    for name in CLICKHOUSE NATS_INGEST NATS_RULES NATS_CHWRITER NATS_ADMIN; do
+    for name in CLICKHOUSE NATS_INGEST NATS_RULES NATS_CHWRITER NATS_ADMIN NATS_DATAAPI; do
       name="EDGE_PLATFORM_${name}_PASSWORD"
       if [[ -n "${!name:-}" ]]; then
         printf '%s=%s\n' "${name}" "${!name}"
@@ -766,6 +767,7 @@ if [[ "${NATS_ENABLED}" == true ]]; then
     -e "nats_rules_password=${EDGE_PLATFORM_NATS_RULES_PASSWORD}"
     -e "nats_chwriter_password=${EDGE_PLATFORM_NATS_CHWRITER_PASSWORD}"
     -e "nats_admin_password=${EDGE_PLATFORM_NATS_ADMIN_PASSWORD}"
+    -e "nats_dataapi_password=${EDGE_PLATFORM_NATS_DATAAPI_PASSWORD}"
   )
 fi
 if [[ "${OBS}" -eq 1 ]]; then
