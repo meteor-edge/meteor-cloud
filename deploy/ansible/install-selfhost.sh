@@ -8,6 +8,7 @@
 #   make up ARGS='--no-vpn --mqtt=off --no-data-api --storage=filesystem --no-demo'
 #   make up OBS=0              # skip Prometheus/Grafana (default on)
 #   make up ARGS='--no-observability'
+#   make up ARGS='--no-charts'  # small server: no charts, history or alerts (saves about 1 GB of memory)
 #   make up ARGS=--route53    # also create the A records in Route53 (never overwrites)
 #   make down
 #   make down ARGS=--destroy-data
@@ -29,6 +30,8 @@ VENV="${HOME}/.meteorcloud-ansible"
 VPN=1
 MQTT=bundled
 DATA_API=1
+# ClickHouse and the NATS device path: device charts, app data, history and alert rules.
+CHARTS=1
 STORAGE=minio
 DEMO=1
 # Prometheus + Grafana (localhost). Default on. Explicit OBS=0|1 from make/env skips the
@@ -39,6 +42,7 @@ DESTROY_DATA=0
 ASK_VPN=1
 ASK_MQTT=1
 ASK_DATA_API=1
+ASK_CHARTS=1
 ASK_STORAGE=1
 ASK_DEMO=1
 ASK_OBS=1
@@ -48,11 +52,12 @@ fi
 OBS="${OBS:-1}"
 
 usage() {
-  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
   echo "Options:"
   echo "  --no-vpn | --vpn"
   echo "  --mqtt=off|bundled|external"
   echo "  --data-api | --no-data-api"
+  echo "  --charts | --no-charts   device charts, app data, history and alerts (default on; needs the data API)"
   echo "  --storage=filesystem|s3|minio"
   echo "  --demo | --no-demo"
   echo "  --observability | --no-observability   Prometheus + Grafana on 127.0.0.1 (default on)"
@@ -71,6 +76,8 @@ while [[ $# -gt 0 ]]; do
       ;;
     --data-api) DATA_API=1; ASK_DATA_API=0 ;;
     --no-data-api) DATA_API=0; ASK_DATA_API=0 ;;
+    --charts) CHARTS=1; ASK_CHARTS=0 ;;
+    --no-charts) CHARTS=0; ASK_CHARTS=0 ;;
     --storage=filesystem|--storage=s3|--storage=minio)
       STORAGE="${1#--storage=}"
       ASK_STORAGE=0
@@ -308,6 +315,7 @@ print_dns_guide() {
 if [[ "${ASK_VPN}" -eq 1 && -n "${ENABLE_VPN:-}" ]]; then VPN="${ENABLE_VPN}"; fi
 if [[ "${ASK_MQTT}" -eq 1 && -n "${MQTT_MODE:-}" ]]; then MQTT="${MQTT_MODE}"; fi
 if [[ "${ASK_DATA_API}" -eq 1 && -n "${ENABLE_DATA_API:-}" ]]; then DATA_API="${ENABLE_DATA_API}"; fi
+if [[ "${ASK_CHARTS}" -eq 1 && -n "${ENABLE_CHARTS:-}" ]]; then CHARTS="${ENABLE_CHARTS}"; fi
 if [[ "${ASK_STORAGE}" -eq 1 && -n "${STORAGE_MODE:-}" ]]; then STORAGE="${STORAGE_MODE}"; fi
 if [[ "${ASK_DEMO}" -eq 1 && -n "${ENABLE_DEMO:-}" ]]; then DEMO="${ENABLE_DEMO}"; fi
 if [[ "${ASK_OBS}" -eq 1 && -n "${ENABLE_OBSERVABILITY:-}" ]]; then OBS="${ENABLE_OBSERVABILITY}"; fi
@@ -523,6 +531,7 @@ fi
 {
   printf 'PLATFORM_DOMAIN=%s\n' "${DOMAIN}"
   printf 'ENABLE_VPN=%s\n' "${VPN}"
+  printf 'ENABLE_CHARTS=%s\n' "${CHARTS}"
   printf 'STORAGE_MODE=%s\n' "${STORAGE}"
   printf 'ENABLE_DEMO=%s\n' "${DEMO}"
   printf 'ENABLE_OBSERVABILITY=%s\n' "${OBS}"
@@ -558,6 +567,20 @@ if [[ "${DATA_API}" -eq 1 ]]; then
   export EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN="${EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN:-$(rand 24)}"
   export EDGE_PLATFORM_EXPORT_WORKER_TOKEN="${EDGE_PLATFORM_EXPORT_WORKER_TOKEN:-$(rand 24)}"
 fi
+# Charts need the data API; the device path (device charts, alert rules) also needs MQTT.
+DATAPLANE_STORAGE=postgres
+NATS_ENABLED=false
+if [[ "${DATA_API}" -eq 1 && "${CHARTS}" -eq 1 ]]; then
+  DATAPLANE_STORAGE=clickhouse
+  export EDGE_PLATFORM_CLICKHOUSE_PASSWORD="${EDGE_PLATFORM_CLICKHOUSE_PASSWORD:-$(rand 16)}"
+  if [[ "${MQTT}" != off ]]; then
+    NATS_ENABLED=true
+    export EDGE_PLATFORM_NATS_INGEST_PASSWORD="${EDGE_PLATFORM_NATS_INGEST_PASSWORD:-$(rand 16)}"
+    export EDGE_PLATFORM_NATS_RULES_PASSWORD="${EDGE_PLATFORM_NATS_RULES_PASSWORD:-$(rand 16)}"
+    export EDGE_PLATFORM_NATS_CHWRITER_PASSWORD="${EDGE_PLATFORM_NATS_CHWRITER_PASSWORD:-$(rand 16)}"
+    export EDGE_PLATFORM_NATS_ADMIN_PASSWORD="${EDGE_PLATFORM_NATS_ADMIN_PASSWORD:-$(rand 16)}"
+  fi
+fi
 if [[ "${STORAGE}" == minio ]]; then
   export EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID="${EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID:-$(rand 10)}"
   export EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY="${EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY:-$(rand 12)}"
@@ -586,6 +609,12 @@ write_secrets() {
     if [[ -n "${EDGE_PLATFORM_EXPORT_WORKER_TOKEN:-}" ]]; then
       printf 'EDGE_PLATFORM_EXPORT_WORKER_TOKEN=%s\n' "${EDGE_PLATFORM_EXPORT_WORKER_TOKEN}"
     fi
+    for name in CLICKHOUSE NATS_INGEST NATS_RULES NATS_CHWRITER NATS_ADMIN; do
+      name="EDGE_PLATFORM_${name}_PASSWORD"
+      if [[ -n "${!name:-}" ]]; then
+        printf '%s=%s\n' "${name}" "${!name}"
+      fi
+    done
     if [[ -n "${EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID:-}" ]]; then
       printf 'EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID=%s\n' "${EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID}"
       printf 'EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY=%s\n' "${EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY}"
@@ -674,6 +703,8 @@ mqtt_broker_host: ${MQTT_BROKER_HOST}
 mqtt_broker_port: ${MQTT_BROKER_PORT}
 mqtt_public_host: ${MQTT_PUBLIC_HOST}
 data_api_enabled: $([[ "${DATA_API}" -eq 1 ]] && echo true || echo false)
+dataplane_storage: ${DATAPLANE_STORAGE}
+nats_enabled: ${NATS_ENABLED}
 observability_enabled: $([[ "${OBS}" -eq 1 ]] && echo true || echo false)
 dataplane_bus: memory
 firewall_enabled: false
@@ -709,6 +740,8 @@ PLAY_ARGS=(
   -e "mqtt_enabled=${MQTT_ENABLED}"
   -e "mqtt_broker=${MQTT_BROKER}"
   -e "data_api_enabled=$([[ "${DATA_API}" -eq 1 ]] && echo true || echo false)"
+  -e "dataplane_storage=${DATAPLANE_STORAGE}"
+  -e "nats_enabled=${NATS_ENABLED}"
   -e "observability_enabled=$([[ "${OBS}" -eq 1 ]] && echo true || echo false)"
   -e "demo_data=$([[ "${DEMO}" -eq 1 ]] && echo true || echo false)"
 )
@@ -727,6 +760,17 @@ fi
 if [[ "${DATA_API}" -eq 1 ]]; then
   PLAY_ARGS+=(-e "data_plane_internal_token=${EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN}")
   PLAY_ARGS+=(-e "export_worker_token=${EDGE_PLATFORM_EXPORT_WORKER_TOKEN}")
+fi
+if [[ "${DATAPLANE_STORAGE}" == clickhouse ]]; then
+  PLAY_ARGS+=(-e "clickhouse_password=${EDGE_PLATFORM_CLICKHOUSE_PASSWORD}")
+fi
+if [[ "${NATS_ENABLED}" == true ]]; then
+  PLAY_ARGS+=(
+    -e "nats_ingest_password=${EDGE_PLATFORM_NATS_INGEST_PASSWORD}"
+    -e "nats_rules_password=${EDGE_PLATFORM_NATS_RULES_PASSWORD}"
+    -e "nats_chwriter_password=${EDGE_PLATFORM_NATS_CHWRITER_PASSWORD}"
+    -e "nats_admin_password=${EDGE_PLATFORM_NATS_ADMIN_PASSWORD}"
+  )
 fi
 if [[ "${OBS}" -eq 1 ]]; then
   PLAY_ARGS+=(-e "grafana_admin_password=${EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD}")

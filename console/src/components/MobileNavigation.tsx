@@ -277,6 +277,13 @@ export function MobileNavigation() {
                 )}
               </nav>
               <div className="border-t border-border p-4">
+                <Link
+                  to="/system-health"
+                  onClick={() => setOpen(false)}
+                  className={sectionClass(pathname === "/system-health")}
+                >
+                  System health
+                </Link>
                 <a
                   href={resolveDocsBaseUrl()}
                   target="_blank"

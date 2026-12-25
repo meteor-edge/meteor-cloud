@@ -208,6 +208,14 @@ class Settings(BaseSettings):
     # Internal API of the data plane's export-worker (destination tests). Empty: data export is
     # not offered (the console hides it, creating destinations answers 503).
     export_worker_url: str = Field(default="", alias="EXPORT_WORKER_URL")
+    # Private addresses the System health page checks. Empty: shown as not switched on.
+    health_clickhouse_url: str = Field(default="", alias="HEALTH_CLICKHOUSE_URL")
+    health_nats_url: str = Field(default="", alias="HEALTH_NATS_URL")
+    health_device_ingest_url: str = Field(default="", alias="HEALTH_DEVICE_INGEST_URL")
+    health_clickhouse_writer_url: str = Field(default="", alias="HEALTH_CLICKHOUSE_WRITER_URL")
+    health_rule_processor_url: str = Field(default="", alias="HEALTH_RULE_PROCESSOR_URL")
+    # Compose profiles of this installation: tells a service that is switched off from one that is down.
+    compose_profiles: str = Field(default="", alias="COMPOSE_PROFILES")
     # Shared secret between the control plane and the export-worker only (/internal/exports/* and the
     # worker's internal API). Separate from DATA_PLANE_INTERNAL_TOKEN: the snapshot holds customers'
     # bucket keys, so the other data-plane services must not be able to read it.

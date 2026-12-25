@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Any
 
 import jwt
 from fastapi import Depends, Request
@@ -31,12 +31,9 @@ def get_authentication_service(
     return AuthenticationService(session, settings=settings)
 
 
-def get_current_user(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
-    settings: Annotated[Settings, Depends(get_settings)],
-    service: Annotated[AuthenticationService, Depends(get_authentication_service)],
-) -> User:
-    """Resolve the authenticated active user from a bearer token."""
+def _token_user_id(
+    credentials: HTTPAuthorizationCredentials | None, settings: Settings
+) -> tuple[uuid.UUID, dict[str, Any]]:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise UnauthorizedError("invalid_credentials", "Not authenticated.")
 
@@ -46,24 +43,32 @@ def get_current_user(
             settings.jwt_secret_key,
             algorithms=[settings.jwt_algorithm],
         )
-    except jwt.PyJWTError as exc:
+        return uuid.UUID(str(payload["sub"])), payload
+    except (jwt.PyJWTError, KeyError, ValueError) as exc:
         raise UnauthorizedError(
             "invalid_credentials",
             "Could not validate credentials.",
         ) from exc
 
-    subject = payload.get("sub")
-    if subject is None:
-        raise UnauthorizedError("invalid_credentials", "Could not validate credentials.")
 
-    try:
-        user_id = uuid.UUID(str(subject))
-    except ValueError as exc:
-        raise UnauthorizedError(
-            "invalid_credentials",
-            "Could not validate credentials.",
-        ) from exc
+def require_valid_token(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> None:
+    """A signed, unexpired user token, checked without the database.
 
+    Only for what every user may see: a disabled user or an ended session passes until the token expires.
+    """
+    _token_user_id(credentials, settings)
+
+
+def get_current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    service: Annotated[AuthenticationService, Depends(get_authentication_service)],
+) -> User:
+    """Resolve the authenticated active user from a bearer token."""
+    user_id, payload = _token_user_id(credentials, settings)
     user = service.require_active_user(user_id)
     # Tokens from before "log out everywhere" (or issued before versions existed: no "ver",
     # which counts as 0) stop working once the user's version moves on.

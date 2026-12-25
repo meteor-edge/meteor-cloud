@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircuitBoard,
+  HeartPulse,
   House,
   Layers,
   LayoutDashboard,
@@ -382,6 +383,14 @@ export function Sidebar() {
         )}
       </nav>
       <div className={cn("border-t border-border", collapsed ? "p-3" : "p-4")}>
+        <NavLink
+          to="/system-health"
+          className={(state) => linkClass(state, collapsed)}
+          title="System health"
+        >
+          <HeartPulse className="h-4 w-4" />
+          <span className={collapsed ? "sr-only" : undefined}>System health</span>
+        </NavLink>
         <a
           href={resolveDocsBaseUrl()}
           target="_blank"
