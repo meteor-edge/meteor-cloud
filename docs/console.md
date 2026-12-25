@@ -48,6 +48,14 @@ down. Only platform admins (`is_superuser`; the first administrator is one) see 
 the summary. `GET /api/v1/system/services` returns the same list to them. After someone becomes a
 platform admin, they have to sign in again.
 
+The control plane checks every service each minute (`SERVICE_MONITOR_INTERVAL_SECONDS`, `0` turns it
+off) and keeps the uptime per day and past problems for 90 days. Under **Alerts** on the same page,
+add an email address, Telegram chat, Slack webhook or `https` webhook on a public address. It gets a
+message when a service failed 3 checks in a row and when it works again. These alerts do not go
+through the rule processor and still arrive while the database is down. Email uses the mail server of
+[rule alarms](rules.md) (`RULES_SMTP_*`). If the main server itself stops, the message comes after it
+is back; use an outside uptime check on `/api/v1/health` to know at once.
+
 **Images** lists the organization's container images ([registry](registry.md)); **Run** on a tag opens
 the [Run an app](registry.md#run-an-app) sheet. The same sheet is on a device's Software tab.
 
