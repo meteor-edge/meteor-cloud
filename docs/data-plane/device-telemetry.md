@@ -61,12 +61,12 @@ Defaults: the last hour, `1m` buckets, the four metrics every agent sends. Up to
 
 Console-facing (control plane): `GET /api/v1/organizations/{org}/devices/{id}/telemetry?range=1h|6h|24h|7d|30d`. The range picks the bucket: 1m, 5m, 15m, 1h, 6h. Without `DATA_PLANE_API_URL` and `DATA_PLANE_INTERNAL_TOKEN` it answers 503 `telemetry_unavailable` and the console says the feature is not enabled.
 
-App data (numbers apps publish to their own streams, ClickHouse only), same permission and ranges:
+App data (numbers apps publish to their own streams), same permission and ranges:
 
 - `GET /api/v1/organizations/{org}/devices/{id}/app-streams?range=7d` lists each app's streams and numeric fields seen in the range, with the app's current name (`Removed app` once it is deleted).
 - `GET /api/v1/organizations/{org}/devices/{id}/app-telemetry?application_id=<uuid>&stream=energy.metrics&fields=soc_percent,phases.l1&range=24h` answers like `/telemetry`, one series per field (up to 16).
 
-A data plane on PostgreSQL answers 501 `data_plane_not_supported`.
+Works with `DATAPLANE_STORAGE=clickhouse` or `postgres`; the `memory` store answers 501 `data_plane_not_supported`.
 
 ## What the agent sends
 
@@ -90,7 +90,7 @@ Older agents keep working; the Load chart appears once a device runs 0.3.4. App 
 
 ## App data
 
-Numbers that applications on devices publish to their own streams with the SDK (for example `energy.metrics` with `{"soc_percent": 87}`) get the same treatment in a separate table, `app_metrics`, filled by the view `app_metrics_mv` (ClickHouse only):
+Numbers that applications on devices publish to their own streams with the SDK (for example `energy.metrics` with `{"soc_percent": 87}`) get the same treatment. In ClickHouse they go to a separate table, `app_metrics`, filled by the view `app_metrics_mv`. With `DATAPLANE_STORAGE=postgres` the charts read the same fields straight from the app events in `dataplane.events` (slower, fine for small installations), and the stream list takes its fields from each stream's 100 most recent events in the range. The rules:
 
 - Only events with a `device_id` and an `application_id`, on streams that do not start with `meteor.`.
 - A series is application + stream + field. Fields are top-level keys and keys one level down (`phases.l1`). Booleans count as 1 and 0. Strings, arrays and deeper objects stay in `events` and are not charted.

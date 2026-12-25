@@ -108,7 +108,7 @@ func (s *Server) handleInternalAppMetrics(w http.ResponseWriter, r *http.Request
 func (s *Server) appMetricsFailed(w http.ResponseWriter, err error) {
 	if errors.Is(err, storage.ErrAppMetricsUnsupported) {
 		writeError(w, http.StatusNotImplemented, "not_supported",
-			"App charts need the ClickHouse event store. This data plane stores events in PostgreSQL.")
+			"App charts need the ClickHouse or PostgreSQL event store. This data plane keeps events in memory.")
 		return
 	}
 	s.queryFailed(w, err)

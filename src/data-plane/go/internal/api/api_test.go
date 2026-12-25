@@ -1070,7 +1070,7 @@ func TestInternalAppMetricsValidationAndPostgresStore(t *testing.T) {
 	if code, _ := e.request(e.public.URL, "GET", ok, map[string]string{"X-Data-Plane-Internal-Token": internalTok}, nil); code != 404 {
 		t.Fatalf("internal route must not exist on the public listener: %d", code)
 	}
-	// The memory store, like PostgreSQL, has no app metrics table: a clear 501.
+	// The memory store cannot chart app data: a clear 501.
 	if code, body := e.internal("GET", ok, internalTok, nil); code != 501 || body["error"].(map[string]any)["code"] != "not_supported" {
 		t.Fatalf("unsupported store: %d %v", code, body)
 	}

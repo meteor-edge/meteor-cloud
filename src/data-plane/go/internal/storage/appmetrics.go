@@ -13,7 +13,7 @@ import (
 // application + stream + field path ("soc_percent", "phases.l1").
 
 // ErrAppMetricsUnsupported is returned by stores without an app metrics table.
-var ErrAppMetricsUnsupported = errors.New("app charts need the ClickHouse event store")
+var ErrAppMetricsUnsupported = errors.New("app charts need the ClickHouse or PostgreSQL event store")
 
 const (
 	// AppMetricsMaxFields is the most fields one event contributes.
@@ -59,7 +59,7 @@ type AppMetricsQuery struct {
 	Bucket         time.Duration
 }
 
-// AppMetricsReader is implemented by stores with an app metrics table (ClickHouse).
+// AppMetricsReader is implemented by stores that chart app data (ClickHouse, PostgreSQL).
 type AppMetricsReader interface {
 	AppStreams(ctx context.Context, q AppStreamsQuery) (AppStreamsResult, error)
 	AppMetrics(ctx context.Context, q AppMetricsQuery) ([]MetricSeries, error)
@@ -108,7 +108,7 @@ const AppMetricsDownloadMaxRows = 1_000_000
 var ErrTooManyRows = errors.New("too many rows")
 
 // AppMetricsCSVReader is implemented by stores that can write raw app metric
-// values as CSV (ClickHouse).
+// values as CSV (ClickHouse, PostgreSQL).
 type AppMetricsCSVReader interface {
 	AppMetricsCSV(ctx context.Context, q AppMetricsQuery, fn func(io.Reader) error) error
 }
