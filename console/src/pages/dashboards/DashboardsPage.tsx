@@ -6,6 +6,7 @@ import { listDashboards } from "@/api/dashboards";
 import { useAuth } from "@/auth/AuthContext";
 import { NewDashboardDialog } from "@/components/dashboards/NewDashboardDialog";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { canManageDashboards } from "@/lib/permissions";
 import { formatRelativeTime } from "@/lib/utils";
 import { errorText, useOrgRole } from "@/pages/rules/shared";
@@ -41,7 +42,7 @@ export function DashboardsPage() {
         {rows.length > 0 && newButton}
       </div>
 
-      {dashboards.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {dashboards.isLoading && <Loading label="Loading dashboards…" />}
       {dashboards.isError && (
         <p className="text-sm text-destructive" role="alert">
           {errorText(dashboards.error, "Could not load dashboards.")}

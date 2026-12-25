@@ -19,6 +19,7 @@ import { DevicePicker } from "@/components/fleet/DevicePicker";
 import { RangePicker } from "@/components/fleet/DeviceTelemetryCharts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { MAX_PANELS } from "@/lib/dashboards";
@@ -272,7 +273,7 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {dashboard.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {dashboard.isLoading && <Loading label="Loading dashboard…" />}
       {dashboard.isError && !saved && (
         <p className="text-sm text-destructive" role="alert">
           {errorText(dashboard.error, "Could not load the dashboard.")}
