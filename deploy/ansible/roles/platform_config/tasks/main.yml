@@ -69,6 +69,9 @@
             and nats_chwriter_password | length > 0
             and nats_admin_password | length > 0)
       - >-
+        not (nats_enabled | bool and data_api_enabled | bool and dataplane_app_events_nats | bool)
+        or nats_dataapi_password | length > 0
+      - >-
         not (observability_enabled | bool)
         or 'dashboards' not in (observability_components.split(',') | map('trim') | list)
         or grafana_admin_password | trim | length > 0
@@ -88,6 +91,7 @@
       EDGE_PLATFORM_CLICKHOUSE_PASSWORD when dataplane_storage=clickhouse (data API or NATS),
       EDGE_PLATFORM_EXPORT_WORKER_TOKEN (32+ chars) when exports_enabled with the data API and ClickHouse,
       EDGE_PLATFORM_NATS_*_PASSWORD when nats_enabled,
+      EDGE_PLATFORM_NATS_DATAAPI_PASSWORD when dataplane_app_events_nats,
       EDGE_PLATFORM_OBJECT_STORAGE_ACCESS_KEY_ID and EDGE_PLATFORM_OBJECT_STORAGE_SECRET_ACCESS_KEY
       (8+ chars) for bundled MinIO, and EDGE_PLATFORM_GRAFANA_ADMIN_PASSWORD when observability_enabled with the dashboards component.
     quiet: true

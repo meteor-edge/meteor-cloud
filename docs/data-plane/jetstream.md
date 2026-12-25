@@ -155,7 +155,7 @@ Device telemetry is MQTT QoS 1 between the agent and the broker, and MQTT shared
 
 ## App events
 
-Turn on with `DATAPLANE_APP_EVENTS_NATS=true` on the data API (Compose: `.env`; Helm: `dataApi.appEventsNats: true`, needs `nats.enabled`). Upgrade `device-ingest` first: it adds `app.v1.>` to the stream at start-up. The rule processor reads `app.v1` when its `RULES_APP_EVENTS` is `true` (Compose and Helm set it from the same switch; see [rules on application data](../rules.md#rules-on-application-data)).
+Turn on with `DATAPLANE_APP_EVENTS_NATS=true` on the data API (Compose: `.env`; Helm: `dataApi.appEventsNats: true`, needs `nats.enabled`; Ansible: on when `EDGE_PLATFORM_NATS_DATAAPI_PASSWORD` is set, which `make up` and `make aws-up` generate). Upgrade `device-ingest` first: it adds `app.v1.>` to the stream at start-up. The rule processor reads `app.v1` when its `RULES_APP_EVENTS` is `true` (Compose and Helm set it from the same switch; see [rules on application data](../rules.md#rules-on-application-data)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
