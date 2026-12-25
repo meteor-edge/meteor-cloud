@@ -12,9 +12,11 @@ import (
 
 const moveBatch = 1000
 
-// moveTimeout bounds one batch, so a stalled connection rolls back and is tried again
-// instead of holding the row locks until the process stops.
-var moveTimeout = 2 * time.Minute
+// moveTimeout bounds one batch, so a dead connection rolls back and is tried again
+// instead of holding the row locks until the process stops. It is well above the two
+// minutes ClickHouse itself waits for an async insert: giving up on an insert that
+// still lands later would store the batch twice.
+var moveTimeout = 10 * time.Minute
 
 // RunMoveEvents moves events that PostgreSQL still holds from before the switch to
 // another event store, so history stays visible and is kept as long as the new
