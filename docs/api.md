@@ -13,7 +13,7 @@ Internal MQTT callbacks (`/internal/mqtt/*`) are **not** operator APIs; they req
 | --- | --- |
 | `GET` | `/health` |
 | `GET` | `/api/v1/health` |
-| `GET` | `/api/v1/system/services` (platform admins only): status and description of every platform service |
+| `GET` | `/api/v1/system/services` (platform admins only): status and description of every platform service. It works without the database, so a token that was revoked still reads it until it expires |
 
 ## Auth (operators)
 
