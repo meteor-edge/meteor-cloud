@@ -1,0 +1,99 @@
+schema = 1
+slug = "thingsboard-gateway"
+title = "ThingsBoard IoT Gateway"
+summary = "Read machines and PLCs over Modbus TCP and send their values to MeteorCloud."
+categories = ["connectivity", "industrial"]
+version = "3.8.6-1"
+maturity = "beta"
+license = { spdx = "Apache-2.0", file = "LICENSE.md", notes = "Some connectors bundle LGPL-3.0 Python libraries (asyncua, python-can), unmodified." }
+homepage = "https://thingsboard.io/docs/iot-gateway/"
+architectures = ["amd64", "arm64", "armv7"]
+requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 256, disk_mb = 500 }
+local_bus = { user = "tbgw", password_env = "TB_GW_PASSWORD", acl = ["topic readwrite v1/#"] }
+data = { profile = "thingsboard-gateway" }
+upstream = { registry = "docker.io", repository = "thingsboard/tb-gateway", tag_pattern = '^\d+\.\d+\.\d+$', track = "minor", notes = "https://github.com/thingsboard/thingsboard-gateway/releases" }
+
+[[form]]
+name = "device_name"
+label = "Machine name"
+help = "How the machine appears in MeteorCloud. Its stream is things.modbus.<name>."
+type = "string"
+required = true
+default = "PLC 1"
+max_length = 64
+pattern = '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
+
+[[form]]
+name = "modbus_host"
+label = "Address of the PLC"
+help = "IP address or host name on the device's network."
+type = "string"
+required = true
+max_length = 253
+pattern = '^[A-Za-z0-9][A-Za-z0-9.-]*$'
+
+[[form]]
+name = "modbus_port"
+label = "Port"
+type = "integer"
+default = 502
+min = 1
+max = 65535
+
+[[form]]
+name = "unit_id"
+label = "Unit ID"
+type = "integer"
+default = 1
+min = 0
+max = 255
+
+[[form]]
+name = "poll_ms"
+label = "Read every (milliseconds)"
+type = "integer"
+default = 5000
+min = 100
+max = 3600000
+
+[[form]]
+name = "registers"
+label = "Values to read"
+help = "One row per value. Function code 3 reads holding registers, 4 input registers, 1 coils, 2 discrete inputs."
+type = "table"
+max_rows = 200
+columns = [
+  { name = "tag", label = "Name", type = "string" },
+  { name = "address", label = "Address", type = "integer", min = 0, max = 65535 },
+  { name = "type", label = "Type", type = "select", options = ["16int", "16uint", "32int", "32uint", "32float", "bits"], default = "16int" },
+  { name = "function_code", key = "functionCode", label = "Function code", type = "integer", min = 1, max = 4, default = 3 },
+  { name = "objects_count", key = "objectsCount", label = "Registers", type = "integer", min = 1, max = 4, default = 1 },
+  { name = "divider", label = "Divide by", type = "number", min = 0.000001, default = 1 },
+]
+default = [{ tag = "temperature", address = 0, type = "16int", function_code = 3, objects_count = 1, divider = 10 }]
+
+[stack]
+local_bus = true
+health_check = { timeout_seconds = 180, stable_seconds = 30, rollback = true }
+
+# Our build of the official image (src/device-plane/hub-images/tb-gateway): the Modbus
+# libraries are in the image, so it never installs packages from the internet at start.
+[[stack.services]]
+name = "gateway"
+image = "hub-tb-gateway"
+platform_image = true
+networks = ["meteor-local", "default"]
+environment = { TB_GW_HOST = "mosquitto", TB_GW_PORT = "1883", TB_GW_SECURITY_TYPE = "usernamePassword", TB_GW_USERNAME = "tbgw", TB_GW_CLIENT_ID = "tbgw" }
+secret_env = ["TB_GW_PASSWORD"]
+files = ["./tb_gateway.json:/meteor/config/tb_gateway.json:ro", "./modbus.json:/meteor/config/modbus.json:ro"]
+volumes = ["tb-gateway-logs:/thingsboard_gateway/logs"]
+resources = { memory_mb = 256 }
+
+[[stack.bundle]]
+path = "tb_gateway.json"
+source = "files/tb_gateway.json"
+
+[[stack.bundle]]
+path = "modbus.json"
+source = "files/modbus.json"
+template = true

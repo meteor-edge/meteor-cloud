@@ -365,15 +365,21 @@ class DeploymentService:
         """
         caps = (device.metadata_ or {}).get("capabilities")
         bundle = bool(spec.get("unit_name") and spec.get("files"))
+        local_bus = bool(spec.get("project_name") and spec.get("local_bus"))
         if not isinstance(caps, dict) or not isinstance(caps.get("deploy_kinds"), list):
             # Nothing reported: assume it can, except a systemd bundle, which an agent that does
-            # not say so would install as the unit file.
-            return (
-                f"The agent on {device.name} has not reported what it supports, so it may be too old for a "
-                "systemd bundle. Update meteorcli on the device."
-                if bundle
-                else None
-            )
+            # not say so would install as the unit file, and the local network, which it lacks.
+            if bundle:
+                return (
+                    f"The agent on {device.name} has not reported what it supports, so it may be too old for a "
+                    "systemd bundle. Update meteorcli on the device."
+                )
+            if local_bus:
+                return (
+                    f"The agent on {device.name} has not reported what it supports, so it may be too old for "
+                    "MeteorHub apps (the local network). Update meteorcli on the device."
+                )
+            return None
         needed = set()
         if spec.get("registry"):
             needed.add("registry")
@@ -386,6 +392,9 @@ class DeploymentService:
         if bundle:
             # An older agent would install the bundle's zip as the unit file.
             needed.add("systemd_bundle")
+        if local_bus:
+            # An older agent would run compose up without the network, which fails.
+            needed.add("local_bus")
         if not spec.get("project_name") and any(spec.get(key) for key in ("devices", "binds", "privileged")):
             # An older agent would start the container without them.
             needed.add("host_access")

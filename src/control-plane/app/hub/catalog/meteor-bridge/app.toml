@@ -1,0 +1,30 @@
+schema = 1
+slug = "meteor-bridge"
+title = "MeteorCloud Bridge"
+summary = "Sends the data of protocol apps on the device to MeteorCloud, and keeps it on disk while offline."
+categories = ["connectivity"]
+version = "1.0.0-1"
+maturity = "beta"
+hidden = true
+license = { spdx = "Apache-2.0", file = "LICENSE.md" }
+homepage = "https://github.com/meteor-edge/meteor-cloud/tree/master/src/device-plane/bridge"
+architectures = ["amd64", "arm64", "armv7"]
+requires = { apps = ["mosquitto"], memory_mb = 32, disk_mb = 600 }
+# Reads everything; writes only its own topics and the ThingsBoard gateway's session answer.
+local_bus = { user = "bridge", password_env = "BRIDGE_MQTT_PASSWORD", acl = ["topic read #", "topic write bridge/#", "topic write v1/devices/me/rpc/response/+"] }
+
+[stack]
+local_bus = true
+meteorcloud = true
+health_check = { timeout_seconds = 90, stable_seconds = 15, rollback = true }
+
+# Built with MeteorCloud itself (src/device-plane/bridge): the image comes with the platform's version.
+[[stack.services]]
+name = "bridge"
+image = "meteor-bridge"
+platform_image = true
+networks = ["meteor-local", "default"]
+volumes = ["bridge-spool:/var/lib/meteor-bridge"]
+environment = { BRIDGE_PROFILES = "${hub_bridge_profiles}", BRIDGE_MQTT_URL = "mqtt://mosquitto:1883", BRIDGE_MQTT_USERNAME = "bridge" }
+secret_env = ["BRIDGE_MQTT_PASSWORD"]
+resources = { memory_mb = 64 }

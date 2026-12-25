@@ -1,0 +1,32 @@
+# MeteorHub catalog
+
+Each folder is one app that users install from MeteorHub. The control plane loads and checks all of them at start (`app/hub/catalog.py`), so a fresh stack shows every app with no seed step, and a broken app fails CI and start-up instead of an install.
+
+```
+<slug>/
+  app.toml      manifest (below)
+  icon.svg      under 50 KB, no scripts
+  README.md     what it does, what you need, what is tested
+  LICENSE.md    upstream license
+  files/        config files; `template = true` ones are filled in from the install form
+  test/sample-config.json   form values the tests render (optional)
+```
+
+## Manifest essentials
+
+- `version = "<upstream>-<packaging revision>"`, `maturity = "beta"` until it runs on real hardware.
+- `[stack]` is a stack builder stack (`StackService` fields) plus:
+  - `local_bus = true`: the services may join the device's internal network `meteor-local`, where the local Mosquitto is `mosquitto:1883`.
+  - `meteorcloud = true`: the stack gets an app token (the bridge).
+  - `platform_image = true` on a service: an image built with MeteorCloud (`meteor-bridge`, `hub-tb-gateway`); its tag comes from the platform.
+  - `secret_env`: environment variables filled in from Deploy secrets (passwords), never written into files.
+  - `[[stack.bundle]]`: files next to `compose.yaml`; `show_if` picks files by a select field.
+- `[[form]]`: install form fields (`string`, `integer`, `number`, `boolean`, `select`, `password`, `table`). `${field}` in a template or a service environment value is replaced with the value, encoded for the file type (JSON for `.json`/`.yaml`/`.toml`). `${hub_*}` are platform values. Upper-case `${NAME}` is left for Compose. A password field `foo` must be a service's `secret_env` `FOO`.
+- `local_bus = { user, password_env, acl }`: the app's own login on the local broker and its topics (Mosquitto ACL lines). The password is generated per organization.
+- `data = { profile }`: the bridge profile that turns the app's topics into `meteor.thing/v1` messages; such an app requires `meteor-bridge`.
+- `[[variants]]`: per device type builds; first match wins, the last one (no `match`) is the default.
+
+## Checks
+
+- `python -m pytest -q tests/test_hub_catalog.py` (control plane): every app loads, renders its sample config, and the rules hold (digests, no privileged or host network, Redis 7.2, passwords never in files, ACL users unique).
+- `python3 scripts/hub/check-images.py`: every pinned digest exists in its registry and has the architectures the app lists (CI job "MeteorHub catalog images").
