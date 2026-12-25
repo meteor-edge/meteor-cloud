@@ -152,6 +152,11 @@ def test_an_update_keeps_the_defaults_it_was_installed_with(
     shipped = hub_catalog.catalog()[GATEWAY].version
     test_catalog(f'version = "{shipped}"', 'version = "9.9.9-1"')
     test_catalog(f"default = {port}", "default = 1502")
+    # A column that is gone is no new setting to ask for.
+    divider = '  { name = "divider", label = "Divide by", type = "number", min = 0.000001, default = 1 },\n'
+    test_catalog(divider, "")
+    test_catalog(", divider = 10 }", " }")
+    del before["registers"][0]["divider"]
     assert client.post(f"{url}/update", headers=headers).status_code == 201
     after = client.get(url, headers=headers).json()
     assert after["version"] == "9.9.9-1" and after["values"] == before
@@ -224,6 +229,30 @@ def test_uninstall_keeps_what_another_app_needs(
     assert removed.json()["removed"] == [GATEWAY]
     left = {item["app"] for item in client.get(_url(organization, "/installed"), headers=headers).json()}
     assert left == {"second-gateway", "meteor-bridge", "mosquitto"}
+
+
+def test_an_install_notices_an_uninstall_that_came_between(
+    client: TestClient, db_session: Session, org, test_catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each Deploy of an install commits, so an uninstall can take the broker before the app is ordered."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    real = DeploymentService.create_deployment
+
+    def broker_goes(self, **kwargs):
+        result = real(self, **kwargs)
+        if "MeteorCloud Bridge" in kwargs["payload"].name:
+            row = _software(db_session, device, "hub-mosquitto")
+            row.desired_deployment_id, row.sync_status = None, "uninstalling"
+            db_session.commit()
+        return result
+
+    monkeypatch.setattr(DeploymentService, "create_deployment", broker_goes)
+    refused = _install(client, organization, headers, device)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "hub_install_in_progress")
+    assert _software(db_session, device) is None
+    monkeypatch.setattr(DeploymentService, "create_deployment", real)
+    assert _install(client, organization, headers, device).status_code == 201
 
 
 def test_only_owners_and_admins_uninstall(client: TestClient, db_session: Session, org, test_catalog) -> None:

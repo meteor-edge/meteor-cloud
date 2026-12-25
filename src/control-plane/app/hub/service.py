@@ -319,10 +319,10 @@ class HubService:
         membership = self._membership(actor, organization_id, "hub.install")
         app = self._app(slug)
         device = self._device(membership, device_id)
+        self._lock_device(device)
         current = self._installed(device, app)
         if current is None:
             raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
-        known = {field.name for field in app.form}
         given = (current.metadata_ or {}).get("hub_values")
         if given is None:
             # Installed before settings were kept: the catalog defaults could undo what the user chose.
@@ -330,7 +330,12 @@ class HubService:
                 "hub_settings_needed",
                 f"MeteorCloud does not know the settings {app.title} runs with. Open its settings and install again.",
             )
-        stored = {name: value for name, value in given.items() if name in known}
+        # Fields and table columns this version no longer has are left out.
+        stored = {f.name: given[f.name] for f in app.form if f.name in given}
+        for f in app.form:
+            if f.type == "table" and f.name in stored:
+                columns = {column.name for column in f.columns}
+                stored[f.name] = [{k: v for k, v in row.items() if k in columns} for row in stored[f.name]]
         try:
             # An update keeps the web address the app has (if on), and adds none.
             current = self._current_endpoint(device, app)
@@ -387,9 +392,10 @@ class HubService:
         if app.hidden:
             raise ValidationAppError("hub_app_not_installable", f"{app.title} goes back with the apps that need it.")
         device = self._device(membership, device_id)
+        # Waits for an install, an update or an uninstall on the device, then reads what it left.
+        self._lock_device(device)
         if self._installed(device, app) is None:
             raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
-        # Waits for an install, an update or another rollback of the app on the device, then reads what it left.
         row = self._lock(device, app)
         assert row is not None and row.desired_deployment_id is not None
         deployment = self.session.get(Deployment, row.desired_deployment_id)
@@ -623,6 +629,16 @@ class HubService:
         warnings = [warning for _, stack in rendered for warning in stack.warnings]
         steps: list[HubInstallStep] = []
         for (item, stack), artifact in zip(rendered, artifacts, strict=True):
+            # Each Deploy below commits, which lets go of the device: an uninstall may have come between.
+            self._lock_device(device)
+            if item is app:
+                there = {other.hub_app for other in self._hub_apps_on(device)}
+                gone = [helper.title for helper in order[:-1] if helper.slug not in there]
+                if gone:
+                    raise ConflictError(
+                        "hub_install_in_progress",
+                        f"{' and '.join(gone)} was just removed from {device.name}. Install {app.title} again.",
+                    )
             if item is not app and self._runs(device, item, artifact):
                 # The broker and the bridge stay as they are when they run this version, healthy.
                 steps.append(
