@@ -61,12 +61,14 @@ export function AppDataDownload({
     // The one with the most metrics, rather than the app's alerts.
     () => streams.reduce((a, b) => (b.fields.length > a.fields.length ? b : a)).stream,
   );
-  const [fields, setFields] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const stream = streams.find((s) => s.stream === streamName) ?? streams[0];
+  // The list refreshes under an open form: only what the stream still has counts.
+  const fields = picked.filter((f) => stream.fields.includes(f));
   const problem =
-    windowProblem(from, to) ??
+    (edited ? windowProblem(from, to) : null) ??
     (fields.length === 0
       ? "Pick at least one metric."
       : fields.length > MAX_FIELDS
@@ -84,7 +86,7 @@ export function AppDataDownload({
 
   function choose(next: AppStream) {
     setStreamName(next.stream);
-    setFields(next.fields.slice(0, MAX_FIELDS));
+    setPicked(next.fields.slice(0, MAX_FIELDS));
   }
 
   function toggle() {
@@ -159,9 +161,17 @@ export function AppDataDownload({
         aria-haspopup="dialog"
         aria-expanded={open}
       >
-        <Download className="h-3.5 w-3.5" aria-hidden />
-        <span className="hidden sm:inline">Download CSV</span>
+        <Icon className={cn("h-3.5 w-3.5", downloading && "animate-spin")} aria-hidden />
+        <span className="hidden sm:inline">{downloading ? "Preparing…" : "Download CSV"}</span>
       </Button>
+      {error && !open ? (
+        <p
+          role="alert"
+          className="absolute right-0 z-20 mt-1 w-60 rounded-md border border-border bg-[var(--dialog)] p-2 text-xs text-destructive shadow-glow"
+        >
+          {error}
+        </p>
+      ) : null}
 
       {open ? (
         <form
@@ -190,24 +200,29 @@ export function AppDataDownload({
           <fieldset>
             <legend className="text-sm font-medium">Metrics</legend>
             <div className="mt-1 max-h-40 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-              {stream.metrics.map((metric) => (
-                <label key={metric.name} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={fields.includes(metric.name)}
-                    onChange={() =>
-                      setFields((current) =>
-                        current.includes(metric.name)
-                          ? current.filter((f) => f !== metric.name)
-                          : [...current, metric.name],
-                      )
-                    }
-                  />
-                  <span className="truncate" title={metric.name}>
-                    {metric.label}
-                  </span>
-                </label>
-              ))}
+              {(stream.metrics ?? stream.fields.map((name) => ({ name, label: name }))).map(
+                (metric) => (
+                  <label key={metric.name} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={fields.includes(metric.name)}
+                      onChange={() =>
+                        setPicked((current) =>
+                          current.includes(metric.name)
+                            ? current.filter((f) => f !== metric.name)
+                            : [...current, metric.name],
+                        )
+                      }
+                    />
+                    <span className="truncate" title={metric.name}>
+                      {metric.label}{" "}
+                      {metric.label !== metric.name && (
+                        <span className="text-xs text-muted-foreground">{metric.name}</span>
+                      )}
+                    </span>
+                  </label>
+                ),
+              )}
             </div>
           </fieldset>
           <div>

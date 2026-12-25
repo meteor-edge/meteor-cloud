@@ -190,10 +190,44 @@ describe("AppTelemetryCharts", () => {
     expect(screen.queryByRole("img", { name: /Soc over/ })).not.toBeInTheDocument();
   });
 
-  it("says how many metrics are left out", async () => {
+  it("says how many metrics are left out, also of a search", async () => {
     answer([stream({ more_fields: 12 })]);
     renderCharts();
     expect(await screen.findByText(/12 more metrics not listed/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "voltage" } });
+    expect(screen.getByText(/12 metrics that were sent less recently/)).toBeInTheDocument();
+  });
+
+  it("tells metrics with the same label in one stream apart, and shows small values", async () => {
+    answer([
+      stream({
+        metrics: [
+          metric("energy_kw", { label: "Energy", unit: "kW" }),
+          metric("energy_kwh", { label: "Energy", unit: "kWh" }),
+          metric("leak_amps", { label: "Leak", unit: "A", value: 0.004 }),
+        ],
+      }),
+    ]);
+    renderCharts();
+    expect(await screen.findByRole("button", { name: /^Energy · energy_kw 1 kW/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Energy · energy_kwh/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Leak 0\.004 A/ })).toBeVisible();
+  });
+
+  it("lists the fields of a control plane that does not name them yet", async () => {
+    answer([stream({ metrics: undefined })]);
+    renderCharts();
+    expect(await screen.findByRole("button", { name: /^soc_percent —/ })).toBeVisible();
+  });
+
+  it("keeps the values but says so when a refresh fails", async () => {
+    answer([stream()]);
+    renderCharts();
+    await screen.findByRole("button", { name: /^Soc/ });
+    vi.mocked(appApi.getDeviceAppStreams).mockRejectedValue(new ApiError(502, "x", "No answer."));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh app data" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/may be old. No answer./);
+    expect(screen.getByRole("button", { name: /^Soc/ })).toBeVisible();
   });
 
   it("explains an empty device", async () => {
@@ -286,7 +320,7 @@ describe("fieldSpec", () => {
     fireEvent.click(trigger);
     expect(screen.getByLabelText("Stream")).toHaveValue("wide.metrics"); // the one with the most
     fireEvent.change(screen.getByLabelText("Stream"), { target: { value: "energy.metrics" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Phases l1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Phases l1/ }));
     fireEvent.click(screen.getByRole("button", { name: "Download" }));
     await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
     expect(appApi.downloadDeviceAppTelemetryCsv).toHaveBeenCalledWith("t", "org", "dev", {
@@ -305,6 +339,16 @@ describe("fieldSpec", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "f19" }));
     expect(screen.getByRole("alert")).toHaveTextContent("One file holds at most 16 metrics.");
     expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "f19" }));
+
+    // A refusal shows also when the form was closed meanwhile.
+    vi.mocked(appApi.downloadDeviceAppTelemetryCsv).mockRejectedValueOnce(
+      new ApiError(413, "too_many_rows", "Pick a shorter range."),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pick a shorter range.");
     click.mockRestore();
   });
 

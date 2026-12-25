@@ -34,6 +34,15 @@ function errorText(error: unknown): string {
 
 const exactTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : undefined);
 
+/** What is on screen stays there when a refresh fails, but says so. */
+function RefreshProblem({ error }: { error: unknown }) {
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      Could not refresh, so these values may be old. {errorText(error)}
+    </p>
+  );
+}
+
 /** The chart of an opened metric, and what to do with it. */
 function MetricDetail({
   token,
@@ -69,7 +78,7 @@ function MetricDetail({
         fields: [name],
         range,
       }),
-    refetchInterval: range === "1h" ? 60_000 : 300_000,
+    refetchInterval: 60_000, // like the list, so that both tell the same
     retry,
   });
   if (query.isLoading) return <Loading size="sm" />;
@@ -82,6 +91,7 @@ function MetricDetail({
   const unit = /^[a-z]/i.test(row.unit) ? ` ${row.unit}` : row.unit;
   return (
     <div className="space-y-2">
+      {query.isError && <RefreshProblem error={query.error} />}
       <MetricChart
         spec={{ ...fieldSpec(name, series), label: row.label, unit }}
         series={series}
@@ -141,10 +151,10 @@ function MetricRow({
         />
         <span className="min-w-0 flex-1 truncate" title={`${row.stream.stream} · ${row.name}`}>
           <span className="font-medium text-foreground">{row.label}</span>
-          {row.ambiguous && (
+          {row.note && (
             <>
               {" "}
-              <span className="text-xs text-muted-foreground">· {row.stream.stream}</span>
+              <span className="text-xs text-muted-foreground">· {row.note}</span>
             </>
           )}
         </span>{" "}
@@ -207,6 +217,7 @@ export function AppTelemetryCharts({
   const count = (list: AppGroup[]) => list.reduce((n, group) => n + group.rows.length, 0);
   const total = count(groups);
   const found = count(shown);
+  const unlisted = groups.reduce((n, group) => n + group.more, 0);
 
   function add(row: AppMetricRow) {
     setAdding({
@@ -263,6 +274,7 @@ export function AppTelemetryCharts({
         </div>
       ) : (
         <div className="space-y-5">
+          {query.isError && <RefreshProblem error={query.error} />}
           <div className="flex items-center gap-3">
             <div className="relative min-w-0 flex-1">
               <Search
@@ -286,6 +298,9 @@ export function AppTelemetryCharts({
           {shown.length === 0 && (
             <p className="text-sm text-muted-foreground">
               No metric matches “{search.trim()}” in the last {range}.
+              {unlisted > 0 &&
+                ` ${unlisted} metric${unlisted === 1 ? " that was" : "s that were"} sent less recently ${unlisted === 1 ? "is" : "are"} not listed, so not searched.`}
+              {data.more_streams > 0 && " Older streams are not searched."}
             </p>
           )}
           {shown.map((group) => (

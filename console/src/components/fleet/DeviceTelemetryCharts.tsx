@@ -133,7 +133,7 @@ export function MetricChart({
   );
   const latest = points.length ? points[points.length - 1] : null;
   const newest = current ?? latest?.avg ?? 0;
-  const peak = points.reduce((m, p) => Math.max(m, p.max), -Infinity);
+  const peak = points.reduce((m, p) => Math.max(m, p.max), current ?? -Infinity);
 
   const line = (seg: TelemetryPoint[]) =>
     seg

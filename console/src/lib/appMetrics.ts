@@ -4,8 +4,8 @@ import type { AppMetric, AppStream } from "@/api/fleet/appTelemetry";
 export type AppMetricRow = AppMetric & {
   key: string;
   stream: AppStream;
-  /** Another stream of the app has a metric of the same name. */
-  ambiguous: boolean;
+  /** What tells it apart from another metric of the app with the same label, or "". */
+  note: string;
 };
 
 export type AppGroup = {
@@ -40,16 +40,26 @@ export function appGroups(streams: AppStream[]): AppGroup[] {
     group.streams.push(stream);
     group.more += stream.more_fields;
     if (stream.last_seen > group.lastSeen) group.lastSeen = stream.last_seen;
-    for (const metric of stream.metrics) {
+    // An older control plane names only the fields.
+    const metrics =
+      stream.metrics ??
+      stream.fields.map((name) => ({ name, label: name, unit: "", value: null, at: null }));
+    for (const metric of metrics) {
       const key = `${stream.application_id}/${stream.stream}/${metric.name}`;
-      group.rows.push({ ...metric, key, stream, ambiguous: false });
+      group.rows.push({ ...metric, key, stream, note: "" });
     }
   }
   for (const group of groups.values()) {
     group.streams.sort((a, b) => a.stream.localeCompare(b.stream));
-    const labels = new Map<string, number>();
-    for (const row of group.rows) labels.set(row.label, (labels.get(row.label) ?? 0) + 1);
-    for (const row of group.rows) row.ambiguous = labels.get(row.label)! > 1;
+    for (const row of group.rows) {
+      const twins = group.rows.filter((other) => other !== row && other.label === row.label);
+      row.note = [
+        twins.some((other) => other.stream === row.stream) && row.name,
+        twins.some((other) => other.stream !== row.stream) && row.stream.stream,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }
     group.rows.sort(
       (a, b) =>
         a.label.localeCompare(b.label) ||

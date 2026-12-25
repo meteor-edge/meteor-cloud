@@ -19,7 +19,8 @@ export type AppStream = {
   application_name: string;
   stream: string;
   fields: string[];
-  metrics: AppMetric[];
+  /** Absent from a control plane before this one. */
+  metrics?: AppMetric[];
   more_fields: number;
   last_seen: string;
 };
