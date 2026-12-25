@@ -63,7 +63,7 @@ class HubDeviceFit(BaseModel):
     reason: str | None = None
     # Which build of the app the device gets (per device type), when the app has several.
     variant: str | None = None
-    # The version the device runs now, when the app is installed there.
+    # The version the device has or is still getting, when the app was installed there before.
     installed_version: str | None = None
 
 

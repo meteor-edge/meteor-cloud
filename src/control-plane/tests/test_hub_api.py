@@ -430,27 +430,6 @@ def test_a_storage_failure_leaves_nothing_behind(
     assert db_session.scalars(select(Artifact)).all() == []
 
 
-def test_preview_names_the_version_that_runs(client: TestClient, db_session: Session, org) -> None:
-    organization, headers = org
-    device = _device(db_session, organization)
-
-    def shown() -> str | None:
-        response = client.post(
-            _url(organization, "/apps/thingsboard-gateway/preview"),
-            headers=headers,
-            json={"device_ids": [str(device.id)]},
-        )
-        return response.json()["devices"][0]["installed_version"]
-
-    assert _install(client, organization, headers, device).status_code == 201
-    assert shown() is None  # ordered, not installed yet
-    key = catalog()["thingsboard-gateway"].project_name
-    row = db_session.scalar(select(DeviceSoftware).where(DeviceSoftware.workload_key == key))
-    row.installed_deployment_id = row.desired_deployment_id
-    db_session.commit()
-    assert shown() == catalog()["thingsboard-gateway"].version
-
-
 def test_permissions_and_scope(client: TestClient, db_session: Session, org) -> None:
     organization, _ = org
     device = _device(db_session, organization)

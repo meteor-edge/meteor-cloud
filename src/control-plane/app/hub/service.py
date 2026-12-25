@@ -203,15 +203,12 @@ class HubService:
         return HubPreviewResponse(app=app.slug, version=app.version, devices=fits)
 
     def _fit(self, app: HubApp, device: Device) -> HubDeviceFit:
-        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
-        running = row.installed_deployment_id if row is not None else None
-        installed = self._artifact_of(self.session.get(Deployment, running)) if running is not None else None
-        same_app = installed is not None and installed.hub_app == app.slug
+        installed = self._installed(device, app)
         fit = HubDeviceFit(
             device_id=device.id,
             device_name=device.name,
             can_install=True,
-            installed_version=installed.hub_version if installed is not None and same_app else None,
+            installed_version=installed.hub_version if installed is not None else None,
         )
         reason = self._unfit_reason(app, device)
         if reason is not None:

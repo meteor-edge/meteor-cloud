@@ -323,8 +323,8 @@ export function HubInstallSheet({
             {!installed &&
               reinstalled.map((device) => (
                 <p key={device.device_id} className="text-sm text-muted-foreground">
-                  {device.device_name} runs version {device.installed_version}. Installing again
-                  replaces its settings.
+                  {device.device_name} already has version {device.installed_version}. Installing
+                  again replaces its settings.
                 </p>
               ))}
             {needed.length > 0 && !installed && (
