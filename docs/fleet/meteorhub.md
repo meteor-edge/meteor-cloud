@@ -91,7 +91,7 @@ Reading needs `hub.read`. Installing and updating need `hub.install` and `deploy
 
 ## New app versions
 
-Every catalog image is pinned by digest, so installs and rollbacks are exact. The workflow **MeteorHub updates** (`.github/workflows/hub-update.yml`, Mondays and on demand) looks for newer upstream releases and opens one PR per app, such as `hub: ThingsBoard IoT Gateway 3.8.6 -> 3.8.7`. A new major version is only taken for apps with `track = "major"`, and its PR is labelled `needs-review`. After the merge, the next control-plane image has the new version, and installed apps show it with **Update**. Nothing changes on a device until someone updates it. For an app that runs an image built with MeteorCloud (the gateway), devices get the new version only after a MeteorCloud release builds it and `HUB_PLATFORM_IMAGE_TAG` is set to that release; the PR says so.
+Every catalog image is pinned by digest, so installs and rollbacks are exact. The workflow **MeteorHub updates** (`.github/workflows/hub-update.yml`, Mondays and on demand) looks for newer upstream releases and opens one PR per app, such as `hub: ThingsBoard IoT Gateway 3.8.6 -> 3.8.7`. A new major version is only taken for apps with `track = "major"`, and its PR is labelled `needs-review`. After the merge, the next control-plane image has the new version, and installed apps show it with **Update**. Nothing changes on a device until someone updates it. For an app that runs an image built with MeteorCloud (the gateway), devices get the new version after the next `make up`, or once a MeteorCloud release has it and `HUB_PLATFORM_IMAGE_TAG` is set to that release.
 
 To set it up, turn on **Settings → Actions → Allow GitHub Actions to create and approve pull requests**. PRs opened with the default token do not start CI, so add the secret `HUB_UPDATE_TOKEN` (a token with contents and pull requests write) to have the checks run by themselves.
 
@@ -99,18 +99,30 @@ To set it up, turn on **Settings → Actions → Allow GitHub Actions to create 
 
 [Platform admins](../authorization/rbac.md#platform-admins-whole-installation) can add apps to the hub of their installation, for every organization, without a new MeteorCloud release.
 
-1. Make the app folder the same way as a shipped one ([catalog README](../../src/control-plane/app/hub/catalog/README.md)): `app.toml`, `README.md` (the guide users read), `LICENSE.md`, `icon.svg`, `files/`. Pin every image by digest. Put your own images in the registry's `hub/` namespace ([Registry](../registry.md#meteorhub-images-hub)).
-2. Pack it: `tar czf my-app.tar.gz my-app/` (at most 5 MB, 20 MB unpacked, 300 files).
-3. Upload it on **MeteorHub → Published here → Publish app**, or with the API:
-   `curl -H "Authorization: Bearer $TOKEN" -F file=@my-app.tar.gz https://cloud.example.com/api/v1/platform/hub/apps`
+On **MeteorHub → Publish apps** there are three ways:
 
-The upload gets the same checks as the shipped catalog. It is refused when the slug or the local broker login is a shipped app's, when it needs an app that is not shipped, when it is `hidden`, or when it uses an image built with MeteorCloud. Errors list every problem.
+- **Create app:** a short form for one container: name, image with its tag, the port of its web page, folders to keep, settings. MeteorCloud writes the app's files from it, and you can change them before you publish.
+- **New version of an app:** opens an app's files (`app.toml`, `README.md`, `files/` ...) in an editor, also for apps that come with MeteorCloud, such as Home Assistant. The next version number is already filled in. **Edit files** on the app's page opens the same editor.
+- **Upload a zip:** the app folder with `app.toml` as a `.zip` or `.tar.gz` (at most 5 MB, 20 MB unpacked, 300 files). To work on an app on your computer, open it in the editor, press **Download current zip**, change it, raise `version` and upload it.
 
-- **New version:** upload it again with a higher `version`. Devices keep what they run; the hub shows **Update**.
+What the files mean is in the [catalog README](../../src/control-plane/app/hub/catalog/README.md). Images are pinned by digest: leave `image_digest` out, or change only the tag, and MeteorCloud looks the digest up when you publish (public registries and your own `hub/` images; for others, write it yourself). Put your own images in the registry's `hub/` namespace ([Registry](../registry.md#meteorhub-images-hub)).
+
+Every way runs the same checks as the shipped catalog, and errors list every problem. An app can only require the local broker and the bridge, and cannot be `hidden`, use a shipped app's local broker login, or use an image built with MeteorCloud (only a new version of an app that already does may).
+
+- **New version:** needs a higher `version`. Devices keep what they run; the hub shows **Update**.
+- **Your version of a built-in app** replaces the built-in one on this installation, until a MeteorCloud upgrade brings the same or a newer version. The editor suggests a version such as `2026.12.3-4-1`, between the built-in `-4` and the next `-5`. **Use built-in version** goes back at once; devices keep what they run and are not offered the older version. The local broker and the bridge cannot be replaced.
 - **Unlist:** no new installs. Devices that run it keep it, and its settings and updates still work.
-- **Remove:** only when no device of any organization runs it.
+- **Remove:** for your own apps, only when no device of any organization runs it.
 
-Users see published apps with a **Published here** label and install them like the others. Publishing, unlisting and removing are audited (`hub_app.publish`, `hub_app.unlist`, `hub_app.list`, `hub_app.remove`). API: `GET`/`POST /api/v1/platform/hub/apps`, `PATCH /api/v1/platform/hub/apps/{slug}` (`{"listed": false}`), `DELETE /api/v1/platform/hub/apps/{slug}`.
+Users see published apps with a **Published here** label and install them like the others. Publishing, unlisting and removing are audited (`hub_app.publish`, `hub_app.unlist`, `hub_app.list`, `hub_app.remove`).
+
+| API, under `/api/v1/platform/hub/apps` | |
+| --- | --- |
+| `GET ""`, `POST ""` | List; upload an archive: `curl -H "Authorization: Bearer $TOKEN" -F file=@my-app.zip https://cloud.example.com/api/v1/platform/hub/apps` |
+| `GET /{slug}/files`, `GET /{slug}/archive` | An app's files as JSON, or as a zip |
+| `POST /draft` | The files of a new app from the form's values; publishes nothing |
+| `POST /files` `{"files": [{"path", "text"}]}` | Publish files (`base64` instead of `text` for binary ones) |
+| `PATCH /{slug}` `{"listed": false}`, `DELETE /{slug}` | Unlist; remove |
 
 ## Testing without hardware
 
@@ -118,4 +130,9 @@ Users see published apps with a **Published here** label and install them like t
 
 ## Images built with MeteorCloud
 
-The bridge and our ThingsBoard gateway image (`hub-tb-gateway`) come with each platform release, not from the catalog. Set `HUB_PLATFORM_IMAGE_TAG` to the release your devices pull; while it is empty, apps that use these images cannot be installed, and `HUB_PLATFORM_IMAGE_PREFIX` when you mirror them ([variables](../development.md)).
+The bridge (which Zigbee2MQTT, Z-Wave JS UI, ChirpStack, Telegraf and the ThingsBoard gateway need) and our ThingsBoard gateway image come from the MeteorCloud source, not from the catalog. Where devices get them:
+
+- **`make up`, Ansible (images built on the server):** the installer builds both for arm64, amd64 and arm/v7 and pushes them to your own [registry](../registry.md) as `hub/meteor-bridge` and `hub/hub-tb-gateway`. Nothing to set. It needs the registry, which is on by default with a domain and HTTPS. When a build fails, the install goes on and says so; run it again. An unchanged image is not built again. Off: `hub_images_build: false`.
+- **Release images, Helm, a mirror:** set `HUB_PLATFORM_IMAGE_TAG` (Ansible: `hub_platform_image_tag`) to the release your devices pull, and `HUB_PLATFORM_IMAGE_PREFIX` when you mirror them ([variables](../development.md)). This wins over the images built on the server.
+
+Without either, apps that use these images cannot be installed, and the install form says so. Devices need a `meteorcli` that can pull a stack's images from the registry.

@@ -138,7 +138,9 @@ export function HubPage() {
         </ul>
       )}
 
-      {access.data?.platform_admin && token && <PublishedHubApps token={token} />}
+      {access.data?.platform_admin && token && (
+        <PublishedHubApps token={token} organizationId={organizationId} apps={listed} />
+      )}
 
       <div className="space-y-3">
         <h2 className="text-xl font-semibold">On your devices</h2>

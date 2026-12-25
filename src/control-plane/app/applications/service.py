@@ -73,13 +73,20 @@ def default_application_slug(artifact_name: str) -> str:
 
 
 def default_application_permissions(slug: str) -> dict[str, Any]:
-    """Least privilege for an auto-created application: only streams under its slug."""
+    """What a Deploy's own application gets: it works with the SDK without any setup.
+
+    It may publish to any non-reserved stream (each message stays tagged with this
+    application and the token's device) and receive commands (who may send them is
+    still each sender's ``send_commands``). Reading and live subscriptions stay
+    limited to streams under its slug.
+    """
     pattern = f"{slug}.**"
     return {
-        "publish": [pattern],
+        "publish_any": True,
+        "publish": [],
         "subscribe": [pattern],
         "read": [pattern],
-        "receive_commands": False,
+        "receive_commands": True,
         "send_commands": [],
     }
 

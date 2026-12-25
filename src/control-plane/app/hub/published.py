@@ -1,35 +1,32 @@
 """MeteorHub apps published by platform admins, next to the apps shipped in ``catalog/``.
 
 A published app is the same folder as a shipped one (``app.toml``, ``README.md``,
-``LICENSE.md``, ``icon.svg``, ``files/``), uploaded as a ``.tar.gz`` and kept in PostgreSQL
-(``hub_published_apps``). It passes the same checks as the shipped catalog, plus a few more:
-it may not take a shipped app's name or broker login, may need only shipped apps, and may not
-use images built with MeteorCloud. Each process unpacks it once into a cache folder named by
-its checksum, so the code that renders shipped apps renders it too.
+``LICENSE.md``, ``icon.svg``, ``files/``), kept packed in PostgreSQL (``hub_published_apps``).
+It passes the same checks as the shipped catalog, plus a few more: it may not take a shipped
+app's broker login, may need only the shipped helper apps, and may not use images built with MeteorCloud.
+Under a shipped app's name it is a newer version of that app and replaces it, until
+MeteorCloud ships the same or a newer version. Each process unpacks it once into a cache
+folder named by its checksum, so the code that renders shipped apps renders it too.
 """
 
 from __future__ import annotations
 
 import hashlib
-import io
 import os
 import re
 import shutil
-import tarfile
 import tempfile
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
+from app.hub.archive import read_archive, write_files
 from app.hub.catalog import CatalogError, HubApp, _read_app, app_folder, catalog, check_app
 from app.hub.models import HubPublishedApp
 
-MAX_ARCHIVE_BYTES = 5 * 1024 * 1024
-MAX_UNPACKED_BYTES = 20 * 1024 * 1024
-MAX_FILES = 300
 _cache_dir: Path | None = None
 _parsed: dict[str, HubApp] = {}
 
@@ -47,78 +44,32 @@ def version_key(version: str) -> tuple[tuple[int, int | str], ...]:
     return tuple((0, int(part)) if part.isdigit() else (1, part) for part in re.split(r"[.+_-]", version))
 
 
-def unpack(data: bytes, into: Path) -> None:
-    """Write the archive's files under ``into``: regular files and folders only, no path that
-    leaves it, within the size limits. One top folder is dropped (``my-app/app.toml``)."""
-    if len(data) > MAX_ARCHIVE_BYTES:
-        raise CatalogError(f"the archive is over {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB")
+def manifest_of(files: dict[str, bytes]) -> dict:
+    """app.toml, read before the full check (to name the folder); has a valid slug."""
     try:
-        archive = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
-    except (tarfile.TarError, OSError, EOFError) as exc:
-        raise CatalogError("the upload is not a .tar.gz archive") from exc
-    with archive:
-        try:
-            members = archive.getmembers()
-        except (tarfile.TarError, OSError, EOFError) as exc:
-            raise CatalogError("the archive is damaged") from exc
-        if len(members) > MAX_FILES:
-            raise CatalogError(f"the archive has more than {MAX_FILES} entries")
-        paths: list[tuple[tarfile.TarInfo, PurePosixPath]] = []
-        for member in members:
-            name = member.name.removeprefix("./").rstrip("/")
-            if not name or name == ".":
-                continue
-            path = PurePosixPath(name)
-            if path.is_absolute() or ".." in path.parts or "\\" in name or "\x00" in name:
-                raise CatalogError(f"{member.name}: paths must stay inside the app folder")
-            if not (member.isfile() or member.isdir()):
-                raise CatalogError(f"{member.name}: only files and folders are allowed (no links or devices)")
-            paths.append((member, path))
-        tops = {path.parts[0] for _, path in paths}
-        strip = len(tops) == 1 and not any(path == PurePosixPath("app.toml") for _, path in paths)
-        total = 0
-        for member, path in paths:
-            if strip:
-                path = PurePosixPath(*path.parts[1:]) if len(path.parts) > 1 else None
-                if path is None:
-                    continue
-            target = into.joinpath(*path.parts)
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            total += member.size
-            if total > MAX_UNPACKED_BYTES:
-                raise CatalogError(f"the app is over {MAX_UNPACKED_BYTES // (1024 * 1024)} MB unpacked")
-            source = archive.extractfile(member)
-            if source is None:
-                raise CatalogError(f"{member.name}: cannot be read")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(source.read(member.size + 1)[: member.size])
-
-
-def manifest_of(data: bytes) -> dict:
-    """The archive's app.toml, read before the full check (to name the folder); has a valid slug."""
-    with tempfile.TemporaryDirectory() as scratch:
-        unpack(data, Path(scratch))
-        try:
-            raw = tomllib.loads((Path(scratch) / "app.toml").read_text(encoding="utf-8"))
-        except FileNotFoundError as exc:
-            raise CatalogError("app.toml is missing") from exc
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-            raise CatalogError(f"app.toml: {exc}") from exc
+        raw = tomllib.loads(files["app.toml"].decode("utf-8"))
+    except KeyError as exc:
+        raise CatalogError("app.toml is missing") from exc
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise CatalogError(f"app.toml: {exc}") from exc
     slug = raw.get("slug")
-    if not isinstance(slug, str) or not slug or "/" in slug or slug.startswith("."):
+    if not isinstance(slug, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,40}", slug):
         raise CatalogError("app.toml has no valid slug")
     return raw
 
 
-def check_upload(data: bytes, others: dict[str, HubApp], into: Path, previous: HubApp | None = None) -> HubApp:
-    """Unpack and check an uploaded app; ``others`` are the published apps it must not clash with,
-    ``previous`` the version it replaces. Raises CatalogError listing every problem."""
+def _bus_user(app: HubApp) -> str | None:
+    return app.local_bus.user if app.local_bus else None
+
+
+def check_upload(
+    files: dict[str, bytes], others: dict[str, HubApp], into: Path, previous: HubApp | None = None
+) -> HubApp:
+    """Check an app's files; ``others`` are the published apps it must not clash with,
+    ``previous`` the version it replaces, shipped or published. Raises CatalogError listing every problem."""
     shipped = catalog()
-    folder = into / manifest_of(data)["slug"]
-    folder.mkdir(parents=True)
-    unpack(data, folder)
+    folder = into / manifest_of(files)["slug"]
+    write_files(files, folder)
     app = _read_app(folder)
     # Shipped apps are UTF-8 by their tests; an upload is read here first, so it never fails later.
     texts = ["README.md", app.license.file, *(entry.source for entry in app.stack.bundle if entry.template)]
@@ -136,23 +87,26 @@ def check_upload(data: bytes, others: dict[str, HubApp], into: Path, previous: H
 
     if previous is not None:
         if version_key(app.version) <= version_key(previous.version):
-            problem(f"version {app.version} is not newer than the published {previous.version}")
-        old_user = previous.local_bus.user if previous.local_bus else None
-        new_user = app.local_bus.user if app.local_bus else None
-        if old_user != new_user:
+            problem(f"version {app.version} is not newer than {previous.version}")
+        old_user = _bus_user(previous)
+        if old_user != _bus_user(app):
             # Devices still on the old version log in to their local broker with the old name.
             problem(f"the local bus user must stay {old_user or 'unset'} across versions")
 
-    if app.slug in shipped:
-        problem("the name is a shipped app's; pick another slug")
+    builtin = shipped.get(app.slug)
+    if builtin is not None and builtin.hidden:
+        problem(f"{builtin.title} comes with MeteorCloud and other apps need it as it is")
     if app.hidden:
         problem("only shipped apps can be hidden (installed with other apps)")
+    own_images = {s.image for s in builtin.stack.services if s.platform_image} if builtin is not None else set()
     for service in app.stack.services:
-        if service.platform_image:
+        if service.platform_image and service.image not in own_images:
             problem(f"{service.name}: only shipped apps use images built with MeteorCloud")
+    # Only the helpers, which no upload replaces: so no app can end up needing itself.
+    helpers = [slug for slug, other in shipped.items() if other.hidden]
     for required in app.requires.apps:
-        if required not in shipped:
-            problem(f"requires {required}, which is not a shipped app")
+        if required not in helpers:
+            problem(f"requires {required}; an app can only require {' and '.join(helpers)}")
     if app.local_bus is not None:
         for slug, other in {**shipped, **others}.items():
             if slug != app.slug and other.local_bus is not None and other.local_bus.user == app.local_bus.user:
@@ -181,12 +135,15 @@ class HubCatalog:
             select(HubPublishedApp).options(defer(HubPublishedApp.archive)).order_by(HubPublishedApp.slug)
         )
         for row in rows:
-            if row.slug in self.entries:
-                continue  # a shipped app took the name later: the shipped one wins
+            builtin = self.entries.get(row.slug)
+            if builtin is not None and version_key(builtin.app.version) >= version_key(row.version):
+                continue  # MeteorCloud ships this version or a newer one by now
             try:
                 app, folder = _cached(row)
             except CatalogError:
                 continue  # checked on publish; unreadable now only after a format change
+            if builtin is not None and (builtin.app.hidden or _bus_user(builtin.app) != _bus_user(app)):
+                continue  # published before MeteorCloud took the name for another app
             self.entries[row.slug] = Entry(app, folder, row.listed, True)
 
     @property
@@ -210,7 +167,7 @@ def _cached(row: HubPublishedApp) -> tuple[HubApp, Path]:
             raise CatalogError(f"{row.slug}: stored archive does not match its checksum")
         scratch = Path(tempfile.mkdtemp(dir=cache))
         try:
-            unpack(row.archive, scratch / row.slug)  # the archive is loaded only here, on a miss
+            write_files(read_archive(row.archive), scratch / row.slug)  # the archive is loaded only here, on a miss
             os.rename(scratch, root)
         except OSError:
             pass  # another thread got there first: its copy is the same bytes

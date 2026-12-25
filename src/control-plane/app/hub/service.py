@@ -41,9 +41,10 @@ from app.device_actions.service import DeviceActionService, advertised_actions
 from app.devices.models import Device, DeviceType
 from app.devices.status import offline_cutoff
 from app.endpoints.models import ApplicationEndpoint
-from app.hub.catalog import HubApp, local_bus_users
+from app.hub.catalog import HubApp, catalog, local_bus_users
+from app.hub.catalog import HubService as HubAppService
 from app.hub.models import HubLocalLogin, HubPublishedApp
-from app.hub.published import HubCatalog
+from app.hub.published import HubCatalog, version_key
 from app.hub.render import FormError, RenderedStack, pick_variant, platform_values, render
 from app.hub.schemas import (
     HubAppDetail,
@@ -59,8 +60,11 @@ from app.hub.schemas import (
     HubUninstallResponse,
 )
 from app.identity.models import User
+from app.ports.registry import RegistryUnavailableError
 from app.ports.storage import ObjectStorage
+from app.registry.catalog import hub_image_digest
 from app.registry.images import image_architecture
+from app.registry.models import HUB_NAMESPACE
 from app.tenancy.models import OrganizationMembership
 
 logger = logging.getLogger(__name__)
@@ -105,6 +109,18 @@ def _install_order(apps: dict[str, HubApp], slug: str) -> list[HubApp]:
     return order
 
 
+def _platform_image_versions() -> dict[str, str]:
+    """The images built with MeteorCloud, and the version of the shipped app each belongs to."""
+    return {s.image: app.version for app in catalog().values() for s in app.stack.services if s.platform_image}
+
+
+def _latest(app: HubApp | None, installed: str) -> str:
+    """The catalog's version, or the installed one when that is newer (a published version since removed)."""
+    if app is None or version_key(installed) > version_key(app.version):
+        return installed
+    return app.version
+
+
 def _icon(folder: Path) -> str:
     data = (folder / "icon.svg").read_bytes()
     return "data:image/svg+xml;base64," + base64.b64encode(data).decode()
@@ -141,6 +157,11 @@ class HubService:
         self.audit = deployments.audit
         self.storage = storage
         self.settings = settings
+
+    @cached_property
+    def _own_images(self) -> dict[str, str]:
+        """What _platform_image found, asked once per request."""
+        return {}
 
     @cached_property
     def hub(self) -> HubCatalog:
@@ -207,10 +228,10 @@ class HubService:
         return None
 
     def _unfit_one(self, app: HubApp, device: Device) -> str | None:
-        if not self.settings.hub_platform_image_tag and any(s.platform_image for s in app.stack.services):
+        if any(service.platform_image and not self._platform_image(service.image) for service in app.stack.services):
             return (
-                f"{app.title} uses an image built with MeteorCloud, and this server does not say which release "
-                "to pull. Set HUB_PLATFORM_IMAGE_TAG."
+                f"{app.title} uses an image built with MeteorCloud, and this server does not have it yet. "
+                "Run make up on the server again: it builds the image. Or set HUB_PLATFORM_IMAGE_TAG to a release."
             )
         architecture = hub_architecture(device.architecture)
         if architecture is not None and architecture not in app.architectures:
@@ -221,6 +242,8 @@ class HubService:
         spec: dict[str, Any] = {"project_name": app.project_name, "local_bus": app.stack.local_bus}
         if any(service.secret_env for service in app.stack.services):
             spec["secret_env"] = ["X"]
+        if any(self._own_registry(service) for service in app.stack.services):
+            spec["registry_images"] = ["X"]
         missing = self.deployments.missing_feature(device, spec)
         if missing is not None:
             return missing
@@ -337,7 +360,7 @@ class HubService:
         return HubInstalledDetail(
             app=app.slug,
             version=current.hub_version or "",
-            latest_version=app.version,
+            latest_version=_latest(app, current.hub_version or ""),
             device_id=device.id,
             device_name=device.name,
             deployment_id=row.desired_deployment_id,
@@ -558,6 +581,7 @@ class HubService:
                     values if item is app else {},
                     platform=platform,
                     platform_image=self._platform_image,
+                    registry_host=self.settings.registry_public_host,
                     local_bus_password=passwords[item.local_bus.user] if item.local_bus else None,
                     variant=self._variant(item, device),
                     application=BRIDGE_APPLICATION if item.stack.meteorcloud else None,
@@ -683,7 +707,7 @@ class HubService:
                     app=artifact.hub_app or "",
                     title=app.title if app is not None else artifact.hub_app or "",
                     version=artifact.hub_version or "",
-                    latest_version=app.version if app is not None else artifact.hub_version or "",
+                    latest_version=_latest(app, artifact.hub_version or ""),
                     device_id=device.id,
                     device_name=device.name,
                     workload_key=row.workload_key,
@@ -722,8 +746,29 @@ class HubService:
             raise NotFoundError("device_not_found", "Device was not found.")
         return device
 
+    def _own_registry(self, service: HubAppService) -> bool:
+        image = self._platform_image(service.image) if service.platform_image else service.image
+        return bool(self.settings.registry_public_host) and image.startswith(f"{self.settings.registry_public_host}/")
+
     def _platform_image(self, name: str) -> str:
-        return f"{self.settings.hub_platform_image_prefix}{name}:{self.settings.hub_platform_image_tag}"
+        """The release's image, or the one built on this server for the version it ships. With its
+        digest when it is in this installation's registry; empty when it is not there."""
+        settings = self.settings
+        if settings.hub_platform_image_tag:
+            image = f"{settings.hub_platform_image_prefix}{name}:{settings.hub_platform_image_tag}"
+        else:
+            image = f"{settings.registry_public_host}/{HUB_NAMESPACE}/{name}:{_platform_image_versions()[name]}"
+        prefix = f"{settings.registry_public_host}/{HUB_NAMESPACE}/"
+        if settings.hub_platform_image_tag and not (settings.registry_public_host and image.startswith(prefix)):
+            return image
+        if name not in self._own_images:
+            repository, _, tag = image.removeprefix(prefix).partition(":")
+            try:
+                digest = hub_image_digest(self.session, settings, repository, tag)
+            except RegistryUnavailableError as exc:
+                raise AppError("registry_unavailable", str(exc), status_code=503) from exc
+            self._own_images[name] = f"{image}@{digest}" if digest else ""
+        return self._own_images[name]
 
     def _current_endpoint(self, device: Device, app: HubApp) -> ApplicationEndpoint | None:
         return self.deployments._current_endpoint(
@@ -980,7 +1025,9 @@ class HubService:
         checksum = hashlib.sha256(data).hexdigest()
         spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, stack.spec) or stack.spec
         name = app.project_name
-        version = f"{app.version}+{checksum[:10]}"
+        # The Compose file names this installation's own images by tag only: their digests count too.
+        pins = "\n".join(stack.spec.get("registry_images") or [])
+        version = f"{app.version}+{hashlib.sha256(data + pins.encode()).hexdigest()[:10] if pins else checksum[:10]}"
         existing = self.session.scalar(
             select(Artifact).where(
                 Artifact.organization_id == organization_id,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -12,6 +13,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.devices.tokens import hash_token
 from app.registry.keys import RegistryKeys
 
 TOKEN_ISSUER = "meteorcloud"
@@ -78,12 +80,52 @@ def sign_pull_password(
 
 def verify_pull_password(session: Session, settings: Settings, password: str) -> dict[str, Any]:
     """Raises ``jwt.PyJWTError`` for anything but a current pull password."""
+    return _verify(session, settings, password, _PULL_AUDIENCE)
+
+
+# The images MeteorHub apps use that are built with MeteorCloud, in the hub/ namespace.
+PLATFORM_IMAGES = ("meteor-bridge", "hub-tb-gateway")
+_PLATFORM_PUSH_AUDIENCE = "meteorcloud-registry-platform-push"
+_PLATFORM_PUSH_SECONDS = 3600
+
+
+def sign_platform_push_grant(session: Session, settings: Settings, *, key_sha256: str) -> str:
+    """Lets whoever holds the key behind ``key_sha256`` push PLATFORM_IMAGES, and nothing else.
+    No secret: the installer makes the key and signs in with ``<grant>.<key>``. Only the
+    server's command line makes one (``app.cli platform-images-grant``), never the API."""
+    now = datetime.now(UTC)
+    key_id, private_key = RegistryKeys(session, settings).signing_key()
+    return jwt.encode(
+        {
+            "iss": TOKEN_ISSUER,
+            "aud": _PLATFORM_PUSH_AUDIENCE,
+            "sub": "platform-images",
+            "key_sha256": key_sha256,
+            "iat": now,
+            "exp": now + timedelta(seconds=_PLATFORM_PUSH_SECONDS),
+        },
+        private_key,
+        algorithm="ES256",
+        headers={"kid": key_id},
+    )
+
+
+def is_platform_push_password(session: Session, settings: Settings, presented: str) -> bool:
+    grant, _, key = presented.rpartition(".")
+    try:
+        claims = _verify(session, settings, grant, _PLATFORM_PUSH_AUDIENCE)
+    except jwt.PyJWTError:
+        return False
+    return bool(key) and hmac.compare_digest(hash_token(key), str(claims.get("key_sha256")))
+
+
+def _verify(session: Session, settings: Settings, password: str, audience: str) -> dict[str, Any]:
     jwk = RegistryKeys(session, settings).jwks()["keys"][0]
     return jwt.decode(
         password,
         jwt.PyJWK(jwk).key,
         algorithms=["ES256"],
-        audience=_PULL_AUDIENCE,
+        audience=audience,
         issuer=TOKEN_ISSUER,
         options={"require": ["exp", "sub", "aud", "iss"]},
     )

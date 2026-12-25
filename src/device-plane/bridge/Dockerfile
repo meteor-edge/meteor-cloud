@@ -11,8 +11,13 @@ ARG VERSION=dev
 ARG TARGETOS TARGETARCH TARGETVARIANT
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/meteor-bridge ./cmd/meteor-bridge
 
+# The user and its folder; made on the build machine, so no foreign binary runs (no QEMU needed).
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS root
+RUN adduser -D -H -u 10001 bridge && mkdir -p /spool
+
 FROM alpine:3.25
-RUN adduser -D -H -u 10001 bridge && mkdir -p /var/lib/meteor-bridge && chown 10001 /var/lib/meteor-bridge
+COPY --from=root /etc/passwd /etc/group /etc/shadow /etc/
+COPY --from=root --chown=10001:10001 /spool /var/lib/meteor-bridge
 COPY --from=build /out/meteor-bridge /usr/local/bin/meteor-bridge
 USER 10001
 # The spool: mount a named volume here so data survives restarts and updates.

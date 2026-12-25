@@ -298,12 +298,12 @@ describe("DeviceSoftwarePanel", () => {
     expect(await screen.findByText(/SHA-256 verification/i)).toBeInTheDocument();
   });
 
-  it("shows health as a badge with when it was reported", async () => {
+  it("shows one status: health when in sync, with when it was reported on hover", async () => {
     listMock.mockResolvedValue([inSyncRow()]);
     renderPanel();
     expect(await screen.findByText("Healthy")).toBeInTheDocument();
-    expect(screen.getByText("In sync")).toBeInTheDocument();
-    expect(screen.getByText("reported just now")).toBeInTheDocument();
+    expect(screen.queryByText("In sync")).toBeNull();
+    expect(screen.getByTitle("Reported just now")).toBeInTheDocument();
   });
 
   it("marks health stale when the device is offline", async () => {
@@ -368,7 +368,7 @@ describe("DeviceSoftwarePanel", () => {
     expect(screen.queryByRole("link", { name: /Update app/ })).not.toBeInTheDocument();
   });
 
-  it("links each version to the Deploy it came from, for rollback or uninstall", async () => {
+  it("shows the version it wants and the one it runs on one line", async () => {
     listMock.mockResolvedValue([
       inSyncRow({
         desired: {
@@ -376,28 +376,52 @@ describe("DeviceSoftwarePanel", () => {
           deployment_name: "Kid app v2",
           artifact_id: "art-2",
           name: "app",
-          version: "2.1",
+          version: "2.1+62fac28a43",
           kind: "docker",
         },
         sync_status: "updating",
+        progress_percent: 40,
       }),
     ]);
     renderPanel();
-    expect(await screen.findByRole("link", { name: "Deploy of app: Kid app v2" })).toHaveAttribute(
-      "href",
-      "/organizations/org-1/deployments/dep-2",
+    expect(await screen.findByText("· runs v2.0")).toBeInTheDocument();
+    expect(screen.getByTitle("app 2.1+62fac28a43 (device runs 2.0)")).toHaveTextContent(
+      "v2.1 · runs v2.0",
     );
-    // Still running the previous Deploy: that one is linked too.
-    expect(screen.getByRole("link", { name: "Deploy of app: app 2.0" })).toHaveAttribute(
+    expect(screen.getByText("Updating (40%)")).toBeInTheDocument();
+  });
+
+  it("shows the running build when only the build differs", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({
+        desired: { ...inSyncRow().desired!, deployment_id: "dep-2", version: "2.1+bbb" },
+        installed: { ...inSyncRow().installed!, version: "2.1+aaa" },
+        installed_version: "2.1+aaa",
+        sync_status: "failed",
+        health: "unhealthy",
+        last_error: "pull failed",
+      }),
+    ]);
+    renderPanel();
+    expect(await screen.findByText("· runs 2.1+aaa")).toBeInTheDocument();
+    // Failed rollout and an app that is down: both are shown.
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("Unhealthy")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "pull failed" })).toHaveAttribute(
       "href",
-      "/organizations/org-1/deployments/dep-1",
+      "/organizations/org-1/devices/dev-1/software/sw-1",
     );
   });
 
-  it("links one Deploy when desired and installed are the same", async () => {
-    listMock.mockResolvedValue([inSyncRow()]);
+  it("drops the build part of a version in the row", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({
+        desired: { ...inSyncRow().desired!, version: "v2.5.13-1+62fac28a43" },
+        installed: { ...inSyncRow().installed!, version: "v2.5.13-1+62fac28a43" },
+      }),
+    ]);
     renderPanel();
-    expect(await screen.findAllByRole("link", { name: /^Deploy of app/ })).toHaveLength(1);
+    expect(await screen.findByText("v2.5.13-1")).toBeInTheDocument();
   });
 
   it("labels an update to a re-pushed version of the same name without repeating it", async () => {

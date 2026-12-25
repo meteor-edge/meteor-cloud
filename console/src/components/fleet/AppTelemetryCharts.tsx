@@ -3,13 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
 import {
-  downloadDeviceAppTelemetryCsv,
   getDeviceAppStreams,
   getDeviceAppTelemetry,
   type AppStream,
 } from "@/api/fleet/appTelemetry";
 import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
+import { AppDataDownload } from "@/components/fleet/AppDataDownload";
 import { MetricChart, RangePicker } from "@/components/fleet/DeviceTelemetryCharts";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
@@ -73,8 +73,6 @@ function StreamCharts({
   // Fields left out of the download (all charted fields are in by default).
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const selected = fields.filter((f) => !excluded.has(f));
-  const [downloading, setDownloading] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   function toggle(field: string) {
     setExcluded((current) => {
@@ -85,42 +83,12 @@ function StreamCharts({
     });
   }
 
-  async function download() {
-    setDownloading(true);
-    setDownloadError(null);
-    try {
-      const { blob, fileName } = await downloadDeviceAppTelemetryCsv(
-        token,
-        organizationId,
-        deviceId,
-        {
-          applicationId: stream.application_id,
-          stream: stream.stream,
-          fields: selected,
-          range,
-        },
-      );
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = fileName;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      setDownloadError(
-        error instanceof ApiError ? error.message : "The download failed. Try again.",
-      );
-    } finally {
-      setDownloading(false);
-    }
-  }
-
   return (
     <section
       className="space-y-3 rounded-xl border border-border bg-field/40 p-4"
       aria-label={`${stream.application_name} · ${stream.stream}`}
     >
-      <header className="flex flex-wrap items-baseline justify-between gap-2">
+      <header className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-foreground">
           {stream.application_name}
           <span className="font-normal text-muted-foreground"> · </span>
@@ -131,25 +99,17 @@ function StreamCharts({
             Last data {new Date(stream.last_seen).toLocaleString()}
           </span>
           {fields.length > 0 ? (
-            <button
-              type="button"
-              onClick={download}
-              disabled={downloading || selected.length === 0}
-              className="rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-field disabled:opacity-50"
-              title="Raw values of the selected fields in this range, one row per message"
-            >
-              {downloading
-                ? "Preparing…"
-                : `Download CSV (${selected.length} field${selected.length === 1 ? "" : "s"})`}
-            </button>
+            <AppDataDownload
+              token={token}
+              organizationId={organizationId}
+              deviceId={deviceId}
+              stream={stream}
+              fields={selected}
+              range={range}
+            />
           ) : null}
         </div>
       </header>
-      {downloadError ? (
-        <p role="alert" className="text-xs text-destructive">
-          {downloadError}
-        </p>
-      ) : null}
       {fields.length === 0 ? (
         <p className="text-sm text-muted-foreground">This stream has no numeric fields to chart.</p>
       ) : query.isLoading ? (

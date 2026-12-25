@@ -27,6 +27,7 @@ A permission pattern is a stream name in which a segment may be `*` (exactly one
 
 | Permission | Grants |
 | --- | --- |
+| `publish_any: bool` | publish to any stream that is not reserved. Every stored message still carries the credential's application and device |
 | `publish: [patterns]` | publish to matching streams |
 | `subscribe: [patterns]` | receive matching streams live. A subscription must be covered by one pattern |
 | `read: [patterns]` | query history of matching streams |

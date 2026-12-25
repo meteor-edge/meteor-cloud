@@ -19,7 +19,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, ConflictError, ForbiddenError, NotFoundError
 from app.devices.tokens import generate_registry_token, hash_token
 from app.identity.models import User
-from app.registry.access import sign_access_token
+from app.registry.access import PLATFORM_IMAGES, is_platform_push_password, sign_access_token
 from app.registry.models import HUB_NAMESPACE, ContainerImage, RegistryNamespace, RegistryToken
 from app.registry.schemas import (
     COMPONENT,
@@ -152,8 +152,11 @@ class RegistryService:
         if service != self.settings.registry_public_host:
             raise AppError("invalid_registry_service", "Unknown registry service.", status_code=400)
         now = datetime.now(UTC)
-        if presented and "." in presented:  # a device's pull password; registry tokens have no dots
-            subject, access = self._device_access(presented, parse_scopes(scopes))
+        if presented and "." in presented:  # a signed password; registry tokens have no dots
+            if is_platform_push_password(self.session, self.settings, presented):
+                subject, access = self._platform_image_access(parse_scopes(scopes))
+            else:
+                subject, access = self._device_access(presented, parse_scopes(scopes))
         else:
             token = self._authenticate(presented)
             access = self._grant(token, parse_scopes(scopes))
@@ -222,6 +225,20 @@ class RegistryService:
             if scope.repository in repositories and "pull" in scope.actions
         ]
         return f"device:{device.id}", access
+
+    def _platform_image_access(self, scopes: list[RequestedScope]) -> tuple[str, list[dict[str, Any]]]:
+        """The installer's: only the images built with MeteorCloud, while hub/ is MeteorHub's."""
+        own = {f"{HUB_NAMESPACE}/{name}" for name in PLATFORM_IMAGES} if hub_namespace_free(self.session) else set()
+        access = [
+            {
+                "type": "repository",
+                "name": scope.repository,
+                "actions": [action for action in scope.actions if action in ("pull", "push")],
+            }
+            for scope in scopes
+            if scope.repository in own
+        ]
+        return "platform-images", access
 
     def _authenticate(self, presented: str | None) -> RegistryToken:
         token = None

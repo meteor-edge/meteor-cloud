@@ -266,4 +266,62 @@ describe("fieldSpec", () => {
     expect(screen.getByRole("button", { name: "Download CSV (0 fields)" })).toBeDisabled();
     click.mockRestore();
   });
+
+  it("downloads chosen dates and refuses a window it can't serve", async () => {
+    vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
+      device_id: "dev",
+      range: "24h",
+      since: start,
+      streams: [stream()],
+      more_streams: 0,
+    });
+    vi.mocked(appApi.getDeviceAppTelemetry).mockRejectedValue(new ApiError(503, "x", "x"));
+    vi.mocked(appApi.downloadDeviceAppTelemetryCsv)
+      .mockReset()
+      .mockRejectedValueOnce(new ApiError(413, "too_many_rows", "Pick a shorter range."))
+      .mockResolvedValueOnce({ blob: new Blob(["time\n"]), fileName: "energy.metrics.csv" });
+    Object.assign(URL, { createObjectURL: vi.fn(() => "blob:csv"), revokeObjectURL: vi.fn() });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    renderCharts();
+
+    const trigger = await screen.findByRole("button", { name: "Choose dates to download" });
+    fireEvent.click(trigger);
+    const from = screen.getByLabelText<HTMLInputElement>("From");
+    const to = screen.getByLabelText<HTMLInputElement>("To");
+    // Starts from the charted range.
+    expect(Date.parse(to.value) - Date.parse(from.value)).toBe(24 * 3_600_000);
+
+    const save = screen.getByRole("button", { name: "Download these dates" });
+    fireEvent.change(from, { target: { value: "2026-10-01T00:00" } });
+    fireEvent.change(to, { target: { value: "2026-11-30T00:00" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("One file covers at most 31 days.");
+    expect(save).toBeDisabled();
+    fireEvent.change(to, { target: { value: "2026-09-30T00:00" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("The end must be after the start.");
+    fireEvent.change(to, { target: { value: "" } });
+    expect(save).toBeDisabled();
+
+    // A refusal keeps the dates on screen to correct.
+    fireEvent.change(to, { target: { value: "2026-10-03T12:30" } });
+    fireEvent.click(save);
+    expect(await screen.findByText("Pick a shorter range.")).toBeInTheDocument();
+    expect(from).toHaveValue("2026-10-01T00:00");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Download these dates" }));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(appApi.downloadDeviceAppTelemetryCsv).toHaveBeenLastCalledWith("t", "org", "dev", {
+      applicationId: "app-1",
+      stream: "energy.metrics",
+      fields: ["soc_percent", "phases.l1"],
+      start: new Date("2026-10-01T00:00").toISOString(),
+      end: new Date("2026-10-03T12:30").toISOString(),
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    fireEvent.click(trigger);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    click.mockRestore();
+  });
 });

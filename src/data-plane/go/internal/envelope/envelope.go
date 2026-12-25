@@ -104,6 +104,19 @@ func ValidID(id string) bool {
 	return true
 }
 
+// forbiddenPublishMessage names the streams the application may publish to, so the
+// fix (rename the stream or widen the application) is clear from the app's own log.
+func forbiddenPublishMessage(stream string, allowed []string) string {
+	if streams.IsReserved(stream) {
+		return fmt.Sprintf("stream %q is reserved for the platform", stream)
+	}
+	if len(allowed) == 0 {
+		return fmt.Sprintf("this application may not publish to stream %q; it has no publish permission", stream)
+	}
+	return fmt.Sprintf("this application may not publish to stream %q; it may publish to %s",
+		stream, strings.Join(allowed, ", "))
+}
+
 // NewID returns a time-ordered unique event id.
 func NewID() string {
 	id, err := uuid.NewV7()
@@ -127,7 +140,7 @@ func Normalize(msg *Message, id *identity.Identity, now time.Time, lim Limits) (
 		return nil, &Rejection{CodeInvalidKind, "kind must be telemetry, event or inference"}
 	}
 	if !id.CanPublish(msg.Stream) {
-		return nil, &Rejection{CodeForbiddenStream, fmt.Sprintf("this application may not publish to stream %q", msg.Stream)}
+		return nil, &Rejection{CodeForbiddenStream, forbiddenPublishMessage(msg.Stream, id.Permissions.Publish)}
 	}
 	eventID := msg.ID
 	if eventID == "" {

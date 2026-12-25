@@ -190,6 +190,38 @@
           service logs:
           {{ platform_logs.stdout | default('') }}
 
+# Not a reason to fail the install: only the MeteorHub apps that need these images wait for them.
+- name: Install the MeteorHub image builder
+  ansible.builtin.copy:
+    src: push-hub-images.sh
+    dest: "{{ platform_root }}/push-hub-images.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  when: hub_images_build | bool
+
+- name: Build the MeteorHub images and push them to this server's registry
+  ansible.builtin.command:
+    cmd: >-
+      {{ platform_root }}/push-hub-images.sh {{ platform_source_dir | quote }} {{ registry_public_host | quote }}
+      {{ platform_compose }} exec -T backend python -m app.cli platform-images-grant
+    chdir: "{{ platform_compose_dir }}"
+  register: platform_hub_images
+  retries: 2
+  delay: 20
+  until: platform_hub_images.rc == 0
+  changed_when: "'Pushed' in platform_hub_images.stdout"
+  failed_when: false
+  when: hub_images_build | bool
+
+- name: Say when the MeteorHub images are missing
+  ansible.builtin.debug:
+    msg: |
+      The MeteorHub images could not be built or pushed, so apps that need the MeteorCloud Bridge
+      (such as Zigbee2MQTT) cannot be installed yet. Run the installer again after fixing this:
+      {{ platform_hub_images.stderr | default('') }}
+  when: hub_images_build | bool and platform_hub_images.rc | default(1) != 0
+
 # The EC2 hop limit is 2 so Traefik (in Docker) can use the instance role for
 # DNS-01. Keep every other container away from the metadata service.
 - name: Install metadata service guard

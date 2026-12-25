@@ -203,3 +203,16 @@ func TestApplicationRateLimitFromSnapshot(t *testing.T) {
 		t.Fatalf("MQTT path: %v %d", per, burst)
 	}
 }
+
+func TestPublishAnyAllowsEveryStreamButReserved(t *testing.T) {
+	id := &Identity{Permissions: Permissions{PublishAny: true}}
+	if !id.CanPublish("sample.machine.metrics") || !id.CanPublish("temperature") {
+		t.Error("publish_any must allow ordinary streams")
+	}
+	if id.CanPublish("meteor.lifecycle") || id.CanPublish("meteor") {
+		t.Error("publish_any must never allow reserved streams")
+	}
+	if id.CanSubscribe("sample.machine.metrics") || id.CanRead("sample.machine.metrics") {
+		t.Error("publish_any must not grant subscribe or read")
+	}
+}
