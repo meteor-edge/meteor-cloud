@@ -471,7 +471,7 @@ def test_email_is_sent() -> None:
         threading.Thread(target=server.handle_request, daemon=True).start()
         settings = Settings(
             RULES_SMTP_HOST="127.0.0.1",
-            RULES_SMTP_PORT=server.server_address[1],
+            RULES_SMTP_PORT=str(server.server_address[1]),
             RULES_SMTP_FROM="MeteorCloud <alerts@example.com>",
             RULES_SMTP_TLS="none",
         )

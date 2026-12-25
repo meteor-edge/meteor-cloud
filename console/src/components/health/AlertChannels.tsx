@@ -121,7 +121,7 @@ function Channel({
       </div>
       {test.data && !error && (
         <p role="status" className={test.data.delivered ? "text-foreground" : "text-destructive"}>
-          {test.data.delivered ? "Test message sent." : `Not delivered. ${test.data.error ?? ""}`}
+          {test.data.delivered ? `Test message sent. ${test.data.error ?? ""}` : `Not delivered. ${test.data.error ?? ""}`}
         </p>
       )}
       {error && (
