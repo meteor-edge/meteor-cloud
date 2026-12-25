@@ -75,6 +75,8 @@ export type HubDeviceFit = {
   reason: string | null;
   variant: string | null;
   installed_version: string | null;
+  /** Its web address there was turned off or it has none: an install that asks for none keeps that. */
+  web_address_off?: boolean;
 };
 
 export type HubInstallStep = {

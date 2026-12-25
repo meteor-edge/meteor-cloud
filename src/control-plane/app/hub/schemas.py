@@ -65,6 +65,9 @@ class HubDeviceFit(BaseModel):
     variant: str | None = None
     # The version the device has or is still getting, when the app was installed there before.
     installed_version: str | None = None
+    # The app's web address on the device was turned off, or the installed app has none: that stays so
+    # unless the install asks for one.
+    web_address_off: bool = False
 
 
 class HubPreviewResponse(BaseModel):

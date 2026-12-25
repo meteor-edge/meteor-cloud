@@ -152,6 +152,8 @@ export function HubInstallSheet({
     installed ? Boolean(installed.url) : Boolean(app.web && !app.web.default_off),
   );
   const [webChosen, setWebChosen] = useState(false);
+  // Devices without a working address that the user wants one on.
+  const [turnedOn, setTurnedOn] = useState<string[]>([]);
   // Only the name part of the address; null until the user types (then the server's default).
   const [name, setName] = useState<string | null>(null);
 
@@ -193,7 +195,7 @@ export function HubInstallSheet({
             payload,
             // A ticked box nobody touched is left to the server: it keeps an address that is
             // on, gives a new app its default one, and never turns one back on.
-            app.web && (webChosen || !web || name?.trim())
+            app.web && (webChosen || !web || name?.trim() || turnedOn.includes(device.device_id))
               ? { enabled: web, name: web && name !== null ? name : undefined }
               : undefined,
           );
@@ -241,8 +243,12 @@ export function HubInstallSheet({
         : null);
   const needed = app.requires_apps.map((slug) => titles[slug] ?? slug);
   const publicId = suggestion.data?.device_public_id;
-  // The device already runs the app: left empty, its current address stays.
-  const keeping = Boolean(installed?.url) || (single !== null && reinstalled.length > 0);
+  const off = ready.filter((device) => device.web_address_off);
+  const staysOff =
+    webChosen || name?.trim() ? [] : off.filter((device) => !turnedOn.includes(device.device_id));
+  // The device already has the app or an address for it: left empty, that address stays.
+  const keeping =
+    Boolean(installed?.url) || (single !== null && (reinstalled.length > 0 || off.length > 0));
   const shownName = name ?? (keeping ? "" : (suggestion.data?.name ?? app.slug));
   const suffix = `-${single && publicId ? publicId : "<device ID>"}.${suggestion.data?.apps_domain ?? "…"}`;
   const deviceTitle = installed?.device_name ?? (single ? nameOfDevice(single) : "");
@@ -362,6 +368,19 @@ export function HubInstallSheet({
                     ? " The current address stays; remove it on the Endpoints page."
                     : ""}
                 </p>
+                {web && staysOff.length > 0 && (
+                  <p className="text-xs">
+                    No address now on {staysOff.map((device) => device.device_name).join(", ")}, and
+                    it stays that way.{" "}
+                    <button
+                      type="button"
+                      className="text-primary underline"
+                      onClick={() => setTurnedOn(off.map((device) => device.device_id))}
+                    >
+                      Turn it on
+                    </button>
+                  </p>
+                )}
                 {web && (
                   <div className="space-y-1">
                     <Label htmlFor="hub-web-name">Address</Label>

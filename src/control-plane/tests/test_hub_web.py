@@ -289,8 +289,9 @@ def test_a_member_of_one_group_publishes_on_its_devices(
         assert [row.enabled for row in _endpoints(db_session)] == [True]
 
 
-def test_an_address_turned_off_during_an_update_stays_off(
-    client: TestClient, db_session: Session, org, web_catalog, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("deleted", [False, True])
+def test_an_address_turned_off_or_deleted_during_an_update_stays_so(
+    client: TestClient, db_session: Session, org, web_catalog, monkeypatch: pytest.MonkeyPatch, deleted: bool
 ) -> None:
     organization, headers = org
     device = _device(db_session, organization)
@@ -305,14 +306,25 @@ def test_an_address_turned_off_during_an_update_stays_off(
         result = real(self, **kwargs)
         if "MeteorCloud Bridge" in kwargs["payload"].name:
             with Session(db_session.get_bind()) as other:
-                other.scalar(select(ApplicationEndpoint)).enabled = False
+                row = other.scalar(select(ApplicationEndpoint))
+                row.enabled = False
+                if deleted:
+                    other.delete(row)
                 other.commit()
         return result
 
     monkeypatch.setattr(DeploymentService, "create_deployment", turned_off)
     update = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update")
     assert client.post(update, headers=headers).status_code == 201
-    assert [row.enabled for row in _endpoints(db_session)] == [False]
+    assert [row.enabled for row in _endpoints(db_session)] == ([] if deleted else [False])
+    preview = client.post(
+        _url(organization, f"/apps/{GATEWAY}/preview"), headers=headers, json={"device_ids": [str(device.id)]}
+    )
+    assert preview.json()["devices"][0]["web_address_off"] is True
+    monkeypatch.setattr(DeploymentService, "create_deployment", real)
+    # Installing again asks for no address either.
+    assert _install(client, organization, headers, device).status_code == 201
+    assert [row.enabled for row in _endpoints(db_session)] == ([] if deleted else [False])
 
 
 def test_an_older_address_can_be_sent_back_unchanged(

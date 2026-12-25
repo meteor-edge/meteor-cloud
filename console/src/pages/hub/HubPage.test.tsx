@@ -578,6 +578,7 @@ describe("MeteorHub app page", () => {
           reason: null,
           variant: "jetson",
           installed_version: null,
+          web_address_off: true,
         },
       ],
     });
@@ -595,6 +596,8 @@ describe("MeteorHub app page", () => {
       "pi-1 gets the jetson build.",
     );
     expect(within(dialog).getByLabelText("Give it a web address")).toBeChecked();
+    expect(within(dialog).getByText(/No address now on pi-1/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Address")).toHaveValue("");
     fireEvent.click(within(dialog).getByRole("button", { name: "Install" }));
     await waitFor(() =>
       expect(installHubApp).toHaveBeenCalledWith(
@@ -605,6 +608,15 @@ describe("MeteorHub app page", () => {
         {},
         undefined,
       ),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const again = screen.getByRole("dialog");
+    fireEvent.click(await within(again).findByRole("option", { name: "pi-1" }));
+    fireEvent.click(await within(again).findByRole("button", { name: "Turn it on" }));
+    fireEvent.click(within(again).getByRole("button", { name: "Install" }));
+    await waitFor(() =>
+      expect(vi.mocked(installHubApp).mock.lastCall?.[5]).toEqual({ enabled: true }),
     );
   });
 

@@ -200,7 +200,11 @@ class HubService:
         fits = []
         for device_id in dict.fromkeys(device_ids):
             device = self._device(membership, device_id)
-            fits.append(self._fit(app, device))
+            fit = self._fit(app, device)
+            if app.web and self.authz.check(membership, "endpoint.read", device_group_id=device.device_group_id):
+                address = self._current_endpoint(device, app)
+                fit.web_address_off = not address.enabled if address is not None else fit.installed_version is not None
+            fits.append(fit)
         return HubPreviewResponse(app=app.slug, version=app.version, devices=fits)
 
     def _fit(self, app: HubApp, device: Device) -> HubDeviceFit:
@@ -575,6 +579,7 @@ class HubService:
             )
             if locked is None:
                 raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
+        had_address = self._current_endpoint(device, app) is not None
         endpoint = self._web_endpoint(membership, app, device, web, web_hostname, web_name)
         self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
         reason = self._unfit_reason(app, device)
@@ -647,11 +652,12 @@ class HubService:
                         f"The apps on {device.name} changed while {app.title} was being installed. Try again.",
                     )
                 if endpoint is not None and not (web or web_hostname or web_name):
-                    # Not asked for: an address someone turned off in the meantime stays off.
+                    # Not asked for: an address someone turned off or deleted in the meantime stays so.
                     current = self._current_endpoint(device, app)
                     if current is not None:
                         self.session.refresh(current)
-                        endpoint = endpoint if current.enabled else None
+                    if had_address if current is None else not current.enabled:
+                        endpoint = None
             if item is not app and self._runs(device, item, artifact):
                 # The broker and the bridge stay as they are when they run this version, healthy.
                 steps.append(
@@ -841,7 +847,9 @@ class HubService:
         live = current is not None and current.enabled
         asked = web is True or bool(hostname) or bool(name)
         if web is None:
-            web = live or bool(hostname) or bool(name) or (current is None and not app.web.default_off)
+            # The default is for a first install: an installed app without an address had it removed or declined.
+            first = current is None and self._installed(device, app) is None
+            web = live or bool(hostname) or bool(name) or (first and not app.web.default_off)
         if not web:
             return None
         permission = "endpoint.update" if current is not None else "endpoint.create"
