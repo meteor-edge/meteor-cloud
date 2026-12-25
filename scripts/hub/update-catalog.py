@@ -13,7 +13,8 @@ For every app with an ``upstream`` block in src/control-plane/app/hub/catalog/*/
 
 A newer major version that ``track`` does not allow is only reported.
 
-Usage: python scripts/hub/update-catalog.py [--write] [--summary out.json] [app ...]
+Usage: python scripts/hub/update-catalog.py [--write] [--tag <tag>] [--summary out.json] [app ...]
+``--tag`` pins exactly that release of one app: the one an earlier run found.
 The summary is a JSON list of {"slug", "title", "old", "new", "major", "notes", "platform_image",
 "variants_by_hand", "files"}.
 """
@@ -31,6 +32,7 @@ import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+MAX_TAG_PAGES = 50
 CATALOG = ROOT / "src" / "control-plane" / "app" / "hub" / "catalog"
 HUB_IMAGES = ROOT / "src" / "device-plane" / "hub-images"
 
@@ -79,15 +81,15 @@ def list_tags(image: str) -> list[str]:
     host, repository, _ = images.split(image)
     url = f"https://{host}/v2/{repository}/tags/list?n=1000"
     tags: list[str] = []
-    for _ in range(50):
+    for _ in range(MAX_TAG_PAGES):
         body, headers = _get_json(url, repository)
         tags.extend(body.get("tags") or [])
         link = next((v for k, v in headers.items() if k.lower() == "link"), "")
         found = re.match(r"<([^>]+)>", link)
         if not found:
-            break
+            return tags
         url = urllib.parse.urljoin(f"https://{host}", found.group(1))
-    return tags
+    raise LookupError(f"{image}: more than {MAX_TAG_PAGES} pages of tags; the list is not complete")
 
 
 def index_digest(image: str, tag: str) -> tuple[str, dict]:
@@ -137,7 +139,10 @@ def variants_of(app: dict, service: str | None) -> list[dict]:
 def pin(
     app_dir: Path, app: dict, name: str, old: str, new: str, digest: str, where: Path, service: str | None
 ) -> list[Path]:
-    """Write the new tag and digest (also of variants on the same tag), and the app's new version."""
+    """Write the new tag and digest (also of variants on the same tag), and the app's new version.
+
+    Nothing is written unless all of it can be: app.toml is read back before that.
+    """
     text = where.read_text()
     if where.name == "Dockerfile":
         text, count = re.subn(
@@ -162,18 +167,22 @@ def pin(
             rf'\g<1>"{new}"\g<2>"{digest}"',
             text,
         )
-    where.write_text(text)
     manifest = app_dir / "app.toml"
     version = ".".join(str(part) for part in numbers(new)) + "-1"
-    toml = manifest.read_text()
-    toml, count = re.subn(r'^version = "[^"]+"', f'version = "{version}"', toml, count=1, flags=re.MULTILINE)
-    if count == 0:
-        raise ValueError(f"{app['slug']}: app.toml has no version line")
+    toml = text if where == manifest else manifest.read_text()
+    toml = re.sub(r'^(\s*version\s*=\s*)"[^"]+"', rf'\g<1>"{version}"', toml, count=1, flags=re.MULTILINE)
+    written = tomllib.loads(toml)
+    if written["version"] != version:
+        raise ValueError(f"{app['slug']}: could not find the version line in app.toml")
+    left = [v["key"] for v in variants_of(written, service) if v["image"]["tag"] == old]
+    if left:
+        raise ValueError(f"{app['slug']}: could not find the tag {old} of variant {', '.join(left)} in app.toml")
+    where.write_text(text)
     manifest.write_text(toml)
     return sorted({where, manifest})
 
 
-def update(app_dir: Path, *, write: bool) -> tuple[dict | None, list[str]]:
+def update(app_dir: Path, *, write: bool, tag: str | None = None) -> tuple[dict | None, list[str]]:
     """The update found for one app (or None) and the problems on the way."""
     app = tomllib.loads((app_dir / "app.toml").read_text())
     upstream = app.get("upstream")
@@ -184,13 +193,14 @@ def update(app_dir: Path, *, write: bool) -> tuple[dict | None, list[str]]:
         return None, [f"{app['slug']}: no pinned image of {upstream['repository']}"]
     name, old, where, service = found
     try:
-        pick, latest = newest(old, list_tags(f"{name}:{old}"), upstream["tag_pattern"], upstream.get("track", "minor"))
+        tags = [tag] if tag else list_tags(f"{name}:{old}")
+        pick, latest = newest(old, tags, upstream["tag_pattern"], upstream.get("track", "minor"))
     except (LookupError, OSError, ValueError) as error:
         return None, [f"{app['slug']}: {error}"]
     if latest and latest != pick:
         print(f"note: {app['slug']}: {latest} is out of track {upstream.get('track', 'minor')!r}; update it by hand")
     if pick is None:
-        return None, []
+        return None, [f"{app['slug']}: {tag} is not an update of {old} that the app allows"] if tag else []
     try:
         digest, index = index_digest(f"{name}:{pick}", pick)
     except (LookupError, OSError, ValueError) as error:
@@ -203,7 +213,10 @@ def update(app_dir: Path, *, write: bool) -> tuple[dict | None, list[str]]:
     by_hand = [v["key"] for v in variants_of(app, service) if v["image"]["tag"] != old]
     for key in by_hand:
         print(f"note: {app['slug']}: variant {key} pins its own tag; update it by hand")
-    files = pin(app_dir, app, name, old, pick, digest, where, service) if write else []
+    try:
+        files = pin(app_dir, app, name, old, pick, digest, where, service) if write else []
+    except ValueError as error:
+        return None, [str(error)]
     return {
         "slug": app["slug"],
         "title": app["title"],
@@ -220,15 +233,18 @@ def update(app_dir: Path, *, write: bool) -> tuple[dict | None, list[str]]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--write", action="store_true", help="pin the new versions")
+    parser.add_argument("--tag", help="the release to pin, for one app")
     parser.add_argument("--summary", type=Path, help="write the updates found as JSON")
     parser.add_argument("apps", nargs="*")
     args = parser.parse_args(argv)
+    if args.tag and len(args.apps) != 1:
+        parser.error("--tag needs exactly one app")
     folders = (
         [CATALOG / name for name in args.apps] if args.apps else sorted(p for p in CATALOG.iterdir() if p.is_dir())
     )
     found, problems = [], []
     for folder in folders:
-        item, issues = update(folder, write=args.write)
+        item, issues = update(folder, write=args.write, tag=args.tag)
         problems += issues
         if item:
             found.append(item)
