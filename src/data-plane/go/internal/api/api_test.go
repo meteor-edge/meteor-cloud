@@ -1115,3 +1115,31 @@ func TestInternalAppMetricsValidationAndPostgresStore(t *testing.T) {
 		t.Fatalf("device must be a UUID: %d", code)
 	}
 }
+
+func TestInternalMetricCatalogValidation(t *testing.T) {
+	e := newEnv(t, nil)
+	path := "/internal/v1/organizations/" + orgA + "/metrics/catalog"
+	if code, _ := e.internal("POST", path, "wrong", map[string]any{}); code != 401 {
+		t.Fatalf("wrong token: %d", code)
+	}
+	if code, body := e.internal("POST", path, internalTok, map[string]any{}); code != 501 {
+		t.Fatalf("a store without the catalog: %d %v", code, body)
+	}
+	tooMany := make([]string, maxMetricsDevices+1)
+	for i := range tooMany {
+		tooMany[i] = dev1
+	}
+	for name, body := range map[string]map[string]any{
+		"device id": {"device_ids": []string{"nope"}},
+		"devices":   {"device_ids": tooMany},
+		"since":     {"since": "yesterday"},
+		"search":    {"search": strings.Repeat("x", 201)},
+	} {
+		if code, _ := e.internal("POST", path, internalTok, body); code != 400 {
+			t.Fatalf("%s must be refused: %d", name, code)
+		}
+	}
+	if code, _ := e.internal("POST", "/internal/v1/organizations/nope/metrics/catalog", internalTok, map[string]any{}); code != 400 {
+		t.Fatalf("org must be a UUID: %d", code)
+	}
+}
