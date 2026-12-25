@@ -41,6 +41,7 @@ PYTHON = "python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf6
 # The OPC UA PLC simulator (MIT, test only).
 OPC_PLC = "mcr.microsoft.com/iotedge/opc-plc@sha256:a06cd75498679c8b9d7e3ecfdabe9f62c7f142c848027adbdd5123439b45d495"
 NETWORK = "meteor-local"
+APP_TOKEN = "mca_e2e"
 TOKEN_PATH = "/run/secrets/meteorcloud-token"  # the agent's runtime.TokenMountPath
 CAPS = {
     "docker": True,
@@ -63,9 +64,19 @@ def dotenv(values: dict[str, str]) -> str:
     return "".join(f"{name}='{value}'\n" for name, value in sorted(values.items()))
 
 
+def _refuse_real_apps() -> None:
+    """The network and project names are the device's own, so stop before touching a real MeteorHub here."""
+    projects = docker("ps", "-a", "--format", '{{.Label "com.docker.compose.project"}}').stdout.split()
+    attached = docker("ps", "-a", "--filter", f"network={NETWORK}", "--format", "{{.Names}}").stdout.split()
+    found = sorted({name for name in projects if name.startswith("hub-")} | set(attached))
+    if found:
+        pytest.fail(f"This Docker already runs MeteorHub apps ({', '.join(found)}). Use another Docker or remove them.")
+
+
 @pytest.fixture
 def device_host(tmp_path: Path):
     """The device's Docker side: the local network the agent makes, the Modbus device, the data API."""
+    _refuse_real_apps()
     run = f"hube2e{uuid.uuid4().hex[:6]}"
     out = tmp_path / "out"
     out.mkdir()
@@ -98,12 +109,27 @@ def device_host(tmp_path: Path):
         )
         docker(
             "run", "-d", "--name", f"{run}-api", "--network", NETWORK, "--network-alias", "data-api",
+            "-e", f"EXPECTED_TOKEN={APP_TOKEN}",
             "-v", f"{out}:/out", "-v", f"{ASSETS / 'fake_data_api.py'}:/api.py:ro", PYTHON, "python", "/api.py",
         )
     except BaseException:
         clean()
         raise
-    yield projects, out / "messages.jsonl", start
+    try:
+        yield projects, out / "messages.jsonl", start
+    finally:
+        try:
+            _print_logs(extra, projects)
+        finally:
+            for name, folder in reversed(projects):
+                try:
+                    docker("compose", "-p", name, "down", "-v", "--remove-orphans", cwd=folder, check=False)
+                except subprocess.TimeoutExpired as err:
+                    print(f"--- {name} was not removed: {err}")
+            clean()
+
+
+def _print_logs(extra: list[str], projects: list[tuple[str, Path]]) -> None:
     if os.environ.get("HUB_E2E_LOGS"):
         # Both streams: Telegraf and others log to stderr.
         for container in extra:
@@ -113,9 +139,6 @@ def device_host(tmp_path: Path):
             state = docker("compose", "-p", name, "ps", "-a", cwd=folder, check=False)
             logs = docker("compose", "-p", name, "logs", "--no-color", "--tail", "80", cwd=folder, check=False)
             print(f"--- {name}\n{state.stdout}{state.stderr}{logs.stdout}{logs.stderr}")
-    for name, folder in reversed(projects):
-        docker("compose", "-p", name, "down", "-v", "--remove-orphans", cwd=folder, check=False)
-    clean()
 
 
 def _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, slug, values) -> None:
@@ -158,7 +181,7 @@ def _install_and_run(client, db_session, object_storage, projects, tmp_path, mon
 
     secrets = DeploymentSecrets(db_session, settings)
     token = tmp_path / "token"
-    token.write_text("mca_e2e")
+    token.write_text(APP_TOKEN)
     token.chmod(0o644)
     for step in steps:
         artifact = db_session.get(Artifact, uuid.UUID(step["artifact_id"]))
@@ -308,8 +331,8 @@ def test_modbus_values_reach_meteorcloud(
     # The machine's stream: things.modbus.<segment of "Boiler 1">, its two values scaled as configured.
     telemetry = _telemetry(messages_file, "things.modbus.boiler-1-e493ff66")
     assert telemetry, "no Modbus values arrived at the data API"
-    payload = json.dumps(telemetry[-1])
-    assert "21.5" in payload and "1200" in payload
+    values = telemetry[-1]["data"]["values"]
+    assert values["temperature"] == 21.5 and values["power"] == 1200
 
 
 def test_lorawan_sensor_values_reach_meteorcloud(
