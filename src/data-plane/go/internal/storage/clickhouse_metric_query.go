@@ -64,22 +64,23 @@ func (c *ClickHouse) metrics(ctx context.Context, q MetricsQuery, rolled time.Ti
 		parts = append(parts, fmt.Sprintf(sample, i, c.database+".device_metrics", raw, "device_id, ts"))
 	}
 	sql := fmt.Sprintf(`SELECT m, dev, intDiv(toUnixTimestamp64Micro(t), %d) * %d AS bucket,
-			sum(total) / sum(samples) AS avg, min(lo) AS min, max(hi) AS max, toInt64(sum(samples)) AS n
+			sum(total) / sum(samples) AS avg, min(lo) AS min, max(hi) AS max, toInt64(sum(samples)) AS n, toInt64(0) AS devices
 		FROM (%s) GROUP BY m, dev, bucket`, width, width, strings.Join(parts, " UNION ALL "))
 	if q.Combine {
-		sql = `SELECT m, '' AS dev, bucket, avg(d.avg) AS avg, min(d.min) AS min, max(d.max) AS max, toInt64(sum(d.n)) AS n
+		sql = `SELECT m, '' AS dev, bucket, avg(d.avg) AS avg, min(d.min) AS min, max(d.max) AS max, toInt64(sum(d.n)) AS n, toInt64(count()) AS devices
 			FROM (` + sql + `) AS d GROUP BY m, bucket`
 	}
 	out := []DeviceSeries{}
 	err := c.query(ctx, sql+" ORDER BY m, dev, bucket", params, func(line []byte) error {
 		var r struct {
-			M      int     `json:"m"`
-			Dev    string  `json:"dev"`
-			Bucket int64   `json:"bucket"`
-			Avg    float64 `json:"avg"`
-			Min    float64 `json:"min"`
-			Max    float64 `json:"max"`
-			N      int64   `json:"n"`
+			M       int     `json:"m"`
+			Dev     string  `json:"dev"`
+			Bucket  int64   `json:"bucket"`
+			Avg     float64 `json:"avg"`
+			Min     float64 `json:"min"`
+			Max     float64 `json:"max"`
+			N       int64   `json:"n"`
+			Devices int64   `json:"devices"`
 		}
 		if err := json.Unmarshal(line, &r); err != nil {
 			return err
@@ -88,7 +89,7 @@ func (c *ClickHouse) metrics(ctx context.Context, q MetricsQuery, rolled time.Ti
 			out = append(out, DeviceSeries{Metric: r.M, DeviceID: r.Dev})
 		}
 		s := &out[len(out)-1]
-		s.Points = append(s.Points, MetricPoint{Start: time.UnixMicro(r.Bucket).UTC(), Avg: r.Avg, Min: r.Min, Max: r.Max, Count: r.N})
+		s.Points = append(s.Points, MetricPoint{Start: time.UnixMicro(r.Bucket).UTC(), Avg: r.Avg, Min: r.Min, Max: r.Max, Count: r.N, Devices: r.Devices})
 		return nil
 	})
 	return out, err

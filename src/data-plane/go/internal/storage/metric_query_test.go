@@ -76,7 +76,7 @@ func TestClickHouseMetricQuery(t *testing.T) {
 		if got, err = QueryMetrics(ctx, ch, q); err != nil || len(got) != 2 {
 			t.Fatalf("%s: combined: %+v %v", step, got, err)
 		}
-		if p := got[0].Points; got[0].DeviceID != "" || len(p) != 1 || p[0].Avg != 50 || p[0].Min != 10 || p[0].Max != 80 || p[0].Count != 4 {
+		if p := got[0].Points; got[0].DeviceID != "" || len(p) != 1 || p[0].Avg != 50 || p[0].Min != 10 || p[0].Max != 80 || p[0].Count != 4 || p[0].Devices != 2 {
 			t.Fatalf("%s: combined cpu: %+v", step, got[0])
 		}
 	}

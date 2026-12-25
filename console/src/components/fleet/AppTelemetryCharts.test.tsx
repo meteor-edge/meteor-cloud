@@ -418,6 +418,8 @@ describe("adding a chart to a dashboard", () => {
     name: "Energy",
     panels: [],
     default_device_id: null,
+    default_device_group_id: null,
+    default_all_devices: false,
     version: 3,
     created_at: start,
     updated_at: start,

@@ -18,7 +18,7 @@ from app.applications.models import Application
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.exceptions import AppError, ConflictError, ForbiddenError, NotFoundError, ValidationAppError
-from app.dashboards.metrics import describe
+from app.dashboards.metrics import aggregate_for, describe
 from app.dashboards.models import Dashboard
 from app.dashboards.schemas import (
     DashboardCreate,
@@ -31,6 +31,7 @@ from app.dashboards.schemas import (
     Panel,
     PanelData,
     PanelDataRequest,
+    PanelDevice,
     PanelMetric,
     PanelReading,
     PanelRow,
@@ -78,6 +79,33 @@ def _window(request: PanelDataRequest) -> tuple[datetime, datetime, str]:
     if end <= start:
         raise ValidationAppError("range_in_future", "Choose a start in the past.")
     return start, end, _bucket_for(end - start)
+
+
+def _whole_buckets(start: datetime, end: datetime, bucket: str) -> tuple[datetime, datetime, str]:
+    """The window without its cut-off ends. In a bucket that has only begun some devices have
+    not reported yet, so a total would seem to drop. Agents report once a minute, some a little
+    late: a minute is too short to hold them all."""
+    if bucket == "1m":
+        bucket = "5m"
+    width = int(bucket[:-1]) * _UNIT[bucket[-1]]
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    first, last = epoch - (epoch - start) // width * width, epoch + (end - epoch) // width * width
+    return (first, last, bucket) if last > first else (start, end, bucket)
+
+
+_COMBINE = {"average": lambda values: sum(values) / len(values), "highest": max, "lowest": min, "total": sum}
+
+
+def _combined(point: dict[str, Any], aggregate: str | None) -> dict[str, Any]:
+    """A point of several devices, with the asked value as its line. Only an average has a band."""
+    if aggregate in (None, "average"):
+        return point
+    value = {
+        "highest": point["max"],
+        "lowest": point["min"],
+        "total": point["avg"] * point.get("devices", 1),
+    }[aggregate]
+    return {**point, "avg": value, "min": value, "max": value}
 
 
 def _reaches_back(metric: MetricRef, start: datetime, end: datetime) -> datetime:
@@ -193,11 +221,23 @@ class DashboardService:
             readable = self._readable_devices(membership).where(Device.id == device_id)
             if self.session.execute(readable).first() is None:
                 raise ValidationAppError("invalid_device", "The device to show first was not found.")
+        if payload.default_device_group_id is not None:
+            self._group(membership, payload.default_device_group_id)
         return {
             "name": payload.name,
             "panels": [panel.model_dump(mode="json") for panel in payload.panels],
             "default_device_id": device_id,
+            "default_device_group_id": payload.default_device_group_id,
+            "default_all_devices": payload.default_all_devices,
         }
+
+    def _group(self, membership, group_id: uuid.UUID) -> DeviceGroup:
+        group = self.session.get(DeviceGroup, group_id)
+        if group is None or group.organization_id != membership.organization_id:
+            raise NotFoundError("device_group_not_found", "This device group no longer exists.")
+        if not self.authz.allows_device_group(membership, group.id):
+            raise ForbiddenError("device_group_outside_scope", "You don't have access to this device group.")
+        return group
 
     def create_dashboard(self, *, actor: User, organization_id: uuid.UUID, payload: DashboardCreate) -> Dashboard:
         membership = self._authorize(actor, organization_id, MANAGE)
@@ -227,12 +267,15 @@ class DashboardService:
             raise ConflictError(
                 "dashboard_changed", "Someone else changed this dashboard meanwhile. Reload it and try again."
             )
-        # A default device this member can't see stays as it is, unless they pick another.
-        if payload.default_device_id == row.default_device_id:
-            values = self._values(membership, payload.model_copy(update={"default_device_id": None}))
-            del values["default_device_id"]
-        else:
-            values = self._values(membership, payload)
+        # A default device or group this member can't see stays as it is, unless they pick another.
+        kept = [
+            key
+            for key in ("default_device_id", "default_device_group_id")
+            if getattr(payload, key) == getattr(row, key)
+        ]
+        values = self._values(membership, payload.model_copy(update=dict.fromkeys(kept)))
+        for key in kept:
+            del values[key]
         for key, value in values.items():
             setattr(row, key, value)
         row.version += 1
@@ -267,6 +310,7 @@ class DashboardService:
         organization_id: uuid.UUID,
         search: str = "",
         device_id: uuid.UUID | None = None,
+        device_group_id: uuid.UUID | None = None,
         limit: int = 100,
     ) -> MetricList:
         """Metrics the caller's devices reported lately, those on most devices first.
@@ -278,11 +322,18 @@ class DashboardService:
         statement = self._readable_devices(membership).order_by(Device.name, Device.id).limit(MAX_DEVICES + 1)
         if device_id is not None:
             statement = statement.where(Device.id == device_id)
+        if device_group_id is not None:
+            self._group(membership, device_group_id)
+            statement = statement.where(Device.device_group_id == device_group_id)
         ids = [str(row.id) for row in self.session.execute(statement)]
         if device_id is not None and not ids:
             raise NotFoundError("device_not_found", "Device was not found.")
         body: dict[str, Any] = {"since": _iso(datetime.now(UTC).replace(microsecond=0) - CATALOG_WINDOW)}
-        if len(ids) <= MAX_DEVICES or self.authz.scope_for(membership).mode == "device_groups":
+        if (
+            len(ids) <= MAX_DEVICES
+            or device_group_id is not None
+            or self.authz.scope_for(membership).mode == "device_groups"
+        ):
             body["device_ids"] = ids[:MAX_DEVICES]
         see_apps = self.authz.has_permission(membership, "application.read")
         apps = self._app_names(organization_id) if see_apps else {}
@@ -340,23 +391,22 @@ class DashboardService:
 
     # ---- panel data -----------------------------------------------------
 
-    def _panel_devices(self, membership, panel: Panel, device_id: uuid.UUID | None) -> tuple[dict[str, str], int]:
+    def _panel_devices(self, membership, request: PanelDataRequest) -> tuple[dict[str, str], int]:
         """id -> name of the devices the panel covers and the caller may read (by name), and their number."""
         statement = self._readable_devices(membership)
-        devices = panel.devices
+        devices = request.panel.devices
+        group_id = devices.device_group_id
         if devices.mode == "dashboard":
-            if device_id is None:
-                raise ValidationAppError("device_required", "Choose a device to show.")
-            statement = statement.where(Device.id == device_id)
+            group_id = request.device_group_id
+            if request.device_id is not None:
+                statement = statement.where(Device.id == request.device_id)
+            elif group_id is None and not request.all_devices:
+                raise ValidationAppError("device_required", "Choose a device or a group to show.")
         elif devices.mode == "devices":
             statement = statement.where(Device.id.in_(devices.device_ids))
-        elif devices.mode == "group":
-            group = self.session.get(DeviceGroup, devices.device_group_id)
-            if group is None or group.organization_id != membership.organization_id:
-                raise NotFoundError("device_group_not_found", "This device group no longer exists.")
-            if not self.authz.allows_device_group(membership, group.id):
-                raise ForbiddenError("device_group_outside_scope", "You don't have access to this device group.")
-            statement = statement.where(Device.device_group_id == group.id)
+        if group_id is not None:
+            self._group(membership, group_id)
+            statement = statement.where(Device.device_group_id == group_id)
         total = self.session.scalar(select(func.count()).select_from(statement.subquery())) or 0
         rows = self.session.execute(statement.order_by(func.lower(Device.name), Device.id).limit(MAX_DEVICES))
         return {str(row.id): row.name for row in rows}, total
@@ -366,7 +416,7 @@ class DashboardService:
         panel = request.panel
         if any(m.source == "app" for m in panel.metrics):
             self.authz.require(membership, "application.read")
-        names, total = self._panel_devices(membership, panel, request.device_id)
+        names, total = self._panel_devices(membership, request)
         api = self._api()
 
         start, end, bucket = _window(request)
@@ -406,11 +456,22 @@ class DashboardService:
             data.devices_shown = len(data.rows)
             return data
 
-        combine = panel.type == "number" or (panel.combine and len(reporting) > 1)
+        several = len(reporting) > 1
+        together = panel.combine or panel.devices.mode == "dashboard" or request.show is not None
+        combine = panel.type == "number" or (several and together and request.show != "each")
+        if several:
+            asked = panel.aggregate if request.show in (None, "each") else request.show
+            self._summarize(metrics, names, values, asked if combine else None, combine)
         shown = [d for d in names if d in reporting]  # keeps the order by name
+        lines = MAX_LINES // len(panel.metrics)
+        if not combine and len(shown) > lines:
+            # The ones that stand out, not the first of the alphabet.
+            first = {str(row.device_id) for row in self._rows(panel, names, values)[:lines]}
+            shown = [d for d in shown if d in first]
         if not combine:
-            shown = shown[: MAX_LINES // len(panel.metrics)]
             data.devices_shown = len(shown)
+        if combine and any(m.aggregate == "total" for m in metrics):
+            start, end, bucket = _whole_buckets(start, end, bucket)
         try:
             answer = api.metrics_query(
                 organization_id=organization_id,
@@ -430,22 +491,44 @@ class DashboardService:
         data.bucket_seconds = int(answer.get("bucket_seconds", 0))
         for item in answer.get("series", []):
             device = item.get("device_id") or None
+            points = item.get("points", [])
+            if device is None:
+                points = [_combined(p, metrics[item["metric"]].aggregate) for p in points]
             data.series.append(
                 PanelSeries(
                     metric=item["metric"],
                     device_id=device,
                     device_name=names.get(device, "") if device else "",
-                    points=item.get("points", []),
+                    points=points,
                 )
             )
         place = {device: i for i, device in enumerate(names)}  # by name
         data.series.sort(key=lambda s: (s.metric, place.get(str(s.device_id), 0)))
         if panel.type == "number":
             data.value = PanelValue(
-                value=sum(v.value for v in values) / len(values),
+                value=_COMBINE[metrics[0].aggregate or "average"]([v.value for v in values]),
                 at=max(v.at for v in values),
             )
         return data
+
+    @staticmethod
+    def _summarize(
+        metrics: list[PanelMetric],
+        names: dict[str, str],
+        values: list[PanelReading],
+        asked: str | None,
+        combine: bool,
+    ) -> None:
+        """Say how each metric is combined, and which devices are at its ends."""
+        for i, metric in enumerate(metrics):
+            if combine:
+                metric.aggregate = aggregate_for(metric.unit, asked)
+            mine = sorted((v for v in values if v.metric == i), key=lambda v: (v.value, names[v.device_id].lower()))
+            if len(mine) > 1:
+                metric.lowest, metric.highest = (
+                    PanelDevice(device_id=uuid.UUID(v.device_id), device_name=names[v.device_id], value=v.value)
+                    for v in (mine[0], mine[-1])
+                )
 
     @staticmethod
     def _latest_values(

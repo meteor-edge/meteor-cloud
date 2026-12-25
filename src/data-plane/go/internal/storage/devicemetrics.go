@@ -27,6 +27,8 @@ type MetricPoint struct {
 	Min   float64   `json:"min"`
 	Max   float64   `json:"max"`
 	Count int64     `json:"count"`
+	// Devices with data in the bucket, when the point combines several.
+	Devices int64 `json:"devices,omitempty"`
 }
 
 // MetricSeries is the points of one metric in time order.

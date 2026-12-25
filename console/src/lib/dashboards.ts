@@ -1,4 +1,5 @@
 import type {
+  Aggregate,
   MetricRef,
   Panel,
   PanelData,
@@ -16,6 +17,17 @@ export type ChartLine = {
   color: string;
   points: PanelSeries["points"];
 };
+
+const AGGREGATES: Record<Aggregate, string> = {
+  average: "Average",
+  highest: "Highest",
+  lowest: "Lowest",
+  total: "Total",
+};
+
+/** "Total of 12 devices" */
+export const combinedName = (aggregate: Aggregate | null, devices: number) =>
+  `${AGGREGATES[aggregate ?? "average"]} of ${devices} devices`;
 
 /** Lines that share a unit, so they can share an axis. */
 export type ChartGroup = { unit: string; label: string; lines: ChartLine[] };
@@ -37,7 +49,7 @@ export function chartGroups(data: PanelData): ChartGroup[] {
   const groups = new Map<string, ChartGroup>();
   data.series.forEach((series, index) => {
     const metric = data.metrics[series.metric];
-    const device = series.device_name || "Average of all devices";
+    const device = series.device_name || combinedName(metric.aggregate, data.devices_reporting);
     const group = groups.get(metric.unit) ?? { unit: metric.unit, label: "", lines: [] };
     groups.set(metric.unit, group);
     group.lines.push({
@@ -94,7 +106,7 @@ export function panelCsv(data: PanelData): string {
         ...data.series.flatMap((s) =>
           s.points.map((p) => [
             p.t,
-            s.device_name || "all devices",
+            s.device_name || combinedName(data.metrics[s.metric].aggregate, data.devices_reporting),
             named(data.metrics[s.metric]),
             p.avg,
             p.min,
@@ -144,6 +156,7 @@ export function newPanel(over: Partial<Panel> = {}): Panel {
     metrics: [],
     devices: DASHBOARD_DEVICE,
     combine: false,
+    aggregate: null,
     sort: "highest",
     unit: null,
     width: 1,
@@ -151,7 +164,7 @@ export function newPanel(over: Partial<Panel> = {}): Panel {
   };
 }
 
-/** One panel per metric, for the device chosen on the dashboard. */
+/** One panel per metric, for the devices chosen on the dashboard. */
 export function panelsFor(metrics: MetricRef[]): Panel[] {
   return metrics.map((metric) =>
     newPanel({
@@ -160,6 +173,19 @@ export function panelsFor(metrics: MetricRef[]): Panel[] {
       type: metric.source === "device" && metric.name.startsWith("disk_") ? "number" : "line",
     }),
   );
+}
+
+/** For a group: which devices stand out, then a panel per metric for the group as one. */
+export function groupPanels(metrics: MetricRef[]): Panel[] {
+  return [
+    newPanel({
+      title: "Highest first",
+      type: "table",
+      metrics: metrics.slice(0, MAX_PANEL_METRICS).map(metricRef),
+      width: 2,
+    }),
+    ...panelsFor(metrics),
+  ].slice(0, MAX_PANELS);
 }
 
 const reading = (name: string): MetricRef => ({

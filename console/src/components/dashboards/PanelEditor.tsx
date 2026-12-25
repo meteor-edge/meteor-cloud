@@ -9,12 +9,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { isChosen, type DashboardScope, type Show } from "@/lib/dashboardScope";
 import { MAX_PANEL_METRICS, newPanel } from "@/lib/dashboards";
 import { cn } from "@/lib/utils";
 import { selectClass } from "@/pages/rules/shared";
 
 import { MetricPicker } from "./MetricPicker";
 import { PanelView } from "./PanelView";
+import { ScopePicker } from "./ScopePicker";
 
 /** The server's limit. */
 const MAX_DEVICES = 100;
@@ -22,8 +24,8 @@ const MAX_DEVICES = 100;
 const DEVICE_MODES: { mode: PanelDevices["mode"]; label: string; hint: string }[] = [
   {
     mode: "dashboard",
-    label: "The device chosen at the top",
-    hint: "One dashboard works for every device",
+    label: "What is chosen at the top",
+    hint: "One device, a group or all: one dashboard for each",
   },
   { mode: "devices", label: "Devices I pick", hint: "Always the same ones" },
   { mode: "group", label: "A device group", hint: "New devices in the group join by themselves" },
@@ -52,7 +54,8 @@ export function PanelEditor({
   token,
   organizationId,
   panel,
-  deviceId,
+  scope,
+  show,
   range,
   onSave,
   onClose,
@@ -61,14 +64,15 @@ export function PanelEditor({
   organizationId: string;
   /** Leave out to add one. */
   panel?: Panel;
-  deviceId: string | null;
+  scope: DashboardScope;
+  show: Show;
   range: DashboardRange;
   onSave: (panel: Panel) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<Panel>(() => panel ?? newPanel());
-  // Without a device at the top the preview needs one; it is not saved.
-  const [previewDevice, setPreviewDevice] = useState<string | null>(deviceId);
+  // With nothing chosen at the top the preview needs something; it is not saved.
+  const [previewScope, setPreviewScope] = useState<DashboardScope>(scope);
   const set = (change: Partial<Panel>) => setDraft((current) => ({ ...current, ...change }));
   const { devices, metrics, type } = draft;
   const groups = useQuery({
@@ -87,6 +91,7 @@ export function PanelEditor({
           : devices.mode === "group" && !devices.device_group_id
             ? "Choose a group."
             : "";
+  const follows = devices.mode === "dashboard";
   const several =
     devices.mode === "all" ||
     devices.mode === "group" ||
@@ -203,10 +208,30 @@ export function PanelEditor({
                   checked={draft.combine}
                   onChange={(event) => set({ combine: event.target.checked })}
                 />
-                One line for all devices together (their average)
+                One line for all devices together
               </label>
             )}
-            {type === "table" && several && (
+            {((type === "line" && (follows || (several && draft.combine))) ||
+              (type === "number" && (follows || several))) && (
+              <label className="flex flex-wrap items-center gap-2 text-sm">
+                {follows ? "For a group, show the" : "Show the"}
+                <select
+                  aria-label="How devices are combined"
+                  className={cn(selectClass, "w-auto")}
+                  value={draft.aggregate ?? ""}
+                  onChange={(event) =>
+                    set({ aggregate: (event.target.value || null) as Panel["aggregate"] })
+                  }
+                >
+                  <option value="">value that suits the metric</option>
+                  <option value="average">average</option>
+                  <option value="highest">highest value</option>
+                  <option value="lowest">lowest value</option>
+                  <option value="total">total</option>
+                </select>
+              </label>
+            )}
+            {type === "table" && (follows || several) && (
               <label className="flex items-center gap-2 text-sm">
                 Devices with the
                 <select
@@ -261,22 +286,21 @@ export function PanelEditor({
             </p>
           ) : (
             <>
-              {devices.mode === "dashboard" && !deviceId && (
-                <DevicePicker
+              {follows && !isChosen(scope) && (
+                <ScopePicker
                   token={token}
                   organizationId={organizationId}
-                  label="Device for the preview"
-                  single
-                  compact
-                  value={previewDevice ? [previewDevice] : []}
-                  onChange={(ids) => setPreviewDevice(ids[0] ?? null)}
+                  label="Devices for the preview"
+                  value={previewScope}
+                  onChange={setPreviewScope}
                 />
               )}
               <PanelView
                 token={token}
                 organizationId={organizationId}
                 panel={{ ...draft, width: 1 }}
-                deviceId={deviceId ?? previewDevice}
+                scope={isChosen(scope) ? scope : previewScope}
+                show={show}
                 range={range}
                 actions={<></>}
               />

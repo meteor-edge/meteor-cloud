@@ -3,11 +3,18 @@ import { useQuery } from "@tanstack/react-query";
 import { BellPlus, Download } from "lucide-react";
 import { Link } from "react-router-dom";
 
-import { getPanelData, type DashboardRange, type Panel, type PanelData } from "@/api/dashboards";
+import {
+  getPanelData,
+  type DashboardRange,
+  type Panel,
+  type PanelData,
+  type PanelMetric,
+} from "@/api/dashboards";
 import { ApiError } from "@/api/http";
 import { Loading } from "@/components/ui/loading";
 import { formatRange, isOver, rangeRequest } from "@/lib/dashboardRange";
-import { chartGroups, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
+import { chartGroups, combinedName, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
+import { isChosen, scopeRequest, type DashboardScope, type Show } from "@/lib/dashboardScope";
 import { createAlertLink } from "@/lib/telemetry";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
@@ -38,17 +45,57 @@ function Message({ children }: { children: ReactNode }) {
   );
 }
 
-/** Which devices the panel leaves out, when it does. */
+/** The two ends of a group: where to look next. */
+function Extremes({
+  metric,
+  linkTo,
+}: {
+  metric: PanelMetric;
+  linkTo: (deviceId: string) => string;
+}) {
+  // Nobody stands out when all have the same value.
+  if (!metric.highest || !metric.lowest || metric.highest.value === metric.lowest.value) {
+    return null;
+  }
+  return (
+    <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {[
+        { label: "Highest", device: metric.highest },
+        { label: "Lowest", device: metric.lowest },
+      ].map(({ label, device }) => (
+        <span key={label} className="inline-flex min-w-0 max-w-full gap-1">
+          {label}
+          <Link
+            className="min-w-0 truncate text-link hover:underline"
+            to={linkTo(device.device_id)}
+            title={device.device_name}
+          >
+            {device.device_name}
+          </Link>
+          <span className="shrink-0 tabular-nums text-foreground">
+            {formatReading(device.value, metric.unit)}
+          </span>
+        </span>
+      ))}
+    </p>
+  );
+}
+
+/** How devices were combined, and which the panel leaves out. */
 function Coverage({ panel, data }: { panel: Panel; data: PanelData }) {
   const parts: string[] = [];
+  const combined = data.metrics.filter((m) => m.aggregate);
+  const same = new Set(combined.map((m) => m.aggregate)).size === 1;
   if (data.devices_shown < data.devices_reporting) {
     parts.push(
-      `Showing ${data.devices_shown} of ${data.devices_reporting} devices${panel.type === "line" ? ". Combine them into one line to cover all." : ""}`,
+      `Showing ${data.devices_shown} of ${data.devices_reporting} devices${panel.type === "line" ? `, the ${panel.sort} ones` : ""}`,
     );
-  } else if (panel.type === "number" && data.devices_reporting > 1) {
-    parts.push(`Average of ${data.devices_reporting} devices`);
-  } else if (panel.type === "line" && panel.combine && data.devices_reporting > 1) {
-    parts.push(`${data.devices_reporting} devices. The band runs from the lowest to the highest.`);
+  } else if (combined.length > 0) {
+    // Panels with several metrics name each line instead.
+    if (same) parts.push(combinedName(combined[0].aggregate, data.devices_reporting));
+    if (panel.type === "line" && data.series.length === 1 && combined[0].aggregate === "average") {
+      parts.push("The band runs from the lowest to the highest");
+    }
   }
   const silent = data.devices_total - data.devices_reporting;
   if (silent > 0) {
@@ -67,7 +114,7 @@ function DataTable({ data }: { data: PanelData }) {
         <table className="w-full text-left tabular-nums">
           <thead>
             <tr>
-              {["Time", "Line", "Average", "Lowest", "Highest"].map((head) => (
+              {["Time", "Line", "Value", "Lowest", "Highest"].map((head) => (
                 <th key={head} className="py-1 pr-3 font-medium">
                   {head}
                 </th>
@@ -212,7 +259,9 @@ export function PanelView({
   token,
   organizationId,
   panel,
-  deviceId,
+  scope,
+  show = null,
+  deviceLink,
   range,
   canCreateAlert = false,
   actions,
@@ -220,23 +269,27 @@ export function PanelView({
   token: string;
   organizationId: string;
   panel: Panel;
-  /** The device chosen on the dashboard, for panels that follow it. */
-  deviceId: string | null;
+  /** What is chosen on the dashboard, for panels that follow it. */
+  scope: DashboardScope;
+  show?: Show;
+  /** Where the name of a device leads. Default: its page. */
+  deviceLink?: (deviceId: string) => string;
   range: DashboardRange;
   canCreateAlert?: boolean;
   /** Replaces the usual buttons (while editing). */
   actions?: ReactNode;
 }) {
   const follows = panel.devices.mode === "dashboard";
-  const waiting = follows && !deviceId;
+  const waiting = follows && !isChosen(scope);
+  const chosen = follows ? scopeRequest(scope, show) : {};
   // Title and width change nothing about the data.
   const shape = { ...panel, title: "", width: 1 };
   const query = useQuery({
-    queryKey: ["panel-data", organizationId, token, shape, follows ? deviceId : null, range],
+    queryKey: ["panel-data", organizationId, token, shape, chosen, range],
     queryFn: () =>
       getPanelData(token, organizationId, {
         panel,
-        device_id: follows ? deviceId : null,
+        ...chosen,
         ...rangeRequest(range),
       }),
     enabled: !waiting,
@@ -304,7 +357,7 @@ export function PanelView({
         </div>
       </header>
       {waiting ? (
-        <Message>Choose a device at the top to see this panel.</Message>
+        <Message>Choose a device or a group at the top to see this panel.</Message>
       ) : query.isLoading ? (
         <Loading size="sm" className="min-h-40 justify-center" />
       ) : query.isError ? (
@@ -316,6 +369,15 @@ export function PanelView({
       ) : data ? (
         <>
           <PanelBody data={data} range={range} panel={panel} organizationId={organizationId} />
+          {panel.type !== "table" && data.metrics.length === 1 && (
+            <Extremes
+              metric={data.metrics[0]}
+              linkTo={
+                (follows && deviceLink) ||
+                ((id) => `/organizations/${organizationId}/devices/${id}`)
+              }
+            />
+          )}
           <Coverage panel={panel} data={data} />
           {data.series.length > 0 && <DataTable data={data} />}
         </>
