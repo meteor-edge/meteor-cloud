@@ -103,7 +103,8 @@ function range(metric: Metric, narrowed: boolean): string {
 /** Lower is a better match. */
 function rank(m: MetricOption, search: string[]): number {
   const label = m.label.toLowerCase();
-  const fit = label.startsWith(search[0]) ? 0 : search.every((w) => label.includes(w)) ? 1 : 2;
+  const own = search.every((w) => label.includes(w) || m.field.toLowerCase().includes(w));
+  const fit = !own ? 2 : label.startsWith(search[0]) ? 0 : 1;
   return fit + (m.devices === 0 ? 3 : 0);
 }
 
@@ -136,6 +137,7 @@ export function MetricPicker({
   value,
   valueLabel,
   source,
+  sourceTitle = source,
   sources,
   note,
   onChange,
@@ -150,6 +152,8 @@ export function MetricPicker({
   valueLabel?: string;
   /** Where the chosen metric comes from, shown next to it. */
   source?: string;
+  /** The same in full, shown on hover. */
+  sourceTitle?: string;
   /** Pick where data comes from (the device or an app's stream) instead of one number. */
   sources?: boolean;
   /** Why something may be missing from the list. */
@@ -265,8 +269,9 @@ export function MetricPicker({
         disabled={disabled}
         placeholder={sources ? "Search apps…" : "Search metrics, for example power"}
         aria-describedby={named ? `${id}-source` : undefined}
-        title={named ? `${shown}, sent by ${source}` : undefined}
-        className={cn(named && "pr-36")}
+        title={named ? `${shown}, sent by ${sourceTitle}` : undefined}
+        // Room for the source and no more, so the metric's name keeps the rest.
+        style={named ? { paddingRight: `calc(1.25rem + min(${source.length}ch, 45%))` } : undefined}
         value={open ? search : shown}
         onFocus={() => {
           setOpen(true);
@@ -298,7 +303,7 @@ export function MetricPicker({
       {named && (
         <span
           id={`${id}-source`}
-          className="pointer-events-none absolute inset-y-0 right-3 flex max-w-32 items-center text-xs text-muted-foreground"
+          className="pointer-events-none absolute inset-y-0 right-3 flex max-w-[45%] items-center text-xs text-muted-foreground"
         >
           <span className="truncate">{source}</span>
         </span>
@@ -358,7 +363,12 @@ export function MetricPicker({
                     id={`${id}-${index}`}
                     role="option"
                     aria-selected={!sources && metric.field === value}
-                    title={[metric.app?.stream, !sources && metric.field]
+                    title={[
+                      !sources && metric.label,
+                      metric.app?.name ?? "Device",
+                      metric.app?.stream,
+                      !sources && metric.field,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                     className={cn(
@@ -384,7 +394,12 @@ export function MetricPicker({
                             <span className="text-muted-foreground"> {metric.unit}</span>
                           )}
                         </span>
-                        <span className="shrink-0 text-xs text-muted-foreground">
+                        <span
+                          className={cn(
+                            "text-xs text-muted-foreground",
+                            searching ? "max-w-[55%] shrink-0 truncate" : "shrink-0",
+                          )}
+                        >
                           {searching
                             ? [metric.app?.name ?? "Device", streamOf(metric)]
                                 .filter(Boolean)

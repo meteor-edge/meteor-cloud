@@ -528,8 +528,9 @@ export function conditionText(
   app = "",
 ): string {
   if (c.kind === "absence") {
-    if (app) return `no data arrives from ${app} for ${durationText(c.window)}`;
     const own = streams.filter((s) => !isPlatformStream(s));
+    if (app)
+      return `no data arrives from ${[app, ...own].join(" · ")} for ${durationText(c.window)}`;
     return own.length
       ? `no data arrives on ${own.join(" or ")} for ${durationText(c.window)}`
       : `the device sends no data for ${durationText(c.window)}`;

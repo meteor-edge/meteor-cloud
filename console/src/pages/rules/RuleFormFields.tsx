@@ -288,11 +288,9 @@ export function RuleFormFields({
           ?.name)) ||
     "";
   const appName = ownApp || (appId ? "an app" : "any app");
-  const from = !appSource
-    ? undefined
-    : byName
-      ? `${appName} · ${form.streams.join(", ")}`
-      : appName;
+  const from = appSource
+    ? { app: appName, full: `${appName} · ${form.streams.join(", ")}` }
+    : undefined;
   const whoOf = ({ type, group_id, device_type_id, device_ids }: FormScope) =>
     type === "group"
       ? (groups.data?.find((g) => g.id === group_id)?.name ?? "")
@@ -325,14 +323,15 @@ export function RuleFormFields({
         }
       : {};
     // With more conditions the list only offers what the rule already reads.
+    const only = form.conditions.length === 1;
     const changed: RuleForm = {
       ...form,
-      ...(form.conditions.length === 1 && source),
+      ...(only && source),
       conditions: form.conditions.map((c, i) => (i === index ? next : c)),
     };
     const names = metric ? { ...known, [metric.field]: metric } : known;
     if (metric?.app) setPicked((current) => ({ ...current, [metric.field]: metric }));
-    update(changed, names, metric ? (metric.app?.name ?? "") : ownApp);
+    update(changed, names, metric && only ? (metric.app?.name ?? "") : ownApp);
   }
 
   function update(next: RuleForm, names = known, app = ownApp) {
@@ -516,7 +515,7 @@ export function RuleFormFields({
               form.conditions.length === 1
                 ? undefined
                 : appSource
-                  ? `All conditions of a rule read the same data, here that of ${from}.`
+                  ? `All conditions of a rule read the same data, here ${from?.full}.`
                   : "All conditions of a rule read the same data. For a metric of an app, remove the other conditions first."
             }
             combined={Boolean(form.scope.combine)}

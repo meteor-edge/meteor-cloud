@@ -705,7 +705,7 @@ describe("RuleEditorPage", () => {
     expect(from).toHaveValue("The device itself");
     fireEvent.focus(from);
     fireEvent.click(await screen.findByRole("option", { name: /Heating/ }));
-    await waitFor(() => expect(from).toHaveValue("Heating"));
+    await waitFor(() => expect(from).toHaveValue("Heating · heating.metrics"));
     fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
     await waitFor(() => expect(api.createRule).toHaveBeenCalled());
     expect(vi.mocked(api.createRule).mock.calls[0][2]).toMatchObject({
@@ -769,6 +769,7 @@ describe("RuleEditorPage", () => {
       metrics: [
         m("power-meter", "frequency", "Frequency"),
         m("power-meter", "power", "Power"),
+        m("power-meter", "active_energy", "Active energy"),
         m("machine", "active_power", "Active power"),
       ],
       more: 0,
@@ -780,7 +781,19 @@ describe("RuleEditorPage", () => {
     await waitFor(() =>
       expect(
         screen.getAllByRole("option", { name: /machine|power-meter/ }).map((o) => o.textContent),
-      ).toEqual(["Powerpower-meter", "Active powermachine", "Frequencypower-meter"]),
+      ).toEqual([
+        "Powerpower-meter",
+        "Active powermachine",
+        "Frequencypower-meter",
+        "Active energypower-meter",
+      ]),
+    );
+    // Every word counts: "active" starts one label, but only the other holds both words.
+    fireEvent.change(picker, { target: { value: "active power" } });
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("option", { name: /machine|power-meter/ }).map((o) => o.textContent),
+      ).toEqual(["Active powermachine", "Active energypower-meter"]),
     );
   });
 
