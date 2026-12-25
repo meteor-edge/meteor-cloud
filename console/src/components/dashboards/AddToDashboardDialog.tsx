@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { MAX_PANELS, panelsFor } from "@/lib/dashboards";
 import { cn } from "@/lib/utils";
 import { errorText } from "@/pages/rules/shared";
@@ -113,7 +114,7 @@ export function AddToDashboardDialog({
   return (
     <Dialog title={`Add ${label} to a dashboard`} onClose={onClose}>
       <form className="space-y-4" onSubmit={onSubmit}>
-        {dashboards.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+        {dashboards.isLoading && <Loading size="sm" />}
         {rows.length > 8 && (
           <Input
             type="search"
