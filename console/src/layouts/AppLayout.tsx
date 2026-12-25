@@ -65,7 +65,7 @@ export function AppLayout() {
                 Documentation
               </a>
               <NavLink
-                to="/health"
+                to="/system-health"
                 className={({ isActive }) =>
                   cn("text-link hover:underline", isActive && "text-foreground")
                 }

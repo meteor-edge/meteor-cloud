@@ -97,6 +97,13 @@ services:
       RULES_ENGINE_URL: ${RULES_ENGINE_URL:-http://rule-processor:8095}
       # Same switch as the data API's: rules on application streams only warn while it is off.
       RULES_APP_EVENTS: ${DATAPLANE_APP_EVENTS_NATS:-false}
+      # What the System health page checks (docs/console.md). COMPOSE_PROFILES tells it what is switched off.
+      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
+      HEALTH_CLICKHOUSE_URL: ${DATAPLANE_CLICKHOUSE_URL:-http://clickhouse:8123}
+      HEALTH_NATS_URL: ${HEALTH_NATS_URL:-http://nats:8222}
+      HEALTH_DEVICE_INGEST_URL: ${HEALTH_DEVICE_INGEST_URL:-http://device-ingest:8093}
+      HEALTH_CLICKHOUSE_WRITER_URL: ${HEALTH_CLICKHOUSE_WRITER_URL:-http://clickhouse-writer:8095}
+      HEALTH_RULE_PROCESSOR_URL: ${HEALTH_RULE_PROCESSOR_URL:-http://rule-processor:8094}
       MQTT_BROKER_HOST: ${MQTT_BROKER_HOST:-emqx}
       # Interpolated like the broker's copy so the broker and API always agree.
       MQTT_INTERNAL_TOKEN: ${MQTT_INTERNAL_TOKEN:-}

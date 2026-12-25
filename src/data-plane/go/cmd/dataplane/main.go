@@ -115,6 +115,7 @@ func run() error {
 				return fmt.Errorf("storage: %w", err)
 			}
 			store = &storage.Split{Store: pg, Events: ch}
+			go storage.RunMoveEvents(ctx, pg, ch, time.Hour, log)
 		}
 	}
 	defer store.Close()

@@ -57,6 +57,14 @@ ansible-playbook playbooks/site.yml \
 `extra-vars.json` has no secrets: export the same `EDGE_PLATFORM_*` variables as
 for the installer before running it.
 
+## Charts or App data stay empty
+
+Open **System health** in the console. If Chart database, Measurement queue, Measurement collector or
+Measurement recorder is *Switched off*, the server runs without ClickHouse and NATS: run `make up` again
+(without `--no-charts`), or add `clickhouse,nats` to `COMPOSE_PROFILES` and set
+`DATAPLANE_STORAGE=clickhouse`, plus `CLICKHOUSE_PASSWORD`, `NATS_INGEST_PASSWORD`, `NATS_RULES_PASSWORD`,
+`NATS_CHWRITER_PASSWORD` and `NATS_ADMIN_PASSWORD`, each a new random value (`openssl rand -hex 16`).
+
 ## Docker Compose services unhealthy
 
 The stack lives in `/opt/edge-platform/compose` (Compose files plus the rendered

@@ -64,6 +64,7 @@ from app.rules.internal_router import router as rules_internal_router
 from app.rules.router import router as rules_router
 from app.shell.router import router as shell_router
 from app.signing.router import router as signing_router
+from app.system_health.router import router as system_health_router
 from app.tenancy.router import router as organizations_router
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,7 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(application, on_forbidden=record_forbidden)
     application.include_router(health_router)
+    application.include_router(system_health_router)
     application.include_router(identity_router)
     application.include_router(authorization_router)
     application.include_router(organizations_router)

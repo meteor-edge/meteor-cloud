@@ -69,7 +69,8 @@ export function App() {
 
       <Route element={<AppLayout />}>
         <Route index element={<LandingPage />} />
-        <Route path="health" element={<HealthPage />} />
+        <Route path="system-health" element={<HealthPage />} />
+        <Route path="health" element={<Navigate to="/system-health" replace />} />
         <Route
           path="organizations"
           element={

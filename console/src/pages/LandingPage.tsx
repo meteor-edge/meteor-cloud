@@ -43,7 +43,7 @@ export function LandingPage() {
           </a>
         </Button>
         <Button variant="outline" asChild>
-          <Link to="/health">Check health</Link>
+          <Link to="/system-health">Check health</Link>
         </Button>
       </div>
     </section>
