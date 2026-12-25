@@ -8,6 +8,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LoadingRow } from "@/components/ui/loading";
 
 const PAGE_SIZE = 50;
 
@@ -162,6 +163,7 @@ export function AuditLogPage() {
                 </td>
               </tr>
             ))}
+            {query.isLoading && <LoadingRow colSpan={6} label="Loading audit events…" />}
             {!query.isLoading && events.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-muted-foreground">

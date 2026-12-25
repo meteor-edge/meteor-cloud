@@ -6,6 +6,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { FleetOnlineChart } from "@/components/fleet/FleetOnlineChart";
 import { SystemHealthCard } from "@/components/health/SystemHealthCard";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { canManageMembers, canUpdateOrganization } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
 
@@ -20,7 +21,7 @@ export function OrganizationOverviewPage() {
   });
 
   if (orgQuery.isLoading) {
-    return <p className="text-muted-foreground">Loading organization…</p>;
+    return <Loading label="Loading organization…" />;
   }
 
   if (orgQuery.isError || !orgQuery.data) {

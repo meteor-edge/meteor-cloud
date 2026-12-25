@@ -13,6 +13,7 @@ import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { cn, formatDateTime } from "@/lib/utils";
 
 type Props = {
@@ -191,7 +192,7 @@ export function DeviceWifiPanel({ token, organizationId, deviceId }: Props) {
         </Button>
       </div>
 
-      {wifiQuery.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {wifiQuery.isLoading && <Loading size="sm" />}
       {wifiQuery.isError && (
         <p className="text-sm text-destructive">The Wi-Fi settings could not be loaded.</p>
       )}
