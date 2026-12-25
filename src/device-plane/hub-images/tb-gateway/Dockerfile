@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir --require-hashes --no-deps --target /libraries -r
     && PYTHONPATH=/libraries python -c "import pymodbus, serial, serial_asyncio" \
     && useradd --uid 10001 --gid 0 --groups dialout --no-create-home meteor \
     && mkdir -p /folders/logs \
-    && cd /thingsboard_gateway && cp -a config extensions storage /folders/ \
+    && cp -a /thingsboard_gateway/config /thingsboard_gateway/extensions /thingsboard_gateway/storage /folders/ \
     && mkdir /links && ln -s /thingsboard_gateway/logs /links/logs
 
 FROM ${UPSTREAM}
