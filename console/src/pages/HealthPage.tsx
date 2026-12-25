@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import type { ServiceHealth } from "@/api/systemHealth";
 import { useAuth } from "@/auth/AuthContext";
+import { usePlatformAdmin } from "@/auth/usePlatformAdmin";
 import { ServiceStatusBadge } from "@/components/health/ServiceStatusBadge";
 import { byUrgency, isBroken, useSystemHealth } from "@/components/health/useSystemHealth";
 import { RefreshButton } from "@/components/ui/refresh-button";
@@ -11,7 +12,29 @@ import { fetchHealth } from "@/lib/api";
 
 export function HealthPage() {
   const { token } = useAuth();
-  // Needs no sign-in: tells "the main server is down" from "the list could not be loaded".
+  const platformAdmin = usePlatformAdmin();
+  if (token && platformAdmin) return <SystemHealth token={token} />;
+  return (
+    <section className="mx-auto max-w-4xl space-y-4">
+      <h1 className="text-3xl font-semibold tracking-tight">System health</h1>
+      <p className="text-foreground">
+        Only platform admins, the people who run this installation, can see this page.
+      </p>
+      {token ? (
+        <p className="text-muted-foreground">
+          If you became one just now, log out and sign in again.
+        </p>
+      ) : (
+        <Link to="/login" className="text-link hover:underline">
+          Sign in
+        </Link>
+      )}
+    </section>
+  );
+}
+
+function SystemHealth({ token }: { token: string }) {
+  // Needs no database: tells "the main server is down" from "the list could not be loaded".
   const server = useQuery({
     queryKey: ["health"],
     queryFn: fetchHealth,
@@ -20,7 +43,7 @@ export function HealthPage() {
   });
   const health = useSystemHealth(token);
   const { refreshing, refresh } = useRefreshAction(() =>
-    Promise.all([server.refetch(), token ? health.refetch() : null]),
+    Promise.all([server.refetch(), health.refetch()]),
   );
   const services = byUrgency(health.data?.services ?? []);
 
@@ -44,20 +67,6 @@ export function HealthPage() {
             Nothing in MeteorCloud can be used until it is back. Apps on your devices keep running.
             Check your internet connection first, then ask the person who runs your server.
           </p>
-        </div>
-      ) : !token ? (
-        <div className="rounded-lg border border-border bg-card p-6">
-          {server.isLoading ? (
-            <p className="text-muted-foreground">Checking…</p>
-          ) : (
-            <p className="text-foreground">
-              The main server is working.{" "}
-              <Link to="/login" className="text-link hover:underline">
-                Sign in
-              </Link>{" "}
-              to see every service.
-            </p>
-          )}
         </div>
       ) : health.isLoading ? (
         <p className="text-muted-foreground">Checking services…</p>

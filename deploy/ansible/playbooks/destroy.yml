@@ -20,7 +20,9 @@
 
     - name: Stop the Docker Compose stack
       ansible.builtin.command:
-        cmd: docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.observability.yml --profile "*" down --remove-orphans{{ " --volumes" if platform_destroy_data | bool else "" }}
+        cmd: >-
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.observability.yml
+          --profile "*" down --remove-orphans{{ " --volumes" if platform_destroy_data | bool else "" }}
         chdir: "{{ platform_compose_dir }}"
       environment:
         GRAFANA_ADMIN_PASSWORD: unused-during-down

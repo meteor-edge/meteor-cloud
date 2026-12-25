@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 
+import { isPlatformAdmin } from "@/auth/usePlatformAdmin";
 import { ServiceStatusBadge } from "@/components/health/ServiceStatusBadge";
 import { byUrgency, isBroken, useSystemHealth } from "@/components/health/useSystemHealth";
 
@@ -7,6 +8,10 @@ const MAX_SHOWN = 4;
 
 /** Short summary for the overview: is MeteorCloud itself OK, and if not, what does not work. */
 export function SystemHealthCard({ token }: { token: string | null }) {
+  return token && isPlatformAdmin(token) ? <Card token={token} /> : null;
+}
+
+function Card({ token }: { token: string }) {
   const health = useSystemHealth(token);
   const services = byUrgency(health.data?.services ?? []);
   const broken = services.filter(isBroken);

@@ -42,9 +42,6 @@ export function LandingPage() {
             Documentation
           </a>
         </Button>
-        <Button variant="outline" asChild>
-          <Link to="/system-health">Check health</Link>
-        </Button>
       </div>
     </section>
   );

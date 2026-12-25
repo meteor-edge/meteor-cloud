@@ -9,7 +9,9 @@ import { SystemHealthCard } from "@/components/health/SystemHealthCard";
 import { fetchHealth } from "@/lib/api";
 import { HealthPage } from "@/pages/HealthPage";
 
-const auth = vi.hoisted(() => ({ token: "test-token" as string | null }));
+const tokenFor = (platform_admin: boolean) => `x.${btoa(JSON.stringify({ platform_admin }))}.x`;
+const admin = tokenFor(true);
+const auth = vi.hoisted(() => ({ token: null as string | null }));
 vi.mock("@/auth/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("@/api/systemHealth", () => ({ getSystemHealth: vi.fn() }));
 vi.mock("@/lib/api", () => ({ fetchHealth: vi.fn() }));
@@ -39,7 +41,8 @@ function answer(...services: ServiceHealth[]) {
 }
 
 beforeEach(() => {
-  auth.token = "test-token";
+  vi.clearAllMocks();
+  auth.token = admin;
   vi.mocked(fetchHealth).mockResolvedValue({ status: "ok", service: "backend", version: "1" });
 });
 
@@ -63,15 +66,22 @@ it("says so when the main server does not answer", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("The main server does not answer");
 });
 
-it("asks signed-out visitors to sign in for the list", async () => {
-  auth.token = null;
-  show(<HealthPage />);
-  expect(await screen.findByRole("link", { name: "Sign in" })).toBeInTheDocument();
+it.each([null, "broken", tokenFor(false)])("is closed to everyone else (%s)", (token) => {
+  auth.token = token;
+  show(
+    <>
+      <HealthPage />
+      <SystemHealthCard token={token} />
+    </>,
+  );
+  expect(screen.getByText(/Only platform admins/)).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "System health" })).not.toBeInTheDocument();
+  expect(getSystemHealth).not.toHaveBeenCalled();
 });
 
 it("summarizes on the overview", async () => {
   answer(service("Main server", "working"), service("Charts", "problem"));
-  show(<SystemHealthCard token="test-token" />);
+  show(<SystemHealthCard token={admin} />);
   expect(await screen.findByText(/1 of 2 services needs attention/)).toBeInTheDocument();
   expect(screen.getByText("Charts impact.")).toBeInTheDocument();
   expect(screen.queryByText("Main server")).not.toBeInTheDocument();
