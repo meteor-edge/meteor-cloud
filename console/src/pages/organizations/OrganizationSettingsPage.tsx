@@ -13,6 +13,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { useOrganizationContext } from "@/context/OrganizationContext";
 import {
   canDeleteOrganization,
@@ -47,7 +48,7 @@ export function OrganizationSettingsPage() {
   }, [orgQuery.data]);
 
   if (orgQuery.isLoading) {
-    return <p className="text-muted-foreground">Loading settings…</p>;
+    return <Loading label="Loading settings…" />;
   }
 
   if (!orgQuery.data) {

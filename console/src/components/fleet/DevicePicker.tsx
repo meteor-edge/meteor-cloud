@@ -4,6 +4,7 @@ import { Check, Search, X } from "lucide-react";
 
 import { getDevice, listDevices, type ConnectivityStatus, type Device } from "@/api/fleet";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 50;
@@ -256,13 +257,15 @@ export function DevicePicker({
           {showList && (
             <>
               <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-muted-foreground">
-                <span aria-live="polite">
-                  {pages.isLoading
-                    ? "Loading devices…"
-                    : `${total.toLocaleString()} ${total === 1 ? "device" : "devices"}${filtering ? " match" : ""}${
-                        value.length > 0 ? ` · ${value.length.toLocaleString()} chosen` : ""
-                      }`}
-                </span>
+                {pages.isLoading ? (
+                  <Loading size="sm" label="Loading devices…" className="text-xs" />
+                ) : (
+                  <span aria-live="polite">
+                    {`${total.toLocaleString()} ${total === 1 ? "device" : "devices"}${filtering ? " match" : ""}${
+                      value.length > 0 ? ` · ${value.length.toLocaleString()} chosen` : ""
+                    }`}
+                  </span>
+                )}
                 {!single && devices.length > 1 && (
                   <button
                     type="button"

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { isPlatformAdmin } from "@/auth/usePlatformAdmin";
 import { ServiceStatusBadge } from "@/components/health/ServiceStatusBadge";
 import { byUrgency, isBroken, useSystemHealth } from "@/components/health/useSystemHealth";
+import { Loading } from "@/components/ui/loading";
 
 const MAX_SHOWN = 4;
 
@@ -32,7 +33,7 @@ function Card({ token }: { token: string }) {
           See all services
         </Link>
       </div>
-      {health.isLoading && <p className="mt-3 text-muted-foreground">Checking services…</p>}
+      {health.isLoading && <Loading size="sm" label="Checking services…" className="mt-3" />}
       {health.isError && (
         <p className="mt-3 text-muted-foreground">The services could not be checked right now.</p>
       )}

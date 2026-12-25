@@ -26,6 +26,7 @@ import {
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Loading } from "@/components/ui/loading";
 import { Tabs } from "@/components/ui/tabs";
 import { canManageArtifacts, canManageDeployments, canPublishOsImages } from "@/lib/permissions";
 
@@ -219,15 +220,17 @@ export function ArtifactsPage() {
         onUploadVersion={(pkg) => setUpload(pkg.latest)}
         onDelete={canManage ? onDeletePackage : undefined}
         emptyMessage={
-          packagesQuery.isLoading
-            ? "Loading artifacts…"
-            : packagesQuery.isError
-              ? `Could not load artifacts: ${
-                  packagesQuery.error instanceof ApiError
-                    ? packagesQuery.error.message
-                    : "try again later."
-                }`
-              : "No artifacts found."
+          packagesQuery.isLoading ? (
+            <Loading label="Loading artifacts…" className="py-4" />
+          ) : packagesQuery.isError ? (
+            `Could not load artifacts: ${
+              packagesQuery.error instanceof ApiError
+                ? packagesQuery.error.message
+                : "try again later."
+            }`
+          ) : (
+            "No artifacts found."
+          )
         }
       />
 
