@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -14,6 +13,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.devices.tokens import hash_token
 from app.registry.keys import RegistryKeys
 
 TOKEN_ISSUER = "meteorcloud"
@@ -110,13 +110,13 @@ def sign_platform_push_grant(session: Session, settings: Settings, *, key_sha256
     )
 
 
-def is_platform_push_password(session: Session, settings: Settings, password: str) -> bool:
-    grant, _, key = password.rpartition(".")
+def is_platform_push_password(session: Session, settings: Settings, presented: str) -> bool:
+    grant, _, key = presented.rpartition(".")
     try:
         claims = _verify(session, settings, grant, _PLATFORM_PUSH_AUDIENCE)
     except jwt.PyJWTError:
         return False
-    return hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), str(claims.get("key_sha256")))
+    return bool(key) and hmac.compare_digest(hash_token(key), str(claims.get("key_sha256")))
 
 
 def _verify(session: Session, settings: Settings, password: str, audience: str) -> dict[str, Any]:

@@ -16,7 +16,11 @@ host=$2
 shift 2
 
 key=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-grant=$("$@" "$(printf %s "$key" | sha256sum | cut -d' ' -f1)" </dev/null)
+[ ${#key} -eq 64 ] || { echo "Could not make a random key." >&2; exit 1; }
+grant=$("$@" "$(printf %s "$key" | sha256sum | cut -d' ' -f1)" </dev/null) || {
+    echo "$grant" >&2 # the command logs its reason to stdout
+    exit 1
+}
 
 # The sign-in lives only as long as this script; ~/.docker is not touched.
 DOCKER_CONFIG=$(mktemp -d)

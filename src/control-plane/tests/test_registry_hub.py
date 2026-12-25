@@ -174,6 +174,8 @@ def test_the_installers_password_pushes_only_meteorclouds_own_images(
     for useless in (grant, f"{grant}.", f"{grant}.other-key"):
         assert _login(registry, useless).status_code == 401
     password = f"{grant}.{key}"
+    empty = sign_platform_push_grant(db_session, registry_settings(), key_sha256=hashlib.sha256(b"").hexdigest())
+    assert _login(registry, f"{empty}.").status_code == 401
     allowed = _access(
         registry,
         db_session,
