@@ -102,3 +102,58 @@ export function getPanelData(
 ): Promise<PanelData> {
   return apiRequest(`${base(organizationId)}/dashboards/panel-data`, { token, body });
 }
+
+export function createDashboard(
+  token: string,
+  organizationId: string,
+  body: DashboardInput,
+): Promise<Dashboard> {
+  return apiRequest(`${base(organizationId)}/dashboards`, { token, body });
+}
+
+/** `version` is the one the edit started from: 409 `dashboard_changed` if someone saved since. */
+export function updateDashboard(
+  token: string,
+  organizationId: string,
+  dashboardId: string,
+  body: DashboardInput & { version: number },
+): Promise<Dashboard> {
+  return apiRequest(`${base(organizationId)}/dashboards/${dashboardId}`, {
+    method: "PUT",
+    token,
+    body,
+  });
+}
+
+export function deleteDashboard(
+  token: string,
+  organizationId: string,
+  dashboardId: string,
+): Promise<void> {
+  return apiRequest(`${base(organizationId)}/dashboards/${dashboardId}`, {
+    method: "DELETE",
+    token,
+  });
+}
+
+export type MetricInfo = MetricRef & {
+  label: string;
+  unit: string;
+  /** Empty for a device reading. */
+  application_name: string;
+  devices: number;
+  last_seen: string;
+};
+
+/** Metrics seen in the last 30 days, on one device or on all the caller may read. */
+export function listMetrics(
+  token: string,
+  organizationId: string,
+  options: { search?: string; deviceId?: string | null; limit?: number } = {},
+): Promise<{ metrics: MetricInfo[]; more: number }> {
+  const params = new URLSearchParams();
+  if (options.search) params.set("search", options.search);
+  if (options.deviceId) params.set("device_id", options.deviceId);
+  if (options.limit) params.set("limit", String(options.limit));
+  return apiRequest(`${base(organizationId)}/metrics?${params}`, { token });
+}
