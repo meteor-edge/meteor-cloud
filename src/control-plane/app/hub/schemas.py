@@ -92,7 +92,7 @@ class HubInstallRequest(BaseModel):
 class HubInstallStep(BaseModel):
     app: str
     version: str
-    # "installing": a Deploy was made; "installed": the device already runs this exact version.
+    # "installing": a Deploy was made; "installed": the device runs this exact version, or is already installing it.
     status: str
     artifact_id: uuid.UUID
     deployment: DeploymentResponse | None = None

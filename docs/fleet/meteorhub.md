@@ -60,7 +60,7 @@ Home Assistant refuses requests that come through a proxy (400 Bad Request) unle
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.
 2. Installs the apps it needs first. An app that sends data needs the local broker (`mosquitto`) and the bridge (`meteor-bridge`). A device that already runs the same version keeps them as they are.
-3. Fills in the app's form, renders a Compose stack and deploys it like any other stack. Form passwords and the local broker logins are Deploy secrets, never written into files.
+3. Fills in the app's form, renders a Compose stack and deploys it like any other stack. Form passwords and the local broker logins are Deploy secrets: they are not in the stored stack. On the device, the agent writes them to `.env.meteorcloud` in the app's directory, which only the agent's user and root can read.
 
 The first install in an organization also:
 

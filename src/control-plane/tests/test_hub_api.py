@@ -13,9 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.applications.models import Application
+from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.artifacts.models import Artifact
+from app.artifacts.repository import ArtifactRepository
 from app.audit.models import AuditEvent
 from app.core.config import get_settings
+from app.core.secretbox import unseal
 from app.deployments.models import Deployment, DeploymentSecret
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
@@ -173,10 +176,18 @@ def test_install_brings_the_broker_and_the_bridge(
     # Passwords are sealed in the database and never in the stored stacks.
     logins = db_session.scalars(select(HubLocalLogin)).all()
     assert {row.username for row in logins} == {app.local_bus.user for app in catalog().values() if app.local_bus}
+    passwords = [
+        unseal(get_settings(), row.sealed_password, context=HubService._login_context(organization.id, row.username))
+        for row in logins
+    ]
+    assert all(passwords)
     for artifact in artifacts.values():
         stored = object_storage.objects[artifact.storage_key][0]
-        for row in logins:
-            assert row.sealed_password not in stored
+        if artifact.file_name.endswith(".zip"):
+            archive = zipfile.ZipFile(io.BytesIO(stored))
+            stored = b"\n".join(archive.read(name) for name in archive.namelist())
+        assert b"services:" in stored
+        assert not [password for password in passwords if password.encode() in stored]
     deployments = db_session.scalars(select(Deployment)).all()
     assert len(deployments) == 3
     gateway_deploy = next(d for d in deployments if d.artifact_id == gateway.id)
@@ -355,6 +366,89 @@ def test_hub_stacks_are_not_offered_as_updates_or_packages(client: TestClient, d
     packages = client.get(f"/api/v1/organizations/{organization.id}/artifacts/packages", headers=headers)
     assert packages.status_code == 200, packages.text
     assert packages.json()["total"] == 0
+
+
+def test_an_uploaded_stack_named_like_a_hub_app_stays_separate(client: TestClient, db_session: Session, org) -> None:
+    organization, headers = org
+    own = Artifact(
+        id=uuid.uuid4(),
+        organization_id=organization.id,
+        name="hub-mosquitto",
+        version="1.0",
+        kind=ArtifactKind.DOCKER_COMPOSE,
+        source=ArtifactSource.FILE,
+        spec={"project_name": "own"},
+        file_name="compose.yaml",
+        storage_key="own/compose.yaml",
+        size_bytes=1,
+        checksum_sha256="0" * 64,
+    )
+    db_session.add(own)
+    db_session.commit()
+    assert _install(client, organization, headers, _device(db_session, organization)).status_code == 201
+    hub = db_session.scalar(select(Artifact).where(Artifact.hub_app == "mosquitto"))
+    row = db_session.scalar(select(DeviceSoftware).where(DeviceSoftware.workload_key == "hub-mosquitto"))
+    row.installed_deployment_id = row.desired_deployment_id
+    db_session.commit()
+
+    assert ArtifactRepository(db_session).newest_version(own, device_type_id=None).id == own.id
+    artifacts = f"/api/v1/organizations/{organization.id}/artifacts"
+    (package,) = client.get(f"{artifacts}/packages", headers=headers).json()["items"]
+    assert (package["version_count"], package["device_count"]) == (1, 0)
+    assert client.get(f"{artifacts}/{own.id}/devices", headers=headers).json() == []
+    assert len(client.get(f"{artifacts}/{hub.id}/devices", headers=headers).json()) == 1
+    # The count the console shows is the count that is deleted; MeteorHub's stack stays.
+    hub_id = hub.id
+    gone = client.delete(
+        f"{artifacts}/{own.id}", headers=headers, params={"all_versions": True, "expected_count": 1}
+    )
+    assert gone.status_code == 204, gone.text
+    db_session.expire_all()
+    assert db_session.get(Artifact, hub_id) is not None
+
+
+def test_a_storage_failure_leaves_nothing_behind(
+    client: TestClient,
+    db_session: Session,
+    org,
+    object_storage: InMemoryObjectStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    put = object_storage.put
+
+    def fail_second(key, data, *, content_type=None) -> None:
+        object_storage.fail_puts = bool(object_storage.objects)
+        put(key, data, content_type=content_type)
+
+    monkeypatch.setattr(object_storage, "put", fail_second)
+    response = _install(client, organization, headers, device)
+    assert (response.status_code, response.json()["error"]["code"]) == (503, "storage_unavailable")
+    assert object_storage.objects == {}
+    db_session.rollback()  # as the end of a request does
+    assert db_session.scalars(select(Artifact)).all() == []
+
+
+def test_preview_names_the_version_that_runs(client: TestClient, db_session: Session, org) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+
+    def shown() -> str | None:
+        response = client.post(
+            _url(organization, "/apps/thingsboard-gateway/preview"),
+            headers=headers,
+            json={"device_ids": [str(device.id)]},
+        )
+        return response.json()["devices"][0]["installed_version"]
+
+    assert _install(client, organization, headers, device).status_code == 201
+    assert shown() is None  # ordered, not installed yet
+    key = catalog()["thingsboard-gateway"].project_name
+    row = db_session.scalar(select(DeviceSoftware).where(DeviceSoftware.workload_key == key))
+    row.installed_deployment_id = row.desired_deployment_id
+    db_session.commit()
+    assert shown() == catalog()["thingsboard-gateway"].version
 
 
 def test_permissions_and_scope(client: TestClient, db_session: Session, org) -> None:

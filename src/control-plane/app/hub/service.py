@@ -203,12 +203,15 @@ class HubService:
         return HubPreviewResponse(app=app.slug, version=app.version, devices=fits)
 
     def _fit(self, app: HubApp, device: Device) -> HubDeviceFit:
-        installed = self._installed(device, app)
+        row = self.deployments.software_rows.get_by_workload(device_id=device.id, workload_key=app.project_name)
+        running = row.installed_deployment_id if row is not None else None
+        installed = self._artifact_of(self.session.get(Deployment, running)) if running is not None else None
+        same_app = installed is not None and installed.hub_app == app.slug
         fit = HubDeviceFit(
             device_id=device.id,
             device_name=device.name,
             can_install=True,
-            installed_version=installed.hub_version if installed is not None else None,
+            installed_version=installed.hub_version if installed is not None and same_app else None,
         )
         reason = self._unfit_reason(app, device)
         if reason is not None:
@@ -603,10 +606,19 @@ class HubService:
             self._ensure_bridge_application(actor, organization_id)
         # Store every stack before the first Deploy: a storage failure then orders nothing.
         settings = {name: value for name, value in values.items() if (f := app.field(name)) and f.type != "password"}
-        artifacts = [
-            self._artifact(actor, organization_id, item, stack, settings if item is app else None)
-            for item, stack in rendered
-        ]
+        # One install at a time per organization from here to the first Deploy: the same stack is stored once.
+        self.session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(f"hub-artifacts:{organization_id}", 0)))
+        )
+        uploaded: list[str] = []
+        try:
+            artifacts = [
+                self._artifact(actor, organization_id, item, stack, settings if item is app else None, uploaded)
+                for item, stack in rendered
+            ]
+        except Exception:
+            self._discard(uploaded)
+            raise
         warnings = [warning for _, stack in rendered for warning in stack.warnings]
         steps: list[HubInstallStep] = []
         for (item, stack), artifact in zip(rendered, artifacts, strict=True):
@@ -1008,6 +1020,14 @@ class HubService:
         kept = {f.name: current[f.name.upper()] for f in empty if current.get(f.name.upper())}
         return {**values, **kept}
 
+    def _discard(self, keys: list[str]) -> None:
+        """Delete objects stored for an install that is rolled back."""
+        for key in keys:
+            try:
+                self.storage.delete(key)
+            except Exception:
+                logger.warning("Could not delete a MeteorHub stack; it is orphaned", extra={"storage_key": key})
+
     def _artifact(
         self,
         actor: User,
@@ -1015,8 +1035,12 @@ class HubService:
         app: HubApp,
         stack: RenderedStack,
         settings: dict[str, Any] | None,
+        uploaded: list[str],
     ) -> Artifact:
-        """The hub artifact of this exact rendered stack: the stored one, or a new one."""
+        """The hub artifact of this exact rendered stack: the stored one, or a new one.
+
+        The key of a newly stored object is added to ``uploaded``.
+        """
         if stack.files:
             data = build_bundle(stack.compose, stack.files)
             file_name, content_type = BUNDLE_FILE_NAME, BUNDLE_CONTENT_TYPE
@@ -1050,6 +1074,7 @@ class HubService:
             raise AppError(
                 "storage_unavailable", "The app could not be stored. Please try again later.", status_code=503
             ) from exc
+        uploaded.append(key)
         artifact = Artifact(
             id=artifact_id,
             organization_id=organization_id,
