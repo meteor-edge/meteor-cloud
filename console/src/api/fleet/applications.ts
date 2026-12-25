@@ -21,36 +21,30 @@ export type Application = {
   permissions: ApplicationPermissions;
 };
 
-export type ApplicationCreate = {
-  slug: string;
-  name: string;
-  description?: string | null;
-  permissions?: ApplicationPermissions;
-};
-
 export function listApplications(token: string, organizationId: string): Promise<Application[]> {
   return apiRequest<Application[]>(`/api/v1/organizations/${organizationId}/applications`, {
     token,
   });
 }
 
-export function createApplication(
+/** The application a Deploy of this artifact runs as. null: never deployed, or it needs none. */
+export async function getArtifactApplication(
   token: string,
   organizationId: string,
-  body: ApplicationCreate,
-): Promise<Application> {
-  return apiRequest<Application>(`/api/v1/organizations/${organizationId}/applications`, {
-    token,
-    method: "POST",
-    body,
-  });
+  artifactId: string,
+): Promise<Application | null> {
+  const found = await apiRequest<Application[]>(
+    `/api/v1/organizations/${organizationId}/applications?artifact_id=${encodeURIComponent(artifactId)}`,
+    { token },
+  );
+  return found[0] ?? null;
 }
 
 export function updateApplication(
   token: string,
   organizationId: string,
   applicationId: string,
-  body: { enabled?: boolean; name?: string; permissions?: ApplicationPermissions },
+  body: { enabled: boolean },
 ): Promise<Application> {
   return apiRequest<Application>(
     `/api/v1/organizations/${organizationId}/applications/${applicationId}`,

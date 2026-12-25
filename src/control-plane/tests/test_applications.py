@@ -315,6 +315,7 @@ def test_deploy_refuses_a_missing_or_disabled_application(client: TestClient, db
     assert disabled.status_code == 200, disabled.text
     still = client.post(f"/api/v1/organizations/{org.id}/deployments", headers=headers, json=body)
     assert still.status_code == 422 and still.json()["error"]["code"] == "application_not_found"
+    assert "is turned off" in still.json()["error"]["message"]
 
     client.patch(
         f"/api/v1/organizations/{org.id}/applications/{app['id']}",
@@ -560,3 +561,25 @@ def test_rate_limit_is_set_cleared_and_sent_to_the_data_plane(client: TestClient
 
     for bad in ({"per_second": 0}, {"per_second": 10_001}, {"per_second": 5, "burst": 0}, {"per_second": 5, "x": 1}):
         assert client.patch(url, headers=headers, json={"rate_limit": bad}).status_code == 422, bad
+
+
+def test_list_applications_finds_the_one_an_artifact_runs_as(client: TestClient, db_session: Session) -> None:
+    org, headers = _org(client, db_session)
+    base = f"/api/v1/organizations/{org.id}/applications"
+    _app(client, org, headers, slug="web-shop")
+    _app(client, org, headers, slug="shared")
+
+    def found(name: str, kind: str, spec: dict) -> list[str]:
+        artifact = make_artifact(client, org.id, headers, name=name, version="1.0.0", kind=kind, spec=spec)
+        response = client.get(base, headers=headers, params={"artifact_id": artifact["id"]})
+        assert response.status_code == 200, response.text
+        return [item["slug"] for item in response.json()]
+
+    docker = {"container_name": "web", "image": "example/web:1"}
+    assert found("team/Web_Shop", "docker", docker) == ["web-shop"]
+    assert found("other", "docker", {**docker, "meteorcloud": {"application": "shared"}}) == ["shared"]
+    assert found("never-deployed", "docker", docker) == []
+
+    missing = client.get(base, headers=headers, params={"artifact_id": str(uuid.uuid4())})
+    assert missing.status_code == 404
+    assert len(client.get(base, headers=headers).json()) == 2

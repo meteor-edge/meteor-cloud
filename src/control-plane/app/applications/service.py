@@ -27,6 +27,8 @@ from app.applications.schemas import (
     PolicyCredential,
     PolicySnapshot,
 )
+from app.artifacts.kinds import ArtifactKind
+from app.artifacts.models import Artifact
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
@@ -70,6 +72,18 @@ def default_application_slug(artifact_name: str) -> str:
     if SLUG_RE.fullmatch(slug) is None:
         return "app"
     return slug
+
+
+def application_unavailable(slug: str, *, exists: bool) -> ValidationAppError:
+    """A Deploy names an application that is turned off or does not exist."""
+    if exists:
+        message = (
+            f"The app {slug} is turned off. Turn it on from its page under Software → Artifacts "
+            "or with the API, then deploy again."
+        )
+    else:
+        message = f"No application named {slug}. Create it with the API, then deploy again."
+    return ValidationAppError("application_not_found", message)
 
 
 def default_application_permissions(slug: str) -> dict[str, Any]:
@@ -121,15 +135,31 @@ class ApplicationService:
         """Raise unless the actor may read applications (and their data) in the organization."""
         self._authorize(actor, organization_id, "application.read")
 
-    def list_applications(self, *, actor: User, organization_id: uuid.UUID) -> list[Application]:
+    def list_applications(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID | None = None
+    ) -> list[Application]:
         self._authorize(actor, organization_id, "application.read")
-        return list(
-            self.session.scalars(
-                select(Application)
-                .where(Application.organization_id == organization_id)
-                .order_by(Application.slug.asc())
-            )
+        query = select(Application).where(Application.organization_id == organization_id)
+        if artifact_id is not None:
+            slug = self._artifact_application_slug(organization_id, artifact_id)
+            if slug is None:
+                return []
+            query = query.where(Application.slug == slug)
+        return list(self.session.scalars(query.order_by(Application.slug.asc())))
+
+    def _artifact_application_slug(self, organization_id: uuid.UUID, artifact_id: uuid.UUID) -> str | None:
+        """The application a Deploy of the artifact runs as, unless that Deploy names another one."""
+        artifact = self.session.scalar(
+            select(Artifact).where(Artifact.organization_id == organization_id, Artifact.id == artifact_id)
         )
+        if artifact is None:
+            raise NotFoundError("artifact_not_found", "Artifact not found.")
+        binding = application_slug_from_spec(artifact.spec)
+        if binding is not None:
+            return binding[0]
+        if artifact.kind not in {ArtifactKind.DOCKER, ArtifactKind.DOCKER_COMPOSE}:
+            return None
+        return default_application_slug(artifact.name)
 
     def get_application(self, *, actor: User, organization_id: uuid.UUID, application_id: uuid.UUID) -> Application:
         self._authorize(actor, organization_id, "application.read")
@@ -198,7 +228,7 @@ class ApplicationService:
 
         Operators who can deploy may not manage applications. The default identity is
         created here so every Docker or Compose workload can use the SDK without a
-        separate Applications step. Permissions stay scoped to ``{slug}.**``.
+        separate setup step. Permissions stay scoped to ``{slug}.**``.
         """
         row = self.session.scalar(
             select(Application).where(
@@ -208,16 +238,10 @@ class ApplicationService:
         )
         if row is not None:
             if not row.enabled:
-                raise ValidationAppError(
-                    "application_not_found",
-                    f"No enabled application named {slug}. Create it under Applications, then deploy again.",
-                )
+                raise application_unavailable(slug, exists=True)
             return row
         if slug != default_application_slug(artifact_name):
-            raise ValidationAppError(
-                "application_not_found",
-                f"No enabled application named {slug}. Create it under Applications, then deploy again.",
-            )
+            raise application_unavailable(slug, exists=False)
         row = Application(
             organization_id=organization_id,
             slug=slug,
@@ -238,10 +262,7 @@ class ApplicationService:
                 )
             )
             if existing is None or not existing.enabled:
-                raise ValidationAppError(
-                    "application_not_found",
-                    f"No enabled application named {slug}. Create it under Applications, then deploy again.",
-                ) from None
+                raise application_unavailable(slug, exists=existing is not None) from None
             return existing
         self.audit.record(
             action="application.create",

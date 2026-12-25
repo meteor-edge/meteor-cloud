@@ -154,7 +154,7 @@ Logs are JSON lines on stdout. Tokens, credentials and message payloads are neve
 | `/readyz` says `policy: ...` | The control plane is unreachable or the internal token differs. `curl -H "X-Data-Plane-Internal-Token: ..." $CONTROL_PLANE_URL/internal/data-plane/policy` must answer 200 |
 | `/readyz` says `transport: not connected` | Broker address, CA or platform password. The log shows each attempt |
 | SDK: `AuthenticationError invalid_credentials` | Token expired, revoked, application disabled, or wrong endpoint. A token created seconds ago needs one policy poll; the SDK retries that by itself |
-| SDK: `PublishError forbidden_stream` | The stream is reserved (`meteor.*`) or the application's stream limits do not cover it; the message lists what it may publish. Clear **Only send to** under the application's **Settings** in **Software → Applications** to allow any stream |
+| SDK: `PublishError forbidden_stream` | The stream is reserved (`meteor.*`) or the application's stream limits do not cover it; the message lists what it may publish. Set `publish_any` with `PATCH /applications/{id}` to allow any stream ([permissions](applications.md#permissions)) |
 | SDK: `ConfigurationError` about the token file | The container is not bound to an application, or runs outside MeteorCloud without `METEORCLOUD_TOKEN_FILE` |
 | Workload failed with "no data plane address" | Set `DATA_PLANE_PUBLIC_URL` on the control plane, or `METEORCLOUD_ENDPOINT` in the workload env |
 | Workload failed with "Could not obtain application credentials" | The application named in the spec does not exist or is disabled |

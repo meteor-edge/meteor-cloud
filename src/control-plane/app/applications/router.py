@@ -29,8 +29,16 @@ router = APIRouter(
 
 
 @router.get("", response_model=list[ApplicationResponse])
-def list_applications(organization_id: uuid.UUID, current_user: CurrentUser, service: ApplicationSvc):
-    return service.list_applications(actor=current_user, organization_id=organization_id)
+def list_applications(
+    organization_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ApplicationSvc,
+    artifact_id: uuid.UUID | None = None,
+):
+    """All applications, or with ``artifact_id`` only the one a Deploy of that artifact runs as."""
+    return service.list_applications(
+        actor=current_user, organization_id=organization_id, artifact_id=artifact_id
+    )
 
 
 @router.post("", response_model=ApplicationResponse, status_code=201)

@@ -12,6 +12,7 @@ import {
 } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
+import { ArtifactAccess } from "@/components/artifacts/ArtifactAccess";
 import { ArtifactCleanupDialog } from "@/components/artifacts/ArtifactCleanupDialog";
 import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDeviceTypesDialog";
 import { ArtifactNewVersionDialog } from "@/components/artifacts/ArtifactNewVersionDialog";
@@ -28,6 +29,7 @@ import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { StackUpdateOffers } from "@/components/stacks/StackUpdateOffers";
 import { Button } from "@/components/ui/button";
 import {
+  canManageApplications,
   canManageArtifacts,
   canManageDeployments,
   canManageEnrollmentKeys,
@@ -241,6 +243,15 @@ export function ArtifactVersionsPage() {
 
       {error && (
         <p className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">{error}</p>
+      )}
+
+      {latest && token && !version && (
+        <ArtifactAccess
+          token={token}
+          organizationId={organizationId}
+          artifactId={latest.id}
+          canManage={canManageApplications(orgQuery.data?.current_user_role)}
+        />
       )}
 
       <ArtifactTable
