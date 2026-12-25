@@ -49,6 +49,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import {
+  canManageDashboards,
   canManageDeviceUsers,
   canManageDeviceWifi,
   canManageDeployments,
@@ -152,6 +153,9 @@ export function DeviceDetailPage() {
     : canManageDeviceUsers(orgQuery.data?.current_user_role);
   // Custom roles may lack it; every system role has it.
   const canAppData = orgAccess ? orgAccess.permissions.includes("application.read") : true;
+  const canDashboards = orgAccess
+    ? orgAccess.permissions.includes("dashboard.manage")
+    : canManageDashboards(orgQuery.data?.current_user_role);
   const canUpdateAgent = orgAccess
     ? orgAccess.permissions.includes("device.update_agent")
     : canUpdateDeviceAgent(orgQuery.data?.current_user_role);
@@ -237,7 +241,7 @@ export function DeviceDetailPage() {
   const currentName = name ?? device.name;
   const tabs: TabItem<DeviceTab>[] = [
     { id: "overview", label: "Overview" },
-    ...(canAppData ? [{ id: "appdata" as const, label: "App data" }] : []),
+    ...(canAppData ? [{ id: "appdata" as const, label: "Data" }] : []),
     { id: "software", label: "Installed" },
     { id: "network", label: "Network" },
     { id: "mqtt", label: "MQTT" },
@@ -634,7 +638,12 @@ export function DeviceDetailPage() {
       )}
 
       {activeTab === "appdata" && canAppData && token && (
-        <AppTelemetryCharts token={token} organizationId={organizationId} deviceId={deviceId} />
+        <AppTelemetryCharts
+          token={token}
+          organizationId={organizationId}
+          deviceId={deviceId}
+          canManageDashboards={canDashboards}
+        />
       )}
 
       {activeTab === "settings" && canManage && (

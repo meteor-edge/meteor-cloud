@@ -79,7 +79,7 @@ Under **Monitoring** in the sidebar:
   *Data from* picks device metrics or app data: one of the organization's apps (sets
   `scope.application_id`, which must be an app of this organization) or any app by stream
   name, then the stream(s) and a field typed by name. *Create alert* under a chart on
-  **Device → App data** opens the editor filled in with that app, stream and field.
+  **Device → Data** opens the editor filled in with that app, stream and field.
   A rule on a stream the engine does not receive is saved with a warning: a misspelt
   `meteor.*` stream, or an application's own stream while app events are off (see
   [Rules on application data](#rules-on-application-data)). A condition on it never matches,
