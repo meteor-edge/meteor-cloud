@@ -66,11 +66,14 @@ def dotenv(values: dict[str, str]) -> str:
 
 def _refuse_real_apps() -> None:
     """The network and project names are the device's own, so stop before touching a real MeteorHub here."""
-    projects = docker("ps", "-a", "--format", '{{.Label "com.docker.compose.project"}}').stdout.split()
+    label = '{{.Label "com.docker.compose.project"}}'
+    projects = docker("ps", "-a", "--format", label).stdout.split()
+    # An uninstall keeps the app's volumes, and this test deletes the volumes of its projects.
+    projects += docker("volume", "ls", "--format", label).stdout.split()
     attached = docker("ps", "-a", "--filter", f"network={NETWORK}", "--format", "{{.Names}}").stdout.split()
     found = sorted({name for name in projects if name.startswith("hub-")} | set(attached))
     if found:
-        pytest.fail(f"This Docker already runs MeteorHub apps ({', '.join(found)}). Use another Docker or remove them.")
+        pytest.fail(f"This Docker already has MeteorHub apps or their data ({', '.join(found)}). Use another Docker or remove them.")
 
 
 @pytest.fixture
