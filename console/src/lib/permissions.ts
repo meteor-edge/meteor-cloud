@@ -30,6 +30,11 @@ export function canManageExports(role: string | undefined): boolean {
   return role === "owner" || role === "admin";
 }
 
+/** dashboard.manage: everyone but viewers builds dashboards. */
+export function canManageDashboards(role: string | undefined): boolean {
+  return role === "owner" || role === "admin" || role === "operator" || role === "developer";
+}
+
 /** assistant.manage: owners and admins choose the AI provider and its key. */
 export function canManageAssistant(role: string | undefined): boolean {
   return role === "owner" || role === "admin";

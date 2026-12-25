@@ -3,6 +3,7 @@ import {
   BellRing,
   BookOpen,
   Building2,
+  ChartSpline,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -287,10 +288,19 @@ export function Sidebar() {
                 <NavSection
                   icon={BellRing}
                   label="Monitoring"
-                  active={["device-health", "alerts", "rules", "channels"].some(isPage)}
+                  active={["dashboards", "device-health", "alerts", "rules", "channels"].some(
+                    isPage,
+                  )}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
+                  <SubLink
+                    to={`${orgPath}/dashboards`}
+                    icon={ChartSpline}
+                    active={isPage("dashboards")}
+                  >
+                    Dashboards
+                  </SubLink>
                   <SubLink
                     to={`${orgPath}/device-health`}
                     icon={Activity}
