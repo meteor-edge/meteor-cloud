@@ -73,7 +73,8 @@ def _refuse_real_apps() -> None:
     attached = docker("ps", "-a", "--filter", f"network={NETWORK}", "--format", "{{.Names}}").stdout.split()
     found = sorted({name for name in projects if name.startswith("hub-")} | set(attached))
     if found:
-        pytest.fail(f"This Docker already has MeteorHub apps or their data ({', '.join(found)}). Use another Docker or remove them.")
+        names = ", ".join(found)
+        pytest.fail(f"This Docker already has MeteorHub apps or their data ({names}). Use another or remove them.")
 
 
 @pytest.fixture
