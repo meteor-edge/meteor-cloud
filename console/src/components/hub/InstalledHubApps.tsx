@@ -14,6 +14,7 @@ import {
 } from "@/api/hub";
 import { HubInstallSheet } from "@/components/hub/HubInstallSheet";
 import { installState } from "@/components/hub/installState";
+import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { Button } from "@/components/ui/button";
 
 function message(error: unknown, fallback: string): string {
@@ -277,7 +278,12 @@ export function InstalledHubApps({
                 <td className="py-2">
                   {own && (
                     <div className="flex flex-wrap justify-end gap-1">
-                      {item.url && (
+                      {item.url && httpsPending(item) && (
+                        <span className="self-center text-xs text-muted-foreground">
+                          {httpsMessage(item)}
+                        </span>
+                      )}
+                      {item.url && !httpsPending(item) && (
                         <a
                           className="inline-flex h-8 items-center rounded-md border border-border px-3 text-sm"
                           href={item.url}

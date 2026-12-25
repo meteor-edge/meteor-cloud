@@ -151,6 +151,7 @@ export function HubInstallSheet({
   const [web, setWeb] = useState(() =>
     installed ? Boolean(installed.url) : Boolean(app.web && !app.web.default_off),
   );
+  const [webChosen, setWebChosen] = useState(false);
   // Only the name part of the address; null until the user types (then the server's default).
   const [name, setName] = useState<string | null>(null);
 
@@ -190,7 +191,11 @@ export function HubInstallSheet({
             app.slug,
             device.device_id,
             payload,
-            app.web ? { enabled: web, name: web && name !== null ? name : undefined } : undefined,
+            // A ticked box nobody touched is left to the server: it keeps an address that is
+            // on, gives a new app its default one, and never turns one back on.
+            app.web && (webChosen || !web || name?.trim())
+              ? { enabled: web, name: web && name !== null ? name : undefined }
+              : undefined,
           );
           outcomes.push({ target, install });
         } catch (error) {
@@ -341,7 +346,10 @@ export function HubInstallSheet({
                   <input
                     type="checkbox"
                     checked={web}
-                    onChange={(event) => setWeb(event.target.checked)}
+                    onChange={(event) => {
+                      setWeb(event.target.checked);
+                      setWebChosen(true);
+                    }}
                   />
                   Give it a web address
                 </label>

@@ -40,6 +40,7 @@ from app.device_actions.models import KIND_WORKLOAD_UNINSTALL
 from app.device_actions.service import DeviceActionService, advertised_actions
 from app.devices.models import Device, DeviceType
 from app.devices.status import offline_cutoff
+from app.endpoints.certificates import certificate_status
 from app.endpoints.models import ApplicationEndpoint
 from app.hub.catalog import HubApp, catalog, local_bus_users
 from app.hub.catalog import HubService as HubAppService
@@ -340,9 +341,8 @@ class HubService:
                     {k: v for k, v in row.items() if k in columns} if isinstance(row, dict) else row for row in rows
                 ]
         try:
-            # An update keeps the web address the app has (if on), and adds none.
-            current = self._current_endpoint(device, app)
-            web = current is not None and current.enabled
+            # An update keeps the web address the app has (if still on when its Deploy is made), and adds none.
+            web = None if self._url(device, app) else False
             return self._install(actor, membership, app, device, stored, action="hub.update", web=web)
         except ValidationAppError as exc:
             if exc.code != "hub_form_invalid":
@@ -646,6 +646,12 @@ class HubService:
                         "hub_install_in_progress",
                         f"The apps on {device.name} changed while {app.title} was being installed. Try again.",
                     )
+                if endpoint is not None and not (web or web_hostname or web_name):
+                    # Not asked for: an address someone turned off in the meantime stays off.
+                    current = self._current_endpoint(device, app)
+                    if current is not None:
+                        self.session.refresh(current)
+                        endpoint = endpoint if current.enabled else None
             if item is not app and self._runs(device, item, artifact):
                 # The broker and the bridge stay as they are when they run this version, healthy.
                 steps.append(
@@ -756,6 +762,9 @@ class HubService:
                     device_online=device.last_seen_at is not None and device.last_seen_at >= cutoff,
                     variant=(artifact.metadata_ or {}).get("hub_variant"),
                     url=f"https://{address}" if address else None,
+                    certificate_status=(
+                        certificate_status(self.session, self.settings, address) if address else None
+                    ),
                     running_version=running if running != artifact.hub_version else None,
                     last_error=row.last_error if went_back else None,
                     previous_version=previous.hub_version if previous is not None else None,
@@ -842,7 +851,7 @@ class HubService:
             return None
         from app.endpoints.repository import EndpointRepository
         from app.endpoints.service import EndpointService
-        from app.endpoints.validation import HostnameRejected
+        from app.endpoints.validation import HostnameRejected, normalize_hostname
 
         endpoints = EndpointService(self.session)
         if name:
@@ -853,7 +862,7 @@ class HubService:
                 raise ValidationAppError(
                     "invalid_hostname", f"No free address starts with {name}; choose another name."
                 )
-        elif hostname:
+        elif hostname and (current is None or normalize_hostname(hostname) != current.hostname):
             try:
                 hostname = endpoints.validate_device_hostname(hostname, device=device)
             except HostnameRejected as exc:

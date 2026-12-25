@@ -18,7 +18,7 @@ On the MeteorHub page, each installed app has:
 - **Settings**, the install form filled in with the current values. A password left empty keeps the one on the device.
 - **Uninstall** (owners and admins), optionally with its data. The broker and the bridge go too when no other hub app on the device needs them; deleting data then also deletes theirs, with any data not sent to MeteorCloud yet.
 - **Open** when it has a web address.
-- **Roll back** (owners, admins, developers) when an earlier version (or earlier settings) worked on that device. It installs that version again with the settings and passwords it had then; only the app goes back, not the broker or the bridge. The app's data stays, so an app that changed its data for the newer version may not read it any more.
+- **Roll back** (owners, admins, developers) when an earlier version (or earlier settings) worked on that device. It installs that version again with the settings and passwords it had then; only the app goes back, not the broker or the bridge. The app's data stays, so an app that changed its data for the newer version may not read it any more. The web address stays as it is: if the newer version answers on another port, set the port back on the Endpoints page.
 - Its state, which links to the deployment.
 
 Every hub app is watched after an install or update ([automatic rollback](rollback.md)). When the new version does not come up in time, the device goes back to the version it ran before on its own. The list then shows the version the device runs, "<new version> did not start", the device's reason, and **Roll back**, which makes the earlier version the one the device should run. An app whose `app.toml` has no `health_check` gets one: up within 3 minutes, then healthy for 30 seconds.
@@ -81,7 +81,7 @@ All under `/api/v1/organizations/{org}/hub`:
 | `GET /apps/{slug}` | One app with its README, license and install form |
 | `POST /apps/{slug}/preview` `{"device_ids": [...]}` | Which devices can run it, and why not |
 | `POST /apps/{slug}/install` `{"device_id": "...", "values": {...}, "web": true, "web_name": "home"}` | Install on one device (the console calls it once per device). The answer lists a step per app. `web`, `web_name` (the name part only) and `web_hostname` (the whole address) are optional; give at most one of the last two |
-| `GET /installed?device_id=` | Hub apps on devices, with the newest catalog version, the build (`variant`) and the web address (`url`) |
+| `GET /installed?device_id=` | Hub apps on devices, with the newest catalog version, the build (`variant`), the web address (`url`) and whether its certificate is there (`certificate_status`) |
 | `GET /devices/{device}/apps/{slug}` | One installed app: its settings (no passwords) and which passwords are set |
 | `POST /devices/{device}/apps/{slug}/update` | Install the newest version with the same settings. `422 hub_settings_needed` when it needs a new setting |
 | `POST /devices/{device}/apps/{slug}/rollback` | Install the earlier version that worked on the device again, with its settings and passwords. `422 hub_no_previous_version` after a first install. `GET /installed` gives `previous_version`, and `running_version` plus `last_error` when the device went back on its own |

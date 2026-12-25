@@ -127,6 +127,8 @@ class HubInstalledApp(BaseModel):
     variant: str | None = None
     # The app's web address (https://...), when it has one.
     url: str | None = None
+    # ready | pending | delayed: the address opens without a browser warning once it is ready. Null: not checked.
+    certificate_status: str | None = None
     # The version the device runs now, when it differs from ``version`` (it went back after a
     # failed update), and the device's reason.
     running_version: str | None = None

@@ -378,6 +378,31 @@ describe("MeteorHub installed apps", () => {
     expect(screen.getByText("standard build")).toBeInTheDocument();
   });
 
+  it("says when the address has no certificate yet, instead of opening it", async () => {
+    vi.mocked(listHubInstalled).mockResolvedValue([
+      {
+        app: "node-red",
+        title: "Node-RED",
+        version: "4.1.0-1",
+        latest_version: "4.1.0-1",
+        device_id: "d1",
+        device_name: "pi-1",
+        workload_key: "hub-node-red",
+        deployment_id: "dep9",
+        sync_status: "in_sync",
+        health: "healthy",
+        ordered_at: "2026-12-24T10:00:00Z",
+        device_online: true,
+        variant: "standard",
+        url: "https://node-red-k7m2x.example.com",
+        certificate_status: "pending",
+      },
+    ]);
+    renderAt("/organizations/o1/hub");
+    expect(await screen.findByText(/Setting up HTTPS/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open Node-RED on pi-1" })).not.toBeInTheDocument();
+  });
+
   it("lets an operator update but not uninstall", async () => {
     renderAt("/organizations/o1/hub", "operator");
     expect(
@@ -525,6 +550,60 @@ describe("MeteorHub app page", () => {
           enabled: true,
           name: "plant",
         },
+      ),
+    );
+  });
+
+  it("leaves an address nobody touched to the server", async () => {
+    vi.mocked(getHubApp).mockResolvedValue({
+      ...DETAIL,
+      form: [],
+      variants: ["jetson", "standard"],
+      web: {
+        service: "gateway",
+        port: 8088,
+        label: "Open the gateway",
+        login: "app",
+        default_off: false,
+      },
+    });
+    vi.mocked(previewHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.6-1",
+      devices: [
+        {
+          device_id: "d1",
+          device_name: "pi-1",
+          can_install: true,
+          reason: null,
+          variant: "jetson",
+          installed_version: null,
+        },
+      ],
+    });
+    vi.mocked(installHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      device_id: "d1",
+      warnings: [],
+      steps: [],
+    });
+    renderAt("/organizations/o1/hub/thingsboard-gateway");
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("option", { name: "pi-1" }));
+    expect(await within(dialog).findByText(/gets the/)).toHaveTextContent(
+      "pi-1 gets the jetson build.",
+    );
+    expect(within(dialog).getByLabelText("Give it a web address")).toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Install" }));
+    await waitFor(() =>
+      expect(installHubApp).toHaveBeenCalledWith(
+        "test-token",
+        "o1",
+        "thingsboard-gateway",
+        "d1",
+        {},
+        undefined,
       ),
     );
   });

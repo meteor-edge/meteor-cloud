@@ -13,10 +13,14 @@ from sqlalchemy.orm import Session
 
 import app.hub.catalog as hub_catalog
 from app.artifacts.models import Artifact
+from app.authorization.service import AuthzService
 from app.deployments.models import Deployment
-from app.devices.models import DeviceType
+from app.deployments.service import DeploymentService
+from app.devices.models import DeviceGroup, DeviceType
 from app.endpoints.models import ApplicationEndpoint
 from app.hub.catalog import CatalogError, load
+from app.tenancy.models import OrganizationRole
+from tests.conftest import add_member, auth_header, create_user
 from tests.test_hub_api import SAMPLE, _device, _install, _url, devices_finish, org, platform_tag  # noqa: F401
 
 GATEWAY = "thingsboard-gateway"
@@ -259,3 +263,71 @@ def test_a_taken_address_is_refused_before_anything_is_ordered(
     assert (clash.status_code, clash.json()["error"]["code"]) == (409, "hostname_taken"), clash.text
     db_session.expire_all()
     assert len(db_session.scalars(select(Deployment)).all()) == deploys
+
+
+def test_a_member_of_one_group_publishes_on_its_devices(
+    client: TestClient, db_session: Session, org, web_catalog
+) -> None:
+    organization, _ = org
+    device = _device(db_session, organization)
+    group = DeviceGroup(organization_id=organization.id, name="Berlin", slug="berlin", labels={}, metadata_={})
+    db_session.add(group)
+    db_session.flush()
+    device.device_group_id = group.id
+    member = create_user(db_session, email="ops@example.com")
+    membership = add_member(db_session, organization, member, OrganizationRole.OPERATOR)
+    AuthzService(db_session).replace_device_group_scope(membership, [group.id])
+    db_session.commit()
+    headers = auth_header(client, "ops@example.com")
+    for _ in range(2):  # A new address, then the same one attached again.
+        response = client.post(
+            _url(organization, f"/apps/{GATEWAY}/install"),
+            headers=headers,
+            json={"device_id": str(device.id), "values": SAMPLE, "web": True},
+        )
+        assert response.status_code == 201, response.text
+        assert [row.enabled for row in _endpoints(db_session)] == [True]
+
+
+def test_an_address_turned_off_during_an_update_stays_off(
+    client: TestClient, db_session: Session, org, web_catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    web_catalog.write_text(web_catalog.read_text().replace('version = "', 'version = "9', 1))
+    hub_catalog.catalog.cache_clear()
+    # The bridge changed too, so its Deploy commits before the app's.
+    monkeypatch.setattr("app.hub.service.HubService._runs", lambda *args: False)
+    real = DeploymentService.create_deployment
+
+    def turned_off(self, **kwargs):
+        result = real(self, **kwargs)
+        if "MeteorCloud Bridge" in kwargs["payload"].name:
+            with Session(db_session.get_bind()) as other:
+                other.scalar(select(ApplicationEndpoint)).enabled = False
+                other.commit()
+        return result
+
+    monkeypatch.setattr(DeploymentService, "create_deployment", turned_off)
+    update = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update")
+    assert client.post(update, headers=headers).status_code == 201
+    assert [row.enabled for row in _endpoints(db_session)] == [False]
+
+
+def test_an_older_address_can_be_sent_back_unchanged(
+    client: TestClient, db_session: Session, org, web_catalog
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    (endpoint,) = _endpoints(db_session)
+    endpoint.hostname = "plant.meteor-edge.com"  # From before addresses ended in the device's ID.
+    db_session.commit()
+    again = client.post(
+        _url(organization, f"/apps/{GATEWAY}/install"),
+        headers=headers,
+        json={"device_id": str(device.id), "values": SAMPLE, "web_hostname": "plant.meteor-edge.com"},
+    )
+    assert again.status_code == 201, again.text
+    assert [row.hostname for row in _endpoints(db_session)] == ["plant.meteor-edge.com"]

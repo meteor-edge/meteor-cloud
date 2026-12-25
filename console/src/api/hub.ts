@@ -112,6 +112,8 @@ export type HubInstalledApp = {
   variant: string | null;
   /** The app's web address, when it has one. */
   url: string | null;
+  /** Of the web address; null when this installation does not check it. */
+  certificate_status?: "ready" | "pending" | "delayed" | null;
   /** What the device runs now, when it went back after a failed update; and its reason. */
   running_version?: string | null;
   last_error?: string | null;
