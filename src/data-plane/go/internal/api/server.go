@@ -124,6 +124,7 @@ func (s *Server) OpsHandler() http.Handler {
 	mux.Handle("POST /internal/v1/organizations/{org}/metrics/catalog", s.internal("internal_metric_catalog", s.handleInternalMetricCatalog))
 	mux.Handle("POST /internal/v1/organizations/{org}/metrics/query", s.internal("internal_metrics_query", s.handleInternalMetricsQuery))
 	mux.Handle("POST /internal/v1/organizations/{org}/metrics/latest", s.internal("internal_metrics_latest", s.handleInternalMetricsLatest))
+	mux.Handle("POST /internal/v1/organizations/{org}/metrics/window", s.internal("internal_metrics_window", s.handleInternalMetricsWindow))
 	mux.Handle("GET /internal/v1/metrics/retention", s.internal("internal_metrics_retention", s.handleInternalRetention))
 	mux.Handle("GET /internal/v1/organizations/{org}/devices/online", s.internal("internal_devices_online", s.handleInternalOnlineDevices))
 	mux.Handle("GET /internal/v1/organizations/{org}/events", s.internal("internal_events_query", s.handleInternalEventsQuery))

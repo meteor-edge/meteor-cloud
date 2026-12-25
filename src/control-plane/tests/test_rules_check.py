@@ -1,0 +1,179 @@
+"""A rule being written, compared with what devices report now."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.applications.dependencies import get_data_plane_api
+from app.applications.models import Application
+from app.core.exceptions import AppError
+from app.tenancy.models import OrganizationRole
+from tests.test_dashboards import _World as _Dashboards
+
+
+def _iso(age: timedelta) -> str:
+    return (datetime.now(UTC) - age).isoformat().replace("+00:00", "Z")
+
+
+class _Plane:
+    """latest: device -> value. history: device -> values, one per hour, the newest a minute ago."""
+
+    def __init__(self) -> None:
+        self.latest: dict[str, float] = {}
+        self.history: dict[str, list[float]] = {}
+        self.calls: list[tuple[str, dict]] = []
+        self.broken = False
+
+    def _record(self, kind: str, body: dict) -> None:
+        self.calls.append((kind, body))
+        if self.broken:
+            raise AppError("data_plane_unreachable", "down", status_code=502)
+
+    def metrics_latest(self, *, organization_id, body):
+        self._record("latest", body)
+        found = [d for d in body["device_ids"] if d in self.latest]
+        return {
+            "values": [{"metric": 0, "device_id": d, "value": self.latest[d], "at": _iso(timedelta(0))} for d in found]
+        }
+
+    def metrics_window(self, *, organization_id, body):
+        self._record("window", body)
+        hours = (datetime.now(UTC) - datetime.fromisoformat(body["since"])).total_seconds() / 3600
+        out = []
+        for d in body["device_ids"]:
+            values = self.history.get(d, [])[-max(1, int(hours) + 1) :]
+            if values:
+                out.append(
+                    {
+                        "metric": 0,
+                        "device_id": d,
+                        "first": values[0],
+                        "last": values[-1],
+                        "first_at": _iso(timedelta(hours=len(values) - 1)),
+                        "last_at": _iso(timedelta(0)),
+                        "avg": sum(values) / len(values),
+                        "min": min(values),
+                        "max": max(values),
+                        "count": len(values),
+                    }
+                )
+        return {"values": out}
+
+
+class _World(_Dashboards):
+    def __init__(self, client: TestClient, session: Session) -> None:
+        super().__init__(client, session)
+        self.plane = _Plane()
+        client.app.dependency_overrides[get_data_plane_api] = lambda: self.plane
+
+    def check(self, *conditions: dict, headers: dict | None = None, **over):
+        body = {"scope": {"type": "organization"}, "conditions": list(conditions), **over}
+        return self.client.post(f"{self.url}/rules/check", headers=headers or self.headers, json=body)
+
+
+@pytest.fixture
+def world(client: TestClient, db_session: Session) -> _World:
+    return _World(client, db_session)
+
+
+CPU = {"field": "cpu_percent", "operator": "gt", "value": 80}
+
+
+def test_says_which_devices_would_alert_now(world: _World) -> None:
+    line = world.group("Line 1")
+    a, b, c = (world.device(n, line) for n in ("press-1", "press-2", "press-3"))
+    other = world.device("oven")
+    world.plane.latest = {a: 40, b: 85, c: 97, other: 99}
+    scope = {"type": "group", "group_id": str(line.id)}
+    body = world.check(CPU, scope=scope).json()
+    assert (body["devices_total"], body["devices_reporting"], body["alerting"]) == (3, 3, 2)
+    assert [d["device_name"] for d in body["devices"]] == ["press-3", "press-2"]  # the worst first
+    [condition] = body["conditions"]
+    assert (condition["label"], condition["unit"]) == ("CPU usage", "%")
+    assert condition["highest"] == {"device_id": c, "device_name": "press-3", "value": 97}
+    assert condition["lowest"]["device_name"] == "press-1"
+    # Below a limit, the lowest is the worst.
+    assert (
+        world.check({**CPU, "operator": "lt", "value": 90}, scope=scope).json()["devices"][0]["device_name"]
+        == "press-1"
+    )
+    # Without a limit yet, or for a device that is silent, there is still something to say.
+    body = world.check({**CPU, "value": None}, scope=scope).json()
+    assert body["alerting"] is None and body["conditions"][0]["highest"]["value"] == 97
+    # Only the devices: no metric chosen yet.
+    assert world.check(scope=scope).json()["devices_total"] == 3
+
+
+def test_conditions_go_together(world: _World) -> None:
+    a, b = world.device("a"), world.device("b")
+    world.plane.latest = {a: 50, b: 90}
+    high, low = CPU, {**CPU, "field": "memory_percent", "operator": "lt", "value": 60}
+    assert world.check(high, low).json()["alerting"] == 0
+    assert world.check(high, low, match="any").json()["alerting"] == 2
+    # Silence can't be told from stored values.
+    assert world.check(high, {"kind": "absence", "window": "5m"}).json()["alerting"] is None
+
+
+@pytest.mark.parametrize(
+    ("function", "value"),
+    [("avg", 2.0), ("min", 1), ("max", 3), ("sum", 6), ("count", 3), ("delta", 2), ("rate", 2 / 7200)],
+)
+def test_over_a_window(world: _World, function: str, value: float) -> None:
+    device = world.device("a")
+    world.plane.history = {device: [9, 1, 2, 3]}
+    condition = {"kind": "aggregate", "field": "load_1m", "function": function, "window": "2h", "value": value - 1e-3}
+    body = world.check(condition).json()
+    assert body["conditions"][0]["highest"]["value"] == pytest.approx(value, rel=1e-3)
+    assert body["alerting"] == 1
+
+
+def test_app_metrics_and_running_totals(world: _World) -> None:
+    row = Application(organization_id=world.org.id, slug="meter", name="Meter", permissions={})
+    world.session.add(row)
+    world.session.commit()
+    app = str(row.id)
+    a, b = world.device("a"), world.device("b")
+    world.plane.latest = {a: 64, b: 71}
+    world.plane.history = {a: [60, 61, 64], b: [70, 70, 71]}
+    scope = {"type": "organization", "application_id": app}
+    energy = {"field": "energy_kwh", "operator": "gt", "value": 70}
+
+    def total(condition: dict = energy) -> bool:
+        return world.check(condition, scope=scope, streams=["meter.metrics"]).json()["conditions"][0]["running_total"]
+
+    assert total()
+    wire = world.plane.calls[0][1]["metrics"]
+    assert wire == [{"source": "app", "application_id": app, "stream": "meter.metrics", "name": "energy_kwh"}]
+    assert not total({**energy, "operator": "lt"})
+    assert not total({**energy, "kind": "aggregate", "function": "delta", "window": "1h"})
+    assert not total({**energy, "field": "power_kw"})  # three hours of rising say little
+    world.plane.history[a] = [float(n) for n in range(5, 29)]
+    assert total({**energy, "field": "litres"})  # a day of it says enough
+    world.plane.history[a][20] = 0
+    assert not total()
+
+    # Any app by stream name: stored values can't answer, and nothing fails.
+    body = world.check(energy, streams=["meter.metrics"]).json()
+    assert body["alerting"] is None and body["conditions"][0]["highest"] is None
+
+
+def test_stays_inside_what_the_member_may_see(world: _World) -> None:
+    line = world.group("Line 1")
+    mine, other = world.device("mine", line), world.device("other")
+    world.plane.latest = {mine: 90, other: 99}
+    member = world.member(OrganizationRole.VIEWER, "viewer@example.com", line)
+    body = world.check(CPU, headers=member).json()
+    assert body["devices_total"] == 1 and [d["device_name"] for d in body["devices"]] == ["mine"]
+    assert world.plane.calls[-1][1]["device_ids"] == [mine]
+
+    world.plane.broken = True
+    body = world.check(CPU).json()
+    assert body["devices_total"] == 2 and body["alerting"] is None
+    assert world.check(CPU, scope={"type": "group"}).status_code == 422
+    assert world.check({**CPU, "kind": "aggregate", "window": "2d"}).status_code == 422
+    assert world.check(CPU, scope={"type": "device", "device_ids": [str(uuid.uuid4())]}).json()["devices_total"] == 0

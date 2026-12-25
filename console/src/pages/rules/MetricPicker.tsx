@@ -1,14 +1,80 @@
 import { useEffect, useId, useRef, useState } from "react";
 
+import { useQuery } from "@tanstack/react-query";
+
+import { listMetrics } from "@/api/dashboards";
 import type { Metric } from "@/api/rules";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-import { formatNumber } from "./shared";
+import { formatNumber, useDebounced } from "./shared";
 
 const FIELD = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 
-function range(metric: Metric): string {
+/** A metric to pick: a device's own reading, or a number an app publishes. */
+export type MetricOption = Metric & {
+  app?: { application_id: string; stream: string; name: string };
+};
+
+/** Where app metrics are looked up, and what limits them. */
+export type AppMetrics = {
+  token: string;
+  organizationId: string;
+  deviceId?: string;
+  groupId?: string;
+  /** Only this app and these streams: the conditions of a rule read the same data. */
+  only?: { application_id: string; streams: string[] };
+};
+
+/** What apps of the chosen devices report, searched on the server. */
+function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boolean) {
+  const term = useDebounced(search.trim(), 250);
+  const query = useQuery({
+    queryKey: ["dashboard-metrics", "rules", apps, term],
+    queryFn: () =>
+      listMetrics(apps!.token, apps!.organizationId, {
+        search: term,
+        deviceId: apps!.deviceId,
+        groupId: apps!.groupId,
+        limit: 200,
+      }),
+    enabled: Boolean(apps && open),
+    placeholderData: (previous) => previous,
+    retry: false,
+  });
+  const list: MetricOption[] = (query.data?.metrics ?? []).flatMap((m) =>
+    m.source !== "app" ||
+    !m.application_id ||
+    (apps?.only &&
+      ((apps.only.application_id && apps.only.application_id !== m.application_id) ||
+        !apps.only.streams.includes(m.stream)))
+      ? []
+      : [
+          {
+            field: m.name,
+            label: m.label,
+            unit: m.unit,
+            group: m.application_name ?? "App",
+            description: m.stream,
+            suggested_operator: "",
+            suggested_value: 0,
+            devices: m.devices,
+            min: null,
+            max: null,
+            app: {
+              application_id: m.application_id,
+              stream: m.stream,
+              name: m.application_name ?? "App",
+            },
+          },
+        ],
+  );
+  return { list, loading: query.isLoading, failed: query.isError };
+}
+
+function range(metric: Metric, narrowed: boolean): string {
+  // These numbers are of all devices, which says nothing about the chosen ones.
+  if (narrowed) return "";
   if (metric.devices === 0) return "not reported yet";
   const devices = `${metric.devices} device${metric.devices === 1 ? "" : "s"}`;
   if (metric.min === null || metric.max === null) return devices;
@@ -20,14 +86,20 @@ function range(metric: Metric): string {
 /** Search box over every metric rules can use; any field name can also be typed. */
 export function MetricPicker({
   metrics,
+  apps,
   value,
+  valueLabel,
   onChange,
   label,
   disabled,
 }: {
   metrics: Metric[];
+  /** Also offer what apps publish. */
+  apps?: AppMetrics;
   value: string;
-  onChange: (field: string, metric?: Metric) => void;
+  /** The chosen metric's name, where metrics does not hold it. */
+  valueLabel?: string;
+  onChange: (field: string, metric?: MetricOption) => void;
   label: string;
   disabled?: boolean;
 }) {
@@ -48,18 +120,25 @@ export function MetricPicker({
   }, [open]);
 
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = metrics
+  const appMetrics = useAppMetrics(apps, search, open);
+  const own: MetricOption[] = metrics
     .filter((m) => {
       const text = `${m.field} ${m.label} ${m.group} ${m.description}`.toLowerCase();
       return words.every((w) => text.includes(w));
     })
     // Metrics devices report come first.
-    .sort((a, b) => Number(b.devices > 0) - Number(a.devices > 0))
-    .slice(0, 100);
+    .sort((a, b) => Number(b.devices > 0) - Number(a.devices > 0));
+  // App metrics go before readings that no device sends.
+  const reported = own.filter((m) => m.devices > 0);
+  const found = [...reported, ...appMetrics.list, ...own.filter((m) => m.devices === 0)].slice(
+    0,
+    200,
+  );
   const custom = search.trim();
-  const offerCustom = FIELD.test(custom) && !metrics.some((m) => m.field === custom);
+  const offerCustom =
+    FIELD.test(custom) && !appMetrics.loading && !found.some((m) => m.field === custom);
 
-  const choose = (field: string, metric?: Metric) => {
+  const choose = (field: string, metric?: MetricOption) => {
     onChange(field, metric);
     setOpen(false);
     setSearch("");
@@ -75,8 +154,10 @@ export function MetricPicker({
         aria-autocomplete="list"
         aria-activedescendant={open && found[cursor] ? `${id}-${cursor}` : undefined}
         disabled={disabled}
-        placeholder={metrics.length ? "Search metrics…" : "Type a field, e.g. temperature_c"}
-        value={open ? search : (current?.label ?? value)}
+        placeholder={
+          metrics.length || apps ? "Search metrics…" : "Type a field, e.g. temperature_c"
+        }
+        value={open ? search : (current?.label ?? valueLabel ?? value)}
         onFocus={() => {
           setOpen(true);
           setSearch("");
@@ -117,7 +198,7 @@ export function MetricPicker({
         >
           {found.map((metric, index) => (
             <li
-              key={metric.field}
+              key={metric.app ? Object.values(metric.app).join(" ") + metric.field : metric.field}
               id={`${id}-${index}`}
               role="option"
               aria-selected={metric.field === value}
@@ -134,8 +215,10 @@ export function MetricPicker({
                 <span className="text-xs text-muted-foreground">{metric.group}</span>
               </div>
               <div className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground">
-                <code>{metric.field}</code>
-                <span>{range(metric)}</span>
+                <code className="min-w-0 truncate">
+                  {metric.app ? `${metric.app.stream} · ${metric.field}` : metric.field}
+                </code>
+                <span>{range(metric, Boolean(apps?.deviceId || apps?.groupId))}</span>
               </div>
             </li>
           ))}
@@ -150,7 +233,13 @@ export function MetricPicker({
               Use field <code>{custom}</code>
             </li>
           )}
-          {found.length === 0 && !offerCustom && (
+          {appMetrics.loading && (
+            <li className="px-3 py-2 text-sm text-muted-foreground">Loading app metrics…</li>
+          )}
+          {appMetrics.failed && (
+            <li className="px-3 py-2 text-sm text-destructive">Could not load app metrics.</li>
+          )}
+          {found.length === 0 && !offerCustom && !appMetrics.loading && (
             <li className="px-3 py-2 text-sm text-muted-foreground">No metric matches.</li>
           )}
         </ul>

@@ -1150,15 +1150,19 @@ func TestInternalMetricQueryValidation(t *testing.T) {
 	app := "eeeeeeee-0000-0000-0000-000000000001"
 	cpu := map[string]any{"source": "device", "name": "cpu_percent"}
 	rpm := map[string]any{"source": "app", "application_id": app, "stream": "press.metrics", "name": "rpm"}
+	since := "2026-12-01T00:00:00Z"
 	request := func(change map[string]any) map[string]any {
 		body := map[string]any{"device_ids": []string{dev1}, "metrics": []any{cpu, rpm},
-			"start": "2026-12-01T00:00:00Z", "end": "2026-12-01T06:00:00Z", "bucket": "5m", "since": "2026-12-01T00:00:00Z"}
+			"start": "2026-12-01T00:00:00Z", "end": "2026-12-01T06:00:00Z", "bucket": "5m", "since": since}
 		for k, v := range change {
 			body[k] = v
 		}
 		return body
 	}
-	for _, path := range []string{"query", "latest"} {
+	for _, path := range []string{"query", "latest", "window"} {
+		if path == "window" {
+			since = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+		}
 		if code, _ := e.internal("POST", base+path, "wrong", request(nil)); code != 401 {
 			t.Fatalf("%s, wrong token: %d", path, code)
 		}
@@ -1198,6 +1202,10 @@ func TestInternalMetricQueryValidation(t *testing.T) {
 	}
 	if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"device_ids": many, "combine": true})); code != 501 {
 		t.Fatalf("combined series are not limited by the number of devices: %d", code)
+	}
+	since = "2026-12-01T00:00:00Z"
+	if code, _ := e.internal("POST", base+"window", internalTok, request(map[string]any{"since": time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339)})); code != 400 {
+		t.Fatalf("a window is at most a day: %d", code)
 	}
 	if code, _ := e.internal("POST", base+"latest", internalTok, request(map[string]any{"since": "yesterday"})); code != 400 {
 		t.Fatalf("since must be a time: %d", code)

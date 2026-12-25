@@ -56,10 +56,29 @@ type LatestValue struct {
 	At       time.Time `json:"at"`
 }
 
+// WindowValue is what one device reported of one metric in a window that ends now.
+// First and Last are its oldest and newest value in it.
+type WindowValue struct {
+	Metric   int       `json:"metric"`
+	DeviceID string    `json:"device_id"`
+	First    float64   `json:"first"`
+	Last     float64   `json:"last"`
+	FirstAt  time.Time `json:"first_at"`
+	LastAt   time.Time `json:"last_at"`
+	Avg      float64   `json:"avg"`
+	Min      float64   `json:"min"`
+	Max      float64   `json:"max"`
+	Count    int64     `json:"count"`
+}
+
+// MaxWindow bounds a WindowValues query: the longest window a rule may use.
+const MaxWindow = 24 * time.Hour
+
 // MetricsReader is implemented by stores with metric tables (ClickHouse).
 type MetricsReader interface {
 	Metrics(ctx context.Context, q MetricsQuery) ([]DeviceSeries, error)
 	LatestValues(ctx context.Context, q LatestQuery) ([]LatestValue, error)
+	WindowValues(ctx context.Context, q LatestQuery) ([]WindowValue, error)
 }
 
 // QueryMetrics returns the series that have points, by metric, then device.
@@ -97,4 +116,22 @@ func (s *Split) Metrics(ctx context.Context, q MetricsQuery) ([]DeviceSeries, er
 // LatestValues lets a Split store use its event store's metric tables.
 func (s *Split) LatestValues(ctx context.Context, q LatestQuery) ([]LatestValue, error) {
 	return QueryLatestValues(ctx, s.Events, q)
+}
+
+// QueryWindowValues sums up what each device reported since q.Since, by metric, then
+// device. q.Until is not used.
+func QueryWindowValues(ctx context.Context, store EventStore, q LatestQuery) ([]WindowValue, error) {
+	r, ok := store.(MetricsReader)
+	if !ok {
+		return nil, ErrAppMetricsUnsupported
+	}
+	if len(q.DeviceIDs) == 0 || len(q.Metrics) == 0 {
+		return []WindowValue{}, nil
+	}
+	return r.WindowValues(ctx, q)
+}
+
+// WindowValues lets a Split store use its event store's metric tables.
+func (s *Split) WindowValues(ctx context.Context, q LatestQuery) ([]WindowValue, error) {
+	return QueryWindowValues(ctx, s.Events, q)
 }
