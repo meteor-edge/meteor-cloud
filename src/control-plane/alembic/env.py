@@ -30,6 +30,7 @@ from app.registry import models as registry_models  # noqa: F401
 from app.rules import models as rule_models  # noqa: F401
 from app.shell import models as shell_models  # noqa: F401
 from app.signing import models as signing_models  # noqa: F401
+from app.system_health import models as system_health_models  # noqa: F401
 from app.tenancy import models as organization_models  # noqa: F401
 
 config = context.config
