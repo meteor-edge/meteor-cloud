@@ -20,6 +20,13 @@ func (failingStore) InsertEvents(context.Context, []*envelope.Event) ([]bool, er
 	return nil, errors.New("clickhouse is away")
 }
 
+type stalledStore struct{ EventStore }
+
+func (stalledStore) InsertEvents(ctx context.Context, _ []*envelope.Event) ([]bool, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
 func TestMoveEventsOutOfPostgres(t *testing.T) {
 	url := os.Getenv("DATAPLANE_TEST_DATABASE_URL")
 	if url == "" {
@@ -75,6 +82,13 @@ func TestMoveEventsOutOfPostgres(t *testing.T) {
 
 			if _, err := pg.moveEvents(ctx, failingStore{}, 10); err == nil || count() != 3 {
 				t.Fatalf("a failed copy must keep the rows: %v, %d left", err, count())
+			}
+			timeout := moveTimeout
+			moveTimeout = 200 * time.Millisecond
+			_, err = pg.moveEvents(ctx, stalledStore{}, 10)
+			moveTimeout = timeout
+			if err == nil || count() != 3 {
+				t.Fatalf("a stalled copy must end and keep the rows: %v, %d left", err, count())
 			}
 			// Copied before a crash, not yet deleted: must not appear twice.
 			if _, err := to.InsertEvents(ctx, events[:1]); err != nil {

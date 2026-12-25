@@ -12,6 +12,10 @@ import (
 
 const moveBatch = 1000
 
+// moveTimeout bounds one batch, so a stalled connection rolls back and is tried again
+// instead of holding the row locks until the process stops.
+var moveTimeout = 2 * time.Minute
+
 // RunMoveEvents moves events that PostgreSQL still holds from before the switch to
 // another event store, so history stays visible and is kept as long as the new
 // store's retention says. It looks again every interval: during a rolling upgrade
@@ -46,6 +50,8 @@ func RunMoveEvents(ctx context.Context, from *Postgres, to EventStore, interval 
 // the other store confirmed them. A crash in between copies them again, which
 // InsertEvents folds. Replicas skip each other's batch.
 func (p *Postgres) moveEvents(ctx context.Context, to EventStore, limit int) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, moveTimeout)
+	defer cancel()
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return 0, err

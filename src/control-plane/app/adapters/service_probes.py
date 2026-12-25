@@ -73,8 +73,8 @@ def _storage(settings: Settings) -> Probe:
             path = Path(settings.object_storage_path).resolve()
             while not path.exists():
                 path = path.parent
-            if not os.access(path, os.W_OK):
-                raise ServiceNotReadyError(f"{path} is not writable")
+            if not path.is_dir() or not os.access(path, os.W_OK | os.X_OK):
+                raise ServiceNotReadyError(f"{path} is not a writable directory")
 
         return probe_directory
 

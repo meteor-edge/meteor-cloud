@@ -62,6 +62,8 @@ class SystemHealthChecker:
         self._deadline = deadline
         self._pool = ThreadPoolExecutor(max_workers=max(1, len(probes)), thread_name_prefix="system-health")
         self._running: dict[str, Future[ServiceStatus]] = {}
+        # Answered at least once: started, also when with a --profile flag that this process does not know.
+        self._answered: set[str] = set()
         self._lock = threading.Lock()
         self._last: SystemHealthResponse | None = None
         self._expires = 0.0
@@ -105,8 +107,10 @@ class SystemHealthChecker:
         if future is None:
             return "off"
         status = future.result() if future.done() else "down"
-        if (
-            status == "down"
+        if status != "down":
+            self._answered.add(service.key)
+        elif (
+            service.key not in self._answered
             and service.profile is not None
             and self._profiles is not None
             and service.profile not in self._profiles

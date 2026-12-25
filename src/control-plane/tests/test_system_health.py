@@ -60,6 +60,27 @@ def test_a_silent_service_outside_the_compose_profiles_is_off_not_down() -> None
     assert _statuses(probes, None)["nats"] == "down"  # Kubernetes: the address is only set when it is used
 
 
+def test_a_service_that_worked_before_is_down_even_outside_the_profiles(monkeypatch) -> None:
+    # Started with --profile flags on a running stack, which the control plane does not know.
+    monkeypatch.setattr("app.system_health.service.CACHE_SECONDS", 0)
+    probes = {"nats": _ok}
+    checker = SystemHealthChecker(probes, profiles=frozenset())
+    checker.check()
+    checker._probes = {"nats": _down}
+    assert {s.key: s.status for s in checker.check().services}["nats"] == "down"
+
+
+def test_artifact_storage_must_be_a_directory(tmp_path) -> None:
+    def probe(path):
+        settings = Settings(_env_file=None, OBJECT_STORAGE_PROVIDER="filesystem", OBJECT_STORAGE_PATH=str(path))
+        return service_probes(settings)["storage"]
+
+    probe(tmp_path / "created" / "later")()
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(ServiceNotReadyError):
+        probe(tmp_path / "file")()
+
+
 def test_a_hanging_probe_is_not_started_again(monkeypatch) -> None:
     monkeypatch.setattr("app.system_health.service.CACHE_SECONDS", 0)
     release, calls = threading.Event(), []
