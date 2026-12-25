@@ -195,7 +195,7 @@ def update(app_dir: Path, *, write: bool) -> tuple[dict | None, list[str]]:
         digest, index = index_digest(f"{name}:{pick}", pick)
     except (LookupError, OSError, ValueError) as error:
         return None, [f"{app['slug']}: {error}"]
-    wanted = set(app["architectures"]) | {"amd64", "arm64"}
+    wanted = set(app["architectures"])
     missing = wanted - images.architectures(index)
     if missing:
         return None, [f"{app['slug']}: {name}:{pick} has no {', '.join(sorted(missing))}; not updated"]

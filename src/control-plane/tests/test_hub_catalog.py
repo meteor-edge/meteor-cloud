@@ -213,6 +213,8 @@ def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
             ),
             "Redis",
         ),
+        ("thingsboard-gateway", lambda t: t.replace('TB_GW_HOST = "mosquitto"', 'TB_GW_HOST = "${typo}"'), "${typo}"),
+        ("meteor-bridge", lambda t: t.replace("hub_bridge_profiles", "hub_bridge_profile"), "no platform value"),
         # A stick path must come from a form field that only takes /dev paths.
         ("zigbee2mqtt", lambda t: t.replace('field = "serial_port"', 'field = "adapter"'), "host device field"),
         (

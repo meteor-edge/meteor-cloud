@@ -33,6 +33,8 @@ _DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
 _PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 # Values the platform fills in; form fields may not use the prefix.
 PLATFORM_PREFIX = "hub_"
+# The values render.platform_values gives.
+PLATFORM_VALUES = {"hub_passwd", "hub_acl", "hub_bridge_profiles"}
 ARCHITECTURES = ("amd64", "arm64", "armv7")
 MAX_ICON_BYTES = 50 * 1024
 
@@ -295,6 +297,21 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
             target = fields.get(other)
             if target is None or target.type != "select" or value not in {o.value for o in target.options}:
                 problem(f"{field.name}: show_if {other}={value} names no select option")
+
+    def check_placeholders(where: str, text: str, *, environment: bool = True) -> None:
+        for name in _PLACEHOLDER.findall(text):
+            if environment and not name.islower():
+                continue  # Compose fills it from the Deploy secrets
+            if name.startswith(PLATFORM_PREFIX):
+                if name not in PLATFORM_VALUES:
+                    problem(f"{where}: ${{{name}}} is no platform value")
+                continue
+            field = fields.get(name)
+            if field is None:
+                problem(f"{where}: ${{{name}}} is no form field")
+            elif field.type == "password":
+                problem(f"{where}: ${{{name}}} is a password; passwords are secrets, given by secret_env")
+
     services = {service.name: service for service in app.stack.services}
     secret_envs: set[str] = set()
     for service in app.stack.services:
@@ -316,6 +333,8 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
                 problem(
                     f"{service.name}: host device field {host_device.field} needs a string field with a ^/dev/ pattern"
                 )
+        for name, value in service.environment.items():
+            check_placeholders(f"{service.name}: {name}", value)
         for env in service.secret_env:
             secret_envs.add(env)
             if env in service.environment:
@@ -353,14 +372,7 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
             if target is None or target.type != "select" or value not in {o.value for o in target.options}:
                 problem(f"bundle {entry.path}: show_if {other}={value} names no select option")
         if entry.template:
-            for name in _PLACEHOLDER.findall(source.read_text(encoding="utf-8")):
-                if name.startswith(PLATFORM_PREFIX):
-                    continue
-                field = fields.get(name)
-                if field is None:
-                    problem(f"{entry.source}: ${{{name}}} is no form field")
-                elif field.type == "password":
-                    problem(f"{entry.source}: ${{{name}}} is a password; passwords are secrets, never file content")
+            check_placeholders(entry.source, source.read_text(encoding="utf-8"), environment=False)
     mounted = {mount.split(":", 1)[0].removeprefix("./") for s in app.stack.services for mount in s.files}
     for path in mounted:
         if path not in {entry.path for entry in app.stack.bundle}:
@@ -374,9 +386,11 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
                     problem(f"variant {variant.key}: no service {variant.image.service}")
                 if not _DIGEST.fullmatch(variant.image.digest):
                     problem(f"variant {variant.key}: image needs a sha256 digest")
-            for service in variant.environment:
+            for service, environment in variant.environment.items():
                 if service not in services:
                     problem(f"variant {variant.key}: no service {service}")
+                for name, value in environment.items():
+                    check_placeholders(f"variant {variant.key}: {name}", value)
     return problems
 
 
