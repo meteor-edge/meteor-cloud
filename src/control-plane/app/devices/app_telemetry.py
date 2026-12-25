@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from app.applications.models import Application
 from app.core.exceptions import AppError
+from app.dashboards.metrics import describe
 from app.devices.telemetry import RANGES, TelemetryRange, TelemetrySeries
 from app.ports.data_plane import DataPlaneApi
 
@@ -33,12 +34,21 @@ REMOVED_APP = "Removed app"
 MAX_DOWNLOAD_WINDOW = timedelta(days=31)
 
 
+class AppMetricInfo(BaseModel):
+    name: str  # the field
+    label: str
+    unit: str
+    value: float | None = None  # newest in the range
+    at: datetime | None = None
+
+
 class AppStreamInfo(BaseModel):
     application_id: uuid.UUID
     application: str  # slug the event was sent with
     application_name: str  # current name, or "Removed app"
     stream: str
     fields: list[str]
+    metrics: list[AppMetricInfo]  # the same fields, as people read them
     more_fields: int
     last_seen: datetime
 
@@ -104,13 +114,22 @@ def list_device_app_streams(
             app_id = uuid.UUID(str(item.get("application_id")))
         except ValueError:
             continue
+        fields = [str(f) for f in item.get("fields", [])]
+        latest = item.get("latest") or [{}] * len(fields)  # absent from an older data plane
+        metrics = []
+        for field, newest in zip(fields, latest, strict=False):
+            label, unit = describe("app", field)
+            metrics.append(
+                AppMetricInfo(name=field, label=label, unit=unit, value=newest.get("value"), at=newest.get("at"))
+            )
         streams.append(
             AppStreamInfo(
                 application_id=app_id,
                 application=str(item.get("application", "")),
                 application_name=names.get(app_id, REMOVED_APP),
                 stream=str(item.get("stream", "")),
-                fields=[str(f) for f in item.get("fields", [])],
+                fields=fields,
+                metrics=metrics,
                 more_fields=int(item.get("more_fields", 0)),
                 last_seen=item.get("last_seen", since),
             )

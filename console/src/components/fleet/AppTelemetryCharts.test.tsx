@@ -29,6 +29,15 @@ function point(minute: number, avg: number) {
   return { t, avg, min: avg - 1, max: avg + 1, count: 1 };
 }
 
+function metric(name: string, overrides: Partial<appApi.AppMetric> = {}): appApi.AppMetric {
+  return { name, label: name, unit: "", value: 1, at: end, ...overrides };
+}
+
+const metrics = [
+  metric("soc_percent", { label: "Soc", unit: "%", value: 87.4 }),
+  metric("phases.l1", { label: "Phases l1", value: null, at: null }),
+];
+
 function stream(overrides: Partial<appApi.AppStream> = {}): appApi.AppStream {
   return {
     application_id: "app-1",
@@ -36,6 +45,7 @@ function stream(overrides: Partial<appApi.AppStream> = {}): appApi.AppStream {
     application_name: "Energy monitor",
     stream: "energy.metrics",
     fields: ["soc_percent", "phases.l1"],
+    metrics,
     more_fields: 0,
     last_seen: end,
     ...overrides,
@@ -66,13 +76,13 @@ describe("AppTelemetryCharts", () => {
   });
   afterEach(cleanup);
 
-  it("charts each field of each app stream and switches range", async () => {
+  function answer(streams: appApi.AppStream[], more_streams = 0) {
     vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
       device_id: "dev",
       range: "24h",
       since: start,
-      streams: [stream(), stream({ application_id: "app-2", application_name: "Removed app" })],
-      more_streams: 1,
+      streams,
+      more_streams,
     });
     vi.mocked(appApi.getDeviceAppTelemetry).mockImplementation(async (_t, _o, _d, params) => ({
       device_id: "dev",
@@ -82,95 +92,111 @@ describe("AppTelemetryCharts", () => {
       start,
       end,
       bucket_seconds: 60,
-      series: [
-        { name: "soc_percent", points: [point(0, 80), point(1, 87)] },
-        { name: "phases.l1", points: [] },
-      ],
+      series: [{ name: params.fields[0], points: [point(0, 80), point(1, 87)] }],
     }));
-    renderCharts();
+  }
+  const press = {
+    application_id: "app-2",
+    application: "press",
+    application_name: "A press",
+  };
 
-    expect(
-      await screen.findByRole("region", { name: "Energy monitor · energy.metrics" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("region", { name: "Removed app · energy.metrics" }),
-    ).toBeInTheDocument();
-    // Only the newest stream is open: the others load when asked for.
-    await screen.findByRole("img", { name: /soc_percent over the last 24h/ });
-    expect(appApi.getDeviceAppTelemetry).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: /Removed app/, expanded: false }));
-    await waitFor(() =>
-      expect(
-        screen.getAllByRole("img", {
-          name: /soc_percent over the last 24h: latest 87.0, peak 88.0/,
+  it("lists every metric by app and opens nothing by itself", async () => {
+    answer(
+      [
+        stream(),
+        stream({
+          ...press,
+          stream: "press.metrics",
+          metrics: [metric("motor_temp_c", { label: "Motor temp", unit: "°C", value: 61 })],
         }),
-      ).toHaveLength(2),
+        stream({
+          ...press,
+          stream: "press.alerts",
+          metrics: [metric("level", { label: "Level" }), metric("temp", { label: "Motor temp" })],
+        }),
+        stream({ application_id: "app-3", application: "old", application_name: "Removed app" }),
+      ],
+      1,
     );
-    expect(screen.getAllByRole("img", { name: /phases.l1: no data/ })).toHaveLength(2);
+    renderCharts();
+    await screen.findByRole("region", { name: "A press" });
+    // One group per app, by name, whichever sent data last. Removed apps come last.
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual([
+      "A press",
+      "Energy monitor",
+      "old",
+    ]);
+    expect(
+      screen.getByRole("button", { name: /^Motor temp · press.metrics.*61 °C/ }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Level 1/ })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /^Soc.*87\.4%/ })).toHaveLength(2);
+    expect(screen.getByRole("status")).toHaveTextContent("7 metrics");
     expect(screen.getByText("1 older stream not shown.")).toBeInTheDocument();
-    // Each chart offers an alert, starting just above the highest value in the range.
-    expect(
-      screen.getAllByRole("link", { name: "Create alert on energy.metrics soc_percent" })[0],
-    ).toHaveAttribute(
-      "href",
-      "/organizations/org/rules/new?app=app-1&stream=energy.metrics&c=soc_percent%3Agt%3A88",
-    );
-    expect(
-      screen.getAllByRole("link", { name: "Create alert on energy.metrics phases.l1" })[0],
-    ).toHaveAttribute(
-      "href",
-      "/organizations/org/rules/new?app=app-1&stream=energy.metrics&c=phases.l1%3Agt%3A",
-    );
+    expect(screen.queryByRole("button", { expanded: true })).not.toBeInTheDocument();
+    expect(appApi.getDeviceAppTelemetry).not.toHaveBeenCalled();
+  });
+
+  it("finds a metric by any word of its name, stream or app", async () => {
+    answer([
+      stream(),
+      stream({
+        ...press,
+        stream: "press.metrics",
+        metrics: [metric("motor_temp_c", { label: "Motor temp" }), metric("rpm", { label: "Rpm" })],
+      }),
+    ]);
+    renderCharts();
+    const search = await screen.findByRole("searchbox", { name: "Find a metric" });
+    fireEvent.change(search, { target: { value: "TEMP press" } });
+    expect(screen.getByRole("button", { name: /^Motor temp/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Rpm/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Energy monitor" })).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 4 metrics");
+    fireEvent.change(search, { target: { value: "motor_temp" } });
+    expect(screen.getByRole("button", { name: /^Motor temp/ })).toBeVisible();
+    fireEvent.change(search, { target: { value: "voltage" } });
+    expect(screen.getByText(/No metric matches “voltage”/)).toBeInTheDocument();
+  });
+
+  it("opens a metric's chart, which stays open in another range", async () => {
+    answer([stream()]);
+    renderCharts();
+    fireEvent.click(await screen.findByRole("button", { name: /^Soc/ }));
+    // The newest value, not the average of the newest minute.
+    await screen.findByRole("img", { name: "Soc over the last 24h: latest 87.4%, peak 88.0%" });
+    expect(appApi.getDeviceAppTelemetry).toHaveBeenCalledTimes(1);
     expect(vi.mocked(appApi.getDeviceAppTelemetry).mock.calls[0][3]).toEqual({
       applicationId: "app-1",
       stream: "energy.metrics",
-      fields: ["soc_percent", "phases.l1"],
+      fields: ["soc_percent"],
       range: "24h",
     });
-
-    // Refresh reloads the charts too, not only the stream list.
-    const before = vi.mocked(appApi.getDeviceAppTelemetry).mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Refresh app data" }));
-    await waitFor(() =>
-      expect(vi.mocked(appApi.getDeviceAppTelemetry).mock.calls.length).toBeGreaterThan(before),
+    // An alert starts just above the highest value in the range.
+    expect(screen.getByRole("link", { name: "Create alert" })).toHaveAttribute(
+      "href",
+      "/organizations/org/rules/new?app=app-1&stream=energy.metrics&c=soc_percent%3Agt%3A88",
     );
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh app data" }));
+    await waitFor(() => expect(appApi.getDeviceAppTelemetry).toHaveBeenCalledTimes(2));
 
     fireEvent.click(screen.getByRole("radio", { name: "7d" }));
-    await waitFor(() =>
-      expect(appApi.getDeviceAppStreams).toHaveBeenLastCalledWith("t", "org", "dev", "7d"),
-    );
-    // What the person opened stays open.
-    expect(
-      await screen.findByRole("button", { name: /Removed app/, expanded: true }),
-    ).toBeInTheDocument();
+    await screen.findByRole("img", { name: /Soc over the last 7d/ });
+    expect(appApi.getDeviceAppStreams).toHaveBeenLastCalledWith("t", "org", "dev", "7d");
+
+    fireEvent.click(screen.getByRole("button", { name: /^Soc/, expanded: true }));
+    expect(screen.queryByRole("img", { name: /Soc over/ })).not.toBeInTheDocument();
   });
 
-  it("caps charts per stream and says how many fields are left out", async () => {
-    const fields = Array.from({ length: 20 }, (_, i) => `f${i}`);
-    vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
-      device_id: "dev",
-      range: "24h",
-      since: start,
-      streams: [stream({ fields, more_fields: 12 })],
-      more_streams: 0,
-    });
-    vi.mocked(appApi.getDeviceAppTelemetry).mockResolvedValue({
-      device_id: "dev",
-      application_id: "app-1",
-      stream: "energy.metrics",
-      range: "24h",
-      start,
-      end,
-      bucket_seconds: 60,
-      series: [],
-    });
+  it("says how many metrics are left out", async () => {
+    answer([stream({ more_fields: 12 })]);
     renderCharts();
-
-    expect(await screen.findByText(/16 more fields not shown/)).toBeInTheDocument();
-    expect(vi.mocked(appApi.getDeviceAppTelemetry).mock.calls[0][3].fields).toHaveLength(16);
+    expect(await screen.findByText(/12 more metrics not listed/)).toBeInTheDocument();
   });
 
-  it("explains an empty device and a stream without numbers", async () => {
+  it("explains an empty device", async () => {
     vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
       device_id: "dev",
       range: "24h",
@@ -233,40 +259,35 @@ describe("fieldSpec", () => {
     expect(formatAxisValue(big.domain![1], big).length).toBeLessThanOrEqual(5);
   });
 
-  it("downloads the selected fields as CSV and shows a refusal", async () => {
+  it("downloads the chosen metrics of a stream in the range on screen", async () => {
+    const wide = Array.from({ length: 20 }, (_, i) => `f${i}`);
     vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
       device_id: "dev",
       range: "24h",
       since: start,
-      streams: [stream()],
+      streams: [
+        stream(),
+        stream({ stream: "wide.metrics", fields: wide, metrics: wide.map((f) => metric(f)) }),
+      ],
       more_streams: 0,
     });
-    vi.mocked(appApi.getDeviceAppTelemetry).mockImplementation(async (_t, _o, _d, params) => ({
-      device_id: "dev",
-      application_id: params.applicationId,
-      stream: params.stream,
-      range: params.range,
-      start,
-      end,
-      bucket_seconds: 60,
-      series: [{ name: "soc_percent", points: [point(0, 80)] }],
-    }));
-    vi.mocked(appApi.downloadDeviceAppTelemetryCsv).mockResolvedValueOnce({
-      blob: new Blob(["time,soc_percent\n"]),
-      fileName: "energy.metrics.csv",
-    });
-    const createObjectURL = vi.fn(() => "blob:csv");
+    vi.mocked(appApi.downloadDeviceAppTelemetryCsv)
+      .mockReset()
+      .mockResolvedValueOnce({
+        blob: new Blob(["time,soc_percent\n"]),
+        fileName: "energy.metrics.csv",
+      });
     const revokeObjectURL = vi.fn();
-    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    Object.assign(URL, { createObjectURL: vi.fn(() => "blob:csv"), revokeObjectURL });
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     renderCharts();
 
-    const button = await screen.findByRole("button", { name: "Download CSV (2 fields)" });
-    fireEvent.click(
-      await screen.findByRole("checkbox", { name: "Include phases.l1 in the download" }),
-    );
-    expect(button).toHaveTextContent("Download CSV (1 field)");
-    fireEvent.click(button);
+    const trigger = await screen.findByRole("button", { name: "Download CSV of Energy monitor" });
+    fireEvent.click(trigger);
+    expect(screen.getByLabelText("Stream")).toHaveValue("wide.metrics"); // the one with the most
+    fireEvent.change(screen.getByLabelText("Stream"), { target: { value: "energy.metrics" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Phases l1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
     await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
     expect(appApi.downloadDeviceAppTelemetryCsv).toHaveBeenCalledWith("t", "org", "dev", {
       applicationId: "app-1",
@@ -275,15 +296,15 @@ describe("fieldSpec", () => {
       range: "24h",
     });
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:csv");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-    vi.mocked(appApi.downloadDeviceAppTelemetryCsv).mockRejectedValueOnce(
-      new ApiError(413, "too_many_rows", "Pick a shorter range."),
-    );
-    fireEvent.click(button);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Pick a shorter range.");
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "Include soc_percent in the download" }));
-    expect(screen.getByRole("button", { name: "Download CSV (0 fields)" })).toBeDisabled();
+    fireEvent.click(trigger);
+    fireEvent.change(screen.getByLabelText("Stream"), { target: { value: "wide.metrics" } });
+    // As many as fit in one file.
+    expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(16);
+    fireEvent.click(screen.getByRole("checkbox", { name: "f19" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("One file holds at most 16 metrics.");
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
     click.mockRestore();
   });
 
@@ -304,14 +325,14 @@ describe("fieldSpec", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     renderCharts();
 
-    const trigger = await screen.findByRole("button", { name: "Choose dates to download" });
+    const trigger = await screen.findByRole("button", { name: "Download CSV of Energy monitor" });
     fireEvent.click(trigger);
     const from = screen.getByLabelText<HTMLInputElement>("From");
     const to = screen.getByLabelText<HTMLInputElement>("To");
     // Starts from the charted range.
     expect(Date.parse(to.value) - Date.parse(from.value)).toBe(24 * 3_600_000);
 
-    const save = screen.getByRole("button", { name: "Download these dates" });
+    const save = screen.getByRole("button", { name: "Download" });
     fireEvent.change(from, { target: { value: "2026-10-01T00:00" } });
     fireEvent.change(to, { target: { value: "2026-11-30T00:00" } });
     expect(screen.getByRole("alert")).toHaveTextContent("One file covers at most 31 days.");
@@ -327,7 +348,7 @@ describe("fieldSpec", () => {
     expect(await screen.findByText("Pick a shorter range.")).toBeInTheDocument();
     expect(from).toHaveValue("2026-10-01T00:00");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Download these dates" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download" }));
     await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
     expect(appApi.downloadDeviceAppTelemetryCsv).toHaveBeenLastCalledWith("t", "org", "dev", {
       applicationId: "app-1",
@@ -357,7 +378,7 @@ describe("adding a chart to a dashboard", () => {
     created_at: start,
     updated_at: start,
   };
-  const metric = {
+  const soc = {
     source: "app",
     application_id: "app-1",
     stream: "energy.metrics",
@@ -386,12 +407,10 @@ describe("adding a chart to a dashboard", () => {
   });
   afterEach(cleanup);
 
-  const add = async () =>
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Add energy.metrics soc_percent to a dashboard",
-      }),
-    );
+  const add = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: /^Soc/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add to dashboard" }));
+  };
 
   it("appends to an existing dashboard, also when someone saved in between", async () => {
     vi.mocked(dashboardsApi.listDashboards).mockResolvedValue([
@@ -419,7 +438,7 @@ describe("adding a chart to a dashboard", () => {
       "dash-1",
       expect.objectContaining({
         version: 4,
-        panels: [expect.objectContaining({ metrics: [metric], type: "line" })],
+        panels: [expect.objectContaining({ metrics: [soc], type: "line" })],
       }),
     );
   });
@@ -446,8 +465,9 @@ describe("adding a chart to a dashboard", () => {
 
   it("is not offered without the permission", async () => {
     renderCharts();
-    await screen.findByRole("link", { name: /Create alert on energy.metrics soc_percent/ });
-    expect(screen.queryByRole("button", { name: /to a dashboard/ })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /^Soc/ }));
+    await screen.findByRole("link", { name: "Create alert" });
+    expect(screen.queryByRole("button", { name: "Add to dashboard" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Create dashboard/ })).not.toBeInTheDocument();
   });
 });

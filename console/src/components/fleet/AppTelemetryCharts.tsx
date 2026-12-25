@@ -1,14 +1,10 @@
-import { useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import type { MetricRef } from "@/api/dashboards";
-import {
-  getDeviceAppStreams,
-  getDeviceAppTelemetry,
-  type AppStream,
-} from "@/api/fleet/appTelemetry";
+import { getDeviceAppStreams, getDeviceAppTelemetry } from "@/api/fleet/appTelemetry";
 import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
 import { AddToDashboardDialog } from "@/components/dashboards/AddToDashboardDialog";
@@ -18,11 +14,10 @@ import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
+import { appGroups, searchGroups, type AppGroup, type AppMetricRow } from "@/lib/appMetrics";
 import { createAlertLink, fieldSpec } from "@/lib/telemetry";
-import { cn } from "@/lib/utils";
-
-/** The control plane serves at most this many fields per request. */
-const MAX_CHARTS_PER_STREAM = 16;
+import { cn, formatRelativeTime } from "@/lib/utils";
+import { formatNumber } from "@/pages/rules/shared";
 
 // A refused or unconfigured request will not get better by retrying.
 const retry = (count: number, error: unknown) => !(error instanceof ApiError) && count < 1;
@@ -37,28 +32,25 @@ function errorText(error: unknown): string {
   return "App data is unavailable right now.";
 }
 
-function StreamCharts({
+const exactTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : undefined);
+
+/** The chart of an opened metric, and what to do with it. */
+function MetricDetail({
   token,
   organizationId,
   deviceId,
-  stream,
+  row,
   range,
-  open,
-  onToggle,
   onAdd,
 }: {
   token: string;
   organizationId: string;
   deviceId: string;
-  stream: AppStream;
+  row: AppMetricRow;
   range: TelemetryRange;
-  /** A closed stream loads nothing. */
-  open: boolean;
-  onToggle: () => void;
-  onAdd?: (metric: MetricRef) => void;
+  onAdd?: () => void;
 }) {
-  const fields = stream.fields.slice(0, MAX_CHARTS_PER_STREAM);
-  const hidden = stream.fields.length - fields.length + stream.more_fields;
+  const { stream, name } = row;
   const query = useQuery({
     queryKey: [
       "device-app-telemetry",
@@ -66,7 +58,7 @@ function StreamCharts({
       deviceId,
       stream.application_id,
       stream.stream,
-      fields.join(","),
+      name,
       range,
       token,
     ],
@@ -74,138 +66,108 @@ function StreamCharts({
       getDeviceAppTelemetry(token, organizationId, deviceId, {
         applicationId: stream.application_id,
         stream: stream.stream,
-        fields,
+        fields: [name],
         range,
       }),
-    enabled: open && fields.length > 0,
     refetchInterval: range === "1h" ? 60_000 : 300_000,
     retry,
   });
-  const data = query.data;
-  const byName = new Map((data?.series ?? []).map((s) => [s.name, s]));
-  // Fields left out of the download (all charted fields are in by default).
-  const [excluded, setExcluded] = useState<Set<string>>(new Set());
-  const selected = fields.filter((f) => !excluded.has(f));
-
-  function toggle(field: string) {
-    setExcluded((current) => {
-      const next = new Set(current);
-      if (next.has(field)) next.delete(field);
-      else next.add(field);
-      return next;
-    });
+  if (query.isLoading) return <Loading size="sm" />;
+  if (!query.data) {
+    return <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>;
   }
-
+  const { data } = query;
+  const series = data.series.find((s) => s.name === name) ?? { name, points: [] };
+  // A unit such as kW stands apart from the number, % and °C do not.
+  const unit = /^[a-z]/i.test(row.unit) ? ` ${row.unit}` : row.unit;
   return (
-    <section
-      className="space-y-3 rounded-xl border border-border bg-field/40 p-4"
-      aria-label={`${stream.application_name} · ${stream.stream}`}
-    >
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="min-w-0 text-sm font-semibold text-foreground">
-          <button
-            type="button"
-            className="flex max-w-full items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            aria-expanded={open}
-            onClick={onToggle}
-          >
-            <ChevronRight
-              className={cn("h-4 w-4 shrink-0 transition-transform", open && "rotate-90")}
-              aria-hidden
-            />
-            <span className="truncate" title={`${stream.application_name} · ${stream.stream}`}>
-              {stream.application_name}
-              <span className="text-xs font-normal text-muted-foreground"> · {stream.stream}</span>
-            </span>
-          </button>
-        </h3>
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="text-xs text-muted-foreground">
-            Last data {new Date(stream.last_seen).toLocaleString()}
-          </span>
-          {open && fields.length > 0 ? (
-            <AppDataDownload
-              token={token}
-              organizationId={organizationId}
-              deviceId={deviceId}
-              stream={stream}
-              fields={selected}
-              range={range}
-            />
-          ) : null}
-        </div>
-      </header>
-      {!open ? null : fields.length === 0 ? (
-        <p className="text-sm text-muted-foreground">This stream has no numeric fields to chart.</p>
-      ) : query.isLoading ? (
-        <Loading size="sm" />
-      ) : query.isError ? (
-        <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>
-      ) : data ? (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {fields.map((field) => {
-            const series = byName.get(field) ?? { name: field, points: [] };
-            return (
-              <div key={field} className="space-y-1">
-                <MetricChart
-                  spec={fieldSpec(field, series)}
-                  series={series}
-                  start={data.start}
-                  end={data.end}
-                  bucketSeconds={data.bucket_seconds}
-                  range={range}
-                />
-                <div className="flex flex-wrap items-center gap-4">
-                  <Link
-                    to={createAlertLink(organizationId, stream, field, series)}
-                    className="text-xs text-meteor-cyan hover:underline"
-                    aria-label={`Create alert on ${stream.stream} ${field}`}
-                  >
-                    Create alert
-                  </Link>
-                  {onAdd && (
-                    <button
-                      type="button"
-                      className="text-xs text-meteor-cyan hover:underline"
-                      aria-label={`Add ${stream.stream} ${field} to a dashboard`}
-                      onClick={() =>
-                        onAdd({
-                          source: "app",
-                          application_id: stream.application_id,
-                          stream: stream.stream,
-                          name: field,
-                        })
-                      }
-                    >
-                      Add to dashboard
-                    </button>
-                  )}
-                  <label className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <input
-                      type="checkbox"
-                      checked={!excluded.has(field)}
-                      onChange={() => toggle(field)}
-                      aria-label={`Include ${field} in the download`}
-                    />
-                    In download
-                  </label>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-      {open && hidden > 0 ? (
-        <p className="text-xs text-muted-foreground">
-          {hidden} more field{hidden === 1 ? "" : "s"} not shown. Charts show the {fields.length}{" "}
-          most recently sent.
-        </p>
-      ) : null}
-    </section>
+    <div className="space-y-2">
+      <MetricChart
+        spec={{ ...fieldSpec(name, series), label: row.label, unit }}
+        series={series}
+        start={data.start}
+        end={data.end}
+        bucketSeconds={data.bucket_seconds}
+        range={range}
+        current={row.value}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button asChild size="sm" variant="secondary">
+          <Link to={createAlertLink(organizationId, stream, name, series)}>Create alert</Link>
+        </Button>
+        {onAdd && (
+          <Button type="button" size="sm" variant="secondary" onClick={onAdd}>
+            Add to dashboard
+          </Button>
+        )}
+        <span
+          className="min-w-0 truncate text-xs text-muted-foreground"
+          title={`${stream.stream} · ${name}`}
+        >
+          Sent as <code>{name}</code> on <code>{stream.stream}</code>
+        </span>
+      </div>
+    </div>
   );
 }
 
-/** Charts of the numbers that applications on the device publish to their own streams. */
+function MetricRow({
+  row,
+  open,
+  onToggle,
+  children,
+}: {
+  row: AppMetricRow;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  const id = useId();
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={onToggle}
+        className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors hover:bg-[var(--tab-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <ChevronRight
+          className={cn(
+            "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+            open && "rotate-90",
+          )}
+          aria-hidden
+        />
+        <span className="min-w-0 flex-1 truncate" title={`${row.stream.stream} · ${row.name}`}>
+          <span className="font-medium text-foreground">{row.label}</span>
+          {row.ambiguous && (
+            <>
+              {" "}
+              <span className="text-xs text-muted-foreground">· {row.stream.stream}</span>
+            </>
+          )}
+        </span>{" "}
+        <span className="shrink-0 font-semibold tabular-nums text-foreground">
+          {row.value === null ? "—" : formatNumber(row.value, row.unit)}
+        </span>
+        <span
+          className="hidden w-24 shrink-0 text-right text-xs text-muted-foreground sm:block"
+          title={exactTime(row.at)}
+        >
+          {formatRelativeTime(row.at)}
+        </span>
+      </button>
+      {open && (
+        <div id={id} className="px-3 pb-4 pt-1 sm:pl-10">
+          {children}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Every number that applications on the device publish: one searchable list, by app. */
 export function AppTelemetryCharts({
   token,
   organizationId,
@@ -217,14 +179,17 @@ export function AppTelemetryCharts({
   deviceId: string;
   canManageDashboards?: boolean;
 }) {
-  // Kept here so that a new range or a refresh leaves open what the person opened.
+  // Kept here so that a new range, a search or a refresh leaves open what the person opened.
   const [opened, setOpened] = useState<Record<string, boolean>>({});
-  const [adding, setAdding] = useState<MetricRef | null>(null);
+  const [adding, setAdding] = useState<{ metric: MetricRef; label: string } | null>(null);
   const [range, setRange] = useState<TelemetryRange>("24h");
+  const [search, setSearch] = useState("");
   const query = useQuery({
     queryKey: ["device-app-streams", organizationId, deviceId, range, token],
     queryFn: () => getDeviceAppStreams(token, organizationId, deviceId, range),
-    refetchInterval: 300_000,
+    // The list carries the newest values.
+    refetchInterval: 60_000,
+    placeholderData: (previous) => previous,
     retry,
   });
   const queryClient = useQueryClient();
@@ -237,6 +202,23 @@ export function AppTelemetryCharts({
     ]),
   );
   const data = query.data;
+  const groups = useMemo(() => appGroups(data?.streams ?? []), [data]);
+  const shown = useMemo(() => searchGroups(groups, search), [groups, search]);
+  const count = (list: AppGroup[]) => list.reduce((n, group) => n + group.rows.length, 0);
+  const total = count(groups);
+  const found = count(shown);
+
+  function add(row: AppMetricRow) {
+    setAdding({
+      metric: {
+        source: "app",
+        application_id: row.stream.application_id,
+        stream: row.stream.stream,
+        name: row.name,
+      },
+      label: row.label,
+    });
+  }
 
   return (
     <div className="space-y-4 rounded-lg border border-border bg-card p-4 shadow-glow sm:p-5">
@@ -248,7 +230,7 @@ export function AppTelemetryCharts({
           <h2 className="mt-1 text-base font-semibold text-foreground">What apps on it report</h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canManageDashboards && data && data.streams.length > 0 && (
+          {canManageDashboards && groups.length > 0 && (
             <Button asChild size="sm" variant="secondary">
               <Link to={`/organizations/${organizationId}/dashboards?new=1&device=${deviceId}`}>
                 Create dashboard from this device
@@ -266,9 +248,9 @@ export function AppTelemetryCharts({
 
       {query.isLoading ? (
         <Loading size="sm" label="Loading app data…" />
-      ) : query.isError ? (
+      ) : !data ? (
         <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>
-      ) : data && data.streams.length === 0 ? (
+      ) : groups.length === 0 ? (
         <div className="space-y-1 text-sm text-muted-foreground">
           <p>No app data in this range.</p>
           <p>
@@ -279,39 +261,100 @@ export function AppTelemetryCharts({
             . Each numeric field gets a chart here.
           </p>
         </div>
-      ) : data ? (
-        <div className="space-y-4">
-          {data.streams.map((stream, index) => {
-            const key = `${stream.application_id}/${stream.stream}`;
-            const open = opened[key] ?? index === 0;
-            return (
-              <StreamCharts
-                key={key}
-                token={token}
-                organizationId={organizationId}
-                deviceId={deviceId}
-                stream={stream}
-                range={range}
-                open={open}
-                onToggle={() => setOpened((current) => ({ ...current, [key]: !open }))}
-                onAdd={canManageDashboards ? setAdding : undefined}
+      ) : (
+        <div className="space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="relative min-w-0 flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden
               />
-            );
-          })}
+              <input
+                type="search"
+                aria-label="Find a metric"
+                placeholder="Find a metric or an app, for example power"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-field pl-9 pr-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            </div>
+            <p role="status" className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {search.trim() ? `${found} of ${total}` : total} metric{total === 1 ? "" : "s"}
+            </p>
+          </div>
+
+          {shown.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              No metric matches “{search.trim()}” in the last {range}.
+            </p>
+          )}
+          {shown.map((group) => (
+            <section key={group.id} aria-label={group.name} className="space-y-2">
+              <header className="flex items-center justify-between gap-3">
+                <h3 className="flex min-w-0 items-baseline gap-2 text-sm font-semibold text-foreground">
+                  <span className="truncate" title={group.name}>
+                    {group.name}
+                  </span>
+                  <span
+                    className="shrink-0 text-xs font-normal text-muted-foreground"
+                    title={exactTime(group.lastSeen)}
+                  >
+                    {group.removed ? "Removed app · " : ""}
+                    {formatRelativeTime(group.lastSeen)}
+                  </span>
+                </h3>
+                <AppDataDownload
+                  token={token}
+                  organizationId={organizationId}
+                  deviceId={deviceId}
+                  appName={group.name}
+                  streams={group.streams}
+                  range={range}
+                />
+              </header>
+              <ul className="divide-y divide-border rounded-xl border border-border bg-field/40">
+                {group.rows.map((row) => (
+                  <MetricRow
+                    key={row.key}
+                    row={row}
+                    open={Boolean(opened[row.key])}
+                    onToggle={() =>
+                      setOpened((current) => ({ ...current, [row.key]: !current[row.key] }))
+                    }
+                  >
+                    <MetricDetail
+                      token={token}
+                      organizationId={organizationId}
+                      deviceId={deviceId}
+                      row={row}
+                      range={range}
+                      onAdd={canManageDashboards ? () => add(row) : undefined}
+                    />
+                  </MetricRow>
+                ))}
+              </ul>
+              {group.more > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {group.more} more metric{group.more === 1 ? "" : "s"} not listed: only the most
+                  recently sent are.
+                </p>
+              )}
+            </section>
+          ))}
           {data.more_streams > 0 ? (
             <p className="text-xs text-muted-foreground">
               {data.more_streams} older stream{data.more_streams === 1 ? "" : "s"} not shown.
             </p>
           ) : null}
         </div>
-      ) : null}
+      )}
       {adding && (
         <AddToDashboardDialog
           token={token}
           organizationId={organizationId}
           deviceId={deviceId}
-          metric={adding}
-          label={adding.name}
+          metric={adding.metric}
+          label={adding.label}
           onClose={() => setAdding(null)}
         />
       )}

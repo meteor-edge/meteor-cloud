@@ -212,10 +212,11 @@ func (c *ClickHouse) AppStreams(ctx context.Context, q AppStreamsQuery) (AppStre
 	params := map[string]string{"org": chString(q.OrganizationID), "dev": chString(q.DeviceID), "since": chTime(q.Since)}
 	sql := fmt.Sprintf(`SELECT application_id, any(application) AS application, stream,
 			toUnixTimestamp64Micro(max(last)) AS last_us, count() AS n,
-			arraySlice(arrayMap(x -> x.2, arraySort(x -> (-toUnixTimestamp64Micro(x.1), x.2), groupArray((last, field)))), 1, %d) AS fields,
+			arraySlice(arraySort(x -> (-x.1, x.2), groupArray((toUnixTimestamp64Micro(last), field, newest))), 1, %d) AS top,
+			top.1 AS ats, top.2 AS fields, top.3 AS vals,
 			count() OVER () AS total
 		FROM (
-			SELECT application_id, any(application) AS application, stream, field, max(ts) AS last
+			SELECT application_id, any(application) AS application, stream, field, max(ts) AS last, argMax(value, ts) AS newest
 			FROM %s.app_metrics
 			WHERE organization_id = {org:String} AND device_id = {dev:String} AND ts >= {since:DateTime64(6, 'UTC')}
 			GROUP BY application_id, stream, field
@@ -226,19 +227,25 @@ func (c *ClickHouse) AppStreams(ctx context.Context, q AppStreamsQuery) (AppStre
 	res := AppStreamsResult{Streams: []AppStream{}}
 	err := c.query(ctx, sql, params, func(line []byte) error {
 		var r struct {
-			ApplicationID string   `json:"application_id"`
-			Application   string   `json:"application"`
-			Stream        string   `json:"stream"`
-			LastUS        int64    `json:"last_us"`
-			N             int      `json:"n"`
-			Fields        []string `json:"fields"`
-			Total         int      `json:"total"`
+			ApplicationID string    `json:"application_id"`
+			Application   string    `json:"application"`
+			Stream        string    `json:"stream"`
+			LastUS        int64     `json:"last_us"`
+			N             int       `json:"n"`
+			Fields        []string  `json:"fields"`
+			Ats           []int64   `json:"ats"`
+			Vals          []float64 `json:"vals"`
+			Total         int       `json:"total"`
 		}
 		if err := json.Unmarshal(line, &r); err != nil {
 			return err
 		}
+		latest := make([]FieldValue, len(r.Fields))
+		for i := range latest {
+			latest[i] = FieldValue{Value: r.Vals[i], At: time.UnixMicro(r.Ats[i]).UTC()}
+		}
 		res.Streams = append(res.Streams, AppStream{ApplicationID: r.ApplicationID, Application: r.Application,
-			Stream: r.Stream, Fields: r.Fields, MoreFields: r.N - len(r.Fields), LastSeen: time.UnixMicro(r.LastUS).UTC()})
+			Stream: r.Stream, Fields: r.Fields, Latest: latest, MoreFields: r.N - len(r.Fields), LastSeen: time.UnixMicro(r.LastUS).UTC()})
 		res.MoreStreams = r.Total - AppStreamsMax
 		return nil
 	})

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { CalendarRange, Download, Loader2 } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 
 import { downloadDeviceAppTelemetryCsv, type AppStream } from "@/api/fleet/appTelemetry";
 import type { TelemetryRange } from "@/api/fleet/telemetry";
@@ -20,6 +20,8 @@ const RANGE_MS: Record<TelemetryRange, number> = {
 };
 /** The longest window the control plane puts in one file. */
 const MAX_DAYS = 31;
+/** The most fields it puts in one file. */
+const MAX_FIELDS = 16;
 
 function windowProblem(from: string, to: string): string | null {
   if (!from || !to) return "Pick a start and an end.";
@@ -29,21 +31,22 @@ function windowProblem(from: string, to: string): string | null {
   return null;
 }
 
-/** Saves an app stream as CSV: the charted range in one click, or chosen dates. */
+/** Saves the raw values of an app as CSV: which metrics, between which dates. */
 export function AppDataDownload({
   token,
   organizationId,
   deviceId,
-  stream,
-  fields,
+  appName,
+  streams,
   range,
 }: {
   token: string;
   organizationId: string;
   deviceId: string;
-  stream: AppStream;
-  /** Fields ticked for the download. */
-  fields: string[];
+  appName: string;
+  /** The app's streams. A file holds one, because a row is a message. */
+  streams: AppStream[];
+  /** The range on screen, which the dates start from. */
   range: TelemetryRange;
 }) {
   const id = useId();
@@ -52,10 +55,23 @@ export function AppDataDownload({
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  // Dates nobody touched mean the range on screen, up to this second.
+  const [edited, setEdited] = useState(false);
+  const [streamName, setStreamName] = useState(
+    // The one with the most metrics, rather than the app's alerts.
+    () => streams.reduce((a, b) => (b.fields.length > a.fields.length ? b : a)).stream,
+  );
+  const [fields, setFields] = useState<string[]>([]);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const problem = windowProblem(from, to);
-  const blocked = downloading || fields.length === 0;
+  const stream = streams.find((s) => s.stream === streamName) ?? streams[0];
+  const problem =
+    windowProblem(from, to) ??
+    (fields.length === 0
+      ? "Pick at least one metric."
+      : fields.length > MAX_FIELDS
+        ? `One file holds at most ${MAX_FIELDS} metrics.`
+        : null);
 
   useEffect(() => {
     if (!open) return;
@@ -66,8 +82,15 @@ export function AppDataDownload({
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
 
+  function choose(next: AppStream) {
+    setStreamName(next.stream);
+    setFields(next.fields.slice(0, MAX_FIELDS));
+  }
+
   function toggle() {
     if (!open) {
+      choose(stream);
+      setEdited(false);
       // Start from the window on screen.
       const now = Date.now();
       setFrom(toLocalInput(new Date(now - RANGE_MS[range])));
@@ -77,7 +100,7 @@ export function AppDataDownload({
     setOpen(!open);
   }
 
-  async function download(window?: { start: string; end: string }) {
+  async function download(window: { range: TelemetryRange } | { start: string; end: string }) {
     setDownloading(true);
     setError(null);
     try {
@@ -89,7 +112,7 @@ export function AppDataDownload({
           applicationId: stream.application_id,
           stream: stream.stream,
           fields,
-          ...(window ?? { range }),
+          ...window,
         },
       );
       const url = URL.createObjectURL(blob);
@@ -108,18 +131,17 @@ export function AppDataDownload({
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (blocked || problem) return;
-    void download({ start: new Date(from).toISOString(), end: new Date(to).toISOString() });
+    if (downloading || problem) return;
+    void download(
+      edited ? { start: new Date(from).toISOString(), end: new Date(to).toISOString() } : { range },
+    );
   }
 
   const Icon = downloading ? Loader2 : Download;
-  const segment =
-    "inline-flex h-8 items-center gap-1.5 text-xs font-medium text-foreground transition-colors hover:bg-[var(--tab-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50";
-
   return (
     <div
       ref={root}
-      className="relative"
+      className="relative shrink-0"
       onKeyDown={(event) => {
         if (event.key === "Escape" && open) {
           setOpen(false);
@@ -127,54 +149,67 @@ export function AppDataDownload({
         }
       }}
     >
-      <div className="inline-flex rounded-md border border-border bg-field">
-        <button
-          type="button"
-          onClick={() => void download()}
-          disabled={blocked}
-          className={cn(segment, "rounded-l-md px-2.5")}
-          title={`Raw values of the selected fields in the last ${range}, one row per message`}
-        >
-          <Icon
-            className={cn("h-3.5 w-3.5 text-meteor-cyan", downloading && "animate-spin")}
-            aria-hidden
-          />
-          {downloading
-            ? "Preparing…"
-            : `Download CSV (${fields.length} field${fields.length === 1 ? "" : "s"})`}
-        </button>
-        <button
-          ref={trigger}
-          type="button"
-          onClick={toggle}
-          disabled={blocked}
-          className={cn(
-            segment,
-            "rounded-r-md border-l border-border px-2",
-            open && "bg-[var(--tab-hover)]",
-          )}
-          aria-label="Choose dates to download"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          title="Choose dates to download"
-        >
-          <CalendarRange className="h-3.5 w-3.5" aria-hidden />
-        </button>
-      </div>
-
-      {error && !open ? (
-        <p role="alert" className="mt-1 max-w-xs text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
+      <Button
+        ref={trigger}
+        type="button"
+        size="sm"
+        variant="ghost"
+        onClick={toggle}
+        aria-label={`Download CSV of ${appName}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+      >
+        <Download className="h-3.5 w-3.5" aria-hidden />
+        <span className="hidden sm:inline">Download CSV</span>
+      </Button>
 
       {open ? (
         <form
           role="dialog"
-          aria-label="Download dates"
+          aria-label={`Download ${appName} as CSV`}
           onSubmit={onSubmit}
-          className="absolute left-0 z-30 mt-2 w-72 max-w-[calc(100vw-5rem)] space-y-3 rounded-lg border border-border bg-[var(--dialog)] p-4 shadow-glow sm:left-auto sm:right-0"
+          className="absolute right-0 z-30 mt-2 w-80 max-w-[calc(100vw-5rem)] space-y-3 rounded-lg border border-border bg-[var(--dialog)] p-4 shadow-glow"
         >
+          {streams.length > 1 && (
+            <div>
+              <Label htmlFor={`${id}-stream`}>Stream</Label>
+              <select
+                id={`${id}-stream`}
+                value={stream.stream}
+                onChange={(event) =>
+                  choose(streams.find((s) => s.stream === event.target.value) ?? stream)
+                }
+                className="mt-1 block h-9 w-full rounded-md border border-input bg-field px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {streams.map((s) => (
+                  <option key={s.stream}>{s.stream}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <fieldset>
+            <legend className="text-sm font-medium">Metrics</legend>
+            <div className="mt-1 max-h-40 space-y-1 overflow-y-auto rounded-md border border-border p-2">
+              {stream.metrics.map((metric) => (
+                <label key={metric.name} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={fields.includes(metric.name)}
+                    onChange={() =>
+                      setFields((current) =>
+                        current.includes(metric.name)
+                          ? current.filter((f) => f !== metric.name)
+                          : [...current, metric.name],
+                      )
+                    }
+                  />
+                  <span className="truncate" title={metric.name}>
+                    {metric.label}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <div>
             <Label htmlFor={`${id}-from`}>From</Label>
             <Input
@@ -184,7 +219,10 @@ export function AppDataDownload({
               autoFocus
               value={from}
               max={to || undefined}
-              onChange={(event) => setFrom(event.target.value)}
+              onChange={(event) => {
+                setFrom(event.target.value);
+                setEdited(true);
+              }}
             />
           </div>
           <div>
@@ -195,7 +233,10 @@ export function AppDataDownload({
               className="mt-1 block h-9"
               value={to}
               min={from || undefined}
-              onChange={(event) => setTo(event.target.value)}
+              onChange={(event) => {
+                setTo(event.target.value);
+                setEdited(true);
+              }}
             />
           </div>
           {problem || error ? (
@@ -207,9 +248,14 @@ export function AppDataDownload({
               Your local time, up to {MAX_DAYS} days. Times in the file are UTC.
             </p>
           )}
-          <Button type="submit" size="sm" className="w-full" disabled={blocked || problem !== null}>
+          <Button
+            type="submit"
+            size="sm"
+            className="w-full"
+            disabled={downloading || problem !== null}
+          >
             <Icon className={cn("h-4 w-4", downloading && "animate-spin")} aria-hidden />
-            {downloading ? "Preparing…" : "Download these dates"}
+            {downloading ? "Preparing…" : "Download"}
           </Button>
         </form>
       ) : null}
