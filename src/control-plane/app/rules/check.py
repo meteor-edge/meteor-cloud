@@ -10,6 +10,7 @@ import operator
 import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from typing import Any
 
 from pydantic import ValidationError
@@ -29,7 +30,8 @@ MAX_METRICS = 8  # per data plane request
 SHOWN = 5
 # A reading older than this is not "now".
 CURRENT = timedelta(hours=1)
-DISK_SAMPLE_AGE = timedelta(hours=25)  # one disk sample is stored per day
+# Only one sample a day of these is stored, so a window over them can't be answered.
+_THINNED = "disk_"
 # How many devices are looked at, over a day, to tell a running total.
 TOTAL_SAMPLE = 20
 TOTAL_SPAN = timedelta(hours=12)
@@ -48,16 +50,42 @@ _COMPARE: dict[str, Callable[[float, float], bool]] = {
 Values = dict[str, float]
 
 
-def _over_window(function: str, w: dict[str, Any]) -> float:
+def _over_window(function: str, w: dict[str, Any]) -> float | None:
     if function == "count":
         return float(w["count"])
     if function == "sum":
         return w["avg"] * w["count"]
     if function in ("delta", "rate"):
+        # As in the engine: a single reading has not changed yet.
+        if w["count"] < 2:
+            return None
         change = w["last"] - w["first"]
         seconds = (_time(w["last_at"]) - _time(w["first_at"])).total_seconds()
-        return change if function == "delta" else (change / seconds if seconds else 0.0)
+        return change if function == "delta" else (change / seconds if seconds else None)
     return w[function]
+
+
+def _merged(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """The windows of two streams of one device as the engine sees them: as one."""
+    count = a["count"] + b["count"]
+    early = min(a, b, key=lambda w: _time(w["first_at"]))
+    late = max(a, b, key=lambda w: _time(w["last_at"]))
+    return {
+        "first": early["first"],
+        "first_at": early["first_at"],
+        "last": late["last"],
+        "last_at": late["last_at"],
+        "avg": (a["avg"] * a["count"] + b["avg"] * b["count"]) / count,
+        "min": min(a["min"], b["min"]),
+        "max": max(a["max"], b["max"]),
+        "count": count,
+    }
+
+
+def _complete(c: CheckCondition) -> bool:
+    if c.value is None:
+        return False
+    return c.operator != "between" or (c.max is not None and c.max >= c.value)
 
 
 def _time(text: str) -> datetime:
@@ -82,20 +110,38 @@ class RuleChecker:
         problems = scope_problems(request.scope)
         if problems:
             raise ValidationAppError("invalid_scope", str(RuleDefinitionError(problems)))
-        rows = self.rules.session.scalars(
-            self.rules._enabled_devices(membership, organization_id, Device).order_by(Device.name, Device.id)
+        rows = list(
+            self.rules.session.scalars(
+                self.rules._enabled_devices(membership, organization_id, Device).order_by(Device.name, Device.id)
+            )
         )
-        names = {str(d.id): d.name for d in rows if scope_matches(request.scope, organization_id, d)}
+        devices = {str(d.id): d for d in rows if scope_matches(request.scope, organization_id, d)}
+        names = {id_: d.name for id_, d in devices.items()}
+        fresh = datetime.now(UTC) - CURRENT
+        readings = {
+            id_: d.mqtt_metrics or {} for id_, d in devices.items() if d.mqtt_metrics_at and d.mqtt_metrics_at >= fresh
+        }
         result = RuleCheck(devices_total=len(names), devices_reporting=0, conditions=[], alerting=None, devices=[])
         application_id = request.scope.get("application_id")
         see_apps = self.rules.authz.has_permission(membership, "application.read")
         refs = [self._refs(c, request.streams, application_id if see_apps else None) for c in request.conditions]
         self.rules.session.commit()  # no database connection held while the data plane answers
 
-        ids = list(names)[:MAX_DEVICES]
+        ids = list(names)
         found: list[Values | None] = []
         for c, metrics in zip(request.conditions, refs, strict=True):
-            if not metrics or not ids or self.data_plane is None:
+            if c.kind == "value" and metrics and metrics[0].source == "device":
+                # What the device said last. The history keeps fewer samples of some readings.
+                found.append(
+                    {
+                        id_: float(v)
+                        for id_, r in readings.items()
+                        if isinstance(v := r.get(c.field), int | float) and not isinstance(v, bool)
+                    }
+                )
+                continue
+            thinned = bool(metrics) and metrics[0].source == "device" and c.field.startswith(_THINNED)
+            if not metrics or not ids or thinned or self.data_plane is None:
                 found.append(None)
                 continue
             try:
@@ -105,7 +151,7 @@ class RuleChecker:
         for c, metrics, values in zip(request.conditions, refs, found, strict=True):
             result.conditions.append(self._describe(organization_id, names, c, metrics, values))
         result.devices_reporting = len({d for values in found if values for d in values})
-        if found and all(v is not None and c.value is not None for c, v in zip(request.conditions, found, strict=True)):
+        if found and all(v is not None and _complete(c) for c, v in zip(request.conditions, found, strict=True)):
             self._alerting(result, names, request, [v or {} for v in found])
         return result
 
@@ -130,29 +176,40 @@ class RuleChecker:
     ) -> Iterable[dict[str, Any]]:
         assert self.data_plane is not None
         ask = self.data_plane.metrics_window if window else self.data_plane.metrics_latest
-        for at in range(0, len(metrics), MAX_METRICS):
-            wire = [
-                {**m.model_dump(mode="json"), "application_id": str(m.application_id or "")}
-                for m in metrics[at : at + MAX_METRICS]
-            ]
-            body = {"device_ids": ids, "metrics": wire, "since": since.isoformat().replace("+00:00", "Z")}
-            yield from ask(organization_id=organization_id, body=body).get("values", [])
+        for some in batched(ids, MAX_DEVICES, strict=False):
+            for part in batched(metrics, MAX_METRICS, strict=False):
+                wire = [{**m.model_dump(mode="json"), "application_id": str(m.application_id or "")} for m in part]
+                body = {"device_ids": list(some), "metrics": wire, "since": since.isoformat().replace("+00:00", "Z")}
+                yield from ask(organization_id=organization_id, body=body).get("values", [])
+
+    def _windows(
+        self, organization_id: uuid.UUID, ids: list[str], metrics: list[MetricRef], since: datetime
+    ) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for w in self._ask(organization_id, ids, metrics, since, window=True):
+            device = w["device_id"]
+            out[device] = _merged(out[device], w) if device in out else w
+        return out
 
     def _values(
         self, organization_id: uuid.UUID, ids: list[str], c: CheckCondition, metrics: list[MetricRef]
     ) -> Values:
         now = datetime.now(UTC).replace(microsecond=0)
-        window = c.kind == "aggregate"
-        if window:
-            since = now - timedelta(seconds=parse_duration(c.window) or 0)
-        else:
-            since = now - (DISK_SAMPLE_AGE if c.field.startswith("disk_") else CURRENT)
+        if c.kind == "aggregate":
+            windows = self._windows(
+                organization_id, ids, metrics, now - timedelta(seconds=parse_duration(c.window) or 0)
+            )
+            out = {d: v for d, w in windows.items() if (v := _over_window(c.function, w)) is not None}
+            if c.function == "count":
+                # Silent now, but it did report: the engine counts 0 there.
+                day = self._windows(organization_id, ids, metrics, now - timedelta(days=1))
+                out |= {d: 0.0 for d in day if d not in out}
+            return out
         newest: dict[str, tuple[datetime, float]] = {}
-        for v in self._ask(organization_id, ids, metrics, since, window=window):
-            at = _time(v["last_at" if window else "at"])
-            value = _over_window(c.function, v) if window else v["value"]
+        for v in self._ask(organization_id, ids, metrics, now - CURRENT, window=False):
+            at = _time(v["at"])
             if v["device_id"] not in newest or at > newest[v["device_id"]][0]:
-                newest[v["device_id"]] = (at, value)
+                newest[v["device_id"]] = (at, v["value"])
         return {device: value for device, (_, value) in newest.items()}
 
     def _describe(
@@ -178,7 +235,7 @@ class RuleChecker:
             CheckedDevice(device_id=uuid.UUID(d), device_name=names[d], value=values[d]) for d in (ends[0], ends[-1])
         )
         level = c.kind == "value" or c.function in ("avg", "min", "max")
-        if level and c.operator in ("gt", "gte"):
+        if level and self.data_plane is not None and c.operator in ("gt", "gte"):
             out.running_total = self._only_rises(organization_id, list(values)[:TOTAL_SAMPLE], c, metrics)
         return out
 
@@ -190,7 +247,7 @@ class RuleChecker:
         try:
             seen = [
                 w
-                for w in self._ask(organization_id, ids, metrics, now - timedelta(days=1), window=True)
+                for w in self._windows(organization_id, ids, metrics, now - timedelta(days=1)).values()
                 if w["count"] >= 3
             ]
         except AppError:

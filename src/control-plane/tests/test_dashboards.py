@@ -436,6 +436,9 @@ def test_metric_list_is_named_and_searchable(world: _World) -> None:
     assert [m["name"] for m in metrics(search="cpu usage")["metrics"]] == ["cpu_percent"]  # the label
     assert len(metrics(search="hydraulic motor")["metrics"]) == 1  # the app's current name
     assert len(metrics(search="motor_temp")["metrics"]) == 2
+    assert {m["source"] for m in metrics(source="app")["metrics"]} == {"app"}
+    assert {m["source"] for m in metrics(source="device")["metrics"]} == {"device"}
+    assert metrics(application_id=str(uuid.uuid4()))["metrics"] == []
     assert metrics(limit=1)["more"] == 2
     calls = len(world.plane.calls)
     world.plane.more = 7

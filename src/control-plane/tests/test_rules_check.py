@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from itertools import product
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.applications.dependencies import get_data_plane_api
 from app.applications.models import Application
 from app.core.exceptions import AppError
+from app.devices.models import Device
 from app.tenancy.models import OrganizationRole
 from tests.test_dashboards import _World as _Dashboards
 
@@ -28,6 +30,7 @@ class _Plane:
         self.history: dict[str, list[float]] = {}
         self.calls: list[tuple[str, dict]] = []
         self.broken = False
+        self.silent = ""  # reported earlier today, not in the last hour
 
     def _record(self, kind: str, body: dict) -> None:
         self.calls.append((kind, body))
@@ -45,12 +48,14 @@ class _Plane:
         self._record("window", body)
         hours = (datetime.now(UTC) - datetime.fromisoformat(body["since"])).total_seconds() / 3600
         out = []
-        for d in body["device_ids"]:
+        for m, d in product(range(len(body["metrics"])), body["device_ids"]):
+            if d == self.silent and hours < 2:
+                continue
             values = self.history.get(d, [])[-max(1, int(hours) + 1) :]
             if values:
                 out.append(
                     {
-                        "metric": 0,
+                        "metric": m,
                         "device_id": d,
                         "first": values[0],
                         "last": values[-1],
@@ -71,6 +76,14 @@ class _World(_Dashboards):
         self.plane = _Plane()
         client.app.dependency_overrides[get_data_plane_api] = lambda: self.plane
 
+    def report(self, readings: dict[str, float], field: str = "cpu_percent", age: timedelta = timedelta(0)) -> None:
+        """What the devices' own metrics said last."""
+        for id_, value in readings.items():
+            device = self.session.get(Device, uuid.UUID(id_))
+            device.mqtt_metrics = {**(device.mqtt_metrics or {}), field: value}
+            device.mqtt_metrics_at = datetime.now(UTC) - age
+        self.session.commit()
+
     def check(self, *conditions: dict, headers: dict | None = None, **over):
         body = {"scope": {"type": "organization"}, "conditions": list(conditions), **over}
         return self.client.post(f"{self.url}/rules/check", headers=headers or self.headers, json=body)
@@ -88,10 +101,11 @@ def test_says_which_devices_would_alert_now(world: _World) -> None:
     line = world.group("Line 1")
     a, b, c = (world.device(n, line) for n in ("press-1", "press-2", "press-3"))
     other = world.device("oven")
-    world.plane.latest = {a: 40, b: 85, c: 97, other: 99}
+    world.report({a: 40, b: 85, c: 97, other: 99})
+    world.report({world.device("press-4", line): 99}, age=timedelta(hours=2))  # too old to be now
     scope = {"type": "group", "group_id": str(line.id)}
     body = world.check(CPU, scope=scope).json()
-    assert (body["devices_total"], body["devices_reporting"], body["alerting"]) == (3, 3, 2)
+    assert (body["devices_total"], body["devices_reporting"], body["alerting"]) == (4, 3, 2)
     assert [d["device_name"] for d in body["devices"]] == ["press-3", "press-2"]  # the worst first
     [condition] = body["conditions"]
     assert (condition["label"], condition["unit"]) == ("CPU usage", "%")
@@ -106,12 +120,17 @@ def test_says_which_devices_would_alert_now(world: _World) -> None:
     body = world.check({**CPU, "value": None}, scope=scope).json()
     assert body["alerting"] is None and body["conditions"][0]["highest"]["value"] == 97
     # Only the devices: no metric chosen yet.
-    assert world.check(scope=scope).json()["devices_total"] == 3
+    assert world.check(scope=scope).json()["devices_total"] == 4
+    # An unfinished range says nothing.
+    between = {**CPU, "operator": "between", "value": 50}
+    assert world.check(between, scope=scope).json()["alerting"] is None
+    assert world.check({**between, "max": 90}, scope=scope).json()["alerting"] == 1
 
 
 def test_conditions_go_together(world: _World) -> None:
     a, b = world.device("a"), world.device("b")
-    world.plane.latest = {a: 50, b: 90}
+    world.report({a: 50, b: 90})
+    world.report({a: 50, b: 90}, "memory_percent")
     high, low = CPU, {**CPU, "field": "memory_percent", "operator": "lt", "value": 60}
     assert world.check(high, low).json()["alerting"] == 0
     assert world.check(high, low, match="any").json()["alerting"] == 2
@@ -130,6 +149,32 @@ def test_over_a_window(world: _World, function: str, value: float) -> None:
     body = world.check(condition).json()
     assert body["conditions"][0]["highest"]["value"] == pytest.approx(value, rel=1e-3)
     assert body["alerting"] == 1
+
+
+def test_windows_say_what_the_engine_would(world: _World) -> None:
+    a, b = world.device("a"), world.device("b")
+    world.device("never reported")
+    world.plane.history = {a: [5], b: [1, 2, 3]}
+    window = {"kind": "aggregate", "field": "load_1m", "operator": "lt", "value": 1, "window": "1m"}
+    # One reading has not changed.
+    body = world.check({**window, "function": "delta"}).json()
+    assert body["alerting"] == 0 and body["conditions"][0]["highest"] is None
+    # Silent for a minute after reporting today: 0 readings.
+    world.plane.silent = a
+    body = world.check({**window, "function": "count"}).json()
+    assert [d["device_name"] for d in body["devices"]] == ["a"]
+    # One disk sample a day is stored: nothing to say about five minutes of it.
+    body = world.check({**window, "function": "avg", "field": "disk_percent"}).json()
+    assert body["alerting"] is None and not body["conditions"][0]["checked"]
+
+
+def test_streams_of_one_rule_share_the_window(world: _World) -> None:
+    a = world.device("a")
+    world.plane.history = {a: [95, 40]}
+    scope = {"type": "organization", "application_id": str(uuid.uuid4())}
+    condition = {"kind": "aggregate", "field": "temp", "function": "sum", "operator": "gt", "value": 1, "window": "2h"}
+    body = world.check(condition, scope=scope, streams=["line1.metrics", "line2.metrics"]).json()
+    assert body["conditions"][0]["highest"]["value"] == 270
 
 
 def test_app_metrics_and_running_totals(world: _World) -> None:
@@ -165,14 +210,18 @@ def test_app_metrics_and_running_totals(world: _World) -> None:
 def test_stays_inside_what_the_member_may_see(world: _World) -> None:
     line = world.group("Line 1")
     mine, other = world.device("mine", line), world.device("other")
-    world.plane.latest = {mine: 90, other: 99}
+    world.report({mine: 90, other: 99})
+    world.plane.history = {mine: [90], other: [99]}
+    average = {**CPU, "kind": "aggregate", "function": "avg", "window": "5m"}
     member = world.member(OrganizationRole.VIEWER, "viewer@example.com", line)
     body = world.check(CPU, headers=member).json()
     assert body["devices_total"] == 1 and [d["device_name"] for d in body["devices"]] == ["mine"]
+    assert world.check(average, headers=member).json()["alerting"] == 1
     assert world.plane.calls[-1][1]["device_ids"] == [mine]
 
     world.plane.broken = True
-    body = world.check(CPU).json()
+    assert world.check(CPU).json()["alerting"] == 2
+    body = world.check(average).json()
     assert body["devices_total"] == 2 and body["alerting"] is None
     assert world.check(CPU, scope={"type": "group"}).status_code == 422
     assert world.check({**CPU, "kind": "aggregate", "window": "2d"}).status_code == 422

@@ -560,6 +560,49 @@ describe("RuleEditorPage", () => {
     });
   });
 
+  it("names a rule after its conditions until the person names it", async () => {
+    editor();
+    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("High CPU"));
+    fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Name")).toHaveValue(
+        "CPU usage is above 80% and Memory usage is above 80%",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Match"), { target: { value: "any" } });
+    expect(screen.getByLabelText("Name")).toHaveValue(
+      "CPU usage is above 80% or Memory usage is above 80%",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove condition 2" }));
+    expect(screen.getByLabelText("Name")).toHaveValue("CPU usage is above 80%");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Boiler room" } });
+    fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Form" }));
+    fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "85" } });
+    expect(screen.getByLabelText("Name")).toHaveValue("Boiler room");
+  });
+
+  it("does not pick what was found for earlier words, and keeps the stream field open", async () => {
+    editor();
+    const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
+    fireEvent.focus(picker);
+    await screen.findByRole("option", { name: /Energy/ });
+    fireEvent.change(picker, { target: { value: "xyz_other" } });
+    expect(screen.queryByRole("option", { name: /Energy/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.keyDown(picker, { key: "Escape" });
+    expect(picker).toHaveValue("CPU usage");
+
+    fireEvent.click(screen.getByText("Read an app stream by name"));
+    fireEvent.change(screen.getByLabelText("Data from"), { target: { value: "*" } });
+    await screen.findByRole("option", { name: "App: Heating" });
+    fireEvent.change(screen.getByLabelText("Data from"), { target: { value: "app-1" } });
+    fireEvent.change(screen.getByLabelText("Streams"), { target: { value: "h" } });
+    expect(screen.getByLabelText("Streams")).toBeVisible();
+    // An app may name a field like a device reading.
+    expect(picker).toHaveValue("cpu_percent");
+  });
+
   it("starts from a device health filter", async () => {
     renderAt(
       "/organizations/org-1/rules/new?c=memory_percent:gt:80:",

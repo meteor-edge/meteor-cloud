@@ -156,6 +156,7 @@ export function RuleEditorPage() {
 
   const [params] = useSearchParams();
   const [form, setForm] = useState<RuleForm>(() => initialForm(params));
+  const [named, setNamed] = useState(false);
   const [mode, setMode] = useState<"form" | "json">("form");
   const [formNote, setFormNote] = useState("");
   const [text, setText] = useState("");
@@ -212,6 +213,7 @@ export function RuleEditorPage() {
       setFormNote(NOT_IN_FORM);
       return;
     }
+    if (asForm.name !== form.name) setNamed(true);
     setForm(asForm);
     setFormNote("");
     setMode("form");
@@ -363,6 +365,8 @@ export function RuleEditorPage() {
             organizationId={organizationId}
             form={form}
             isNew={isNew}
+            named={!isNew || named}
+            onNamed={() => setNamed(true)}
             disabled={!canEdit}
             onChange={(next) => {
               setForm(next);

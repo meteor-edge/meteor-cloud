@@ -65,7 +65,7 @@ export function ConditionRow({
   metrics: Metric[];
   /** Also offer what apps publish. */
   apps?: AppMetrics;
-  /** Name and unit of the chosen metric, where metrics does not hold it. */
+  /** Name and unit of the chosen metric; an app's field can be named like a device reading. */
   known?: { label: string; unit: string };
   kinds?: boolean;
   disabled?: boolean;
@@ -77,7 +77,7 @@ export function ConditionRow({
 }) {
   const n = index + 1;
   const set = (over: Partial<FormCondition>) => onChange({ ...condition, ...over });
-  const unit = (metrics.find((m) => m.field === condition.field) ?? known)?.unit;
+  const unit = (known ?? metrics.find((m) => m.field === condition.field))?.unit;
   return (
     <div
       className="flex flex-wrap items-center gap-2 rounded-md border border-border p-3"

@@ -36,6 +36,8 @@ function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boole
         search: term,
         deviceId: apps!.deviceId,
         groupId: apps!.groupId,
+        source: "app",
+        applicationId: apps!.only?.application_id || undefined,
         limit: 200,
       }),
     enabled: Boolean(apps && open),
@@ -43,11 +45,7 @@ function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boole
     retry: false,
   });
   const list: MetricOption[] = (query.data?.metrics ?? []).flatMap((m) =>
-    m.source !== "app" ||
-    !m.application_id ||
-    (apps?.only &&
-      ((apps.only.application_id && apps.only.application_id !== m.application_id) ||
-        !apps.only.streams.includes(m.stream)))
+    m.source !== "app" || !m.application_id || (apps?.only && !apps.only.streams.includes(m.stream))
       ? []
       : [
           {
@@ -69,7 +67,15 @@ function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boole
           },
         ],
   );
-  return { list, loading: query.isLoading, failed: query.isError };
+  return {
+    list,
+    // Also while the list still answers the words typed before.
+    loading:
+      Boolean(apps && open) &&
+      (query.isPlaceholderData || query.isLoading || term !== search.trim()),
+    failed: query.isError,
+    more: query.data?.more ?? 0,
+  };
 }
 
 function range(metric: Metric, narrowed: boolean): string {
@@ -108,7 +114,7 @@ export function MetricPicker({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState(0);
-  const current = metrics.find((m) => m.field === value);
+  const shown = valueLabel ?? metrics.find((m) => m.field === value)?.label ?? value;
 
   useEffect(() => {
     if (!open) return;
@@ -130,10 +136,11 @@ export function MetricPicker({
     .sort((a, b) => Number(b.devices > 0) - Number(a.devices > 0));
   // App metrics go before readings that no device sends.
   const reported = own.filter((m) => m.devices > 0);
-  const found = [...reported, ...appMetrics.list, ...own.filter((m) => m.devices === 0)].slice(
-    0,
-    200,
-  );
+  const found = [
+    ...reported,
+    ...(appMetrics.loading ? [] : appMetrics.list),
+    ...own.filter((m) => m.devices === 0),
+  ].slice(0, 200);
   const custom = search.trim();
   const offerCustom =
     FIELD.test(custom) && !appMetrics.loading && !found.some((m) => m.field === custom);
@@ -157,7 +164,7 @@ export function MetricPicker({
         placeholder={
           metrics.length || apps ? "Search metrics…" : "Type a field, e.g. temperature_c"
         }
-        value={open ? search : (current?.label ?? valueLabel ?? value)}
+        value={open ? search : shown}
         onFocus={() => {
           setOpen(true);
           setSearch("");
@@ -235,6 +242,11 @@ export function MetricPicker({
           )}
           {appMetrics.loading && (
             <li className="px-3 py-2 text-sm text-muted-foreground">Loading app metrics…</li>
+          )}
+          {!appMetrics.loading && appMetrics.more > 0 && (
+            <li className="px-3 py-2 text-xs text-muted-foreground">
+              {appMetrics.more} more app metrics. Search to find them.
+            </li>
           )}
           {appMetrics.failed && (
             <li className="px-3 py-2 text-sm text-destructive">Could not load app metrics.</li>

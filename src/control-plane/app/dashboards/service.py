@@ -299,6 +299,8 @@ class DashboardService:
         search: str = "",
         device_id: uuid.UUID | None = None,
         device_group_id: uuid.UUID | None = None,
+        source: str | None = None,
+        application_id: uuid.UUID | None = None,
         limit: int = 100,
     ) -> MetricList:
         """Metrics the caller's devices reported lately, those on most devices first.
@@ -332,6 +334,8 @@ class DashboardService:
             for item in answer.get("metrics", []):
                 info = self._metric_info(item, apps)
                 if info is None or (info.source == "app" and not see_apps):
+                    continue
+                if source not in (None, info.source) or application_id not in (None, info.application_id):
                     continue
                 text = f"{info.label} {info.name} {info.stream} {info.application_name} {item.get('application', '')}"
                 if all(t in text.lower().replace("_", " ") for t in terms):

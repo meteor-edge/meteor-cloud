@@ -173,12 +173,17 @@ export function RuleFormFields({
   form,
   onChange,
   isNew,
+  named,
+  onNamed,
   disabled,
 }: {
   organizationId: string;
   form: RuleForm;
   onChange: (form: RuleForm) => void;
   isNew: boolean;
+  /** The person named it. Until then a new rule is named after its conditions. */
+  named: boolean;
+  onNamed: () => void;
   disabled?: boolean;
 }) {
   const { token } = useAuth();
@@ -258,8 +263,10 @@ export function RuleFormFields({
       : undefined;
   // What the metric list cannot say: any app, or several streams.
   const byName = appSource && (!form.scope.application_id || form.streams.length !== 1);
-  // A new rule is named after its condition until the person names it.
-  const [named, setNamed] = useState(!isNew);
+  const [byNameOpen, setByNameOpen] = useState(false);
+  useEffect(() => {
+    if (byName) setByNameOpen(true); // it stays open while a stream name is typed
+  }, [byName]);
   const rawName = suggestedName(form, {});
   const goodName = suggestedName(form, known);
   useEffect(() => {
@@ -283,10 +290,14 @@ export function RuleFormFields({
     };
     const names = metric ? { ...known, [metric.field]: metric } : known;
     if (metric?.app) setPicked((current) => ({ ...current, [metric.field]: metric }));
-    onChange(named ? changed : { ...changed, name: suggestedName(changed, names) });
+    update(changed, names);
   }
 
-  const set = (over: Partial<RuleForm>) => onChange({ ...form, ...over });
+  function update(next: RuleForm, names = known) {
+    const renamed = !named && (next.conditions !== form.conditions || next.match !== form.match);
+    onChange(renamed ? { ...next, name: suggestedName(next, names) } : next);
+  }
+  const set = (over: Partial<RuleForm>) => update({ ...form, ...over });
   const setScope = (over: Partial<FormScope>) => set({ scope: { ...form.scope, ...over } });
   // A channel that was deleted still shows, so it can be cleared.
   const channels = integrations.data ?? [];
@@ -396,8 +407,8 @@ export function RuleFormFields({
         <p className="text-xs text-muted-foreground">
           {form.scope.type
             ? `Each device is checked on its own, and the alert names the device.${
-                check.data && form.scope.labels === undefined
-                  ? ` This is ${devicesText(check.data.devices_total)} now.`
+                checked && form.scope.labels === undefined
+                  ? ` This is ${devicesText(checked.devices_total)} now.`
                   : ""
               }`
             : "Choose first: the metrics and current values below are those of these devices."}
@@ -431,7 +442,10 @@ export function RuleFormFields({
             condition={condition}
             metrics={appSource && form.conditions.length > 1 ? [] : metrics.list}
             apps={apps}
-            known={known[condition.field]}
+            known={
+              known[condition.field] ??
+              (appSource ? { label: condition.field, unit: "" } : undefined)
+            }
             disabled={disabled}
             onChange={(next, metric) => changeCondition(index, next, metric)}
             onRemove={
@@ -513,7 +527,11 @@ export function RuleFormFields({
             </div>
           </div>
         </div>
-        <details className="text-sm" open={byName || undefined}>
+        <details
+          className="text-sm"
+          open={byNameOpen}
+          onToggle={(e) => setByNameOpen(e.currentTarget.open)}
+        >
           <summary className="cursor-pointer text-muted-foreground">
             Read an app stream by name
           </summary>
@@ -691,7 +709,7 @@ export function RuleFormFields({
             maxLength={200}
             disabled={disabled}
             onChange={(e) => {
-              setNamed(true);
+              onNamed();
               set({ name: e.target.value });
             }}
           />
