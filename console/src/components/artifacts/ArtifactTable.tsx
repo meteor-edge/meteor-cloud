@@ -1,4 +1,5 @@
 import { CopyPlus, Download, Rocket, Trash2 } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type { Artifact } from "@/api/fleet";
@@ -29,7 +30,7 @@ type ArtifactTableProps = {
   deviceTypeNames?: Map<string, string>;
   /** Set to let managers change which device types an artifact is for. */
   onEditDeviceTypes?: (artifact: Artifact) => void;
-  emptyMessage?: string;
+  emptyMessage?: ReactNode;
   /** Set to show each version's Deploys and a Deploy action. */
   organizationId?: string;
   /** Set to show how many devices have each version installed. */

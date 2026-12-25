@@ -29,6 +29,7 @@ import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LoadingRow } from "@/components/ui/loading";
 import { canDeleteDevices, canManageEnrollmentKeys, canManageFleet } from "@/lib/permissions";
 import { cn, formatDateTime, formatRelativeTime } from "@/lib/utils";
 
@@ -495,13 +496,7 @@ export function DevicesPage() {
             </tr>
           </thead>
           <tbody>
-            {devicesQuery.isLoading && (
-              <tr>
-                <td className="px-4 py-6 text-center text-muted-foreground" colSpan={7}>
-                  Loading devices…
-                </td>
-              </tr>
-            )}
+            {devicesQuery.isLoading && <LoadingRow colSpan={7} label="Loading devices…" />}
             {!devicesQuery.isLoading &&
               (devicesQuery.data?.items ?? []).map((device) => (
                 <tr key={device.id} className="border-b border-border">

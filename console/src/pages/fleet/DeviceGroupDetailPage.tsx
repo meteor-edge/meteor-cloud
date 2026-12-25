@@ -16,6 +16,7 @@ import { DeviceListTable } from "@/components/fleet/DeviceListTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { Tabs } from "@/components/ui/tabs";
 import { canManageDeviceGroups } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
@@ -54,7 +55,7 @@ export function DeviceGroupDetailPage() {
   );
 
   if (groupQuery.isLoading) {
-    return <p className="text-muted-foreground">Loading device group…</p>;
+    return <Loading label="Loading device group…" />;
   }
   if (!groupQuery.data) {
     return (

@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DeviceTypeIcon } from "@/components/fleet/DeviceTypeIcon";
+import { LoadingRow } from "@/components/ui/loading";
 import { typedDefaultName } from "@/lib/deviceNames";
 import { useDebounced } from "@/lib/useDebounced";
 import { formatDateTime } from "@/lib/utils";
@@ -388,7 +389,10 @@ export function PendingEnrollmentRequests({
                 )}
               </tr>
             ))}
-            {activeRequests.length === 0 && (
+            {requestsQuery.isLoading && (
+              <LoadingRow colSpan={canManage ? 9 : 7} label="Loading requests…" />
+            )}
+            {!requestsQuery.isLoading && activeRequests.length === 0 && (
               <tr>
                 <td
                   className="px-4 py-6 text-center text-muted-foreground"

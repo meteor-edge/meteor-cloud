@@ -47,6 +47,7 @@ import {
   publishablePorts,
   suggestedEndpointPort,
 } from "@/components/deployments/ports";
+import { Loading } from "@/components/ui/loading";
 import { agentCapabilities, supportsDeployKind } from "@/lib/agentCapabilities";
 import { skipsOsUpdate } from "@/lib/osUpdate";
 import { parseYamlObject, toYaml } from "@/lib/yaml";
@@ -897,9 +898,7 @@ export function DeployWizard({
                   onChange={(event) => setName(event.target.value)}
                 />
                 {sourceMissing && sourceArtifactQuery.isLoading && (
-                  <p className="text-sm text-muted-foreground">
-                    Loading the version of the earlier Deploy…
-                  </p>
+                  <Loading size="sm" label="Loading the version of the earlier Deploy…" />
                 )}
                 {sourceMissing && sourceArtifactQuery.isError && (
                   <p className="text-sm text-destructive">
@@ -1016,7 +1015,8 @@ export function DeployWizard({
                 <div>
                   <p className="text-sm font-medium">Device groups</p>
                   <div className="mt-2 max-h-40 space-y-2 overflow-y-auto rounded-md border border-border p-3">
-                    {groups.length === 0 && (
+                    {groupsQuery.isLoading && <Loading size="sm" label="Loading groups…" />}
+                    {!groupsQuery.isLoading && groups.length === 0 && (
                       <p className="text-sm text-muted-foreground">No groups yet.</p>
                     )}
                     {groups.map((group) => (
@@ -1100,7 +1100,7 @@ export function DeployWizard({
                 >
                   <p className="text-sm font-medium">What happens</p>
                   {previewQuery.isFetching && !preview && (
-                    <p className="text-sm text-muted-foreground">Checking the devices…</p>
+                    <Loading size="sm" label="Checking the devices…" />
                   )}
                   {previewQuery.isError && (
                     <p className="text-sm text-destructive">
