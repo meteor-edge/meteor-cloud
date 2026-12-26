@@ -304,9 +304,6 @@ class HubService:
         if app.web is None and (web or web_hostname or web_name):
             raise ValidationAppError("hub_app_has_no_web", f"{app.title} has no web page to give an address.")
         device = self._device(membership, device_id)
-        if not self.hub.entries[app.slug].listed and self._installed(device, app) is None:
-            # Unlisted by a platform admin: devices that run it keep it (settings, updates), no new ones.
-            raise ValidationAppError("hub_app_unlisted", f"{app.title} is no longer offered for new installs.")
         return self._install(
             actor,
             membership,
@@ -437,13 +434,7 @@ class HubService:
                 f"{app.title} on {device.name} came with a deployment to several devices. Roll that deployment "
                 "back on its page.",
             )
-        if self.hub.entries[app.slug].published:
-            # Held until the rollback commits, as for an install: a platform admin's remove waits.
-            locked = self.session.scalar(
-                select(HubPublishedApp.id).where(HubPublishedApp.slug == app.slug).with_for_update(read=True)
-            )
-            if locked is None:
-                raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
+        self._hold_published(device, app)
         version = previous.hub_version or ""
         result = self.deployments.rollback_deployment(
             actor=actor, organization_id=organization_id, deployment_id=deployment.id
@@ -572,13 +563,7 @@ class HubService:
         web_name: str | None = None,
     ) -> HubInstallResponse:
         organization_id = membership.organization_id
-        if self.hub.entries[app.slug].published:
-            # Held until the install commits, so a platform admin's remove waits and then sees it.
-            locked = self.session.scalar(
-                select(HubPublishedApp.id).where(HubPublishedApp.slug == app.slug).with_for_update(read=True)
-            )
-            if locked is None:
-                raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
+        self._hold_published(device, app)
         had_address = self._current_endpoint(device, app) is not None
         endpoint = self._web_endpoint(membership, app, device, web, web_hostname, web_name)
         self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
@@ -643,6 +628,7 @@ class HubService:
             # Each Deploy below commits, which lets go of the device: an uninstall may have come between.
             self._lock_device(device)
             if item is app:
+                self._hold_published(device, app)
                 there = {other.hub_app for other in self._hub_apps_on(device)}
                 if self._desired_deployment(device, app) != before or any(
                     helper.slug not in there for helper in order[:-1]
@@ -924,6 +910,20 @@ class HubService:
         """One install, rollback or uninstall of hub apps on a device at a time, until the next commit."""
         key = f"hub-install:{device.id}"
         self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+    def _hold_published(self, device: Device, app: HubApp) -> None:
+        """Keep a published app in the catalog until the next commit: a platform admin's unlist or
+        remove waits, and a remove then sees this device."""
+        if not self.hub.entries[app.slug].published:
+            return
+        listed = self.session.scalar(
+            select(HubPublishedApp.listed).where(HubPublishedApp.slug == app.slug).with_for_update(read=True)
+        )
+        if listed is None:
+            raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
+        if not listed and self._installed(device, app) is None:
+            # Unlisted by a platform admin: devices that run it keep it (settings, updates), no new ones.
+            raise ValidationAppError("hub_app_unlisted", f"{app.title} is no longer offered for new installs.")
 
     def _lock(self, device: Device, app: HubApp) -> DeviceSoftware | None:
         """Hold the device until this request commits, and read the app's desired state fresh."""

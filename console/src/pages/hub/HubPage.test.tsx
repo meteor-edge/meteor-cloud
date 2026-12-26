@@ -813,4 +813,14 @@ describe("apps published by platform admins", () => {
     await waitFor(() => expect(publishHubApp).toHaveBeenCalledWith("test-token", file));
     expect((await screen.findByRole("alert")).textContent).toContain("sha256 digest");
   });
+
+  it("says when the published apps cannot be loaded", async () => {
+    vi.mocked(getMyAccess).mockResolvedValue({ organizations: [], platform_admin: true });
+    vi.mocked(listPublishedHubApps).mockRejectedValueOnce(new Error("offline"));
+    renderAt("/organizations/org-1/hub");
+    expect((await screen.findByRole("alert")).textContent).toContain("offline");
+    vi.mocked(listPublishedHubApps).mockResolvedValue([]);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Nothing published yet.")).toBeTruthy();
+  });
 });

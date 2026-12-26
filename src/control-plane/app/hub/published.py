@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
 from app.hub.archive import read_archive, write_files
-from app.hub.catalog import CatalogError, HubApp, _read_app, app_folder, catalog, check_app
+from app.hub.catalog import PLATFORM_PREFIX, CatalogError, HubApp, _read_app, app_folder, catalog, check_app
 from app.hub.models import HubPublishedApp
 
 _cache_dir: Path | None = None
@@ -102,6 +102,14 @@ def check_upload(
     for service in app.stack.services:
         if service.platform_image and service.image not in own_images:
             problem(f"{service.name}: only shipped apps use images built with MeteorCloud")
+    if app.stack.meteorcloud:
+        problem("only the bridge sends to MeteorCloud with the bridge's identity (stack.meteorcloud)")
+    # Among them the logins of every app on the local broker, which are the broker's alone.
+    filled = [value for service in app.stack.services for value in service.environment.values()]
+    filled += [value for variant in app.variants for env in variant.environment.values() for value in env.values()]
+    filled += [files[entry.source].decode() for entry in app.stack.bundle if entry.template and entry.source in files]
+    if any("${" + PLATFORM_PREFIX in text for text in filled):
+        problem(f"only shipped apps get platform values (${{{PLATFORM_PREFIX}...}})")
     # Only the helpers, which no upload replaces: so no app can end up needing itself.
     helpers = [slug for slug, other in shipped.items() if other.hidden]
     for required in app.requires.apps:

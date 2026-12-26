@@ -157,8 +157,11 @@ export function InstalledHubApps({
   const [notice, setNotice] = useState<string | null>(null);
   const titles = Object.fromEntries(apps.map((app) => [app.slug, app.title]));
   const hidden = new Set(apps.filter((app) => app.hidden).map((app) => app.slug));
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
+  const refresh = () => {
+    // The platform admin's list counts the devices of each app.
+    void queryClient.invalidateQueries({ queryKey: ["hub-published"] });
+    return queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
+  };
 
   const update = useMutation({
     mutationFn: (item: HubInstalledApp) =>

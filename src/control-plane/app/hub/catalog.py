@@ -224,7 +224,7 @@ class HubApp(_Strict):
     title: str = Field(min_length=2, max_length=80)
     summary: str = Field(min_length=10, max_length=200)
     categories: list[str] = Field(min_length=1)
-    version: str = Field(pattern=r"^[0-9][0-9A-Za-z.+_-]*-[0-9]+$")
+    version: str = Field(pattern=r"^[0-9][0-9A-Za-z.+_-]*-[0-9]+$", max_length=64)
     maturity: Literal["stable", "beta"] = "beta"
     # Shown in the hub but installed only with another app (the broker, the bridge).
     hidden: bool = False
