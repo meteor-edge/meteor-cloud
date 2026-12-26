@@ -195,10 +195,18 @@ export function RuleEditorPage() {
     if (rule.data) load({ ...rule.data.definition, enabled: rule.data.enabled });
   }, [rule.data]);
 
-  function switchMode(next: "form" | "json") {
-    setLocalError("");
+  /** What was said about the definition before an edit does not hold after it. */
+  function clearChecks() {
     setProblems(null);
     setWarnings([]);
+    setPreview(null);
+    validate.reset();
+    previewing.reset();
+  }
+
+  function switchMode(next: "form" | "json") {
+    setLocalError("");
+    clearChecks();
     if (next === mode) return;
     if (next === "json") {
       setText(pretty(ordered(toDefinition(form))));
@@ -374,8 +382,7 @@ export function RuleEditorPage() {
             disabled={!canEdit}
             onChange={(next) => {
               setForm(next);
-              setProblems(null);
-              setWarnings([]);
+              clearChecks();
               setLocalError("");
             }}
           />
@@ -393,8 +400,7 @@ export function RuleEditorPage() {
               readOnly={!canEdit}
               onChange={(event) => {
                 setText(event.target.value);
-                setProblems(null);
-                setWarnings([]);
+                clearChecks();
               }}
             />
           </>

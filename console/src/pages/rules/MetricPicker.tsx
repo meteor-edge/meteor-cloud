@@ -53,7 +53,9 @@ function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boole
         limit: 200,
       }),
     enabled: Boolean(apps && open),
-    placeholderData: (previous) => previous,
+    // While someone types. Metrics of other devices or of another app are not offered.
+    placeholderData: (previous, query) =>
+      JSON.stringify(query?.queryKey[2]) === JSON.stringify(apps) ? previous : undefined,
     retry: false,
   });
   const loading =
@@ -191,7 +193,8 @@ export function MetricPicker({
   const shownPlace = filters ? place : "all"; // a filter that is not on screen hides nothing
   const term = words(search);
   const own: MetricOption[] = sources
-    ? [deviceItself(metrics)].filter((m) => matches(m, term))
+    ? // Not for one condition of several that read an app.
+      (apps?.only ? [] : [deviceItself(metrics)]).filter((m) => matches(m, term))
     : metrics
         .filter((m) => matches(m, term))
         // Metrics devices report come first.
