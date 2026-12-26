@@ -29,7 +29,7 @@ Prefix: `/api/v1/organizations/{organization_id}`. Every change is written to th
 | `POST` | `/rules/test` | `rule.read` | Run a definition over sample events (`{"definition", "events": [{"time", "data"}], "until"}`) in the engine with a virtual clock; every step comes back. Nothing is stored and no action runs |
 | `GET` | `/rules/metrics?search=` | `rule.read`, `device.read` | Metrics rules can use: name, unit, how many devices report each and the range of current readings |
 | `POST` | `/rules/live-devices` | `device.read` | Devices by their last readings (`conditions`, `match` `all`/`any`), connection, group, type and active alerts, with or without a rule. Readings older than `fresh_minutes` (5) do not match |
-| `POST` | `/rules/check` | `rule.read` + `device.read` | What a rule being written would do now: `{scope, streams, match, conditions: [{kind, field, function, window, operator, value, max}]}` gives `devices_total`, `devices_reporting`, `alerting` (null when stored values cannot tell), up to 5 `devices` over the limits, and per condition the `lowest` and `highest` device and `running_total`. Current device readings are the last ones each device sent, app metrics and time windows come from the stored history; readings older than an hour do not count |
+| `POST` | `/rules/check` | `rule.read` + `device.read` | What a rule being written would do now: `{scope, streams, match, conditions: [{kind, field, function, window, operator, value, max}]}` gives `devices_total`, `devices_reporting`, `alerting` (null when stored values cannot tell, or when app data does not reach the rule engine), up to 5 `devices` over the limits, and per condition the `lowest` and `highest` device and `running_total`. Current device readings are the last ones each device sent, app metrics and time windows come from the stored history; readings older than an hour do not count |
 | `GET` | `/rules/{id}/status?after=&limit=` | `rule.read` | The engine's state of the rule per device: phase, episode, last values, next timer |
 | `GET` | `/rules/{id}` | `rule.read` | One rule |
 | `PUT` | `/rules/{id}` | `rule.update` | Save a new version |
@@ -132,7 +132,7 @@ for all the rule's devices, and open one alert for them, named after them: `Hall
   returned and never logged. Messages (device and rule name, readings) are sent to
   Telegram's servers.
 - **Grouping**: email, Telegram and Slack messages wait 10 seconds, and all devices the
-  same rule fired (or resolved) for by then share one message: the count and the first 20
+  same version of a rule fired (or resolved) for by then share one message: the count and the first 20
   names, up to 1,000 devices. Devices under a silence are left out. Webhooks go to programs
   and stay one request per alert, and the alerts page always has one alert per device (one in all for devices as one).
 - Each channel is delivered and retried on its own: one that is down does not delay the
@@ -157,6 +157,8 @@ for all the rule's devices, and open one alert for them, named after them: `Hall
 - **Members limited to device groups** manage only rules whose scope is one of their
   groups or devices in them, and preview, acknowledge and silence only their devices. A
   silence without a device needs organization-wide access, or a rule on only their devices.
+  Such a silence stops holding messages when the rule gets devices of other groups. An alert
+  on chosen devices together shows only to members whose groups have all of them now.
 - **Duplicates.** The engine remembers the last 64 event ids per device and source (the
   device itself, or one application on it). An event that is redelivered after more than
   64 newer ones from the same source can count twice.

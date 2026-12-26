@@ -64,10 +64,13 @@ export function AppDataDownload({
   const [picked, setPicked] = useState<string[]>([]);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const stream = streams.find((s) => s.stream === streamName) ?? streams[0];
-  // The list refreshes under an open form: only what the stream still has counts.
+  const found = streams.find((s) => s.stream === streamName);
+  const stream = found ?? streams[0];
+  // The list refreshes under an open form: only what the stream still has counts, and
+  // another stream is the person's choice.
   const fields = picked.filter((f) => stream.fields.includes(f));
   const problem =
+    (found ? null : `${streamName} has no data in this range any more. Choose a stream.`) ??
     (edited ? windowProblem(from, to) : null) ??
     (fields.length === 0
       ? "Pick at least one metric."
@@ -180,24 +183,29 @@ export function AppDataDownload({
           onSubmit={onSubmit}
           className="absolute right-0 z-30 mt-2 w-80 max-w-[calc(100vw-5rem)] space-y-3 rounded-lg border border-border bg-[var(--dialog)] p-4 shadow-glow"
         >
-          {streams.length > 1 && (
+          {(streams.length > 1 || !found) && (
             <div>
               <Label htmlFor={`${id}-stream`}>Stream</Label>
               <select
                 id={`${id}-stream`}
-                value={stream.stream}
+                value={found?.stream ?? ""}
                 onChange={(event) =>
                   choose(streams.find((s) => s.stream === event.target.value) ?? stream)
                 }
                 className="mt-1 block h-9 w-full rounded-md border border-input bg-field px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
+                {!found && (
+                  <option value="" disabled>
+                    Choose a stream
+                  </option>
+                )}
                 {streams.map((s) => (
                   <option key={s.stream}>{s.stream}</option>
                 ))}
               </select>
             </div>
           )}
-          <fieldset>
+          <fieldset hidden={!found}>
             <legend className="text-sm font-medium">Metrics</legend>
             <div className="mt-1 max-h-40 space-y-1 overflow-y-auto rounded-md border border-border p-2">
               {(stream.metrics ?? stream.fields.map((name) => ({ name, label: name }))).map(

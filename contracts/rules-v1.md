@@ -59,15 +59,18 @@ the conditions read the average or the sum of the devices' latest values of each
 and there is one alert for all of them. Without it, every device is on its own.
 
 - The value is taken every 30 seconds. A device's latest value counts for 15 minutes, by
-  event time; a device without one is left out. When no device has one, the last outcome stands.
+  event time; a device without one is left out. When no device has a value of a field, the last
+  outcome of the comparisons on it stands.
 - A total of the first few devices would look too low, so a rule first waits until all its devices
   have reported, at most 15 minutes: when it is new, reads another stream or field, no worker ran
-  for 5 minutes, or no device had a value. Another limit does not make it wait.
+  for 5 minutes (then only reports from after that began count), or no device had a
+  value. Another limit does not make it wait.
+- Conditions are evaluated with each value, so a `duration` or a cooldown ends up to 30 seconds late.
 - Without any device in scope the alert resolves (`device_out_of_scope`).
 - Allowed: `comparison` with a number (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `between`),
   `aggregate` (`avg`, `min`, `max`; a window of at least 1 minute, over the
   combined value), `all`, `any`, `not`, `duration`. No `command` action and no `per_event` alerts.
-- Actions carry an empty `device_id` and `"combine": "average"|"total"`; in idempotency keys the
+- Actions carry an empty `device_id` and `"combine": "average"|"total"`, as it was when the alert opened; in idempotency keys the
   rule's id stands in for the device's. A rule test reads its sample events as the combined value.
 
 ## Condition nodes
@@ -89,7 +92,10 @@ one of the rule's sources only count for the absence nodes.
 
 Operators: `eq`, `ne` (number, string or boolean), `gt`, `gte`, `lt`, `lte`
 (number), `between` (`min` and `max`, inclusive), `in`, `not_in` (`values`, up to
-100), `exists`, `not_exists` (no value).
+100), `exists`, `not_exists` (no value). Where a number is compared or aggregated, a
+boolean in the event counts as 1 (`true`) or 0 (`false`). The stored metrics, and so the
+check in the rule form, do the same for applications; they leave out booleans in a
+device's own readings.
 
 Aggregate functions: `avg`, `min`, `max`, `sum`, `count`, `delta` (newest minus
 oldest sample in the window), `rate` (`delta` per second). Aggregates allow the

@@ -171,13 +171,15 @@ func TestClickHouseAppStreamsCaps(t *testing.T) {
 		batch = append(batch, appEvent(org, dev, app, "a", fmt.Sprintf("s%d", i), fmt.Sprintf("s%02d.x", i),
 			base.Add(time.Duration(i)*time.Second), `{"v":1}`))
 	}
-	wide := map[string]int{}
-	for i := 0; i < AppStreamFieldsMax+5; i++ {
-		wide[fmt.Sprintf("f%02d", i)] = i
+	// The widest stream is also the most recent. One event holds only some of its fields.
+	for from := 0; from < AppStreamFieldsMax+5; from += AppMetricsMaxFields {
+		wide := map[string]int{}
+		for i := from; i < min(from+AppMetricsMaxFields, AppStreamFieldsMax+5); i++ {
+			wide[fmt.Sprintf("f%03d", i)] = i
+		}
+		raw, _ := json.Marshal(wide)
+		batch = append(batch, appEvent(org, dev, app, "a", fmt.Sprintf("w%d", from), "wide.x", base.Add(time.Minute), string(raw)))
 	}
-	raw, _ := json.Marshal(wide)
-	// The widest stream is also the most recent.
-	batch = append(batch, appEvent(org, dev, app, "a", "w", "wide.x", base.Add(time.Minute), string(raw)))
 	if _, err := ch.InsertEvents(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +191,7 @@ func TestClickHouseAppStreamsCaps(t *testing.T) {
 		t.Fatalf("streams: %d more %d", len(res.Streams), res.MoreStreams)
 	}
 	w := res.Streams[0]
-	if w.Stream != "wide.x" || len(w.Fields) != AppStreamFieldsMax || w.MoreFields != 5 || w.Fields[0] != "f00" {
+	if w.Stream != "wide.x" || len(w.Fields) != AppStreamFieldsMax || w.MoreFields != 5 || w.Fields[0] != "f000" {
 		t.Fatalf("wide: %+v", w)
 	}
 	// The oldest streams are the ones left out.

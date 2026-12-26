@@ -5,6 +5,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,8 @@ type Transition struct {
 	At          time.Time          `json:"at"`
 	EventID     string             `json:"event_id,omitempty"`
 	Values      map[string]float64 `json:"values,omitempty"`
+	// combine is how the episode put its devices together, when the rule says otherwise now.
+	combine string
 }
 
 // ActionPayload is what the outbox carries to the dispatcher for one action.
@@ -345,7 +348,7 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 	var ids []string
 	for _, r := range cands {
 		if r.Combined() {
-			batch.Members = append(batch.Members, members(r, dev, ev, wall)...)
+			batch.Members = append(batch.Members, members(r, dev, ev, r.streamReference(cur, ev.Stream), wall)...)
 			continue
 		}
 		single = append(single, r)
@@ -433,10 +436,10 @@ func (e *Engine) reconcileVersion(st *state.RuleState, r *Rule, now time.Time) [
 	}
 	var out []Transition
 	if st.Phase == state.PhaseFiring {
-		out = append(out, Transition{Kind: TransitionResolved, Reason: ReasonUpdated, Episode: st.Episode, At: now})
+		out = append(out, Transition{Kind: TransitionResolved, Reason: ReasonUpdated, Episode: st.Episode, At: now, combine: st.Combine})
 	}
 	st.ConditionHash = r.Hash
-	st.Nodes = eval.State{}
+	st.Nodes, st.LastValues = eval.State{}, nil // they may be of devices the rule no longer covers
 	st.Phase, st.PhaseSince, st.ActiveAlerts, st.CooldownUntil = state.PhaseNormal, now, 0, time.Time{}
 	st.ActivatedAt = now
 	return out
@@ -528,7 +531,7 @@ func (e *Engine) countOutcome(out eval.Output) {
 // every event.
 func (e *Engine) planTimer(st *state.RuleState, out eval.Output, isTick bool, b *state.Batch) {
 	want := out.Deadline
-	if st.Phase == state.PhaseCooldown {
+	if st.Phase == state.PhaseCooldown && !combinedSubject(st.RuleID, st.DeviceID) {
 		want = minTime(want, st.CooldownUntil)
 	}
 	key := st.Key()
@@ -580,7 +583,7 @@ func (e *Engine) enqueue(b *state.Batch, ts []pending) {
 			body := ActionPayload{RuleID: p.rule.ID, RuleVersion: p.rule.Version, RuleName: p.rule.Def.Name,
 				OrganizationID: p.st.OrgID, DeviceID: p.st.DeviceID, Severity: sev, Transition: p.t, Action: a}
 			if combinedSubject(p.st.RuleID, p.st.DeviceID) {
-				body.DeviceID, body.Combine = "", p.rule.Def.Scope.Combine
+				body.DeviceID, body.Combine = "", cmp.Or(p.t.combine, p.rule.Def.Scope.Combine)
 			}
 			payload, _ := json.Marshal(body)
 			next := p.t.At

@@ -75,11 +75,13 @@ func (c *ClickHouse) migrateToV5(ctx context.Context) error {
 }
 
 const (
-	metricLatestFillJob = "metric_latest_fill"
-	// Weekly steps, like the partitions, back past the longest range the console
-	// offers (30 days). A step groups to one row per metric and device.
+	// Not the "metric_latest_fill" of a first version, which went back five weeks only:
+	// where that is done, the longer one still runs.
+	metricLatestFillJob = "metric_latest_fill_13w"
+	// Weekly steps, like the partitions, back past the 90 days that app data is kept
+	// by default. A step groups to one row per metric and device.
 	metricLatestFillStep  = 7 * 24 * time.Hour
-	metricLatestFillSteps = 5
+	metricLatestFillSteps = 13
 )
 
 // fillMetricLatest adds the metrics stored before the views existed, once, a week
@@ -92,9 +94,13 @@ func (c *ClickHouse) fillMetricLatest(ctx context.Context, now time.Time) error 
 	for step := range metricLatestFillSteps {
 		end := now.Add(-time.Duration(step) * metricLatestFillStep)
 		p := map[string]string{"start": chTime(end.Add(-metricLatestFillStep)), "end": chTime(end)}
+		where := " AND ts >= {start:DateTime64(6, 'UTC')}"
+		if step > 0 { // The newest step has no end: a device's clock may run ahead.
+			where += " AND ts < {end:DateTime64(6, 'UTC')}"
+		}
 		for _, source := range metricSources {
 			if err := c.exec(ctx, "INSERT INTO "+c.database+".metric_latest ("+metricLatestColumns+") "+
-				c.metricLatestSelect(source, " AND ts >= {start:DateTime64(6, 'UTC')} AND ts < {end:DateTime64(6, 'UTC')}"), p, nil); err != nil {
+				c.metricLatestSelect(source, where), p, nil); err != nil {
 				return fmt.Errorf("%s metrics before %s: %w", source, end.Format(time.RFC3339), err)
 			}
 		}
@@ -149,6 +155,14 @@ func (c *ClickHouse) MetricCatalog(ctx context.Context, q MetricCatalogQuery) (M
 	if q.DeviceIDs != nil {
 		where += " AND " + deviceFilter(params, q.DeviceIDs)
 	}
+	if q.Source != "" {
+		where += " AND source = {source:String}"
+		params["source"] = chString(q.Source)
+	}
+	if q.ApplicationID != "" {
+		where += " AND application_id = {app:String}"
+		params["app"] = chString(q.ApplicationID)
+	}
 	having := ""
 	for i, term := range q.Search {
 		p := fmt.Sprintf("term%d", i)
@@ -194,6 +208,5 @@ func (c *ClickHouse) MetricCatalog(ctx context.Context, q MetricCatalogQuery) (M
 // SearchTerms splits what a person typed into the terms MetricCatalogQuery
 // matches: "motor temp" and "motor_temp" both find motor_temp_c.
 func SearchTerms(s string) []string {
-	terms := strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '_' || r == '\t' })
-	return terms[:min(len(terms), 8)]
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '_' || r == '\t' })
 }

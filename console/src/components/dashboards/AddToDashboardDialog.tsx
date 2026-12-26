@@ -42,6 +42,8 @@ export function AddToDashboardDialog({
   const [choice, setChoice] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [filter, setFilter] = useState("");
+  // Made once: a second try after a lost answer finds this panel if it was saved after all.
+  const [panels] = useState(() => panelsFor([metric]));
   const dashboards = useQuery({
     queryKey: ["dashboards", organizationId, token],
     queryFn: () => listDashboards(token, organizationId),
@@ -51,8 +53,9 @@ export function AddToDashboardDialog({
   const target = choice ?? (dashboards.data && rows.length === 0 ? NEW : "");
 
   const add = useMutation({
+    // Offline it fails at once instead of waiting: the dialog cannot be closed meanwhile.
+    networkMode: "always",
     mutationFn: async () => {
-      const panels = panelsFor([metric]);
       if (target === NEW) {
         return createDashboard(token, organizationId, {
           name: name.trim(),
@@ -64,6 +67,7 @@ export function AddToDashboardDialog({
       }
       const append = async () => {
         const current = await getDashboard(token, organizationId, target);
+        if (current.panels.some((panel) => panel.id === panels[0].id)) return current;
         return updateDashboard(token, organizationId, target, {
           name: current.name,
           panels: [...current.panels, ...panels],
@@ -81,7 +85,8 @@ export function AddToDashboardDialog({
         throw error;
       }
     },
-    onSuccess: () => {
+    // Also after an error: the answer may be what got lost, not the new dashboard.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["dashboards", organizationId] });
       void queryClient.invalidateQueries({ queryKey: ["dashboard", organizationId] });
     },
@@ -93,11 +98,21 @@ export function AddToDashboardDialog({
   }
   const ready = target === NEW ? name.trim() !== "" : target !== "";
 
+  // Not while it saves: closed, it would go on without showing how it ended.
+  const close = () => {
+    if (!add.isPending) onClose();
+  };
+  const metricName = (
+    <span className="block truncate" title={label}>
+      {label}
+    </span>
+  );
+
   if (add.data) {
     return (
-      <Dialog title="Added to dashboard" onClose={onClose}>
-        <p className="text-sm">
-          {label} is now on <span className="font-medium">{add.data.name}</span>.
+      <Dialog title="Added to dashboard" description={metricName} onClose={onClose}>
+        <p className="truncate text-sm" title={add.data.name}>
+          Now on <span className="font-medium">{add.data.name}</span>
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
@@ -116,7 +131,7 @@ export function AddToDashboardDialog({
   }
 
   return (
-    <Dialog title={`Add ${label} to a dashboard`} onClose={onClose}>
+    <Dialog title="Add to a dashboard" description={metricName} onClose={close}>
       <form className="space-y-4" onSubmit={onSubmit}>
         {dashboards.isLoading && <Loading size="sm" />}
         {rows.length > 8 && (
@@ -197,11 +212,11 @@ export function AddToDashboardDialog({
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="secondary" disabled={add.isPending} onClick={close}>
             Cancel
           </Button>
           <Button type="submit" disabled={!ready || add.isPending}>
-            Add
+            {add.isPending ? "Adding…" : "Add"}
           </Button>
         </div>
       </form>

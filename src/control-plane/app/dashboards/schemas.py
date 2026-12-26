@@ -218,18 +218,25 @@ class PanelDevice(BaseModel):
 class PanelMetric(BaseModel):
     label: str
     unit: str
+    # The unit as far as it is known, whatever the panel shows: decides what may be added up or share an axis.
+    base_unit: str = ""
     application_name: str
+    devices: int = 0  # with a value of this metric
     # Several devices as one: how, and the devices with the highest and the lowest newest value.
     aggregate: Aggregate | None = None
     highest: PanelDevice | None = None
     lowest: PanelDevice | None = None
 
 
+class PanelPoint(TelemetryPoint):
+    devices: int | None = None  # several as one: how many count here, quiet ones too
+
+
 class PanelSeries(BaseModel):
     metric: int  # index in metrics
     device_id: uuid.UUID | None  # None: all devices combined
     device_name: str
-    points: list[TelemetryPoint]
+    points: list[PanelPoint]
 
 
 class PanelValue(BaseModel):

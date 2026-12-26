@@ -85,6 +85,7 @@ const panelData = (over: Partial<api.PanelData> = {}): api.PanelData => ({
       label: "Temp",
       unit: "°C",
       application_name: "Heating app",
+      devices: 1,
       aggregate: null,
       highest: null,
       lowest: null,
@@ -294,6 +295,41 @@ describe("DashboardPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("says when a panel leaves devices out", async () => {
+    vi.mocked(api.getPanelData).mockResolvedValue(
+      panelData({ devices_total: 5010, devices_reporting: 5000, devices_shown: 5000 }),
+    );
+    open(path);
+    expect(
+      await screen.findByText("10 more left out: a panel covers 5000 at most"),
+    ).toBeInTheDocument();
+  });
+
+  it("loads a dashboard that failed again on refresh", async () => {
+    vi.mocked(api.getDashboard).mockRejectedValueOnce(new Error("offline"));
+    open(path);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh dashboard" }));
+    expect(await screen.findByRole("region", { name: "Temp" })).toBeInTheDocument();
+  });
+
+  it("says when the open dashboard can no longer be loaded", async () => {
+    open(path);
+    await screen.findByRole("region", { name: "Temp" });
+    vi.mocked(api.getDashboard).mockRejectedValue(new ApiError(404, "not_found", "It is gone."));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh dashboard" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("It is gone.");
+  });
+
+  it("offers no download of a panel that is refused now", async () => {
+    open(path);
+    expect(await screen.findByRole("button", { name: "Download Temp as CSV" })).toBeInTheDocument();
+    vi.mocked(api.getPanelData).mockRejectedValue(new ApiError(403, "forbidden", "No access."));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh dashboard" }));
+    expect(await screen.findByText("No access.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download Temp as CSV" })).not.toBeInTheDocument();
+  });
+
   it("shows the newest value as a big number", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue(
       dashboard({ panels: [panel({ type: "number" })] }),
@@ -306,6 +342,7 @@ describe("DashboardPage", () => {
             label: "Temp",
             unit: "°C",
             application_name: "",
+            devices: 3,
             aggregate: "average",
             highest: null,
             lowest: null,
@@ -321,6 +358,25 @@ describe("DashboardPage", () => {
     expect(screen.getByText("Average of 3 devices")).toBeInTheDocument();
   });
 
+  it("counts the devices of each metric by itself", async () => {
+    const [metric] = panelData({}).metrics;
+    vi.mocked(api.getPanelData).mockResolvedValue(
+      panelData({
+        metrics: [
+          { ...metric, label: "Power", aggregate: "total", devices: 1 },
+          { ...metric, label: "Energy", aggregate: "total", devices: 2 },
+        ],
+        devices_total: 2,
+        devices_reporting: 2,
+        devices_shown: 2,
+      }),
+    );
+    open(path);
+    expect(
+      await screen.findByText(/Power: Total of 1 device · Energy: Total of 2 devices/),
+    ).toBeInTheDocument();
+  });
+
   it("shows a group as one, and leads to the devices that stand out", async () => {
     vi.mocked(api.getPanelData).mockResolvedValue(
       panelData({
@@ -329,6 +385,7 @@ describe("DashboardPage", () => {
             label: "Power",
             unit: "kW",
             application_name: "",
+            devices: 12,
             aggregate: "total",
             highest: { device_id: "dev-2", device_name: "pump-2", value: 7 },
             lowest: { device_id: "dev-1", device_name: "pump-1", value: 1.5 },

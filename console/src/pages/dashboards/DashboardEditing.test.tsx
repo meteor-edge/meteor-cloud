@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as api from "@/api/dashboards";
@@ -83,7 +83,10 @@ function open(path: string) {
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
       <MemoryRouter initialEntries={[`/organizations/org-1/dashboards${path}`]}>
+        <Link to="/elsewhere">Menu link</Link>
+        <Link to="/organizations/org-1/dashboards/dash-2">Other dashboard</Link>
         <Routes>
+          <Route path="/elsewhere" element={<p>Elsewhere</p>} />
           <Route path="/organizations/:organizationId/dashboards" element={<DashboardsPage />} />
           <Route
             path="/organizations/:organizationId/dashboards/:dashboardId"
@@ -126,6 +129,7 @@ beforeEach(() => {
         label: "Metric",
         unit: "",
         application_name: "",
+        devices: 0,
         aggregate: null,
         highest: null,
         lowest: null,
@@ -196,6 +200,82 @@ describe("editing a dashboard", () => {
     click("Cancel");
     expect(window.confirm).toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  });
+
+  it("asks before a link anywhere drops changes", async () => {
+    vi.mocked(window.confirm).mockReturnValue(false);
+    open("/dash-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    click("Remove First");
+    fireEvent.click(screen.getByRole("link", { name: "Menu link" }));
+    expect(window.confirm).toHaveBeenCalledWith("Leave without saving your changes?");
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    vi.mocked(window.confirm).mockReturnValue(true);
+    fireEvent.click(screen.getByRole("link", { name: "Menu link" }));
+    expect(await screen.findByText("Elsewhere")).toBeInTheDocument();
+  });
+
+  it("does not carry edits over to another dashboard", async () => {
+    open("/dash-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    click("Remove First");
+    vi.mocked(api.getDashboard).mockResolvedValue({ ...stored, id: "dash-2", name: "Cooling" });
+    fireEvent.click(screen.getByRole("link", { name: "Other dashboard" }));
+    expect(await screen.findByRole("heading", { name: "Cooling" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  });
+
+  it("keeps what is changed while a save runs", async () => {
+    let finish = () => {};
+    vi.mocked(api.updateDashboard).mockImplementationOnce(
+      (_t, _o, _id, body) =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ...stored, ...body, version: 5 });
+        }),
+    );
+    open("/dash-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    click("Remove First");
+    click("Save");
+    await waitFor(() => expect(api.updateDashboard).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Dashboard name"), { target: { value: "Boilers" } });
+    finish();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    click("Save");
+    await screen.findByRole("heading", { name: "Boilers" });
+    expect(vi.mocked(api.updateDashboard).mock.calls[1][3]).toMatchObject({
+      name: "Boilers",
+      version: 5,
+    });
+  });
+
+  it("keeps the changes when the newest version cannot be loaded", async () => {
+    vi.mocked(api.updateDashboard).mockRejectedValue(
+      new ApiError(409, "dashboard_changed", "Changed."),
+    );
+    open("/dash-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    click("Remove First");
+    click("Save");
+    const load = await screen.findByRole("button", { name: "Load the newest version" });
+    vi.mocked(api.getDashboard).mockRejectedValue(new ApiError(503, "down", "Try later."));
+    fireEvent.click(load);
+    expect(await screen.findByText("Try later.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load the newest version" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove First" })).not.toBeInTheDocument();
+  });
+
+  it("can show a panel without a unit", async () => {
+    open("/dash-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    click("Edit First");
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.click(dialog.getByLabelText("No unit"));
+    click("Done", dialog);
+    click("Save");
+    await waitFor(() =>
+      expect(vi.mocked(api.updateDashboard).mock.calls[0][3].panels[0].unit).toBe(""),
+    );
   });
 
   it("never overwrites what someone else saved meanwhile", async () => {
@@ -338,6 +418,29 @@ describe("a new dashboard", () => {
     // Disk use is stored once a day: it belongs in the table, never in a line.
     const disk = body.panels.filter((p) => p.metrics.some((m) => m.name === "disk_percent"));
     expect(disk.map((p) => p.type)).toEqual(["table"]);
+  });
+
+  it("does not open after its dialog was closed", async () => {
+    let finish = () => {};
+    vi.mocked(api.createDashboard).mockImplementationOnce(
+      (_t, _o, body) =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ...stored, ...body });
+        }),
+    );
+    open("?new=1");
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("radio", { name: /^Empty/ }));
+    fireEvent.change(dialog.getByLabelText("Name"), { target: { value: "Late" } });
+    click("Create dashboard", dialog);
+    await waitFor(() => expect(api.createDashboard).toHaveBeenCalled());
+    click("Cancel", dialog);
+    const lists = vi.mocked(api.listDashboards).mock.calls.length;
+    finish();
+    await waitFor(() =>
+      expect(vi.mocked(api.listDashboards).mock.calls.length).toBeGreaterThan(lists),
+    );
+    expect(api.getDashboard).not.toHaveBeenCalled();
   });
 
   it("starts empty, ready to edit", async () => {

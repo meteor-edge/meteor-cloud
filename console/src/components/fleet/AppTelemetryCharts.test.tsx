@@ -230,6 +230,81 @@ describe("AppTelemetryCharts", () => {
     expect(screen.getByRole("button", { name: /^Soc/ })).toBeVisible();
   });
 
+  it("shows nothing any more when the server now refuses", async () => {
+    answer([stream()]);
+    renderCharts();
+    await screen.findByRole("button", { name: /^Soc/ });
+    vi.mocked(appApi.getDeviceAppStreams).mockRejectedValue(new ApiError(403, "x", "No access."));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh app data" }));
+    expect(await screen.findByText("No access.")).toBeInTheDocument();
+    // It does not come back with the next failure either.
+    vi.mocked(appApi.getDeviceAppStreams).mockRejectedValue(new ApiError(502, "x", "No answer."));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh app data" }));
+    await waitFor(() => expect(appApi.getDeviceAppStreams).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole("button", { name: /^Soc/ })).not.toBeInTheDocument();
+  });
+
+  it("says so when an empty list could not be refreshed", async () => {
+    answer([]);
+    renderCharts();
+    await screen.findByText("No app data in this range.");
+    vi.mocked(appApi.getDeviceAppStreams).mockRejectedValue(new ApiError(502, "x", "No answer."));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh app data" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/No answer./);
+    expect(screen.getByText("No app data in this range.")).toBeInTheDocument();
+  });
+
+  it("takes the chart's newest value when the list is older, and no peak from after the end", async () => {
+    const minute = (n: number) => new Date(Date.parse(start) + n * 60_000).toISOString();
+    answer([
+      stream({
+        metrics: [
+          metric("old", { label: "Old", value: 10, at: minute(0) }),
+          metric("just", { label: "Just", value: 95, at: minute(60.5) }),
+          metric("ahead", { label: "Ahead", value: 500, at: minute(65) }),
+        ],
+      }),
+    ]);
+    renderCharts();
+    fireEvent.click(await screen.findByRole("button", { name: /^Old/ }));
+    expect(await screen.findByRole("img", { name: /^Old .*latest 87.*, peak 88/ })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /^Just/ }));
+    expect(await screen.findByRole("img", { name: /^Just .*latest 95.*, peak 95/ })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /^Ahead/ }));
+    expect(
+      await screen.findByRole("img", { name: /^Ahead .*latest 500.*, peak 88/ }),
+    ).toBeVisible();
+  });
+
+  it("does not swap the stream of an open download form, and keeps an error through a search", async () => {
+    answer([
+      stream(),
+      stream({ stream: "energy.alerts", fields: ["soc_percent"], metrics: [metrics[0]] }),
+    ]);
+    renderCharts();
+    fireEvent.click(await screen.findByRole("button", { name: "Download CSV of Energy monitor" }));
+    expect(screen.getByLabelText("Stream")).toHaveValue("energy.metrics");
+    answer([stream({ stream: "energy.alerts", fields: ["soc_percent"], metrics: [metrics[0]] })]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh app data" }));
+    expect(
+      await screen.findByText(/energy.metrics has no data in this range any more/),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Stream"), { target: { value: "energy.alerts" } });
+
+    let refuse: (error: Error) => void = () => {};
+    vi.mocked(appApi.downloadDeviceAppTelemetryCsv).mockReturnValueOnce(
+      new Promise((_, reject) => (refuse = reject)),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    fireEvent.mouseDown(document.body);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "voltage" } });
+    expect(screen.queryByRole("region", { name: "Energy monitor" })).not.toBeInTheDocument();
+    refuse(new ApiError(413, "too_many_rows", "Pick a shorter range."));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+    expect(await screen.findByText("Pick a shorter range.")).toBeVisible();
+  });
+
   it("explains an empty device", async () => {
     vi.mocked(appApi.getDeviceAppStreams).mockResolvedValue({
       device_id: "dev",
@@ -487,6 +562,32 @@ describe("adding a chart to a dashboard", () => {
         panels: [expect.objectContaining({ metrics: [soc], type: "line" })],
       }),
     );
+  });
+
+  it("stays open while it saves, and a second try after a lost answer adds no second panel", async () => {
+    vi.mocked(dashboardsApi.listDashboards).mockResolvedValue([
+      { id: "dash-1", name: "Energy", panel_count: 1, updated_at: start, updated_by_name: null },
+    ]);
+    let stored = dashboard;
+    let lose: (error: Error) => void = () => {};
+    vi.mocked(dashboardsApi.getDashboard).mockImplementation(async () => stored);
+    vi.mocked(dashboardsApi.updateDashboard).mockImplementation((_token, _org, _id, body) => {
+      stored = { ...stored, ...body, version: 4 };
+      return new Promise((_, reject) => (lose = reject));
+    });
+    renderCharts(true);
+    await add();
+    fireEvent.click(await screen.findByRole("radio", { name: /Energy/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(dashboardsApi.updateDashboard).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    lose(new Error("connection lost"));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("link", { name: "Open dashboard" })).toBeInTheDocument();
+    expect(dashboardsApi.updateDashboard).toHaveBeenCalledTimes(1);
   });
 
   it("makes a new dashboard when there is none", async () => {

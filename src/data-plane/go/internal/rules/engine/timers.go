@@ -128,6 +128,9 @@ func (e *Engine) tick(ctx context.Context, t state.Timer) error {
 	if okRule && r.Combined() && rs.watches(r, t.DeviceID) {
 		return e.tickCombined(ctx, rs, r, st, t)
 	}
+	if okRule && st != nil && st.RuleVersion > r.Version {
+		return ErrStale // the lease expires and a later pass has the newer snapshot
+	}
 	if !okRule || !okDev || !rs.watches(r, dev.ID) {
 		// Rule gone or device out of scope: reconciliation resolves and removes state.
 		b := &state.Batch{TimersClear: []state.Key{key}}
@@ -143,9 +146,6 @@ func (e *Engine) tick(ctx context.Context, t state.Timer) error {
 	if err != nil {
 		e.metrics.StateErrors.WithLabelValues("load").Inc()
 		return err
-	}
-	if st != nil && st.RuleVersion > r.Version {
-		return ErrStale // the lease expires and a later pass has the newer snapshot
 	}
 	if app := r.Def.Scope.ApplicationID; app != "" && st != nil && !st.Retired() && st.ConditionHash != r.Hash &&
 		(cur == nil || (cur.Apps[app] == nil && len(cur.Apps) < state.MaxApps)) {
@@ -205,7 +205,7 @@ func (e *Engine) retire(ctx context.Context, st *state.RuleState, r *Rule, reaso
 	}
 	var ps []pending
 	if st.Phase == state.PhaseFiring {
-		t := Transition{Kind: TransitionResolved, Reason: reason, Episode: st.Episode, At: e.clock.Now()}
+		t := Transition{Kind: TransitionResolved, Reason: reason, Episode: st.Episode, At: e.clock.Now(), combine: st.Combine}
 		if r == nil {
 			// The rule is gone from the snapshot: only the alert action can still run,
 			// so the open alert is closed in the control plane.
@@ -247,10 +247,10 @@ func (e *Engine) Reconcile(ctx context.Context, cur *RuleSet) error {
 			switch {
 			case !exists:
 				return e.retireLocked(ctx, st, nil, ReasonRemoved)
-			case !cur.watches(r, st.DeviceID):
-				return e.retireLocked(ctx, st, r, outOfScope(r, st.DeviceID))
 			case st.RuleVersion > r.Version:
 				return nil // another worker has a newer snapshot
+			case !cur.watches(r, st.DeviceID):
+				return e.retireLocked(ctx, st, r, outOfScope(r, st.DeviceID))
 			case st.ConditionHash != r.Hash:
 				return e.Tick(ctx, state.Timer{RuleID: st.RuleID, DeviceID: st.DeviceID, OrgID: st.OrgID, Due: e.clock.Now()})
 			}
@@ -293,6 +293,9 @@ func (e *Engine) retireLocked(ctx context.Context, st *state.RuleState, r *Rule,
 		fresh := states[st.RuleID]
 		if fresh == nil || fresh.Retired() {
 			return nil // another worker retired it
+		}
+		if r != nil && fresh.RuleVersion > r.Version {
+			return nil // or evaluated it with a newer snapshot
 		}
 		st = fresh
 	}

@@ -26,6 +26,9 @@ export type AppMetrics = {
   only?: { application_id: string; streams: string[] };
 };
 
+/** The app data a rule reads already. Without an application: any app that uses the streams. */
+export type ReadsApp = { application_id?: string; streams: string[] };
+
 const words = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
 const matches = (m: MetricOption, search: string[]) => {
   const text =
@@ -50,7 +53,9 @@ function useAppMetrics(apps: AppMetrics | undefined, search: string, open: boole
         limit: 200,
       }),
     enabled: Boolean(apps && open),
-    placeholderData: (previous) => previous,
+    // While someone types. Metrics of other devices or of another app are not offered.
+    placeholderData: (previous, query) =>
+      JSON.stringify(query?.queryKey[2]) === JSON.stringify(apps) ? previous : undefined,
     retry: false,
   });
   const loading =
@@ -139,6 +144,7 @@ export function MetricPicker({
   source,
   sourceTitle = source,
   sources,
+  reads,
   note,
   onChange,
   label,
@@ -156,6 +162,8 @@ export function MetricPicker({
   sourceTitle?: string;
   /** Pick where data comes from (the device or an app's stream) instead of one number. */
   sources?: boolean;
+  /** A typed name is a field of this app data, whatever else has the same name. */
+  reads?: ReadsApp;
   /** Why something may be missing from the list. */
   note?: string;
   onChange: (field: string, metric?: MetricOption) => void;
@@ -185,7 +193,8 @@ export function MetricPicker({
   const shownPlace = filters ? place : "all"; // a filter that is not on screen hides nothing
   const term = words(search);
   const own: MetricOption[] = sources
-    ? [deviceItself(metrics)].filter((m) => matches(m, term))
+    ? // Not for one condition of several that read an app.
+      (apps?.only ? [] : [deviceItself(metrics)]).filter((m) => matches(m, term))
     : metrics
         .filter((m) => matches(m, term))
         // Metrics devices report come first.
@@ -227,7 +236,14 @@ export function MetricPicker({
     shownPlace === "all" &&
     FIELD.test(custom) &&
     !appMetrics.loading &&
-    !found.some((m) => m.field === custom);
+    !found.some(
+      ({ field, app }) =>
+        field === custom &&
+        (!reads ||
+          (app &&
+            reads.streams.includes(app.stream) &&
+            [undefined, app.application_id].includes(reads.application_id))),
+    );
   // The marked option stays marked when others arrive around it.
   const cursor = Math.max(
     0,
@@ -424,7 +440,10 @@ export function MetricPicker({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(custom)}
               >
-                Not listed yet? Use the name <code>{custom}</code>
+                <span className="block truncate" title={reads && source ? sourceTitle : undefined}>
+                  Not listed yet? Use the name <code>{custom}</code>
+                  {reads && source && ` of ${source}`}
+                </span>
               </li>
             )}
             {appMetrics.loading && (

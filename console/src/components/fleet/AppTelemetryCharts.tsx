@@ -32,6 +32,27 @@ function errorText(error: unknown): string {
   return "App data is unavailable right now.";
 }
 
+type Refused = { refused: ApiError };
+
+/** A "no" of the server is an answer too: it takes the place of the data from before. */
+async function orRefused<T extends object>(answer: Promise<T>): Promise<T | Refused> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+      return { refused: error };
+    }
+    throw error;
+  }
+}
+
+function read<T extends object>(query: { data: T | Refused | undefined; error: unknown }) {
+  const { data, error } = query;
+  return data && "refused" in data
+    ? { data: undefined, error: data.refused }
+    : { data: data as T | undefined, error };
+}
+
 const exactTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : undefined);
 
 /** What is on screen stays there when a refresh fails, but says so. */
@@ -72,20 +93,20 @@ function MetricDetail({
       token,
     ],
     queryFn: () =>
-      getDeviceAppTelemetry(token, organizationId, deviceId, {
-        applicationId: stream.application_id,
-        stream: stream.stream,
-        fields: [name],
-        range,
-      }),
+      orRefused(
+        getDeviceAppTelemetry(token, organizationId, deviceId, {
+          applicationId: stream.application_id,
+          stream: stream.stream,
+          fields: [name],
+          range,
+        }),
+      ),
     refetchInterval: 60_000, // like the list, so that both tell the same
     retry,
   });
   if (query.isLoading) return <Loading size="sm" />;
-  if (!query.data) {
-    return <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>;
-  }
-  const { data } = query;
+  const { data, error } = read(query);
+  if (!data) return <p className="text-sm text-muted-foreground">{errorText(error)}</p>;
   const series = data.series.find((s) => s.name === name) ?? { name, points: [] };
   // A unit such as kW stands apart from the number, % and °C do not.
   const unit = /^[a-z]/i.test(row.unit) ? ` ${row.unit}` : row.unit;
@@ -99,7 +120,7 @@ function MetricDetail({
         end={data.end}
         bucketSeconds={data.bucket_seconds}
         range={range}
-        current={row.value}
+        current={row.value !== null && row.at ? { value: row.value, at: row.at } : null}
       />
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild size="sm" variant="secondary">
@@ -198,7 +219,7 @@ export function AppTelemetryCharts({
   const [search, setSearch] = useState("");
   const query = useQuery({
     queryKey: ["device-app-streams", organizationId, deviceId, range, token],
-    queryFn: () => getDeviceAppStreams(token, organizationId, deviceId, range),
+    queryFn: () => orRefused(getDeviceAppStreams(token, organizationId, deviceId, range)),
     // The list carries the newest values.
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
@@ -213,9 +234,10 @@ export function AppTelemetryCharts({
       }),
     ]),
   );
-  const data = query.data;
+  const { data, error } = read(query);
   const groups = useMemo(() => appGroups(data?.streams ?? []), [data]);
   const shown = useMemo(() => searchGroups(groups, search), [groups, search]);
+  const matching = new Map(shown.map((group) => [group.id, group.rows]));
   const count = (list: AppGroup[]) => list.reduce((n, group) => n + group.rows.length, 0);
   const total = count(groups);
   const found = count(shown);
@@ -262,9 +284,10 @@ export function AppTelemetryCharts({
       {query.isLoading ? (
         <Loading size="sm" label="Loading app data…" />
       ) : !data ? (
-        <p className="text-sm text-muted-foreground">{errorText(query.error)}</p>
+        <p className="text-sm text-muted-foreground">{errorText(error)}</p>
       ) : groups.length === 0 ? (
         <div className="space-y-1 text-sm text-muted-foreground">
+          {query.isError && <RefreshProblem error={query.error} />}
           <p>No app data in this range.</p>
           <p>
             Apps deployed to this device can publish numbers with the SDK, for example{" "}
@@ -305,8 +328,14 @@ export function AppTelemetryCharts({
               {data.more_streams > 0 && " Older streams are not searched."}
             </p>
           )}
-          {shown.map((group) => (
-            <section key={group.id} aria-label={group.name} className="space-y-2">
+          {/* Hidden, not gone: a download that runs keeps its place to say what went wrong. */}
+          {groups.map((group) => (
+            <section
+              key={group.id}
+              aria-label={group.name}
+              className="space-y-2"
+              hidden={!matching.has(group.id)}
+            >
               <header className="flex items-center justify-between gap-3">
                 <h3 className="flex min-w-0 items-baseline gap-2 text-sm font-semibold text-foreground">
                   <span className="truncate" title={group.name}>
@@ -330,7 +359,7 @@ export function AppTelemetryCharts({
                 />
               </header>
               <ul className="divide-y divide-border rounded-xl border border-border bg-field/40">
-                {group.rows.map((row) => (
+                {(matching.get(group.id) ?? []).map((row) => (
                   <MetricRow
                     key={row.key}
                     row={row}

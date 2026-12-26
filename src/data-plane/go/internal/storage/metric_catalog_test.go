@@ -40,8 +40,8 @@ func TestSearchTerms(t *testing.T) {
 	if got := fmt.Sprint(SearchTerms("  motor_temp  c ")); got != "[motor temp c]" {
 		t.Fatal(got)
 	}
-	if got := SearchTerms("a b c d e f g h i j"); len(got) != 8 {
-		t.Fatalf("terms are capped: %v", got)
+	if got := SearchTerms("a b c d e f g h i j"); len(got) != 10 {
+		t.Fatalf("every word counts: %v", got)
 	}
 }
 
@@ -73,6 +73,19 @@ func TestClickHouseMetricCatalog(t *testing.T) {
 	if len(got) != 5 || res.More != 0 {
 		t.Fatalf("catalog: %+v", res)
 	}
+	for _, m := range res.Metrics {
+		q := q
+		q.Source, q.ApplicationID = m.Source, m.ApplicationID
+		some, err := QueryMetricCatalog(ctx, ch, q)
+		if err != nil || len(some.Metrics) == 0 || len(some.Metrics) == len(res.Metrics) {
+			t.Fatalf("only %s %q: %+v %v", m.Source, m.ApplicationID, some, err)
+		}
+		for _, s := range some.Metrics {
+			if s.Source != m.Source || (m.ApplicationID != "" && s.ApplicationID != m.ApplicationID) {
+				t.Fatalf("only %s %q: %+v", m.Source, m.ApplicationID, s)
+			}
+		}
+	}
 	temp := got["app/"+appA+"/press.metrics/motor_temp_c"]
 	if temp.Devices != 2 || temp.Application != "press" || !temp.LastSeen.Equal(now.Add(-time.Hour)) {
 		t.Fatalf("motor temp: %+v", temp)
@@ -87,6 +100,10 @@ func TestClickHouseMetricCatalog(t *testing.T) {
 	q.Search = SearchTerms("MOTOR temp press")
 	if res, err = QueryMetricCatalog(ctx, ch, q); err != nil || len(res.Metrics) != 2 {
 		t.Fatalf("search covers name and stream: %+v %v", res, err)
+	}
+	q.Search = SearchTerms("m o t o r t e m p missing")
+	if res, err = QueryMetricCatalog(ctx, ch, q); err != nil || len(res.Metrics) != 0 {
+		t.Fatalf("every word must match: %+v %v", res, err)
 	}
 	q.Search = SearchTerms("drill")
 	if res, _ = QueryMetricCatalog(ctx, ch, q); len(res.Metrics) != 1 || res.Metrics[0].ApplicationID != appB {
@@ -127,8 +144,9 @@ func TestClickHouseMetricLatestUpgradeAndExpiry(t *testing.T) {
 	org, dev, app := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	now := time.Now().UTC().Truncate(time.Second)
 	if _, err := ch.InsertEvents(ctx, []*envelope.Event{
-		appEvent(org, dev, app, "press", "old", "press.metrics", now.Add(-20*24*time.Hour), `{"rpm":1}`),
+		appEvent(org, dev, app, "press", "old", "press.metrics", now.Add(-80*24*time.Hour), `{"rpm":1}`),
 		deviceSnapshot(org, dev, "s-old", now.Add(-3*24*time.Hour), `{"cpu_percent":5}`),
+		deviceSnapshot(org, dev, "s-ahead", now.Add(4*time.Minute), `{"clock_ahead":1}`),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +154,7 @@ func TestClickHouseMetricLatestUpgradeAndExpiry(t *testing.T) {
 	if v, err := again.schemaVersion(ctx); err != nil || v != clickhouseSchemaVersion {
 		t.Fatalf("version %d %v", v, err)
 	}
-	q := MetricCatalogQuery{OrganizationID: org, Since: now.Add(-30 * 24 * time.Hour)}
+	q := MetricCatalogQuery{OrganizationID: org, Since: now.Add(-90 * 24 * time.Hour)}
 	if res, err := again.MetricCatalog(ctx, q); err != nil || len(res.Metrics) != 0 {
 		t.Fatalf("nothing is copied at startup: %+v %v", res, err)
 	}
@@ -144,17 +162,30 @@ func TestClickHouseMetricLatestUpgradeAndExpiry(t *testing.T) {
 		if _, err := again.Expire(ctx, DefaultRetention(), now); err != nil {
 			t.Fatal(err)
 		}
-		if res, err := again.MetricCatalog(ctx, q); err != nil || len(res.Metrics) != 2 {
+		if res, err := again.MetricCatalog(ctx, q); err != nil || len(res.Metrics) != 3 {
 			t.Fatalf("after the retention job: %+v %v", res, err)
 		}
 	}
 	short := DefaultRetention()
 	short.AppDays = 10
-	if err := again.expireMetricLatest(ctx, short, now); err != nil {
-		t.Fatal(err)
+	// Expiry does not wait for the history: here adding it fails.
+	for _, sql := range []string{
+		"ALTER TABLE " + db + ".retention_progress DELETE WHERE job = '" + metricLatestFillJob + "' SETTINGS mutations_sync = 1",
+		"RENAME TABLE " + db + ".app_metrics TO " + db + ".app_metrics_away",
+	} {
+		if err := ch.exec(ctx, sql, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := again.Expire(ctx, short, now)
+	if back := ch.exec(ctx, "RENAME TABLE "+db+".app_metrics_away TO "+db+".app_metrics", nil, nil); back != nil {
+		t.Fatal(back)
+	}
+	if err == nil {
+		t.Fatal("the failed history must be reported")
 	}
 	res, err := again.MetricCatalog(ctx, q)
-	if err != nil || len(res.Metrics) != 1 || res.Metrics[0].Source != MetricSourceDevice {
+	if err != nil || len(res.Metrics) != 2 || res.Metrics[0].Source != MetricSourceDevice || res.Metrics[1].Source != MetricSourceDevice {
 		t.Fatalf("app metrics past their period leave: %+v %v", res, err)
 	}
 }

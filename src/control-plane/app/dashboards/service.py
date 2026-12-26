@@ -18,7 +18,7 @@ from app.applications.models import Application
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.exceptions import AppError, ConflictError, ForbiddenError, NotFoundError, ValidationAppError
-from app.dashboards.metrics import aggregate_for, describe
+from app.dashboards.metrics import aggregate_for, describe, known_unit
 from app.dashboards.models import Dashboard
 from app.dashboards.schemas import (
     DashboardCreate,
@@ -229,6 +229,10 @@ class DashboardService:
 
     def create_dashboard(self, *, actor: User, organization_id: uuid.UUID, payload: DashboardCreate) -> Dashboard:
         membership = self._authorize(actor, organization_id, MANAGE)
+        # Until commit, so that two dashboards created at once can't both be the last one allowed.
+        self.session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(f"dashboards:{organization_id}", 0)))
+        )
         count = self.session.scalar(
             select(func.count()).select_from(Dashboard).where(Dashboard.organization_id == organization_id)
         )
@@ -326,6 +330,11 @@ class DashboardService:
         ):
             body["device_ids"] = ids[:MAX_DEVICES]
         see_apps = self.authz.has_permission(membership, "application.read")
+        # Asked for there, so that others do not fill the answer.
+        if wanted := source or (None if see_apps else "device"):
+            body["source"] = wanted
+        if application_id is not None:
+            body["application_id"] = str(application_id)
         apps = self._app_names(organization_id) if see_apps else {}
         terms = [t for t in search.lower().replace("_", " ").split() if t]
 
@@ -420,6 +429,7 @@ class DashboardService:
                 PanelMetric(
                     label=label,
                     unit=unit if panel.unit is None else panel.unit,
+                    base_unit=known_unit(panel.unit) or unit or panel.unit or "",
                     application_name=apps.get(m.application_id, REMOVED_APP) if m.application_id else "",
                 )
             )
@@ -431,6 +441,8 @@ class DashboardService:
         found = self._latest_values(api, organization_id, request, list(names), min(since), end)
         values = [v for v in found if v.device_id in names and v.at >= since[v.metric]]
         reporting = {v.device_id for v in values}
+        for v in values:
+            metrics[v.metric].devices += 1
         data = PanelData(
             range=request.range,
             start=start,
@@ -450,7 +462,7 @@ class DashboardService:
 
         several = len(reporting) > 1
         together = panel.combine or panel.devices.mode == "dashboard" or request.show is not None
-        combine = panel.type == "number" or (several and together and request.show != "each")
+        combine = several and (panel.type == "number" or (together and request.show != "each"))
         if several:
             asked = panel.aggregate if request.show in (None, "each") else request.show
             self._summarize(metrics, names, values, asked if combine else None, combine)
@@ -466,7 +478,8 @@ class DashboardService:
             answer = api.metrics_query(
                 organization_id=organization_id,
                 body={
-                    "device_ids": shown,
+                    # Combined: also those that went quiet just before the start still count there.
+                    "device_ids": list(names) if combine else shown,
                     "metrics": wire,
                     "start": _iso(start),
                     "end": _iso(end),
@@ -512,7 +525,7 @@ class DashboardService:
         """Say how each metric is combined, and which devices are at its ends."""
         for i, metric in enumerate(metrics):
             if combine:
-                metric.aggregate = aggregate_for(metric.unit, asked)
+                metric.aggregate = aggregate_for(metric.base_unit, asked)
             mine = sorted((v for v in values if v.metric == i), key=lambda v: (v.value, names[v.device_id].lower()))
             if len(mine) > 1:
                 metric.lowest, metric.highest = (

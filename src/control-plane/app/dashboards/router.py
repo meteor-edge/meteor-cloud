@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.applications.dependencies import get_data_plane_api
 from app.core.database import get_db
+from app.dashboards.models import Dashboard
 from app.dashboards.schemas import (
     DashboardCreate,
     DashboardResponse,
@@ -38,14 +39,16 @@ DashboardSvc = Annotated[DashboardService, Depends(get_dashboard_service)]
 
 
 @router.get("/dashboards", response_model=list[DashboardSummary])
-def list_dashboards(organization_id: uuid.UUID, current_user: CurrentUser, service: DashboardSvc):
+def list_dashboards(
+    organization_id: uuid.UUID, current_user: CurrentUser, service: DashboardSvc
+) -> list[DashboardSummary]:
     return service.list_dashboards(actor=current_user, organization_id=organization_id)
 
 
 @router.post("/dashboards", response_model=DashboardResponse, status_code=201)
 def create_dashboard(
     organization_id: uuid.UUID, current_user: CurrentUser, service: DashboardSvc, payload: DashboardCreate
-):
+) -> Dashboard:
     return service.create_dashboard(actor=current_user, organization_id=organization_id, payload=payload)
 
 
@@ -60,7 +63,7 @@ def panel_data(
 @router.get("/dashboards/{dashboard_id}", response_model=DashboardResponse)
 def get_dashboard(
     organization_id: uuid.UUID, dashboard_id: uuid.UUID, current_user: CurrentUser, service: DashboardSvc
-):
+) -> Dashboard:
     return service.get_dashboard(actor=current_user, organization_id=organization_id, dashboard_id=dashboard_id)
 
 
@@ -71,7 +74,7 @@ def update_dashboard(
     current_user: CurrentUser,
     service: DashboardSvc,
     payload: DashboardUpdate,
-):
+) -> Dashboard:
     return service.update_dashboard(
         actor=current_user, organization_id=organization_id, dashboard_id=dashboard_id, payload=payload
     )

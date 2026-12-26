@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from itertools import product
@@ -12,8 +13,10 @@ from sqlalchemy.orm import Session
 
 from app.applications.dependencies import get_data_plane_api
 from app.applications.models import Application
+from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.devices.models import Device
+from app.rules.check import _together
 from app.tenancy.models import OrganizationRole
 from tests.test_dashboards import _World as _Dashboards
 
@@ -31,6 +34,9 @@ class _Plane:
         self.calls: list[tuple[str, dict]] = []
         self.broken = False
         self.silent = ""  # reported earlier today, not in the last hour
+
+    def last(self, kind: str) -> dict:
+        return next(body for name, body in reversed(self.calls) if name == kind)
 
     def _record(self, kind: str, body: dict) -> None:
         self.calls.append((kind, body))
@@ -76,7 +82,9 @@ class _World(_Dashboards):
         self.plane = _Plane()
         client.app.dependency_overrides[get_data_plane_api] = lambda: self.plane
 
-    def report(self, readings: dict[str, float], field: str = "cpu_percent", age: timedelta = timedelta(0)) -> None:
+    def report(
+        self, readings: dict[str, float | None], field: str = "cpu_percent", age: timedelta = timedelta(0)
+    ) -> None:
         """What the devices' own metrics said last."""
         for id_, value in readings.items():
             device = self.session.get(Device, uuid.UUID(id_))
@@ -136,6 +144,32 @@ def test_conditions_go_together(world: _World) -> None:
     assert world.check(high, low, match="any").json()["alerting"] == 2
     # Silence can't be told from stored values.
     assert world.check(high, {"kind": "absence", "window": "5m"}).json()["alerting"] is None
+
+
+def test_a_reading_that_came_in_an_earlier_message_still_counts(world: _World) -> None:
+    a, b = world.device("a"), world.device("b")
+    world.report({a: 50})
+    world.report({b: 1}, "load_1m")  # b's last message lacks the CPU
+    world.report({b: None}, "temperature_c")  # as a snapshot without it is stored
+    world.plane.latest = {a: 99, b: 90}
+    body = world.check(CPU).json()
+    assert (body["alerting"], body["devices"][0]["device_name"]) == (1, "b")
+    assert world.plane.last("latest")["device_ids"] == [b]
+    assert world.check({**CPU, "field": "temperature_c"}).json()["alerting"] == 2
+    world.plane.broken = True  # what was said last has to do
+    assert world.check(CPU).json()["alerting"] == 0
+
+
+def test_says_nothing_when_app_data_does_not_reach_the_engine(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = Application(organization_id=world.org.id, slug="meter", name="Meter", permissions={})
+    world.session.add(app)
+    world.session.commit()
+    world.plane.latest = {world.device("a"): 90}
+    asked = {"scope": {"type": "organization", "application_id": str(app.id)}, "streams": ["meter.metrics"]}
+    body = world.check({**CPU, "field": "power_kw"}, **asked).json()
+    assert body["alerting"] is None and body["conditions"][0]["highest"]["value"] == 90
+    monkeypatch.setattr(get_settings(), "rules_app_events", True)
+    assert world.check({**CPU, "field": "power_kw"}, **asked).json()["alerting"] == 1
 
 
 @pytest.mark.parametrize(
@@ -253,7 +287,21 @@ def test_devices_watched_as_one(world: _World) -> None:
     asked = {"scope": {**total, "application_id": str(app.id)}, "streams": ["press.metrics"]}
     [condition] = world.check({**window, "function": "avg"}, **asked).json()["conditions"]
     assert (condition["combined"], condition["adds_up"]) == (117, True)
+    # One is silent in the window, not for long enough to be left out.
+    world.plane.history, world.plane.latest = {b: [100, 104]}, {a: 40, b: 104}
+    [condition] = world.check({**window, "function": "avg"}, **asked).json()["conditions"]
+    assert condition["combined"] == 142
+    world.plane.history = world.plane.latest = {}
+    assert world.check({**window, "function": "avg"}, **asked).json()["alerting"] is None  # nobody knows
+    unknown = {**CPU, "field": "temperature_c"}
+    known = [world.check({**CPU, "value": v}, unknown, scope=scope, match="any").json()["alerting"] for v in (50, 60)]
+    assert known == [1, None]
     # The highest total is not the total of the highest values.
     [condition] = world.check({**window, "function": "max"}, **asked).json()["conditions"]
     assert (condition["checked"], condition["combined"]) == (False, None)
     assert world.check(CPU, scope={**scope, "combine": "highest"}).status_code == 422
+
+
+def test_together_is_never_infinite() -> None:
+    assert _together([1.7e308, 1.7e308], average=True) == 1.7e308
+    assert _together([1.7e308, 1.7e308], average=False) == sys.float_info.max

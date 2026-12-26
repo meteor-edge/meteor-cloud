@@ -233,6 +233,17 @@ describe("app data in the form", () => {
     expect(refused({ kind: "aggregate", window: "30s" })).toBe(1);
   });
 
+  it("gives each condition its own unit", () => {
+    const form = emptyForm({
+      conditions: [
+        newCondition({ kind: "aggregate", fn: "rate", field: "energy", value: "1", window: "5m" }),
+        newCondition({ kind: "aggregate", fn: "count", field: "energy", value: "9", window: "5m" }),
+        newCondition({ field: "energy", value: "70" }),
+      ],
+    });
+    const name = suggestedName(form, { energy: { label: "Energy", unit: "kWh" } });
+    expect(name).toMatch(/above 1 kWh\/s and .* above 9 and Energy above 70 kWh$/);
+  });
   it("names a rise in words and asks which devices when none are chosen", () => {
     const form = emptyForm({
       scope: { ...emptyForm().scope, type: "" },

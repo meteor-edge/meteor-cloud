@@ -7,13 +7,14 @@ import { Input } from "@/components/ui/input";
 
 import {
   COMBINED_FUNCTIONS,
+  conditionUnit,
   durationText,
   FUNCTIONS,
   OPERATORS,
   type FormCondition,
   type FormOperator,
 } from "./form";
-import { MetricPicker, type AppMetrics, type MetricOption } from "./MetricPicker";
+import { MetricPicker, type AppMetrics, type MetricOption, type ReadsApp } from "./MetricPicker";
 import { DEVICE_ITSELF, selectClass } from "./shared";
 
 const DURATIONS = ["30s", "1m", "2m", "5m", "10m", "15m", "30m", "1h", "2h", "6h", "12h", "24h"];
@@ -79,7 +80,7 @@ export function ConditionRow({
   /** Name and unit of the chosen metric; an app's field can be named like a device reading. */
   known?: { label: string; unit: string };
   /** The app the data comes from, and the same with its stream; without it, the device itself. */
-  from?: { app: string; full: string };
+  from?: { app: string; full: string; reads: ReadsApp };
   /** Why the metric list may lack something. */
   note?: string;
   kinds?: boolean;
@@ -95,7 +96,10 @@ export function ConditionRow({
   const n = index + 1;
   const absence = condition.kind === "absence";
   const set = (over: Partial<FormCondition>) => onChange({ ...condition, ...over });
-  const unit = (known ?? metrics.find((m) => m.field === condition.field))?.unit;
+  const unit = conditionUnit(
+    condition,
+    (known ?? metrics.find((m) => m.field === condition.field))?.unit,
+  );
   return (
     <div
       className="flex flex-wrap items-center gap-2 rounded-md border border-border p-3"
@@ -107,6 +111,7 @@ export function ConditionRow({
           metrics={metrics}
           apps={apps}
           sources={absence}
+          reads={from?.reads}
           note={note}
           source={kinds && !absence ? (from?.app ?? "Device") : undefined}
           sourceTitle={from?.full}

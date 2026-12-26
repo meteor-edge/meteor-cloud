@@ -1137,10 +1137,15 @@ func TestInternalMetricCatalogValidation(t *testing.T) {
 		"devices":   {"device_ids": tooMany},
 		"since":     {"since": "yesterday"},
 		"search":    {"search": strings.Repeat("x", 201)},
+		"source":    {"source": "cloud"},
+		"app":       {"application_id": "nope"},
 	} {
 		if code, _ := e.internal("POST", path, internalTok, body); code != 400 {
 			t.Fatalf("%s must be refused: %d", name, code)
 		}
+	}
+	if code, _ := e.internal("POST", path, internalTok, map[string]any{"search": strings.Repeat("温", 200)}); code != 501 {
+		t.Fatalf("200 characters are fine in any script: %d", code)
 	}
 	if code, _ := e.internal("POST", "/internal/v1/organizations/nope/metrics/catalog", internalTok, map[string]any{}); code != 400 {
 		t.Fatalf("org must be a UUID: %d", code)
@@ -1201,6 +1206,12 @@ func TestInternalMetricQueryValidation(t *testing.T) {
 	} {
 		if code, _ := e.internal("POST", base+"query", internalTok, request(change)); code != 400 {
 			t.Fatalf("query, %s must be refused: %d", name, code)
+		}
+	}
+	// The test limit is 100 buckets.
+	for start, want := range map[string]int{"2026-12-01T04:20:00Z": 501, "2026-12-01T04:19:59Z": 400} {
+		if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"start": start, "bucket": "1m"})); code != want {
+			t.Fatalf("minutes from %s: %d, want %d", start, code, want)
 		}
 	}
 	if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"device_ids": many, "combine": true})); code != 501 {

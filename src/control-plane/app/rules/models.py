@@ -169,6 +169,9 @@ class AlertSilence(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     device_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("devices.id", ondelete="CASCADE"), nullable=True
     )
+    # The groups of whoever made it, when limited to some: a rule is silent only while all its
+    # devices are in them. None: made with access to the whole organization.
+    device_group_ids: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
