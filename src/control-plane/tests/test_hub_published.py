@@ -218,8 +218,11 @@ def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: 
     with (logins / "app.toml").open("a") as manifest_file:
         manifest_file.write("\ntemplate = true\n")
     assert "platform values" in _refused(client, admin, _tar(logins))
-    # The database keeps versions of up to 64 characters.
-    assert "at most 64" in _refused(client, admin, _tar(_app_folder(tmp_path / "v", version="1." * 31 + "1-1")))
+    manifest = logins / "app.toml"
+    manifest.write_text(manifest.read_text().replace('"files/settings.js"', '"./files//settings.js"'))
+    assert "platform values" in _refused(client, admin, _tar(logins))
+    # An install could not store a longer version.
+    assert "at most 50" in _refused(client, admin, _tar(_app_folder(tmp_path / "v", version="1." * 24 + "1-1")))
     assert "not a .zip or .tar.gz" in _refused(client, admin, b"plain text")
     # The license must be a file of the app, and the texts users read UTF-8.
     leak = _app_folder(tmp_path / "g")

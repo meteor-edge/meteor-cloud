@@ -24,7 +24,7 @@ from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, Va
 from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware, SoftwareSyncStatus
 from app.hub.archive import MAX_ARCHIVE_BYTES, MAX_FILES, check_files, pack, pack_zip, read_archive, read_folder
-from app.hub.catalog import CatalogError, HubApp, catalog
+from app.hub.catalog import CatalogError, HubApp, catalog, local_bus_users
 from app.hub.drafts import HubAppDraft, draft_files
 from app.hub.models import HubLocalLogin, HubPublishedApp
 from app.hub.published import Entry, HubCatalog, check_upload, manifest_of, version_key
@@ -256,10 +256,11 @@ class HubPublishing:
             resource_id=row.id,
             metadata={"slug": slug, "version": row.version},
         )
-        entry = HubCatalog(self.session).entries.get(slug)
-        if entry is not None and entry.app.local_bus is not None and slug not in catalog():
+        apps = HubCatalog(self.session).apps
+        login = apps.pop(slug).local_bus if slug in apps and slug not in catalog() else None
+        if login is not None and login.user not in local_bus_users(apps):
             # Another app may take the login's name later: it gets a password of its own.
-            self.session.execute(delete(HubLocalLogin).where(HubLocalLogin.username == entry.app.local_bus.user))
+            self.session.execute(delete(HubLocalLogin).where(HubLocalLogin.username == login.user))
         self.session.delete(row)
         self.session.commit()
 

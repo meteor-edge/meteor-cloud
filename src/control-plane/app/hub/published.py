@@ -107,7 +107,10 @@ def check_upload(
     # Among them the logins of every app on the local broker, which are the broker's alone.
     filled = [value for service in app.stack.services for value in service.environment.values()]
     filled += [value for variant in app.variants for env in variant.environment.values() for value in env.values()]
-    filled += [files[entry.source].decode() for entry in app.stack.bundle if entry.template and entry.source in files]
+    for entry in app.stack.bundle:
+        path = (folder / entry.source).resolve()  # as render reads it
+        if entry.template and folder.resolve() in path.parents and path.is_file():
+            filled.append(path.read_text(encoding="utf-8"))
     if any("${" + PLATFORM_PREFIX in text for text in filled):
         problem(f"only shipped apps get platform values (${{{PLATFORM_PREFIX}...}})")
     # Only the helpers, which no upload replaces: so no app can end up needing itself.
