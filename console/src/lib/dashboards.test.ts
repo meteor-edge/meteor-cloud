@@ -141,6 +141,16 @@ describe("panelCsv", () => {
     );
   });
 
+  it("writes the value of a number panel, also without a trend", () => {
+    const value = { value: 21.5, at: "2026-12-25T11:59:00Z" };
+    expect(panelCsv(data({ value }))).toBe(
+      "time,device,metric,average,lowest,highest\r\n" +
+        "2026-12-25T11:59:00Z,,Temperature (°C),21.5,,\r\n",
+    );
+    const trend = panelCsv(data({ value, series: [line(0, "pump-1", point(1, 0, 2))] }));
+    expect(trend.split("\r\n")[2]).toBe("2026-12-25T11:59:00Z,pump-1,Temperature (°C),21.5,,");
+  });
+
   it("writes a row per device for a table", () => {
     const csv = panelCsv(
       data({

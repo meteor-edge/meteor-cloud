@@ -13,7 +13,14 @@ import {
 import { ApiError } from "@/api/http";
 import { Loading } from "@/components/ui/loading";
 import { formatRange, isOver, rangeRequest } from "@/lib/dashboardRange";
-import { chartGroups, combinedName, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
+import {
+  chartGroups,
+  combinedName,
+  formatReading,
+  MAX_PANEL_DEVICES,
+  panelCsv,
+  panelTitle,
+} from "@/lib/dashboards";
 import { isChosen, scopeRequest, type DashboardScope, type Show } from "@/lib/dashboardScope";
 import { createAlertLink, type AlertDevices } from "@/lib/telemetry";
 import { cn, formatRelativeTime } from "@/lib/utils";
@@ -125,9 +132,13 @@ function Coverage({ panel, data }: { panel: Panel; data: PanelData }) {
       parts.push("The band runs from the lowest to the highest");
     }
   }
-  const silent = data.devices_total - data.devices_reporting;
+  const asked = Math.min(data.devices_total, MAX_PANEL_DEVICES);
+  const silent = asked - data.devices_reporting;
   if (silent > 0) {
     parts.push(`${silent} ${silent === 1 ? "device" : "devices"} without data in this range`);
+  }
+  if (data.devices_total > asked) {
+    parts.push(`${data.devices_total - asked} more left out: a panel covers ${asked} at most`);
   }
   return parts.length ? (
     <p className="mt-2 text-xs text-muted-foreground">{parts.join(" · ")}</p>
@@ -154,8 +165,12 @@ function DataTable({ data }: { data: PanelData }) {
               group.lines.flatMap((line) =>
                 [...line.points].reverse().map((p) => (
                   <tr key={`${line.key}:${p.t}`} className="border-t border-border">
-                    <td className="py-1 pr-3">{new Date(p.t).toLocaleString()}</td>
-                    <td className="py-1 pr-3">{line.name}</td>
+                    <td className="whitespace-nowrap py-1 pr-3">
+                      {new Date(p.t).toLocaleString()}
+                    </td>
+                    <td className="max-w-40 truncate py-1 pr-3" title={line.name}>
+                      {line.name}
+                    </td>
                     <td className="py-1 pr-3 text-foreground">
                       {formatReading(p.avg, group.unit)}
                     </td>
@@ -376,7 +391,7 @@ export function PanelView({
                   <BellPlus className="h-4 w-4" aria-hidden />
                 </Link>
               )}
-              {data && data.devices_reporting > 0 && (
+              {data && !query.isError && data.devices_reporting > 0 && (
                 <button
                   type="button"
                   className={iconClass}

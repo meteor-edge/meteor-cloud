@@ -454,7 +454,7 @@ class DashboardService:
 
         several = len(reporting) > 1
         together = panel.combine or panel.devices.mode == "dashboard" or request.show is not None
-        combine = panel.type == "number" or (several and together and request.show != "each")
+        combine = several and (panel.type == "number" or (together and request.show != "each"))
         if several:
             asked = panel.aggregate if request.show in (None, "each") else request.show
             self._summarize(metrics, names, values, asked if combine else None, combine)

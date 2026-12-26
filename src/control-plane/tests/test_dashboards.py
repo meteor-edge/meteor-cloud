@@ -379,6 +379,9 @@ def test_number_and_table_panels(world: _World) -> None:
     world.plane.values = {a: 20.0, b: 90.0, c: 40.0}
     body = world.data({"type": "number", "devices": {"mode": "all"}}).json()
     assert body["value"]["value"] == 50.0 and len(body["series"]) == 1
+    # One device's number has its name, not "average of 1 device".
+    one = world.data({"type": "number"}, device_id=b).json()
+    assert one["value"]["value"] == 90.0 and [x["device_name"] for x in one["series"]] == ["beta"]
     table = {"type": "table", "devices": {"mode": "all"}, "metrics": [CPU, {"source": "device", "name": "load_1m"}]}
     rows = world.data(table).json()["rows"]
     assert [r["device_name"] for r in rows] == ["beta", "Gamma", "Alpha"]

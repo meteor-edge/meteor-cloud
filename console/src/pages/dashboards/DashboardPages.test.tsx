@@ -294,6 +294,41 @@ describe("DashboardPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("says when a panel leaves devices out", async () => {
+    vi.mocked(api.getPanelData).mockResolvedValue(
+      panelData({ devices_total: 5010, devices_reporting: 5000, devices_shown: 5000 }),
+    );
+    open(path);
+    expect(
+      await screen.findByText("10 more left out: a panel covers 5000 at most"),
+    ).toBeInTheDocument();
+  });
+
+  it("loads a dashboard that failed again on refresh", async () => {
+    vi.mocked(api.getDashboard).mockRejectedValueOnce(new Error("offline"));
+    open(path);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh dashboard" }));
+    expect(await screen.findByRole("region", { name: "Temp" })).toBeInTheDocument();
+  });
+
+  it("says when the open dashboard can no longer be loaded", async () => {
+    open(path);
+    await screen.findByRole("region", { name: "Temp" });
+    vi.mocked(api.getDashboard).mockRejectedValue(new ApiError(404, "not_found", "It is gone."));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh dashboard" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("It is gone.");
+  });
+
+  it("offers no download of a panel that is refused now", async () => {
+    open(path);
+    expect(await screen.findByRole("button", { name: "Download Temp as CSV" })).toBeInTheDocument();
+    vi.mocked(api.getPanelData).mockRejectedValue(new ApiError(403, "forbidden", "No access."));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh dashboard" }));
+    expect(await screen.findByText("No access.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download Temp as CSV" })).not.toBeInTheDocument();
+  });
+
   it("shows the newest value as a big number", async () => {
     vi.mocked(api.getDashboard).mockResolvedValue(
       dashboard({ panels: [panel({ type: "number" })] }),

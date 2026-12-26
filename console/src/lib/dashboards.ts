@@ -117,6 +117,21 @@ export function panelCsv(data: PanelData): string {
             p.max,
           ]),
         ),
+        // A number panel also shows the newest value, with or without a trend.
+        ...(data.value
+          ? [
+              [
+                data.value.at,
+                data.metrics[0].aggregate
+                  ? combinedName(data.metrics[0].aggregate, data.devices_reporting)
+                  : (data.series[0]?.device_name ?? ""),
+                named(data.metrics[0]),
+                data.value.value,
+                "",
+                "",
+              ],
+            ]
+          : []),
       ];
   return `${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
 }
@@ -132,6 +147,7 @@ export function formatReading(value: number, unit: string): string {
 
 /** The server's limits. */
 export const MAX_PANELS = 30;
+export const MAX_PANEL_DEVICES = 5000;
 export const MAX_PANEL_METRICS = 4;
 
 export const metricKey = (m: MetricRef) =>

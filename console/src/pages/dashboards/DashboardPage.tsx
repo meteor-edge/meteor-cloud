@@ -121,16 +121,19 @@ export function DashboardPage() {
     enabled: Boolean(token && organizationId),
     staleTime: 3_600_000,
   });
-  const { refreshing, refresh } = useRefreshAction(() =>
-    queryClient.invalidateQueries({ queryKey: ["panel-data", organizationId] }),
-  );
-
   // The copy being edited, with the version it started from. null: just looking.
   const [draft, setDraft] = useState<Dashboard | null>(null);
   // What the edited dashboard opens on, kept apart while a group is still to be chosen.
   const [draftScope, setDraftScope] = useState<DashboardScope | null>(null);
   const [editing, setEditing] = useState<Panel | "new" | null>(null);
   const saved = dashboard.data;
+  const { refreshing, refresh } = useRefreshAction(() =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["panel-data", organizationId] }),
+      // Not under someone's edits: they are compared with the version they started from.
+      !draft && dashboard.refetch(),
+    ]),
+  );
   const edit = (dashboard: Dashboard | null) => {
     setDraft(dashboard);
     setDraftScope(null);
@@ -274,7 +277,12 @@ export function DashboardPage() {
               }
             />
             {canManage && saved && !draft && (
-              <Button type="button" variant="secondary" onClick={() => edit(saved)}>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={refreshing}
+                onClick={() => edit(saved)}
+              >
                 Edit
               </Button>
             )}
@@ -297,7 +305,7 @@ export function DashboardPage() {
       </div>
 
       {dashboard.isLoading && <Loading label="Loading dashboard…" />}
-      {dashboard.isError && !saved && (
+      {dashboard.isError && (
         <p className="text-sm text-destructive" role="alert">
           {errorText(dashboard.error, "Could not load the dashboard.")}
         </p>

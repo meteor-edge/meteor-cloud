@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 
 import { ApiError } from "@/api/http";
 import { useAuth } from "@/auth/AuthContext";
@@ -10,7 +10,6 @@ import { Label } from "@/components/ui/label";
 
 export function LoginPage() {
   const { login, isAuthenticated } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -18,7 +17,9 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (isAuthenticated) {
-    return <Navigate to="/organizations" replace />;
+    // Signed in, just now or before: back to the page that asked for it.
+    const from = (location.state as { from?: string } | null)?.from;
+    return <Navigate to={from ?? "/organizations"} replace />;
   }
 
   async function onSubmit(event: FormEvent) {
@@ -27,8 +28,6 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login(email, password);
-      const redirectTo = (location.state as { from?: string } | null)?.from ?? "/organizations";
-      navigate(redirectTo, { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Login failed.");
     } finally {
