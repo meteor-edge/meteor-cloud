@@ -22,6 +22,11 @@ vi.mock("@/api/dashboards", () => ({
   listDashboards: vi.fn(async () => []),
   getDashboard: vi.fn(),
   getPanelData: vi.fn(),
+  getMetricRetention: vi.fn(async () => ({
+    device_days: 730,
+    device_minute_days: 30,
+    app_days: 90,
+  })),
   createDashboard: vi.fn(),
   updateDashboard: vi.fn(),
   deleteDashboard: vi.fn(async () => undefined),

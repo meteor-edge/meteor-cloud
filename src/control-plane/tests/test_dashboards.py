@@ -16,6 +16,7 @@ from app.audit.models import AuditEvent
 from app.authorization.models import AccessBinding, ScopeType
 from app.core.exceptions import AppError
 from app.dashboards.metrics import describe
+from app.dashboards.service import _bucket_for
 from app.devices.models import Device, DeviceGroup
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
@@ -31,6 +32,7 @@ class _FakeDataPlane:
         self.catalog: list[dict] = []
         self.more = 0
         self.silent: set[str] = set()
+        self.forgotten: set[str] = set()  # only the history knows them
         self.values: dict[str, float] = {}
         self.age = timedelta(minutes=1)
 
@@ -40,13 +42,14 @@ class _FakeDataPlane:
 
     def metrics_latest(self, *, organization_id, body):
         self.calls.append(("latest", body))
-        at = (datetime.now(UTC) - self.age).isoformat().replace("+00:00", "Z")
+        newest = datetime.fromisoformat(body["until"]) if "until" in body else datetime.now(UTC)
+        at = (newest - self.age).isoformat().replace("+00:00", "Z")
         return {
             "values": [
                 {"metric": i, "device_id": d, "value": self.values.get(d, 10.0) + i, "at": at}
                 for i in range(len(body["metrics"]))
                 for d in body["device_ids"]
-                if d not in self.silent
+                if d not in self.silent and ("until" in body or d not in self.forgotten)
             ]
         }
 
@@ -60,6 +63,10 @@ class _FakeDataPlane:
                 {"metric": i, "device_id": d, "points": [point]} for i in range(len(body["metrics"])) for d in devices
             ],
         }
+
+    def metric_retention(self):
+        self.calls.append(("retention", {}))
+        return {"device_days": 730, "device_minute_days": 30, "app_days": 0}
 
     def last(self, kind: str) -> dict:
         return next(body for name, body in reversed(self.calls) if name == kind)
@@ -152,9 +159,7 @@ def test_dashboard_lifecycle_and_conflicts(world: _World) -> None:
 
     assert world.client.delete(url, headers=world.headers).status_code == 204
     assert world.client.get(url, headers=world.headers).status_code == 404
-    actions = set(
-        world.session.scalars(select(AuditEvent.action).where(AuditEvent.resource_type == "dashboard")).all()
-    )
+    actions = set(world.session.scalars(select(AuditEvent.action).where(AuditEvent.resource_type == "dashboard")).all())
     assert actions == {"dashboard.create", "dashboard.update", "dashboard.delete"}
 
 
@@ -419,7 +424,7 @@ def test_a_number_is_shown_even_when_its_trend_fails(world: _World) -> None:
 def test_no_database_connection_is_held_during_data_plane_calls(world: _World, db_session: Session) -> None:
     world.device("press-1")
     held = []
-    for name in ("metric_catalog", "metrics_latest", "metrics_query"):
+    for name in ("metric_catalog", "metrics_latest", "metrics_query", "metric_retention"):
         call = getattr(world.plane, name)
 
         def spy(call=call, **kwargs):
@@ -429,4 +434,80 @@ def test_no_database_connection_is_held_during_data_plane_calls(world: _World, d
         setattr(world.plane, name, spy)
     assert world.data({"devices": {"mode": "all"}}).status_code == 200
     assert world.client.get(f"{world.url}/metrics", headers=world.headers).status_code == 200
-    assert held == [False, False, False]
+    assert world.client.get(f"{world.url}/metrics/retention", headers=world.headers).status_code == 200
+    assert held == [False, False, False, False]
+
+
+def test_a_chosen_range_reads_the_past(world: _World) -> None:
+    device = world.device("press-1")
+    body = world.data(
+        {"type": "number"}, device_id=device, start="2026-11-01T00:00:00+01:00", end="2026-11-08T00:00:00+01:00"
+    ).json()
+    assert body["range"] is None and body["start"] == "2026-10-31T23:00:00Z" and body["end"] == "2026-11-07T23:00:00Z"
+    assert body["value"]["at"] == "2026-11-07T22:59:00Z"
+    latest, query = world.plane.last("latest"), world.plane.last("query")
+    assert latest["since"] == query["start"] == "2026-10-31T23:00:00Z"
+    assert latest["until"] == query["end"] == "2026-11-07T23:00:00Z"
+    assert query["bucket"] == "1h"
+    # A range that ends now takes the newest value there is.
+    world.data({}, device_id=device)
+    assert "until" not in world.plane.last("latest")
+
+
+def test_a_chosen_range_never_ends_in_the_future(world: _World) -> None:
+    device, now = world.device("press-1"), datetime.now(UTC)
+    ends = {"start": (now - timedelta(hours=5)).isoformat(), "end": (now + timedelta(hours=5)).isoformat()}
+    body = world.data({}, device_id=device, **ends).json()
+    assert datetime.fromisoformat(body["end"]) <= datetime.now(UTC)
+    ends["start"] = (now + timedelta(hours=1)).isoformat()
+    refused = world.data({}, device_id=device, **ends)
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "range_in_future"
+
+
+def test_a_range_up_to_now_reads_the_history_only_for_silent_devices(world: _World) -> None:
+    ids = [world.device("press-1"), world.device("press-2")]
+    now = datetime.now(UTC)
+    ends = {"start": (now - timedelta(days=300)).isoformat(), "end": (now + timedelta(hours=5)).isoformat()}
+    panel = {"type": "table", "devices": {"mode": "all"}}
+    world.data(panel, **ends)
+    assert [("until" in body) for kind, body in world.plane.calls if kind == "latest"] == [False]
+    # The newest values no longer hold a device that went silent long ago; its history does.
+    world.plane.forgotten, world.plane.calls = {ids[1]}, []
+    rows = world.data(panel, **ends).json()["rows"]
+    assert {row["device_id"] for row in rows} == set(ids)
+    newest, history = (body for kind, body in world.plane.calls if kind == "latest")
+    assert "until" not in newest and "until" in history and history["device_ids"] == [ids[1]]
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        {"start": "2026-11-01T00:00:00Z"},
+        {"start": "2026-11-02T00:00:00Z", "end": "2026-11-01T00:00:00Z"},
+        {"start": "2026-11-01T00:00:00", "end": "2026-11-02T00:00:00"},  # whose midnight?
+        {"range": "7d", "start": "2026-11-01T00:00:00Z", "end": "2026-11-02T00:00:00Z"},
+        {"start": "1926-11-01T00:00:00Z", "end": "2026-11-02T00:00:00Z"},
+    ],
+)
+def test_bad_ranges_are_refused(world: _World, window: dict) -> None:
+    assert world.data({}, device_id=world.device("press-1"), **window).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("days", "bucket"),
+    [(1, "15m"), (3, "30m"), (7, "1h"), (15, "2h"), (30, "6h"), (180, "1d"), (181, "2d"), (730, "5d")],
+)
+def test_a_chart_has_a_readable_number_of_points(days: int, bucket: str) -> None:
+    assert _bucket_for(timedelta(days=days)) == bucket
+
+
+def test_metric_retention(world: _World) -> None:
+    url = f"{world.url}/metrics/retention"
+    # The data plane says 0 for "kept forever".
+    assert world.client.get(url, headers=world.headers).json() == {
+        "device_days": 730,
+        "device_minute_days": 30,
+        "app_days": None,
+    }
+    create_user(world.session, email="other@example.com")
+    assert world.client.get(url, headers=auth_header(world.client, "other@example.com")).status_code == 404

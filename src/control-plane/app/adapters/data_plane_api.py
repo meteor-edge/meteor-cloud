@@ -106,6 +106,11 @@ class DataPlaneHttpApi:
     def metrics_latest(self, *, organization_id: uuid.UUID, body: dict[str, Any]) -> dict[str, Any]:
         return self._metrics(organization_id, "latest", body)
 
+    def metric_retention(self) -> dict[str, int]:
+        result = self._request("GET", "/internal/v1/metrics/retention", None, not_supported_ok=True)
+        assert result is not None
+        return result
+
     def _metrics(self, organization_id: uuid.UUID, what: str, body: dict[str, Any]) -> dict[str, Any]:
         path = f"/internal/v1/organizations/{organization_id}/metrics/{what}"
         result = self._request("POST", path, body, not_supported_ok=True)

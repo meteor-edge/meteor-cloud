@@ -1202,4 +1202,49 @@ func TestInternalMetricQueryValidation(t *testing.T) {
 	if code, _ := e.internal("POST", base+"latest", internalTok, request(map[string]any{"since": "yesterday"})); code != 400 {
 		t.Fatalf("since must be a time: %d", code)
 	}
+	for until, want := range map[string]int{"2026-12-02T00:00:00Z": 501, "2026-12-01T00:00:00Z": 400, "soon": 400} {
+		if code, _ := e.internal("POST", base+"latest", internalTok, request(map[string]any{"until": until})); code != want {
+			t.Fatalf("until %s: %d, want %d", until, code, want)
+		}
+	}
+}
+
+func TestMetricRetention(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.Retention = storage.Retention{MetricsDays: 30, Metrics1hDays: 730, AppDays: 90} })
+	path := "/internal/v1/metrics/retention"
+	if code, _ := e.internal("GET", path, "wrong", nil); code != 401 {
+		t.Fatalf("wrong token: %d", code)
+	}
+	code, body := e.internal("GET", path, internalTok, nil)
+	if code != 200 || body["device_days"] != 730.0 || body["device_minute_days"] != 30.0 || body["app_days"] != 90.0 {
+		t.Fatalf("retention: %d %v", code, body)
+	}
+	e.server.opts.Retention.Metrics1hDays = 0 // summaries are kept forever
+	if _, body = e.internal("GET", path, internalTok, nil); body["device_days"] != 0.0 {
+		t.Fatalf("0 is forever, not the shortest: %v", body)
+	}
+	e.server.opts.Retention.MetricsDays, e.server.opts.Retention.Metrics1hDays = 0, 90 // long windows need the summaries
+	if _, body = e.internal("GET", path, internalTok, nil); body["device_days"] != 90.0 {
+		t.Fatalf("minutes kept longer than the summaries: %v", body)
+	}
+	e.server.opts.Retention.MetricsDays = 30
+
+	device, app := []storage.MetricRef{{Source: storage.MetricSourceDevice}}, []storage.MetricRef{{Source: storage.MetricSourceApp}}
+	now := time.Now()
+	for name, c := range map[string]struct {
+		metrics      []storage.MetricRef
+		days         int
+		bucket, want time.Duration
+	}{
+		"minutes are kept":  {device, 29, 15 * time.Minute, 15 * time.Minute},
+		"only hours are":    {device, 40, 15 * time.Minute, time.Hour},
+		"90 minutes":        {device, 40, 90 * time.Minute, 2 * time.Hour},
+		"whole hours":       {device, 40, 6 * time.Hour, 6 * time.Hour},
+		"apps keep minutes": {app, 40, 15 * time.Minute, 15 * time.Minute},
+	} {
+		q := storage.MetricsQuery{Metrics: c.metrics, Start: now.AddDate(0, 0, -c.days), Bucket: c.bucket}
+		if got := e.server.keptBucket(q); got != c.want {
+			t.Fatalf("%s: %s, want %s", name, got, c.want)
+		}
+	}
 }

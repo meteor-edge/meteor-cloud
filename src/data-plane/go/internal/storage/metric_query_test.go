@@ -130,3 +130,59 @@ func TestClickHouseMetricQuery(t *testing.T) {
 		t.Fatalf("5000 devices, catalog: %+v %v", got, err)
 	}
 }
+
+func TestClickHouseLatestBefore(t *testing.T) {
+	ch := openTestClickHouse(t, "dataplane_metric_past_test")
+	ctx := context.Background()
+	for _, table := range []string{"retention_progress", "device_metrics", "device_metrics_1h"} {
+		if err := ch.exec(ctx, "TRUNCATE TABLE "+ch.database+"."+table, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	org, app := uuid.NewString(), uuid.NewString()
+	dev1, dev2 := "00000000"+uuid.NewString()[8:], "11111111"+uuid.NewString()[8:]
+	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -6)
+	events := []*envelope.Event{
+		// dev1 last reported long before the window's end, dev2 just before it.
+		deviceSnapshot(org, dev1, "p1", day.Add(time.Hour), `{"cpu_percent":10}`),
+		deviceSnapshot(org, dev1, "p2", day.Add(time.Hour+time.Minute), `{"cpu_percent":30}`),
+		deviceSnapshot(org, dev2, "p3", day.Add(71*time.Hour), `{"cpu_percent":50}`),
+		deviceSnapshot(org, dev2, "p4", day.Add(71*time.Hour+time.Minute), `{"cpu_percent":70}`),
+		deviceSnapshot(org, dev1, "p5", day.Add(72*time.Hour), `{"cpu_percent":99}`), // the end is not included
+		appEvent(org, dev1, app, "press", "b1", "press.metrics", day.Add(2*time.Hour), `{"rpm":1000}`),
+		appEvent(org, dev1, app, "press", "b2", "press.metrics", day.Add(80*time.Hour), `{"rpm":2000}`),
+	}
+	if _, err := ch.InsertEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	q := LatestQuery{OrganizationID: org, DeviceIDs: []string{dev1, dev2}, Since: day, Until: day.Add(72 * time.Hour),
+		Metrics: []MetricRef{{Source: MetricSourceDevice, Name: "cpu_percent"},
+			{Source: MetricSourceApp, ApplicationID: app, Stream: "press.metrics", Name: "rpm"}}}
+	check := func(step string, dev1CPU float64, dev1At time.Time) {
+		t.Helper()
+		got, err := QueryLatestValues(ctx, ch, q)
+		if err != nil || len(got) != 3 {
+			t.Fatalf("%s: %+v %v", step, got, err)
+		}
+		if got[0].Value != dev1CPU || !got[0].At.Equal(dev1At) {
+			t.Fatalf("%s: dev1 cpu: %+v", step, got[0])
+		}
+		if got[1].Value != 70 || got[2].Value != 1000 || got[2].Metric != 1 {
+			t.Fatalf("%s: %+v", step, got)
+		}
+	}
+	check("raw", 30, day.Add(time.Hour+time.Minute))
+	if _, err := ch.rollup(ctx, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	// Two days before the end and earlier, the last hour's average answers.
+	check("hourly", 20, day.Add(time.Hour))
+	// So does it once the minutes are deleted.
+	if err := ch.exec(ctx, "TRUNCATE TABLE "+ch.database+".device_metrics", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := QueryLatestValues(ctx, ch, q)
+	if err != nil || len(got) != 3 || got[0].Value != 20 || got[1].Value != 60 {
+		t.Fatalf("minutes deleted: %+v %v", got, err)
+	}
+}

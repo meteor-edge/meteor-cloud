@@ -16,6 +16,7 @@ from app.dashboards.schemas import (
     DashboardSummary,
     DashboardUpdate,
     MetricList,
+    MetricRetention,
     PanelData,
     PanelDataRequest,
 )
@@ -96,3 +97,9 @@ def list_metrics(
     return service.list_metrics(
         actor=current_user, organization_id=organization_id, search=search, device_id=device_id, limit=limit
     )
+
+
+@router.get("/metrics/retention", response_model=MetricRetention)
+def metric_retention(organization_id: uuid.UUID, current_user: CurrentUser, service: DashboardSvc) -> MetricRetention:
+    """How many days metrics are kept, so a range is only offered where data can be."""
+    return service.metric_retention(actor=current_user, organization_id=organization_id)

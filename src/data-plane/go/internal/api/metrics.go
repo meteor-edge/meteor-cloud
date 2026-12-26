@@ -154,6 +154,8 @@ func (b *metricsRequest) check(r *http.Request) (string, error) {
 //	 "start": RFC3339, "end": RFC3339, "bucket": "15m", "combine": false}
 //
 // Without combine, devices × metrics is at most storage.MetricQueryMaxSeries.
+// A window older than the per-minute device metrics are kept gets buckets of
+// whole hours, which is all that is left of them; bucket_seconds tells.
 func (s *Server) handleInternalMetricsQuery(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		metricsRequest
@@ -193,6 +195,7 @@ func (s *Server) handleInternalMetricsQuery(w http.ResponseWriter, r *http.Reque
 		bad("bucket: " + err.Error())
 		return
 	}
+	q.Bucket = s.keptBucket(q)
 	if buckets := int(q.End.Sub(q.Start)/q.Bucket) + 1; buckets > s.opts.QueryMaxBuckets {
 		writeError(w, http.StatusBadRequest, "too_many_buckets",
 			fmt.Sprintf("This window and bucket size give %d buckets; the limit is %d.", buckets, s.opts.QueryMaxBuckets))
@@ -214,16 +217,48 @@ func (s *Server) handleInternalMetricsQuery(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+// keptBucket rounds the bucket up to whole hours when the query names a device
+// metric and starts before the oldest per-minute rows that are kept.
+func (s *Server) keptBucket(q storage.MetricsQuery) time.Duration {
+	days := s.opts.Retention.MetricsDays
+	if days == 0 || q.Bucket%time.Hour == 0 || !q.Start.Before(time.Now().AddDate(0, 0, -days)) {
+		return q.Bucket
+	}
+	for _, m := range q.Metrics {
+		if m.Source == storage.MetricSourceDevice {
+			return q.Bucket.Truncate(time.Hour) + time.Hour
+		}
+	}
+	return q.Bucket
+}
+
+// handleInternalRetention tells the control plane how many days metrics are kept,
+// so people can only pick a range that can have data. 0 is forever.
+//
+// GET /internal/v1/metrics/retention
+func (s *Server) handleInternalRetention(w http.ResponseWriter, _ *http.Request) {
+	r := s.opts.Retention
+	writeJSON(w, http.StatusOK, map[string]int{
+		// Long windows read the hourly summaries, also where the minutes are kept longer.
+		"device_days":        r.Metrics1hDays,
+		"device_minute_days": r.MetricsDays, // older readings are hourly summaries
+		"app_days":           r.AppDays,
+	})
+}
+
 // handleInternalMetricsLatest serves the newest value of several metrics on
 // several devices, under the same terms as handleInternalMetricsQuery.
 //
 // POST /internal/v1/organizations/{org}/metrics/latest
 //
-//	{"device_ids": [...], "metrics": [...], "since": RFC3339}
+//	{"device_ids": [...], "metrics": [...], "since": RFC3339, "until": RFC3339}
+//
+// until is optional: the newest value before that moment.
 func (s *Server) handleInternalMetricsLatest(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		metricsRequest
 		Since string `json:"since"`
+		Until string `json:"until"`
 	}
 	if !decodeBody(w, r, metricsBodyLimit, &body) {
 		return
@@ -237,6 +272,16 @@ func (s *Server) handleInternalMetricsLatest(w http.ResponseWriter, r *http.Requ
 	if q.Since, err = parseTime(body.Since); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_parameter", "since: "+err.Error())
 		return
+	}
+	if body.Until != "" {
+		if q.Until, err = parseTime(body.Until); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_parameter", "until: "+err.Error())
+			return
+		}
+		if !q.Until.After(q.Since) {
+			writeError(w, http.StatusBadRequest, "invalid_parameter", "until: must be after since")
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.opts.QueryTimeout)
 	defer cancel()

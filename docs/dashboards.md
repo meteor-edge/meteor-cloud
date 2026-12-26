@@ -4,7 +4,7 @@ A dashboard shows the numbers a team cares about: readings of the device agent (
 
 ## Look at a dashboard
 
-**Monitoring → Dashboards** lists them. On a dashboard, choose the device at the top and the time range; both are in the address, so a link you share opens the same view. Some panels always show a group or all devices, and say how many devices they leave out.
+**Monitoring → Dashboards** lists them. On a dashboard, choose the device at the top and the time range; both are in the address, so a link you share opens the same view. **Custom** shows whole days of your choice (in your time zone), as far back as [data is kept](data-plane/operations.md#data-retention): by default two years for device readings, 90 days for app data. Device readings older than 30 days are hourly averages. In a past range, number and table panels show the last value of that range. Some panels always show a group or all devices, and say how many devices they leave out.
 
 Each panel has **Create alert**, which opens the rule editor filled in for its first metric, and **Download**, which saves what the panel shows as CSV. **Show data** under a chart lists its values.
 
@@ -49,7 +49,8 @@ All under `/api/v1/organizations/{org}`:
 | `POST /dashboards` | Create: `{name, panels, default_device_id?}` |
 | `GET`, `PUT`, `DELETE /dashboards/{id}` | `PUT` replaces the dashboard and needs the `version` the edit started from; 409 `dashboard_changed` when someone saved in between |
 | `GET /metrics?search=&device_id=&limit=` | Metrics seen in the last 30 days, with a readable label, a unit and the number of devices that report them |
-| `POST /dashboards/panel-data` | `{panel, device_id?, range}`: what a panel shows, saved or not |
+| `GET /metrics/retention` | `{device_days, device_minute_days, app_days}`: days metrics are kept, `null` for forever. Device readings older than `device_minute_days` are hourly |
+| `POST /dashboards/panel-data` | What a panel shows, saved or not: `{panel, device_id?, range}` with `range` one of `1h`, `6h`, `24h`, `7d`, `30d`, or `{panel, device_id?, start, end}` with times that name their zone, at most 3660 days apart. An `end` in the future means now |
 
 A panel:
 

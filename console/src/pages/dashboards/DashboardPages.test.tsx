@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as api from "@/api/dashboards";
 import { ApiError } from "@/api/http";
+import { addDays, toDay } from "@/lib/dashboardRange";
 
 import { DashboardPage } from "./DashboardPage";
 import { DashboardsPage } from "./DashboardsPage";
@@ -20,6 +21,11 @@ vi.mock("@/context/OrganizationContext", () => ({
 vi.mock("@/api/dashboards", () => ({
   listDashboards: vi.fn(),
   getDashboard: vi.fn(),
+  getMetricRetention: vi.fn(async () => ({
+    device_days: 730,
+    device_minute_days: 30,
+    app_days: 90,
+  })),
   getPanelData: vi.fn(),
 }));
 vi.mock("@/api/fleet", () => ({
@@ -171,6 +177,54 @@ describe("DashboardPage", () => {
     );
     fireEvent.click(screen.getByRole("radio", { name: "1h" }));
     expect(screen.getByLabelText("address")).toHaveTextContent("?device=dev-2&range=1h");
+  });
+
+  it("shows days of one's own, no further back than data is kept", async () => {
+    open(`${path}?range=7d`);
+    fireEvent.click(await screen.findByRole("button", { name: "Custom" }));
+    const form = screen.getByRole("dialog", { name: "Custom range" });
+    const first = within(form).getByLabelText("First day");
+    const last = within(form).getByLabelText("Last day");
+    const today = toDay(new Date());
+    // The panel shows app data, kept 90 days.
+    await waitFor(() => expect(first).toHaveAttribute("min", addDays(today, -89)));
+    expect(last).toHaveAttribute("max", today);
+    expect(within(form).getByText("Data is kept for 90 days.")).toBeInTheDocument();
+
+    fireEvent.change(first, { target: { value: addDays(today, -120) } });
+    expect(within(form).getByRole("alert")).toHaveTextContent(/Data is kept for 90 days/);
+    expect(within(form).getByRole("button", { name: "Show" })).toBeDisabled();
+
+    const [from, to] = [addDays(today, -20), addDays(today, -10)];
+    fireEvent.change(first, { target: { value: from } });
+    fireEvent.change(last, { target: { value: to } });
+    fireEvent.click(within(form).getByRole("button", { name: "Show" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("address")).toHaveTextContent(`?from=${from}&to=${to}`);
+    await waitFor(() =>
+      expect(api.getPanelData).toHaveBeenLastCalledWith("test-token", "org-1", {
+        panel: panel(),
+        device_id: "dev-1",
+        // Whole days where the person is, the last one included.
+        start: new Date(`${from}T00:00:00`).toISOString(),
+        end: new Date(`${addDays(to, 1)}T00:00:00`).toISOString(),
+      }),
+    );
+    // Back to one of the usual ranges.
+    fireEvent.click(screen.getByRole("radio", { name: "24h" }));
+    expect(screen.getByLabelText("address")).toHaveTextContent("?range=24h");
+    expect(screen.getByRole("button", { name: "Custom" })).toBeInTheDocument();
+  });
+
+  it("offers no range longer than data is kept", async () => {
+    vi.mocked(api.getMetricRetention).mockResolvedValueOnce({
+      device_days: 14,
+      device_minute_days: 14,
+      app_days: 14,
+    });
+    open(path);
+    await waitFor(() => expect(screen.queryByRole("radio", { name: "30d" })).toBeNull());
+    expect(screen.getByRole("radio", { name: "7d" })).toBeInTheDocument();
   });
 
   it("asks for a device when none is chosen, and does not load the panel", async () => {

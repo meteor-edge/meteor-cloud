@@ -2,9 +2,8 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChartLine, Hash, Table2 } from "lucide-react";
 
-import type { Panel, PanelDevices, PanelType } from "@/api/dashboards";
+import type { DashboardRange, Panel, PanelDevices, PanelType } from "@/api/dashboards";
 import { listDeviceGroups } from "@/api/fleet/deviceGroups";
-import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { DevicePicker } from "@/components/fleet/DevicePicker";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -63,7 +62,7 @@ export function PanelEditor({
   /** Leave out to add one. */
   panel?: Panel;
   deviceId: string | null;
-  range: TelemetryRange;
+  range: DashboardRange;
   onSave: (panel: Panel) => void;
   onClose: () => void;
 }) {
