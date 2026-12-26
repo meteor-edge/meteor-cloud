@@ -50,6 +50,7 @@ def test_generates_and_reuses_secrets(tmp_path: Path) -> None:
     assert "EDGE_PLATFORM_MQTT_INTERNAL_TOKEN=" in text
     assert "EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN=" in text
     assert "EDGE_PLATFORM_EXPORT_WORKER_TOKEN=" in text
+    assert "EDGE_PLATFORM_NATS_DATAAPI_PASSWORD=" in text
     assert "EDGE_PLATFORM_ADMIN_EMAIL=" in text
     assert "EDGE_PLATFORM_ADMIN_PASSWORD=" in text
 

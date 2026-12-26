@@ -169,7 +169,8 @@ counts. A rule for one application must name its streams in `source.streams`: ap
 publish `meteor.*` streams, so such a rule is refused.
 
 - **Turn it on** with `DATAPLANE_APP_EVENTS_NATS=true` (Compose `.env`, Helm
-  `dataApi.appEventsNats`). The data API then sends app events to the rule engine
+  `dataApi.appEventsNats`). `make up` and `make aws-up` turn it on by themselves when the
+  NATS path runs; an existing install gets it with the next run. The data API then sends app events to the rule engine
   ([JetStream](data-plane/jetstream.md#app-events)), the rule processor reads `app.v1.>`,
   and the control plane stops warning about application streams (Compose and Helm set
   `RULES_APP_EVENTS` on both from the same switch). Events from cloud instances (no
