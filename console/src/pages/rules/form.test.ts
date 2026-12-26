@@ -203,9 +203,7 @@ describe("app data in the form", () => {
     const back = fromDefinition(saved)!;
     expect(back.scope.application_id).toBe("");
     expect(toDefinition(back)).toEqual(saved);
-    expect(formProblems({ ...back, streams: [] })).toContain(
-      "Enter the stream the app publishes, for example heating.metrics.",
-    );
+    expect(formProblems({ ...back, streams: [] })).toContain("Choose a metric that the app sends.");
   });
 
   it("refuses stream names the server would refuse", () => {
@@ -224,7 +222,7 @@ describe("app data in the form", () => {
     expect(fromDefinition(toDefinition(form))?.scope.combine).toBe("total");
     const kw = { kw: { label: "Active power", unit: "kW" } };
     expect(suggestedName(form, kw, "Hall A")).toBe(
-      "Total active power of Hall A, average over 15 minutes, is above 200 kW",
+      "Total active power of Hall A, average over 15 minutes, above 200 kW",
     );
     expect(formProblems(form)).toEqual([]);
     const refused = (over: Partial<FormCondition>) =>
@@ -258,14 +256,12 @@ describe("app data in the form", () => {
   it("asks for a stream and refuses device streams for one app", () => {
     expect(formProblems(appForm())).toEqual([]);
     expect(formProblems({ ...appForm(), streams: [] })).toContain(
-      "Enter the stream the app publishes, for example heating.metrics.",
+      "Choose a metric that the app sends.",
     );
     // "Any app, by stream name" is an empty application id: it still needs a stream.
     const anyApp = { ...appForm(), streams: [] };
     anyApp.scope = { ...anyApp.scope, application_id: "" };
-    expect(formProblems(anyApp)).toContain(
-      "Enter the stream the app publishes, for example heating.metrics.",
-    );
+    expect(formProblems(anyApp)).toContain("Choose a metric that the app sends.");
     expect(formProblems({ ...appForm(), streams: ["meteor.device.metrics"] })).toContain(
       "A rule for one app reads only that app's streams, not meteor.* device streams.",
     );

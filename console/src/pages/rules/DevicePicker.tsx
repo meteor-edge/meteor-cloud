@@ -31,6 +31,7 @@ export function DevicePicker({
       single={single}
       disabled={disabled}
       compact={single}
+      floating={!single}
     />
   );
 }

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { listDeviceGroups } from "@/api/fleet/deviceGroups";
-import { listApplications, publishedStreams } from "@/api/fleet/applications";
+import { listApplications } from "@/api/fleet/applications";
 import { listDeviceTypes } from "@/api/fleet/deviceTypes";
 import {
   getChannelCapabilities,
@@ -42,46 +42,6 @@ import {
 } from "./form";
 import type { AppMetrics, MetricOption } from "./MetricPicker";
 import { formatNumber, selectClass, useDebounced, useMetrics } from "./shared";
-
-const parseStreams = (text: string) =>
-  text
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean);
-
-/** Comma-separated stream names. The text is kept as typed (a trailing comma stays while you type),
- * and the form gets the parsed list. */
-function StreamsInput({
-  streams,
-  disabled,
-  onChange,
-}: {
-  streams: string[];
-  disabled?: boolean;
-  onChange: (streams: string[]) => void;
-}) {
-  const [text, setText] = useState(() => streams.join(", "));
-  const [seen, setSeen] = useState(streams);
-  if (seen !== streams) {
-    // Changed from outside (template, source switch): show the new list.
-    setSeen(streams);
-    if (parseStreams(text).join(",") !== streams.join(",")) setText(streams.join(", "));
-  }
-  return (
-    <Input
-      aria-label="Streams"
-      list="rule-app-streams"
-      placeholder="Stream, for example heating.metrics"
-      value={text}
-      disabled={disabled}
-      onChange={(e) => {
-        setText(e.target.value);
-        onChange(parseStreams(e.target.value));
-      }}
-      onBlur={() => setText(parseStreams(text).join(", "))}
-    />
-  );
-}
 
 const SCOPES: { type: FormScope["type"]; label: string }[] = [
   { type: "device", label: "Chosen devices" },
@@ -263,7 +223,6 @@ export function RuleFormFields({
     enabled: enabled && appSource,
   });
   const app = (applications.data ?? []).find((a) => a.id === form.scope.application_id);
-  const suggested = publishedStreams(app).filter((s) => !form.streams.includes(s));
   const integrations = useQuery({
     queryKey: ["notification-integrations", organizationId, token],
     queryFn: () => listIntegrations(token!, organizationId),
@@ -289,7 +248,7 @@ export function RuleFormFields({
       ? check.data
       : undefined;
   // Names and units of app metrics: from the list they were picked in, or from the check.
-  const [picked, setPicked] = useState<MetricMap>({});
+  const [picked, setPicked] = useState<Record<string, MetricOption>>({});
   const known: MetricMap = appSource
     ? {
         ...picked,
@@ -318,12 +277,20 @@ export function RuleFormFields({
           }),
         }
       : undefined;
-  // What the metric list cannot say: any app, or several streams.
+  // Written as JSON: any app that uses the stream name, or several streams.
   const byName = appSource && (!form.scope.application_id || form.streams.length !== 1);
-  const [byNameOpen, setByNameOpen] = useState(false);
-  useEffect(() => {
-    if (byName) setByNameOpen(true); // it stays open while a stream name is typed
-  }, [byName]);
+  const appId = form.scope.application_id;
+  // The app's own name once it is known; "" for a rule on the device or on any app.
+  const ownApp =
+    (appId &&
+      (app?.name ??
+        form.conditions.map((c) => picked[c.field]?.app).find((a) => a?.application_id === appId)
+          ?.name)) ||
+    "";
+  const appName = ownApp || (appId ? "an app" : "any app");
+  const from = appSource
+    ? { app: appName, full: `${appName} · ${form.streams.join(", ")}` }
+    : undefined;
   const whoOf = ({ type, group_id, device_type_id, device_ids }: FormScope) =>
     type === "group"
       ? (groups.data?.find((g) => g.id === group_id)?.name ?? "")
@@ -333,14 +300,20 @@ export function RuleFormFields({
           ? devicesText(device_ids.length)
           : "all devices";
   const who = whoOf(form.scope);
-  const goodName = suggestedName(form, known, who);
-  // The names were made before the metric's or the group's own name was known.
+  const goodName = suggestedName(form, known, who, ownApp);
+  // The names were made before the metric's, the group's or the app's own name was known.
   const early = [{}, known].some((m) =>
-    ["", who].some((w) => form.name === suggestedName(form, m, w)),
+    ["", who].some((w) => ["", ownApp].some((a) => form.name === suggestedName(form, m, w, a))),
   );
   useEffect(() => {
     if (!named && early && form.name !== goodName) onChange({ ...form, name: goodName });
   }, [named, form, early, goodName, onChange]);
+
+  const [moreOpen, setMoreOpen] = useState(false);
+  const special = form.resolveValue !== "" || form.description !== "";
+  useEffect(() => {
+    if (special) setMoreOpen(true); // a setting that is in use is not hidden
+  }, [special]);
 
   function changeCondition(index: number, next: FormCondition, metric?: MetricOption) {
     const source = metric
@@ -350,24 +323,27 @@ export function RuleFormFields({
         }
       : {};
     // With more conditions the list only offers what the rule already reads.
+    const only = form.conditions.length === 1;
     const changed: RuleForm = {
       ...form,
-      ...(form.conditions.length === 1 && source),
+      ...(only && source),
       conditions: form.conditions.map((c, i) => (i === index ? next : c)),
     };
     const names = metric ? { ...known, [metric.field]: metric } : known;
     if (metric?.app) setPicked((current) => ({ ...current, [metric.field]: metric }));
-    update(changed, names);
+    update(changed, names, metric && only ? (metric.app?.name ?? "") : ownApp);
   }
 
-  function update(next: RuleForm, names = known) {
+  function update(next: RuleForm, names = known, app = ownApp) {
     const renamed =
       !named &&
       (next.conditions !== form.conditions ||
         next.match !== form.match ||
         next.scope.combine !== form.scope.combine ||
         (next.scope.combine && next.scope !== form.scope));
-    onChange(renamed ? { ...next, name: suggestedName(next, names, whoOf(next.scope)) } : next);
+    onChange(
+      renamed ? { ...next, name: suggestedName(next, names, whoOf(next.scope), app) } : next,
+    );
   }
   const set = (over: Partial<RuleForm>) => update({ ...form, ...over });
   // Adding up °C over devices says nothing.
@@ -385,13 +361,16 @@ export function RuleFormFields({
     <div className="space-y-6">
       {isNew && !disabled && (
         <div>
-          <p className="text-sm font-semibold">Start from</p>
-          <div className="mt-2 flex flex-wrap gap-2">
+          <p className="text-sm font-semibold" id="rule-examples">
+            Start from an example
+          </p>
+          <div role="group" aria-labelledby="rule-examples" className="mt-2 flex flex-wrap gap-2">
             {TEMPLATES.map((t) => (
               <button
                 key={t.id}
                 type="button"
-                className="rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-secondary"
+                title={t.hint}
+                className="rounded-full border border-border px-3 py-1 text-sm hover:bg-secondary"
                 onClick={() =>
                   onChange(
                     emptyForm({
@@ -403,8 +382,7 @@ export function RuleFormFields({
                   )
                 }
               >
-                <span className="block font-medium">{t.label}</span>
-                <span className="text-xs text-muted-foreground">{t.hint}</span>
+                {t.label}
               </button>
             ))}
           </div>
@@ -483,7 +461,7 @@ export function RuleFormFields({
         )}
         <p className="text-xs text-muted-foreground">
           {!form.scope.type
-            ? "Choose first: the metrics and current values below are those of these devices."
+            ? "Choose first. The metrics below are then those of these devices."
             : form.scope.combine
               ? `One alert for ${count ? `all ${count}` : "all of them"} together, checked every 30 seconds. A new rule starts when all of them have reported, or after 15 minutes. A device that sends nothing for 15 minutes is left out${
                   form.scope.combine === "total" ? ", so the total gets lower" : ""
@@ -508,7 +486,7 @@ export function RuleFormFields({
       </fieldset>
 
       <fieldset className="space-y-3">
-        <legend className="text-sm font-semibold">Alarm when</legend>
+        <legend className="text-sm font-semibold">Alert when</legend>
         {form.conditions.length > 1 && (
           <select
             aria-label="Match"
@@ -531,6 +509,14 @@ export function RuleFormFields({
             known={
               known[condition.field] ??
               (appSource ? { label: condition.field, unit: "" } : undefined)
+            }
+            from={from}
+            note={
+              form.conditions.length === 1
+                ? undefined
+                : appSource
+                  ? `All conditions of a rule read the same data, here ${from?.full}.`
+                  : "All conditions of a rule read the same data. For a metric of an app, remove the other conditions first."
             }
             combined={Boolean(form.scope.combine)}
             disabled={disabled}
@@ -566,127 +552,30 @@ export function RuleFormFields({
               })
             }
           >
-            Add condition
+            Add another condition
           </Button>
         )}
-        <div className="grid gap-3 md:grid-cols-3">
-          <div>
-            <Label htmlFor="rule-hold">It must last</Label>
-            <div className="mt-1">
-              <DurationSelect
-                id="rule-hold"
-                label="It must last"
-                none="Alarm at once"
-                value={form.hold}
-                disabled={disabled}
-                onChange={(hold) => set({ hold })}
-              />
-            </div>
-          </div>
-          {canSetResolve(form) && (
-            <div>
-              <Label htmlFor="rule-resolve">
-                Resolve when it is{" "}
-                {["gt", "gte"].includes(form.conditions[0].operator) ? "below" : "above"}
-              </Label>
-              <Input
-                id="rule-resolve"
-                className="mt-1"
-                type="number"
-                step="any"
-                placeholder="The alarm threshold"
-                value={form.resolveValue}
-                disabled={disabled}
-                onChange={(e) => set({ resolveValue: e.target.value })}
-              />
-            </div>
-          )}
-          <div>
-            <Label htmlFor="rule-cooldown">After it resolves, wait</Label>
-            <div className="mt-1">
-              <DurationSelect
-                id="rule-cooldown"
-                label="After it resolves, wait"
-                none="Do not wait"
-                value={form.cooldown}
-                disabled={disabled}
-                onChange={(cooldown) => set({ cooldown })}
-              />
-            </div>
+        {byName && (
+          <p className="text-xs text-muted-foreground">
+            This rule reads <code>{form.streams.join(", ")}</code> of {appName}.
+            {form.conditions.length === 1 && " Pick a metric above to read one app only."}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Label htmlFor="rule-hold" className="mb-0">
+            Alert after it lasts
+          </Label>
+          <div className="w-40">
+            <DurationSelect
+              id="rule-hold"
+              label="Alert after it lasts"
+              none="No wait"
+              value={form.hold}
+              disabled={disabled}
+              onChange={(hold) => set({ hold })}
+            />
           </div>
         </div>
-        <details
-          className="text-sm"
-          open={byNameOpen}
-          onToggle={(e) => setByNameOpen(e.currentTarget.open)}
-        >
-          <summary className="cursor-pointer text-muted-foreground">
-            Read an app stream by name
-          </summary>
-          <div className="mt-2 space-y-2">
-            <div className="grid gap-3 md:grid-cols-3">
-              <select
-                aria-label="Data from"
-                className={selectClass}
-                value={appSource ? (form.scope.application_id ?? "") || "*" : "device"}
-                disabled={disabled}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === "device") {
-                    set({
-                      scope: { ...form.scope, application_id: undefined },
-                      streams: form.streams.filter(isPlatformStream),
-                    });
-                  } else {
-                    set({
-                      scope: { ...form.scope, application_id: v === "*" ? "" : v },
-                      streams: form.streams.filter((s) => !isPlatformStream(s)),
-                    });
-                  }
-                }}
-              >
-                <option value="device">Device metrics (CPU, memory, disk…)</option>
-                {(applications.data ?? []).map((a) => (
-                  <option key={a.id} value={a.id}>
-                    App: {a.name}
-                  </option>
-                ))}
-                {!appSource && <option value="*">App data…</option>}
-                {appSource && <option value="*">Any app, by stream name</option>}
-                {appSource && form.scope.application_id && !app && (
-                  <option value={form.scope.application_id}>App {form.scope.application_id}</option>
-                )}
-              </select>
-              {appSource && (
-                <div className="md:col-span-2">
-                  <StreamsInput
-                    streams={form.streams}
-                    disabled={disabled}
-                    onChange={(streams) => set({ streams })}
-                  />
-                  <datalist id="rule-app-streams">
-                    {suggested.map((s) => (
-                      <option key={s} value={s} />
-                    ))}
-                  </datalist>
-                </div>
-              )}
-            </div>
-            {appSource && (
-              <p className="text-xs text-muted-foreground">
-                {form.scope.application_id
-                  ? "Only this app's events count. "
-                  : "Events of every app that uses these stream names count. "}
-                Fields are the keys of what the app publishes; nested objects use dots (
-                <code>zone.temp</code>). App data reaches rules when app events are turned on (
-                <Link to="/docs/rules.md#rules-on-application-data" className="underline">
-                  rules on application data
-                </Link>
-                ).
-              </p>
-            )}
-          </div>
-        </details>
       </fieldset>
 
       <fieldset className="space-y-2">
@@ -816,23 +705,66 @@ export function RuleFormFields({
             <option value="info">Info</option>
           </select>
         </div>
-        <div>
-          <Label htmlFor="rule-description">Description</Label>
-          <Input
-            id="rule-description"
-            className="mt-1"
-            placeholder="Optional"
-            value={form.description}
-            maxLength={2000}
-            disabled={disabled}
-            onChange={(e) => set({ description: e.target.value })}
-          />
-        </div>
       </div>
+
+      <details
+        className="text-sm"
+        open={moreOpen}
+        onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+      >
+        <summary className="cursor-pointer text-muted-foreground">
+          More options (when it closes, wait before the next alert, description)
+        </summary>
+        <div className="mt-3 grid gap-3 md:grid-cols-3">
+          {canSetResolve(form) && (
+            <div>
+              <Label htmlFor="rule-resolve">
+                Close the alert when it is{" "}
+                {["gt", "gte"].includes(form.conditions[0].operator) ? "below" : "above"}
+              </Label>
+              <Input
+                id="rule-resolve"
+                className="mt-1"
+                type="number"
+                step="any"
+                placeholder="The same limit"
+                value={form.resolveValue}
+                disabled={disabled}
+                onChange={(e) => set({ resolveValue: e.target.value })}
+              />
+            </div>
+          )}
+          <div>
+            <Label htmlFor="rule-cooldown">Wait before the next alert</Label>
+            <div className="mt-1">
+              <DurationSelect
+                id="rule-cooldown"
+                label="Wait before the next alert"
+                none="Do not wait"
+                value={form.cooldown}
+                disabled={disabled}
+                onChange={(cooldown) => set({ cooldown })}
+              />
+            </div>
+          </div>
+          <div>
+            <Label htmlFor="rule-description">Description</Label>
+            <Input
+              id="rule-description"
+              className="mt-1"
+              placeholder="Optional"
+              value={form.description}
+              maxLength={2000}
+              disabled={disabled}
+              onChange={(e) => set({ description: e.target.value })}
+            />
+          </div>
+        </div>
+      </details>
 
       <div className="rounded-md border border-border bg-secondary p-3">
         <p className="text-sm font-medium" data-testid="rule-summary">
-          {summary(form, known, who)}
+          {summary(form, known, who, ownApp)}
         </p>
         {checked && <DevicesOver form={form} check={checked} />}
       </div>

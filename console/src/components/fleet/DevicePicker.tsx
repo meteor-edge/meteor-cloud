@@ -60,6 +60,8 @@ export type DevicePickerProps = {
   listClassName?: string;
   /** For filter bars: the list opens only while the search box is in use. */
   compact?: boolean;
+  /** For forms: compact, and the list opens over what is below instead of moving it. */
+  floating?: boolean;
 };
 
 /**
@@ -79,7 +81,8 @@ export function DevicePicker({
   enabledOnly = false,
   emptyText = "No devices yet.",
   listClassName,
-  compact = false,
+  floating = false,
+  compact = floating,
 }: DevicePickerProps) {
   const listId = useId();
   const [focused, setFocused] = useState(false);
@@ -157,7 +160,9 @@ export function DevicePicker({
   const filtering = term !== "" || status !== "all";
   // One device chosen in single mode: show it, not the list. Clearing it brings the list back.
   const showList =
-    !disabled && !(single && value.length > 0) && (!compact || focused || search !== "");
+    !disabled &&
+    !(single && value.length > 0) &&
+    (!compact || focused || (search !== "" && !floating));
 
   return (
     <div
@@ -167,6 +172,9 @@ export function DevicePicker({
       // (Safari does not focus buttons on click, so the blur has no related target).
       onMouseDown={(event) => {
         if (compact && !(event.target instanceof HTMLInputElement)) event.preventDefault();
+      }}
+      onKeyDown={(event) => {
+        if (floating && event.key === "Escape") setFocused(false);
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
@@ -212,7 +220,12 @@ export function DevicePicker({
       )}
 
       {!disabled && !(single && value.length > 0) && (
-        <div className="overflow-hidden rounded-md border border-border">
+        <div
+          className={cn(
+            "rounded-md border border-border",
+            floating ? "relative" : "overflow-hidden",
+          )}
+        >
           <div
             className={cn(
               "flex flex-wrap items-center gap-2 bg-muted/30 p-2",
@@ -228,7 +241,11 @@ export function DevicePicker({
                 placeholder="Search devices"
                 title="Search by name, hostname, serial number or MAC address"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onClick={() => setFocused(true)}
+                onChange={(event) => {
+                  setFocused(true);
+                  setSearch(event.target.value);
+                }}
                 className="h-8 w-full rounded-md border border-input bg-field pl-8 pr-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             </div>
@@ -255,7 +272,12 @@ export function DevicePicker({
           </div>
 
           {showList && (
-            <>
+            <div
+              className={cn(
+                floating &&
+                  "absolute inset-x-[-1px] top-full z-30 rounded-b-md border border-border bg-background shadow-lg",
+              )}
+            >
               <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-muted-foreground">
                 {pages.isLoading ? (
                   <Loading size="sm" label="Loading devices…" className="text-xs" />
@@ -369,7 +391,7 @@ export function DevicePicker({
                   </li>
                 )}
               </ul>
-            </>
+            </div>
           )}
         </div>
       )}

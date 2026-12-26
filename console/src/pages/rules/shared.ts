@@ -6,6 +6,9 @@ import { listMetrics, type Metric } from "@/api/rules";
 import { useAuth } from "@/auth/AuthContext";
 import { useOrganizationContext } from "@/context/OrganizationContext";
 
+/** The choice for data that no app sent. */
+export const DEVICE_ITSELF = "The device itself";
+
 export function useOrgRole(organizationId: string): string | undefined {
   const { organizations } = useOrganizationContext();
   return organizations.find((organization) => organization.id === organizationId)
