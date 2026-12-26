@@ -8,6 +8,8 @@ install -m 600 -o mosquitto -g mosquitto /meteor/open-mqtt.acl /mosquitto/config
 
 cat > /tmp/mosquitto.conf <<EOF
 global_max_connections 200
+max_queued_messages 1000
+max_queued_bytes 4194304
 listener 1883
 listener 9001
 protocol websockets
@@ -25,13 +27,23 @@ address mosquitto:1883
 remote_username z2m
 remote_password $ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD
 remote_clientid z2m-open-mqtt
-notifications false
 restart_timeout 5
-# A command sent with the retain flag is not kept on the device's broker. This one forgets it when it
-# restarts, and until then sends it again each time it reconnects.
+notifications_local_only true
+# Nothing waits for the other side while the connection is down, and no command is kept there.
+cleansession true
+local_cleansession true
 bridge_outgoing_retain false
-topic zigbee2mqtt/# both 1
+topic zigbee2mqtt/# in 1
 topic homeassistant/# in 1
 topic homeassistant/status out 1
+$(sed -n 's|^topic write \(zigbee2mqtt/.*\)|topic \1 out 1|p' /meteor/open-mqtt.acl)
 EOF
+
+# Mosquitto sends the commands it was asked to keep (the retain flag) again after every reconnect. So
+# when the connection is lost it stops, Compose starts it again, and an old command is forgotten.
+while sleep 2; do
+  mosquitto_sub -h 127.0.0.1 -t '$SYS/broker/connection/+/state' | while read -r state; do
+    if [ "$state" = 1 ]; then connected=1; elif [ "$connected" = 1 ]; then kill 1; fi
+  done
+done 2>/dev/null &
 exec mosquitto -c /tmp/mosquitto.conf

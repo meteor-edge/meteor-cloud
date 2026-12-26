@@ -323,6 +323,10 @@ def test_zigbee2mqtt_opens_mqtt_only_when_asked() -> None:
     assert [service["name"] for service in closed.spec["services"]] == ["zigbee2mqtt"] and not closed.files
     opened = _render("zigbee2mqtt", values | {"open_mqtt": "on"})
     assert opened.spec["services"][1]["ports"] == ["1883:1883", "9001:9001"]
+    # The update job looks at each app's own image: move this pin together with the broker's.
+    [broker] = _render("mosquitto").spec["services"]
+    for key in ("image", "image_digest"):
+        assert opened.spec["services"][1][key] == broker[key]
     assert "show_if" not in opened.spec["services"][1]
     rules = opened.files["open-mqtt.acl"].decode().splitlines()
     # Without a login nobody pairs devices, saves extensions (code), or reads backups with the network key.

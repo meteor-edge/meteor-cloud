@@ -2,6 +2,8 @@
 # Not zigbee2mqtt/bridge/request: pairing, settings and extensions (code) need the web page's password.
 topic read zigbee2mqtt/#
 topic read homeassistant/#
+# Whether this broker is connected to the device's own (open-mqtt.sh looks).
+topic read $SYS/broker/connection/+/state
 # Answers to the web page: a backup holds the Zigbee network's key.
 topic deny zigbee2mqtt/bridge/request/#
 topic deny zigbee2mqtt/bridge/response/#

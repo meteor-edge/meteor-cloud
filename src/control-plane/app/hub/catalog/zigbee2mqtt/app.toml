@@ -8,7 +8,7 @@ maturity = "beta"
 license = { spdx = "GPL-3.0", file = "LICENSE.md", notes = "Runs the official image unmodified, in its own container. Source: https://github.com/Koenkk/zigbee2mqtt" }
 homepage = "https://www.zigbee2mqtt.io/"
 architectures = ["amd64", "arm64", "armv7"]
-requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 288, disk_mb = 320 }
+requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 352, disk_mb = 320 }
 local_bus = { user = "z2m", password_env = "ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD", acl = ["topic readwrite zigbee2mqtt/#", "topic readwrite homeassistant/#"] }
 data = { profile = "zigbee2mqtt" }
 web = { service = "zigbee2mqtt", port = 8080, label = "Open Zigbee2MQTT", login = "app" }
@@ -49,7 +49,7 @@ max_length = 128
 [[form]]
 name = "open_mqtt"
 label = "MQTT on the local network"
-help = "Open: other devices and tools use this device's address, port 1883 (MQTT) or 9001 (WebSocket), without a login. Anyone who can reach the device can then read the sensors and send the devices any command, also locks."
+help = "Open: other devices and tools use this device's address, port 1883 (MQTT) or 9001 (WebSocket), without a login. Anyone who can reach the device, and any web page opened on that network, can then read the sensors and send the devices any command, also locks."
 type = "select"
 default = "off"
 options = [
@@ -103,7 +103,7 @@ networks = ["meteor-local", "default"]
 ports = ["1883:1883", "9001:9001"]
 files = ["./open-mqtt.sh:/meteor/open-mqtt.sh:ro", "./open-mqtt.acl:/meteor/open-mqtt.acl:ro"]
 secret_env = ["ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD"]
-resources = { memory_mb = 32 }
+resources = { memory_mb = 96 }
 
 [[stack.bundle]]
 path = "open-mqtt.sh"
