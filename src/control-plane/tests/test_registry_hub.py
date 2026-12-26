@@ -171,11 +171,18 @@ def test_hub_images_are_kept_while_any_organization_uses_them(
     )  # fmt: skip
     db_session.add(artifact)
     db_session.commit()
+    # Entries nobody checked must not reach the registry.
+    artifact.spec = {"registry_images": [*pinned["registry_images"], f"{HOST}/hub/gateway:1.0@x y"]}
+    db_session.commit()
     fake.push("hub/gateway", "1.0", "b")  # the tag moves
     fake.images["hub/gateway"].pop(old)  # and the pin is lost
     fake.images["hub/gateway"]["sha256:" + "a" * 64] = "sha256:" + "a" * 64  # the content is still there
     catalog = CatalogService(db_session, registry_settings(), fake)
+    asked: list[str] = []
+    digest = fake.digest
+    fake.digest = lambda repository, reference: asked.append(reference) or digest(repository, reference)
     assert catalog.reconcile() == 1
+    assert "x y" not in asked
     assert fake.images["hub/gateway"][old] == "sha256:" + "a" * 64
 
     db_session.delete(artifact)
