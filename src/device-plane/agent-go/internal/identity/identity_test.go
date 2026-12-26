@@ -508,6 +508,10 @@ func TestMQTTCredentialsFollowTheServerVersion(t *testing.T) {
 func TestFilesWrittenByOthersArePickedUp(t *testing.T) {
 	r := newRig(t, false)
 	r.cp.On("GET", routeMQTT, fakecp.Fail(404, "not_found"))
+	// tmpfiles.d makes this directory. One missing at the start is only checked every minute.
+	if err := os.MkdirAll(filepath.Dir(r.p.ConfigFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	r.run()
 	// `meteorcli config` (root) writes config.json; the watcher reloads it.
 	r.writeConfig(r.cp.URL)
