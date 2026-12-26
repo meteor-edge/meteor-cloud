@@ -117,7 +117,8 @@ def device_heartbeat(
     device: CurrentDevice,
     service: RegistrationSvc,
 ) -> AgentHeartbeatResponse:
-    if payload.local_ip is None:
+    # An explicit null says the device has no LAN address: do not guess one from the connection.
+    if payload.local_ip is None and not payload.clears_local_ip:
         observed = _observed_lan_ip(request)
         if observed is not None:
             payload = payload.model_copy(update={"local_ip": observed})

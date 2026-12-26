@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Literal
 
@@ -25,6 +26,8 @@ KNOWN_DEFAULT_SECRETS = frozenset(
 )
 # Shortest secret production accepts. The installers generate 32+ characters.
 MIN_SECRET_LENGTH = 16
+
+_DNS_LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?")
 
 
 class Settings(BaseSettings):
@@ -428,6 +431,15 @@ class Settings(BaseSettings):
                 "(timescale and clickhouse are reserved)"
             )
         return provider
+
+    @field_validator("lan_dns_zone")
+    @classmethod
+    def lan_dns_zone_fits_a_name(cls, value: str) -> str:
+        zone = value.strip().strip(".").lower()
+        # 253 characters for the whole name, less the longest public ID (16) and its dot.
+        if zone and (len(zone) > 236 or not all(_DNS_LABEL.fullmatch(label) for label in zone.split("."))):
+            raise ValueError("LAN_DNS_ZONE must be a DNS zone name of at most 236 characters")
+        return zone
 
     @field_validator("access_log", mode="before")
     @classmethod

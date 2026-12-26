@@ -3,6 +3,7 @@ package landns
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -112,6 +113,34 @@ func TestNothingLoadedOrZoneOffRefuses(t *testing.T) {
 	}
 	if s.Answer([]byte{0, 1}) != nil {
 		t.Fatal("garbage got a reply")
+	}
+}
+
+type sourceFunc func() (*Snapshot, error)
+
+func (f sourceFunc) Fetch(context.Context, string) (*Snapshot, error) { return f() }
+
+func TestStopsServingAnUnconfirmedSnapshot(t *testing.T) {
+	s := server()
+	s.MaxStale = time.Hour
+	question := ask(t, "k7m2x.lan.example.com.", dnsmessage.TypeA)
+	s.confirmed.Store(time.Now().Add(-2 * time.Hour).UnixNano())
+	if m := unpack(t, s.Answer(question)); m.RCode != dnsmessage.RCodeServerFailure || len(m.Answers) != 0 || s.Ready() == nil {
+		t.Fatalf("old snapshot served: %+v, ready %v", m, s.Ready())
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sync := func(f sourceFunc) {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		Sync(ctx, s, f, time.Hour, log)
+	}
+	sync(func() (*Snapshot, error) { return nil, errors.New("down") })
+	if s.Ready() == nil {
+		t.Fatal("a failed refresh confirmed the snapshot")
+	}
+	sync(func() (*Snapshot, error) { return nil, nil }) // still current
+	if m := unpack(t, s.Answer(question)); len(m.Answers) != 1 || s.Ready() != nil {
+		t.Fatalf("confirmed snapshot not served: %+v", m)
 	}
 }
 

@@ -176,10 +176,12 @@ func (s *Source) PublicID() string {
 }
 
 // SetPublicID stores the public ID a heartbeat answer carried, when it changed.
-func (s *Source) SetPublicID(id string) error {
+// token is the one the heartbeat used: an answer for an identity replaced
+// meanwhile is ignored.
+func (s *Source) SetPublicID(token, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id == "" || s.device == nil || s.device.PublicID == id {
+	if id == "" || s.device == nil || s.token != token || s.device.PublicID == id {
 		return nil
 	}
 	dev := *s.device

@@ -151,7 +151,7 @@ func (l *loop) beat(ctx context.Context) time.Duration {
 	if err := d.Identity.SetHeartbeat(resp.HeartbeatIntervalSeconds); err != nil {
 		d.Log.Warn("store heartbeat interval", "err", err)
 	}
-	if err := d.Identity.SetPublicID(resp.PublicID); err != nil {
+	if err := d.Identity.SetPublicID(token, resp.PublicID); err != nil {
 		d.Log.Warn("store public id", "err", err)
 	}
 	// Desired software is listed on every cycle; the other kinds only when waiting.

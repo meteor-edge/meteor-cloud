@@ -38,7 +38,8 @@ const (
 
 var group = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: Port}
 
-// skipInterfaces are virtual interfaces: containers, bridges, VPNs.
+// skipInterfaces are virtual interfaces: containers and their bridges, VPNs.
+// A bridge that carries the LAN (br0) is not one of them.
 // Cellular and PPP uplinks face the provider, not the local network.
 var skipInterfaces = []string{"lo", "docker", "veth", "br-", "virbr", "wg", "tun", "tap", "cni", "flannel", "zt", "tailscale", "ppp", "wwan", "rmnet"}
 

@@ -596,6 +596,19 @@ func TestSetHeartbeatPersists(t *testing.T) {
 	}
 }
 
+// A heartbeat answer that arrives after the device was enrolled again belongs to the old one.
+func TestSetPublicIDIgnoresTheAnswerOfAReplacedIdentity(t *testing.T) {
+	r := newRig(t, true)
+	enroll(t, r, "dev_1", nil)
+	src := r.svc.Source
+	if err := src.SetPublicID("dev_0", "older"); err != nil || src.PublicID() != "" {
+		t.Errorf("old answer stored: %q, %v", src.PublicID(), err)
+	}
+	if err := src.SetPublicID("dev_1", "k7m2x"); err != nil || src.PublicID() != "k7m2x" {
+		t.Errorf("public id %q, %v", src.PublicID(), err)
+	}
+}
+
 func TestTest(t *testing.T) {
 	r := newRig(t, true)
 	r.cp.On("GET", "/api/v1/health", fakecp.OK(map[string]any{"status": "ok"}))

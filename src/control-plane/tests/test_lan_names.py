@@ -6,9 +6,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
+from app.devices import agent_router
 from app.devices.lan_names import lan_address, lan_dns_name
 from app.devices.models import Device
 from tests.test_deployments import _register_device, _setup_release
@@ -109,7 +111,9 @@ def test_lan_names_lists_recent_devices_with_a_private_address(
     assert moved["records"] == [{"public_id": lan.public_id, "ipv4": "192.168.1.41"}]
 
 
-def test_a_heartbeat_without_a_lan_address_forgets_the_old_one(client: TestClient, db_session: Session) -> None:
+def test_a_heartbeat_without_a_lan_address_forgets_the_old_one(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _, _, token, _ = _setup_release(client, db_session)
     reg = _register_device(client, token, name="gw", mac="aa:bb:cc:dd:ee:02")
     auth = {"Authorization": f"Bearer {reg['device_token']}"}
@@ -127,5 +131,21 @@ def test_a_heartbeat_without_a_lan_address_forgets_the_old_one(client: TestClien
     assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"local_ip": "not-an-ip"}).status_code == 200
     assert local_ip() == "192.168.1.40"
     # The agent reports no LAN address: it is cleared.
+    # Not even the address the request came from replaces it.
+    monkeypatch.setattr(agent_router, "_observed_lan_ip", lambda request: "10.0.0.5")
     assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"local_ip": None}).status_code == 200
     assert local_ip() is None
+    assert client.post("/api/v1/agent/heartbeat", headers=auth, json={}).status_code == 200
+    assert local_ip() == "10.0.0.5"
+
+
+def test_the_zone_must_fit_a_dns_name() -> None:
+    def zone(value: str) -> str:
+        return Settings(LAN_DNS_ZONE=value).lan_dns_zone
+
+    assert zone("") == ""
+    assert zone(" LAN.Example.com. ") == "lan.example.com"
+    assert len(zone(".".join(["a" * 58] * 4))) == 235
+    for bad in ("a" * 64 + ".com", ".".join(["a" * 59] * 4), "lan..com", "lan example.com"):
+        with pytest.raises(ValidationError):
+            zone(bad)
