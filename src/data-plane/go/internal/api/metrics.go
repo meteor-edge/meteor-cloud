@@ -197,7 +197,9 @@ func (s *Server) handleInternalMetricsQuery(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	q.Bucket = s.keptBucket(q)
-	if buckets := int(q.End.Sub(q.Start)/q.Bucket) + 1; buckets > s.opts.QueryMaxBuckets {
+	// Buckets start at multiples of their width; end is not part of the window.
+	width := q.Bucket.Microseconds()
+	if buckets := (q.End.UnixMicro()-1)/width - q.Start.UnixMicro()/width + 1; buckets > int64(s.opts.QueryMaxBuckets) {
 		writeError(w, http.StatusBadRequest, "too_many_buckets",
 			fmt.Sprintf("This window and bucket size give %d buckets; the limit is %d.", buckets, s.opts.QueryMaxBuckets))
 		return

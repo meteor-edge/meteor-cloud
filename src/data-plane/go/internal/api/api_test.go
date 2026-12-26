@@ -1203,6 +1203,12 @@ func TestInternalMetricQueryValidation(t *testing.T) {
 			t.Fatalf("query, %s must be refused: %d", name, code)
 		}
 	}
+	// The test limit is 100 buckets.
+	for start, want := range map[string]int{"2026-12-01T04:20:00Z": 501, "2026-12-01T04:19:59Z": 400} {
+		if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"start": start, "bucket": "1m"})); code != want {
+			t.Fatalf("minutes from %s: %d, want %d", start, code, want)
+		}
+	}
 	if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"device_ids": many, "combine": true})); code != 501 {
 		t.Fatalf("combined series are not limited by the number of devices: %d", code)
 	}
