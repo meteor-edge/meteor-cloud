@@ -398,6 +398,8 @@ def test_a_password_is_limited_in_bytes_for_bcrypt() -> None:
     clean_values(app, {"web_password": "ü" * 36})  # 72 bytes
     with pytest.raises(FormError, match="bytes"):
         clean_values(app, {"web_password": "ü" * 37})
+    # Apps with a longer limit do not use bcrypt: a password they accepted keeps working.
+    clean_values(APPS["zwave-js-ui"], {"serial_port": "/dev/ttyACM0", "web_password": "ü" * 128})
 
 
 def test_toml_templates_get_toml_tables() -> None:
@@ -513,6 +515,16 @@ def _home_assistant_owner_script():
             else:
                 sys.modules[name] = old
     return module
+
+
+def test_home_assistants_files_are_replaced_whole(tmp_path: Path) -> None:
+    script = _home_assistant_owner_script()
+    real, link = tmp_path / "real.yaml", tmp_path / "configuration.yaml"
+    real.write_text("old")
+    link.symlink_to(real)
+    script.replace_file(link, b"new", 0o600)
+    assert link.is_symlink() and real.read_text() == "new" and real.stat().st_mode & 0o777 == 0o600
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["configuration.yaml", "real.yaml"]
 
 
 def test_home_assistant_trusts_the_web_address_proxy() -> None:

@@ -26,6 +26,8 @@ from app.hub.catalog import LOCAL_BUS_NETWORK, PLATFORM_PREFIX, FormField, HubAp
 # For an app whose app.toml has no health_check: up within 3 minutes, then 30 s without a break.
 DEFAULT_HEALTH_CHECK = HealthCheck(timeout_seconds=180, stable_seconds=30, rollback=True)
 
+# What bcrypt reads of a password.
+BCRYPT_BYTES = 72
 _PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
@@ -91,8 +93,8 @@ def _string(
     value = raw.strip()
     if len(value) > max_length:
         raise FormError(field_name, f"must be at most {max_length} characters")
-    # Apps hash passwords with bcrypt and the like, which count bytes, not characters.
-    if password and len(value.encode()) > max_length:
+    # bcrypt reads 72 bytes, not characters. Apps with a longer limit hash in another way.
+    if password and max_length <= BCRYPT_BYTES and len(value.encode()) > max_length:
         raise FormError(field_name, f"must be at most {max_length} bytes (accents and emoji take more than one)")
     if any(ord(char) < 32 for char in value):
         raise FormError(field_name, "must be one line")
