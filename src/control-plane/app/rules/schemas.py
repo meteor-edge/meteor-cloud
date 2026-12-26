@@ -87,7 +87,7 @@ class AlertResponse(BaseModel):
     rule_id: uuid.UUID
     rule_version: int
     rule_name: str
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None  # None: the rule watches its devices as one
     episode: int
     fingerprint: str
     severity: str
@@ -351,6 +351,11 @@ class CheckedCondition(BaseModel):
     checked: bool = False  # False: stored values can't answer this condition
     lowest: CheckedDevice | None = None
     highest: CheckedDevice | None = None
+    devices: int = 0  # with a value
+    # The average or total of the devices, for a rule that watches them as one.
+    combined: float | None = None
+    # Adding this metric up over devices says something (kW does, °C does not).
+    adds_up: bool = True
     # It only counts up, so "above a limit" would alert once and never end.
     running_total: bool = False
 
@@ -359,7 +364,8 @@ class RuleCheck(BaseModel):
     devices_total: int  # the rule watches
     devices_reporting: int  # any of the metrics
     conditions: list[CheckedCondition]
-    alerting: int | None  # devices over the limits now; None when that can't be told
+    # Devices over the limits now (for devices watched as one: 1 or 0); None when that can't be told.
+    alerting: int | None
     devices: list[CheckedDevice]  # the first of them
 
 
@@ -413,7 +419,7 @@ class AlertTransition(BaseModel):
     rule_version: int
     rule_name: str = Field(max_length=200)
     organization_id: uuid.UUID
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None = None  # None: devices watched as one
     severity: Literal["info", "warning", "critical"]
     event: TransitionEvent
 
@@ -442,7 +448,7 @@ class EngineAction(BaseModel):
     rule_version: int
     rule_name: str = Field(max_length=200)
     organization_id: uuid.UUID
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None = None  # None: devices watched as one
     severity: Literal["info", "warning", "critical"]
     event: TransitionEvent
     action: dict[str, Any] = Field(default_factory=dict)
@@ -454,7 +460,7 @@ class CommandResult(BaseModel):
 
 
 class DeliveryDevice(BaseModel):
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None = None  # None: devices watched as one
     at: datetime
 
 
@@ -462,7 +468,7 @@ class DeliveryRequest(BaseModel):
     integration_id: uuid.UUID
     organization_id: uuid.UUID
     rule_id: uuid.UUID
-    device_id: uuid.UUID
+    device_id: uuid.UUID | None = None  # None: devices watched as one
     at: datetime
     # A message for several devices of the rule: their names and silences in one call.
     devices: list[DeliveryDevice] = Field(default_factory=list, max_length=1000)

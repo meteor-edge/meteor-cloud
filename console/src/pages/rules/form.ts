@@ -12,6 +12,7 @@ export type FormCondition = {
   window: string;
 };
 export type FormChannel = { integration_id: string; type: string; on: string[] };
+export type Combine = "average" | "total";
 export type FormScope = {
   /** "" is still to be chosen. */
   type: "" | "organization" | "group" | "device_type" | "device";
@@ -21,6 +22,8 @@ export type FormScope = {
   labels?: unknown;
   /** One application's events only ("" any). */
   application_id?: string;
+  /** The devices watched as one value; without it, each on its own. */
+  combine?: Combine;
 };
 export type RuleForm = {
   name: string;
@@ -58,6 +61,8 @@ export const FUNCTIONS = [
   { id: "sum", label: "Sum" },
   { id: "count", label: "Number of readings" },
 ];
+/** What a value of combined devices can be: one number, taken every 30 seconds. */
+export const COMBINED_FUNCTIONS = ["avg", "max", "min"];
 const OPPOSITE: Partial<Record<FormOperator, "gt" | "lt">> = {
   gt: "lt",
   gte: "lt",
@@ -199,6 +204,7 @@ export function toDefinition(form: RuleForm): RuleDefinition {
   if (form.scope.type === "device") scope.device_ids = form.scope.device_ids;
   if (form.scope.labels !== undefined) scope.labels = form.scope.labels;
   if (form.scope.application_id) scope.application_id = form.scope.application_id;
+  if (form.scope.combine) scope.combine = form.scope.combine;
   const actions = [
     ...(form.alert ? [form.alert] : []),
     ...form.channels.map((c) => ({ type: c.type, integration_id: c.integration_id, on: c.on })),
@@ -287,6 +293,13 @@ export function formProblems(form: RuleForm): string[] {
   }
   form.conditions.forEach((c, i) => {
     const at = form.conditions.length > 1 ? `Condition ${i + 1}: ` : "";
+    if (form.scope.combine) {
+      if (c.kind === "absence") out.push(`${at}“No data received” needs each device on its own.`);
+      if (c.kind === "aggregate" && !COMBINED_FUNCTIONS.includes(c.fn))
+        out.push(`${at}choose another calculation: this one needs each device on its own.`);
+      if (c.kind === "aggregate" && durationSeconds(c.window) < 60)
+        out.push(`${at}for devices together the time window is at least 1 minute.`);
+    }
     if (c.kind === "absence") return;
     if (!c.field) out.push(`${at}choose a metric.`);
     if (!isNumber(c.value)) out.push(`${at}enter a number to compare with.`);
@@ -307,6 +320,8 @@ export function formProblems(form: RuleForm): string[] {
     )
       out.push("The resolve threshold must be on the healthy side of the alarm threshold.");
   }
+  if (form.scope.combine && form.otherActions.some((a) => a.type === "command"))
+    out.push("A command needs each device on its own, not their average or total.");
   if (!form.alert && form.channels.length + form.otherActions.length === 0)
     out.push("Open an alert or choose a channel, otherwise the rule does nothing.");
   if (form.channels.some((c) => c.on.length === 0))
@@ -455,6 +470,7 @@ export function fromDefinition(definition: RuleDefinition): RuleForm | null {
         : anyApp
           ? { application_id: "" }
           : {}),
+      ...(s.combine !== undefined ? { combine: s.combine as Combine } : {}),
     },
     streams,
     match,
@@ -494,10 +510,21 @@ export type MetricMap = Record<string, Pick<Metric, "label" | "unit">>;
 export const withUnit = (value: number | string, unit: string | undefined) =>
   unit ? `${value}${unit === "%" ? "" : " "}${unit}` : String(value);
 
+/** "Hall A", for a rule that watches its devices as one. */
+export type Together = { combine: Combine; who: string };
+
+export const together = (form: RuleForm, who: string): Together | undefined =>
+  form.scope.combine && { combine: form.scope.combine, who };
+
+/** "Active power" -> "active power", but "CPU usage" stays. */
+const inSentence = (label: string) =>
+  /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+
 export function conditionText(
   c: FormCondition,
   metrics: MetricMap,
   streams: string[] = [],
+  all?: Together,
 ): string {
   if (c.kind === "absence") {
     const app = streams.filter((s) => !isPlatformStream(s));
@@ -506,7 +533,10 @@ export function conditionText(
       : `the device sends no data for ${durationText(c.window)}`;
   }
   const metric = metrics[c.field];
-  const name = metric?.label ?? (c.field || "a metric");
+  const plain = metric?.label ?? (c.field || "a metric");
+  const name = all
+    ? `${all.combine === "total" ? "Total" : "Average"} ${inSentence(plain)}${all.who && ` of ${all.who}`}`
+    : plain;
   const limit =
     c.operator === "between"
       ? `${c.value || "…"} and ${withUnit(c.max || "…", metric?.unit)}`
@@ -516,22 +546,24 @@ export function conditionText(
     if (c.fn === "delta" && c.operator === "gt")
       return `${name} rises more than ${limit} in ${durationText(c.window)}`;
     const fn = FUNCTIONS.find((f) => f.id === c.fn)?.label ?? c.fn;
+    if (all)
+      return `${name}, ${inSentence(fn)} over ${durationText(c.window)}, ${operator} ${limit}`;
     return `${fn} of ${name} over ${durationText(c.window)} ${operator} ${limit}`;
   }
   return `${name} ${operator} ${limit}`;
 }
 
 /** A name for a rule nobody named yet. */
-export const suggestedName = (form: RuleForm, metrics: MetricMap): string =>
+export const suggestedName = (form: RuleForm, metrics: MetricMap, who = ""): string =>
   form.conditions
-    .map((c) => conditionText(c, metrics, form.streams))
+    .map((c) => conditionText(c, metrics, form.streams, together(form, who)))
     .join(form.match === "all" ? " and " : " or ")
     .slice(0, 200);
 
 /** Labels and units: metrics describes the fields of whatever the rule reads. */
-export function summary(form: RuleForm, metrics: MetricMap): string {
+export function summary(form: RuleForm, metrics: MetricMap, who = ""): string {
   const joined = form.conditions
-    .map((c) => conditionText(c, metrics, form.streams))
+    .map((c) => conditionText(c, metrics, form.streams, together(form, who)))
     .join(form.match === "all" ? " and " : " or ");
   const hold = form.hold ? `, for at least ${durationText(form.hold)}` : "";
   const what = [

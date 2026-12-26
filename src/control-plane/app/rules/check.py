@@ -16,7 +16,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.core.exceptions import AppError, ValidationAppError
-from app.dashboards.metrics import describe
+from app.dashboards.metrics import adds_up, describe
 from app.dashboards.schemas import MetricRef
 from app.devices.models import Device
 from app.identity.models import User
@@ -30,6 +30,8 @@ MAX_METRICS = 8  # per data plane request
 SHOWN = 5
 # A reading older than this is not "now".
 CURRENT = timedelta(hours=1)
+# The same for devices watched as one, as the engine counts them (docs: scope.combine).
+CURRENT_COMBINED = timedelta(minutes=15)
 # Only one sample a day of these is stored, so a window over them can't be answered.
 _THINNED = "disk_"
 # How many devices are looked at, over a day, to tell a running total.
@@ -117,7 +119,9 @@ class RuleChecker:
         )
         devices = {str(d.id): d for d in rows if scope_matches(request.scope, organization_id, d)}
         names = {id_: d.name for id_, d in devices.items()}
-        fresh = datetime.now(UTC) - CURRENT
+        combine = request.scope.get("combine")
+        current = CURRENT_COMBINED if combine else CURRENT
+        fresh = datetime.now(UTC) - current
         readings = {
             id_: d.mqtt_metrics or {} for id_, d in devices.items() if d.mqtt_metrics_at and d.mqtt_metrics_at >= fresh
         }
@@ -141,18 +145,32 @@ class RuleChecker:
                 )
                 continue
             thinned = bool(metrics) and metrics[0].source == "device" and c.field.startswith(_THINNED)
-            if not metrics or not ids or thinned or self.data_plane is None:
+            # The lowest total in a window is not the total of the devices' lowest values.
+            unknown = combine and c.kind == "aggregate" and c.function in ("min", "max")
+            if not metrics or not ids or thinned or unknown or self.data_plane is None:
                 found.append(None)
                 continue
             try:
-                found.append(self._values(organization_id, ids, c, metrics))
+                found.append(self._values(organization_id, ids, c, metrics, current))
             except AppError:
                 found.append(None)  # the form still works without current values
         for c, metrics, values in zip(request.conditions, refs, found, strict=True):
             result.conditions.append(self._describe(organization_id, names, c, metrics, values))
+        if combine:
+            for shown, values in zip(result.conditions, found, strict=True):
+                if values:
+                    total = sum(values.values())
+                    shown.combined = total if combine == "total" else total / len(values)
         result.devices_reporting = len({d for values in found if values for d in values})
         if found and all(v is not None and _complete(c) for c, v in zip(request.conditions, found, strict=True)):
-            self._alerting(result, names, request, [v or {} for v in found])
+            if combine:
+                over = [
+                    shown.combined is not None and _is_over(c, shown.combined)
+                    for c, shown in zip(request.conditions, result.conditions, strict=True)
+                ]
+                result.alerting = int(all(over) if request.match == "all" else any(over))
+            else:
+                self._alerting(result, names, request, [v or {} for v in found])
         return result
 
     @staticmethod
@@ -192,7 +210,12 @@ class RuleChecker:
         return out
 
     def _values(
-        self, organization_id: uuid.UUID, ids: list[str], c: CheckCondition, metrics: list[MetricRef]
+        self,
+        organization_id: uuid.UUID,
+        ids: list[str],
+        c: CheckCondition,
+        metrics: list[MetricRef],
+        current: timedelta,
     ) -> Values:
         now = datetime.now(UTC).replace(microsecond=0)
         if c.kind == "aggregate":
@@ -206,7 +229,7 @@ class RuleChecker:
                 out |= {d: 0.0 for d in day if d not in out}
             return out
         newest: dict[str, tuple[datetime, float]] = {}
-        for v in self._ask(organization_id, ids, metrics, now - CURRENT, window=False):
+        for v in self._ask(organization_id, ids, metrics, now - current, window=False):
             at = _time(v["at"])
             if v["device_id"] not in newest or at > newest[v["device_id"]][0]:
                 newest[v["device_id"]] = (at, v["value"])
@@ -223,13 +246,15 @@ class RuleChecker:
         if c.kind == "absence" or not c.field:
             return CheckedCondition(label="", unit="")
         label, unit = describe("app" if metrics and metrics[0].source == "app" else "device", c.field)
+        summable = adds_up(unit)
         if c.kind == "aggregate" and c.function == "count":
             unit = ""
         if c.kind == "aggregate" and c.function == "rate":
             unit = f"{unit}/s" if unit else ""
-        out = CheckedCondition(label=label, unit=unit, checked=values is not None)
+        out = CheckedCondition(label=label, unit=unit, adds_up=summable, checked=values is not None)
         if not values:
             return out
+        out.devices = len(values)
         ends = sorted(values, key=lambda d: (values[d], names[d].lower()))
         out.lowest, out.highest = (
             CheckedDevice(device_id=uuid.UUID(d), device_name=names[d], value=values[d]) for d in (ends[0], ends[-1])

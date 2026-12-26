@@ -25,6 +25,8 @@ OPERATORS = ("eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "not_in", "e
 FUNCTIONS = ("avg", "min", "max", "sum", "count", "delta", "rate")
 ACTION_TYPES = ("alert", "webhook", "command", "notification", "platform_event")
 DEFAULT_STREAM = "meteor.device.metrics"
+COMBINES = ("average", "total")  # several devices watched as one (scope.combine)
+MIN_COMBINED_WINDOW = 60.0
 
 # Streams the rule engine receives (device-ingest puts them on JetStream). App
 # streams do not reach it yet (issue #139), so a rule on them never fires.
@@ -115,7 +117,7 @@ OPERANDS = {
     "between": {"min", "max"},
     **dict.fromkeys(("exists", "not_exists"), set()),
 }
-SCOPE_KEYS = {"type", "device_ids", "group_id", "device_type_id", "labels", "application_id"}
+SCOPE_KEYS = {"type", "device_ids", "group_id", "device_type_id", "labels", "application_id", "combine"}
 ACTION_KEYS = {"type", "on", "severity", "integration_id", "command", "params", "timeout"}
 
 # Matched with fullmatch: "$" would also match before a trailing newline.
@@ -246,6 +248,44 @@ class _Validator:
         if "alerting" in d:
             self.alerting(d["alerting"])
         self.actions(d.get("actions", []))
+        if isinstance(d.get("scope"), dict) and "combine" in d["scope"]:
+            self.combined(d)
+
+    def combined(self, d: dict[str, Any]) -> None:
+        """A rule on several devices as one reads one number per field, taken at a fixed
+        interval, so conditions on single messages mean nothing there."""
+        if d["scope"].get("type") == "platform":
+            self.add("scope.combine", "does not apply to a platform scope")
+        if isinstance(d.get("alerting"), dict) and d["alerting"].get("mode") == "per_event":
+            self.add("alerting.mode", "must be single when devices are combined")
+        for i, a in enumerate(d["actions"] if isinstance(d.get("actions"), list) else []):
+            if isinstance(a, dict) and a.get("type") == "command":
+                self.add(f"actions[{i}].type", "a command needs one device, not combined devices")
+
+        def walk(path: str, n: Any, depth: int = 1) -> None:
+            if not isinstance(n, dict) or depth > MAX_DEPTH:
+                return
+            t, op = n.get("type"), n.get("operator")
+            if t in ("absence", "consecutive", "count_within"):
+                self.add(f"{path}.type", f"{t} does not apply to combined devices")
+            elif t == "aggregate":
+                if n.get("function") not in ("avg", "min", "max"):
+                    # delta and rate too: a device that joins or goes silent changes the combined
+                    # value without its metric changing.
+                    self.add(f"{path}.function", f"{n.get('function')} does not apply to combined devices")
+                if (parse_duration(n.get("window")) or 0) < MIN_COMBINED_WINDOW:
+                    self.add(f"{path}.window", "must be at least 1m0s for combined devices")
+            elif t == "comparison":
+                if op in ("in", "not_in", "exists", "not_exists"):
+                    self.add(f"{path}.operator", f"{op} does not apply to combined devices")
+                elif op in ("eq", "ne") and not _is_number(n.get("value")):
+                    self.add(f"{path}.value", "must be a number for combined devices")
+            for i, c in enumerate(n["conditions"] if isinstance(n.get("conditions"), list) else []):
+                walk(f"{path}.conditions[{i}]", c, depth + 1)
+            walk(f"{path}.condition", n.get("condition"), depth + 1)
+
+        walk("condition", d.get("condition"))
+        walk("resolve", d.get("resolve"))
 
     def scope(self, s: Any) -> None:
         if not isinstance(s, dict):
@@ -282,6 +322,8 @@ class _Validator:
             self.add("scope.group_id", "applies only to a group scope")
         if t != "device_type" and "device_type_id" in s:
             self.add("scope.device_type_id", "applies only to a device_type scope")
+        if "combine" in s and s["combine"] not in COMBINES:
+            self.add("scope.combine", "must be average or total")
         labels = s.get("labels")
         if labels is not None:
             if not isinstance(labels, dict) or len(labels) > 20:

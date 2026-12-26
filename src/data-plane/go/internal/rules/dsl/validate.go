@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"meteorcloud/dataplane/internal/streams"
@@ -33,6 +34,10 @@ func (e *ValidationError) Error() string {
 	}
 	return "invalid rule: " + strings.Join(parts, "; ")
 }
+
+// MinCombinedWindow is the shortest aggregate window over combined devices, whose value is
+// taken every engine.CombineEvery.
+const MinCombinedWindow = time.Minute
 
 type validator struct {
 	lim      Limits
@@ -108,6 +113,9 @@ func Validate(r *Rule, lim Limits, allowPlatform bool) error {
 		}
 	}
 	v.actions(r.Actions)
+	if r.Scope.has("combine") {
+		v.combined(r)
+	}
 	if len(v.problems) > 0 {
 		return &ValidationError{Problems: v.problems}
 	}
@@ -174,6 +182,59 @@ func (v *validator) scope(s Scope, allowPlatform bool) {
 			break
 		}
 	}
+}
+
+// combined checks a rule on several devices as one: it reads one number per field, taken
+// at a fixed interval, so conditions on single messages mean nothing there.
+func (v *validator) combined(r *Rule) {
+	if c := r.Scope.Combine; c != CombineAverage && c != CombineTotal {
+		v.add("scope.combine", "must be average or total")
+	}
+	if r.Scope.Type == ScopePlatform {
+		v.add("scope.combine", "does not apply to a platform scope")
+	}
+	if r.Alerting != nil && r.Alerting.Mode == ModePerEvent {
+		v.add("alerting.mode", "must be single when devices are combined")
+	}
+	for i, a := range r.Actions {
+		if a.Type == ActionCommand {
+			v.add(fmt.Sprintf("actions[%d].type", i), "a command needs one device, not combined devices")
+		}
+	}
+	var walk func(path string, n *Node)
+	walk = func(path string, n *Node) {
+		if n == nil {
+			return
+		}
+		switch n.Type {
+		case NodeAbsence, NodeConsecutive, NodeCountWithin:
+			v.add(path+".type", "%s does not apply to combined devices", n.Type)
+		case NodeAggregate:
+			if n.Function != FnAvg && n.Function != FnMin && n.Function != FnMax {
+				// delta and rate too: a device that joins or goes silent changes the combined
+				// value without its metric changing.
+				v.add(path+".function", "%s does not apply to combined devices", n.Function)
+			}
+			if n.Window.D() < MinCombinedWindow {
+				v.add(path+".window", "must be at least %s for combined devices", MinCombinedWindow)
+			}
+		case NodeComparison:
+			switch n.Operator {
+			case OpIn, OpNotIn, OpExists, OpNotExists:
+				v.add(path+".operator", "%s does not apply to combined devices", n.Operator)
+			case OpEq, OpNe:
+				if _, ok := number(n.Value); !ok {
+					v.add(path+".value", "must be a number for combined devices")
+				}
+			}
+		}
+		for i, c := range n.Conditions {
+			walk(fmt.Sprintf("%s.conditions[%d]", path, i), c)
+		}
+		walk(path+".condition", n.Condition)
+	}
+	walk("condition", r.Condition)
+	walk("resolve", r.Resolve)
 }
 
 func validRef(id string) bool {

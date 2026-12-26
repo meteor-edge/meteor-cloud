@@ -226,3 +226,34 @@ def test_stays_inside_what_the_member_may_see(world: _World) -> None:
     assert world.check(CPU, scope={"type": "group"}).status_code == 422
     assert world.check({**CPU, "kind": "aggregate", "window": "2d"}).status_code == 422
     assert world.check(CPU, scope={"type": "device", "device_ids": [str(uuid.uuid4())]}).json()["devices_total"] == 0
+
+
+def test_devices_watched_as_one(world: _World) -> None:
+    hall = world.group("Hall A")
+    a, b = (world.device(n, hall) for n in ("press-1", "press-2"))
+    late = world.device("press-3", hall)
+    world.report({a: 40, b: 70})
+    world.report({late: 100}, age=timedelta(minutes=20))  # the engine leaves it out as well
+    scope = {"type": "group", "group_id": str(hall.id), "combine": "average"}
+    body = world.check({**CPU, "value": 50}, scope=scope).json()
+    [condition] = body["conditions"]
+    assert (condition["combined"], condition["devices"], condition["adds_up"]) == (55, 2, False)
+    assert (body["alerting"], body["devices"]) == (1, [])
+    assert world.check({**CPU, "value": 60}, scope=scope).json()["alerting"] == 0
+    # Two conditions are met by the shared values, not each by some device.
+    both = [{**CPU, "value": 50}, {**CPU, "operator": "lt", "value": 50}]
+    assert world.check(*both, scope=scope).json()["alerting"] == 0
+
+    total = {**scope, "combine": "total"}
+    world.plane.history = {a: [10, 20], b: [100, 104]}
+    window = {"kind": "aggregate", "field": "power_kw", "operator": "gt", "value": 100, "window": "1h"}
+    app = Application(organization_id=world.org.id, slug="press", name="Press", permissions={})
+    world.session.add(app)
+    world.session.commit()
+    asked = {"scope": {**total, "application_id": str(app.id)}, "streams": ["press.metrics"]}
+    [condition] = world.check({**window, "function": "avg"}, **asked).json()["conditions"]
+    assert (condition["combined"], condition["adds_up"]) == (117, True)
+    # The highest total is not the total of the highest values.
+    [condition] = world.check({**window, "function": "max"}, **asked).json()["conditions"]
+    assert (condition["checked"], condition["combined"]) == (False, None)
+    assert world.check(CPU, scope={**scope, "combine": "highest"}).status_code == 422

@@ -116,7 +116,7 @@ export function AlertsPage() {
     queryClient.invalidateQueries({ queryKey: ["alert-summary", organizationId] });
   };
   const hush = useMutation({
-    mutationFn: ({ rule_id, device_id }: { rule_id: string; device_id: string }) =>
+    mutationFn: ({ rule_id, device_id }: { rule_id: string; device_id?: string }) =>
       createSilence(token!, organizationId, {
         rule_id,
         device_id,
@@ -340,12 +340,16 @@ export function AlertsPage() {
                   <div className="text-xs text-muted-foreground">version {alert.rule_version}</div>
                 </td>
                 <td className="px-4 py-3">
-                  <Link
-                    className="hover:underline"
-                    to={`/organizations/${organizationId}/devices/${alert.device_id}`}
-                  >
-                    {alert.device_name || alert.device_id.slice(0, 8)}
-                  </Link>
+                  {alert.device_id ? (
+                    <Link
+                      className="hover:underline"
+                      to={`/organizations/${organizationId}/devices/${alert.device_id}`}
+                    >
+                      {alert.device_name || alert.device_id.slice(0, 8)}
+                    </Link>
+                  ) : (
+                    alert.device_name || "All its devices together"
+                  )}
                 </td>
                 <td className="px-4 py-3">
                   <SeverityBadge severity={alert.severity} />
@@ -372,9 +376,12 @@ export function AlertsPage() {
                       size="sm"
                       variant="ghost"
                       disabled={hush.isPending}
-                      title="Hold notifications of this rule for this device for 2 hours"
+                      title={`Hold notifications of this rule${alert.device_id ? " for this device" : ""} for 2 hours`}
                       onClick={() =>
-                        hush.mutate({ rule_id: alert.rule_id, device_id: alert.device_id })
+                        hush.mutate({
+                          rule_id: alert.rule_id,
+                          device_id: alert.device_id ?? undefined,
+                        })
                       }
                     >
                       Silence 2 h

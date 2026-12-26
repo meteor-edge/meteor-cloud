@@ -125,6 +125,9 @@ const check = (condition: Partial<api.CheckedCondition> = {}): api.RuleCheck => 
       checked: true,
       lowest: over("pump-7", 10),
       highest: over("pump-1", 95),
+      devices: 12,
+      combined: null,
+      adds_up: true,
       running_total: false,
       ...condition,
     },
@@ -558,6 +561,54 @@ describe("RuleEditorPage", () => {
       scope: { type: "organization", application_id: "app-1" },
       source: { streams: ["heating.metrics"] },
     });
+  });
+
+  it("watches a whole group as one: one alert for its total", async () => {
+    vi.mocked(api.createRule).mockResolvedValue({ id: "rule-9" } as api.Rule);
+    vi.mocked(api.checkRule).mockResolvedValue({
+      ...check({ label: "Active power", unit: "kW", combined: 183.4 }),
+      alerting: 1,
+      devices: [],
+    });
+    open("?all=1&app=app-1&stream=heating.metrics&c=active_power_kw:gt:150");
+    fireEvent.click(screen.getByRole("radio", { name: "Their total" }));
+    expect(await screen.findByText(/Total of 12 devices now: 183.4 kW/)).toBeInTheDocument();
+    expect(screen.getByText(/One alert for all 12 devices together/)).toBeInTheDocument();
+    expect(screen.getByTestId("live-matches")).toHaveTextContent("It would alert right now");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Name")).toHaveValue(
+        "Total active power of all devices is above 150 kW",
+      ),
+    );
+    expect(screen.queryByRole("option", { name: "No data received" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
+    await waitFor(() => expect(api.createRule).toHaveBeenCalled());
+    expect(vi.mocked(api.createRule).mock.calls[0][2]).toMatchObject({
+      scope: { type: "organization", application_id: "app-1", combine: "total" },
+    });
+  });
+
+  it("offers no total of a level, such as a temperature", async () => {
+    vi.mocked(api.checkRule).mockResolvedValue(
+      check({ label: "Temperature", unit: "°C", adds_up: false }),
+    );
+    open("?all=1&c=temperature_c:gt:30:");
+    expect(await screen.findByText(/adding up °C says nothing/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Their total" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Their average" })).toBeEnabled();
+  });
+
+  it("shows an alert of devices watched as one without a device link", async () => {
+    vi.mocked(api.listAlerts).mockResolvedValue([
+      { ...alert, device_id: null, device_name: "Hall A (total)" },
+    ]);
+    renderAt(
+      "/organizations/org-1/alerts",
+      "/organizations/:organizationId/alerts",
+      <AlertsPage />,
+    );
+    expect(await screen.findByText("Hall A (total)")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Hall A (total)" })).not.toBeInTheDocument();
   });
 
   it("names a rule after its conditions until the person names it", async () => {

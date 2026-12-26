@@ -56,8 +56,13 @@ _TOTAL_BY_DEFAULT = {"W", "kW", "kWh"}
 _NO_TOTAL = {"%", "°C", "°F", "Hz", "V", "dBm", "ppm", "bar", "hPa", "lx", "ms", "s"}
 
 
+def adds_up(unit: str) -> bool:
+    """Whether the sum over devices says something."""
+    return unit not in _NO_TOTAL
+
+
 def aggregate_for(unit: str, asked: str | None) -> str:
     """How several devices become one value: as asked, where that means something."""
     if asked is None:
         return "total" if unit in _TOTAL_BY_DEFAULT else "average"
-    return "average" if asked == "total" and unit in _NO_TOTAL else asked
+    return "average" if asked == "total" and not adds_up(unit) else asked

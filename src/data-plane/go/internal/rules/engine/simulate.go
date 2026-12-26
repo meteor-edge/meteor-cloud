@@ -62,6 +62,13 @@ func Simulate(ctx context.Context, req SimRequest, lim dsl.Limits, allowPlatform
 	if err != nil {
 		return nil, err
 	}
+	if def.Scope.Combine != "" {
+		// The sample events stand for the devices' combined value: one subject is left.
+		def.Scope.Combine = ""
+		if req.Definition, err = json.Marshal(def); err != nil {
+			return nil, err
+		}
+	}
 	const org = "simulation"
 	orgID := org
 	if def.Scope.Type == dsl.ScopePlatform {

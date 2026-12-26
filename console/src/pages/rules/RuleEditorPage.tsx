@@ -92,7 +92,8 @@ function parse<T>(text: string): { value?: T; error?: string } {
 /**
  * A new rule's form; filters from the device health page come as
  * ?c=field:operator:value:max, a chart of app data adds &app=<application id>&stream=<stream>,
- * and its devices come as &device=<id> (repeated), &group=<id> or &all=1.
+ * and its devices come as &device=<id> (repeated), &group=<id> or &all=1, watched as one with
+ * &combine=average or total.
  */
 function initialForm(params: URLSearchParams): RuleForm {
   const conditions: FormCondition[] = params
@@ -108,6 +109,7 @@ function initialForm(params: URLSearchParams): RuleForm {
   // The device health page filters all devices; anything else without devices has yet to choose.
   const all = params.has("all") || (conditions.length > 0 && !stream);
   const type = devices.length ? "device" : group ? "group" : all ? "organization" : "";
+  const combine = params.get("combine");
   const app = {
     scope: {
       ...emptyForm().scope,
@@ -115,6 +117,7 @@ function initialForm(params: URLSearchParams): RuleForm {
       device_ids: devices,
       group_id: group ?? "",
       ...(stream && { application_id: params.get("app") ?? "" }),
+      ...((combine === "average" || combine === "total") && { combine }),
     } satisfies FormScope,
     streams: stream ? [stream] : [],
   };
@@ -601,12 +604,16 @@ export function RuleEditorPage() {
                 {status.data.devices.map((device) => (
                   <tr key={device.device_id} className="border-b border-border last:border-0">
                     <td className="px-3 py-2 font-mono text-xs">
-                      <Link
-                        className="hover:underline"
-                        to={`/organizations/${organizationId}/devices/${device.device_id}`}
-                      >
-                        {device.device_id.slice(0, 8)}
-                      </Link>
+                      {device.device_id ? (
+                        <Link
+                          className="hover:underline"
+                          to={`/organizations/${organizationId}/devices/${device.device_id}`}
+                        >
+                          {device.device_id.slice(0, 8)}
+                        </Link>
+                      ) : (
+                        <span className="font-sans text-sm">All together</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">{device.phase}</td>
                     <td className="px-3 py-2">{new Date(device.phase_since).toLocaleString()}</td>

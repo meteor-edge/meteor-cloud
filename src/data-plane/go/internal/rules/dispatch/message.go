@@ -42,6 +42,9 @@ func deviceName(d *Delivery, p *engine.ActionPayload) string {
 	if n := oneLine(d.DeviceName); n != "" {
 		return n
 	}
+	if p.DeviceID == "" {
+		return "its devices together"
+	}
 	return "device " + p.DeviceID
 }
 
@@ -74,6 +77,8 @@ func messageText(d *Delivery, p *engine.ActionPayload) string {
 	row("Organization", oneLine(d.OrganizationName))
 	if len(d.Group) > 1 {
 		row("Devices", strconv.Itoa(len(d.Group)))
+	} else if p.DeviceID == "" {
+		row("Devices", deviceName(d, p))
 	} else {
 		row("Device", deviceName(d, p))
 	}

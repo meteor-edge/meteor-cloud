@@ -19,6 +19,7 @@ type Memory struct {
 	cursors map[string]*Cursor
 	states  map[Key]*RuleState
 	timers  map[Key]Timer
+	members map[memberKey]Member
 	outbox  []OutboxItem
 	keys    map[string]bool
 	nextID  int64
@@ -26,10 +27,12 @@ type Memory struct {
 	FailCommits int
 }
 
+type memberKey struct{ rule, source, device, field string }
+
 // NewMemory returns an empty store.
 func NewMemory() *Memory {
 	return &Memory{cursors: map[string]*Cursor{}, states: map[Key]*RuleState{},
-		timers: map[Key]Timer{}, keys: map[string]bool{}}
+		timers: map[Key]Timer{}, members: map[memberKey]Member{}, keys: map[string]bool{}}
 }
 
 type memErr string
@@ -142,6 +145,17 @@ func (m *Memory) commit(b *Batch) error {
 	for _, t := range b.TimersSet {
 		m.timers[Key{t.RuleID, t.DeviceID}] = t
 	}
+	for _, c := range b.MembersClear {
+		maps.DeleteFunc(m.members, func(k memberKey, v Member) bool {
+			return k.rule == c.RuleID && (c.Before.IsZero() || v.At.Before(c.Before))
+		})
+	}
+	for _, v := range b.Members {
+		k := memberKey{v.RuleID, v.Source, v.DeviceID, v.Field}
+		if old, ok := m.members[k]; !ok || !v.At.Before(old.At) {
+			m.members[k] = v
+		}
+	}
 	for _, o := range b.Outbox {
 		if m.keys[o.Key] {
 			continue // idempotent: the transition was already enqueued
@@ -199,6 +213,18 @@ func (m *Memory) StatesForRule(_ context.Context, ruleID, after string, limit in
 	}
 	for i, s := range out {
 		out[i] = s.Clone()
+	}
+	return out, nil
+}
+
+func (m *Memory) LoadMembers(_ context.Context, ruleID, source string) ([]Member, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Member
+	for k, v := range m.members {
+		if k.rule == ruleID && k.source == source {
+			out = append(out, v)
+		}
 	}
 	return out, nil
 }

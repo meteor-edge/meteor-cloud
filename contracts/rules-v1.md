@@ -54,6 +54,22 @@ every organization and are accepted only from platform administrators. An
 organization rule only ever sees that organization's devices; the engine
 re-checks the organization of every event against the device index.
 
+`combine` (`average` or `total`, every type except `platform`) watches the devices as one:
+the conditions read the average or the sum of the devices' latest values of each `field`,
+and there is one alert for all of them. Without it, every device is on its own.
+
+- The value is taken every 30 seconds. A device's latest value counts for 15 minutes, by
+  event time; a device without one is left out. When no device has one, the last outcome stands.
+- A total of the first few devices would look too low, so a rule first waits until all its devices
+  have reported, at most 15 minutes: when it is new, reads another stream or field, no worker ran
+  for 5 minutes, or no device had a value. Another limit does not make it wait.
+- Without any device in scope the alert resolves (`device_out_of_scope`).
+- Allowed: `comparison` with a number (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `between`),
+  `aggregate` (`avg`, `min`, `max`; a window of at least 1 minute, over the
+  combined value), `all`, `any`, `not`, `duration`. No `command` action and no `per_event` alerts.
+- Actions carry an empty `device_id` and `"combine": "average"|"total"`; in idempotency keys the
+  rule's id stands in for the device's. A rule test reads its sample events as the combined value.
+
 ## Condition nodes
 
 | `type` | Fields | True when |
@@ -175,6 +191,9 @@ Outbox payload (one per action):
   "action": {"type": "webhook", "on": ["firing"], "integration_id": "…"}
 }
 ```
+
+For a rule on combined devices `device_id` is empty (`null` in webhooks and calls to the
+control plane) and `combine` is set.
 
 ## Snapshot (control plane to engine)
 
