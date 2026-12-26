@@ -174,7 +174,7 @@ export function InstalledHubApps({
   });
   const rollback = useMutation({
     mutationFn: (item: HubInstalledApp) =>
-      rollbackHubApp(token, organizationId, item.device_id, item.app),
+      rollbackHubApp(token, organizationId, item.device_id, item.app, item.deployment_id),
     onSuccess: (result, item) => {
       setGoingBack(null);
       setNotice(`Putting ${item.title} ${result.version} back on ${item.device_name}.`);
@@ -183,6 +183,7 @@ export function InstalledHubApps({
     onError: (error) => {
       setGoingBack(null);
       setNotice(message(error, "The rollback failed."));
+      void refresh();
     },
   });
   const uninstall = useMutation({

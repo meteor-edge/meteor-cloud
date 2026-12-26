@@ -450,6 +450,83 @@ def test_roll_back_to_the_version_before(
     assert "hub.rollback" in [e.action for e in db_session.scalars(select(AuditEvent))]
 
 
+def _reported(db_session: Session, device, status: str) -> str:
+    """The device reported on the gateway's newest Deploy; its id."""
+    _finish(db_session)
+    row = _software(db_session, device)
+    db_session.scalar(
+        select(DeploymentDevice).where(
+            DeploymentDevice.deployment_id == row.desired_deployment_id, DeploymentDevice.device_id == device.id
+        )
+    ).status = status
+    row.sync_status = "in_sync" if status == "succeeded" else "failed"
+    if status == "succeeded":
+        row.installed_deployment_id = row.desired_deployment_id
+    db_session.commit()
+    return str(row.desired_deployment_id)
+
+
+def test_roll_back_goes_to_what_the_device_ran(client: TestClient, db_session: Session, org, test_catalog) -> None:
+    """A changed password counts as an earlier state; a Deploy the device never got to does not."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/rollback")
+
+    def shown() -> dict:
+        items = client.get(_url(organization, "/installed"), headers=headers).json()
+        return next(item for item in items if item["app"] == GATEWAY)
+
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-1"}).status_code == 201
+    _reported(db_session, device, "succeeded")
+    # Replaced before the device got to it.
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-2"}).status_code == 201
+    _finish(db_session)
+    seen = shown()["deployment_id"]
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-3"}).status_code == 201
+    _reported(db_session, device, "failed")
+    # Not "went back": the device only said that it failed.
+    assert shown()["running_version"] is None and shown()["previous_version"] == shown()["version"]
+
+    stale = client.post(url, headers=headers, json={"deployment_id": seen})
+    assert (stale.status_code, stale.json()["error"]["code"]) == (409, "hub_app_changed")
+    done = client.post(url, headers=headers, json={"deployment_id": shown()["deployment_id"]})
+    assert done.status_code == 201, done.text
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"
+
+    # It runs k-1 again, as before k-2 and k-3: nothing else ever worked here.
+    _reported(db_session, device, "succeeded")
+    assert shown()["previous_version"] is None
+    # A healthy device goes back too when only the password differs.
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-4"}).status_code == 201
+    _reported(db_session, device, "succeeded")
+    _software(db_session, device).health = "healthy"
+    db_session.commit()
+    healthy = client.post(url, headers=headers)
+    assert healthy.status_code == 201, healthy.text
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"
+
+
+def test_roll_back_to_a_version_that_was_replaced_while_it_was_installed(
+    client: TestClient, db_session: Session, org, test_catalog
+) -> None:
+    """The device finished it after the next one was ordered: it runs it, but its Deploy has no result."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    for key, status in (("k-1", "succeeded"), ("k-2", "updating"), ("k-3", "failed")):
+        assert _install(client, organization, headers, device, {**SAMPLE, "api_key": key}).status_code == 201
+        deployment = _reported(db_session, device, status)
+        if key == "k-2":
+            _software(db_session, device).installed_deployment_id = _software(db_session, device).desired_deployment_id
+            db_session.commit()
+    done = client.post(
+        _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/rollback"),
+        headers=headers,
+        json={"deployment_id": deployment},
+    )
+    assert done.status_code == 201, done.text
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-2"
+
+
 def test_roll_back_needs_install_rights(client: TestClient, db_session: Session, org, test_catalog) -> None:
     organization, headers = org
     device = _device(db_session, organization)

@@ -244,10 +244,12 @@ export function rollbackHubApp(
   organizationId: string,
   deviceId: string,
   slug: string,
+  /** The deployment the user saw: refused when the app got another one since. */
+  deploymentId: string,
 ): Promise<HubRollback> {
   return apiRequest<HubRollback>(`${deviceApp(organizationId, deviceId, slug)}/rollback`, {
-    method: "POST",
     token,
+    body: { deployment_id: deploymentId },
   });
 }
 

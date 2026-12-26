@@ -230,7 +230,13 @@ describe("MeteorHub installed apps", () => {
     expect(dialog).toHaveTextContent("Put ThingsBoard IoT Gateway 3.8.5-1 back on pi-1?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Roll back" }));
     await waitFor(() =>
-      expect(rollbackHubApp).toHaveBeenCalledWith("test-token", "o1", "d1", "thingsboard-gateway"),
+      expect(rollbackHubApp).toHaveBeenCalledWith(
+        "test-token",
+        "o1",
+        "d1",
+        "thingsboard-gateway",
+        "dep2",
+      ),
     );
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Putting ThingsBoard IoT Gateway 3.8.5-1 back on pi-1.",
