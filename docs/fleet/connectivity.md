@@ -296,7 +296,8 @@ names that always point at its current LAN address. Both are on the device's
 | `<public id>.<LAN_DNS_ZONE>` | `lan-dns`, through the site's normal DNS | The sensor can use any host name and has internet for the lookup (Shelly and other firmware that cannot do `.local`). Off until the operator sets `LAN_DNS_ZONE`. |
 
 The agent answers only for its own name, only questions from the local subnet,
-on physical interfaces (not Docker, VPN, bridge, PPP or cellular interfaces). It
+on LAN interfaces (not Docker, virtual machine, VPN, PPP or cellular ones; a
+bridge the LAN runs over, such as `br0`, counts as LAN). It
 runs next to avahi: it listens on the mDNS group address only, so avahi keeps
 its unicast traffic. Turn it off on one device
 with `"local_name": "off"` in `/etc/meteorcli/config.json`.
@@ -314,6 +315,8 @@ with `"local_name": "off"` in `/etc/meteorcli/config.json`.
 What `lan-dns` publishes: only private IPv4 addresses (10/8, 172.16/12, 192.168/16,
 100.64/10) of enrolled, enabled devices seen in the last 7 days
 (`LAN_DNS_MAX_AGE_SECONDS`), and forgets an address when the agent reports none.
+When the control plane cannot be reached for `LAN_DNS_MAX_STALE` (default 1h),
+it stops answering rather than give out old addresses.
 It answers only its zone (no open resolver), at most `LAN_DNS_RATE_PER_SOURCE`
 questions per second per /24 (default 50) and `LAN_DNS_MAX_TCP` open TCP
 connections (default 256). Public IDs are short, so the zone can be walked

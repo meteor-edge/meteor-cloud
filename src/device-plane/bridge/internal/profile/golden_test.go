@@ -106,6 +106,9 @@ func runCase(t *testing.T, name, dir string) {
 			t.Fatalf("input line %d: topic %q is not under the profile's filters %v", n, in.Topic, p.Filters())
 		}
 		msgs, err := p.Map(Input{Topic: in.Topic, Payload: payload, Received: in.Received})
+		if k, ok := p.(Keeper); ok {
+			k.Kept()
+		}
 		var partial *PartialError
 		switch {
 		case errors.As(err, &partial):

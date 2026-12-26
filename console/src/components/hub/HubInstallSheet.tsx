@@ -30,6 +30,10 @@ type Props = {
   onClose: () => void;
 };
 
+/** The request was lost: the server may have ordered the install all the same. */
+const NO_ANSWER =
+  "No answer from the server. Look under Installed on the MeteorHub page before you try again.";
+
 /** What one device's install gave: its steps, or why it failed. */
 type Outcome = { target: HubTarget; install?: HubInstall; error?: string };
 
@@ -62,7 +66,7 @@ function Steps({
                 Installing
               </Link>
             ) : (
-              <span className="text-muted-foreground">Already on the device</span>
+              <span className="text-muted-foreground">Already installed or installing</span>
             )}
           </li>
         ))}
@@ -102,8 +106,8 @@ function Result({
   return (
     <div className="space-y-4">
       <p className="text-sm">
-        {outcomes.length - failed.length} of {outcomes.length} devices are installing the app.
-        {failed.length > 0 ? " The others refused; the reason is under each." : ""}
+        {outcomes.length - failed.length} of {outcomes.length} devices accepted the install.
+        {failed.length > 0 ? " What happened is under each of the others." : ""}
       </p>
       <ul className="space-y-3">
         {outcomes.map((outcome) => (
@@ -147,6 +151,9 @@ export function HubInstallSheet({
   const [web, setWeb] = useState(() =>
     installed ? Boolean(installed.url) : Boolean(app.web && !app.web.default_off),
   );
+  const [webChosen, setWebChosen] = useState(false);
+  // Devices without a working address that the user wants one on.
+  const [turnedOn, setTurnedOn] = useState<string[]>([]);
   // Only the name part of the address; null until the user types (then the server's default).
   const [name, setName] = useState<string | null>(null);
 
@@ -186,24 +193,27 @@ export function HubInstallSheet({
             app.slug,
             device.device_id,
             payload,
-            app.web ? { enabled: web, name: web && name !== null ? name : undefined } : undefined,
+            // A ticked box nobody touched is left to the server: it keeps an address that is
+            // on, gives a new app its default one, and never turns one back on.
+            app.web && (webChosen || !web || name?.trim() || turnedOn.includes(device.device_id))
+              ? { enabled: web, name: web && name !== null ? name : undefined }
+              : undefined,
           );
           outcomes.push({ target, install });
         } catch (error) {
           if (ready.length === 1) throw error;
           outcomes.push({
             target,
-            error: error instanceof ApiError ? error.message : "The install failed.",
+            error: error instanceof ApiError ? error.message : NO_ANSWER,
           });
         }
       }
       return outcomes;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
-    },
     onSettled: () => {
       sending.current = false;
+      // After an error too: some steps may be ordered already.
+      void queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
     },
   });
 
@@ -229,12 +239,16 @@ export function HubInstallSheet({
     (mutation.error instanceof ApiError
       ? mutation.error.message
       : mutation.error
-        ? "The install failed."
+        ? NO_ANSWER
         : null);
   const needed = app.requires_apps.map((slug) => titles[slug] ?? slug);
   const publicId = suggestion.data?.device_public_id;
-  // The device already runs the app: left empty, its current address stays.
-  const keeping = Boolean(installed?.url) || (single !== null && reinstalled.length > 0);
+  const off = ready.filter((device) => device.web_address_off);
+  const staysOff =
+    webChosen || name?.trim() ? [] : off.filter((device) => !turnedOn.includes(device.device_id));
+  // The device already has the app or an address for it: left empty, that address stays.
+  const keeping =
+    Boolean(installed?.url) || (single !== null && (reinstalled.length > 0 || off.length > 0));
   const shownName = name ?? (keeping ? "" : (suggestion.data?.name ?? app.slug));
   const suffix = `-${single && publicId ? publicId : "<device ID>"}.${suggestion.data?.apps_domain ?? "…"}`;
   const deviceTitle = installed?.device_name ?? (single ? nameOfDevice(single) : "");
@@ -320,8 +334,8 @@ export function HubInstallSheet({
             {!installed &&
               reinstalled.map((device) => (
                 <p key={device.device_id} className="text-sm text-muted-foreground">
-                  {device.device_name} runs version {device.installed_version}. Installing again
-                  replaces its settings.
+                  {device.device_name} already has version {device.installed_version}. Installing
+                  again replaces its settings.
                 </p>
               ))}
             {needed.length > 0 && !installed && (
@@ -338,7 +352,10 @@ export function HubInstallSheet({
                   <input
                     type="checkbox"
                     checked={web}
-                    onChange={(event) => setWeb(event.target.checked)}
+                    onChange={(event) => {
+                      setWeb(event.target.checked);
+                      setWebChosen(true);
+                    }}
                   />
                   Give it a web address
                 </label>
@@ -351,6 +368,19 @@ export function HubInstallSheet({
                     ? " The current address stays; remove it on the Endpoints page."
                     : ""}
                 </p>
+                {web && staysOff.length > 0 && (
+                  <p className="text-xs">
+                    No address now on {staysOff.map((device) => device.device_name).join(", ")}, and
+                    it stays that way.{" "}
+                    <button
+                      type="button"
+                      className="text-primary underline"
+                      onClick={() => setTurnedOn(off.map((device) => device.device_id))}
+                    >
+                      Turn it on
+                    </button>
+                  </p>
+                )}
                 {web && (
                   <div className="space-y-1">
                     <Label htmlFor="hub-web-name">Address</Label>

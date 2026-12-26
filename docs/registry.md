@@ -230,7 +230,7 @@ Stacks can use registry images too: see
 | For | A person's laptop | CI |
 | Acts as | That member, with their **current** role | The organization |
 | Who creates it | Members with `image.read` (`image.push` for push) | Owners and admins |
-| Stops working | Revoked, expired, member removed or account disabled | Revoked or expired |
+| Stops working | Revoked, expired, member removed (unless they are a [platform admin](authorization/rbac.md#platform-admins-whole-installation)) or account disabled | Revoked or expired |
 | Limit to a path | No | Optional: `ci` allows `ci` and `ci/*` |
 
 A client that already has an access token keeps its access until that expires (5 minutes by
@@ -327,8 +327,8 @@ not count. Settings → Registry shows the usage.
 
 **Garbage collection:** deleting an image or a tag frees no storage by itself. On Compose, run
 `scripts/registry-gc.sh` from `deploy/compose` (`--dry-run` first); the registry is stopped meanwhile.
-Images that an artifact version or a Deploy uses are kept by hidden `meteorcloud-pin-…` tags, so
-rollbacks keep working after a tag moved or was deleted. To free an image, delete its tags **and** its
+Images that an artifact version or a Deploy uses are kept by hidden `meteorcloud-pin-…` tags (a `hub/`
+image: while any organization uses it), so rollbacks keep working after a tag moved or was deleted. To free an image, delete its tags **and** its
 artifact versions; the next comparison removes the pin. On Kubernetes, run
 `kubectl exec deploy/<release>-backend -c backend -- python -m app.cli registry-reconcile`, make sure
 nobody pushes, and run `registry garbage-collect --delete-untagged /etc/distribution/config.yml` in the

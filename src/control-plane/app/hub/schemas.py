@@ -63,8 +63,11 @@ class HubDeviceFit(BaseModel):
     reason: str | None = None
     # Which build of the app the device gets (per device type), when the app has several.
     variant: str | None = None
-    # The version the device runs now, when the app is installed there.
+    # The version the device has or is still getting, when the app was installed there before.
     installed_version: str | None = None
+    # The app's web address on the device was turned off, or the installed app has none: that stays so
+    # unless the install asks for one.
+    web_address_off: bool = False
 
 
 class HubPreviewResponse(BaseModel):
@@ -92,7 +95,7 @@ class HubInstallRequest(BaseModel):
 class HubInstallStep(BaseModel):
     app: str
     version: str
-    # "installing": a Deploy was made; "installed": the device already runs this exact version.
+    # "installing": a Deploy was made; "installed": the device runs this exact version, or is already installing it.
     status: str
     artifact_id: uuid.UUID
     deployment: DeploymentResponse | None = None
@@ -127,6 +130,8 @@ class HubInstalledApp(BaseModel):
     variant: str | None = None
     # The app's web address (https://...), when it has one.
     url: str | None = None
+    # ready | pending | delayed: the address opens without a browser warning once it is ready. Null: not checked.
+    certificate_status: str | None = None
     # The version the device runs now, when it differs from ``version`` (it went back after a
     # failed update), and the device's reason.
     running_version: str | None = None

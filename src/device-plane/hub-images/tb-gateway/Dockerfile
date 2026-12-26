@@ -27,5 +27,8 @@ COPY meteor-start.sh /meteor-start.sh
 # It logs to ./logs from /, so /logs points at the logs volume.
 # dialout opens serial ports (Modbus RTU) that the device passes in.
 USER 10001
+# Healthy once the gateway itself runs, not while meteor-start.sh waits for the bridge.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=3m \
+    CMD grep -q tb_gateway.py /proc/1/cmdline
 ENTRYPOINT ["/meteor-start.sh"]
 CMD []

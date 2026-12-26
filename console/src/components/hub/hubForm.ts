@@ -54,18 +54,23 @@ export function initialValues(
 
 /**
  * The value of every select as the server sees it (app/hub/render.py selected): a hidden select
- * is not sent, so it counts as its default.
+ * is not sent, so it counts as its default. A select may stand before the one that shows it, so
+ * each is resolved after those.
  */
 function selects(form: HubFormField[], values: FormValues): Record<string, unknown> {
   const chosen: Record<string, unknown> = {};
-  for (const field of form) {
-    if (field.type === "select") chosen[field.name] = values[field.name] || field.default;
-  }
-  for (const field of form) {
-    if (field.type !== "select") continue;
+  const fields = new Map(form.filter((f) => f.type === "select").map((f) => [f.name, f]));
+  const resolve = (field: HubFormField) => {
+    if (field.name in chosen) return;
+    chosen[field.name] = field.default; // also ends a circle of show_if
+    for (const name of Object.keys(field.show_if)) {
+      const other = fields.get(name);
+      if (other) resolve(other);
+    }
     const shown = Object.entries(field.show_if).every(([name, wanted]) => chosen[name] === wanted);
-    if (!shown) chosen[field.name] = field.default;
-  }
+    if (shown) chosen[field.name] = values[field.name] || field.default;
+  };
+  fields.forEach(resolve);
   return chosen;
 }
 
@@ -93,7 +98,8 @@ function number(
 ): number | string {
   const value = Number(text);
   if (text.trim() === "" || !Number.isFinite(value)) return `${label}: enter a number.`;
-  if (integer && !Number.isInteger(value)) return `${label}: enter a whole number.`;
+  // Not "safe": too big to send exactly as typed.
+  if (integer && !Number.isSafeInteger(value)) return `${label}: enter a whole number.`;
   if (min !== null && value < min) return `${label}: at least ${min}.`;
   if (max !== null && value > max) return `${label}: at most ${max}.`;
   return value;
@@ -159,8 +165,8 @@ export function formPayload(
       out[field.name] = raw === true;
       continue;
     }
-    const text = String(raw ?? "");
-    if (text.trim() === "") {
+    const text = String(raw ?? "").trim(); // the server trims too
+    if (text === "") {
       if (field.required && field.default == null && !kept.includes(field.name)) {
         return { problem: `${label}: required.` };
       }

@@ -11,7 +11,7 @@ CHIRPSTACK_API_SECRET="$(head -c 32 /dev/urandom | sha256sum | cut -d' ' -f1)"
 export CHIRPSTACK_API_SECRET
 
 umask 077
-pwfile="$(mktemp)"
+pwfile="$(mktemp -p /dev/shm)"  # memory, never the container's disk
 printf '%s' "$WEB_PASSWORD" > "$pwfile"
 unset WEB_PASSWORD
 
@@ -32,14 +32,18 @@ done
 kill -TERM "$pid"
 wait "$pid" || true
 
-# 2. Set the password; stop (and restart) rather than run with admin/admin.
-if ! chirpstack -c /etc/chirpstack set-password -e admin -p "$pwfile" >/dev/null; then
-  echo "meteorhub: could not set the admin password, stopping" >&2
+# 2. Set the password; stop (and restart) rather than run with admin/admin. Without an
+# account named admin (renamed on the web page) there is no such login to close.
+if said="$(chirpstack -c /etc/chirpstack set-password -e admin -p "$pwfile" 2>&1)"; then
+  echo "meteorhub: admin password set"
+elif printf '%s' "$said" | grep -q "Object does not exist (id: admin)"; then
+  echo "meteorhub: no account is named admin any more, its password stays as it is"
+else
+  printf '%s\n' "$said" "meteorhub: could not set the admin password, stopping" >&2
   rm -f "$pwfile"
   exit 1
 fi
 rm -f "$pwfile"
-echo "meteorhub: admin password set"
 
 # 3. Run with the API on the network (published by the stack).
 export CHIRPSTACK_API_BIND="0.0.0.0:8080"

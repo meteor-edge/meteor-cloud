@@ -2,9 +2,11 @@ package profile
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"meteorcloud/bridge/internal/thing"
 )
@@ -18,28 +20,33 @@ import (
 //	zigbee2mqtt/<name>/availability      {"state": "online"} (or the text online/offline)
 //
 // The thing key is "zigbee:<IEEE address>", which stays the same when the
-// device is renamed. The device list (retained) maps names to addresses. Until
-// it has come, messages are held (up to zigbeeHeld) and sent with it, since the
+// device is renamed. The device list maps names to addresses. Until the first
+// one has come, messages are held (up to zigbeeHold) and sent after it, since the
 // broker may replay other retained topics first; a name not in the list (a
 // group) is used as it is. Other bridge topics and set/get requests are ignored.
+//
+// The reader asks for the list again at every connect (StateTopics), since the
+// broker replays retained topics only to a new session.
 type zigbee2MQTT struct {
 	base string
 
 	mu      sync.Mutex
 	listed  bool
-	held    []zigbeeHeld
 	devices map[string]zigbeeDevice // by friendly name
+	held    []zigbeeMessage
+	flushed bool // the last Map returned the held messages
 }
 
-// zigbeeHeld is a message that came before the device list.
-type zigbeeHeld struct {
+// zigbeeMessage is a message whose thing is known by name only.
+type zigbeeMessage struct {
 	kind, event, name string
-	in                Input
+	received          time.Time
 	values            map[string]any
 }
 
-// zigbeeHold is how many messages are held for the device list; later ones are keyed by name.
-const zigbeeHold = 1000
+// zigbeeHold is how many messages are held for the device list, which fits the app's memory
+// limit (64 MB); later ones are keyed by name.
+const zigbeeHold = 5000
 
 type zigbeeDevice struct {
 	IEEE  string
@@ -60,10 +67,42 @@ func (*zigbee2MQTT) Name() string { return "zigbee2mqtt" }
 
 func (p *zigbee2MQTT) Filters() []string { return []string{p.base + "/#"} }
 
+// StateTopics is the device list: names change while the bridge is away.
+func (p *zigbee2MQTT) StateTopics() []string { return []string{p.base + "/bridge/devices"} }
+
 // Values Zigbee2MQTT adds that are about itself, not the device.
 var zigbeeSkip = map[string]bool{"update": true, "update_available": true, "last_seen": true, "elapsed": true}
 
+// Map also returns the held messages once the device list is there, with every
+// message until Kept says they are on disk.
 func (p *zigbee2MQTT) Map(in Input) ([]thing.Message, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.flushed = false
+	msgs, err := p.mapOne(in)
+	if !p.listed || len(p.held) == 0 || (err != nil && !errors.Is(err, ErrIgnored)) {
+		return msgs, err
+	}
+	p.flushed = true
+	out := make([]thing.Message, 0, len(p.held)+len(msgs))
+	for _, h := range p.held {
+		m := p.message(h)
+		m.SourceTime = true // its time was kept with it, so a repeat has the same id
+		out = append(out, m)
+	}
+	return append(out, msgs...), nil
+}
+
+// Kept drops the held messages the last Map returned.
+func (p *zigbee2MQTT) Kept() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.flushed {
+		p.flushed, p.held = false, nil
+	}
+}
+
+func (p *zigbee2MQTT) mapOne(in Input) ([]thing.Message, error) {
 	rest, ok := strings.CutPrefix(in.Topic, p.base+"/")
 	if !ok || rest == "" {
 		return nil, ErrIgnored
@@ -101,34 +140,26 @@ func (p *zigbee2MQTT) Map(in Input) ([]thing.Message, error) {
 	if len(values) == 0 {
 		return nil, ErrIgnored
 	}
-	return p.emit(zigbeeHeld{kind: thing.KindTelemetry, name: rest, in: in, values: values})
+	return p.emit(zigbeeMessage{kind: thing.KindTelemetry, name: rest, received: in.Received, values: values})
 }
 
 // emit maps one message, or holds it while the device list has not come.
-func (p *zigbee2MQTT) emit(h zigbeeHeld) ([]thing.Message, error) {
-	p.mu.Lock()
-	if !p.listed && len(p.held) < zigbeeHold {
-		if _, known := p.devices[h.name]; !known {
-			p.held = append(p.held, h)
-			p.mu.Unlock()
-			return nil, ErrIgnored
-		}
+func (p *zigbee2MQTT) emit(h zigbeeMessage) ([]thing.Message, error) {
+	if _, known := p.devices[h.name]; !known && !p.listed && len(p.held) < zigbeeHold {
+		p.held = append(p.held, h)
+		return nil, ErrIgnored
 	}
-	p.mu.Unlock()
 	return []thing.Message{p.message(h)}, nil
 }
 
-func (p *zigbee2MQTT) message(h zigbeeHeld) thing.Message {
-	p.mu.Lock()
-	device, known := p.devices[h.name]
-	p.mu.Unlock()
-	name, in, values, kind := h.name, h.in, h.values, h.kind
-	native := name
-	if known && device.IEEE != "" {
+func (p *zigbee2MQTT) message(h zigbeeMessage) thing.Message {
+	device := p.devices[h.name]
+	native := h.name
+	if device.IEEE != "" {
 		native = device.IEEE
 	}
-	m := thing.New(kind, "zigbee", "zigbee2mqtt", native, in.Received, values)
-	m.Data.Thing.Name = name
+	m := thing.New(h.kind, "zigbee", "zigbee2mqtt", native, h.received, h.values)
+	m.Data.Thing.Name = h.name
 	m.Data.Thing.Model = device.Model
 	if h.event != "" {
 		m.Type, m.Data.Type = h.event, h.event
@@ -161,20 +192,8 @@ func (p *zigbee2MQTT) deviceList(payload []byte) ([]thing.Message, error) {
 		}
 		devices[d.FriendlyName] = device
 	}
-	p.mu.Lock()
 	p.devices, p.listed = devices, true
-	held := p.held
-	p.held = nil
-	p.mu.Unlock()
-	// The messages that came first, now with their IEEE addresses.
-	out := make([]thing.Message, 0, len(held))
-	for _, h := range held {
-		out = append(out, p.message(h))
-	}
-	if len(out) == 0 {
-		return nil, ErrIgnored
-	}
-	return out, nil
+	return nil, ErrIgnored
 }
 
 // Device events that say something about a device; the others (interview progress) are ignored.
@@ -209,16 +228,14 @@ func (p *zigbee2MQTT) event(in Input) ([]thing.Message, error) {
 		return nil, ErrIgnored
 	}
 	if body.Data.IEEE != "" {
-		p.mu.Lock()
 		device := p.devices[body.Data.FriendlyName]
 		device.IEEE = strings.ToLower(body.Data.IEEE)
 		if body.Data.Definition != nil {
 			device.Model = strings.TrimSpace(body.Data.Definition.Vendor + " " + body.Data.Definition.Model)
 		}
-		p.devices[body.Data.FriendlyName] = device
-		p.mu.Unlock()
+		p.devices[body.Data.FriendlyName] = device // the next device list has it too
 	}
-	return p.emit(zigbeeHeld{kind: thing.KindEvent, event: event, name: body.Data.FriendlyName, in: in, values: map[string]any{"event": body.Type}})
+	return p.emit(zigbeeMessage{kind: thing.KindEvent, event: event, name: body.Data.FriendlyName, received: in.Received, values: map[string]any{"event": body.Type}})
 }
 
 func (p *zigbee2MQTT) availability(in Input, name string) ([]thing.Message, error) {
@@ -236,5 +253,5 @@ func (p *zigbee2MQTT) availability(in Input, name string) ([]thing.Message, erro
 	if state == "offline" {
 		event = "thing.disconnected"
 	}
-	return p.emit(zigbeeHeld{kind: thing.KindEvent, event: event, name: name, in: in, values: map[string]any{"connected": state == "online"}})
+	return p.emit(zigbeeMessage{kind: thing.KindEvent, event: event, name: name, received: in.Received, values: map[string]any{"connected": state == "online"}})
 }

@@ -3,7 +3,7 @@ slug = "thingsboard-gateway"
 title = "ThingsBoard IoT Gateway"
 summary = "Read machines and PLCs over Modbus TCP and send their values to MeteorCloud."
 categories = ["connectivity", "industrial"]
-version = "3.8.6-1"
+version = "3.8.6-2"
 maturity = "beta"
 license = { spdx = "Apache-2.0", file = "LICENSE.md", notes = "Some connectors bundle LGPL-3.0 Python libraries (asyncua, python-can), unmodified." }
 homepage = "https://thingsboard.io/docs/iot-gateway/"
@@ -59,7 +59,7 @@ max = 3600000
 [[form]]
 name = "registers"
 label = "Values to read"
-help = "One row per value. Function code 3 reads holding registers, 4 input registers, 1 coils, 2 discrete inputs."
+help = "One row per value. Function code 3 reads holding registers, 4 input registers, 1 coils, 2 discrete inputs. Registers: 2 for a 32-bit type, 1 for the others; read bits one per row."
 type = "table"
 max_rows = 200
 columns = [

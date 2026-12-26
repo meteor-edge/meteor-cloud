@@ -24,6 +24,7 @@ import (
 
 	"meteorcloud/meteorcli/internal/agent"
 	"meteorcloud/meteorcli/internal/config"
+	"meteorcloud/meteorcli/internal/platform"
 )
 
 const (
@@ -37,10 +38,6 @@ const (
 )
 
 var group = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: Port}
-
-// skipInterfaces are virtual interfaces: containers, bridges, VPNs.
-// Cellular and PPP uplinks face the provider, not the local network.
-var skipInterfaces = []string{"lo", "docker", "veth", "br-", "virbr", "wg", "tun", "tap", "cni", "flannel", "zt", "tailscale", "ppp", "wwan", "rmnet"}
 
 // Module answers mDNS questions for the device's local name.
 type Module struct{}
@@ -301,12 +298,7 @@ func usable(ifi net.Interface) bool {
 	if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagMulticast == 0 || ifi.Flags&net.FlagLoopback != 0 {
 		return false
 	}
-	for _, p := range skipInterfaces {
-		if strings.HasPrefix(ifi.Name, p) {
-			return false
-		}
-	}
-	return true
+	return platform.IsLAN(ifi.Name)
 }
 
 func firstIPv4(ifi net.Interface) (netip.Prefix, bool) {

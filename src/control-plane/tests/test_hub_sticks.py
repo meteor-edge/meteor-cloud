@@ -57,7 +57,7 @@ def test_stick_app_installs_where_the_device_type_allows_the_stick(
     (service,) = app.spec["services"]
     assert service["devices"] == [f"{STICK}:/dev/zigbee"]
     # The settings kept for updates hold no password.
-    assert app.metadata_["hub_values"] == {"serial_port": STICK, "adapter": "zstack"}
+    assert app.metadata_["hub_values"] == {"serial_port": STICK, "adapter": "zstack", "open_mqtt": "off"}
 
 
 def test_home_assistant_needs_a_device_type_that_allows_the_devices_network(

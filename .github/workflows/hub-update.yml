@@ -45,6 +45,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HUB_UPDATE_TOKEN || github.token }}
           BASE: ${{ github.ref_name }}
+          CHECKS_START: ${{ secrets.HUB_UPDATE_TOKEN != '' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -62,11 +63,16 @@ jobs:
           failed=0
           while IFS=$'\t' read -r slug old new title major platform by_hand notes; do
             branch="hub-update/${slug}-${new}"
-            if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            if ! prs=$(gh pr list --head "$branch" --state all --json number --jq '.[].number'); then
+              # Not "no PR": the branch may hold someone's work on an open one.
+              echo "::error::$slug: could not look up the PRs of $branch"; failed=1; continue
+            fi
+            if [ -n "$prs" ]; then
               echo "$branch has a PR already"; continue
             fi
-            git checkout -q -B "$branch" "origin/$BASE" \
-              && python3 scripts/hub/update-catalog.py --write "$slug" \
+            # -f: drops what a failed app before this one left behind.
+            git checkout -q -f -B "$branch" "origin/$BASE" \
+              && python3 scripts/hub/update-catalog.py --write --tag "$new" "$slug" \
               && git add -A src/control-plane/app/hub/catalog src/device-plane/hub-images \
               && git commit -q -m "hub: $title $old -> $new" \
               && git push -q --force origin "$branch"
@@ -80,9 +86,14 @@ jobs:
               [ "$major" = "true" ] && printf '**A new major version.** Check the app'"'"'s config templates and form before merging.\n\n'
               [ "$by_hand" != "-" ] && printf '**Variants with their own tag are not updated:** %s. Pin them by hand in this PR.\n\n' "$by_hand"
               if [ "$platform" = "true" ]; then
-                printf '**This app runs an image built with MeteorCloud.** Devices get the new version only after a MeteorCloud release builds it and the control plane runs with `HUB_PLATFORM_IMAGE_TAG` set to that release.\n\n'
+                printf '**This app runs an image built with MeteorCloud.** Devices get the new version only once it is built: by `make up` on the server, or by a MeteorCloud release that `HUB_PLATFORM_IMAGE_TAG` names.\n\n'
               fi
-              echo "The catalog checks and the MeteorHub end-to-end test run on this PR. After the merge, installed apps show the update, and nothing changes on a device until someone clicks Update."
+              if [ "$CHECKS_START" = "true" ]; then
+                echo "The catalog checks and the MeteorHub end-to-end test run on this PR."
+              else
+                echo "**No checks start by themselves on this PR**, because the secret HUB_UPDATE_TOKEN is not set. Close and reopen it to start them, and merge only when they pass."
+              fi
+              echo "After the merge, installed apps show the update, and nothing changes on a device until someone clicks Update."
             } > "$RUNNER_TEMP/body.md"
             labels=()
             [ "$major" = "true" ] && labels=(--label needs-review)

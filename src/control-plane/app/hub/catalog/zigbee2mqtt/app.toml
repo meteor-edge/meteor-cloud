@@ -3,12 +3,12 @@ slug = "zigbee2mqtt"
 title = "Zigbee2MQTT"
 summary = "Pair Zigbee sensors, plugs and lights with a USB Zigbee stick and send their readings to MeteorCloud."
 categories = ["connectivity", "wireless", "home"]
-version = "2.14.4-2"
+version = "2.14.4-3"
 maturity = "beta"
 license = { spdx = "GPL-3.0", file = "LICENSE.md", notes = "Runs the official image unmodified, in its own container. Source: https://github.com/Koenkk/zigbee2mqtt" }
 homepage = "https://www.zigbee2mqtt.io/"
 architectures = ["amd64", "arm64", "armv7"]
-requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 256, disk_mb = 300 }
+requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 352, disk_mb = 320 }
 local_bus = { user = "z2m", password_env = "ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD", acl = ["topic readwrite zigbee2mqtt/#", "topic readwrite homeassistant/#"] }
 data = { profile = "zigbee2mqtt" }
 web = { service = "zigbee2mqtt", port = 8080, label = "Open Zigbee2MQTT", login = "app" }
@@ -46,6 +46,17 @@ type = "password"
 required = true
 max_length = 128
 
+[[form]]
+name = "open_mqtt"
+label = "MQTT on the local network"
+help = "Open: other devices and tools use this device's address, port 1883 (MQTT) or 9001 (WebSocket), without a login. Anyone who can reach the device, and any web page opened on that network, can then read the sensors and send the devices any command, also locks."
+type = "select"
+default = "off"
+options = [
+  { value = "off", label = "Closed" },
+  { value = "on", label = "Open, without a login" },
+]
+
 [stack]
 local_bus = true
 health_check = { timeout_seconds = 180, stable_seconds = 30, rollback = true }
@@ -78,3 +89,28 @@ ZIGBEE2MQTT_CONFIG_FRONTEND_AUTH_TOKEN = "${WEB_PASSWORD}"
 ZIGBEE2MQTT_CONFIG_ADVANCED_OUTPUT = "json"
 ZIGBEE2MQTT_CONFIG_AVAILABILITY_ENABLED = "true"
 ZIGBEE2MQTT_CONFIG_HOMEASSISTANT_ENABLED = "true"
+
+# MQTT for the local network without a login, when the form says so (files/open-mqtt.sh). A broker of
+# its own, so the device's broker keeps asking every app for its login.
+[[stack.services]]
+name = "open-mqtt"
+show_if = { open_mqtt = "on" }
+image = "eclipse-mosquitto:2.1.4-alpine"
+image_digest = "sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"
+entrypoint = ["sh"]
+command = ["/meteor/open-mqtt.sh"]
+networks = ["meteor-local", "default"]
+ports = ["1883:1883", "9001:9001"]
+files = ["./open-mqtt.sh:/meteor/open-mqtt.sh:ro", "./open-mqtt.acl:/meteor/open-mqtt.acl:ro"]
+secret_env = ["ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD"]
+resources = { memory_mb = 96 }
+
+[[stack.bundle]]
+path = "open-mqtt.sh"
+source = "files/open-mqtt.sh"
+show_if = { open_mqtt = "on" }
+
+[[stack.bundle]]
+path = "open-mqtt.acl"
+source = "files/open-mqtt.acl"
+show_if = { open_mqtt = "on" }

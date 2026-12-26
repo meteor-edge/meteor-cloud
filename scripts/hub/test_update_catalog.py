@@ -143,6 +143,43 @@ class UpdateCatalogTest(unittest.TestCase):
         self.assertIn(f"ARG UPSTREAM=eclipse-mosquitto:2.1.6-alpine@{NEW_DIGEST}\nFROM ${{UPSTREAM}}\n", dockerfile.read_text())
         self.assertIn('version = "2.1.6-1"', (folder / "app.toml").read_text())
 
+    def test_nothing_is_written_when_a_part_cannot_be(self) -> None:
+        """A half-written app would look up to date in the next run."""
+        folder = self.app()
+        original = (folder / "app.toml").read_text()
+        variant = (
+            '\n[[variants]]\nkey = "pi"\n[variants.image]\nservice = "mosquitto"\n'
+            f'tag = "2.1.4-alpine"\ndigest = "{OLD_DIGEST}"\n'
+        )
+        self.registry(["2.1.5-alpine"])
+        for text, problem in (
+            (original + variant, "variant pi"),
+            (original.replace('version = "2.1.4-1"', "version = '2.1.4-1'"), "version line"),
+        ):
+            (folder / "app.toml").write_text(text)
+            item, problems = update_catalog.update(folder, write=True)
+            self.assertIsNone(item)
+            self.assertIn(problem, problems[0])
+            self.assertEqual((folder / "app.toml").read_text(), text)
+
+    def test_writes_the_release_an_earlier_run_found(self) -> None:
+        folder = self.app(track="major")
+        self.registry(["2.1.5-alpine", "3.0.0-alpine"])
+        item, problems = update_catalog.update(folder, write=True, tag="2.1.5-alpine")
+        self.assertEqual((item["new"], item["major"], problems), ("2.1.5-alpine", False, []))
+        item, problems = update_catalog.update(folder, write=True, tag="2.1.5-alpine")
+        self.assertIsNone(item)
+        self.assertIn("is not an update of", problems[0])
+
+    def test_a_tag_list_that_does_not_end_is_a_problem(self) -> None:
+        folder = self.app()
+        self.registry(["2.1.4-alpine", "2.1.5-alpine"])
+        self.addCleanup(setattr, update_catalog, "MAX_TAG_PAGES", update_catalog.MAX_TAG_PAGES)
+        update_catalog.MAX_TAG_PAGES = 1
+        item, problems = update_catalog.update(folder, write=True)
+        self.assertIsNone(item)
+        self.assertIn("not complete", problems[0])
+
     def test_variant_on_the_same_tag_moves_with_it(self) -> None:
         folder = self.app()
         with (folder / "app.toml").open("a") as manifest:

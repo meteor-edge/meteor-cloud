@@ -45,13 +45,16 @@ class RenderedStack:
     files: dict[str, bytes]
     # Deploy secrets by environment name (form passwords, the local broker password).
     secrets: dict[str, str]
+    # As the templates get them: table columns under their "key", so not for another render.
     values: dict[str, Any]
+    # As the form gives them, defaults filled in, without passwords: settings and updates start here.
+    form_values: dict[str, Any]
     variant: str | None = None
     warnings: list[str] = field(default_factory=list)
 
 
 def visible(show_if: dict[str, str], selects: dict[str, Any]) -> bool:
-    """Whether a field or file applies, given the chosen select values."""
+    """Whether a field, file or service applies, given the chosen select values."""
     return all(selects.get(name) == wanted for name, wanted in show_if.items())
 
 
@@ -110,6 +113,8 @@ def clean_values(app: HubApp, raw: dict[str, Any]) -> tuple[dict[str, Any], dict
         if not visible(f.show_if, selects):
             continue
         given = raw.get(f.name)
+        if isinstance(given, str) and f.type in ("string", "password"):
+            given = given.strip()
         if given is None or given == "":
             given = f.default
         if given is None or given == "":
@@ -123,6 +128,15 @@ def clean_values(app: HubApp, raw: dict[str, Any]) -> tuple[dict[str, Any], dict
             continue
         values[f.name] = _clean(f, given)
     return values, secrets
+
+
+def _form_values(app: HubApp, values: dict[str, Any]) -> dict[str, Any]:
+    """Clean values under the form's own names again (table columns go by their "key" when rendered)."""
+    out = dict(values)
+    for f in app.form:
+        if f.type == "table" and f.name in out:
+            out[f.name] = [{c.name: row[c.key or c.name] for c in f.columns} for row in out[f.name]]
+    return out
 
 
 def _clean(f: FormField, given: Any) -> Any:
@@ -305,7 +319,11 @@ def render(
     services: list[dict[str, Any]] = []
     secret_env: set[str] = set()
     for service in app.stack.services:
-        item = service.model_dump(exclude_none=True, exclude={"platform_image", "secret_env", "host_devices"})
+        if not visible(service.show_if, selected(app, values)):
+            continue
+        item = service.model_dump(
+            exclude_none=True, exclude={"platform_image", "secret_env", "host_devices", "show_if"}
+        )
         for host_device in service.host_devices:
             path = values.get(host_device.field)
             if path:
@@ -328,7 +346,10 @@ def render(
             name: _substitute(value, values, platform, _env_value) for name, value in service.environment.items()
         }
         if variant is not None:
-            environment.update(variant.environment.get(service.name, {}))
+            overrides = variant.environment.get(service.name, {})
+            environment |= {
+                name: _substitute(value, values, platform, _env_value) for name, value in overrides.items()
+            }
         for name in service.secret_env:
             environment[name] = "${" + name + "}"
             secret_env.add(name)
@@ -367,6 +388,7 @@ def render(
         files=files,
         secrets={name: secrets[name] for name in sorted(secret_env)},
         values=values,
+        form_values=_form_values(app, values),
         variant=variant.key if variant is not None else None,
     )
 

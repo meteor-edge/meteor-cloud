@@ -21,7 +21,7 @@ import (
 //	zwave/<node>/nodeinfo                            {"id": 5, "name": "Boiler room", "manufacturer": "…", "productLabel": "ZSE44", …}
 //
 // The thing key is "zwave:<node id>" (node ids are unique on one Z-Wave
-// network, so on one gateway). The value is named after its command class and
+// network; a stick with another network reuses them). The value is named after its command class and
 // property, with the property key and the endpoint (above 0) added:
 // "multilevel_sensor_air_temperature", "meter_value_electric_w_consumed_2". The gateway's own topics
 // (_CLIENTS, _EVENTS), lastActive and set requests are ignored.
@@ -100,17 +100,26 @@ func (p *zwaveJSUI) value(in Input, node int) ([]thing.Message, error) {
 	if len(values) == 0 {
 		return nil, ErrIgnored // a list, or no value yet
 	}
-	at, sourceTime := in.Received, false
-	if v.LastUpdate > 0 {
-		at, sourceTime = time.UnixMilli(int64(v.LastUpdate)).UTC(), true
-	}
+	at, fromSource := zwaveTime(v.LastUpdate, in.Received)
 	m := p.message(thing.KindTelemetry, node, v.NodeName, at, values)
 	if v.Unit != "" {
 		m.Data.Units = map[string]string{name: v.Unit}
 	}
-	m.SourceTime = sourceTime
+	m.SourceTime = fromSource
 	m.ID = thing.StableID("zw", m)
 	return []thing.Message{m}, nil
+}
+
+// zwaveStatusAge is the oldest status time that is sent as it is: the data API
+// takes 30 days (and no future), and the broker replays a status however old it is.
+const zwaveStatusAge = 29 * 24 * time.Hour
+
+// zwaveTime is the payload's own time (milliseconds), else when it arrived.
+func zwaveTime(ms float64, received time.Time) (at time.Time, fromSource bool) {
+	if ms > 0 {
+		return time.UnixMilli(int64(ms)).UTC(), true
+	}
+	return received, false
 }
 
 var (
@@ -167,8 +176,13 @@ func (p *zwaveJSUI) status(in Input, node int) ([]thing.Message, error) {
 	if body.Status != "" {
 		values["status"] = strings.ToLower(body.Status)
 	}
-	m := p.message(thing.KindEvent, node, "", in.Received, values)
+	at, fromSource := zwaveTime(body.Time, in.Received)
+	if age := in.Received.Sub(at); age > zwaveStatusAge || age < -time.Minute {
+		at, fromSource = in.Received, false // still the node's state, with a time the data API refuses
+	}
+	m := p.message(thing.KindEvent, node, "", at, values)
 	m.Type, m.Data.Type = event, event
+	m.SourceTime = fromSource
 	m.ID = thing.StableID("zw", m)
 	return []thing.Message{m}, nil
 }

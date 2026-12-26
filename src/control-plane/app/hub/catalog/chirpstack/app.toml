@@ -3,7 +3,7 @@ slug = "chirpstack"
 title = "ChirpStack (LoRaWAN)"
 summary = "A LoRaWAN network server on the device: your gateways send to it, and each sensor's readings go to MeteorCloud."
 categories = ["connectivity", "wireless", "lorawan"]
-version = "4.20.2-1"
+version = "4.20.2-2"
 maturity = "beta"
 license = { spdx = "MIT", file = "LICENSE.md", notes = "Runs with PostgreSQL (PostgreSQL License) and Valkey (BSD-3-Clause)." }
 homepage = "https://www.chirpstack.io/"
@@ -34,9 +34,10 @@ options = [
 [[form]]
 name = "web_password"
 label = "Web page password"
-help = "For the user admin on ChirpStack's web page, where you add gateways and sensors. Changing it here changes it there."
+help = "For the user admin on ChirpStack's web page, where you add gateways and sensors. Changing it here changes it there, while the account is named admin. 8 to 128 characters."
 type = "password"
 required = true
+pattern = "^.{8,}$"
 max_length = 128
 
 [stack]

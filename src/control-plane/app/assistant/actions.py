@@ -118,7 +118,7 @@ class ActionService:
         context = ToolContext(actor=actor, organization_id=organization_id, services=self.tools, now=datetime.now(UTC))
         request = current_request_context()
         if request is not None:
-            request.metadata = {"via": "assistant", "assistant_action_id": str(action_id)}
+            request.metadata = {**request.metadata, "via": "assistant", "assistant_action_id": str(action_id)}
         result: dict[str, Any] | None = None
         failure: AppError | None = None
         try:

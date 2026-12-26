@@ -348,3 +348,45 @@ func TestOnlyUnacknowledgedDeliveriesCountAsRedeliveries(t *testing.T) {
 		t.Fatalf("stored %d, want 2", api.count())
 	}
 }
+
+func TestZigbeeReadingsBeforeTheDeviceListSurviveAFailedWrite(t *testing.T) {
+	api := &fakeAPI{}
+	b, dir := newBridge(t, api)
+	p, err := profile.Build("zigbee2mqtt", profile.Settings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Profiles = []profile.Profile{p}
+	if got := b.StateTopics(); len(got) != 1 || got[0] != "zigbee2mqtt/bridge/devices" {
+		t.Fatalf("state topics %v", got)
+	}
+	now := time.Now().UTC()
+	list := []byte(`[{"ieee_address": "0x01", "friendly_name": "kitchen"}]`)
+	if err := b.Handle("zigbee2mqtt/kitchen", []byte(`{"temperature": 21}`), now, false); err != nil {
+		t.Fatal(err)
+	}
+	b.Spool.Close() // every write fails, like a full disk
+	if err := b.Handle("zigbee2mqtt/bridge/devices", list, now, false); err == nil {
+		t.Fatal("the list was acknowledged, the reading was not written")
+	}
+	sp, err := spool.Open(filepath.Join(dir, "spool"), spool.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Spool = sp
+	t.Cleanup(func() { sp.Close() })
+	for range 2 { // the list again after the reconnect, and once more
+		if err := b.Handle("zigbee2mqtt/bridge/devices", list, now, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drain(t, b)
+	if n := b.Snapshot().Spooled; n != 1 || api.count() != 1 {
+		t.Fatalf("spooled %d, stored %d, want 1", n, api.count())
+	}
+	for _, raw := range api.stored {
+		if !strings.Contains(string(raw), `"things.zigbee.0x01"`) {
+			t.Fatalf("stored %s", raw)
+		}
+	}
+}

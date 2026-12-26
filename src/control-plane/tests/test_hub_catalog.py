@@ -213,12 +213,20 @@ def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
             ),
             "Redis",
         ),
+        ("thingsboard-gateway", lambda t: t.replace('TB_GW_HOST = "mosquitto"', 'TB_GW_HOST = "${typo}"'), "${typo}"),
+        ("meteor-bridge", lambda t: t.replace("hub_bridge_profiles", "hub_bridge_profile"), "no platform value"),
         # A stick path must come from a form field that only takes /dev paths.
         ("zigbee2mqtt", lambda t: t.replace('field = "serial_port"', 'field = "adapter"'), "host device field"),
         (
             "zigbee2mqtt",
             lambda t: t.replace("pattern = '^/dev/", "pattern = '^/"),
             "host device field",
+        ),
+        (
+            "zigbee2mqtt",
+            lambda t: t.replace('name = "open-mqtt"\nshow_if = { open_mqtt = "on" }',
+                                'name = "open-mqtt"\nshow_if = { open_mqtt = "yes" }'),
+            "open-mqtt: show_if open_mqtt=yes names no select option",
         ),
     ],
 )
@@ -228,17 +236,47 @@ def test_catalog_check_refuses_broken_apps(tmp_path: Path, slug: str, edit, prob
     assert problem in str(caught.value)
 
 
+def test_two_folders_may_not_have_the_same_slug(tmp_path: Path) -> None:
+    root = _broken_copy(tmp_path, "mosquitto", lambda t: t)
+    shutil.copytree(root / "mosquitto", root / "a-mosquitto")
+    with pytest.raises(CatalogError, match="slug mosquitto is also a-mosquitto's"):
+        load(root)
+
+
+def test_a_blank_value_is_not_filled_in() -> None:
+    with pytest.raises(FormError, match="modbus_host: is required"):
+        _render("thingsboard-gateway", {"modbus_host": "   "})
+    for slug in ("zigbee2mqtt", "zwave-js-ui"):
+        with pytest.raises(FormError, match="web_password: is required"):
+            _render(slug, {"web_password": "   "})
+
+
+def test_a_variants_environment_is_filled_in() -> None:
+    app = APPS["thingsboard-gateway"]
+    variant = Variant(key="standard", environment={"gateway": {"MACHINE": "${device_name}"}})
+    stack = render(
+        app,
+        {"modbus_host": "plc", "device_name": "Tank A"},
+        platform=platform_values(APPS, PASSWORDS),
+        platform_image=_image,
+        local_bus_password="secret",
+        variant=variant,
+    )
+    assert stack.spec["services"][0]["environment"]["MACHINE"] == "Tank A"
+
+
 def test_template_may_not_use_a_password(tmp_path: Path) -> None:
     root = _broken_copy(
         tmp_path,
         "thingsboard-gateway",
-        lambda t: t + '\n[[form]]\nname = "plc_password"\nlabel = "PLC password"\ntype = "password"\n',
+        lambda t: t.replace('secret_env = ["TB_GW_PASSWORD"]', 'secret_env = ["TB_GW_PASSWORD", "PLC_PASSWORD"]')
+        + '\n[[form]]\nname = "plc_password"\nlabel = "PLC password"\ntype = "password"\n',
     )
     template = root / "thingsboard-gateway" / "files" / "modbus.json"
     template.write_text(template.read_text().replace('"type": "tcp"', '"type": "tcp", "pw": ${plc_password}'))
     with pytest.raises(CatalogError) as caught:
         load(root)
-    assert "plc_password" in str(caught.value)
+    assert "${plc_password} is a password" in str(caught.value)
 
 
 def test_broker_files_are_the_same_on_every_render() -> None:
@@ -278,6 +316,26 @@ def test_stick_path_must_be_a_device(path: str) -> None:
     assert caught.value.field == "serial_port"
 
 
+def test_zigbee2mqtt_opens_mqtt_only_when_asked() -> None:
+    values = {"serial_port": "/dev/ttyACM0", "web_password": "secret-1"}
+    # Also what an update of an install from before the choice gets.
+    closed = _render("zigbee2mqtt", values)
+    assert [service["name"] for service in closed.spec["services"]] == ["zigbee2mqtt"] and not closed.files
+    opened = _render("zigbee2mqtt", values | {"open_mqtt": "on"})
+    assert opened.spec["services"][1]["ports"] == ["1883:1883", "9001:9001"]
+    # The update job looks at each app's own image: move this pin together with the broker's.
+    [broker] = _render("mosquitto").spec["services"]
+    for key in ("image", "image_digest"):
+        assert opened.spec["services"][1][key] == broker[key]
+    assert "show_if" not in opened.spec["services"][1]
+    rules = opened.files["open-mqtt.acl"].decode().splitlines()
+    # Without a login nobody pairs devices, saves extensions (code), or reads backups with the network key.
+    assert not [rule for rule in rules if rule.startswith("topic write") and "bridge" in rule]
+    assert not [rule for rule in rules if "write" in rule and rule.endswith("/#")]
+    assert "topic deny zigbee2mqtt/bridge/response/#" in rules
+    assert "allow_anonymous false" in _render("mosquitto").files["mosquitto.conf"].decode()
+
+
 def test_web_password_is_required_for_stick_apps() -> None:
     for slug in ("zigbee2mqtt", "zwave-js-ui"):
         with pytest.raises(FormError) as caught:
@@ -298,6 +356,9 @@ def test_chirpstack_gets_only_its_regions_file_and_topics() -> None:
         assert b"lora-pass-1" not in content and b"chirpstack-password" not in content
     assert services["postgres"]["environment"]["POSTGRES_PASSWORD"] == "${CHIRPSTACK_MQTT_PASSWORD}"
     assert services["chirpstack"]["entrypoint"] == ["sh"]
+    # ChirpStack refuses shorter ones only after the install has begun.
+    with pytest.raises(FormError):
+        _render("chirpstack", {"web_password": "lora-12"})
 
 
 def test_node_red_gets_its_login_from_the_environment_only() -> None:

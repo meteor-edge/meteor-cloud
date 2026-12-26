@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.adapters import container_registry
+from app.artifacts.models import Artifact
 from app.artifacts.registry_images import registry_artifact_digests, sync_registry_artifact
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -32,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 # Fixed pg advisory lock key for the reconciliation ("images" in ASCII).
 RECONCILE_LOCK_KEY = 0x696D61676573
+_DIGEST_RE = re.compile(r"sha256:[a-f0-9]{64}")
 _TAG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}")
 
 # Tags that keep the images of deploys and artifacts (RegistryImages); not listed.
@@ -42,10 +44,14 @@ def pin_tag(digest: str) -> str:
     return PIN_PREFIX + digest.removeprefix("sha256:")
 
 
+# Who we are in the access tokens we sign for ourselves, and so in the events of what we do.
+_OWN_SUBJECT = "meteorcloud"
+
+
 def registry_client(session: Session, settings: Settings) -> ContainerRegistry | None:
     return container_registry(
         settings,
-        lambda access: sign_access_token(session, settings, subject="meteorcloud", access=access),
+        lambda access: sign_access_token(session, settings, subject=_OWN_SUBJECT, access=access),
     )
 
 
@@ -82,8 +88,7 @@ class CatalogService:
             if not isinstance(target, dict):
                 continue
             repository, tag = str(target.get("repository") or ""), str(target.get("tag") or "")
-            hub_free = self.session.get(RegistryNamespace, HUB_NAMESPACE) is None
-            if repository.startswith(f"{HUB_NAMESPACE}/") and hub_free:
+            if self._is_hub(repository):
                 self._audit_hub(event, repository, tag)
                 continue
             owner = self._owner(repository)
@@ -111,10 +116,11 @@ class CatalogService:
         """MeteorHub images belong to no organization: record who changed one in the audit log of
         the organization whose token did it (a platform admin's)."""
         action = event.get("action")
-        if action not in {"push", "delete"} or tag.startswith(PIN_PREFIX):
-            return
         actor = event.get("actor")
         subject = actor.get("name") if isinstance(actor, dict) else ""
+        # Our own pin tags are no news. By who did it, not by the tag: anyone who pushes picks that.
+        if action not in {"push", "delete"} or subject == _OWN_SUBJECT:
+            return
         try:
             token = self.session.get(RegistryToken, uuid.UUID(str(subject)))
         except ValueError:
@@ -132,6 +138,8 @@ class CatalogService:
                 "tag": tag[:128],
                 "digest": digest if isinstance(digest, str) else None,
                 "user_id": str(token.user_id) if token is not None and token.user_id else None,
+                # A token deleted since then (with its organization) is only known by its id.
+                **({"token": str(subject)[:64]} if token is None and subject else {}),
             },
         )
         self.session.commit()
@@ -147,6 +155,12 @@ class CatalogService:
         namespace, _, path = repository.partition("/")
         row = self.session.get(RegistryNamespace, namespace) if path and len(path) <= 255 else None
         return (row.organization_id, path) if row is not None and row.organization_id is not None else None
+
+    def _is_hub(self, repository: str) -> bool:
+        """A MeteorHub image: the namespace of no organization (see ``hub_namespace_free``)."""
+        return (
+            repository.startswith(f"{HUB_NAMESPACE}/") and self.session.get(RegistryNamespace, HUB_NAMESPACE) is None
+        )
 
     def _is_deleted(self, repository: str) -> bool:
         """In the namespace of an organization that was deleted; unknown namespaces are left alone."""
@@ -319,30 +333,34 @@ class CatalogService:
                 )
             )
 
-    def _sync_pins(self, organization_id: uuid.UUID, repository: str) -> None:
-        """Keep exactly the images that Deploys and artifact versions use, besides the tagged ones."""
+    def _sync_pins(self, organization_id: uuid.UUID | None, repository: str) -> None:
+        """Keep exactly the images that Deploys and artifact versions use, besides the tagged ones.
+        Without an organization (a MeteorHub image): those of every organization."""
         prefix = f"{self.settings.registry_public_host}/{repository}:"
         pins = {tag for tag in self.registry.list_tags(repository) if tag.startswith(PIN_PREFIX)}
         # After listing the tags: a Deploy saved meanwhile has its pin already.
-        digests = self.session.scalars(
-            select(Deployment.spec["image_digest"].astext).where(
-                Deployment.organization_id == organization_id,
-                Deployment.spec["registry"].astext == "meteorcloud",
-                Deployment.spec["image"].astext.startswith(prefix, autoescape=True),
+        wanted: dict[str, str] = {}
+        if organization_id is not None:  # MeteorHub images are used by Compose workloads only
+            digests = self.session.scalars(
+                select(Deployment.spec["image_digest"].astext).where(
+                    Deployment.organization_id == organization_id,
+                    Deployment.spec["registry"].astext == "meteorcloud",
+                    Deployment.spec["image"].astext.startswith(prefix, autoescape=True),
+                )
             )
-        )
-        wanted = {pin_tag(digest): digest for digest in digests if digest}
-        for digest in self._artifact_digests(organization_id, repository):
-            wanted[pin_tag(digest)] = digest
-        for images in self.session.scalars(
-            select(Deployment.spec["registry_images"]).where(
-                Deployment.organization_id == organization_id, Deployment.spec.has_key("registry_images")
-            )
-        ):
-            for entry in images or []:
-                image, _, digest = str(entry).partition("@")
-                if image.startswith(prefix) and digest:
-                    wanted[pin_tag(digest)] = digest
+            wanted = {pin_tag(digest): digest for digest in digests if digest}
+            for digest in self._artifact_digests(organization_id, repository):
+                wanted[pin_tag(digest)] = digest
+        for model in (Deployment, Artifact):  # Compose: also saved stacks that were not deployed yet
+            query = select(model.spec["registry_images"]).where(model.spec.has_key("registry_images"))
+            if organization_id is not None:
+                query = query.where(model.organization_id == organization_id)
+            for images in self.session.scalars(query):
+                for entry in images or []:
+                    image, _, digest = str(entry).partition("@")
+                    # The digest goes into registry addresses, and an artifact's spec is what a person sent.
+                    if image.startswith(prefix) and _DIGEST_RE.fullmatch(digest):
+                        wanted[pin_tag(digest)] = digest
         for tag in pins - wanted.keys():
             self.registry.delete_tag(repository, tag)
         for tag in wanted.keys() - pins:
@@ -367,6 +385,11 @@ class CatalogService:
         for repository in sorted(repositories):
             owner = self._owner(repository)
             try:
+                if owner is None and self._is_hub(repository):
+                    self._sync_pins(None, repository)
+                    self.session.commit()
+                    compared += 1
+                    continue
                 if owner is None:
                     if self._is_deleted(repository):
                         self._erase(repository)

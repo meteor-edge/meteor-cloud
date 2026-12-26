@@ -96,7 +96,9 @@ function withoutEmpty(service: StackService): StackService {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(service)) {
     if (value === undefined || value === false) continue;
-    if (Array.isArray(value) && value.length === 0) continue;
+    // An empty entrypoint or command turns the image's own off.
+    if (Array.isArray(value) && value.length === 0 && key !== "entrypoint" && key !== "command")
+      continue;
     if (
       value &&
       typeof value === "object" &&
@@ -318,7 +320,7 @@ export function StackServiceForm({
           value={service.command}
           format={formatCommand}
           parse={(text) => (text.trim() ? splitCommand(text.trim()) : [])}
-          onChange={(command) => set({ command })}
+          onChange={(command) => set({ command: command?.length ? command : undefined })}
           rows={1}
         />
         <div className="grid grid-cols-2 gap-3">

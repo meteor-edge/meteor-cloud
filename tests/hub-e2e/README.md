@@ -12,4 +12,6 @@ The fourth installs Frigate with a camera address that does not answer, and pass
 make hub-e2e    # builds the bridge and gateway images, needs Docker and the control-plane test database
 ```
 
+It uses the device's real names (the `meteor-local` network, the `hub-…` projects), so it stops at once on a Docker that already has MeteorHub apps or their volumes. The stand-in API checks only that the bridge sends the app token it was given.
+
 It does not run `meteorcli` itself: the agent's part (the `meteor-local` network, `.env`, the override) is copied here and tested in the agent's own tests.

@@ -240,6 +240,8 @@ def uninstall_deployment(
                 deployment_id=deployment.id,
                 expires_at=now + _UNINSTALL_TTL,
                 requested_by_user_id=actor.id,
+                # Not the transaction's time: devices run several orders of one request in this order.
+                created_at=datetime.now(UTC),
             )
         )
         ordered.append(UninstallDevice(device_id=device.id, device_name=device.name))
