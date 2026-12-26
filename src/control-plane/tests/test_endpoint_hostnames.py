@@ -59,6 +59,7 @@ def test_app_name_in_an_address() -> None:
         (f"-{PUBLIC_ID}.{DOMAIN}", "invalid"),
         (f"shop--{PUBLIC_ID}.{DOMAIN}", "invalid"),
         (f"sh_op-{PUBLIC_ID}.{DOMAIN}", "invalid"),
+        (f"xn--shop-{PUBLIC_ID}.{DOMAIN}", "invalid"),
         (f"shop\n-{PUBLIC_ID}.{DOMAIN}", "invalid"),
         (f"{'a' * 51}-{PUBLIC_ID}.{DOMAIN}", "invalid"),
         (DOMAIN, "invalid"),

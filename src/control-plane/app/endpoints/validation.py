@@ -126,6 +126,9 @@ def validate_hostname(
             "Use letters, digits and hyphens for the name, not starting or ending with a hyphen "
             f"(at most {MAX_APP_NAME_LENGTH} characters).",
         )
+    if name.startswith("xn--"):
+        # Marks an encoded international name; browsers refuse to open anything else.
+        raise HostnameRejected("invalid", "A name cannot start with 'xn--'.")
     if label in _RESERVED_HOSTS or label in reserved:
         raise HostnameRejected("reserved", f"'{label}' is reserved. Choose another name.")
     if name == label:
