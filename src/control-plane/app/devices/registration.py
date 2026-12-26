@@ -333,7 +333,8 @@ class RegistrationService:
         return AgentMqttCredentialsResponse(**info.model_dump(), config_version=mqtt_config_version(self.settings))
 
     def _refresh_inventory(self, device: Device, payload: AgentHeartbeatRequest) -> None:
-        """Apply inventory the agent sent. Omitted or blank values stay as they were."""
+        """Apply inventory the agent sent. Omitted or blank values stay as they were, except an explicit
+        ``local_ip: null``, which clears the LAN address."""
         if payload.hostname is not None:
             device.hostname = payload.hostname
         if payload.os_name:
@@ -374,6 +375,10 @@ class RegistrationService:
             device.memory_mb = payload.memory_mb
         if payload.local_ip:
             device.local_ip = payload.local_ip
+        elif payload.clears_local_ip:
+            # The agent says it has no LAN address now (e.g. moved to a cellular uplink): forget the
+            # old one, or the device's LAN lookup name would point at whoever has it next.
+            device.local_ip = None
         version = (payload.agent_version or "").strip()
         if version and _AGENT_VERSION.match(version):
             device.agent_version = version
@@ -444,4 +449,5 @@ class RegistrationService:
             desired_software=desired,
             wifi_pending=DeviceWifiService(self.session, self.settings).has_pending(device.id),
             actions_pending=DeviceActionService(self.session, self.settings).has_pending(device.id),
+            public_id=device.public_id,
         )

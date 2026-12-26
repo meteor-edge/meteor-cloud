@@ -158,6 +158,11 @@
                 "restarts": 0,
                 "since": "<timestamp>"
               },
+              "local_name": {
+                "state": "waiting",
+                "restarts": 0,
+                "since": "<timestamp>"
+              },
               "metrics": {
                 "state": "running",
                 "restarts": 0,
@@ -342,6 +347,11 @@
               },
               "identity": {
                 "state": "running",
+                "restarts": 0,
+                "since": "<timestamp>"
+              },
+              "local_name": {
+                "state": "waiting",
                 "restarts": 0,
                 "since": "<timestamp>"
               },

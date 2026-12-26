@@ -36,6 +36,12 @@
     "actions_pending": {
       "type": "boolean",
       "default": false
+    },
+    "public_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "description": "The device's short public ID, for its local name. Absent from older servers."
     }
   }
 }
