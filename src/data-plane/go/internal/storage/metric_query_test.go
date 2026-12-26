@@ -117,6 +117,10 @@ func TestClickHouseMetricQuery(t *testing.T) {
 	if w := window[2]; w.Metric != 1 || w.DeviceID != dev1 || w.Last-w.First != 500 {
 		t.Fatalf("window: %+v", w)
 	}
+	// The copies above count once, also in the number of readings.
+	if w := window[2]; w.Count != 2 {
+		t.Fatalf("window with copies: %+v", w)
+	}
 	// An older message that arrives late does not replace the newest value.
 	if _, err := ch.InsertEvents(ctx, []*envelope.Event{deviceSnapshot(org, dev1, "late", base.Add(time.Second), `{"cpu_percent":1}`)}); err != nil {
 		t.Fatal(err)

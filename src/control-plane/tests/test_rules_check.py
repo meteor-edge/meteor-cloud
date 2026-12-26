@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.applications.dependencies import get_data_plane_api
 from app.applications.models import Application
+from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.devices.models import Device
 from app.tenancy.models import OrganizationRole
@@ -31,6 +32,9 @@ class _Plane:
         self.calls: list[tuple[str, dict]] = []
         self.broken = False
         self.silent = ""  # reported earlier today, not in the last hour
+
+    def last(self, kind: str) -> dict:
+        return next(body for name, body in reversed(self.calls) if name == kind)
 
     def _record(self, kind: str, body: dict) -> None:
         self.calls.append((kind, body))
@@ -136,6 +140,30 @@ def test_conditions_go_together(world: _World) -> None:
     assert world.check(high, low, match="any").json()["alerting"] == 2
     # Silence can't be told from stored values.
     assert world.check(high, {"kind": "absence", "window": "5m"}).json()["alerting"] is None
+
+
+def test_a_reading_that_came_in_an_earlier_message_still_counts(world: _World) -> None:
+    a, b = world.device("a"), world.device("b")
+    world.report({a: 50})
+    world.report({b: 1}, "load_1m")  # b's last message lacks the CPU
+    world.plane.latest = {a: 99, b: 90}
+    body = world.check(CPU).json()
+    assert (body["alerting"], body["devices"][0]["device_name"]) == (1, "b")
+    assert world.plane.last("latest")["device_ids"] == [b]
+    world.plane.broken = True  # what was said last has to do
+    assert world.check(CPU).json()["alerting"] == 0
+
+
+def test_says_nothing_when_app_data_does_not_reach_the_engine(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = Application(organization_id=world.org.id, slug="meter", name="Meter", permissions={})
+    world.session.add(app)
+    world.session.commit()
+    world.plane.latest = {world.device("a"): 90}
+    asked = {"scope": {"type": "organization", "application_id": str(app.id)}, "streams": ["meter.metrics"]}
+    body = world.check({**CPU, "field": "power_kw"}, **asked).json()
+    assert body["alerting"] is None and body["conditions"][0]["highest"]["value"] == 90
+    monkeypatch.setattr(get_settings(), "rules_app_events", True)
+    assert world.check({**CPU, "field": "power_kw"}, **asked).json()["alerting"] == 1
 
 
 @pytest.mark.parametrize(

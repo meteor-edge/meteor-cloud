@@ -24,7 +24,7 @@ const metricsBodyLimit = 512 << 10
 //
 // POST /internal/v1/organizations/{org}/metrics/catalog
 //
-//	{"device_ids": [...], "since": RFC3339, "search": "motor temp"}
+//	{"device_ids": [...], "since": RFC3339, "search": "motor temp", "source": "app", "application_id": "<uuid>"}
 //
 // Without device_ids it covers every device. since defaults to the last 7 days.
 func (s *Server) handleInternalMetricCatalog(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +37,8 @@ func (s *Server) handleInternalMetricCatalog(w http.ResponseWriter, r *http.Requ
 		DeviceIDs *[]string `json:"device_ids"`
 		Since     string    `json:"since"`
 		Search    string    `json:"search"`
+		Source    string    `json:"source"`
+		AppID     string    `json:"application_id"`
 	}
 	if !decodeBody(w, r, metricsBodyLimit, &body) {
 		return
@@ -47,6 +49,20 @@ func (s *Server) handleInternalMetricCatalog(w http.ResponseWriter, r *http.Requ
 	if utf8.RuneCountInString(body.Search) > 200 {
 		writeError(w, http.StatusBadRequest, "invalid_parameter", "search: at most 200 characters")
 		return
+	}
+	switch q.Source = body.Source; q.Source {
+	case "", storage.MetricSourceDevice, storage.MetricSourceApp:
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_parameter", "source: must be device or app")
+		return
+	}
+	if body.AppID != "" {
+		app, err := uuid.Parse(body.AppID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_parameter", "application_id: must be a UUID")
+			return
+		}
+		q.ApplicationID = app.String()
 	}
 	if body.Since != "" {
 		if q.Since, err = parseTime(body.Since); err != nil {

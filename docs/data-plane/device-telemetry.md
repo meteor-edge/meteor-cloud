@@ -122,6 +122,7 @@ POST /internal/v1/organizations/{org}/metrics/catalog
 ```
 
 - `since` defaults to 7 days ago and goes back at most 90 days. Every word of `search` must appear in the metric name, stream or application slug.
+- `source` (`device` or `app`) and `application_id` narrow the list.
 - `device_ids` is optional. The control plane sends the devices the caller may read when that is not the whole organization.
 - After upgrading, devices that still report appear with their next message. The hourly retention job adds the metrics of the last 13 weeks once.
 - A metric leaves the catalog when its newest value is older than the retention of its data (`DATAPLANE_RETENTION_METRICS_DAYS`, `DATAPLANE_RETENTION_APP_DAYS`).

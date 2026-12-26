@@ -60,8 +60,8 @@ func members(r *Rule, dev *Device, ev *eval.Event, wall time.Time) []state.Membe
 	}
 	var out []state.Member
 	for _, f := range r.fields {
-		if v, ok := ev.Fields[f]; ok && v.Kind == eval.KindNumber {
-			out = append(out, state.Member{RuleID: r.ID, Source: r.source, DeviceID: dev.ID, OrgID: dev.OrganizationID, Field: f, Value: v.Num, At: at})
+		if n, ok := ev.Fields[f].Number(); ok {
+			out = append(out, state.Member{RuleID: r.ID, Source: r.source, DeviceID: dev.ID, OrgID: dev.OrganizationID, Field: f, Value: n, At: at})
 		}
 	}
 	return out

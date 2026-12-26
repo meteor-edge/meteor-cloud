@@ -155,6 +155,14 @@ func (c *ClickHouse) MetricCatalog(ctx context.Context, q MetricCatalogQuery) (M
 	if q.DeviceIDs != nil {
 		where += " AND " + deviceFilter(params, q.DeviceIDs)
 	}
+	if q.Source != "" {
+		where += " AND source = {source:String}"
+		params["source"] = chString(q.Source)
+	}
+	if q.ApplicationID != "" {
+		where += " AND application_id = {app:String}"
+		params["app"] = chString(q.ApplicationID)
+	}
 	having := ""
 	for i, term := range q.Search {
 		p := fmt.Sprintf("term%d", i)

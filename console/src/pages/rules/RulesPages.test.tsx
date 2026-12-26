@@ -734,6 +734,35 @@ describe("RuleEditorPage", () => {
     expect(picker).toHaveValue("energy");
   });
 
+  it("reads a typed name from the rule's app, also when the device has a metric of that name", async () => {
+    open("?all=1&app=app-1&stream=heating.metrics&c=temperature_c:gt:31");
+    const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: "cpu_percent" } });
+    fireEvent.click(await screen.findByRole("option", { name: /cpu_percent of Heating/ }));
+    await waitFor(() =>
+      expect(vi.mocked(api.checkRule).mock.lastCall?.[2]).toMatchObject({
+        scope: { type: "organization", application_id: "app-1" },
+        streams: ["heating.metrics"],
+        conditions: [{ field: "cpu_percent" }],
+      }),
+    );
+  });
+
+  it("keeps the unit of a value apart from that of a rate of the same metric", async () => {
+    const [energy] = check({ label: "Energy", unit: "kWh" }).conditions;
+    vi.mocked(api.checkRule).mockResolvedValue({
+      ...check(),
+      conditions: [energy, { ...energy, unit: "kWh/s" }],
+    });
+    open("?all=1&app=app-1&stream=heating.metrics&c=energy_kwh:gt:70&c=energy_kwh:gt:1");
+    fireEvent.change(screen.getByLabelText("Condition 2 reading"), { target: { value: "rate" } });
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "Condition 2" })).toHaveTextContent("kWh/s"),
+    );
+    expect(screen.getByRole("group", { name: "Condition 1" })).not.toHaveTextContent("kWh/s");
+  });
+
   it("waits for app metrics before it lists any, and a filter out of sight hides nothing", async () => {
     editor();
     const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });

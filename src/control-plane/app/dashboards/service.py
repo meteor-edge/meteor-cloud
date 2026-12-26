@@ -330,6 +330,11 @@ class DashboardService:
         ):
             body["device_ids"] = ids[:MAX_DEVICES]
         see_apps = self.authz.has_permission(membership, "application.read")
+        # Asked for there, so that others do not fill the answer.
+        if wanted := source or (None if see_apps else "device"):
+            body["source"] = wanted
+        if application_id is not None:
+            body["application_id"] = str(application_id)
         apps = self._app_names(organization_id) if see_apps else {}
         terms = [t for t in search.lower().replace("_", " ").split() if t]
 

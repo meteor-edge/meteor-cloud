@@ -495,6 +495,9 @@ def test_metric_list_is_named_and_searchable(world: _World) -> None:
     assert len(metrics(search="motor_temp")["metrics"]) == 2
     assert {m["source"] for m in metrics(source="app")["metrics"]} == {"app"}
     assert {m["source"] for m in metrics(source="device")["metrics"]} == {"device"}
+    assert metrics(source="app", application_id=str(app.id))["metrics"][0]["label"] == "Motor temp"
+    asked = world.plane.last("catalog")
+    assert (asked["source"], asked["application_id"]) == ("app", str(app.id))
     assert metrics(application_id=str(uuid.uuid4()))["metrics"] == []
     assert metrics(limit=1)["more"] == 2
     calls = len(world.plane.calls)

@@ -1134,6 +1134,8 @@ func TestInternalMetricCatalogValidation(t *testing.T) {
 		"devices":   {"device_ids": tooMany},
 		"since":     {"since": "yesterday"},
 		"search":    {"search": strings.Repeat("x", 201)},
+		"source":    {"source": "cloud"},
+		"app":       {"application_id": "nope"},
 	} {
 		if code, _ := e.internal("POST", path, internalTok, body); code != 400 {
 			t.Fatalf("%s must be refused: %d", name, code)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import operator
 import uuid
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 from typing import Any
@@ -136,13 +137,17 @@ class RuleChecker:
         for c, metrics in zip(request.conditions, refs, strict=True):
             if c.kind == "value" and metrics and metrics[0].source == "device":
                 # What the device said last. The history keeps fewer samples of some readings.
-                found.append(
-                    {
-                        id_: float(v)
-                        for id_, r in readings.items()
-                        if isinstance(v := r.get(c.field), int | float) and not isinstance(v, bool)
-                    }
-                )
+                said = {
+                    id_: float(v)
+                    for id_, r in readings.items()
+                    if isinstance(v := r.get(c.field), int | float) and not isinstance(v, bool)
+                }
+                # A device may send its readings in several messages, and only the last one is kept here.
+                rest = [id_ for id_, r in readings.items() if c.field not in r]
+                if rest and self.data_plane is not None:
+                    with suppress(AppError):  # without a history, what was said last has to do
+                        said |= self._values(organization_id, rest, c, metrics[:1], current)
+                found.append(said)
                 continue
             thinned = bool(metrics) and metrics[0].source == "device" and c.field.startswith(_THINNED)
             # The lowest total in a window is not the total of the devices' lowest values.
@@ -162,7 +167,13 @@ class RuleChecker:
                     total = sum(values.values())
                     shown.combined = total if combine == "total" else total / len(values)
         result.devices_reporting = len({d for values in found if values for d in values})
-        if found and all(v is not None and _complete(c) for c, v in zip(request.conditions, found, strict=True)):
+        # An app's stored values say nothing about an engine that does not get its events.
+        heard = self.rules.settings.rules_app_events or all(m.source == "device" for some in refs for m in some)
+        if (
+            found
+            and heard
+            and all(v is not None and _complete(c) for c, v in zip(request.conditions, found, strict=True))
+        ):
             if combine:
                 over = [
                     shown.combined is not None and _is_over(c, shown.combined)

@@ -73,6 +73,19 @@ func TestClickHouseMetricCatalog(t *testing.T) {
 	if len(got) != 5 || res.More != 0 {
 		t.Fatalf("catalog: %+v", res)
 	}
+	for _, m := range res.Metrics {
+		q := q
+		q.Source, q.ApplicationID = m.Source, m.ApplicationID
+		some, err := QueryMetricCatalog(ctx, ch, q)
+		if err != nil || len(some.Metrics) == 0 || len(some.Metrics) == len(res.Metrics) {
+			t.Fatalf("only %s %q: %+v %v", m.Source, m.ApplicationID, some, err)
+		}
+		for _, s := range some.Metrics {
+			if s.Source != m.Source || (m.ApplicationID != "" && s.ApplicationID != m.ApplicationID) {
+				t.Fatalf("only %s %q: %+v", m.Source, m.ApplicationID, s)
+			}
+		}
+	}
 	temp := got["app/"+appA+"/press.metrics/motor_temp_c"]
 	if temp.Devices != 2 || temp.Application != "press" || !temp.LastSeen.Equal(now.Add(-time.Hour)) {
 		t.Fatalf("motor temp: %+v", temp)

@@ -64,6 +64,11 @@ func TestComparisonOperators(t *testing.T) {
 		{`{"type":"comparison","field":"v","operator":"not_in","values":[1,2]}`, `{"v":3}`, true},
 		{`{"type":"comparison","field":"v","operator":"exists"}`, `{"v":null,"w":1}`, false},
 		{`{"type":"comparison","field":"net.rx","operator":"exists"}`, `{"net":{"rx":1}}`, true},
+		// Compared with a number, a boolean is 1 or 0.
+		{`{"type":"comparison","field":"v","operator":"gt","value":0}`, `{"v":true}`, true},
+		{`{"type":"comparison","field":"v","operator":"eq","value":0}`, `{"v":false}`, true},
+		{`{"type":"comparison","field":"v","operator":"eq","value":true}`, `{"v":1}`, false},
+		{`{"type":"aggregate","function":"sum","field":"v","window":"5m","operator":"eq","value":1}`, `{"v":true}`, true},
 		{`{"type":"comparison","field":"v","operator":"not_exists"}`, `{"w":1}`, true},
 	}
 	for i, c := range cases {

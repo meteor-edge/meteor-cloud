@@ -48,6 +48,21 @@ func Num(f float64) Value { return Value{Kind: KindNumber, Num: f} }
 func Str(s string) Value  { return Value{Kind: KindString, Str: s} }
 func Bool(b bool) Value   { return Value{Kind: KindBool, Bool: b} }
 
+// Number is the value as a number: a boolean counts as 1 or 0, as in the stored
+// metrics that people pick a limit from.
+func (v Value) Number() (float64, bool) {
+	switch v.Kind {
+	case KindNumber:
+		return v.Num, true
+	case KindBool:
+		if v.Bool {
+			return 1, true
+		}
+		return 0, true
+	}
+	return 0, false
+}
+
 // Event is the engine's view of a normalized event. Identity fields come from the
 // authenticated envelope, never from Fields.
 type Event struct {
@@ -356,7 +371,8 @@ func compileComparison(n *dsl.Node, path string) (node, error) {
 func equal(v Value, want any) bool {
 	switch w := want.(type) {
 	case float64:
-		return v.Kind == KindNumber && v.Num == w
+		n, ok := v.Number()
+		return ok && n == w
 	case string:
 		return v.Kind == KindString && v.Str == w
 	case bool:
@@ -385,20 +401,21 @@ func (c *comparison) test(v Value, ok bool) bool {
 		}
 		return hit == (c.op == dsl.OpIn)
 	}
-	if v.Kind != KindNumber {
+	n, ok := v.Number()
+	if !ok {
 		return false
 	}
 	switch c.op {
 	case dsl.OpGt:
-		return v.Num > c.value.(float64)
+		return n > c.value.(float64)
 	case dsl.OpGte:
-		return v.Num >= c.value.(float64)
+		return n >= c.value.(float64)
 	case dsl.OpLt:
-		return v.Num < c.value.(float64)
+		return n < c.value.(float64)
 	case dsl.OpLte:
-		return v.Num <= c.value.(float64)
+		return n <= c.value.(float64)
 	case dsl.OpBetween:
-		return v.Num >= c.lo && v.Num <= c.hi
+		return n >= c.lo && n <= c.hi
 	}
 	return false
 }
@@ -418,8 +435,8 @@ func (c *comparison) eval(cx *ctx) result {
 		return result{v: last, unk: true, unset: ns.Last == nil}
 	}
 	got := c.test(v, ok)
-	if ok && v.Kind == KindNumber {
-		cx.values[c.field] = v.Num
+	if n, numeric := v.Number(); ok && numeric {
+		cx.values[c.field] = n
 	}
 	if cx.in.OutOfOrder {
 		return result{v: last, raw: got, unset: ns.Last == nil}
@@ -721,8 +738,8 @@ type aggregate struct {
 func (a *aggregate) eval(cx *ctx) result {
 	ns := cx.st.get(a.path)
 	if ev := cx.in.Event; ev != nil {
-		if v, ok := ev.Fields[a.field]; ok && v.Kind == KindNumber && !math.IsNaN(v.Num) && !math.IsInf(v.Num, 0) {
-			addSample(ns, a.w, ev.Time, v.Num, true)
+		if n, ok := ev.Fields[a.field].Number(); ok && !math.IsNaN(n) && !math.IsInf(n, 0) {
+			addSample(ns, a.w, ev.Time, n, true)
 		}
 	}
 	prune(ns, a.w, cx.in)

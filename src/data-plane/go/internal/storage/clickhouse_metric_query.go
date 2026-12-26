@@ -227,8 +227,8 @@ func (c *ClickHouse) latestIn(ctx context.Context, q LatestQuery, exact, rolled 
 		strings.Join(parts, " UNION ALL ")+") GROUP BY m, dev ORDER BY m, dev", params)
 }
 
-// WindowValues reads raw rows: the window is a day at most. A copy of a sample that has
-// not merged yet counts twice, which hardly moves an average.
+// WindowValues reads raw rows: the window is a day at most. FINAL, because a copy of a
+// sample that has not merged yet would count twice in the number of readings and their sum.
 func (c *ClickHouse) WindowValues(ctx context.Context, q LatestQuery) ([]WindowValue, error) {
 	params := map[string]string{"org": chString(q.OrganizationID), "since": chTime(q.Since)}
 	scope := "organization_id = {org:String} AND " + deviceFilter(params, q.DeviceIDs) + " AND ts >= {since:DateTime64(6, 'UTC')}"
@@ -243,7 +243,7 @@ func (c *ClickHouse) WindowValues(ctx context.Context, q LatestQuery) ([]WindowV
 		parts = append(parts, fmt.Sprintf(`SELECT %d AS m, device_id AS dev, argMin(value, ts) AS first, argMax(value, ts) AS last,
 				toUnixTimestamp64Micro(min(ts)) AS first_us, toUnixTimestamp64Micro(max(ts)) AS last_us,
 				avg(value) AS av, min(value) AS lo, max(value) AS hi, toInt64(count()) AS n
-			FROM %s.%s WHERE %s AND %s GROUP BY device_id`, i, c.database, table, scope, where))
+			FROM %s.%s FINAL WHERE %s AND %s GROUP BY device_id`, i, c.database, table, scope, where))
 	}
 	out := []WindowValue{}
 	err := c.query(ctx, "SELECT * FROM ("+strings.Join(parts, " UNION ALL ")+") ORDER BY m, dev", params, func(line []byte) error {

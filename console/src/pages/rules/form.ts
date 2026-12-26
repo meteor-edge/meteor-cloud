@@ -510,6 +510,10 @@ export type MetricMap = Record<string, Pick<Metric, "label" | "unit">>;
 export const withUnit = (value: number | string, unit: string | undefined) =>
   unit ? `${value}${unit === "%" ? "" : " "}${unit}` : String(value);
 
+/** The unit of what a condition compares: a rate is per second, a number of readings has none. */
+export const conditionUnit = ({ kind, fn }: FormCondition, unit = "") =>
+  kind !== "aggregate" || !unit ? unit : fn === "count" ? "" : fn === "rate" ? `${unit}/s` : unit;
+
 /** "Hall A", for a rule that watches its devices as one. */
 export type Together = { combine: Combine; who: string };
 
@@ -540,10 +544,11 @@ export function conditionText(
   const name = all
     ? `${all.combine === "total" ? "Total" : "Average"} ${inSentence(plain)}${all.who && ` of ${all.who}`}`
     : plain;
+  const unit = conditionUnit(c, metric?.unit);
   const limit =
     c.operator === "between"
-      ? `${c.value || "…"} and ${withUnit(c.max || "…", metric?.unit)}`
-      : withUnit(c.value || "…", metric?.unit);
+      ? `${c.value || "…"} and ${withUnit(c.max || "…", unit)}`
+      : withUnit(c.value || "…", unit);
   const operator = OPERATORS.find((o) => o.id === c.operator)?.label ?? c.operator;
   if (c.kind === "aggregate") {
     if (c.fn === "delta" && c.operator === "gt")
