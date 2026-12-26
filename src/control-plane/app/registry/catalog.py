@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 # Fixed pg advisory lock key for the reconciliation ("images" in ASCII).
 RECONCILE_LOCK_KEY = 0x696D61676573
+_DIGEST_RE = re.compile(r"sha256:[a-f0-9]{64}")
 _TAG_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}")
 
 # Tags that keep the images of deploys and artifacts (RegistryImages); not listed.
@@ -357,7 +358,8 @@ class CatalogService:
             for images in self.session.scalars(query):
                 for entry in images or []:
                     image, _, digest = str(entry).partition("@")
-                    if image.startswith(prefix) and digest:
+                    # The digest goes into registry addresses, and an artifact's spec is what a person sent.
+                    if image.startswith(prefix) and _DIGEST_RE.fullmatch(digest):
                         wanted[pin_tag(digest)] = digest
         for tag in pins - wanted.keys():
             self.registry.delete_tag(repository, tag)
