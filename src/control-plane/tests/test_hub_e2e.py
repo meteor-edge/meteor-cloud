@@ -240,8 +240,10 @@ def _wait_healthy(project: str, folder: Path, seconds: int = 420) -> None:
     raise AssertionError(f"{project} did not become healthy ({', '.join(waiting)}):\n{logs.stdout}{logs.stderr}")
 
 
-def _telemetry(messages_file: Path, stream: str, seconds: int = 240) -> list[dict]:
-    """The telemetry messages of one stream that reached the stand-in data API."""
+def _telemetry(
+    messages_file: Path, stream: str, seconds: int = 240, names: frozenset[str] = frozenset()
+) -> list[dict]:
+    """The telemetry messages of one stream that reached the stand-in data API, once all these values are in them."""
     deadline = time.monotonic() + seconds
     found: list[dict] = []
     while time.monotonic() < deadline:
@@ -250,7 +252,7 @@ def _telemetry(messages_file: Path, stream: str, seconds: int = 240) -> list[dic
             text = messages_file.read_text()
             lines = [json.loads(line) for line in text[: text.rfind("\n") + 1].splitlines() if line.strip()]
             found = [m for m in lines if m.get("kind") == "telemetry" and m.get("stream") == stream]
-            if found:
+            if found and names <= {name for m in found for name in m["data"]["values"]}:
                 return found
         time.sleep(3)
     return found
@@ -401,13 +403,14 @@ def test_opcua_values_reach_meteorcloud(
     _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, "telegraf", sample)
 
     # The machine's stream: things.opcua.<name>, one value per node of the form.
-    telemetry = _telemetry(messages_file, "things.opcua.press-7-d62b4951")
+    wanted = frozenset({"step_up", "alternating", "random"})
+    telemetry = _telemetry(messages_file, "things.opcua.press-7-d62b4951", names=wanted)
     assert telemetry, "no OPC UA readings arrived at the data API"
     names: set[str] = set()
     for message in telemetry:
         assert message["data"]["thing"]["key"] == "opcua:Press 7"
         names |= set(message["data"]["values"])
-    assert {"step_up", "alternating", "random"} <= names
+    assert wanted <= names
 
 
 def test_frigate_signs_in_with_the_install_forms_password(

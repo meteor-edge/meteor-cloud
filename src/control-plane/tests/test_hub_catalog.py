@@ -439,6 +439,8 @@ def test_influxdb_takes_its_token_from_the_form() -> None:
         {"name": "ok", "identifier": ""},
         {"name": "ok", "namespace": "abc", "identifier": "a"},
         {"name": "ok", "identifier": "$LOCAL_MQTT_PASSWORD"},
+        {"name": "ok", "identifier": "a\x7fb"},  # not allowed in TOML
+        {"name": "Quality", "identifier": "a"},  # Telegraf's own field
     ],
 )
 def test_telegraf_refuses_nodes_it_cannot_read(row: dict) -> None:

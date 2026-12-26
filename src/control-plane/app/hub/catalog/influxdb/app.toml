@@ -3,7 +3,7 @@ slug = "influxdb"
 title = "InfluxDB 3 Core"
 summary = "A time series database on the device: keeps the site's history close by, also while it is offline."
 categories = ["storage"]
-version = "3.12.4-1"
+version = "3.12.4-2"
 maturity = "beta"
 license = { spdx = "MIT OR Apache-2.0", file = "LICENSE.md" }
 homepage = "https://docs.influxdata.com/influxdb3/core/"
