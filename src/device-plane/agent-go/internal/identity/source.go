@@ -165,6 +165,32 @@ func (s *Source) SetHeartbeat(seconds int) error {
 	return nil
 }
 
+// PublicID returns the device's public ID from the last heartbeat answer, or "".
+func (s *Source) PublicID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.device == nil {
+		return ""
+	}
+	return s.device.PublicID
+}
+
+// SetPublicID stores the public ID a heartbeat answer carried, when it changed.
+func (s *Source) SetPublicID(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == "" || s.device == nil || s.device.PublicID == id {
+		return nil
+	}
+	dev := *s.device
+	dev.PublicID = id
+	if err := dev.Save(s.files.p.DeviceFile(), config.Owner{}); err != nil {
+		return fmt.Errorf("identity: public id: %w", err)
+	}
+	s.device = &dev
+	return nil
+}
+
 // MQTT returns the broker settings, and false when there are none or the
 // server turned MQTT off. The password is a secret: never log it.
 func (s *Source) MQTT() (MQTT, bool) {

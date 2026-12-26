@@ -437,6 +437,33 @@ services:
 
   # Data exports (docs/data-plane/exports.md): app data to customer buckets as Parquet.
   # Profile "export"; the backend needs EXPORT_WORKER_URL and the same EXPORT_WORKER_TOKEN.
+  # LAN lookup names (<public id>.<LAN_DNS_ZONE> -> a device's private LAN address), docs/fleet/local-names.md.
+  # Delegate the zone to this host with an NS record; port 53 must be open on UDP and TCP.
+  lan-dns:
+    image: ${DATA_API_IMAGE:-meteorcloud/data-api:dev}
+    build:
+      context: ${METEORCLOUD_SOURCE_DIR:-../..}/src/data-plane/go
+    profiles: [lan-dns]
+    entrypoint: ["lan-dns"]
+    environment:
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      CONTROL_PLANE_URL: ${CONTROL_PLANE_URL:-http://backend:8000}
+      DATA_PLANE_INTERNAL_TOKEN: ${DATA_PLANE_INTERNAL_TOKEN:-}
+      # Host names of this server for the zone's SOA and NS answers (comma-separated).
+      LAN_DNS_NAMESERVERS: ${LAN_DNS_NAMESERVERS:-}
+      LAN_DNS_TTL: ${LAN_DNS_TTL:-60s}
+      LAN_DNS_RATE_PER_SOURCE: ${LAN_DNS_RATE_PER_SOURCE:-50}
+    ports:
+      - "${LAN_DNS_PORT:-53}:8053/udp"
+      - "${LAN_DNS_PORT:-53}:8053/tcp"
+    healthcheck:
+      test: ["CMD", "lan-dns", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - meteorcloud
+
   export-worker:
     image: ${DATA_API_IMAGE:-meteorcloud/data-api:dev}
     build:

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Response
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,6 +17,7 @@ from app.applications.schemas import DeviceDirectory, DeviceDirectoryEntry, Poli
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.exceptions import UnauthorizedError
+from app.devices.lan_names import LanNameRecord, lan_name_records
 from app.devices.models import Device
 
 router = APIRouter(prefix="/internal/data-plane", tags=["internal-data-plane"], include_in_schema=False)
@@ -76,3 +78,39 @@ def device_directory(
         generated_at=datetime.now(UTC),
         devices=[DeviceDirectoryEntry(id=device_id, organization_id=org_id) for device_id, org_id in rows],
     )
+
+
+class LanNames(BaseModel):
+    """GET /internal/data-plane/lan-names: the LAN lookup names lan-dns answers."""
+
+    version: str
+    zone: str
+    records: list[LanNameRecord]
+
+
+@router.get("/lan-names", response_model=LanNames)
+def lan_names(
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    response: Response,
+    _: Annotated[None, Depends(_require_internal_token)],
+    if_none_match: Annotated[str | None, Header()] = None,
+):
+    """``<public ID>.<LAN_DNS_ZONE>`` to private LAN address, for devices seen lately.
+
+    Empty when ``LAN_DNS_ZONE`` is not set. ``If-None-Match`` on the version gives 304.
+    """
+    zone = settings.lan_dns_zone.strip().strip(".").lower()
+    records = []
+    if zone:
+        seen_after = datetime.now(UTC) - timedelta(seconds=settings.lan_dns_max_age_seconds)
+        records = lan_name_records(session, seen_after=seen_after)
+    digest = hashlib.sha256(zone.encode())
+    for r in records:
+        digest.update(f";{r.public_id}={r.ipv4}".encode())
+    version = digest.hexdigest()[:32]
+    etag = f'"{version}"'
+    if if_none_match == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    response.headers["ETag"] = etag
+    return LanNames(version=version, zone=zone, records=records)

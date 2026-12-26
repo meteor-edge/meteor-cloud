@@ -209,6 +209,11 @@ class Settings(BaseSettings):
     data_plane_public_url: str = Field(default="", alias="DATA_PLANE_PUBLIC_URL")
     # Shared secret for /internal/data-plane/* (policy snapshot) and data-plane /internal/v1/*.
     data_plane_internal_token: str = Field(default="", alias="DATA_PLANE_INTERNAL_TOKEN")
+    # DNS zone of the devices' LAN lookup names: <public ID>.<zone> answers with the device's
+    # private LAN address (served by lan-dns, delegated to it with an NS record). Empty: off.
+    lan_dns_zone: str = Field(default="", alias="LAN_DNS_ZONE")
+    # A device not seen for this long gets no LAN lookup answer (its address may be someone else's).
+    lan_dns_max_age_seconds: int = Field(default=7 * 24 * 3600, ge=60, alias="LAN_DNS_MAX_AGE_SECONDS")
     # Internal API of the rule processor (rule tests, evaluation status). Empty: those routes answer 503.
     rules_engine_url: str = Field(default="", alias="RULES_ENGINE_URL")
     # Internal API of the data plane's export-worker (destination tests). Empty: data export is
