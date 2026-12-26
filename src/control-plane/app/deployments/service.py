@@ -1543,6 +1543,9 @@ class DeploymentService:
                             name=name[:255],
                             target=DeployTarget(device_ids=device_ids),
                             rollout=DeployRollout(strategy="immediate"),
+                            # The earlier one may differ in its passwords only, which the check
+                            # for an app that is already installed does not see.
+                            force=True,
                         ),
                         rollback_of_deployment_id=original.id,
                         restore=previous[key],
@@ -1671,11 +1674,12 @@ class DeploymentService:
 
         A first install has none. Earlier attempts that failed on the device, were cancelled or timed out
         there, or installed the very same version with the same settings and passwords are passed over: going
-        back to them restores nothing. One without a result (replaced before the device got to it) is taken
-        only when the device reported none as installed.
+        back to them restores nothing. One without a result (replaced before the device reported on it) is
+        taken only when it is what the device has, or when the device reported none as installed.
         An Uninstall ends the history: the device had no app after it.
         """
         candidate = row.previous_deployment_id
+        any_worked = False
         unreported: uuid.UUID | None = None
         seen: set[uuid.UUID] = {original.id}
         while candidate is not None and candidate not in seen and len(seen) <= _ROLLBACK_HISTORY_DEPTH:
@@ -1689,14 +1693,21 @@ class DeploymentService:
                 )
             )
             # Older Deploys may have no row for the device (it was set some other way): trust them.
-            worked = on_device is None or on_device.status == DeploymentDeviceStatus.SUCCEEDED.value
-            failed = on_device is not None and on_device.status in _NOT_INSTALLED_RESULTS
+            status = on_device.status if on_device is not None else DeploymentDeviceStatus.SUCCEEDED.value
+            failed = status in _NOT_INSTALLED_RESULTS
+            worked = status == DeploymentDeviceStatus.SUCCEEDED.value
+            if not worked and not failed:
+                software = self.software_rows.get_by_workload(
+                    device_id=row.device_id, workload_key=original.workload_key
+                )
+                worked = software is not None and software.installed_deployment_id == candidate
+            any_worked = any_worked or worked
             if not failed and not self._installs_the_same(previous, original):
                 if worked:
                     return candidate
                 unreported = unreported or candidate
             candidate = on_device.previous_deployment_id if on_device is not None else None
-        return unreported
+        return None if any_worked else unreported
 
     def _installs_the_same(self, one: Deployment, other: Deployment) -> bool:
         if one.artifact_id != other.artifact_id or (one.spec or {}) != (other.spec or {}):
