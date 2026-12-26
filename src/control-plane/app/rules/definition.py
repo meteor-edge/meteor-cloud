@@ -120,7 +120,7 @@ ACTION_KEYS = {"type", "on", "severity", "integration_id", "command", "params", 
 
 # Matched with fullmatch: "$" would also match before a trailing newline.
 _REF = re.compile(r"[A-Za-z0-9_-]{1,64}")
-_FIELD_SEG = re.compile(r"[A-Za-z0-9_-]+")
+_FIELD_SEG = re.compile(r"[A-Za-z0-9_~-]+")  # "~": see METRIC_NAME
 _STREAM_SEG = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 _DURATION = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?(?:ns|us|µs|ms|s|m|h))+")
 _DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ns|us|µs|ms|s|m|h)")
@@ -475,7 +475,7 @@ class _Validator:
                     self.add(f"{p}.integration_id", "is required")
             elif t == "command":
                 c = a.get("command")
-                if not isinstance(c, str) or not 0 < len(c) <= 64 or not _valid_field(c):
+                if not isinstance(c, str) or not 0 < len(c) <= 64 or "~" in c or not _valid_field(c):
                     self.add(f"{p}.command", "is required (1-64 characters of a-z 0-9 . _ -)")
             elif t == "platform_event":
                 pass

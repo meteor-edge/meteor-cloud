@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 import { formatNumber } from "./shared";
 
-const FIELD = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
+const FIELD = /^[A-Za-z0-9_~-]+(\.[A-Za-z0-9_~-]+)*$/;
 
 function range(metric: Metric): string {
   if (metric.devices === 0) return "not reported yet";

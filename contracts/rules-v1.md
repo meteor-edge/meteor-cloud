@@ -85,7 +85,7 @@ operators `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `between`.
 ### Fields
 
 `field` is a dotted path into the event payload: `{"net": {"eth0": {"rx": 5}}}`
-gives `net.eth0.rx`. Arrays and nulls are not fields. If a literal key `"net.eth0.rx"`
+gives `net.eth0.rx`. A key is `A-Z a-z 0-9 _ ~ -`. Arrays and nulls are not fields. If a literal key `"net.eth0.rx"`
 spells the same field, the nested path wins. A comparison on a field the
 event does not carry keeps its previous outcome, because devices may report
 metrics in separate messages. Such an event is no evidence either way for

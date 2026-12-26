@@ -34,6 +34,12 @@ func parse(t *testing.T, extra string) (*Rule, error) {
 	return ParseAndValidate([]byte(`{"schema_version":1,"name":"x","condition":{"type":"comparison","field":"a","operator":"exists"},`+extra+`}`), DefaultLimits(), false)
 }
 
+func TestOnlyMetricNamesHaveATilde(t *testing.T) {
+	if _, err := parse(t, `"scope":{"type":"organization"},"actions":[{"type":"command","command":"a~b"}]`); err == nil {
+		t.Error("a command name with a ~ was accepted")
+	}
+}
+
 func TestLengthsCountCharacters(t *testing.T) {
 	e := func(n int) string { return strings.Repeat("é", n) }
 	for n, ok := range map[int]bool{256: true, 257: false} {
