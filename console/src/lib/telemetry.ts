@@ -101,10 +101,10 @@ export function fieldSpec(field: string, series: TelemetrySeries | undefined): M
   };
 }
 
-/** The rule editor, filled in for an alarm on one field of an app stream. */
+/** The rule editor, filled in for an alarm on a device reading or a field of an app stream. */
 export function createAlertLink(
   organizationId: string,
-  stream: { application_id: string; stream: string },
+  stream: { application_id: string; stream: string } | null,
   field: string,
   series?: TelemetrySeries,
 ): string {
@@ -112,8 +112,7 @@ export function createAlertLink(
   // Start just above the highest value seen in the range; the person adjusts it.
   const value = highs.length ? String(Math.ceil(Math.max(...highs))) : "";
   const params = new URLSearchParams({
-    app: stream.application_id,
-    stream: stream.stream,
+    ...(stream && { app: stream.application_id, stream: stream.stream }),
     c: `${field}:gt:${value}`,
   });
   return `/organizations/${organizationId}/rules/new?${params}`;

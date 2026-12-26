@@ -179,6 +179,13 @@ export function MobileNavigation() {
                         </p>
                         <MobileSubnav>
                           <NavLink
+                            to={`${organizationPath}/dashboards`}
+                            onClick={() => setOpen(false)}
+                            className={() => sectionClass(isPage("dashboards"))}
+                          >
+                            Dashboards
+                          </NavLink>
+                          <NavLink
                             to={`${organizationPath}/device-health`}
                             onClick={() => setOpen(false)}
                             className={() => sectionClass(isPage("device-health"))}

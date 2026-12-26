@@ -2,6 +2,12 @@
 
 A dashboard shows the numbers a team cares about: readings of the device agent (CPU, memory, temperature) and numbers that apps on devices send with the SDK, together on one page. Every dashboard is shared with the whole organization, but each person sees only the devices they may read.
 
+## Look at a dashboard
+
+**Monitoring → Dashboards** lists them. On a dashboard, choose the device at the top and the time range; both are in the address, so a link you share opens the same view. Some panels always show a group or all devices, and say how many devices they leave out.
+
+Each panel has **Create alert**, which opens the rule editor filled in for its first metric, and **Download**, which saves what the panel shows as CSV. **Show data** under a chart lists its values.
+
 ## Permissions
 
 | Permission | System roles | Allows |

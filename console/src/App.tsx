@@ -12,6 +12,8 @@ import { LandingPage } from "@/pages/LandingPage";
 import { ArtifactsPage } from "@/pages/artifacts/ArtifactsPage";
 import { ArtifactVersionsPage } from "@/pages/artifacts/ArtifactVersionsPage";
 import { StackBuilderPage } from "@/pages/artifacts/StackBuilderPage";
+import { DashboardPage } from "@/pages/dashboards/DashboardPage";
+import { DashboardsPage } from "@/pages/dashboards/DashboardsPage";
 import { DeploymentDetailPage } from "@/pages/deployments/DeploymentDetailPage";
 import { DeploymentsPage } from "@/pages/deployments/DeploymentsPage";
 import { EndpointsPage } from "@/pages/endpoints/EndpointsPage";
@@ -121,6 +123,22 @@ export function App() {
           element={
             <ProtectedRoute>
               <AlertsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="organizations/:organizationId/dashboards"
+          element={
+            <ProtectedRoute>
+              <DashboardsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="organizations/:organizationId/dashboards/:dashboardId"
+          element={
+            <ProtectedRoute>
+              <DashboardPage />
             </ProtectedRoute>
           }
         />

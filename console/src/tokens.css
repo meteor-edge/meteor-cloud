@@ -35,6 +35,17 @@
     0 0 40px color-mix(in srgb, var(--meteor-cyan) 12%, transparent);
   --radius: 16px;
 
+  /* Lines of a chart with several series, always in this order: neighbours stay
+     apart for colour-blind readers. A chart never has more than these eight. */
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+
   /* Dark theme is the default. Cloud Blue fails AA for small text on panel
      and deep space, so links use Sky Blue there. Buttons stay Cloud Blue. */
   --background: var(--night-sky);
@@ -91,4 +102,13 @@
   --tab-hover: color-mix(in srgb, var(--sky-blue) 12%, transparent);
   --accent-foreground: var(--cloud-white);
   --link: var(--link-on-light);
+
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
 }
