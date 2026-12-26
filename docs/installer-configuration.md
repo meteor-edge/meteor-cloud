@@ -54,7 +54,7 @@ services:
 
 The container registry runs on the same host as `cloud_app` (Traefik, TCP 443).
 It is on by default when the platform has HTTPS and the registry a host name: a `platform.domain`
-gives both; with only an `https://` `platform.public_url`, set `services.registry.public_host` too.
+gives both (unless `network.allow_https` is false); with only an `https://` `platform.public_url`, set `services.registry.public_host` too.
 `services.registry.enabled: false` turns it off. With a domain, clients use
 `registry.<domain>` (the `*.<domain>` record already points there).
 
