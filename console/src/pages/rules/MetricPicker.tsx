@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 import { DEVICE_ITSELF, formatNumber, useDebounced } from "./shared";
 
-const FIELD = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
+const FIELD = /^[A-Za-z0-9_~-]+(\.[A-Za-z0-9_~-]+)*$/;
 
 /** A metric to pick: a device's own reading, or a number an app publishes. */
 export type MetricOption = Metric & {
