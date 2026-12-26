@@ -151,14 +151,52 @@ def test_hub_pushes_are_audited(registry: TestClient, db_session: Session) -> No
     assert db_session.get(RegistryToken, uuid.UUID(token_id)) is not None
 
 
-def test_hub_images_get_no_pin_tag(registry: TestClient, db_session: Session, fake: FakeRegistry) -> None:  # noqa: F811
+def test_hub_images_are_kept_while_any_organization_uses_them(
+    registry: TestClient,  # noqa: F811
+    db_session: Session,
+    fake: FakeRegistry,
+) -> None:
+    from app.registry.catalog import CatalogService, pin_tag
+
     org, headers = _setup(registry, db_session)
     registry.get(f"/api/v1/organizations/{org.id}/registry", headers=headers)
     fake.push("hub/gateway", "1.0")
-    RegistryImages(db_session, registry_settings(), fake).pin_all(
-        org.id, {"registry_images": [f"{HOST}/hub/gateway:1.0"]}, None
+    images = RegistryImages(db_session, registry_settings(), fake)
+    pinned = images.pin_all(org.id, {"registry_images": [f"{HOST}/hub/gateway:1.0"]}, None)
+    old = pin_tag("sha256:" + "a" * 64)
+    assert set(fake.images["hub/gateway"]) == {"1.0", old}
+
+    artifact = Artifact(
+        organization_id=org.id, name="gw", version="1", kind=ArtifactKind.DOCKER_COMPOSE,
+        source=ArtifactSource.FILE, storage_key="test/gw", checksum_sha256="0" * 64, size_bytes=1,
+        file_name="compose.yaml", content_type="application/yaml", spec=pinned,
+    )  # fmt: skip
+    db_session.add(artifact)
+    db_session.commit()
+    fake.push("hub/gateway", "1.0", "b")  # the tag moves
+    fake.images["hub/gateway"].pop(old)  # and the pin is lost
+    fake.images["hub/gateway"]["sha256:" + "a" * 64] = "sha256:" + "a" * 64  # the content is still there
+    catalog = CatalogService(db_session, registry_settings(), fake)
+    assert catalog.reconcile() == 1
+    assert fake.images["hub/gateway"][old] == "sha256:" + "a" * 64
+
+    db_session.delete(artifact)
+    db_session.commit()
+    catalog.reconcile()
+    assert old not in fake.images["hub/gateway"] and "1.0" in fake.images["hub/gateway"]
+
+
+def test_only_our_own_pin_tags_are_not_audited(registry: TestClient, db_session: Session) -> None:  # noqa: F811
+    from app.audit.models import AuditEvent
+    from app.registry.catalog import CatalogService
+
+    gone = str(uuid.uuid4())  # a token deleted with its organization
+    target = {"repository": "hub/gateway", "tag": "meteorcloud-pin-mine", "digest": "sha256:" + "a" * 64}
+    CatalogService(db_session, registry_settings(), FakeRegistry()).handle_events(
+        [{"action": "push", "target": target, "actor": {"name": name}} for name in ("meteorcloud", gone)]
     )
-    assert set(fake.images["hub/gateway"]) == {"1.0"}
+    [row] = db_session.scalars(select(AuditEvent).where(AuditEvent.action == "hub_image.push")).all()
+    assert row.actor_type == "system" and row.metadata_["token"] == gone
 
 
 def test_the_installers_password_pushes_only_meteorclouds_own_images(

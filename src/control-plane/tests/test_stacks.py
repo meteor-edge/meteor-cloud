@@ -549,3 +549,15 @@ def test_deploy_spec_leaves_services_to_the_file(
     assert spec["env"] == {"LEVEL": "debug"} and spec["project_name"] == "camera-stack"
     with pytest.raises(ValidationAppError):
         effective_spec(artifact, {"services": []}, [])
+
+
+def test_stack_with_a_meteorhub_image(
+    client: TestClient, db_session: Session, stacks: list[str], fake_registry: FakeRegistry
+) -> None:
+    org, headers = _setup(client, db_session)
+    fake_registry.push("hub/gateway", "1.0")
+    body = {"name": "gw", "services": [{"name": "gateway", "image": f"{HOST}/hub/gateway:1.0"}]}
+    saved = _save(client, org.id, headers, body)
+    assert saved.status_code == 201, saved.text
+    artifact = db_session.query(Artifact).filter_by(organization_id=org.id, name="gw").one()
+    assert artifact.spec["registry_images"] == [f"{HOST}/hub/gateway:1.0@{A}"]
