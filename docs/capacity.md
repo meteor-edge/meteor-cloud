@@ -55,7 +55,7 @@ see below.
   `DB_POOL_SIZE` (5), `DB_MAX_OVERFLOW` (10), `DB_POOL_TIMEOUT_SECONDS` (30) and
   `DB_POOL_RECYCLE_SECONDS` (1800). Helm sets the first two from `backend.dbPool`;
   Ansible sets them from `db_pool_size` and `db_max_overflow`. Keep
-  `workers x replicas x (DB_POOL_SIZE + DB_MAX_OVERFLOW)` under PostgreSQL's
+  `workers x replicas x (DB_POOL_SIZE + DB_MAX_OVERFLOW + 1)` under PostgreSQL's
   `max_connections` (100 by default), or put PgBouncer in front and lower
   `DB_POOL_RECYCLE_SECONDS` to suit it.
 - **Longer heartbeat interval.** `DEVICE_HEARTBEAT_INTERVAL_SECONDS=120` halves the load;
