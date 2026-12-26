@@ -22,6 +22,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.models import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
+# The MeteorHub namespace: images every organization of the installation may pull,
+# pushed only by platform admins (app.authorization.platform). No organization gets it.
+HUB_NAMESPACE = "hub"
 
 class RegistrySigningKey(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """A P-256 key that signs registry access tokens. The newest unretired key signs."""

@@ -272,6 +272,7 @@ without being a member. Use it for the people who run the installation for custo
   API keys, application credentials and SSH users on devices. When you remove a platform admin, look for
   these in the audit log (rows with `access=platform_admin`) and revoke what should go.
 - Organizations cannot opt out. `/api/v1/me/access` answers `platform_admin: true` for them.
+- They alone push to the registry's `hub/` namespace (MeteorHub images, [Registry](../registry.md#meteorhub-images-hub)).
 
 ---
 

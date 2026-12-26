@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.audit.service import OUTCOME_DENIED, OUTCOME_FAILURE, AuditRecorder
+from app.authorization.platform import is_platform_admin
 from app.authorization.service import AuthzService
 from app.core.audit_context import set_request_actor
 from app.core.config import Settings, get_settings
@@ -19,7 +20,7 @@ from app.core.exceptions import AppError, ConflictError, ForbiddenError, NotFoun
 from app.devices.tokens import generate_registry_token, hash_token
 from app.identity.models import User
 from app.registry.access import sign_access_token
-from app.registry.models import ContainerImage, RegistryNamespace, RegistryToken
+from app.registry.models import HUB_NAMESPACE, ContainerImage, RegistryNamespace, RegistryToken
 from app.registry.schemas import (
     COMPONENT,
     RegistryAccessTokenResponse,
@@ -103,12 +104,17 @@ def namespace_for(session: Session, organization: Organization) -> str:
     if name is not None:
         return name
     name, suffix = organization.slug, 1
-    while session.get(RegistryNamespace, name) is not None:
+    while name == HUB_NAMESPACE or session.get(RegistryNamespace, name) is not None:
         suffix += 1
         name = f"{organization.slug}-{suffix}"
     session.add(RegistryNamespace(name=name, organization_id=organization.id))
     session.flush()
     return name
+
+
+def hub_namespace_free(session: Session) -> bool:
+    """False on an installation where an organization claimed ``hub`` before it was reserved."""
+    return session.get(RegistryNamespace, HUB_NAMESPACE) is None
 
 
 def used_bytes(session: Session, organization_id: uuid.UUID) -> int:
@@ -269,6 +275,11 @@ class RegistryService:
         organization = self.session.get(Organization, token.organization_id)
         namespace = namespace_for(self.session, organization)
         allowed = self._allowed_actions(token)
+        hub = (
+            self._hub_actions(token, allowed)
+            if any(s.repository.startswith(f"{HUB_NAMESPACE}/") for s in scopes)
+            else set()
+        )
         quota = self.settings.registry_org_quota_bytes
         if quota and "push" in allowed and any("push" in scope.actions for scope in scopes):
             if used_bytes(self.session, token.organization_id) >= quota:
@@ -280,6 +291,8 @@ class RegistryService:
             if match is not None and match[1] == namespace and self._within_prefix(token, match[2]):
                 # "stack" is MeteorCloud's own permission, never a registry action.
                 granted = [action for action in scope.actions if action in allowed and action in _REGISTRY_ACTIONS]
+            elif match is not None and match[1] == HUB_NAMESPACE and namespace != HUB_NAMESPACE:
+                granted = [action for action in scope.actions if action in hub]
             if granted:
                 access.append({"type": "repository", "name": scope.repository, "actions": granted})
             refused = [a for a in ("push", "delete") if a in scope.actions and a not in granted]
@@ -297,6 +310,21 @@ class RegistryService:
                     },
                 )
         return access
+
+    def _hub_actions(self, token: RegistryToken, allowed: set[str]) -> set[str]:
+        """What a token may do in ``hub/``, within what its role allows (``allowed``): pull for
+        every token that may pull; push and delete only for a platform admin's own token without
+        a path limit. Robot tokens are an organization's, never the hub's."""
+        if not hub_namespace_free(self.session):
+            return set()
+        actions = allowed & {"pull"}
+        if (
+            token.kind == "personal"
+            and token.repository_prefix is None
+            and is_platform_admin(self.session, token.user_id)
+        ):
+            actions |= allowed & {"push", "delete"}
+        return actions
 
     @staticmethod
     def _within_prefix(token: RegistryToken, path: str) -> bool:
