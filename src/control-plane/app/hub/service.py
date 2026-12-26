@@ -689,7 +689,10 @@ class HubService:
             },
         )
         self.session.commit()
-        return HubInstallResponse(app=app.slug, device_id=device.id, steps=steps, warnings=warnings)
+        url = None
+        if self.authz.check(membership, "endpoint.read", device_group_id=device.device_group_id):
+            url = self._url(device, app)
+        return HubInstallResponse(app=app.slug, device_id=device.id, steps=steps, url=url, warnings=warnings)
 
     def list_installed(
         self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID | None = None

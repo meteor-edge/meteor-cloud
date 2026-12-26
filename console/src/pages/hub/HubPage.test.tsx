@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,6 +19,7 @@ import {
   updateHubApp,
   type HubApp,
   type HubAppDetail,
+  type HubInstall,
 } from "@/api/hub";
 import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
@@ -675,6 +676,84 @@ describe("MeteorHub app page", () => {
     expect(within(dialog).getByText("pi-2 is offline.")).toBeInTheDocument();
     expect(installHubApp).toHaveBeenCalledTimes(2);
     expect(vi.mocked(installHubApp).mock.calls.map((call) => call[3])).toEqual(["d1", "d2"]);
+  });
+
+  it("asks again when a group changed while it loaded", async () => {
+    vi.mocked(getHubApp).mockResolvedValue({ ...DETAIL, form: [] });
+    vi.mocked(listDeviceGroups).mockResolvedValue([
+      { id: "g1", name: "Boilers", device_count: 2 } as never,
+    ]);
+    // Two devices, but one was renamed between the pages and is missing.
+    vi.mocked(listDevices).mockResolvedValue({
+      items: [{ id: "d1", name: "pi-1" }],
+      total: 2,
+      page: 1,
+      page_size: 100,
+    } as never);
+    renderAt("/organizations/o1/hub/thingsboard-gateway");
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(await within(dialog).findByLabelText("Add a group"), {
+      target: { value: "g1" },
+    });
+    expect(await within(dialog).findByText(/The group changed/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/chosen/)).not.toBeInTheDocument();
+  });
+
+  it("stops an install on several devices when it is closed", async () => {
+    vi.mocked(getHubApp).mockResolvedValue({
+      ...DETAIL,
+      form: [],
+      web: {
+        service: "gateway",
+        port: 8088,
+        label: "Open the gateway",
+        login: "app",
+        default_off: false,
+      },
+    });
+    const devices = ["d1", "d2"].map((id) => ({ id, name: id.replace("d", "pi-") }));
+    vi.mocked(listDevices).mockResolvedValue({
+      items: devices,
+      total: 2,
+      page: 1,
+      page_size: 100,
+    } as never);
+    vi.mocked(previewHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.6-1",
+      devices: devices.map(({ id, name }) => ({
+        device_id: id,
+        device_name: name,
+        can_install: true,
+        reason: null,
+        variant: null,
+        installed_version: id === "d1" ? "3.8.6-1" : null,
+      })),
+    });
+    let answer: (install: HubInstall) => void = () => {};
+    vi.mocked(installHubApp).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderAt("/organizations/o1/hub/thingsboard-gateway");
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("option", { name: "pi-1" }));
+    fireEvent.click(within(dialog).getByRole("option", { name: "pi-2" }));
+    const install = await within(dialog).findByRole("button", { name: "Install on 2 devices" });
+    await waitFor(() => expect(install).toBeEnabled());
+    // One device has the app: untouched, the address field does not promise a new one.
+    expect(within(dialog).getByLabelText("Address")).toHaveValue("");
+    expect(within(dialog).getByText(/a device keeps the address it has/)).toBeInTheDocument();
+    fireEvent.click(install);
+    await waitFor(() => expect(installHubApp).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await act(async () =>
+      answer({ app: "thingsboard-gateway", device_id: "d1", warnings: [], steps: [] }),
+    );
+    expect(installHubApp).toHaveBeenCalledTimes(1);
   });
 
   it("does not call a lost answer a refusal", async () => {

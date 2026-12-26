@@ -79,9 +79,13 @@ def app_name_label(value: str, number: int = 1) -> str:
 
     A ``number`` above 1 is added for an app whose own name is taken (``web-shop-2``).
     """
+    return numbered_name(slugify(value.rsplit("/", 1)[-1]) or "app", number)
+
+
+def numbered_name(name: str, number: int) -> str:
+    """``name`` as the user typed it (``plant--room`` too), with ``-<number>`` above 1."""
     suffix = f"-{number}" if number > 1 else ""
-    name = slugify(value.rsplit("/", 1)[-1])[: MAX_APP_NAME_LENGTH - len(suffix)].strip("-")
-    return f"{name or 'app'}{suffix}"
+    return f"{name.lower()[: MAX_APP_NAME_LENGTH - len(suffix)].strip('-')}{suffix}"
 
 
 def app_hostname(name: str, *, device_public_id: str, apps_base_domain: str) -> str:
