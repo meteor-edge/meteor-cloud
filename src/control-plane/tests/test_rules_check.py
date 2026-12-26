@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from itertools import product
@@ -15,6 +16,7 @@ from app.applications.models import Application
 from app.core.config import get_settings
 from app.core.exceptions import AppError
 from app.devices.models import Device
+from app.rules.check import _together
 from app.tenancy.models import OrganizationRole
 from tests.test_dashboards import _World as _Dashboards
 
@@ -285,7 +287,18 @@ def test_devices_watched_as_one(world: _World) -> None:
     asked = {"scope": {**total, "application_id": str(app.id)}, "streams": ["press.metrics"]}
     [condition] = world.check({**window, "function": "avg"}, **asked).json()["conditions"]
     assert (condition["combined"], condition["adds_up"]) == (117, True)
+    # One is silent in the window, not for long enough to be left out.
+    world.plane.history, world.plane.latest = {b: [100, 104]}, {a: 40, b: 104}
+    [condition] = world.check({**window, "function": "avg"}, **asked).json()["conditions"]
+    assert condition["combined"] == 142
+    world.plane.history = world.plane.latest = {}
+    assert world.check({**window, "function": "avg"}, **asked).json()["alerting"] is None  # nobody knows
     # The highest total is not the total of the highest values.
     [condition] = world.check({**window, "function": "max"}, **asked).json()["conditions"]
     assert (condition["checked"], condition["combined"]) == (False, None)
     assert world.check(CPU, scope={**scope, "combine": "highest"}).status_code == 422
+
+
+def test_together_is_never_infinite() -> None:
+    assert _together([1.7e308, 1.7e308], average=True) == 1.7e308
+    assert _together([1.7e308, 1.7e308], average=False) == sys.float_info.max

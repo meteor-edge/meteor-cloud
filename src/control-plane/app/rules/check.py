@@ -6,7 +6,9 @@ authority: this ignores how long a condition must last, and nothing is stored.
 
 from __future__ import annotations
 
+import math
 import operator
+import sys
 import uuid
 from collections.abc import Callable, Iterable
 from contextlib import suppress
@@ -66,6 +68,16 @@ def _over_window(function: str, w: dict[str, Any]) -> float | None:
         seconds = (_time(w["last_at"]) - _time(w["first_at"])).total_seconds()
         return change if function == "delta" else (change / seconds if seconds else None)
     return w[function]
+
+
+def _together(values: list[float], *, average: bool) -> float:
+    """As the engine puts devices together: never infinite."""
+    total = sum(values)
+    if average:
+        total /= len(values)
+        if math.isinf(total):  # only the total is too large
+            total = sum(v / len(values) for v in values)
+    return max(-sys.float_info.max, min(sys.float_info.max, total))
 
 
 def _merged(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
@@ -156,7 +168,12 @@ class RuleChecker:
                 found.append(None)
                 continue
             try:
-                found.append(self._values(organization_id, ids, c, metrics, current))
+                values = self._values(organization_id, ids, c, metrics, current)
+                if combine and c.kind == "aggregate":
+                    # A device that is silent in a short window still counts with its last value.
+                    last = c.model_copy(update={"kind": "value"})
+                    values = self._values(organization_id, ids, last, metrics, current) | values
+                found.append(values)
             except AppError:
                 found.append(None)  # the form still works without current values
         for c, metrics, values in zip(request.conditions, refs, found, strict=True):
@@ -164,8 +181,7 @@ class RuleChecker:
         if combine:
             for shown, values in zip(result.conditions, found, strict=True):
                 if values:
-                    total = sum(values.values())
-                    shown.combined = total if combine == "total" else total / len(values)
+                    shown.combined = _together(list(values.values()), average=combine == "average")
         result.devices_reporting = len({d for values in found if values for d in values})
         # An app's stored values say nothing about an engine that does not get its events.
         heard = self.rules.settings.rules_app_events or all(m.source == "device" for some in refs for m in some)
@@ -175,11 +191,10 @@ class RuleChecker:
             and all(v is not None and _complete(c) for c, v in zip(request.conditions, found, strict=True))
         ):
             if combine:
-                over = [
-                    shown.combined is not None and _is_over(c, shown.combined)
-                    for c, shown in zip(request.conditions, result.conditions, strict=True)
-                ]
-                result.alerting = int(all(over) if request.match == "all" else any(over))
+                together = [shown.combined for shown in result.conditions]
+                if None not in together:  # no device has a value: the engine keeps what it last found
+                    over = [_is_over(c, v) for c, v in zip(request.conditions, together, strict=True) if v is not None]
+                    result.alerting = int(all(over) if request.match == "all" else any(over))
             else:
                 self._alerting(result, names, request, [v or {} for v in found])
         return result

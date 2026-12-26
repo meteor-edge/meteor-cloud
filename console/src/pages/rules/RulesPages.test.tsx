@@ -883,6 +883,29 @@ describe("RuleEditorPage", () => {
     expect(vi.mocked(api.updateRule).mock.calls[0][3]).toMatchObject({ enabled: false });
   });
 
+  it("offers no shared value for a rule that alerts per event", async () => {
+    vi.mocked(api.getRule).mockResolvedValue({
+      id: "rule-1",
+      name: "High CPU",
+      current_version: 1,
+      enabled: true,
+      definition: {
+        schema_version: 1,
+        name: "High CPU",
+        scope: { type: "organization" },
+        condition: { type: "comparison", field: "cpu_percent", operator: "gt", value: 80 },
+        alerting: { mode: "per_event" },
+      },
+    } as unknown as api.Rule);
+    renderAt(
+      "/organizations/org-1/rules/rule-1",
+      "/organizations/:organizationId/rules/:ruleId",
+      <RuleEditorPage />,
+    );
+    expect(await screen.findByText(/alerts once per event/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Their average" })).toBeDisabled();
+  });
+
   it("creates a rule and opens it", async () => {
     vi.mocked(api.createRule).mockResolvedValue({ id: "rule-9" } as api.Rule);
     vi.mocked(api.getRule).mockResolvedValue({

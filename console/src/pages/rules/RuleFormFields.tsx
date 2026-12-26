@@ -367,6 +367,10 @@ export function RuleFormFields({
     Boolean(form.scope.type) && (form.scope.type !== "device" || form.scope.device_ids.length > 1);
   const count =
     checked && form.scope.labels === undefined ? devicesText(checked.devices_total) : undefined;
+  // Kept from the JSON; the form has no field for it.
+  const perEvent =
+    (form.rest.alerting as { mode?: string } | undefined)?.mode === "per_event" &&
+    !form.scope.combine;
   const setScope = (over: Partial<FormScope>) => set({ scope: { ...form.scope, ...over } });
   // A channel that was deleted still shows, so it can be cleared.
   const channels = integrations.data ?? [];
@@ -468,6 +472,7 @@ export function RuleFormFields({
                 label,
                 disabled:
                   disabled ||
+                  (perEvent && Boolean(combine)) ||
                   (combine === "total" && Boolean(cannotAdd) && form.scope.combine !== "total"),
               }))}
               onChange={(combine) => setScope({ combine })}
@@ -485,6 +490,12 @@ export function RuleFormFields({
                   count ? ` This is ${count} now.` : ""
                 }`}
         </p>
+        {several && perEvent && (
+          <p className="text-xs text-muted-foreground">
+            This rule alerts once per event (“per_event” in its JSON), which only works for each
+            device on its own.
+          </p>
+        )}
         {several && cannotAdd && (
           <p className="text-xs text-muted-foreground">
             {form.scope.combine === "total"

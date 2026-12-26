@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import Float, Text, and_, case, cast, func, not_, or_, select, true
+from sqlalchemy import Float, Text, and_, case, cast, false, func, not_, or_, select, true
 from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -88,7 +88,7 @@ from app.rules.schemas import (
     ValidationResult,
     check_integration,
 )
-from app.tenancy.models import Organization
+from app.tenancy.models import Organization, OrganizationMembership
 
 # Device commands a rule may send, and the permission its author must hold. The
 # control plane re-checks the author's current access when the command is delivered.
@@ -539,16 +539,34 @@ class RuleService:
 
     def _visible(self, membership, statement, *, combined: bool = False):
         """Limit a statement that joins devices to the member's device groups. ``combined``:
-        it joins alerts too, and one on a whole group shows to the members of that group."""
+        it joins alerts too, and one without a device shows to those who may see all its devices."""
         scope = self.authz.scope_for(membership)
         if scope.mode == "device_groups":
             visible = Device.device_group_id.in_(scope.device_group_ids)
             if combined:
-                visible = or_(
-                    visible, and_(Alert.device_id.is_(None), Alert.device_group_id.in_(scope.device_group_ids))
-                )
+                visible = or_(visible, and_(Alert.device_id.is_(None), self._sees_combined(scope.device_group_ids)))
             statement = statement.where(visible)
         return statement
+
+    @staticmethod
+    def _sees_combined(group_ids: tuple[uuid.UUID, ...]):
+        """Whether an alert without a device is on one of these groups, or on chosen devices
+        that all are in them now: devices move between groups while an alert is open."""
+        target = RuleVersion.definition["scope"]
+        chosen = (
+            select(func.bool_and(func.coalesce(Device.device_group_id.in_(group_ids), false())))
+            .select_from(RuleVersion)
+            .join(Device, func.strpos(func.lower(target["device_ids"].astext), cast(Device.id, Text)) > 0)
+            .where(
+                RuleVersion.rule_id == Alert.rule_id,
+                RuleVersion.version == Alert.rule_version,
+                target["type"].astext == "device",
+                Device.organization_id == Alert.organization_id,
+            )
+            .correlate(Alert)
+            .scalar_subquery()
+        )
+        return func.coalesce(chosen, Alert.device_group_id.in_(group_ids))
 
     def _alert_subject(self, membership, alert: Alert) -> str | None:
         """What the alert is on, None when the member may not see it."""
@@ -656,16 +674,32 @@ class RuleService:
 
     # ---- silences -------------------------------------------------------
 
-    def _active_silences(self, organization_id: uuid.UUID, at: datetime) -> list[AlertSilence]:
-        return list(
-            self.session.scalars(
-                select(AlertSilence).where(
-                    AlertSilence.organization_id == organization_id,
-                    AlertSilence.starts_at <= at,
-                    AlertSilence.ends_at > at,
-                )
+    def _active_silences(
+        self, organization_id: uuid.UUID, at: datetime, until: datetime | None = None
+    ) -> list[AlertSilence]:
+        """The silences in force at that time, or at some time until the later one."""
+        rows = self.session.scalars(
+            select(AlertSilence).where(
+                AlertSilence.organization_id == organization_id,
+                AlertSilence.starts_at <= (until or at),
+                AlertSilence.ends_at > at,
             )
         )
+        return [s for s in rows if self._still_covered(s)]
+
+    def _still_covered(self, silence: AlertSilence) -> bool:
+        """A member limited to device groups may silence a rule on nothing but those. When the
+        rule gets other devices, their messages are not that member's to hold."""
+        if silence.rule_id is None or silence.device_id is not None or silence.created_by_user_id is None:
+            return True
+        membership = self.session.scalar(
+            select(OrganizationMembership).where(
+                OrganizationMembership.organization_id == silence.organization_id,
+                OrganizationMembership.user_id == silence.created_by_user_id,
+            )
+        )
+        rule = self.session.get(Rule, silence.rule_id)
+        return membership is None or rule is None or self._covers(membership, self.definition_of(rule))
 
     @staticmethod
     def _silenced(silences: list[AlertSilence], rule_id: uuid.UUID, device_id: uuid.UUID | None) -> bool:
@@ -1285,6 +1319,8 @@ class RuleService:
         if self.authz.scope_for(membership).mode != "organization":
             # Fill the page with devices the member may see, so a short page still means the end.
             page, shown = result.get("devices") or [], []
+            # The row of all its devices as one, unless it still is of an older version's devices.
+            covers = self._covers(membership, self.definition_of(rule))
             while page:
                 ids = {u for u in (_as_uuid(d.get("device_id")) for d in page) if u}
                 visible = set(
@@ -1295,9 +1331,12 @@ class RuleService:
                         )
                     )
                 )
-                if self._covers(membership, self.definition_of(rule)):
-                    visible.add(None)  # the row of all its devices as one
-                shown += [d for d in page if _as_uuid(d.get("device_id")) in visible]
+                shown += [
+                    d
+                    for d in page
+                    if _as_uuid(d.get("device_id")) in visible
+                    or (not d.get("device_id") and covers and d.get("rule_version") == rule.current_version)
+                ]
                 if not page[-1].get("device_id") or len(page) < limit or len(shown) >= limit:
                     break
                 page = self.engine.status(str(rule.id), after=page[-1]["device_id"], limit=limit).get("devices") or []
@@ -1353,7 +1392,10 @@ class RuleService:
         rule = self.session.get(Rule, payload.rule_id)
         if rule is None or rule.organization_id != payload.organization_id:
             return ""
-        subject = self._combined_subject(payload.organization_id, self.definition_of(rule))
+        definition = self.definition_of(rule)
+        if payload.rule_version is not None:
+            definition = self._version_definition(rule.id, payload.rule_version)
+        subject = self._combined_subject(payload.organization_id, definition)
         return subject[0] if subject else ""
 
     def test_delivery(self, payload: DeliveryTestRequest) -> DeliveryResponse:
@@ -1386,12 +1428,8 @@ class RuleService:
         if any(d.device_id is None for d in payload.devices):
             names[None] = self._delivery_subject(payload.model_copy(update={"device_id": None}))
         # Silences active at any of the devices' times, then each checked at its own.
-        silences = self.session.scalars(
-            select(AlertSilence).where(
-                AlertSilence.organization_id == payload.organization_id,
-                AlertSilence.ends_at > min(d.at for d in payload.devices),
-            )
-        ).all()
+        times = [d.at for d in payload.devices]
+        silences = self._active_silences(payload.organization_id, min(times), max(times))
         return [
             DeliveryDeviceState(
                 name=names.get(d.device_id, ""),

@@ -468,6 +468,7 @@ class DeliveryRequest(BaseModel):
     integration_id: uuid.UUID
     organization_id: uuid.UUID
     rule_id: uuid.UUID
+    rule_version: int | None = None  # the one that decided on the action; None: the current one
     device_id: uuid.UUID | None = None  # None: devices watched as one
     at: datetime
     # A message for several devices of the rule: their names and silences in one call.

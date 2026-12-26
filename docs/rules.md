@@ -157,6 +157,8 @@ for all the rule's devices, and open one alert for them, named after them: `Hall
 - **Members limited to device groups** manage only rules whose scope is one of their
   groups or devices in them, and preview, acknowledge and silence only their devices. A
   silence without a device needs organization-wide access, or a rule on only their devices.
+  Such a silence stops holding messages when the rule gets devices of other groups. An alert
+  on chosen devices together shows only to members whose groups have all of them now.
 - **Duplicates.** The engine remembers the last 64 event ids per device and source (the
   device itself, or one application on it). An event that is redelivered after more than
   64 newer ones from the same source can count twice.

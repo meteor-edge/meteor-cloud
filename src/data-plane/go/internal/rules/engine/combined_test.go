@@ -3,12 +3,15 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	"meteorcloud/dataplane/internal/rules/dsl"
+	"meteorcloud/dataplane/internal/rules/eval"
 	"meteorcloud/dataplane/internal/rules/state"
 )
 
@@ -253,5 +256,107 @@ func TestCombinedSumHasNoInfinity(t *testing.T) {
 	st, _ := h.store.LoadStates(context.Background(), "r1", []string{"r1"})
 	if _, err := json.Marshal(st["r1"]); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A worker was away for six minutes: what a device said before that does not show that it is back.
+func TestCombinedWaitsForReportsFromAfterAGap(t *testing.T) {
+	h := start(t, totalPower)
+	h.every(0, 3*time.Minute, map[string]float64{"dev-a": 60, "dev-b": 60})
+	h.send("dev-a", 9*time.Minute, `{"power_kw":10}`)
+	h.advance(9 * time.Minute)
+	h.every(10*time.Minute, 11*time.Minute, map[string]float64{"dev-a": 10})
+	if n := len(h.payloads()); n != 1 {
+		t.Fatalf("dev-b has not reported again, so 70 kW may not resolve it: %d", n)
+	}
+	h.every(12*time.Minute, 13*time.Minute, map[string]float64{"dev-a": 10, "dev-b": 60})
+	if n := len(h.payloads()); n != 2 {
+		t.Fatalf("both are back with 70 kW: %d", n)
+	}
+}
+
+// The older of two readings must not win because it arrives later.
+func TestCombinedKeepsTheNewerReadingOfAFastClock(t *testing.T) {
+	h := start(t, totalPower)
+	h.send("dev-b", 0, `{"power_kw":10}`)
+	for i, v := range []float64{120, 1} { // four, then three minutes ahead
+		ev := &eval.Event{ID: fmt.Sprint("ahead", i), OrgID: "org-1", DeviceID: "dev-a", Kind: "telemetry", Stream: dsl.DefaultStream,
+			Time: t0.Add(time.Duration(4-i) * time.Minute), Fields: map[string]eval.Value{"power_kw": eval.Num(v)}}
+		h.clock.Set(t0.Add(time.Duration(i) * time.Second))
+		if err := h.e.Handle(context.Background(), ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.advance(30 * time.Second)
+	if n := len(h.payloads()); n != 1 {
+		t.Fatalf("the newest total is 130 kW: %d", n)
+	}
+}
+
+// The end of a window must not add another value to it.
+func TestCombinedWindowTakesOneValueEvery30Seconds(t *testing.T) {
+	h := start(t, `{"schema_version":1,"name":"High","scope":{"type":"organization","combine":"total"},
+		"condition":{"type":"aggregate","function":"avg","field":"power_kw","window":"1m","operator":"gt","value":60}}`)
+	h.send("dev-a", 0, `{"power_kw":0}`)
+	h.send("dev-b", 0, `{"power_kw":0}`)
+	for at := time.Second; at < 2*time.Minute; at += time.Second { // values at 0:30, 1:00 and 1:30
+		if at == 80*time.Second {
+			h.send("dev-a", at, `{"power_kw":100}`)
+		}
+		h.advance(at)
+	}
+	if n := len(h.payloads()); n != 0 {
+		t.Fatalf("0, 0 and 100 are 33 or 50 on average: %d", n)
+	}
+	h.advance(2 * time.Minute)
+	if n := len(h.payloads()); n != 1 {
+		t.Fatalf("0, 100 and 100 are 67 on average: %d", n)
+	}
+}
+
+func TestCombinedChangeEndsTheOldEpisodeAsItWas(t *testing.T) {
+	h := start(t, totalPower)
+	h.every(0, 2*time.Minute, map[string]float64{"dev-a": 60, "dev-b": 60})
+	average := rule("r1", "org-1", strings.Replace(totalPower, `"total"`, `"average"`, 1))
+	average.Version = 2
+	h.update(average)
+	if got := h.payloads(); len(got) != 2 || got[1].Transition.Reason != ReasonUpdated || got[1].Combine != "total" {
+		t.Fatalf("the alert was on the total: %+v", got)
+	}
+	st, _ := h.store.LoadStates(context.Background(), "r1", []string{"r1"})
+	if s := st["r1"]; s.RuleVersion != 2 || s.LastValues != nil {
+		t.Fatalf("values of the old scope are left: %+v", s)
+	}
+}
+
+// A worker that still has the version for single devices leaves the state of the newer one.
+func TestStaleWorkerKeepsCombinedState(t *testing.T) {
+	h := newHarness(t)
+	combined := rule("r1", "org-1", totalPower)
+	combined.Version = 2
+	h.update(combined)
+	h.every(0, 2*time.Minute, map[string]float64{"dev-a": 60, "dev-b": 60})
+	old := rule("r1", "org-1", strings.Replace(totalPower, `,"combine":"total"`, "", 1))
+	rs := CompileSnapshot(&Snapshot{Version: "old", Rules: []RuleRecord{old}, Devices: testDevices}, dsl.DefaultLimits())
+	h.e.Apply(rs)
+	if err := h.e.Reconcile(context.Background(), rs); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Tick(context.Background(), state.Timer{RuleID: "r1", DeviceID: "r1", OrgID: "org-1"}); !errors.Is(err, ErrStale) {
+		t.Fatalf("want a stale snapshot, got %v", err)
+	}
+	st, _ := h.store.LoadStates(context.Background(), "r1", []string{"r1"})
+	if st["r1"].Phase != state.PhaseFiring {
+		t.Fatalf("state %+v", st["r1"])
+	}
+}
+
+func TestTogether(t *testing.T) {
+	big := []float64{1.7e308, 1.7e308}
+	if a, s := together(big, true), together(big, false); a != 1.7e308 || s != math.MaxFloat64 {
+		t.Fatalf("average %g, total %g", a, s)
+	}
+	if a := together([]float64{20, 38}, true); a != 29 {
+		t.Fatalf("average %g", a)
 	}
 }

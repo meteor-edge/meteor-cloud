@@ -348,7 +348,12 @@ export function AlertsPage() {
                       {alert.device_name || alert.device_id.slice(0, 8)}
                     </Link>
                   ) : (
-                    alert.device_name || "All its devices together"
+                    <span
+                      className="block max-w-64 truncate"
+                      title={alert.device_name || undefined}
+                    >
+                      {alert.device_name || "All its devices together"}
+                    </span>
                   )}
                 </td>
                 <td className="px-4 py-3">
