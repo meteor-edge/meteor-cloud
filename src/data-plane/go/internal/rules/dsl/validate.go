@@ -261,6 +261,8 @@ func (v *validator) streamList(path string, list []string) {
 	}
 }
 
+// validField allows "~" because the agent shortens long container names to
+// prefix~hash in the names of their metrics.
 func validField(f string) bool {
 	if f == "" || len(f) > 128 {
 		return false
@@ -271,7 +273,7 @@ func validField(f string) bool {
 		}
 		for i := 0; i < len(seg); i++ {
 			c := seg[i]
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '~') {
 				return false
 			}
 		}
@@ -458,7 +460,7 @@ func (v *validator) actions(acts []Action) {
 				v.add(p+".integration_id", "is required")
 			}
 		case ActionCommand:
-			if a.Command == "" || len(a.Command) > 64 || !validField(a.Command) {
+			if a.Command == "" || len(a.Command) > 64 || strings.Contains(a.Command, "~") || !validField(a.Command) {
 				v.add(p+".command", "is required (1-64 characters of a-z 0-9 . _ -)")
 			}
 		case ActionPlatformEvent:

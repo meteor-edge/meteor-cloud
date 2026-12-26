@@ -937,6 +937,9 @@ func TestInternalDeviceMetrics(t *testing.T) {
 	if s := body["series"].([]any); len(s) != 1 || s[0].(map[string]any)["points"].([]any)[0].(map[string]any)["avg"] != float64(70) {
 		t.Fatalf("named metric keeps the first disk sample of the day: %v", body)
 	}
+	if code, body := e.internal("GET", path+"?names=app.long~1a2b3c4d.cpu", internalTok, nil); code != 200 {
+		t.Fatalf("the agent shortens long container names with a ~: %d %v", code, body)
+	}
 	for _, q := range []string{"?names=bad%20name", "?bucket=1500ms", "?start=yesterday",
 		"?start=2026-11-14T10:00:00Z&end=2026-11-14T09:00:00Z", "?start=2026-01-01T00:00:00Z&end=2026-11-01T00:00:00Z&bucket=1m"} {
 		if code, _ := e.internal("GET", path+q, internalTok, nil); code != 400 {
