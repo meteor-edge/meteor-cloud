@@ -1,0 +1,5 @@
+{
+  "web_password": "frigate-pass-123",
+  "camera_name": "front_door",
+  "frigate_camera_url": "rtsp://127.0.0.1:8554/none"
+}

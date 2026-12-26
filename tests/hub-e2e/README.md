@@ -6,6 +6,8 @@ The second test installs ChirpStack the same way. A simulated LoRaWAN gateway an
 
 The third installs Telegraf with its OPC UA input against a simulated PLC (the OPC PLC image, MIT, test only). It passes when the nodes of the install form arrive on `things.opcua.<machine name>`.
 
+The fourth installs Frigate with a camera address that does not answer, and passes when `admin` signs in on port 8971 with the install form's password and a wrong one is refused. It pulls the Frigate image (about 1.5 GB) from GHCR.
+
 ```bash
 make hub-e2e    # builds the bridge and gateway images, needs Docker and the control-plane test database
 ```

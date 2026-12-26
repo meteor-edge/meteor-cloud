@@ -47,6 +47,10 @@ Both normally let their first visitor create the owner account. MeteorHub makes 
 - **InfluxDB 3 Core** keeps history on the device. Its admin token comes from the install form (`apiv3_` and 20 to 100 letters, digits, `-` or `_`); changing it there makes the new one work and deletes the old one. Its API (port 8181) can get a web address, off by default.
 - To keep a copy of Telegraf's values on the device, install InfluxDB 3 Core first, then choose **Keep a copy on the device** in Telegraf's form with the same token. Other apps on the device reach it as `http://influxdb:8181`.
 
+## Frigate (cameras)
+
+**Frigate** records one IP camera and detects people, cars and animals on the device's CPU. The camera's RTSP address, with its login, is a secret from the install form. Its admin login `admin` gets the form's password within a minute of the first start (Frigate starts with a random one). Only the login-protected page (port 8971) is published. Builds for Coral, Jetson, NVIDIA and Rockchip accelerators are not offered yet: they need the agent to report the device's accelerators and to start containers with them.
+
 ## What an install does
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.
