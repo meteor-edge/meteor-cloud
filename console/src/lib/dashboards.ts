@@ -1,4 +1,11 @@
-import type { Panel, PanelData, PanelMetric, PanelSeries } from "@/api/dashboards";
+import type {
+  MetricRef,
+  Panel,
+  PanelData,
+  PanelDevices,
+  PanelMetric,
+  PanelSeries,
+} from "@/api/dashboards";
 import { fieldSpec, type MetricSpec } from "@/lib/telemetry";
 import { formatNumber } from "@/pages/rules/shared";
 
@@ -105,4 +112,83 @@ export function formatReading(value: number, unit: string): string {
   }
   const text = String(Number(value.toPrecision(4)));
   return unit ? `${text} ${unit}` : text;
+}
+
+/** The server's limits. */
+export const MAX_PANELS = 30;
+export const MAX_PANEL_METRICS = 4;
+
+export const metricKey = (m: MetricRef) =>
+  `${m.source}:${m.application_id ?? ""}:${m.stream}:${m.name}`;
+
+/** Only what a panel stores: the server refuses labels and counts. */
+export const metricRef = (m: MetricRef): MetricRef => ({
+  source: m.source,
+  application_id: m.application_id,
+  stream: m.stream,
+  name: m.name,
+});
+
+export const DASHBOARD_DEVICE: PanelDevices = {
+  mode: "dashboard",
+  device_ids: [],
+  device_group_id: null,
+};
+
+export function newPanel(over: Partial<Panel> = {}): Panel {
+  return {
+    // Not crypto.randomUUID: browsers offer it over HTTPS only.
+    id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`,
+    title: "",
+    type: "line",
+    metrics: [],
+    devices: DASHBOARD_DEVICE,
+    combine: false,
+    sort: "highest",
+    unit: null,
+    width: 1,
+    ...over,
+  };
+}
+
+/** One panel per metric, for the device chosen on the dashboard. */
+export function panelsFor(metrics: MetricRef[]): Panel[] {
+  return metrics.map((metric) =>
+    newPanel({
+      metrics: [metricRef(metric)],
+      // Disk use is stored once a day, too little for a line.
+      type: metric.source === "device" && metric.name.startsWith("disk_") ? "number" : "line",
+    }),
+  );
+}
+
+const reading = (name: string): MetricRef => ({
+  source: "device",
+  application_id: null,
+  stream: "",
+  name,
+});
+
+/** The Device health starter: the fleet's busiest devices, then one device up close. */
+export function deviceHealthPanels(): Panel[] {
+  const all: PanelDevices = { mode: "all", device_ids: [], device_group_id: null };
+  return [
+    newPanel({
+      title: "Busiest devices",
+      type: "table",
+      metrics: ["cpu_percent", "memory_percent", "disk_percent"].map(reading),
+      devices: all,
+    }),
+    newPanel({
+      title: "CPU of all devices",
+      metrics: [reading("cpu_percent")],
+      devices: all,
+      combine: true,
+    }),
+    newPanel({
+      title: "CPU and memory",
+      metrics: ["cpu_percent", "memory_percent"].map(reading),
+    }),
+    newPanel({ title: "Temperature", metrics: [reading("temperature_c")] }),
+  ];
 }

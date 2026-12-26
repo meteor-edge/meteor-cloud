@@ -1,12 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { LayoutDashboard } from "lucide-react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { listDashboards } from "@/api/dashboards";
 import { useAuth } from "@/auth/AuthContext";
+import { NewDashboardDialog } from "@/components/dashboards/NewDashboardDialog";
+import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
+import { canManageDashboards } from "@/lib/permissions";
 import { formatRelativeTime } from "@/lib/utils";
-import { errorText } from "@/pages/rules/shared";
+import { errorText, useOrgRole } from "@/pages/rules/shared";
 
 export function DashboardsPage() {
   const { organizationId = "" } = useParams();
@@ -17,6 +20,14 @@ export function DashboardsPage() {
     enabled: Boolean(token && organizationId),
   });
   const rows = dashboards.data ?? [];
+  const canManage = canManageDashboards(useOrgRole(organizationId));
+  // `?new` opens the dialog, so a device page can link straight to it.
+  const [params, setParams] = useSearchParams();
+  const newButton = canManage && (
+    <Button type="button" onClick={() => setParams({ new: "1" })}>
+      New dashboard
+    </Button>
+  );
 
   return (
     <section className="mx-auto max-w-6xl space-y-6">
@@ -28,6 +39,7 @@ export function DashboardsPage() {
             Everyone in the organization sees the same dashboards.
           </p>
         </div>
+        {rows.length > 0 && newButton}
       </div>
 
       {dashboards.isLoading && <Loading label="Loading dashboards…" />}
@@ -42,7 +54,9 @@ export function DashboardsPage() {
           <h2 className="mt-3 font-semibold">No dashboards yet</h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
             A dashboard shows the metrics you choose, for one device or many.
+            {canManage ? "" : " Ask an administrator to create one."}
           </p>
+          {newButton && <div className="mt-4">{newButton}</div>}
         </div>
       )}
       {rows.length > 0 && (
@@ -65,6 +79,14 @@ export function DashboardsPage() {
             </li>
           ))}
         </ul>
+      )}
+      {canManage && token && params.has("new") && (
+        <NewDashboardDialog
+          token={token}
+          organizationId={organizationId}
+          initialDeviceId={params.get("device")}
+          onClose={() => setParams({}, { replace: true })}
+        />
       )}
     </section>
   );

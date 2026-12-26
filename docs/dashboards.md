@@ -8,6 +8,22 @@ A dashboard shows the numbers a team cares about: readings of the device agent (
 
 Each panel has **Create alert**, which opens the rule editor filled in for its first metric, and **Download**, which saves what the panel shows as CSV. **Show data** under a chart lists its values.
 
+## Build one
+
+**New dashboard** starts in one of three ways:
+
+- **From a device**: choose a device and tick what it reports. Every metric becomes a panel that follows the device chosen at the top, so the dashboard works for your other devices too.
+- **Device health**: CPU, memory, disk and temperature, ready to use.
+- **Empty**: add panels one by one.
+
+**Edit** opens a dashboard for changes; nothing changes for others until **Save**. **Add panel** asks three things and shows a preview with real data:
+
+1. What to show: up to four metrics. The list holds what your devices reported in the last 30 days.
+2. For which devices: the one chosen at the top, some you pick, a device group, or all.
+3. How it looks: a line over time, one large number, or a table with a row per device.
+
+If someone else saves while you edit, your save is refused and you can load their version.
+
 ## Permissions
 
 | Permission | System roles | Allows |
