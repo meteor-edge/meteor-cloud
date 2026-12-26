@@ -98,6 +98,18 @@ def without_old_block(text: str) -> str:
     return text[:at] + "\n" + rest
 
 
+def replace_file(path: Path, data: bytes, mode: int) -> None:
+    """All or nothing: a stop in the middle (power cut) leaves the file as it was."""
+    path = path.resolve()  # a link stays one
+    new = path.with_name(path.name + ".meteorhub-new")
+    with new.open("wb") as file:
+        new.chmod(mode)
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+    new.replace(path)
+
+
 def _without_meta(settings: dict) -> dict:
     return {key: value for key, value in settings.items() if key not in ("created_at", "error", "error_message")}
 
@@ -107,7 +119,7 @@ async def trust_the_proxy(hass: HomeAssistant) -> None:
     if yaml.exists():
         text = yaml.read_text(encoding="utf-8")
         if (cleaned := without_old_block(text)) != text:
-            yaml.write_text(cleaned, encoding="utf-8")
+            replace_file(yaml, cleaned.encode(), yaml.stat().st_mode & 0o777)
             print("meteorhub: took the old http: block out of configuration.yaml", flush=True)
     store = await http_config.async_get_and_load_store(hass)
     stable, done = with_proxy_trust(store.stable)
@@ -224,8 +236,7 @@ async def main(password: str, broker_password: str) -> None:
         secret = password.encode()
         if form_password_changed(secret) and await set_owner(hass, password):
             MARKER.parent.mkdir(parents=True, exist_ok=True)
-            MARKER.write_bytes(bcrypt.hashpw(secret, bcrypt.gensalt()))
-            MARKER.chmod(0o600)
+            replace_file(MARKER, bcrypt.hashpw(secret, bcrypt.gensalt()), 0o600)
     finally:
         await hass.async_stop(force=True)
 

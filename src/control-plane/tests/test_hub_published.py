@@ -49,7 +49,7 @@ def _admin(client: TestClient, db: Session, email: str = "root@example.com") -> 
     return auth_header(client, email)
 
 
-def _app_folder(tmp_path: Path, slug: str = "my-monitor", version: str = "2.5.13-1") -> Path:
+def _app_folder(tmp_path: Path, slug: str = "my-monitor", version: str = "2.5.13-2") -> Path:
     """A copy of a shipped app under another name."""
     folder = tmp_path / slug
     shutil.copytree(CATALOG_DIR / "uptime-kuma", folder)
@@ -58,7 +58,7 @@ def _app_folder(tmp_path: Path, slug: str = "my-monitor", version: str = "2.5.13
     text = text.replace('slug = "uptime-kuma"', f'slug = "{slug}"').replace(
         'title = "Uptime Kuma"', 'title = "My Monitor"'
     )
-    manifest.write_text(text.replace('version = "2.5.13-1"', f'version = "{version}"'))
+    manifest.write_text(text.replace('version = "2.5.13-2"', f'version = "{version}"'))
     return folder
 
 
@@ -238,14 +238,14 @@ def test_a_shipped_app_gets_a_new_version_and_goes_back(
     admin = _admin(client, db_session)
     monkeypatch.setattr("app.hub.publishing.resolve_image_digest", lambda image: NEW_DIGEST)
     source = client.get(f"{URL}/uptime-kuma/files", headers=admin).json()
-    assert source["builtin"] is True and source["version"] == "2.5.13-1"
+    assert source["builtin"] is True and source["version"] == "2.5.13-2"
     assert client.get(f"{URL}/uptime-kuma/files", headers=headers).status_code == 403
 
     # The same version again is refused; a new image tag gets its own digest.
     same = client.post(f"{URL}/files", headers=admin, json={"files": source["files"]})
     assert same.status_code == 409
     image = "louislam/uptime-kuma:2.5."
-    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-1": "2.5.14-1", f"{image}13": f"{image}14"})
+    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-2": "2.5.14-1", f"{image}13": f"{image}14"})
     published = client.post(f"{URL}/files", headers=admin, json={"files": files})
     assert published.status_code == 201, published.text
     assert published.json()["builtin"] is True
@@ -260,18 +260,18 @@ def test_a_shipped_app_gets_a_new_version_and_goes_back(
 
     # Removing it goes back to the version that comes with MeteorCloud, also while it is installed.
     assert client.delete(f"{URL}/uptime-kuma", headers=admin).status_code == 204
-    assert client.get(_url(organization, "/apps/uptime-kuma"), headers=headers).json()["version"] == "2.5.13-1"
+    assert client.get(_url(organization, "/apps/uptime-kuma"), headers=headers).json()["version"] == "2.5.13-2"
 
 
 def test_a_shipped_version_that_caught_up_wins(client: TestClient, db_session: Session) -> None:
     admin = _admin(client, db_session)
-    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-1": "2.5.13-2"})
+    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-2": "2.5.13-3"})
     assert client.post(f"{URL}/files", headers=admin, json={"files": files}).status_code == 201
-    assert client.get(f"{URL}/uptime-kuma/files", headers=admin).json()["version"] == "2.5.13-2"
+    assert client.get(f"{URL}/uptime-kuma/files", headers=admin).json()["version"] == "2.5.13-3"
     db_session.scalar(select(HubPublishedApp)).version = "2.5.12-9"  # as if MeteorCloud shipped a newer one since
     db_session.commit()
     source = client.get(f"{URL}/uptime-kuma/files", headers=admin).json()
-    assert source["version"] == "2.5.13-1" and source["builtin"] is True
+    assert source["version"] == "2.5.13-2" and source["builtin"] is True
 
 
 def test_a_new_app_from_the_form(
@@ -344,10 +344,10 @@ def test_a_version_of_a_shipped_app_cannot_break_the_hub(client: TestClient, db_
         files = _edited(client, admin, "uptime-kuma", **changes)
         return client.post(f"{URL}/files", headers=admin, json={"files": files})
 
-    circle = publish(**{"2.5.13-1": "2.5.13-1-1", "requires = { ": 'requires = { apps = ["uptime-kuma"], '})
+    circle = publish(**{"2.5.13-2": "2.5.13-2-1", "requires = { ": 'requires = { apps = ["uptime-kuma"], '})
     assert circle.status_code == 422 and "can only require" in circle.json()["error"]["message"]
 
-    assert publish(**{"2.5.13-1": "2.5.13-1-1"}).status_code == 201
+    assert publish(**{"2.5.13-2": "2.5.13-2-1"}).status_code == 201
     device = _device(db_session, organization)
     assert _install(client, organization, headers, device, PASSWORD, slug="uptime-kuma").status_code == 201
     assert client.patch(f"{URL}/uptime-kuma", headers=admin, json={"listed": False}).status_code == 200
@@ -357,9 +357,9 @@ def test_a_version_of_a_shipped_app_cannot_break_the_hub(client: TestClient, db_
     row.version = "2.5.12-9"
     db_session.commit()
     item = client.get(_url(organization, "/installed"), headers=headers).json()[0]
-    assert item["version"] == item["latest_version"] == "2.5.13-1-1"
+    assert item["version"] == item["latest_version"] == "2.5.13-2-1"
     # The next version of one's own is in the hub again, whatever the old one was.
-    assert publish(**{"2.5.13-1": "2.5.13-1-2"}).json()["listed"] is True
+    assert publish(**{"2.5.13-2": "2.5.13-2-2"}).json()["listed"] is True
 
     # A name MeteorCloud took for a helper app since is MeteorCloud's.
     row = db_session.scalar(select(HubPublishedApp))
