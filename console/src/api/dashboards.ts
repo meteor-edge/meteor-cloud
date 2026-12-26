@@ -67,6 +67,8 @@ export type PanelDevice = { device_id: string; device_name: string; value: numbe
 export type PanelMetric = {
   label: string;
   unit: string;
+  /** The same, also when the panel shows no unit. */
+  base_unit?: string;
   application_name: string;
   /** How several devices were combined; null: they were not. */
   aggregate: Aggregate | null;

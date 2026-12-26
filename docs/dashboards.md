@@ -76,6 +76,6 @@ A panel:
 - `devices.mode`: `dashboard` (what is chosen at the top of the page), `devices` with `device_ids` (at most 100), `group` with `device_group_id`, or `all`.
 - `combine` draws all devices as one line. A panel in mode `dashboard` does so for a group by itself. Without it a panel draws one line per metric and device, at most 8 lines; with more, those first in `sort` order.
 - `aggregate`: `average`, `highest`, `lowest` or `total` for that line and for a number; `null` takes what suits the metric. The answer's `metrics[].aggregate` says what was used.
-- `unit`: `null` uses the unit guessed from the metric's name (`_c` is °C, `_pct` is %); `""` shows none.
+- `unit`: `null` uses the unit guessed from the metric's name (`_c` is °C, `_pct` is %); `""` shows none. The answer's `metrics[].base_unit` has the unit also then.
 - At most 30 panels per dashboard and 200 dashboards per organization. A panel covers at most 5000 devices.
 - An organization with more than 2000 metrics: a search finds all of them by metric name, stream and application slug, but by readable label and application name only the 2000 on most devices.

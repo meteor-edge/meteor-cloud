@@ -261,7 +261,7 @@ function PanelBody({
     );
   }
   const charts = groups.map((group) => (
-    <div key={group.unit}>
+    <div key={group.lines[0].key}>
       {groups.length > 1 && (
         <p className="mb-2 truncate text-xs text-muted-foreground" title={group.label}>
           {group.label}

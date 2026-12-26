@@ -52,8 +52,9 @@ export function chartGroups(data: PanelData): ChartGroup[] {
   data.series.forEach((series, index) => {
     const metric = data.metrics[series.metric];
     const device = series.device_name || combinedName(metric.aggregate, data.devices_reporting);
-    const group = groups.get(metric.unit) ?? { unit: metric.unit, label: "", lines: [] };
-    groups.set(metric.unit, group);
+    const base = metric.base_unit ?? metric.unit;
+    const group = groups.get(base) ?? { unit: metric.unit, label: "", lines: [] };
+    groups.set(base, group);
     group.lines.push({
       key: `${series.metric}:${series.device_id ?? ""}`,
       name: !severalMetrics

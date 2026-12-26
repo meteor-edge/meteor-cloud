@@ -424,6 +424,7 @@ class DashboardService:
                 PanelMetric(
                     label=label,
                     unit=unit if panel.unit is None else panel.unit,
+                    base_unit=panel.unit or unit,
                     application_name=apps.get(m.application_id, REMOVED_APP) if m.application_id else "",
                 )
             )
@@ -516,7 +517,7 @@ class DashboardService:
         """Say how each metric is combined, and which devices are at its ends."""
         for i, metric in enumerate(metrics):
             if combine:
-                metric.aggregate = aggregate_for(metric.unit, asked)
+                metric.aggregate = aggregate_for(metric.base_unit, asked)
             mine = sorted((v for v in values if v.metric == i), key=lambda v: (v.value, names[v.device_id].lower()))
             if len(mine) > 1:
                 metric.lowest, metric.highest = (

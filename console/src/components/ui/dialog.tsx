@@ -33,8 +33,9 @@ export function Dialog({
         "a[href], button:not(:disabled), input:not(:disabled), select, summary, [tabindex='0']",
       );
       const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
-      const inside = box.current.contains(document.activeElement);
-      if (stops.length && (document.activeElement === edge || !inside)) {
+      const at = document.activeElement;
+      // At first the box itself has the focus, before its first stop.
+      if (stops.length && (at === edge || at === box.current || !box.current.contains(at))) {
         event.preventDefault();
         (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
       }

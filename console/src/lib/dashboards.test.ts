@@ -121,6 +121,23 @@ describe("chartGroups", () => {
     expect(group.lines.map((l) => l.name)).toEqual(["Inside · a", "Outside · b"]);
   });
 
+  it("keeps a temperature and a speed apart when no unit is shown", () => {
+    const [metric] = data({}).metrics;
+    const groups = chartGroups(
+      data({
+        metrics: [
+          { ...metric, unit: "", base_unit: "°C" },
+          { ...metric, label: "Speed", unit: "", base_unit: "Hz" },
+        ],
+        series: [line(0, "a", point(40)), line(1, "a", point(3000))],
+      }),
+    );
+    expect(groups.map((g) => [g.label, g.unit])).toEqual([
+      ["Temperature", ""],
+      ["Speed", ""],
+    ]);
+  });
+
   it("fits the axis to what is drawn: the band for one line, averages for several", () => {
     const wide = point(20, 0, 100);
     const one = groupSpec(chartGroups(data({ series: [line(0, "a", wide)] }))[0]);

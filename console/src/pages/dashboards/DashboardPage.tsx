@@ -38,6 +38,8 @@ import { errorText, useOrgRole } from "@/pages/rules/shared";
 // How far back the date pickers go while the server has not said how long data is kept.
 const KEPT_AT_LEAST = { days: 30, text: "You can go back 30 days." };
 
+const LEAVE = "Leave without saving your changes?";
+
 const iconClass =
   "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
 
@@ -100,7 +102,12 @@ function PanelActions({
   );
 }
 
+/** A dashboard with its own draft: opening another one never carries edits over. */
 export function DashboardPage() {
+  return <DashboardView key={useParams().dashboardId} />;
+}
+
+function DashboardView() {
   const { organizationId = "", dashboardId = "" } = useParams();
   const { token } = useAuth();
   const navigate = useNavigate();
@@ -145,7 +152,7 @@ export function DashboardPage() {
   // A new empty dashboard opens ready to edit.
   const startEditing = params.has("edit");
   useEffect(() => {
-    if (!startEditing || !saved) return;
+    if (!startEditing || !saved || !role) return;
     if (canManage) setDraft(saved);
     setParams(
       (current) => {
@@ -155,13 +162,25 @@ export function DashboardPage() {
       },
       { replace: true },
     );
-  }, [startEditing, saved, canManage, setParams]);
+  }, [startEditing, saved, role, canManage, setParams]);
 
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    // Links change the page without unloading it, in the menu too.
+    const ask = (event: MouseEvent) => {
+      const link = event.target instanceof Element && event.target.closest("a[href]");
+      if (!link || event.button || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (link.getAttribute("target") === "_blank" || window.confirm(LEAVE)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    document.addEventListener("click", ask, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", ask, true);
+    };
   }, [dirty]);
 
   const save = useMutation({
@@ -174,33 +193,44 @@ export function DashboardPage() {
         default_all_devices: edited.default_all_devices,
         version: edited.version,
       }),
-    onSuccess: (stored) => {
+    onSuccess: (stored, edited) => {
       queryClient.setQueryData(queryKey, stored);
       void queryClient.invalidateQueries({ queryKey: ["dashboards", organizationId] });
-      edit(null);
+      // What was changed while saving stays, for the next save.
+      setDraft((current) =>
+        current && current !== edited
+          ? {
+              ...stored,
+              name: current.name,
+              panels: current.panels,
+              default_device_id: current.default_device_id,
+              default_device_group_id: current.default_device_group_id,
+              default_all_devices: current.default_all_devices,
+            }
+          : null,
+      );
     },
   });
   const remove = useMutation({
     mutationFn: () => deleteDashboard(token!, organizationId, dashboardId),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["dashboards", organizationId] });
-      navigate(`/organizations/${organizationId}/dashboards`, { replace: true });
-    },
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["dashboards", organizationId] }),
   });
   const changedMeanwhile =
     save.error instanceof ApiError && save.error.code === "dashboard_changed";
 
   function stopEditing() {
-    if (dirty && !window.confirm("Leave without saving your changes?")) return;
+    if (dirty && !window.confirm(LEAVE)) return;
     save.reset();
     edit(null);
   }
 
   async function loadNewest() {
-    const { data: newest } = await dashboard.refetch();
-    if (!newest) return;
+    const { data: newest, isSuccess } = await dashboard.refetch();
+    if (!isSuccess) return;
     save.reset();
-    edit(newest);
+    setDraft((current) => current && newest); // null: cancelled in the meantime
+    setDraftScope(null);
   }
 
   function savePanel(panel: Panel) {
@@ -238,11 +268,6 @@ export function DashboardPage() {
         <Link
           className="text-sm text-link hover:underline"
           to={`/organizations/${organizationId}/dashboards`}
-          onClick={(event) => {
-            if (dirty && !window.confirm("Leave without saving your changes?")) {
-              event.preventDefault();
-            }
-          }}
         >
           Dashboards
         </Link>
@@ -288,7 +313,12 @@ export function DashboardPage() {
             )}
             {draft && (
               <>
-                <Button type="button" variant="ghost" onClick={stopEditing}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={save.isPending}
+                  onClick={stopEditing}
+                >
                   Cancel
                 </Button>
                 <Button
@@ -438,7 +468,11 @@ export function DashboardPage() {
                   if (
                     window.confirm(`Delete “${saved?.name}” for everyone? This cannot be undone.`)
                   ) {
-                    remove.mutate();
+                    remove.mutate(undefined, {
+                      // Not when this page was left in the meantime.
+                      onSuccess: () =>
+                        navigate(`/organizations/${organizationId}/dashboards`, { replace: true }),
+                    });
                   }
                 }}
               >
