@@ -5,9 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.devices.models import DeviceGroup
+from app.identity.models import User
+from app.tenancy.models import OrganizationMembership
 from tests.test_rules import INTERNAL, _definition, _device, _org, _rule, _send, _transition
 from tests.test_rules_security import _scoped
 
@@ -117,6 +120,12 @@ def test_who_may_see_follows_the_devices(client: TestClient, db_session: Session
     assert (seen(a), seen(b), seen(headers)) == ([], [], [False])
     pumps[1].device_group_id = there.id
     db_session.commit()
+    # Also when whoever made the silence has left.
+    maker = db_session.scalar(select(User).where(User.email == "here@example.com"))
+    db_session.execute(delete(OrganizationMembership).where(OrganizationMembership.user_id == maker.id))
+    db_session.commit()
+    assert seen(headers) == [False]
+    a = _scoped(client, db_session, org, here, "here2@example.com")
     assert (seen(a), seen(b), seen(headers)) == ([], [False], [False])
 
     # The engine still has the values of the version before the edit.
@@ -143,3 +152,7 @@ def test_who_may_see_follows_the_devices(client: TestClient, db_session: Session
     for version, name in ((1, "2 devices (total)"), (2, "Here (average)")):
         got = client.post("/internal/rules/deliveries", headers=INTERNAL, json={**body, "rule_version": version})
         assert got.json()["device_name"] == name
+    # The edit ended the alert, which was on the old devices.
+    ended = {**body, "rule_version": 2, "episode": 1}
+    got = client.post("/internal/rules/deliveries", headers=INTERNAL, json=ended)
+    assert got.json()["device_name"] == "2 devices (total)"

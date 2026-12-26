@@ -360,3 +360,22 @@ func TestTogether(t *testing.T) {
 		t.Fatalf("average %g", a)
 	}
 }
+
+// A clock that ran ahead and is right again: what the device says now counts.
+func TestCombinedAfterAClockIsCorrected(t *testing.T) {
+	h := start(t, totalPower)
+	h.send("dev-b", 0, `{"power_kw":10}`)
+	h.advance(0)
+	for i, at := range []time.Duration{4 * time.Minute, time.Second} {
+		ev := &eval.Event{ID: fmt.Sprint("fast", i), OrgID: "org-1", DeviceID: "dev-a", Kind: "telemetry", Stream: dsl.DefaultStream,
+			Time: t0.Add(at), Fields: map[string]eval.Value{"power_kw": eval.Num([]float64{120, 1}[i])}}
+		h.clock.Set(t0.Add(time.Duration(i) * time.Second))
+		if err := h.e.Handle(context.Background(), ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.advance(30 * time.Second)
+	if n := len(h.payloads()); n != 0 {
+		t.Fatalf("it is 11 kW now: %d", n)
+	}
+}

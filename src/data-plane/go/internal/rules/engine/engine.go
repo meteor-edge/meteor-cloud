@@ -348,7 +348,7 @@ func (e *Engine) process(ctx context.Context, ev *eval.Event, dev *Device, cands
 	var ids []string
 	for _, r := range cands {
 		if r.Combined() {
-			batch.Members = append(batch.Members, members(r, dev, ev)...)
+			batch.Members = append(batch.Members, members(r, dev, ev, r.streamReference(cur, ev.Stream), wall)...)
 			continue
 		}
 		single = append(single, r)

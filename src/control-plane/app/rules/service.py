@@ -15,8 +15,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import Float, Text, and_, case, cast, false, func, not_, or_, select, true
-from sqlalchemy.dialects.postgresql import JSONB, array
+from sqlalchemy import Float, Text, and_, case, cast, false, func, not_, or_, select, true, tuple_
+from sqlalchemy.dialects.postgresql import JSONB, UUID, array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -88,7 +88,7 @@ from app.rules.schemas import (
     ValidationResult,
     check_integration,
 )
-from app.tenancy.models import Organization, OrganizationMembership
+from app.tenancy.models import Organization
 
 # Device commands a rule may send, and the permission its author must hold. The
 # control plane re-checks the author's current access when the command is delivered.
@@ -544,29 +544,35 @@ class RuleService:
         if scope.mode == "device_groups":
             visible = Device.device_group_id.in_(scope.device_group_ids)
             if combined:
-                visible = or_(visible, and_(Alert.device_id.is_(None), self._sees_combined(scope.device_group_ids)))
+                combined_visible = self._sees_combined(membership.organization_id, scope.device_group_ids)
+                visible = or_(visible, and_(Alert.device_id.is_(None), combined_visible))
             statement = statement.where(visible)
         return statement
 
     @staticmethod
-    def _sees_combined(group_ids: tuple[uuid.UUID, ...]):
+    def _sees_combined(organization_id: uuid.UUID, group_ids: tuple[uuid.UUID, ...]):
         """Whether an alert without a device is on one of these groups, or on chosen devices
         that all are in them now: devices move between groups while an alert is open."""
         target = RuleVersion.definition["scope"]
+        # Once for all alerts, not for each.
         chosen = (
-            select(func.bool_and(func.coalesce(Device.device_group_id.in_(group_ids), false())))
-            .select_from(RuleVersion)
-            .join(Device, func.strpos(func.lower(target["device_ids"].astext), cast(Device.id, Text)) > 0)
+            select(RuleVersion.rule_id, RuleVersion.version)
+            .join(Rule, Rule.id == RuleVersion.rule_id)
             .where(
-                RuleVersion.rule_id == Alert.rule_id,
-                RuleVersion.version == Alert.rule_version,
+                Rule.organization_id == organization_id,
                 target["type"].astext == "device",
-                Device.organization_id == Alert.organization_id,
+                target["combine"].astext.is_not(None),
             )
-            .correlate(Alert)
-            .scalar_subquery()
         )
-        return func.coalesce(chosen, Alert.device_group_id.in_(group_ids))
+        id_ = func.jsonb_array_elements_text(target["device_ids"]).table_valued("value", name="chosen")
+        inside = (
+            chosen.join(id_, true())
+            .join(Device, Device.id == cast(id_.c.value, UUID(as_uuid=True)))
+            .group_by(RuleVersion.rule_id, RuleVersion.version)
+            .having(func.bool_and(func.coalesce(Device.device_group_id.in_(group_ids), false())))
+        )
+        version = tuple_(Alert.rule_id, Alert.rule_version)
+        return or_(version.in_(inside), and_(Alert.device_group_id.in_(group_ids), version.not_in(chosen)))
 
     def _alert_subject(self, membership, alert: Alert) -> str | None:
         """What the alert is on, None when the member may not see it."""
@@ -690,16 +696,21 @@ class RuleService:
     def _still_covered(self, silence: AlertSilence) -> bool:
         """A member limited to device groups may silence a rule on nothing but those. When the
         rule gets other devices, their messages are not that member's to hold."""
-        if silence.rule_id is None or silence.device_id is not None or silence.created_by_user_id is None:
+        if silence.device_group_ids is None or silence.rule_id is None or silence.device_id is not None:
             return True
-        membership = self.session.scalar(
-            select(OrganizationMembership).where(
-                OrganizationMembership.organization_id == silence.organization_id,
-                OrganizationMembership.user_id == silence.created_by_user_id,
+        rule = self.session.get(Rule, silence.rule_id)
+        target = (self.definition_of(rule).get("scope") or {}) if rule else {}
+        if target.get("type") == "group":
+            return str(target.get("group_id")).lower() in silence.device_group_ids
+        if target.get("type") != "device":
+            return False
+        groups = self.session.scalars(
+            select(Device.device_group_id).where(
+                Device.organization_id == silence.organization_id,
+                Device.id.in_({_as_uuid(d) for d in target.get("device_ids") or []} - {None}),
             )
         )
-        rule = self.session.get(Rule, silence.rule_id)
-        return membership is None or rule is None or self._covers(membership, self.definition_of(rule))
+        return all(str(g) in silence.device_group_ids for g in groups)
 
     @staticmethod
     def _silenced(silences: list[AlertSilence], rule_id: uuid.UUID, device_id: uuid.UUID | None) -> bool:
@@ -749,6 +760,7 @@ class RuleService:
     def create_silence(self, *, actor: User, organization_id: uuid.UUID, payload: SilenceCreate) -> AlertSilence:
         membership = self._authorize(actor, organization_id, "alert.silence")
         self._require_silence_scope(membership, payload.device_id, payload.rule_id)
+        scope = self.authz.scope_for(membership)
         if payload.rule_id is not None:
             self._rule(organization_id, payload.rule_id)
         if payload.device_id is not None:
@@ -763,6 +775,7 @@ class RuleService:
             organization_id=organization_id,
             rule_id=payload.rule_id,
             device_id=payload.device_id,
+            device_group_ids=[str(g) for g in scope.device_group_ids] if scope.mode == "device_groups" else None,
             comment=payload.comment,
             starts_at=starts_at,
             ends_at=payload.ends_at,
@@ -1392,6 +1405,14 @@ class RuleService:
         rule = self.session.get(Rule, payload.rule_id)
         if rule is None or rule.organization_id != payload.organization_id:
             return ""
+        # A change of the rule ends its alert with the new version, which has other devices.
+        recorded = self.session.scalar(
+            select(Alert.subject).where(
+                Alert.rule_id == rule.id, Alert.device_id.is_(None), Alert.episode == payload.episode
+            )
+        )
+        if recorded:
+            return recorded
         definition = self.definition_of(rule)
         if payload.rule_version is not None:
             definition = self._version_definition(rule.id, payload.rule_version)

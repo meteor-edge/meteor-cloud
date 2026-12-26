@@ -63,7 +63,8 @@ func (r *ControlPlaneResolver) Resolve(ctx context.Context, item state.OutboxIte
 	var d Delivery
 	err := r.CP.Post(ctx, "/internal/rules/deliveries", map[string]any{
 		"integration_id": p.Action.IntegrationID, "organization_id": item.OrgID, "rule_id": item.RuleID,
-		"rule_version": item.RuleVersion, "device_id": deviceRef(p), "at": p.Transition.At,
+		"rule_version": item.RuleVersion, "episode": p.Transition.Episode,
+		"device_id": deviceRef(p), "at": p.Transition.At,
 	}, &d)
 	return &d, err
 }

@@ -293,6 +293,9 @@ def test_devices_watched_as_one(world: _World) -> None:
     assert condition["combined"] == 142
     world.plane.history = world.plane.latest = {}
     assert world.check({**window, "function": "avg"}, **asked).json()["alerting"] is None  # nobody knows
+    unknown = {**CPU, "field": "temperature_c"}
+    known = [world.check({**CPU, "value": v}, unknown, scope=scope, match="any").json()["alerting"] for v in (50, 60)]
+    assert known == [1, None]
     # The highest total is not the total of the highest values.
     [condition] = world.check({**window, "function": "max"}, **asked).json()["conditions"]
     assert (condition["checked"], condition["combined"]) == (False, None)

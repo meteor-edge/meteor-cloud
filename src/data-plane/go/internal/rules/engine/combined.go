@@ -52,14 +52,20 @@ func outOfScope(r *Rule, id string) string {
 	return ReasonNoDevice
 }
 
-// members are the values of an event that a combined rule reads. They keep the time of the
-// event, which tells the newer of two values, also when the device's clock runs ahead (by at
-// most what ingestion accepts; so much longer its last value counts).
-func members(r *Rule, dev *Device, ev *eval.Event) []state.Member {
+// members are the values of an event that a combined rule reads; newest is the time of the
+// newest event so far on its stream.
+func members(r *Rule, dev *Device, ev *eval.Event, newest, wall time.Time) []state.Member {
+	at := ev.Time
+	if at.After(wall) {
+		if at.Before(newest) {
+			return nil // late, which the time below would hide
+		}
+		at = wall // a clock that runs ahead must not keep a value fresh
+	}
 	var out []state.Member
 	for _, f := range r.fields {
 		if n, ok := ev.Fields[f].Number(); ok {
-			out = append(out, state.Member{RuleID: r.ID, Source: r.source, DeviceID: dev.ID, OrgID: dev.OrganizationID, Field: f, Value: n, At: ev.Time})
+			out = append(out, state.Member{RuleID: r.ID, Source: r.source, DeviceID: dev.ID, OrgID: dev.OrganizationID, Field: f, Value: n, At: at})
 		}
 	}
 	return out

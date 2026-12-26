@@ -192,9 +192,14 @@ class RuleChecker:
         ):
             if combine:
                 together = [shown.combined for shown in result.conditions]
-                if None not in together:  # no device has a value: the engine keeps what it last found
-                    over = [_is_over(c, v) for c, v in zip(request.conditions, together, strict=True) if v is not None]
-                    result.alerting = int(all(over) if request.match == "all" else any(over))
+                over = {
+                    None if v is None else _is_over(c, v) for c, v in zip(request.conditions, together, strict=True)
+                }
+                decides = request.match != "all"  # one condition that is this settles it
+                if decides in over:
+                    result.alerting = int(decides)
+                elif None not in over:  # else no device has a value: the engine keeps what it last found
+                    result.alerting = int(not decides)
             else:
                 self._alerting(result, names, request, [v or {} for v in found])
         return result
