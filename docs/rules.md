@@ -132,7 +132,7 @@ for all the rule's devices, and open one alert for them, named after them: `Hall
   returned and never logged. Messages (device and rule name, readings) are sent to
   Telegram's servers.
 - **Grouping**: email, Telegram and Slack messages wait 10 seconds, and all devices the
-  same rule fired (or resolved) for by then share one message: the count and the first 20
+  same version of a rule fired (or resolved) for by then share one message: the count and the first 20
   names, up to 1,000 devices. Devices under a silence are left out. Webhooks go to programs
   and stay one request per alert, and the alerts page always has one alert per device (one in all for devices as one).
 - Each channel is delivered and retried on its own: one that is down does not delay the

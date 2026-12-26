@@ -440,8 +440,10 @@ export function MetricPicker({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(custom)}
               >
-                Not listed yet? Use the name <code>{custom}</code>
-                {reads && source && ` of ${source}`}
+                <span className="block truncate" title={reads && source ? sourceTitle : undefined}>
+                  Not listed yet? Use the name <code>{custom}</code>
+                  {reads && source && ` of ${source}`}
+                </span>
               </li>
             )}
             {appMetrics.loading && (

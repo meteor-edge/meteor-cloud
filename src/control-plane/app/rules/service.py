@@ -681,9 +681,15 @@ class RuleService:
     # ---- silences -------------------------------------------------------
 
     def _active_silences(
-        self, organization_id: uuid.UUID, at: datetime, until: datetime | None = None
+        self,
+        organization_id: uuid.UUID,
+        at: datetime,
+        until: datetime | None = None,
+        *,
+        of: tuple[uuid.UUID, int | None] | None = None,
     ) -> list[AlertSilence]:
-        """The silences in force at that time, or at some time until the later one."""
+        """The silences in force at that time, or at some time until the later one. For a message,
+        "of" is the rule and version it comes from, which can be older than the rule is now."""
         rows = self.session.scalars(
             select(AlertSilence).where(
                 AlertSilence.organization_id == organization_id,
@@ -691,15 +697,22 @@ class RuleService:
                 AlertSilence.ends_at > at,
             )
         )
-        return [s for s in rows if self._still_covered(s)]
+        return [s for s in rows if self._still_covered(s, of[1] if of and of[0] == s.rule_id else None)]
 
-    def _still_covered(self, silence: AlertSilence) -> bool:
+    def _still_covered(self, silence: AlertSilence, version: int | None) -> bool:
         """A member limited to device groups may silence a rule on nothing but those. When the
         rule gets other devices, their messages are not that member's to hold."""
         if silence.device_group_ids is None or silence.rule_id is None or silence.device_id is not None:
             return True
         rule = self.session.get(Rule, silence.rule_id)
-        target = (self.definition_of(rule).get("scope") or {}) if rule else {}
+        if rule is None:
+            return False
+        definitions = [self.definition_of(rule)]
+        if version not in (None, rule.current_version):
+            definitions.append(self._version_definition(rule.id, version))
+        return all(self._within(silence, d.get("scope") or {}) for d in definitions)
+
+    def _within(self, silence: AlertSilence, target: dict[str, Any]) -> bool:
         if target.get("type") == "group":
             return str(target.get("group_id")).lower() in silence.device_group_ids
         if target.get("type") != "device":
@@ -1247,7 +1260,8 @@ class RuleService:
             # The resolve of an older episode never arrived: close it before opening the new one.
             self._resolve(active, ev.at, "superseded", key=None, values={}, event_id=None)
             self.session.flush()
-        silenced = self._silenced(self._active_silences(item.organization_id, ev.at), item.rule_id, item.device_id)
+        silences = self._active_silences(item.organization_id, ev.at, of=(item.rule_id, item.rule_version))
+        silenced = self._silenced(silences, item.rule_id, item.device_id)
         subject = None
         if item.device_id is None:
             subject = self._combined_subject(
@@ -1384,7 +1398,8 @@ class RuleService:
             raise NotFoundError("integration_not_found", "Integration was not found.")
         secret = self._unseal(row) or ""
         organization = self.session.get(Organization, payload.organization_id)
-        silences = self._active_silences(payload.organization_id, payload.at)
+        of = (payload.rule_id, payload.rule_version)
+        silences = self._active_silences(payload.organization_id, payload.at, of=of)
         return DeliveryResponse(
             organization_id=payload.organization_id,
             url=self._url(row),
@@ -1450,7 +1465,8 @@ class RuleService:
             names[None] = self._delivery_subject(payload.model_copy(update={"device_id": None}))
         # Silences active at any of the devices' times, then each checked at its own.
         times = [d.at for d in payload.devices]
-        silences = self._active_silences(payload.organization_id, min(times), max(times))
+        of = (payload.rule_id, payload.rule_version)
+        silences = self._active_silences(payload.organization_id, min(times), max(times), of=of)
         return [
             DeliveryDeviceState(
                 name=names.get(d.device_id, ""),

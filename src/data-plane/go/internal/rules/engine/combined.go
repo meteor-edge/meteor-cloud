@@ -57,8 +57,8 @@ func outOfScope(r *Rule, id string) string {
 func members(r *Rule, dev *Device, ev *eval.Event, newest, wall time.Time) []state.Member {
 	at := ev.Time
 	if at.After(wall) {
-		if at.Before(newest) {
-			return nil // late, which the time below would hide
+		if at.Before(newest) && at.Sub(wall) > CombineEvery {
+			return nil // late, which the time below would hide; closer to now, the clock was corrected
 		}
 		at = wall // a clock that runs ahead must not keep a value fresh
 	}

@@ -148,6 +148,19 @@ def test_who_may_see_follows_the_devices(client: TestClient, db_session: Session
     assert client.get(status, headers=a).json()["devices"] == []
     row["rule_version"] = 2
     assert len(client.get(status, headers=a).json()["devices"]) == 1
+
+    # Neither may the silence, which fits the rule as it is now, hold a message of that version.
+    integration = client.post(
+        f"{base}/notification-integrations",
+        headers=headers,
+        json={"kind": "slack", "name": "Chat", "url": "https://hooks.example.com/a"},
+    ).json()
+    now = datetime.now(UTC).isoformat()
+    body = {"organization_id": str(org.id), "integration_id": integration["id"], "rule_id": rule["id"], "at": now}
+    body |= {"device_id": None, "devices": [{"device_id": None, "at": now}]}
+    for version, silenced in ((1, False), (2, True)):
+        got = client.post("/internal/rules/deliveries", headers=INTERNAL, json={**body, "rule_version": version}).json()
+        assert (got["silenced"], got["devices"][0]["silenced"]) == (silenced, silenced)
     assert client.get(status, headers=b).json()["devices"] == []
 
     # A message that was waiting names the devices of its own version.

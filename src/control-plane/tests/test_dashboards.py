@@ -198,7 +198,7 @@ def test_two_dashboards_at_once_keep_to_the_limit(world: _World, monkeypatch: py
     assert first_waits.wait(5)
     create("two")
     first.join(5)
-    assert outcomes == ["created", "too_many_dashboards"]
+    assert sorted(outcomes) == ["created", "too_many_dashboards"]  # either may be noted first
 
 
 def test_dashboard_permissions(world: _World) -> None:

@@ -364,10 +364,16 @@ func TestTogether(t *testing.T) {
 
 // A clock that ran ahead and is right again: what the device says now counts.
 func TestCombinedAfterAClockIsCorrected(t *testing.T) {
+	for _, corrected := range []time.Duration{time.Second, 3 * time.Second} { // right, two seconds ahead
+		t.Run(corrected.String(), func(t *testing.T) { testClockCorrected(t, corrected) })
+	}
+}
+
+func testClockCorrected(t *testing.T, corrected time.Duration) {
 	h := start(t, totalPower)
 	h.send("dev-b", 0, `{"power_kw":10}`)
 	h.advance(0)
-	for i, at := range []time.Duration{4 * time.Minute, time.Second} {
+	for i, at := range []time.Duration{4 * time.Minute, corrected} {
 		ev := &eval.Event{ID: fmt.Sprint("fast", i), OrgID: "org-1", DeviceID: "dev-a", Kind: "telemetry", Stream: dsl.DefaultStream,
 			Time: t0.Add(at), Fields: map[string]eval.Value{"power_kw": eval.Num([]float64{120, 1}[i])}}
 		h.clock.Set(t0.Add(time.Duration(i) * time.Second))
