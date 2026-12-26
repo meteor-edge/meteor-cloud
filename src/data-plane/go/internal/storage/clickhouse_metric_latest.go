@@ -75,7 +75,9 @@ func (c *ClickHouse) migrateToV5(ctx context.Context) error {
 }
 
 const (
-	metricLatestFillJob = "metric_latest_fill"
+	// Not the "metric_latest_fill" of a first version, which went back five weeks only:
+	// where that is done, the longer one still runs.
+	metricLatestFillJob = "metric_latest_fill_13w"
 	// Weekly steps, like the partitions, back past the 90 days that app data is kept
 	// by default. A step groups to one row per metric and device.
 	metricLatestFillStep  = 7 * 24 * time.Hour
