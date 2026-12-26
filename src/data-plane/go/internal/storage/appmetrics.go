@@ -20,9 +20,10 @@ const (
 	AppMetricsMaxFields = 64
 	// AppMetricsMaxFieldLen is the longest field path kept.
 	AppMetricsMaxFieldLen = 64
-	// AppStreamsMax and AppStreamFieldsMax bound what discovery returns per device.
+	// AppStreamsMax and AppStreamFieldsMax bound what discovery returns per device. The
+	// console searches in this list, so a stream has room for two full events.
 	AppStreamsMax      = 20
-	AppStreamFieldsMax = 32
+	AppStreamFieldsMax = 2 * AppMetricsMaxFields
 )
 
 // AppStream is one stream an application on a device has sent numeric fields on.

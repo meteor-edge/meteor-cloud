@@ -51,8 +51,14 @@ export function appGroups(streams: AppStream[]): AppGroup[] {
   }
   for (const group of groups.values()) {
     group.streams.sort((a, b) => a.stream.localeCompare(b.stream));
+    const byLabel = new Map<string, AppMetricRow[]>();
     for (const row of group.rows) {
-      const twins = group.rows.filter((other) => other !== row && other.label === row.label);
+      const same = byLabel.get(row.label);
+      if (same) same.push(row);
+      else byLabel.set(row.label, [row]);
+    }
+    for (const row of group.rows) {
+      const twins = byLabel.get(row.label)!.filter((other) => other !== row);
       row.note = [
         twins.some((other) => other.stream === row.stream) && row.name,
         twins.some((other) => other.stream !== row.stream) && row.stream.stream,
