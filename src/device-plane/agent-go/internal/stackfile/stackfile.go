@@ -170,12 +170,12 @@ func (p *Project) service(name string, raw map[string]any, dir string, lookup Lo
 
 	if entry, err := words(raw["entrypoint"]); err != nil {
 		return nil, fmt.Errorf("entrypoint: %w", err)
-	} else if len(entry) > 0 {
+	} else if entry != nil { // an empty one turns the image's own off
 		out["entrypoint"] = entry
 	}
 	if cmd, err := words(raw["command"]); err != nil {
 		return nil, fmt.Errorf("command: %w", err)
-	} else if len(cmd) > 0 {
+	} else if cmd != nil {
 		out["command"] = cmd
 	}
 	env, err := environment(raw["environment"])
@@ -270,8 +270,8 @@ func (p *Project) service(name string, raw map[string]any, dir string, lookup Lo
 		if err != nil {
 			return nil, fmt.Errorf("shm_size: %w", err)
 		}
-		if mb := bytes / (1 << 20); mb > 0 {
-			out["shm_size_mb"] = mb
+		if bytes > 0 {
+			out["shm_size_mb"] = max(1, bytes/(1<<20))
 		}
 	}
 	return out, nil

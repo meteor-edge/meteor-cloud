@@ -3,7 +3,7 @@ slug = "frigate"
 title = "Frigate"
 summary = "Video recorder for IP cameras with object detection (people, cars, animals) on the device."
 categories = ["video", "ai"]
-version = "0.18.4-1"
+version = "0.18.4-2"
 maturity = "beta"
 license = { spdx = "MIT", file = "LICENSE.md" }
 homepage = "https://frigate.video/"
