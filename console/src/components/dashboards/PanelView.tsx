@@ -15,7 +15,7 @@ import { Loading } from "@/components/ui/loading";
 import { formatRange, isOver, rangeRequest } from "@/lib/dashboardRange";
 import { chartGroups, combinedName, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
 import { isChosen, scopeRequest, type DashboardScope, type Show } from "@/lib/dashboardScope";
-import { createAlertLink } from "@/lib/telemetry";
+import { createAlertLink, type AlertDevices } from "@/lib/telemetry";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
 import { LineChart } from "./LineChart";
@@ -85,6 +85,15 @@ function Extremes({
       ))}
     </p>
   );
+}
+
+/** An alert from a panel watches the devices the panel shows. */
+function alertDevices({ devices }: Panel, scope: DashboardScope): AlertDevices {
+  if (devices.mode === "devices") return { device: devices.device_ids };
+  if (devices.mode === "group") return { group: devices.device_group_id ?? undefined };
+  if (devices.mode === "all" || scope.mode === "all") return { all: true };
+  if (scope.mode === "group") return { group: scope.id ?? undefined };
+  return { device: scope.id ? [scope.id] : [] };
 }
 
 /** What single devices report: an alert watches each of them, never their total. */
@@ -351,6 +360,7 @@ export function PanelView({
                       : null,
                     first.name,
                     usual && { name: first.name, points: usual },
+                    alertDevices(panel, scope),
                   )}
                   aria-label={`Create alert for ${title}`}
                   title="Create alert"

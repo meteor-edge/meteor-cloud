@@ -106,6 +106,9 @@ class DataPlaneHttpApi:
     def metrics_latest(self, *, organization_id: uuid.UUID, body: dict[str, Any]) -> dict[str, Any]:
         return self._metrics(organization_id, "latest", body)
 
+    def metrics_window(self, *, organization_id: uuid.UUID, body: dict[str, Any]) -> dict[str, Any]:
+        return self._metrics(organization_id, "window", body)
+
     def metric_retention(self) -> dict[str, int]:
         result = self._request("GET", "/internal/v1/metrics/retention", None, not_supported_ok=True)
         assert result is not None

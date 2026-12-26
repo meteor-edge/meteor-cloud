@@ -1,4 +1,4 @@
-import type { Metric, RuleDefinition, Severity, TestEvent } from "@/api/rules";
+import type { Metric, RuleCheckRequest, RuleDefinition, Severity, TestEvent } from "@/api/rules";
 
 /** What the form can express. Everything it cannot is kept as is (rest, otherActions). */
 export type FormOperator = "gt" | "gte" | "lt" | "lte" | "eq" | "ne" | "between";
@@ -13,7 +13,8 @@ export type FormCondition = {
 };
 export type FormChannel = { integration_id: string; type: string; on: string[] };
 export type FormScope = {
-  type: "organization" | "group" | "device_type" | "device";
+  /** "" is still to be chosen. */
+  type: "" | "organization" | "group" | "device_type" | "device";
   group_id: string;
   device_type_id: string;
   device_ids: string[];
@@ -233,10 +234,41 @@ export function toDefinition(form: RuleForm): RuleDefinition {
   };
 }
 
+/** What the server compares with current values: the scope, streams and conditions as written. */
+export function checkRequest(form: RuleForm): RuleCheckRequest | null {
+  const scope = toDefinition(form).scope as Json;
+  const { type, group_id, device_type_id, device_ids } = form.scope;
+  const streams = form.streams.filter(validStream);
+  if (
+    !type ||
+    (readsAppData(form) && streams.length === 0) ||
+    (type === "group" && !group_id) ||
+    (type === "device_type" && !device_type_id) ||
+    (type === "device" && device_ids.length === 0)
+  ) {
+    return null;
+  }
+  return {
+    scope,
+    streams,
+    match: form.match,
+    conditions: form.conditions.map((c) => ({
+      kind: c.kind,
+      field: c.field,
+      function: c.fn,
+      window: c.window,
+      operator: c.operator,
+      value: isNumber(c.value) ? num(c.value) : null,
+      max: isNumber(c.max) ? num(c.max) : null,
+    })),
+  };
+}
+
 /** What is missing or wrong in the form, in words. The server validates again. */
 export function formProblems(form: RuleForm): string[] {
   const out: string[] = [];
   if (!form.name.trim()) out.push("Give the rule a name.");
+  if (!form.scope.type) out.push("Choose which devices the rule watches.");
   if (form.scope.type === "group" && !form.scope.group_id) out.push("Choose a device group.");
   if (form.scope.type === "device_type" && !form.scope.device_type_id)
     out.push("Choose a device type.");
@@ -457,7 +489,7 @@ export function durationText(text: string): string {
   return say(s, "second");
 }
 
-export type MetricMap = Record<string, Metric>;
+export type MetricMap = Record<string, Pick<Metric, "label" | "unit">>;
 
 export const withUnit = (value: number | string, unit: string | undefined) =>
   unit ? `${value}${unit === "%" ? "" : " "}${unit}` : String(value);
@@ -481,15 +513,23 @@ export function conditionText(
       : withUnit(c.value || "…", metric?.unit);
   const operator = OPERATORS.find((o) => o.id === c.operator)?.label ?? c.operator;
   if (c.kind === "aggregate") {
+    if (c.fn === "delta" && c.operator === "gt")
+      return `${name} rises more than ${limit} in ${durationText(c.window)}`;
     const fn = FUNCTIONS.find((f) => f.id === c.fn)?.label ?? c.fn;
     return `${fn} of ${name} over ${durationText(c.window)} ${operator} ${limit}`;
   }
   return `${name} ${operator} ${limit}`;
 }
 
-export function summary(form: RuleForm, deviceMetrics: MetricMap): string {
-  // Device metric names and units do not describe an app's fields.
-  const metrics = readsAppData(form) ? {} : deviceMetrics;
+/** A name for a rule nobody named yet. */
+export const suggestedName = (form: RuleForm, metrics: MetricMap): string =>
+  form.conditions
+    .map((c) => conditionText(c, metrics, form.streams))
+    .join(form.match === "all" ? " and " : " or ")
+    .slice(0, 200);
+
+/** Labels and units: metrics describes the fields of whatever the rule reads. */
+export function summary(form: RuleForm, metrics: MetricMap): string {
   const joined = form.conditions
     .map((c) => conditionText(c, metrics, form.streams))
     .join(form.match === "all" ? " and " : " or ");

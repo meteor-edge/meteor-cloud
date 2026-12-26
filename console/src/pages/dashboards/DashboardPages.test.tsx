@@ -177,7 +177,7 @@ describe("DashboardPage", () => {
     });
     expect(within(region).getByRole("link", { name: "Create alert for Temp" })).toHaveAttribute(
       "href",
-      "/organizations/org-1/rules/new?app=app-1&stream=heating.metrics&c=temp%3Agt%3A23",
+      "/organizations/org-1/rules/new?app=app-1&stream=heating.metrics&c=temp%3Agt%3A23&device=dev-1",
     );
   });
 

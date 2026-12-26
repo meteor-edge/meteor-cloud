@@ -29,6 +29,7 @@ Prefix: `/api/v1/organizations/{organization_id}`. Every change is written to th
 | `POST` | `/rules/test` | `rule.read` | Run a definition over sample events (`{"definition", "events": [{"time", "data"}], "until"}`) in the engine with a virtual clock; every step comes back. Nothing is stored and no action runs |
 | `GET` | `/rules/metrics?search=` | `rule.read`, `device.read` | Metrics rules can use: name, unit, how many devices report each and the range of current readings |
 | `POST` | `/rules/live-devices` | `device.read` | Devices by their last readings (`conditions`, `match` `all`/`any`), connection, group, type and active alerts, with or without a rule. Readings older than `fresh_minutes` (5) do not match |
+| `POST` | `/rules/check` | `rule.read` + `device.read` | What a rule being written would do now: `{scope, streams, match, conditions: [{kind, field, function, window, operator, value, max}]}` gives `devices_total`, `devices_reporting`, `alerting` (null when stored values cannot tell), up to 5 `devices` over the limits, and per condition the `lowest` and `highest` device and `running_total`. Current device readings are the last ones each device sent, app metrics and time windows come from the stored history; readings older than an hour do not count |
 | `GET` | `/rules/{id}/status?after=&limit=` | `rule.read` | The engine's state of the rule per device: phase, episode, last values, next timer |
 | `GET` | `/rules/{id}` | `rule.read` | One rule |
 | `PUT` | `/rules/{id}` | `rule.update` | Save a new version |
@@ -70,16 +71,19 @@ Under **Monitoring** in the sidebar:
   rule, device, metric, severity and text, acknowledge, and silences (2 hours from a row,
   or 1 hour to 1 week, end early).
 - **Rules**: every rule in words, with its active alerts and an on/off switch.
-- **Rule editor**: a form (templates, device scope, searchable metrics, conditions, how
-  long it must last, channels) or the same rule as JSON, switchable at any time. The form
-  shows which devices are over the limits right now. A rule the form cannot show in full
-  (for example nested conditions) is edited as JSON, so nothing is ever dropped. Also
-  *Validate*, *Preview devices*, *Run test* (sample events through the engine with a
-  virtual clock), the status per device, and earlier versions.
-  *Data from* picks device metrics or app data: one of the organization's apps (sets
-  `scope.application_id`, which must be an app of this organization) or any app by stream
-  name, then the stream(s) and a field typed by name. *Create alert* under a chart on
-  **Device → Data** opens the editor filled in with that app, stream and field.
+- **Rule editor**: a form (templates, which devices, conditions, how long it must last,
+  channels) or the same rule as JSON, switchable at any time. A new rule first asks which
+  devices it watches: chosen ones, a group, a type or all. Each device is checked on its
+  own, and the alert names it. The metric list holds device readings and the numbers apps
+  publish, limited to a chosen device or group; picking an app's metric sets
+  `scope.application_id` and the stream. Under each condition stand the lowest and highest
+  value now, and under the rule how many devices would alert. A number that only counts up,
+  such as `energy_kwh`, stays above any limit for good: the form then offers its rise in a
+  time window. *Create alert* under a chart fills in the metric and the devices the chart
+  shows. *Read an app stream by name* is for a stream or field that is not listed yet.
+  A rule the form cannot show in full (for example nested conditions) is edited as JSON,
+  so nothing is ever dropped. Also *Validate*, *Preview devices*, *Run test* (sample events
+  through the engine with a virtual clock), the status per device, and earlier versions.
   A rule on a stream the engine does not receive is saved with a warning: a misspelt
   `meteor.*` stream, or an application's own stream while app events are off (see
   [Rules on application data](#rules-on-application-data)). A condition on it never matches,

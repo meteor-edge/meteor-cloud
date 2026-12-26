@@ -132,6 +132,41 @@ export type Metric = {
   max: number | null;
 };
 
+/** What a rule being written would do now (contract: POST /rules/check). */
+export type RuleCheckRequest = {
+  scope: Record<string, unknown>;
+  streams: string[];
+  match: "all" | "any";
+  conditions: {
+    kind: "value" | "aggregate" | "absence";
+    field: string;
+    function: string;
+    window: string;
+    operator: string;
+    value: number | null;
+    max: number | null;
+  }[];
+};
+export type CheckedDevice = { device_id: string; device_name: string; value: number | null };
+export type CheckedCondition = {
+  label: string;
+  unit: string;
+  /** false: stored values can't answer this condition. */
+  checked: boolean;
+  lowest: CheckedDevice | null;
+  highest: CheckedDevice | null;
+  /** It only counts up, so "above a limit" would alert once and never end. */
+  running_total: boolean;
+};
+export type RuleCheck = {
+  devices_total: number;
+  devices_reporting: number;
+  conditions: CheckedCondition[];
+  /** Devices over the limits now; null when that can't be told. */
+  alerting: number | null;
+  devices: CheckedDevice[];
+};
+
 export type LiveCondition = { field: string; operator: string; value: number; max?: number };
 export type LiveQuery = {
   conditions?: LiveCondition[];
@@ -331,6 +366,8 @@ export const getChannelCapabilities = (token: string, org: string) =>
 export const listMetrics = (token: string, org: string) =>
   apiRequest<Metric[]>(`${base(org)}/rules/metrics`, { token });
 
+export const checkRule = (token: string, org: string, body: RuleCheckRequest) =>
+  apiRequest<RuleCheck>(`${base(org)}/rules/check`, { token, body });
 export const queryLiveDevices = (token: string, org: string, body: LiveQuery) =>
   apiRequest<LiveResult>(`${base(org)}/rules/live-devices`, { token, body });
 

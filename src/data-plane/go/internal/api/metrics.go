@@ -292,3 +292,43 @@ func (s *Server) handleInternalMetricsLatest(w http.ResponseWriter, r *http.Requ
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"organization_id": orgID, "values": values})
 }
+
+// handleInternalMetricsWindow sums up what devices reported in a window that ends now
+// (at most a day), under the same terms as handleInternalMetricsQuery. The control
+// plane checks a rule against it before the rule is saved.
+//
+// POST /internal/v1/organizations/{org}/metrics/window
+//
+//	{"device_ids": [...], "metrics": [...], "since": RFC3339}
+func (s *Server) handleInternalMetricsWindow(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		metricsRequest
+		Since string `json:"since"`
+	}
+	if !decodeBody(w, r, metricsBodyLimit, &body) {
+		return
+	}
+	orgID, err := body.check(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_parameter", err.Error())
+		return
+	}
+	q := storage.LatestQuery{OrganizationID: orgID, DeviceIDs: body.DeviceIDs, Metrics: body.Metrics}
+	if q.Since, err = parseTime(body.Since); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_parameter", "since: "+err.Error())
+		return
+	}
+	// A minute of grace for the clocks of the two planes.
+	if time.Since(q.Since) > storage.MaxWindow+time.Minute {
+		writeError(w, http.StatusBadRequest, "invalid_parameter", "since: at most 24 hours ago")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), s.opts.QueryTimeout)
+	defer cancel()
+	values, err := storage.QueryWindowValues(ctx, s.store, q)
+	if err != nil {
+		s.appMetricsFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"organization_id": orgID, "values": values})
+}

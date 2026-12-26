@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  checkRequest,
+  suggestedName,
   durationText,
   emptyForm,
   formProblems,
@@ -211,14 +213,24 @@ describe("app data in the form", () => {
     expect(formProblems({ ...appForm(), streams: ["a.b.c.d.e.f.g.h.i"] }).length).toBe(1);
   });
 
-  it("does not describe app fields with device metric labels", () => {
-    const form = {
-      ...appForm(),
-      conditions: [newCondition({ field: "cpu_percent", value: "50" })],
-    };
-    const metrics = { cpu_percent: { field: "cpu_percent", label: "CPU usage", unit: "%" } };
-    expect(summary(form, metrics as never)).toContain("cpu_percent is above 50");
-    expect(summary(form, metrics as never)).not.toContain("CPU usage");
+  it("names a rise in words and asks which devices when none are chosen", () => {
+    const form = emptyForm({
+      scope: { ...emptyForm().scope, type: "" },
+      conditions: [
+        newCondition({ kind: "aggregate", fn: "delta", field: "energy", value: "5", window: "1h" }),
+      ],
+    });
+    expect(suggestedName(form, { energy: { label: "Energy", unit: "kWh" } })).toBe(
+      "Energy rises more than 5 kWh in 1 hour",
+    );
+    expect(formProblems(form)).toContain("Choose which devices the rule watches.");
+    expect(checkRequest(form)).toBeNull();
+    expect(checkRequest({ ...form, scope: { ...form.scope, type: "organization" } })).toMatchObject(
+      {
+        scope: { type: "organization" },
+        conditions: [{ kind: "aggregate", function: "delta", window: "1h", value: 5, max: null }],
+      },
+    );
   });
 
   it("asks for a stream and refuses device streams for one app", () => {

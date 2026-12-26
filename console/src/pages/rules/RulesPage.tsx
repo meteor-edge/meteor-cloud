@@ -8,7 +8,7 @@ import { LoadingRow } from "@/components/ui/loading";
 import { canEditRules } from "@/lib/permissions";
 
 import { SeverityBadge } from "./badges";
-import { fromDefinition, summary as describe } from "./form";
+import { fromDefinition, readsAppData, summary as describe } from "./form";
 import { errorText, tableHeadClass, useMetrics, useOrgRole } from "./shared";
 
 export function RulesPage() {
@@ -30,7 +30,7 @@ export function RulesPage() {
   });
   const sentence = (definition: Record<string, unknown>) => {
     const form = fromDefinition(definition);
-    return form ? describe(form, metrics.byField) : "";
+    return form ? describe(form, readsAppData(form) ? {} : metrics.byField) : "";
   };
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>

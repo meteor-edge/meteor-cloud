@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { listMetrics as listCatalog } from "@/api/dashboards";
 import * as api from "@/api/rules";
 import { AlertsPage } from "@/pages/rules/AlertsPage";
 import { ChannelsPage } from "@/pages/rules/ChannelsPage";
@@ -40,10 +41,12 @@ vi.mock("@/api/rules", () => ({
   deleteRule: vi.fn(),
   listMetrics: vi.fn(),
   queryLiveDevices: vi.fn(),
+  checkRule: vi.fn(),
   getAlertSummary: vi.fn(),
   getChannelCapabilities: vi.fn(),
   testIntegration: vi.fn(),
 }));
+vi.mock("@/api/dashboards", () => ({ listMetrics: vi.fn() }));
 vi.mock("@/api/fleet/devices", () => ({
   listDevices: vi.fn(async () => ({ items: [{ id: "dev-2", name: "pump-2" }], total: 1 })),
   getDevice: vi.fn(async () => ({ id: "dev-2", name: "pump-2" })),
@@ -107,6 +110,29 @@ const liveDevice: api.LiveDevice = {
   ],
 };
 
+const over = (name: string, value: number): api.CheckedDevice => ({
+  device_id: name,
+  device_name: name,
+  value,
+});
+const check = (condition: Partial<api.CheckedCondition> = {}): api.RuleCheck => ({
+  devices_total: 12,
+  devices_reporting: 12,
+  conditions: [
+    {
+      label: "CPU usage",
+      unit: "%",
+      checked: true,
+      lowest: over("pump-7", 10),
+      highest: over("pump-1", 95),
+      running_total: false,
+      ...condition,
+    },
+  ],
+  alerting: 2,
+  devices: [over("pump-1", 95), over("pump-2", 85)],
+});
+
 const alert: api.Alert = {
   id: "alert-1",
   organization_id: "org-1",
@@ -153,6 +179,22 @@ beforeEach(() => {
     total: 3,
     matching: 1,
     devices: [liveDevice],
+  });
+  vi.mocked(api.checkRule).mockResolvedValue(check());
+  vi.mocked(listCatalog).mockResolvedValue({
+    metrics: [
+      {
+        source: "app",
+        application_id: "app-1",
+        application_name: "Heating",
+        stream: "heating.metrics",
+        name: "energy_kwh",
+        label: "Energy",
+        unit: "kWh",
+        devices: 3,
+      } as never,
+    ],
+    more: 0,
   });
   vi.mocked(api.getAlertSummary).mockResolvedValue({
     firing: 4,
@@ -320,12 +362,16 @@ describe("RulesPage", () => {
 });
 
 describe("RuleEditorPage", () => {
-  const editor = () =>
+  const open = (query = "") =>
     renderAt(
-      "/organizations/org-1/rules/new",
+      `/organizations/org-1/rules/new${query}`,
       "/organizations/:organizationId/rules/:ruleId",
       <RuleEditorPage />,
     );
+  const editor = () => {
+    open();
+    fireEvent.click(screen.getByRole("radio", { name: "All devices" }));
+  };
 
   it("shows validation problems from the server", async () => {
     vi.mocked(api.validateRule).mockResolvedValue({
@@ -399,7 +445,7 @@ describe("RuleEditorPage", () => {
     vi.mocked(api.createRule).mockResolvedValue({ id: "rule-9" } as api.Rule);
     editor();
     expect(await screen.findByTestId("live-matches")).toHaveTextContent(
-      "1 device is over these limits right now: pump-1",
+      "2 of 12 devices would alert right now, if it lasts 5 minutes: pump-1, pump-2",
     );
     const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
     fireEvent.focus(picker);
@@ -408,7 +454,7 @@ describe("RuleEditorPage", () => {
     fireEvent.click(screen.getByRole("option", { name: /Memory usage/ }));
     fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "85" } });
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Memory" } });
-    fireEvent.change(screen.getByLabelText("Applies to"), { target: { value: "group" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Device group" }));
     fireEvent.click(await screen.findByLabelText("Notify Ops mail"));
     fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
     expect(await screen.findByText(/Choose a device group/)).toBeInTheDocument();
@@ -458,6 +504,105 @@ describe("RuleEditorPage", () => {
     expect(screen.getByLabelText("Rule definition (JSON)")).toHaveValue(JSON.stringify(nested));
   });
 
+  it("asks for the devices first", async () => {
+    vi.mocked(api.createRule).mockResolvedValue({ id: "rule-9" } as api.Rule);
+    open();
+    for (const option of screen.getAllByRole("radio")) expect(option).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
+    expect(await screen.findByText(/Choose which devices the rule watches/)).toBeInTheDocument();
+    expect(api.checkRule).not.toHaveBeenCalled();
+    expect(api.createRule).not.toHaveBeenCalled();
+  });
+
+  it("keeps the device a chart came from, and the person can widen it", async () => {
+    open("?device=dev-2&app=app-1&stream=heating.metrics&c=energy_kwh:gt:70");
+    expect(screen.getByRole("radio", { name: "Chosen devices" })).toBeChecked();
+    await waitFor(() =>
+      expect(vi.mocked(api.checkRule).mock.lastCall?.[2]).toMatchObject({
+        scope: { type: "device", device_ids: ["dev-2"], application_id: "app-1" },
+        streams: ["heating.metrics"],
+      }),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "All devices" }));
+    await waitFor(() =>
+      expect(vi.mocked(api.checkRule).mock.lastCall?.[2]).toMatchObject({
+        scope: { type: "organization", application_id: "app-1" },
+      }),
+    );
+  });
+
+  it("picks an app metric from the list and offers the rise of a running total", async () => {
+    vi.mocked(api.createRule).mockResolvedValue({ id: "rule-9" } as api.Rule);
+    vi.mocked(api.checkRule).mockResolvedValue(
+      check({
+        label: "Energy",
+        unit: "kWh",
+        running_total: true,
+        highest: over("press-03", 68),
+        lowest: over("press-01", 12),
+      }),
+    );
+    editor();
+    fireEvent.focus(screen.getByRole("combobox", { name: "Condition 1 metric" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Energy/ }));
+    expect(screen.getByLabelText("Condition 1 value")).toHaveValue(null);
+    fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "70" } });
+    expect(screen.getByLabelText("Name")).toHaveValue("Energy is above 70 kWh");
+    expect(await screen.findByText(/Highest now: press-03, 68 kWh/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Use the rise in 1 hour" }));
+    fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create rule" }));
+    await waitFor(() => expect(api.createRule).toHaveBeenCalled());
+    expect(vi.mocked(api.createRule).mock.calls[0][2]).toMatchObject({
+      name: "Energy rises more than 5 kWh in 1 hour",
+      scope: { type: "organization", application_id: "app-1" },
+      source: { streams: ["heating.metrics"] },
+    });
+  });
+
+  it("names a rule after its conditions until the person names it", async () => {
+    editor();
+    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveValue("High CPU"));
+    fireEvent.click(screen.getByRole("button", { name: "Add condition" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Name")).toHaveValue(
+        "CPU usage is above 80% and Memory usage is above 80%",
+      ),
+    );
+    fireEvent.change(screen.getByLabelText("Match"), { target: { value: "any" } });
+    expect(screen.getByLabelText("Name")).toHaveValue(
+      "CPU usage is above 80% or Memory usage is above 80%",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove condition 2" }));
+    expect(screen.getByLabelText("Name")).toHaveValue("CPU usage is above 80%");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Boiler room" } });
+    fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Form" }));
+    fireEvent.change(screen.getByLabelText("Condition 1 value"), { target: { value: "85" } });
+    expect(screen.getByLabelText("Name")).toHaveValue("Boiler room");
+  });
+
+  it("does not pick what was found for earlier words, and keeps the stream field open", async () => {
+    editor();
+    const picker = screen.getByRole("combobox", { name: "Condition 1 metric" });
+    fireEvent.focus(picker);
+    await screen.findByRole("option", { name: /Energy/ });
+    fireEvent.change(picker, { target: { value: "xyz_other" } });
+    expect(screen.queryByRole("option", { name: /Energy/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.keyDown(picker, { key: "Escape" });
+    expect(picker).toHaveValue("CPU usage");
+
+    fireEvent.click(screen.getByText("Read an app stream by name"));
+    fireEvent.change(screen.getByLabelText("Data from"), { target: { value: "*" } });
+    await screen.findByRole("option", { name: "App: Heating" });
+    fireEvent.change(screen.getByLabelText("Data from"), { target: { value: "app-1" } });
+    fireEvent.change(screen.getByLabelText("Streams"), { target: { value: "h" } });
+    expect(screen.getByLabelText("Streams")).toBeVisible();
+    // An app may name a field like a device reading.
+    expect(picker).toHaveValue("cpu_percent");
+  });
+
   it("starts from a device health filter", async () => {
     renderAt(
       "/organizations/org-1/rules/new?c=memory_percent:gt:80:",
@@ -470,7 +615,7 @@ describe("RuleEditorPage", () => {
   it("starts from an app data chart and saves a rule for that app", async () => {
     vi.mocked(api.createRule).mockResolvedValue({ id: "rule-9", warnings: [] } as never);
     renderAt(
-      "/organizations/org-1/rules/new?app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
+      "/organizations/org-1/rules/new?all=1&app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
       "/organizations/:organizationId/rules/:ruleId",
       <RuleEditorPage />,
     );
@@ -486,7 +631,7 @@ describe("RuleEditorPage", () => {
 
   it("switching back to device metrics drops the app", async () => {
     renderAt(
-      "/organizations/org-1/rules/new?app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
+      "/organizations/org-1/rules/new?all=1&app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
       "/organizations/:organizationId/rules/:ruleId",
       <RuleEditorPage />,
     );
@@ -498,7 +643,7 @@ describe("RuleEditorPage", () => {
   it("keeps the streams text as typed and saves the parsed list", async () => {
     vi.mocked(api.createRule).mockResolvedValue({ id: "rule-9", warnings: [] } as never);
     renderAt(
-      "/organizations/org-1/rules/new?app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
+      "/organizations/org-1/rules/new?all=1&app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
       "/organizations/:organizationId/rules/:ruleId",
       <RuleEditorPage />,
     );
@@ -514,7 +659,7 @@ describe("RuleEditorPage", () => {
 
   it("any app without a stream is refused, not saved as a device rule", async () => {
     renderAt(
-      "/organizations/org-1/rules/new?app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
+      "/organizations/org-1/rules/new?all=1&app=app-1&stream=heating.metrics&c=temperature_c:gt:31",
       "/organizations/:organizationId/rules/:ruleId",
       <RuleEditorPage />,
     );
