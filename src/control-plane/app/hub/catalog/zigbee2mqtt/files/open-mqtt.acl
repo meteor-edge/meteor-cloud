@@ -1,0 +1,11 @@
+# What anyone on the local network may do: read everything, and switch or ask devices.
+# Not zigbee2mqtt/bridge/request/#: pairing, settings and extensions (code) need the web page's password.
+topic read zigbee2mqtt/#
+topic read homeassistant/#
+topic write zigbee2mqtt/+/set
+topic write zigbee2mqtt/+/set/#
+topic write zigbee2mqtt/+/+/set
+topic write zigbee2mqtt/+/get
+topic write zigbee2mqtt/+/get/#
+topic write zigbee2mqtt/+/+/get
+topic write homeassistant/status

@@ -54,10 +54,10 @@ def test_stick_app_installs_where_the_device_type_allows_the_stick(
     response = _install(client, organization, headers, device, VALUES, slug="zigbee2mqtt")
     assert response.status_code == 201, response.text
     app = db_session.scalars(select(Artifact).where(Artifact.hub_app == "zigbee2mqtt")).one()
-    (service,) = app.spec["services"]
+    service = app.spec["services"][0]
     assert service["devices"] == [f"{STICK}:/dev/zigbee"]
     # The settings kept for updates hold no password.
-    assert app.metadata_["hub_values"] == {"serial_port": STICK, "adapter": "zstack"}
+    assert app.metadata_["hub_values"] == {"serial_port": STICK, "adapter": "zstack", "open_mqtt": True}
 
 
 def test_home_assistant_needs_a_device_type_that_allows_the_devices_network(
