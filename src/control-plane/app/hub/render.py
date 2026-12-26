@@ -96,8 +96,8 @@ def _string(
     # bcrypt reads 72 bytes, not characters. Apps with a longer limit hash in another way.
     if password and max_length <= BCRYPT_BYTES and len(value.encode()) > max_length:
         raise FormError(field_name, f"must be at most {max_length} bytes (accents and emoji take more than one)")
-    if any(ord(char) < 32 for char in value):
-        raise FormError(field_name, "must be one line")
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise FormError(field_name, "must be one line, without control characters")
     if pattern and value and not re.fullmatch(pattern, value):
         raise FormError(field_name, "has an invalid format")
     return value

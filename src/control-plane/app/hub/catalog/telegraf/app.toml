@@ -3,7 +3,7 @@ slug = "telegraf"
 title = "Telegraf"
 summary = "Reads OPC UA servers and the device's own metrics, sends them to MeteorCloud and, if you like, keeps them in InfluxDB on the device."
 categories = ["connectivity", "industrial", "monitoring"]
-version = "1.41.0-1"
+version = "1.41.0-2"
 maturity = "beta"
 license = { spdx = "MIT", file = "LICENSE.md" }
 homepage = "https://docs.influxdata.com/telegraf/"
@@ -87,11 +87,12 @@ show_if = { opcua = "on" }
 [[form]]
 name = "opcua_nodes"
 label = "Values to read"
-help = "One row per node: a name for the value (letters, digits and _), its namespace index, identifier type (i number, s string, g GUID, b bytes) and identifier, as in ns=3;s=Temperature."
+help = "One row per node: a name for the value (letters, digits and _, but not Quality), its namespace index, identifier type (i number, s string, g GUID, b bytes) and identifier, as in ns=3;s=Temperature."
 type = "table"
 max_rows = 200
 columns = [
-  { name = "name", label = "Name", type = "string", pattern = '^[A-Za-z_][A-Za-z0-9_]{0,63}$', unique = true },
+  # Telegraf writes each reading's status as the field Quality, over a value of that name.
+  { name = "name", label = "Name", type = "string", pattern = '^(?!Quality$)[A-Za-z_][A-Za-z0-9_]{0,63}$', unique = true },
   { name = "namespace", label = "Namespace", type = "string", default = "2", pattern = '^[0-9]{1,5}$' },
   { name = "identifier_type", label = "Identifier type", type = "select", options = ["i", "s", "g", "b"], default = "s" },
   # Telegraf fills $NAME from the environment anywhere in its files: no "$" in values.

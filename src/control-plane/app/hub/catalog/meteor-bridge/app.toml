@@ -3,7 +3,7 @@ slug = "meteor-bridge"
 title = "MeteorCloud Bridge"
 summary = "Sends the data of protocol apps on the device to MeteorCloud, and keeps it on disk while offline."
 categories = ["connectivity"]
-version = "1.0.0-1"
+version = "1.0.0-2"
 maturity = "beta"
 hidden = true
 license = { spdx = "Apache-2.0", file = "LICENSE.md" }

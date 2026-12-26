@@ -60,7 +60,7 @@ func (telegraf) Map(in Input) ([]thing.Message, error) {
 	if device == "" {
 		device = metric.Name
 	}
-	if quality, ok := metric.Fields["Quality"].(string); ok {
+	if quality, ok := metric.Fields["Quality"].(string); ok && (protocol == "opcua" || metric.Name == "opcua") {
 		if !strings.Contains(quality, "StatusGood") {
 			return nil, ErrIgnored
 		}
