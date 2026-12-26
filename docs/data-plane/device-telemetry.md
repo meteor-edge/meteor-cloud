@@ -126,6 +126,24 @@ POST /internal/v1/organizations/{org}/metrics/catalog
 - After upgrading, devices that still report appear with their next message. The hourly retention job adds the metrics of the last 35 days once.
 - A metric leaves the catalog when its newest value is older than the retention of its data (`DATAPLANE_RETENTION_METRICS_DAYS`, `DATAPLANE_RETENTION_APP_DAYS`).
 
+## Several devices at once
+
+Dashboard panels read several metrics on several devices with one request:
+
+```http
+POST /internal/v1/organizations/{org}/metrics/query
+{"device_ids": ["<uuid>", "<uuid>"],
+ "metrics": [{"source": "device", "name": "cpu_percent"},
+             {"source": "app", "application_id": "<uuid>", "stream": "press.metrics", "name": "motor_temp_c"}],
+ "start": "...", "end": "...", "bucket": "15m", "combine": false}
+
+POST /internal/v1/organizations/{org}/metrics/latest
+{"device_ids": ["<uuid>"], "metrics": [...], "since": "..."}
+```
+
+- `query` answers one series per metric and device that has data, at most 20 (devices times metrics). With `combine` it answers one series per metric over all devices: `avg` is the mean of the devices' averages, so a device that reports more often does not count more, and `min` and `max` are the lowest and highest value of any device.
+- `latest` answers the newest value of each metric on each device from `metric_latest`, leaving out values older than `since`. Its cost depends on the number of devices, not on the range.
+
 ## Requirements
 
 The history needs the NATS device path and ClickHouse: Compose profiles `nats` and `clickhouse` (plus `data-api`), Ansible `nats_enabled: true` and `dataplane_storage: clickhouse`, or Helm `nats.enabled`, `clickhouse.enabled` and `dataApi.enabled`. `make aws-up` turns those on when `services.mqtt.enabled` is true (the example configuration). Helm leaves them off. See [device event path](jetstream.md#deploy).

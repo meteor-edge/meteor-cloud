@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"meteorcloud/dataplane/internal/storage"
+	"meteorcloud/dataplane/internal/streams"
 )
 
 // maxMetricsDevices bounds the devices one request may name.
@@ -94,4 +95,155 @@ func parseDeviceIDs(raw []string) ([]string, error) {
 		}
 	}
 	return ids, nil
+}
+
+// metricsRequest is what the two metric queries below have in common.
+type metricsRequest struct {
+	DeviceIDs []string            `json:"device_ids"`
+	Metrics   []storage.MetricRef `json:"metrics"`
+}
+
+// check validates the request in place and returns the organization.
+func (b *metricsRequest) check(r *http.Request) (string, error) {
+	orgID, err := uuid.Parse(r.PathValue("org"))
+	if err != nil {
+		return "", fmt.Errorf("org: must be a UUID")
+	}
+	if b.DeviceIDs, err = parseDeviceIDs(b.DeviceIDs); err != nil {
+		return "", err
+	}
+	if len(b.Metrics) == 0 || len(b.Metrics) > storage.MetricQueryMaxMetrics {
+		return "", fmt.Errorf("metrics: name 1 to %d metrics", storage.MetricQueryMaxMetrics)
+	}
+	for i := range b.Metrics {
+		m := &b.Metrics[i]
+		switch m.Source {
+		case storage.MetricSourceDevice:
+			if m.ApplicationID != "" || m.Stream != "" {
+				return "", fmt.Errorf("metrics[%d]: a device metric has no application or stream", i)
+			}
+			if !metricName.MatchString(m.Name) || m.Name == storage.SnapshotMetric {
+				return "", fmt.Errorf("metrics[%d].name: is not a device metric", i)
+			}
+		case storage.MetricSourceApp:
+			id, err := uuid.Parse(m.ApplicationID)
+			if err != nil {
+				return "", fmt.Errorf("metrics[%d].application_id: must be a UUID", i)
+			}
+			m.ApplicationID = id.String()
+			if err := streams.ValidateName(m.Stream); err != nil || streams.IsReserved(m.Stream) {
+				return "", fmt.Errorf("metrics[%d].stream: must be an application stream name", i)
+			}
+			if len(m.Name) > storage.AppMetricsMaxFieldLen || !appField.MatchString(m.Name) {
+				return "", fmt.Errorf("metrics[%d].name: is not a field path", i)
+			}
+		default:
+			return "", fmt.Errorf("metrics[%d].source: must be device or app", i)
+		}
+	}
+	return orgID.String(), nil
+}
+
+// handleInternalMetricsQuery serves bucketed series of several metrics on
+// several devices, for the control plane, which has already checked that the
+// caller may read every device named.
+//
+// POST /internal/v1/organizations/{org}/metrics/query
+//
+//	{"device_ids": [...], "metrics": [{"source", "application_id", "stream", "name"}],
+//	 "start": RFC3339, "end": RFC3339, "bucket": "15m", "combine": false}
+//
+// Without combine, devices × metrics is at most storage.MetricQueryMaxSeries.
+func (s *Server) handleInternalMetricsQuery(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		metricsRequest
+		Start   string `json:"start"`
+		End     string `json:"end"`
+		Bucket  string `json:"bucket"`
+		Combine bool   `json:"combine"`
+	}
+	if !decodeBody(w, r, metricsBodyLimit, &body) {
+		return
+	}
+	bad := func(msg string) { writeError(w, http.StatusBadRequest, "invalid_parameter", msg) }
+	orgID, err := body.check(r)
+	if err != nil {
+		bad(err.Error())
+		return
+	}
+	if n := len(body.DeviceIDs) * len(body.Metrics); !body.Combine && n > storage.MetricQueryMaxSeries {
+		writeError(w, http.StatusBadRequest, "too_many_series",
+			fmt.Sprintf("These devices and metrics give %d series; the limit is %d.", n, storage.MetricQueryMaxSeries))
+		return
+	}
+	q := storage.MetricsQuery{OrganizationID: orgID, DeviceIDs: body.DeviceIDs, Metrics: body.Metrics, Combine: body.Combine}
+	if q.Start, err = parseTime(body.Start); err != nil {
+		bad("start: " + err.Error())
+		return
+	}
+	if q.End, err = parseTime(body.End); err != nil {
+		bad("end: " + err.Error())
+		return
+	}
+	if !q.End.After(q.Start) {
+		bad("end: must be after start")
+		return
+	}
+	if q.Bucket, err = parseBucket(body.Bucket); err != nil {
+		bad("bucket: " + err.Error())
+		return
+	}
+	if buckets := int(q.End.Sub(q.Start)/q.Bucket) + 1; buckets > s.opts.QueryMaxBuckets {
+		writeError(w, http.StatusBadRequest, "too_many_buckets",
+			fmt.Sprintf("This window and bucket size give %d buckets; the limit is %d.", buckets, s.opts.QueryMaxBuckets))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), s.opts.QueryTimeout)
+	defer cancel()
+	series, err := storage.QueryMetrics(ctx, s.store, q)
+	if err != nil {
+		s.appMetricsFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"organization_id": orgID,
+		"start":           q.Start.Format(time.RFC3339Nano),
+		"end":             q.End.Format(time.RFC3339Nano),
+		"bucket_seconds":  int(q.Bucket.Seconds()),
+		"series":          series,
+	})
+}
+
+// handleInternalMetricsLatest serves the newest value of several metrics on
+// several devices, under the same terms as handleInternalMetricsQuery.
+//
+// POST /internal/v1/organizations/{org}/metrics/latest
+//
+//	{"device_ids": [...], "metrics": [...], "since": RFC3339}
+func (s *Server) handleInternalMetricsLatest(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		metricsRequest
+		Since string `json:"since"`
+	}
+	if !decodeBody(w, r, metricsBodyLimit, &body) {
+		return
+	}
+	orgID, err := body.check(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_parameter", err.Error())
+		return
+	}
+	q := storage.LatestQuery{OrganizationID: orgID, DeviceIDs: body.DeviceIDs, Metrics: body.Metrics}
+	if q.Since, err = parseTime(body.Since); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_parameter", "since: "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), s.opts.QueryTimeout)
+	defer cancel()
+	values, err := storage.QueryLatestValues(ctx, s.store, q)
+	if err != nil {
+		s.appMetricsFailed(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"organization_id": orgID, "values": values})
 }
