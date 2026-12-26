@@ -132,6 +132,10 @@ func TestClickHouseAppMetrics(t *testing.T) {
 	if strings.Join(energy.Fields, ",") != "charging,soc_percent,phases.l1" || energy.ApplicationID != appA {
 		t.Fatalf("energy fields: %+v", energy)
 	}
+	if l := energy.Latest; len(l) != 3 || l[0].Value != 0 || l[1].Value != 90 || l[2].Value != 230 ||
+		!l[1].At.Equal(base.Add(30*time.Second)) || !l[2].At.Equal(base) {
+		t.Fatalf("energy newest values: %+v", l)
+	}
 	if f := byKey["solar/energy.metrics"].Fields; len(f) != 1 || f[0] != "soc_percent" {
 		t.Fatalf("solar: %+v", f)
 	}

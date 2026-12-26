@@ -27,12 +27,20 @@ const (
 
 // AppStream is one stream an application on a device has sent numeric fields on.
 type AppStream struct {
-	ApplicationID string    `json:"application_id"`
-	Application   string    `json:"application"`
-	Stream        string    `json:"stream"`
-	Fields        []string  `json:"fields"`
-	MoreFields    int       `json:"more_fields"` // fields left out past AppStreamFieldsMax
-	LastSeen      time.Time `json:"last_seen"`
+	ApplicationID string   `json:"application_id"`
+	Application   string   `json:"application"`
+	Stream        string   `json:"stream"`
+	Fields        []string `json:"fields"`
+	// Latest is the newest value of each field, in the order of Fields.
+	Latest     []FieldValue `json:"latest"`
+	MoreFields int          `json:"more_fields"` // fields left out past AppStreamFieldsMax
+	LastSeen   time.Time    `json:"last_seen"`
+}
+
+// FieldValue is a value a field had at a moment.
+type FieldValue struct {
+	Value float64   `json:"value"`
+	At    time.Time `json:"at"`
 }
 
 // AppStreamsQuery lists the app streams of one device seen since Since.

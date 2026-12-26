@@ -16,7 +16,7 @@ Each panel has **Create alert**, which opens the rule editor filled in for its f
 - **Device health**: CPU, memory, disk and temperature, ready to use.
 - **Empty**: add panels one by one.
 
-A device's **Data** tab has the same shortcuts: *Create dashboard from this device*, and *Add to dashboard* under each chart.
+A device's **Data** tab lists every metric its apps report, by app, with the newest value. Search for one, or click it for its chart, *Create alert* and *Add to dashboard*. *Create dashboard from this device* starts one with this device's metrics.
 
 **Edit** opens a dashboard for changes; nothing changes for others until **Save**. **Add panel** asks three things and shows a preview with real data:
 

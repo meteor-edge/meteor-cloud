@@ -44,7 +44,9 @@ export function formatNumber(value: number, unit?: string): string {
     }
     return `${Number(v.toFixed(1))} ${units[i]}${unit}`;
   }
-  const text = String(Number(value.toFixed(Math.abs(value) < 10 ? 2 : 1)));
+  const size = Math.abs(value);
+  // A small reading such as 0.004 must not read as zero.
+  const text = String(Number(size < 1 ? value.toPrecision(2) : value.toFixed(size < 10 ? 2 : 1)));
   return unit ? `${text}${unit === "%" ? "" : " "}${unit}` : text;
 }
 
