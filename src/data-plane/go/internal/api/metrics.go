@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -43,7 +44,7 @@ func (s *Server) handleInternalMetricCatalog(w http.ResponseWriter, r *http.Requ
 	now := time.Now().UTC()
 	q := storage.MetricCatalogQuery{OrganizationID: orgID.String(), Since: now.Add(-7 * 24 * time.Hour),
 		Search: storage.SearchTerms(body.Search)}
-	if len(body.Search) > 200 {
+	if utf8.RuneCountInString(body.Search) > 200 {
 		writeError(w, http.StatusBadRequest, "invalid_parameter", "search: at most 200 characters")
 		return
 	}

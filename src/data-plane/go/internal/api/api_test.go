@@ -1139,6 +1139,9 @@ func TestInternalMetricCatalogValidation(t *testing.T) {
 			t.Fatalf("%s must be refused: %d", name, code)
 		}
 	}
+	if code, _ := e.internal("POST", path, internalTok, map[string]any{"search": strings.Repeat("温", 200)}); code != 501 {
+		t.Fatalf("200 characters are fine in any script: %d", code)
+	}
 	if code, _ := e.internal("POST", "/internal/v1/organizations/nope/metrics/catalog", internalTok, map[string]any{}); code != 400 {
 		t.Fatalf("org must be a UUID: %d", code)
 	}
