@@ -96,11 +96,11 @@ def read_archive(data: bytes) -> dict[str, bytes]:
     try:
         for name, size, source in members:
             path = _path(name)
-            if path is None or _JUNK.search(str(path)):
-                continue
-            total += size
+            total += size  # also of a skipped file: a .tar.gz is unpacked to get past it
             if total > MAX_UNPACKED_BYTES:
                 raise CatalogError(f"the app is over {MAX_UNPACKED_BYTES // (1024 * 1024)} MB unpacked")
+            if path is None or _JUNK.search(str(path)):
+                continue
             found[path] = source.read(size)
     except CatalogError:
         raise

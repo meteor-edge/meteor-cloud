@@ -204,6 +204,9 @@ def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: 
     link = tarfile.TarInfo("my-monitor/files/link")
     link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
     assert "no links" in _refused(client, admin, _tar(good, extra=[link]))
+    junk = tarfile.TarInfo("my-monitor/__MACOSX/large")
+    junk.size = 20 * 1024 * 1024
+    assert "MB unpacked" in _refused(client, admin, _tar(good, extra=[junk]))
     # Images built with MeteorCloud are for shipped apps only; so is being hidden.
     bridge = tmp_path / "f" / "my-bridge"
     shutil.copytree(CATALOG_DIR / "meteor-bridge", bridge)
