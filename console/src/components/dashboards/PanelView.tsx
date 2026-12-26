@@ -12,7 +12,7 @@ import {
 } from "@/api/dashboards";
 import { ApiError } from "@/api/http";
 import { Loading } from "@/components/ui/loading";
-import { formatRange, isOver, rangeRequest } from "@/lib/dashboardRange";
+import { formatRange, isComplete, rangeRequest } from "@/lib/dashboardRange";
 import {
   chartGroups,
   combinedName,
@@ -336,7 +336,8 @@ export function PanelView({
         ...rangeRequest(range),
       }),
     enabled: !waiting,
-    refetchInterval: isOver(range) ? false : range === "1h" ? 60_000 : 300_000,
+    refetchInterval: ({ state }) =>
+      isComplete(range, state.data?.end) ? false : range === "1h" ? 60_000 : 300_000,
     retry: (count, error) => !(error instanceof ApiError) && count < 1,
   });
   const data = query.data;

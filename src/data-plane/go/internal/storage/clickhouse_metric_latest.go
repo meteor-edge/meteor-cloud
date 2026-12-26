@@ -76,10 +76,10 @@ func (c *ClickHouse) migrateToV5(ctx context.Context) error {
 
 const (
 	metricLatestFillJob = "metric_latest_fill"
-	// Weekly steps, like the partitions, back past the longest range the console
-	// offers (30 days). A step groups to one row per metric and device.
+	// Weekly steps, like the partitions, back past the 90 days that app data is kept
+	// by default. A step groups to one row per metric and device.
 	metricLatestFillStep  = 7 * 24 * time.Hour
-	metricLatestFillSteps = 5
+	metricLatestFillSteps = 13
 )
 
 // fillMetricLatest adds the metrics stored before the views existed, once, a week

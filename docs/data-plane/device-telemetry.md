@@ -123,7 +123,7 @@ POST /internal/v1/organizations/{org}/metrics/catalog
 
 - `since` defaults to 7 days ago and goes back at most 90 days. Every word of `search` must appear in the metric name, stream or application slug.
 - `device_ids` is optional. The control plane sends the devices the caller may read when that is not the whole organization.
-- After upgrading, devices that still report appear with their next message. The hourly retention job adds the metrics of the last 35 days once.
+- After upgrading, devices that still report appear with their next message. The hourly retention job adds the metrics of the last 13 weeks once.
 - A metric leaves the catalog when its newest value is older than the retention of its data (`DATAPLANE_RETENTION_METRICS_DAYS`, `DATAPLANE_RETENTION_APP_DAYS`).
 
 ## Several devices at once
@@ -142,7 +142,7 @@ POST /internal/v1/organizations/{org}/metrics/latest
 ```
 
 - `query` answers one series per metric and device that has data, at most 20 (devices times metrics). With `combine` it answers one series per metric over all devices: `avg` is the mean of the devices' averages, so a device that reports more often does not count more, and `min` and `max` are the lowest and highest value of any device, and `devices` is how many devices the bucket covers (`avg` times `devices` is their total). A device without values in a bucket counts with its last ones for up to an hour, at least one bucket; `count` holds only what was reported. For app metrics, a copy of an event that ClickHouse has not merged yet still counts here, in its device's average and in `count`; without `combine` it never does.
-- `latest` answers the newest value of each metric on each device from `metric_latest`, leaving out values older than `since`. Its cost depends on the number of devices, not on the range. Like the catalog, it does not know app values stored more than 35 days before the upgrade to schema version 5. With `until` it answers the newest value before that time from the history; a device reading more than two days before `until` is the average of its last hour.
+- `latest` answers the newest value of each metric on each device from `metric_latest`, leaving out values older than `since`. Its cost depends on the number of devices, not on the range. Like the catalog, it does not know app values stored more than 13 weeks before the upgrade to schema version 5. With `until` it answers the newest value before that time from the history; a device reading more than two days before `until` is the average of its last hour.
 - `metrics/window` takes the same as `latest`, with a `since` at most 24 hours ago, and answers the first, last, average, lowest and highest value and the count since then. The rule form uses it to show what a rule would do now.
 - Per-minute device metrics are deleted before their hourly summaries (`DATAPLANE_RETENTION_METRICS_DAYS`, `DATAPLANE_RETENTION_METRICS_1H_DAYS`). A `query` that starts before the minutes that are kept gets buckets of whole hours.
 - `GET /internal/v1/metrics/retention` answers how many days are kept: `{"device_days": 730, "device_minute_days": 30, "app_days": 90}`, 0 for forever.

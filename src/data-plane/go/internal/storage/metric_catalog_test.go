@@ -131,7 +131,7 @@ func TestClickHouseMetricLatestUpgradeAndExpiry(t *testing.T) {
 	org, dev, app := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	now := time.Now().UTC().Truncate(time.Second)
 	if _, err := ch.InsertEvents(ctx, []*envelope.Event{
-		appEvent(org, dev, app, "press", "old", "press.metrics", now.Add(-20*24*time.Hour), `{"rpm":1}`),
+		appEvent(org, dev, app, "press", "old", "press.metrics", now.Add(-80*24*time.Hour), `{"rpm":1}`),
 		deviceSnapshot(org, dev, "s-old", now.Add(-3*24*time.Hour), `{"cpu_percent":5}`),
 		deviceSnapshot(org, dev, "s-ahead", now.Add(4*time.Minute), `{"clock_ahead":1}`),
 	}); err != nil {
@@ -141,7 +141,7 @@ func TestClickHouseMetricLatestUpgradeAndExpiry(t *testing.T) {
 	if v, err := again.schemaVersion(ctx); err != nil || v != clickhouseSchemaVersion {
 		t.Fatalf("version %d %v", v, err)
 	}
-	q := MetricCatalogQuery{OrganizationID: org, Since: now.Add(-30 * 24 * time.Hour)}
+	q := MetricCatalogQuery{OrganizationID: org, Since: now.Add(-90 * 24 * time.Hour)}
 	if res, err := again.MetricCatalog(ctx, q); err != nil || len(res.Metrics) != 0 {
 		t.Fatalf("nothing is copied at startup: %+v %v", res, err)
 	}
