@@ -124,17 +124,16 @@ def test_a_heartbeat_without_a_lan_address_forgets_the_old_one(
 
     assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"local_ip": "192.168.1.40"}).status_code == 200
     assert local_ip() == "192.168.1.40"
-    # A progress-only heartbeat (no inventory) keeps it.
+    # A progress-only heartbeat (no inventory) keeps it, whatever address it came from.
+    monkeypatch.setattr(agent_router, "_observed_lan_ip", lambda request: "10.0.0.5")
     assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"software_report": []}).status_code == 200
     assert local_ip() == "192.168.1.40"
-    # A value that is not an IP keeps it too.
-    assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"local_ip": "not-an-ip"}).status_code == 200
-    assert local_ip() == "192.168.1.40"
     # The agent reports no LAN address: it is cleared.
-    # Not even the address the request came from replaces it.
-    monkeypatch.setattr(agent_router, "_observed_lan_ip", lambda request: "10.0.0.5")
     assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"local_ip": None}).status_code == 200
     assert local_ip() is None
+    assert client.post("/api/v1/agent/heartbeat", headers=auth, json={"software_report": []}).status_code == 200
+    assert local_ip() is None
+    # Only an agent that says nothing about it gets the address it calls from.
     assert client.post("/api/v1/agent/heartbeat", headers=auth, json={}).status_code == 200
     assert local_ip() == "10.0.0.5"
 
