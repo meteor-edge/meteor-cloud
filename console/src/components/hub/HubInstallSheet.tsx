@@ -1,4 +1,4 @@
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
@@ -76,6 +76,11 @@ function Steps({
           {warning}
         </p>
       ))}
+      {install.url && (
+        <p className="break-all text-sm">
+          Web address, once the app runs: <span className="font-medium">{install.url}</span>
+        </p>
+      )}
     </>
   );
 }
@@ -180,11 +185,19 @@ export function HubInstallSheet({
 
   // Set at once on the first click, before isPending re-renders: a double click sends one install.
   const sending = useRef(false);
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
   const mutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>): Promise<Outcome[]> => {
       const outcomes: Outcome[] = [];
       // One device after another: each install checks its own device and orders its own Deploys.
       for (const device of ready) {
+        if (closed.current) break; // Closed: no more devices, their results would not be seen.
         const target = { id: device.device_id, name: device.device_name };
         try {
           const install = await installHubApp(
@@ -246,9 +259,8 @@ export function HubInstallSheet({
   const off = ready.filter((device) => device.web_address_off);
   const staysOff =
     webChosen || name?.trim() ? [] : off.filter((device) => !turnedOn.includes(device.device_id));
-  // The device already has the app or an address for it: left empty, that address stays.
-  const keeping =
-    Boolean(installed?.url) || (single !== null && (reinstalled.length > 0 || off.length > 0));
+  // A device already has the app or an address for it: left empty, that address stays.
+  const keeping = Boolean(installed?.url) || reinstalled.length > 0 || off.length > 0;
   const shownName = name ?? (keeping ? "" : (suggestion.data?.name ?? app.slug));
   const suffix = `-${single && publicId ? publicId : "<device ID>"}.${suggestion.data?.apps_domain ?? "…"}`;
   const deviceTitle = installed?.device_name ?? (single ? nameOfDevice(single) : "");
@@ -390,15 +402,18 @@ export function HubInstallSheet({
                         id="hub-web-name"
                         className="max-w-56"
                         value={shownName}
-                        placeholder={keeping ? "Unchanged" : undefined}
+                        placeholder={keeping ? (single ? "Unchanged" : "Automatic") : undefined}
                         onChange={(event) => setName(event.target.value)}
                       />
                       <span className="break-all text-muted-foreground">{suffix}</span>
                     </div>
                     <p className="text-xs text-muted-foreground">
                       Type only the name.{" "}
-                      {keeping
+                      {keeping && single
                         ? `Left empty, it keeps ${installed?.url ?? "its current address"}. `
+                        : ""}
+                      {keeping && !single
+                        ? `Left empty, a device keeps the address it has, and a new one starts with ${app.slug}. `
                         : ""}
                       {targets.length > 1 ? "Each device adds its own ID. " : ""}
                       The address forwards to port {app.web.port} on the device, through its tunnel:
@@ -436,6 +451,11 @@ export function HubInstallSheet({
             </div>
             {deviceTitle && !installed && ready.length === 1 && (
               <p className="text-xs text-muted-foreground">Installs on {deviceTitle}.</p>
+            )}
+            {mutation.isPending && ready.length > 1 && (
+              <p className="text-xs text-muted-foreground">
+                One device after another. Closing this stops before the next one.
+              </p>
             )}
           </form>
         )}

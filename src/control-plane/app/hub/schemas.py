@@ -106,6 +106,8 @@ class HubInstallResponse(BaseModel):
     device_id: uuid.UUID
     # The required apps first (the local broker, the bridge), then the app itself.
     steps: list[HubInstallStep]
+    # The app's web address, when it has one.
+    url: str | None = None
     warnings: list[str] = Field(default_factory=list)
 
 

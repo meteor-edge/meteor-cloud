@@ -91,6 +91,8 @@ export type HubInstall = {
   app: string;
   device_id: string;
   steps: HubInstallStep[];
+  /** The app's web address, when it has one. */
+  url?: string | null;
   warnings: string[];
 };
 
