@@ -19,9 +19,10 @@ from sqlalchemy.orm import Session
 from app.artifacts.image_digest import DigestResolutionError
 from app.audit.models import AuditEvent
 from app.core.config import get_settings
+from app.deployments.service import DeploymentService
 from app.hub.catalog import CATALOG_DIR, CatalogError
 from app.hub.drafts import slug_of
-from app.hub.models import HubPublishedApp
+from app.hub.models import HubLocalLogin, HubPublishedApp
 from app.hub.publishing import HubPublishing, pin_images
 from app.identity.models import User
 from tests.conftest import auth_header, create_user
@@ -59,6 +60,16 @@ def _app_folder(tmp_path: Path, slug: str = "my-monitor", version: str = "2.5.13
         'title = "Uptime Kuma"', 'title = "My Monitor"'
     )
     manifest.write_text(text.replace('version = "2.5.13-2"', f'version = "{version}"'))
+    return folder
+
+
+def _bus_app(tmp_path: Path) -> Path:
+    """An app of one's own that needs the local broker, installed first."""
+    folder = tmp_path / "my-flows"
+    shutil.copytree(CATALOG_DIR / "node-red", folder)
+    manifest = folder / "app.toml"
+    text = manifest.read_text().replace('slug = "node-red"', 'slug = "my-flows"')
+    manifest.write_text(text.replace('user = "nodered"', 'user = "myflows"'))
     return folder
 
 
@@ -130,6 +141,38 @@ def test_new_version_and_remove(client: TestClient, db_session: Session, tmp_pat
     assert client.delete(f"{URL}/uptime-kuma", headers=admin).status_code == 404  # comes with MeteorCloud
 
 
+def test_unlist_and_remove_during_an_install(
+    client: TestClient, db_session: Session, org, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deploying the broker first commits: what a platform admin did by then counts."""
+    organization, headers = org
+    admin = _admin(client, db_session)
+    assert _publish(client, admin, _tar(_bus_app(tmp_path))).status_code == 201
+    row = db_session.scalar(select(HubPublishedApp))
+    device = _device(db_session, organization)
+    deploy = DeploymentService.create_deployment
+
+    def install():
+        return _install(client, organization, headers, device, PASSWORD, slug="my-flows")
+
+    def unlisted_meanwhile(self, **kwargs):
+        result = deploy(self, **kwargs)
+        row.listed = False
+        db_session.commit()
+        return result
+
+    monkeypatch.setattr(DeploymentService, "create_deployment", unlisted_meanwhile)
+    refused = install()
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "hub_app_unlisted", refused.text
+    assert client.get(URL, headers=admin).json()[0]["installed_on"] == 0
+
+    # Removed: a later app with the same broker login gets a new password.
+    login = select(HubLocalLogin.username).where(HubLocalLogin.username.in_(["myflows", "nodered"]))
+    assert set(db_session.scalars(login)) == {"myflows", "nodered"}
+    assert client.delete(f"{URL}/my-flows", headers=admin).status_code == 204
+    assert set(db_session.scalars(login)) == {"nodered"}
+
+
 def _refused(client: TestClient, headers, data: bytes) -> str:
     response = _publish(client, headers, data)
     assert response.status_code == 422, response.text
@@ -168,6 +211,18 @@ def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: 
     manifest.write_text(manifest.read_text().replace('slug = "meteor-bridge"', 'slug = "my-bridge"'))
     message = _refused(client, admin, _tar(bridge))
     assert "built with MeteorCloud" in message and "hidden" in message
+    assert "bridge's identity" in message and "platform values" in message
+    # The broker's password file is not for an uploaded template.
+    logins = _bus_app(tmp_path / "l")
+    (logins / "files" / "settings.js").write_text("// ${hub_passwd}")
+    with (logins / "app.toml").open("a") as manifest_file:
+        manifest_file.write("\ntemplate = true\n")
+    assert "platform values" in _refused(client, admin, _tar(logins))
+    manifest = logins / "app.toml"
+    manifest.write_text(manifest.read_text().replace('"files/settings.js"', '"./files//settings.js"'))
+    assert "platform values" in _refused(client, admin, _tar(logins))
+    # An install could not store a longer version.
+    assert "at most 50" in _refused(client, admin, _tar(_app_folder(tmp_path / "v", version="1." * 24 + "1-1")))
     assert "not a .zip or .tar.gz" in _refused(client, admin, b"plain text")
     # The license must be a file of the app, and the texts users read UTF-8.
     leak = _app_folder(tmp_path / "g")

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.artifacts.image_digest import DigestResolutionError, resolve_image_digest
@@ -24,9 +24,9 @@ from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, Va
 from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware, SoftwareSyncStatus
 from app.hub.archive import MAX_ARCHIVE_BYTES, MAX_FILES, check_files, pack, pack_zip, read_archive, read_folder
-from app.hub.catalog import CatalogError, HubApp, catalog
+from app.hub.catalog import CatalogError, HubApp, catalog, local_bus_users
 from app.hub.drafts import HubAppDraft, draft_files
-from app.hub.models import HubPublishedApp
+from app.hub.models import HubLocalLogin, HubPublishedApp
 from app.hub.published import Entry, HubCatalog, check_upload, manifest_of, version_key
 from app.identity.models import User
 from app.ports.registry import RegistryUnavailableError
@@ -172,6 +172,8 @@ class HubPublishing:
     def publish(self, actor: User, files: dict[str, bytes]) -> PublishedAppResponse:
         """Add an app, or a new version of one (shipped ones too): checked like the shipped catalog."""
         self._require(actor)
+        # One publish at a time, so versions and broker logins are checked against what is there on commit.
+        self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended("hub-publish", 0))))
         entries = HubCatalog(self.session).entries
         others = {slug: entry.app for slug, entry in entries.items() if entry.published}
         with tempfile.TemporaryDirectory() as scratch:
@@ -237,7 +239,8 @@ class HubPublishing:
     def remove(self, actor: User, slug: str) -> None:
         """Only when no device of any organization should run it; unlist it first otherwise."""
         self._require(actor)
-        row = self._row(slug)
+        # Waits for installs that hold the row (HubService._hold_published), then counts them too.
+        row = self._row(slug, for_update=True)
         installed = self._installed_on(slug)
         # A shipped app goes back to the version MeteorCloud has, so devices keep an app they can manage.
         if installed and slug not in catalog():
@@ -253,6 +256,11 @@ class HubPublishing:
             resource_id=row.id,
             metadata={"slug": slug, "version": row.version},
         )
+        apps = HubCatalog(self.session).apps
+        login = apps.pop(slug).local_bus if slug in apps and slug not in catalog() else None
+        if login is not None and login.user not in local_bus_users(apps):
+            # Another app may take the login's name later: it gets a password of its own.
+            self.session.execute(delete(HubLocalLogin).where(HubLocalLogin.username == login.user))
         self.session.delete(row)
         self.session.commit()
 
@@ -277,8 +285,9 @@ class HubPublishing:
             raise NotFoundError("hub_app_not_found", f"No MeteorHub app {slug}.")
         return entry
 
-    def _row(self, slug: str) -> HubPublishedApp:
-        row = self.session.scalar(select(HubPublishedApp).where(HubPublishedApp.slug == slug))
+    def _row(self, slug: str, *, for_update: bool = False) -> HubPublishedApp:
+        statement = select(HubPublishedApp).where(HubPublishedApp.slug == slug)
+        row = self.session.scalar(statement.with_for_update() if for_update else statement)
         if row is None:
             hint = " It comes with MeteorCloud and has no version published here." if slug in catalog() else ""
             raise NotFoundError("hub_app_not_found", f"No published MeteorHub app {slug}.{hint}")

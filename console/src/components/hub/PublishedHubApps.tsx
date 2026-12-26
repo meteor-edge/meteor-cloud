@@ -127,6 +127,14 @@ export function PublishedHubApps({
           {error}
         </p>
       )}
+      {published.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not load the published apps: {published.error.message}{" "}
+          <button type="button" className="underline" onClick={() => void published.refetch()}>
+            Try again
+          </button>
+        </p>
+      )}
       {published.data && published.data.length > 0 ? (
         <ul className="divide-y divide-border text-sm">
           {published.data.map((app) => (
