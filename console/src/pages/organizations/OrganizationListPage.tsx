@@ -46,7 +46,11 @@ export function OrganizationListPage() {
                   {organization.name}
                 </Link>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {organization.slug} · role: {organization.current_user_role} · created{" "}
+                  {organization.slug} ·{" "}
+                  {organization.access === "platform_admin"
+                    ? "platform admin (not a member)"
+                    : `role: ${organization.current_user_role}`}{" "}
+                  · created{" "}
                   {formatDateTime(organization.created_at)}
                 </p>
                 {organization.description && (

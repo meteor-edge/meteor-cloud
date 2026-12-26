@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.authorization.catalog import PERMISSIONS, SYSTEM_ROLES
+from app.authorization.platform import is_platform_admin, virtual_membership
 from app.authorization.schemas import (
     AccessPreviewRequest,
     AccessPreviewResponse,
@@ -127,10 +128,15 @@ def get_my_access(current_user: CurrentUser, db: Annotated[Session, Depends(get_
         if membership.status != "active":
             continue
         access = authz.effective_access(membership)
-        organizations.append(
-            _to_org_access(db, organization, membership, access, include_detail=False)
-        )
-    return MeAccessResponse(organizations=organizations)
+        organizations.append(_to_org_access(db, organization, membership, access, include_detail=False))
+    platform_admin = is_platform_admin(db, current_user.id)
+    if platform_admin:
+        for organization in OrganizationRepository(db).list_others(current_user.id):
+            membership = virtual_membership(db, user_id=current_user.id, organization_id=organization.id, record=False)
+            if membership is not None:
+                access = authz.effective_access(membership)
+                organizations.append(_to_org_access(db, organization, membership, access, include_detail=False))
+    return MeAccessResponse(organizations=organizations, platform_admin=platform_admin)
 
 
 @router.get(

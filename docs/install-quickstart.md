@@ -160,6 +160,8 @@ with a different password, Ansible updates the role to match (data stays).
 
 Optional: `EDGE_PLATFORM_ADMIN_EMAIL`, `EDGE_PLATFORM_ADMIN_PASSWORD`,
 `EDGE_PLATFORM_VPN_SERVER_PRIVATE_KEY`.
+That admin is a platform admin: it can open every organization
+([Platform admins](authorization/rbac.md#platform-admins-whole-installation)).
 
 ### Deploy
 

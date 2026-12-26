@@ -249,6 +249,28 @@ System roles: `organization_id IS NULL`, `is_system = true`, immutable via API.
 
 **Custom roles:** schema supports `organization_id NOT NULL` roles; **UI/API for creating them is phase 2**.
 
+### Platform admins (whole installation)
+
+A platform admin can open **every organization** of the installation, see its devices and change them,
+without being a member. Use it for the people who run the installation for customers.
+
+- Made on the server only, never from the console or the API:
+  `python -m app.cli platform-admin add|remove|list <email>` (in the control-plane container).
+  The user must already have an account. Adding or removing signs them out everywhere.
+- The admin created from `EDGE_PLATFORM_ADMIN_EMAIL` is a platform admin from the start. **Upgrading:**
+  that account becomes one on existing installations too; run `platform-admin list` and `remove` it
+  if it should not open customer organizations.
+- In an organization where they have no membership they have the **admin** permissions, except
+  `organization.delete`, `member.invite`, `member.update` and `member.remove`: people and deletion stay
+  with the organization's owners. Where they are a member, their own role applies; a disabled membership
+  stays disabled.
+- Nothing is stored in the organization. The console lists every organization, marks those with
+  "platform admin (not a member)", and shows a banner inside them.
+- Any request into an organization, reads included, writes `organization.platform_admin_access` to its
+  audit log (once per admin every 30 minutes), and every row written in such a request carries
+  `access=platform_admin`, so the organization sees who looked and what was changed.
+- Organizations cannot opt out. `/api/v1/me/access` answers `platform_admin: true` for them.
+
 ---
 
 ## 4. Resource / scope model

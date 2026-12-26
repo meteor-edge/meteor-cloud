@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit.service import AuditRecorder
+from app.authorization.platform import is_platform_admin, is_virtual, virtual_membership
 from app.authorization.service import AuthzService
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationAppError
 from app.devices.models import DeviceGroup
@@ -98,14 +99,30 @@ class OrganizationService:
 
     def list_organizations(self, actor: User) -> list[OrganizationResponse]:
         rows = self.organizations.list_for_user(actor.id)
-        return [
+        own = [
             self._to_org_response(
                 organization,
                 membership,
                 member_count=self.organizations.count_members(organization.id),
             )
             for organization, membership in rows
+            if membership.status == "active"
         ]
+        if not is_platform_admin(self.session, actor.id):
+            return own
+        # Platform admins see every organization: their own first, then the others.
+        others = []
+        for organization in self.organizations.list_others(actor.id):
+            membership = virtual_membership(
+                self.session, user_id=actor.id, organization_id=organization.id, record=False
+            )
+            if membership is not None:
+                others.append(
+                    self._to_org_response(
+                        organization, membership, member_count=self.organizations.count_members(organization.id)
+                    )
+                )
+        return own + others
 
     def get_organization(
         self,
@@ -409,6 +426,8 @@ class OrganizationService:
 
     def leave_organization(self, *, actor: User, organization_id: uuid.UUID) -> None:
         _, membership = self._require_membership(organization_id, actor.id)
+        if is_virtual(membership):
+            raise ConflictError("not_a_member", "You are not a member of this organization.")
         if membership.role is OrganizationRole.OWNER and self.memberships.count_owners(organization_id) <= 1:
             raise ForbiddenError(
                 "last_owner_required",
@@ -505,6 +524,7 @@ class OrganizationService:
             updated_at=organization.updated_at,
             current_user_role=membership.role,
             member_count=member_count,
+            access="platform_admin" if is_virtual(membership) else "member",
         )
 
     def _team_refs(self, organization_id: uuid.UUID) -> dict[uuid.UUID, list[TeamRef]]:

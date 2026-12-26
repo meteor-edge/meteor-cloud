@@ -17,8 +17,8 @@ export function AppLayout() {
   const { organizations, selectedOrganization } = useOrganizationContext();
   // The organization on screen, which a link can open without selecting it.
   const shown = useMatch("/organizations/:organizationId/*")?.params.organizationId;
-  const organizationId = (organizations.find((item) => item.id === shown) ?? selectedOrganization)
-    ?.id;
+  const current = organizations.find((item) => item.id === shown) ?? selectedOrganization;
+  const organizationId = current?.id;
   const status = useAssistantStatus(organizationId);
   const [askAiOpen, setAskAiOpen] = useState(false);
   const [askAiUsed, setAskAiUsed] = useState(false); // loaded on first use, then kept
@@ -40,6 +40,15 @@ export function AppLayout() {
         )}
       >
         <Header onAskAi={canAskAi ? toggleAskAi : undefined} />
+        {current?.access === "platform_admin" && (
+          <div
+            role="status"
+            className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm sm:px-6"
+          >
+            You are opening {current.name} as a platform admin. You are not a member, and
+            everything you change is recorded in its audit log.
+          </div>
+        )}
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8">
           <Outlet />
         </main>

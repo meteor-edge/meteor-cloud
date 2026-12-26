@@ -88,7 +88,13 @@ class OrganizationRepository:
         )
         row = self.session.execute(statement).one_or_none()
         if row is None:
-            return None
+            # Platform admins open every organization (app.authorization.platform).
+            from app.authorization.platform import virtual_membership
+
+            membership = virtual_membership(self.session, user_id=user_id, organization_id=organization_id)
+            if membership is None:
+                return None
+            return self.session.get(Organization, organization_id), membership
         return row[0], row[1]
 
     def list_for_user(self, user_id: uuid.UUID) -> list[tuple[Organization, OrganizationMembership]]:
@@ -102,6 +108,16 @@ class OrganizationRepository:
             .order_by(Organization.name.asc())
         )
         return list(self.session.execute(statement).all())
+
+    def list_others(self, user_id: uuid.UUID) -> list[Organization]:
+        """Organizations the user has no membership in (for platform admins)."""
+        mine = (
+            select(OrganizationMembership.organization_id)
+            .where(OrganizationMembership.user_id == user_id)
+            .scalar_subquery()
+        )
+        statement = select(Organization).where(Organization.id.not_in(mine)).order_by(Organization.name.asc())
+        return list(self.session.scalars(statement).all())
 
     def update(self, organization: Organization) -> Organization:
         self.session.add(organization)

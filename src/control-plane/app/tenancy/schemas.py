@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -101,6 +102,8 @@ class OrganizationResponse(BaseModel):
     updated_at: datetime
     current_user_role: OrganizationRole
     member_count: int | None = None
+    # "platform_admin": the caller is not a member and opens it as a platform admin.
+    access: Literal["member", "platform_admin"] = "member"
 
 
 class MemberScopeRequest(BaseModel):
