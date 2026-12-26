@@ -143,7 +143,7 @@ class RuleChecker:
                     if isinstance(v := r.get(c.field), int | float) and not isinstance(v, bool)
                 }
                 # A device may send its readings in several messages, and only the last one is kept here.
-                rest = [id_ for id_, r in readings.items() if c.field not in r]
+                rest = [id_ for id_, r in readings.items() if r.get(c.field) is None]
                 if rest and self.data_plane is not None:
                     with suppress(AppError):  # without a history, what was said last has to do
                         said |= self._values(organization_id, rest, c, metrics[:1], current)

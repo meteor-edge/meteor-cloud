@@ -80,7 +80,9 @@ class _World(_Dashboards):
         self.plane = _Plane()
         client.app.dependency_overrides[get_data_plane_api] = lambda: self.plane
 
-    def report(self, readings: dict[str, float], field: str = "cpu_percent", age: timedelta = timedelta(0)) -> None:
+    def report(
+        self, readings: dict[str, float | None], field: str = "cpu_percent", age: timedelta = timedelta(0)
+    ) -> None:
         """What the devices' own metrics said last."""
         for id_, value in readings.items():
             device = self.session.get(Device, uuid.UUID(id_))
@@ -146,10 +148,12 @@ def test_a_reading_that_came_in_an_earlier_message_still_counts(world: _World) -
     a, b = world.device("a"), world.device("b")
     world.report({a: 50})
     world.report({b: 1}, "load_1m")  # b's last message lacks the CPU
+    world.report({b: None}, "temperature_c")  # as a snapshot without it is stored
     world.plane.latest = {a: 99, b: 90}
     body = world.check(CPU).json()
     assert (body["alerting"], body["devices"][0]["device_name"]) == (1, "b")
     assert world.plane.last("latest")["device_ids"] == [b]
+    assert world.check({**CPU, "field": "temperature_c"}).json()["alerting"] == 2
     world.plane.broken = True  # what was said last has to do
     assert world.check(CPU).json()["alerting"] == 0
 

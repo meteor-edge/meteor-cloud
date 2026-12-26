@@ -90,7 +90,9 @@ one of the rule's sources only count for the absence nodes.
 Operators: `eq`, `ne` (number, string or boolean), `gt`, `gte`, `lt`, `lte`
 (number), `between` (`min` and `max`, inclusive), `in`, `not_in` (`values`, up to
 100), `exists`, `not_exists` (no value). Where a number is compared or aggregated, a
-boolean in the event counts as 1 (`true`) or 0 (`false`), as in the stored metrics.
+boolean in the event counts as 1 (`true`) or 0 (`false`). The stored metrics, and so the
+check in the rule form, do the same for applications; they leave out booleans in a
+device's own readings.
 
 Aggregate functions: `avg`, `min`, `max`, `sum`, `count`, `delta` (newest minus
 oldest sample in the window), `rate` (`delta` per second). Aggregates allow the
