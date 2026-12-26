@@ -21,5 +21,6 @@ Open the app's web page from Installed apps (give it a web address when you inst
 ## Notes
 
 - Installs the local broker and the MeteorCloud Bridge with it.
+- If you give the account `admin` another name on ChirpStack's web page, change its password there too: the install form then no longer sets it.
 - One region per install. The web page asks you to sign in again after ChirpStack restarts (its login tokens are signed with a new random secret at each start). ChirpStack's own data (gateways, sensors, keys) stays in its database on the device: uninstall with data deleted removes it.
 - Sending downlinks to sensors from MeteorCloud comes later; use ChirpStack's web page or API for now.

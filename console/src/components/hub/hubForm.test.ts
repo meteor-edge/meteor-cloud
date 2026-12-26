@@ -149,6 +149,30 @@ describe("hub install form", () => {
     expect(isVisible(form[2], { transport: "tcp", mode: "rtu" }, form)).toBe(false);
   });
 
+  it("resolves a select that stands before the one that shows it", () => {
+    const options = (...values: string[]) => values.map((value) => ({ value, label: "" }));
+    const select = (name: string, values: string[], show_if = {}) =>
+      field({ name, type: "select", default: values[0], show_if, options: options(...values) });
+    const form: HubFormField[] = [
+      select("parity", ["none", "even"], { mode: "ascii" }),
+      select("mode", ["ascii", "rtu"], { transport: "serial" }),
+      select("transport", ["tcp", "serial"]),
+      field({ name: "note", required: true, show_if: { parity: "even" } }),
+    ];
+    // transport hides mode, which counts as ascii, which shows parity.
+    const values = { transport: "tcp", mode: "rtu", parity: "even", note: "" };
+    expect(formPayload(form, values)).toEqual({ problem: "X: required." });
+  });
+
+  it("trims text like the server, and refuses a whole number it cannot send exactly", () => {
+    const values = { ...initialValues(FORM), host: " plc.local " };
+    expect(formPayload(FORM, values)).toMatchObject({ values: { host: "plc.local" } });
+    const count = [field({ name: "count", type: "integer" })];
+    expect(formPayload(count, { count: "9007199254740993" })).toEqual({
+      problem: "X: enter a whole number.",
+    });
+  });
+
   it("starts a table select at its first option and skips patterns only Python reads", () => {
     const columns = [
       {

@@ -136,6 +136,32 @@ def test_update_installs_the_new_version_with_the_same_settings(
     assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_settings_needed")
 
 
+def test_an_update_keeps_the_defaults_it_was_installed_with(
+    client: TestClient, db_session: Session, org, test_catalog
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    reading = {"tag": "level", "address": 1}
+    values = {"device_name": "Tank", "modbus_host": "plc", "registers": [reading]}
+    assert _install(client, organization, headers, device, values).status_code == 201
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}")
+    before = client.get(url, headers=headers).json()["values"]
+    port = next(f for f in hub_catalog.catalog()[GATEWAY].form if f.name == "modbus_port").default
+    assert before["modbus_port"] == port and before["registers"][0].items() > reading.items()
+
+    shipped = hub_catalog.catalog()[GATEWAY].version
+    test_catalog(f'version = "{shipped}"', 'version = "9.9.9-1"')
+    test_catalog(f"default = {port}", "default = 1502")
+    # A column that is gone is no new setting to ask for.
+    divider = '  { name = "divider", label = "Divide by", type = "number", min = 0.000001, default = 1 },\n'
+    test_catalog(divider, "")
+    test_catalog(", divider = 10 }", " }")
+    del before["registers"][0]["divider"]
+    assert client.post(f"{url}/update", headers=headers).status_code == 201
+    after = client.get(url, headers=headers).json()
+    assert after["version"] == "9.9.9-1" and after["values"] == before
+
+
 @pytest.mark.deploys_running
 def test_uninstall_removes_the_broker_and_bridge_only_when_unused(
     client: TestClient,
@@ -156,6 +182,9 @@ def test_uninstall_removes_the_broker_and_bridge_only_when_unused(
     removed = client.post(url, headers=headers, json={})
     assert removed.status_code == 202, removed.text
     assert removed.json()["removed"] == [GATEWAY, "meteor-bridge", "mosquitto"]
+    # The device gets the orders in that order.
+    orders = db_session.scalars(select(DeviceAction.workload_key).order_by(DeviceAction.created_at)).all()
+    assert orders == ["hub-thingsboard-gateway", "hub-meteor-bridge", "hub-mosquitto"]
     rows = db_session.scalars(select(DeviceSoftware).where(DeviceSoftware.device_id == device.id)).all()
     assert {row.sync_status for row in rows} == {"uninstalling"}
     assert client.get(_url(organization, "/installed"), headers=headers).json() == []
@@ -186,6 +215,13 @@ def test_uninstall_keeps_what_another_app_needs(
     second = _install(client, organization, headers, device, slug="second-gateway")
     assert second.status_code == 201, second.text
 
+    # A newer version that needs no bridge says nothing about the version that runs.
+    needs = 'apps = ["mosquitto", "meteor-bridge"]'
+    assert needs in text
+    text = text.replace(needs, 'apps = ["mosquitto"]', 1)
+    manifest.write_text("".join(line for line in text.splitlines(True) if not line.startswith("data = ")))
+    hub_catalog.catalog.cache_clear()
+
     _finish(db_session)
     url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/uninstall")
     removed = client.post(url, headers=headers, json={})
@@ -193,6 +229,53 @@ def test_uninstall_keeps_what_another_app_needs(
     assert removed.json()["removed"] == [GATEWAY]
     left = {item["app"] for item in client.get(_url(organization, "/installed"), headers=headers).json()}
     assert left == {"second-gateway", "meteor-bridge", "mosquitto"}
+
+    # This version needs no bridge. One that is being installed is for an app to come: the broker stays for it.
+    again = _install(client, organization, headers, device, slug="second-gateway")
+    assert again.status_code == 201, again.text
+    _finish(db_session)
+    bridge = db_session.get(Deployment, _software(db_session, device, "hub-meteor-bridge").desired_deployment_id)
+    bridge.status = "in_progress"
+    db_session.commit()
+    url = _url(organization, f"/devices/{device.id}/apps/second-gateway/uninstall")
+    removed = client.post(url, headers=headers, json={})
+    assert removed.status_code == 202, removed.text
+    assert removed.json()["removed"] == ["second-gateway"]
+
+
+@pytest.mark.parametrize("gone", ["hub-mosquitto", "hub-thingsboard-gateway"])
+def test_an_install_notices_an_uninstall_that_came_between(
+    client: TestClient, db_session: Session, org, test_catalog, monkeypatch: pytest.MonkeyPatch, gone: str
+) -> None:
+    """Each Deploy of an install commits, so an uninstall can take the broker, or the app, before it is ordered."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    if gone != "hub-mosquitto":
+        assert _install(client, organization, headers, device).status_code == 201
+        _finish(db_session)
+        bridge = _software(db_session, device, "hub-meteor-bridge")
+        bridge.sync_status, bridge.health = "in_sync", "unhealthy"  # So it is deployed again.
+        db_session.commit()
+    real = DeploymentService.create_deployment
+
+    def broker_goes(self, **kwargs):
+        result = real(self, **kwargs)
+        if "MeteorCloud Bridge" in kwargs["payload"].name:
+            # In a session of its own, as another request has.
+            with Session(db_session.get_bind()) as other:
+                row = _software(other, device, gone)
+                row.desired_deployment_id, row.sync_status = None, "uninstalling"
+                other.commit()
+        return result
+
+    monkeypatch.setattr(DeploymentService, "create_deployment", broker_goes)
+    refused = _install(client, organization, headers, device)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "hub_install_in_progress")
+    db_session.expire_all()
+    row = _software(db_session, device)
+    assert row is None or row.desired_deployment_id is None
+    monkeypatch.setattr(DeploymentService, "create_deployment", real)
+    assert _install(client, organization, headers, device).status_code == 201
 
 
 def test_only_owners_and_admins_uninstall(client: TestClient, db_session: Session, org, test_catalog) -> None:

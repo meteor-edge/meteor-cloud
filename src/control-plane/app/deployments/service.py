@@ -1233,8 +1233,7 @@ class DeploymentService:
         spec: EndpointSpec,
         hostname: str,
     ) -> None:
-        membership = self._require_membership(organization_id, actor.id)
-        self.authz.require(membership, "endpoint.create")
+        # The endpoint service checks the permission, for the device's group.
         from app.endpoints.schemas import EndpointCreate
         from app.endpoints.service import EndpointService
 

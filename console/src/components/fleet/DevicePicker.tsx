@@ -46,6 +46,8 @@ export type DevicePickerProps = {
   value: string[];
   /** ``devices`` holds the chosen devices this picker has loaded (not always all of them). */
   onChange: (ids: string[], devices: Device[]) => void;
+  /** Names the caller already has, by device id: these are not looked up. */
+  names?: Map<string, string>;
   /** Names the search box and the list for screen readers. */
   label: string;
   /** Pick one device (radio rows) instead of several. */
@@ -72,6 +74,7 @@ export function DevicePicker({
   organizationId,
   value,
   onChange,
+  names,
   label,
   single = false,
   disabled = false,
@@ -116,8 +119,10 @@ export function DevicePicker({
     seen.current.set(device.id, device);
   }
 
-  // Chosen devices not loaded yet (Deploy again, an edited rule): ask for their names.
-  const unknown = value.filter((id) => !seen.current.has(id)).slice(0, CHIPS_SHOWN);
+  // Shown chips without a name yet (Deploy again, an edited rule): ask for it.
+  const unknown = value
+    .slice(0, CHIPS_SHOWN)
+    .filter((id) => !seen.current.has(id) && !names?.has(id));
   const lookups = useQueries({
     queries: unknown.map((id) => ({
       queryKey: ["device-picker-name", organizationId, token, id],
@@ -152,7 +157,8 @@ export function DevicePicker({
   };
   const shownIds = devices.map((device) => device.id);
   const allShownChosen = shownIds.length > 0 && shownIds.every((id) => chosen.has(id));
-  const nameOf = (id: string) => seen.current.get(id)?.name ?? `device ${id.slice(0, 8)}`;
+  const nameOf = (id: string) =>
+    seen.current.get(id)?.name ?? names?.get(id) ?? `device ${id.slice(0, 8)}`;
   const filtering = term !== "" || status !== "all";
   // One device chosen in single mode: show it, not the list. Clearing it brings the list back.
   const showList =
@@ -288,7 +294,16 @@ export function DevicePicker({
                 className={cn("max-h-64 overflow-y-auto border-t border-border", listClassName)}
               >
                 {pages.isError && (
-                  <li className="px-3 py-3 text-sm text-destructive">Could not load devices.</li>
+                  <li className="flex items-center justify-between gap-2 px-3 py-3 text-sm text-destructive">
+                    Could not load devices.
+                    <button
+                      type="button"
+                      className="text-link hover:underline"
+                      onClick={() => void pages.refetch()}
+                    >
+                      Try again
+                    </button>
+                  </li>
                 )}
                 {pages.data && devices.length === 0 && (
                   <li className="px-3 py-3 text-sm text-muted-foreground">

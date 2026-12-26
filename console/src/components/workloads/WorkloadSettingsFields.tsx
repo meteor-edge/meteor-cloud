@@ -214,7 +214,7 @@ export function WorkloadSettingsFields({
             const { open } = event.currentTarget;
             // React would not set open again (its value did not change): reopen here.
             if (!open && advancedProblem) event.currentTarget.open = true;
-            setAdvancedOpen(open);
+            else setAdvancedOpen(open);
           }}
         >
           <summary className="cursor-pointer text-sm font-medium">Advanced</summary>

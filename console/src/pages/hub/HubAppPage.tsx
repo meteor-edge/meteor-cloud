@@ -16,7 +16,9 @@ import { canInstallHubApps } from "@/lib/permissions";
 export function HubAppPage() {
   const { organizationId = "", slug = "" } = useParams();
   const { token } = useAuth();
-  const [installing, setInstalling] = useState(false);
+  // The app whose install sheet is open: going to another app closes it.
+  const [installing, setInstalling] = useState<string | null>(null);
+  const page = `${organizationId}/${slug}`;
   const [showLicense, setShowLicense] = useState(false);
   const enabled = Boolean(token && organizationId && slug);
 
@@ -52,6 +54,7 @@ export function HubAppPage() {
       >
         MeteorHub
       </Link>
+      {app.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
       {app.isError && (
         <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
           Could not load this app.
@@ -73,7 +76,7 @@ export function HubAppPage() {
                 Edit files
               </Link>
             )}
-            {canInstall && <Button onClick={() => setInstalling(true)}>Install</Button>}
+            {canInstall && <Button onClick={() => setInstalling(page)}>Install</Button>}
           </div>
 
           <dl className="grid gap-3 rounded-lg border border-border bg-card p-5 text-sm sm:grid-cols-2">
@@ -162,13 +165,13 @@ export function HubAppPage() {
             </a>
           </div>
 
-          {installing && token && (
+          {installing === page && token && (
             <HubInstallSheet
               token={token}
               organizationId={organizationId}
               app={detail}
               titles={titles}
-              onClose={() => setInstalling(false)}
+              onClose={() => setInstalling(null)}
             />
           )}
         </>

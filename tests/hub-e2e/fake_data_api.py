@@ -1,18 +1,21 @@
 """A stand-in for the data API's POST /v1/messages (contracts/data-plane-v1.md).
 
 Accepts every message, appends it as one JSON line to /out/messages.jsonl and answers like
-the data API. Standard library only.
+the data API. Of the sign-in it checks only that the token is $EXPECTED_TOKEN.
+Standard library only.
 """
 
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 OUT = "/out/messages.jsonl"
+AUTHORIZATION = f"Bearer {os.environ['EXPECTED_TOKEN']}"
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
-        if self.path != "/v1/messages" or not self.headers.get("Authorization", "").startswith("Bearer "):
+        if self.path != "/v1/messages" or self.headers.get("Authorization") != AUTHORIZATION:
             self.send_response(404 if self.path != "/v1/messages" else 401)
             self.end_headers()
             return

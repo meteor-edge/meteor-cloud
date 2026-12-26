@@ -222,6 +222,7 @@ class ArtifactRepository:
             Artifact.organization_id == artifact.organization_id,
             Artifact.kind == artifact.kind,
             func.lower(Artifact.name) == artifact.name.lower(),
+            Artifact.hub_app.is_(None),
         )
         typed = select(artifact_device_types.c.artifact_id).where(
             artifact_device_types.c.artifact_id == Artifact.id

@@ -338,6 +338,7 @@ class ArtifactService:
             .where(
                 Artifact.organization_id == organization_id,
                 tuple_(Artifact.kind, lower_name).in_([(kind, name.lower()) for kind, name in packages]),
+                Artifact.hub_app.is_(None),
             )
             .group_by(Artifact.kind, lower_name)
         ).all()
@@ -1466,7 +1467,10 @@ class ArtifactService:
             self._discard_object(key)
 
     def _package_versions(self, artifact: Artifact) -> list[Artifact]:
-        """All versions of the artifact (same kind, name case-insensitive), newest first."""
+        """All versions of the artifact (same kind, name case-insensitive), newest first.
+
+        A MeteorHub stack is never a version of an uploaded artifact with the same name.
+        """
         return list(
             self.session.scalars(
                 select(Artifact)
@@ -1474,6 +1478,7 @@ class ArtifactService:
                     Artifact.organization_id == artifact.organization_id,
                     Artifact.kind == artifact.kind,
                     func.lower(Artifact.name) == artifact.name.lower(),
+                    Artifact.hub_app.is_not_distinct_from(artifact.hub_app),
                 )
                 .order_by(Artifact.created_at.desc(), Artifact.version.desc())
             )
@@ -1499,6 +1504,7 @@ class ArtifactService:
                 Artifact.organization_id == organization_id,
                 Artifact.kind == artifact.kind,
                 func.lower(Artifact.name) == artifact.name.lower(),
+                Artifact.hub_app.is_not_distinct_from(artifact.hub_app),
             )
             .order_by(Deployment.created_at.desc(), Device.name)
         ).all()

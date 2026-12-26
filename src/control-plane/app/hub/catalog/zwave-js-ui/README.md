@@ -21,4 +21,5 @@ Open the app's web page from Installed apps (give it a web address when you inst
 
 - Installs the local broker and the MeteorCloud Bridge with it.
 - MeteorHub sets the MQTT and topic settings at every start; change other settings in Z-Wave JS UI as usual.
+- The login for the local broker is in the app's own settings file on the device, because Z-Wave JS UI reads it only there. Treat a copy of its store as a secret.
 - Sending commands to Z-Wave devices from MeteorCloud comes later.

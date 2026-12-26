@@ -8,17 +8,17 @@ The catalog format is in [`app/hub/catalog/README.md`](../../src/control-plane/a
 
 **Software → MeteorHub** lists the apps, with a search and categories, and the hub apps on your devices with their state and any newer version. Open an app to read what it does and what it needs, then **Install**: tick one or more devices (find them by name) or add every device of a group, and the form says right away which devices cannot run the app and why. Those are left out; the others install one after another, and the result names any device that refused. Each step of the install links to its deployment.
 
-An app with its own web page (Node-RED, Home Assistant and others) can get a **web address**, `<app>-<public ID>.<apps domain>`, over the device's secure tunnel ([endpoints](endpoints.md)). **Give it a web address** in the install form is on by default for apps with their own login. Type only the name: each device adds its public ID and the apps domain (a number is added when the name is taken there). The address reaches the app's port on the device through the tunnel, so no port forwarding is needed. An update keeps the address, and turning it off keeps an existing one until you delete it on the Endpoints page.
+An app with its own web page (Node-RED, Home Assistant and others) can get a **web address**, `<app>-<public ID>.<apps domain>`, over the device's secure tunnel ([endpoints](endpoints.md)). **Give it a web address** in the install form is on by default for apps with their own login. Type only the name: each device adds its public ID and the apps domain (a number is added when the name is taken there). The address reaches the app's port on the device through the tunnel, so no port forwarding is needed. The app also answers on that port in the device's own network, with or without an address; its own login is what protects it there, and an app without a login is open to that network. An update keeps the address, and turning it off keeps an existing one until you delete it on the Endpoints page.
 
 When an app has a build per device type (variants), each device gets the build that fits its type's family and board, its architecture and capabilities. The install form names the build, and the installed list shows it.
 
 On the MeteorHub page, each installed app has:
 
-- **Update** when the catalog has a newer version. It keeps the app's settings and passwords. When the new version needs a setting it did not have, use **Settings** instead.
+- **Update** when the catalog has a newer version. It keeps the app's settings (also the defaults it was installed with) and passwords. When the new version needs a setting it did not have, use **Settings** instead.
 - **Settings**, the install form filled in with the current values. A password left empty keeps the one on the device.
-- **Uninstall** (owners and admins), optionally with the app's data. The broker and the bridge go too when no other hub app on the device needs them.
+- **Uninstall** (owners and admins), optionally with its data. The broker and the bridge go too when no other hub app on the device needs them; deleting data then also deletes theirs, with any data not sent to MeteorCloud yet. A volume that another container on the device still uses is kept.
 - **Open** when it has a web address.
-- **Roll back** (owners, admins, developers) when an earlier version (or earlier settings) worked on that device. It installs that version again with the settings and passwords it had then; only the app goes back, not the broker or the bridge. The app's data stays, so an app that changed its data for the newer version may not read it any more.
+- **Roll back** (owners, admins, developers) when an earlier version (or earlier settings) worked on that device. It installs that version again with the settings and passwords it had then; only the app goes back, not the broker or the bridge. The app's data stays, so an app that changed its data for the newer version may not read it any more. The web address stays as it is: if the newer version answers on another port, set the port back on the Endpoints page.
 - Its state, which links to the deployment.
 
 Every hub app is watched after an install or update ([automatic rollback](rollback.md)). When the new version does not come up in time, the device goes back to the version it ran before on its own. The list then shows the version the device runs, "<new version> did not start", the device's reason, and **Roll back**, which makes the earlier version the one the device should run. An app whose `app.toml` has no `health_check` gets one: up within 3 minutes, then healthy for 30 seconds.
@@ -27,7 +27,7 @@ Every hub app is watched after an install or update ([automatic rollback](rollba
 
 **Zigbee2MQTT** and **Z-Wave JS UI** use a USB stick on the device. The install form asks for its path; use `/dev/serial/by-id/…` (run `ls /dev/serial/by-id` on the device) so it stays the same after a restart. The device type must allow that path in its **Host access** settings under Devices, for example `/dev/serial/by-id/*` ([device types](device-types.md)). Otherwise the install is refused with `422 hub_host_access` before anything is deployed.
 
-Each Zigbee device becomes the thing `zigbee:<IEEE address>` and each Z-Wave node `zwave:<node id>`, with a stream per thing under App data. Pair or include devices on the app's own web page (give it a web address), with the password from the install form.
+Each Zigbee device becomes the thing `zigbee:<IEEE address>` and each Z-Wave node `zwave:<node id>`, with a stream per thing under App data. Pair or include devices on the app's own web page (give it a web address), with the password from the install form. A Zigbee group has no address and is named after the group. Node ids belong to one Z-Wave network: a stick with another network continues the streams of the old one's nodes.
 
 ## LoRaWAN (ChirpStack)
 
@@ -35,7 +35,7 @@ Each Zigbee device becomes the thing `zigbee:<IEEE address>` and each Z-Wave nod
 
 ## Node-RED
 
-**Node-RED** gets a login for the user `admin` with the password from the install form, and its own login on the local broker: in an MQTT node use server `mosquitto`, user `${LOCAL_MQTT_USER}` and password `${LOCAL_MQTT_PASSWORD}`. Flows can read every app's topics and write under `nodered/`.
+**Node-RED** gets a login for the user `admin` with the password from the install form, and its own login on the local broker: in an MQTT node use server `mosquitto`, user `${LOCAL_MQTT_USER}` and password `${LOCAL_MQTT_PASSWORD}`. Flows can read every app's topics and write under `nodered/`. The flows' HTTP and WebSocket endpoints ask for the `admin` login too.
 
 ## Home Assistant and Uptime Kuma
 
@@ -60,7 +60,7 @@ Home Assistant refuses requests that come through a proxy (400 Bad Request) unle
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.
 2. Installs the apps it needs first. An app that sends data needs the local broker (`mosquitto`) and the bridge (`meteor-bridge`). A device that already runs the same version keeps them as they are.
-3. Fills in the app's form, renders a Compose stack and deploys it like any other stack. Form passwords and the local broker logins are Deploy secrets, never written into files.
+3. Fills in the app's form, renders a Compose stack and deploys it like any other stack. Form passwords and the local broker logins are Deploy secrets: they are not in the stored stack. On the device, the agent writes them to `.env.meteorcloud` in the app's directory, which only the agent's user and root can read.
 
 The first install in an organization also:
 
@@ -81,11 +81,11 @@ All under `/api/v1/organizations/{org}/hub`:
 | `GET /apps/{slug}` | One app with its README, license and install form |
 | `POST /apps/{slug}/preview` `{"device_ids": [...]}` | Which devices can run it, and why not |
 | `POST /apps/{slug}/install` `{"device_id": "...", "values": {...}, "web": true, "web_name": "home"}` | Install on one device (the console calls it once per device). The answer lists a step per app. `web`, `web_name` (the name part only) and `web_hostname` (the whole address) are optional; give at most one of the last two |
-| `GET /installed?device_id=` | Hub apps on devices, with the newest catalog version, the build (`variant`) and the web address (`url`) |
+| `GET /installed?device_id=` | Hub apps on devices, with the newest catalog version, the build (`variant`), the web address (`url`) and whether its certificate is there (`certificate_status`) |
 | `GET /devices/{device}/apps/{slug}` | One installed app: its settings (no passwords) and which passwords are set |
 | `POST /devices/{device}/apps/{slug}/update` | Install the newest version with the same settings. `422 hub_settings_needed` when it needs a new setting |
 | `POST /devices/{device}/apps/{slug}/rollback` | Install the earlier version that worked on the device again, with its settings and passwords. `422 hub_no_previous_version` after a first install. `GET /installed` gives `previous_version`, and `running_version` plus `last_error` when the device went back on its own |
-| `POST /devices/{device}/apps/{slug}/uninstall` `{"delete_data": false}` | Remove the app, then the broker and bridge if nothing else needs them. Needs a meteorcli that can uninstall |
+| `POST /devices/{device}/apps/{slug}/uninstall` `{"delete_data": false}` | Remove the app, then the broker and bridge if nothing else needs them. `delete_data` deletes the data of all that go, also what the bridge has not sent yet. Needs a meteorcli that can uninstall |
 
 Reading needs `hub.read`. Installing and updating need `hub.install` and `deployment.create` (rolling back also `deployment.rollback`), and a web address `endpoint.create`; uninstalling needs `deployment.uninstall` ([permissions](../authorization/rbac.md)). The audit log has `hub.install`, `hub.update`, `hub.rollback` and `hub.uninstall`.
 
