@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.devices.models import DeviceGroup
 from app.identity.models import User
+from app.rules.models import RuleVersion
 from app.tenancy.models import OrganizationMembership
 from tests.test_rules import INTERNAL, _definition, _device, _org, _rule, _send, _transition
 from tests.test_rules_security import _scoped
@@ -127,6 +129,13 @@ def test_who_may_see_follows_the_devices(client: TestClient, db_session: Session
     assert seen(headers) == [False]
     a = _scoped(client, db_session, org, here, "here2@example.com")
     assert (seen(a), seen(b), seen(headers)) == ([], [False], [False])
+    # Nobody can tell any more whose readings a deleted device added.
+    gone = db_session.scalar(select(RuleVersion).where(RuleVersion.rule_id == uuid.UUID(rule["id"])))
+    gone.definition = {**chosen, "scope": {**chosen["scope"], "device_ids": [str(pumps[1].id), str(uuid.uuid4())]}}
+    db_session.commit()
+    assert (seen(b), seen(headers)) == ([], [False])
+    gone.definition = chosen
+    db_session.commit()
 
     # The engine still has the values of the version before the edit.
     edited = {**chosen, "scope": {"type": "group", "group_id": str(here.id), "combine": "average"}}

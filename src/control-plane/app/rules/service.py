@@ -567,7 +567,7 @@ class RuleService:
         id_ = func.jsonb_array_elements_text(target["device_ids"]).table_valued("value", name="chosen")
         inside = (
             chosen.join(id_, true())
-            .join(Device, Device.id == cast(id_.c.value, UUID(as_uuid=True)))
+            .outerjoin(Device, Device.id == cast(id_.c.value, UUID(as_uuid=True)))  # a deleted one is in no group
             .group_by(RuleVersion.rule_id, RuleVersion.version)
             .having(func.bool_and(func.coalesce(Device.device_group_id.in_(group_ids), false())))
         )

@@ -63,7 +63,7 @@ and there is one alert for all of them. Without it, every device is on its own.
   outcome of the comparisons on it stands.
 - A total of the first few devices would look too low, so a rule first waits until all its devices
   have reported, at most 15 minutes: when it is new, reads another stream or field, no worker ran
-  for 5 minutes (then only reports from after the last evaluation count), or no device had a
+  for 5 minutes (then only reports from after that began count), or no device had a
   value. Another limit does not make it wait.
 - Conditions are evaluated with each value, so a `duration` or a cooldown ends up to 30 seconds late.
 - Without any device in scope the alert resolves (`device_out_of_scope`).

@@ -133,8 +133,9 @@ func (e *Engine) tickCombined(ctx context.Context, rs *RuleSet, r *Rule, st *sta
 	if st.Retired() || st.MemberSource != r.source {
 		st.WarmUntil, st.WarmFrom = now.Add(CombineFresh), time.Time{}
 	} else if now.Sub(st.LastEvaluated) > combineGap {
-		// Values from before the gap do not show that a device is back.
-		st.WarmUntil, st.WarmFrom = now.Add(CombineFresh), st.LastEvaluated
+		// Values from before the gap do not show that a device is back. It can have begun
+		// just before the next evaluation.
+		st.WarmUntil, st.WarmFrom = now.Add(CombineFresh), st.LastEvaluated.Add(CombineEvery)
 	}
 	if st.MemberSource != r.source {
 		st.MemberSource = r.source

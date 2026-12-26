@@ -263,6 +263,7 @@ func TestCombinedSumHasNoInfinity(t *testing.T) {
 func TestCombinedWaitsForReportsFromAfterAGap(t *testing.T) {
 	h := start(t, totalPower)
 	h.every(0, 3*time.Minute, map[string]float64{"dev-a": 60, "dev-b": 60})
+	h.send("dev-b", 3*time.Minute+20*time.Second, `{"power_kw":60}`) // the worker stops right after
 	h.send("dev-a", 9*time.Minute, `{"power_kw":10}`)
 	h.advance(9 * time.Minute)
 	h.every(10*time.Minute, 11*time.Minute, map[string]float64{"dev-a": 10})
