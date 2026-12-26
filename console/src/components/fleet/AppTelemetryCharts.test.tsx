@@ -489,6 +489,32 @@ describe("adding a chart to a dashboard", () => {
     );
   });
 
+  it("stays open while it saves, and a second try after a lost answer adds no second panel", async () => {
+    vi.mocked(dashboardsApi.listDashboards).mockResolvedValue([
+      { id: "dash-1", name: "Energy", panel_count: 1, updated_at: start, updated_by_name: null },
+    ]);
+    let stored = dashboard;
+    let lose: (error: Error) => void = () => {};
+    vi.mocked(dashboardsApi.getDashboard).mockImplementation(async () => stored);
+    vi.mocked(dashboardsApi.updateDashboard).mockImplementation((_token, _org, _id, body) => {
+      stored = { ...stored, ...body, version: 4 };
+      return new Promise((_, reject) => (lose = reject));
+    });
+    renderCharts(true);
+    await add();
+    fireEvent.click(await screen.findByRole("radio", { name: /Energy/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(dashboardsApi.updateDashboard).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    lose(new Error("connection lost"));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("link", { name: "Open dashboard" })).toBeInTheDocument();
+    expect(dashboardsApi.updateDashboard).toHaveBeenCalledTimes(1);
+  });
+
   it("makes a new dashboard when there is none", async () => {
     vi.mocked(dashboardsApi.listDashboards).mockResolvedValue([]);
     vi.mocked(dashboardsApi.createDashboard).mockResolvedValue(dashboard);
