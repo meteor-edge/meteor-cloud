@@ -48,6 +48,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.models import Base
 from app.core.security import hash_password
+from app.dashboards import models as _dashboard_models  # noqa: F401
 from app.deployments import models as _deployment_models  # noqa: F401
 from app.deployments import software_models as _software_models  # noqa: F401
 from app.devices import models as _fleet_models  # noqa: F401

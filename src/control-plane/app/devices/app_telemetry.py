@@ -140,8 +140,13 @@ def parse_fields(raw: str) -> list[str]:
     return fields
 
 
+def valid_app_stream(stream: str) -> bool:
+    """A stream name applications may use: well formed, and not one of the platform's."""
+    return len(stream) <= 128 and bool(STREAM.fullmatch(stream)) and stream.split(".")[0] != "meteor"
+
+
 def _check_stream(stream: str) -> None:
-    if len(stream) > 128 or not STREAM.fullmatch(stream) or stream == "meteor" or stream.startswith("meteor."):
+    if not valid_app_stream(stream):
         raise AppError("invalid_stream", f"{stream!r} is not an application stream.", status_code=422)
 
 

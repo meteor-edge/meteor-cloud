@@ -26,6 +26,7 @@ How to use the product day to day.
 | Roles and access | [Authorization (RBAC)](authorization/rbac.md) |
 | Who did what (audit trail) | [Audit log](audit-log.md) |
 | Meteora, the AI assistant in the console: provider, key, limits | [AI assistant](assistant.md) |
+| Dashboards from device and app metrics | [Dashboards](dashboards.md) |
 | Alerting rules, alerts, silences, webhooks | [Rules and alerts](rules.md) |
 | Device types and groups | [Device types and groups](fleet/device-types.md) |
 | Admin-initiated enroll | [Registration tokens](fleet/registration-tokens.md) · [Device registration](fleet/device-registration.md) |
