@@ -91,11 +91,17 @@ def list_metrics(
     service: DashboardSvc,
     search: Annotated[str, Query(max_length=200)] = "",
     device_id: uuid.UUID | None = None,
+    device_group_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> MetricList:
     """Numbers the organization's devices and apps reported in the last 30 days, to pick from."""
     return service.list_metrics(
-        actor=current_user, organization_id=organization_id, search=search, device_id=device_id, limit=limit
+        actor=current_user,
+        organization_id=organization_id,
+        search=search,
+        device_id=device_id,
+        device_group_id=device_group_id,
+        limit=limit,
     )
 
 

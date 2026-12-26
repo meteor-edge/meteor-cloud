@@ -19,6 +19,8 @@ MAX_WINDOW = timedelta(days=3660)  # of a chosen range
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 PanelType = Literal["line", "number", "table"]
+# How several devices become one value.
+Aggregate = Literal["average", "highest", "lowest", "total"]
 
 
 class _Strict(BaseModel):
@@ -51,7 +53,8 @@ class MetricRef(_Strict):
 
 
 class PanelDevices(_Strict):
-    """Which devices a panel covers. ``dashboard`` is the one chosen at the top of the page."""
+    """Which devices a panel covers. ``dashboard`` is what is chosen at the top of the page: a device,
+    a group or all devices."""
 
     mode: Literal["dashboard", "devices", "group", "all"] = "dashboard"
     device_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_PANEL_DEVICES)
@@ -74,8 +77,11 @@ class Panel(_Strict):
     type: PanelType = "line"
     metrics: list[MetricRef] = Field(min_length=1, max_length=MAX_PANEL_METRICS)
     devices: PanelDevices = Field(default_factory=PanelDevices)
-    # line: one line for all devices (their average) instead of one line each.
+    # line: one line for all devices instead of one line each. A panel that follows the
+    # dashboard is always one line for a group, unless the person asks for each device.
     combine: bool = False
+    # What that line and a number say of several devices. None: what suits the metric.
+    aggregate: Aggregate | None = None
     # table: which device comes first, by the first metric.
     sort: Literal["highest", "lowest"] = "highest"
     # None: the unit guessed from the metric's name.
@@ -93,7 +99,16 @@ class Panel(_Strict):
 class DashboardCreate(_Strict):
     name: Name
     panels: list[Panel] = Field(default_factory=list, max_length=MAX_PANELS)
+    # What the dashboard opens on: a device, a group or all devices.
     default_device_id: uuid.UUID | None = None
+    default_device_group_id: uuid.UUID | None = None
+    default_all_devices: bool = False
+
+    @model_validator(mode="after")
+    def _one_default(self) -> DashboardCreate:
+        if (self.default_device_id, self.default_device_group_id).count(None) + (not self.default_all_devices) < 2:
+            raise ValueError("a dashboard opens on a device, a group or all devices, not several of them")
+        return self
 
     @model_validator(mode="after")
     def _unique_panels(self) -> DashboardCreate:
@@ -123,6 +138,8 @@ class DashboardResponse(BaseModel):
     name: str
     panels: list[Panel]
     default_device_id: uuid.UUID | None
+    default_device_group_id: uuid.UUID | None
+    default_all_devices: bool
     version: int
     created_at: datetime
     updated_at: datetime
@@ -148,14 +165,25 @@ class MetricList(BaseModel):
 
 
 class PanelDataRequest(_Strict):
-    """A panel, saved or still being edited, and the device chosen on the dashboard."""
+    """A panel, saved or still being edited, and what is chosen on the dashboard."""
 
     panel: Panel
+    # For a panel that follows the dashboard: one of these.
     device_id: uuid.UUID | None = None
+    device_group_id: uuid.UUID | None = None
+    all_devices: bool = False
+    # How to show several devices, instead of what the panel says.
+    show: Aggregate | Literal["each"] | None = None
     # Either a range that ends now, or a start and an end. Neither: the last 24 hours.
     range: TelemetryRange | None = None
     start: AwareDatetime | None = None
     end: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def _one_choice(self) -> PanelDataRequest:
+        if (self.device_id, self.device_group_id).count(None) + (not self.all_devices) < 2:
+            raise ValueError("send one of device_id, device_group_id and all_devices")
+        return self
 
     @model_validator(mode="after")
     def _one_window(self) -> PanelDataRequest:
@@ -181,10 +209,20 @@ class MetricRetention(BaseModel):
     app_days: int | None
 
 
+class PanelDevice(BaseModel):
+    device_id: uuid.UUID
+    device_name: str
+    value: float
+
+
 class PanelMetric(BaseModel):
     label: str
     unit: str
     application_name: str
+    # Several devices as one: how, and the devices with the highest and the lowest newest value.
+    aggregate: Aggregate | None = None
+    highest: PanelDevice | None = None
+    lowest: PanelDevice | None = None
 
 
 class PanelSeries(BaseModel):
@@ -225,5 +263,5 @@ class PanelData(BaseModel):
     devices_reporting: int
     devices_shown: int
     series: list[PanelSeries] = Field(default_factory=list)  # line, and the trend of number
-    value: PanelValue | None = None  # number: the newest value, or the devices' average
+    value: PanelValue | None = None  # number: the newest value, or the devices' combined
     rows: list[PanelRow] = Field(default_factory=list)  # table

@@ -17,6 +17,7 @@ export function MetricPicker({
   onChange,
   max,
   deviceId,
+  groupId,
 }: {
   token: string;
   organizationId: string;
@@ -25,12 +26,14 @@ export function MetricPicker({
   max: number;
   /** Only what this device reports. */
   deviceId?: string | null;
+  /** Only what devices of this group report. */
+  groupId?: string | null;
 }) {
   const [search, setSearch] = useState("");
   const term = useDebounced(search.trim(), 250);
   const query = useQuery({
-    queryKey: ["dashboard-metrics", organizationId, token, term, deviceId ?? null],
-    queryFn: () => listMetrics(token, organizationId, { search: term, deviceId }),
+    queryKey: ["dashboard-metrics", organizationId, token, term, deviceId ?? null, groupId ?? null],
+    queryFn: () => listMetrics(token, organizationId, { search: term, deviceId, groupId }),
     placeholderData: (previous) => previous,
     retry: (count, error) => !(error instanceof ApiError) && count < 1,
   });

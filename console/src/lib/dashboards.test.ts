@@ -17,7 +17,16 @@ const data = (over: Partial<PanelData>): PanelData => ({
   start: "2026-12-24T12:00:00Z",
   end: "2026-12-25T12:00:00Z",
   bucket_seconds: 300,
-  metrics: [{ label: "Temperature", unit: "°C", application_name: "Heating" }],
+  metrics: [
+    {
+      label: "Temperature",
+      unit: "°C",
+      application_name: "Heating",
+      aggregate: null,
+      highest: null,
+      lowest: null,
+    },
+  ],
   devices_total: 2,
   devices_reporting: 2,
   devices_shown: 2,
@@ -47,9 +56,30 @@ describe("chartGroups", () => {
     const groups = chartGroups(
       data({
         metrics: [
-          { label: "Temperature", unit: "°C", application_name: "" },
-          { label: "Speed", unit: "rpm", application_name: "" },
-          { label: "Outside", unit: "°C", application_name: "" },
+          {
+            label: "Temperature",
+            unit: "°C",
+            application_name: "",
+            aggregate: null,
+            highest: null,
+            lowest: null,
+          },
+          {
+            label: "Speed",
+            unit: "rpm",
+            application_name: "",
+            aggregate: null,
+            highest: null,
+            lowest: null,
+          },
+          {
+            label: "Outside",
+            unit: "°C",
+            application_name: "",
+            aggregate: null,
+            highest: null,
+            lowest: null,
+          },
         ],
         series: [
           line(0, "pump-1", point(20)),
@@ -68,8 +98,22 @@ describe("chartGroups", () => {
     const [group] = chartGroups(
       data({
         metrics: [
-          { label: "Inside", unit: "°C", application_name: "" },
-          { label: "Outside", unit: "°C", application_name: "" },
+          {
+            label: "Inside",
+            unit: "°C",
+            application_name: "",
+            aggregate: null,
+            highest: null,
+            lowest: null,
+          },
+          {
+            label: "Outside",
+            unit: "°C",
+            application_name: "",
+            aggregate: null,
+            highest: null,
+            lowest: null,
+          },
         ],
         series: [line(0, "a", point(1)), line(1, "b", point(2))],
       }),

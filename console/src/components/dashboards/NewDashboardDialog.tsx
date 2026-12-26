@@ -6,24 +6,25 @@ import { useNavigate } from "react-router-dom";
 import { createDashboard, listMetrics, type MetricRef } from "@/api/dashboards";
 import { listDevices } from "@/api/fleet";
 import { ApiError } from "@/api/http";
-import { DevicePicker } from "@/components/fleet/DevicePicker";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { deviceHealthPanels, MAX_PANELS, panelsFor } from "@/lib/dashboards";
+import { isChosen, scopeDefaults, type DashboardScope } from "@/lib/dashboardScope";
+import { deviceHealthPanels, groupPanels, MAX_PANELS, panelsFor } from "@/lib/dashboards";
 import { cn } from "@/lib/utils";
 import { errorText } from "@/pages/rules/shared";
 
 import { MetricPicker } from "./MetricPicker";
+import { ScopePicker } from "./ScopePicker";
 
-type Start = "device" | "health" | "empty";
+type Start = "devices" | "health" | "empty";
 
 const STARTS: { id: Start; label: string; hint: string; icon: typeof Router }[] = [
   {
-    id: "device",
-    label: "From a device",
-    hint: "Pick from what a device reports. Works for your other devices too.",
+    id: "devices",
+    label: "From my devices",
+    hint: "Pick from what one device or a group reports.",
     icon: Router,
   },
   {
@@ -51,15 +52,17 @@ export function NewDashboardDialog({
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [start, setStart] = useState<Start>("device");
+  const [start, setStart] = useState<Start>("devices");
   const [name, setName] = useState<string | null>(null);
-  const [deviceId, setDeviceId] = useState(initialDeviceId);
-  // null: what we suggest for the device.
+  const [scope, setScope] = useState<DashboardScope>({ mode: "device", id: initialDeviceId });
+  const deviceId = scope.mode === "device" ? scope.id : null;
+  const groupId = scope.mode === "group" ? scope.id : null;
+  // null: what we suggest for the devices.
   const [picked, setPicked] = useState<MetricRef[] | null>(null);
   const reported = useQuery({
-    queryKey: ["dashboard-metrics", organizationId, token, "", deviceId],
-    queryFn: () => listMetrics(token, organizationId, { search: "", deviceId: deviceId }),
-    enabled: start === "device" && Boolean(deviceId),
+    queryKey: ["dashboard-metrics", organizationId, token, "", deviceId, groupId],
+    queryFn: () => listMetrics(token, organizationId, { search: "", deviceId, groupId }),
+    enabled: start === "devices" && isChosen(scope),
     retry: (count, error) => !(error instanceof ApiError) && count < 1,
   });
   // What apps send is why people come here; the device's own readings have a page already.
@@ -72,7 +75,7 @@ export function NewDashboardDialog({
   const defaultName =
     start === "health"
       ? "Device health"
-      : start === "device"
+      : start === "devices"
         ? ([...new Set(suggested.map((m) => m.application_name).filter(Boolean))][0] ?? "")
         : "";
   const value = name ?? defaultName;
@@ -87,8 +90,16 @@ export function NewDashboardDialog({
       return createDashboard(token, organizationId, {
         name: value.trim(),
         panels:
-          start === "health" ? deviceHealthPanels() : start === "device" ? panelsFor(metrics) : [],
-        default_device_id: start === "device" ? deviceId : (first?.items[0]?.id ?? null),
+          start === "health"
+            ? deviceHealthPanels()
+            : start !== "devices"
+              ? []
+              : scope.mode === "device"
+                ? panelsFor(metrics)
+                : groupPanels(metrics),
+        ...scopeDefaults(
+          start === "devices" ? scope : { mode: "device", id: first?.items[0]?.id ?? null },
+        ),
       });
     },
     onSuccess: (dashboard) => {
@@ -98,7 +109,8 @@ export function NewDashboardDialog({
       );
     },
   });
-  const ready = value.trim() !== "" && (start !== "device" || (deviceId && metrics.length > 0));
+  const ready =
+    value.trim() !== "" && (start !== "devices" || (isChosen(scope) && metrics.length > 0));
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -128,33 +140,38 @@ export function NewDashboardDialog({
           ))}
         </div>
 
-        {start === "device" && (
+        {start === "devices" && (
           <>
             <div>
-              <p className="mb-2 text-sm font-medium">Device</p>
-              <DevicePicker
+              <p className="mb-2 text-sm font-medium">For</p>
+              <ScopePicker
                 token={token}
                 organizationId={organizationId}
-                label="Device to start from"
-                single
-                value={deviceId ? [deviceId] : []}
-                onChange={(ids) => {
-                  setDeviceId(ids[0] ?? null);
+                label="Devices to start from"
+                value={scope}
+                onChange={(next) => {
+                  setScope(next);
                   setPicked(null);
                 }}
-                listClassName="max-h-48"
               />
+              <p className="mt-2 text-xs text-muted-foreground">
+                {scope.mode === "device"
+                  ? "You can switch to another device or a group at any time."
+                  : "Starts with a table of the devices with the highest values, then the group as one."}
+              </p>
             </div>
-            {deviceId && (
+            {isChosen(scope) && (
               <div>
                 <p className="mb-2 text-sm font-medium">Metrics, one panel each</p>
                 <MetricPicker
-                  key={deviceId}
+                  key={deviceId ?? groupId ?? "all"}
                   token={token}
                   organizationId={organizationId}
                   deviceId={deviceId}
+                  groupId={groupId}
                   value={metrics}
-                  max={MAX_PANELS}
+                  // A group's dashboard starts with a table.
+                  max={scope.mode === "device" ? MAX_PANELS : MAX_PANELS - 1}
                   onChange={setPicked}
                 />
               </div>

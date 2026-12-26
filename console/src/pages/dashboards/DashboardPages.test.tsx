@@ -28,6 +28,9 @@ vi.mock("@/api/dashboards", () => ({
   })),
   getPanelData: vi.fn(),
 }));
+vi.mock("@/api/fleet/deviceGroups", () => ({
+  listDeviceGroups: vi.fn(async () => [{ id: "g-1", name: "Line 1" }]),
+}));
 vi.mock("@/api/fleet", () => ({
   listDevices: vi.fn(async () => ({
     items: [
@@ -51,6 +54,7 @@ const panel = (over: Partial<api.Panel> = {}): api.Panel => ({
   metrics: [{ source: "app", application_id: "app-1", stream: "heating.metrics", name: "temp" }],
   devices: { mode: "dashboard", device_ids: [], device_group_id: null },
   combine: false,
+  aggregate: null,
   sort: "highest",
   unit: null,
   width: 1,
@@ -63,6 +67,8 @@ const dashboard = (over: Partial<api.Dashboard> = {}): api.Dashboard => ({
   name: "Heating",
   panels: [panel()],
   default_device_id: "dev-1",
+  default_device_group_id: null,
+  default_all_devices: false,
   version: 1,
   created_at: "2026-12-25T10:00:00Z",
   updated_at: "2026-12-25T10:00:00Z",
@@ -74,7 +80,16 @@ const panelData = (over: Partial<api.PanelData> = {}): api.PanelData => ({
   start: "2026-12-24T12:00:00Z",
   end: "2026-12-25T12:00:00Z",
   bucket_seconds: 300,
-  metrics: [{ label: "Temp", unit: "°C", application_name: "Heating app" }],
+  metrics: [
+    {
+      label: "Temp",
+      unit: "°C",
+      application_name: "Heating app",
+      aggregate: null,
+      highest: null,
+      lowest: null,
+    },
+  ],
   devices_total: 1,
   devices_reporting: 1,
   devices_shown: 1,
@@ -229,7 +244,7 @@ describe("DashboardPage", () => {
 
   it("asks for a device when none is chosen, and does not load the panel", async () => {
     open(`${path}?device=`);
-    expect(await screen.findByText(/Choose a device at the top/)).toBeInTheDocument();
+    expect(await screen.findByText(/Choose a device or a group at the top/)).toBeInTheDocument();
     expect(api.getPanelData).not.toHaveBeenCalled();
   });
 
@@ -241,11 +256,11 @@ describe("DashboardPage", () => {
     );
     open(path);
     await screen.findByRole("region", { name: "Temp" });
-    expect(screen.queryByText("Device")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup", { name: /dashboard shows/ })).not.toBeInTheDocument();
     expect(api.getPanelData).toHaveBeenCalledWith(
       "test-token",
       "org-1",
-      expect.objectContaining({ device_id: null }),
+      expect.not.objectContaining({ device_id: expect.anything() }),
     );
   });
 
@@ -286,6 +301,16 @@ describe("DashboardPage", () => {
     vi.mocked(api.getPanelData).mockResolvedValue(
       panelData({
         value: { value: 21.5, at: new Date().toISOString() },
+        metrics: [
+          {
+            label: "Temp",
+            unit: "°C",
+            application_name: "",
+            aggregate: "average",
+            highest: null,
+            lowest: null,
+          },
+        ],
         devices_total: 3,
         devices_reporting: 3,
         devices_shown: 3,
@@ -294,6 +319,77 @@ describe("DashboardPage", () => {
     open(path);
     expect(await screen.findByText("21.5 °C", { selector: "span.text-4xl" })).toBeInTheDocument();
     expect(screen.getByText("Average of 3 devices")).toBeInTheDocument();
+  });
+
+  it("shows a group as one, and leads to the devices that stand out", async () => {
+    vi.mocked(api.getPanelData).mockResolvedValue(
+      panelData({
+        metrics: [
+          {
+            label: "Power",
+            unit: "kW",
+            application_name: "",
+            aggregate: "total",
+            highest: { device_id: "dev-2", device_name: "pump-2", value: 7 },
+            lowest: { device_id: "dev-1", device_name: "pump-1", value: 1.5 },
+          },
+        ],
+        devices_total: 12,
+        devices_reporting: 12,
+        devices_shown: 12,
+      }),
+    );
+    open(`${path}?device=dev-1`);
+    fireEvent.click(await screen.findByRole("radio", { name: "Device group" }));
+    expect(await screen.findByText(/Choose a device or a group at the top/)).toBeInTheDocument();
+    await screen.findByRole("option", { name: "Line 1" });
+    fireEvent.change(screen.getByRole("combobox", { name: /group/ }), { target: { value: "g-1" } });
+    expect(screen.getByLabelText("address")).toHaveTextContent("?group=g-1");
+    await waitFor(() =>
+      expect(api.getPanelData).toHaveBeenLastCalledWith("test-token", "org-1", {
+        panel: panel(),
+        device_group_id: "g-1",
+        range: "24h",
+      }),
+    );
+    expect(await screen.findByText("Total of 12 devices")).toBeInTheDocument();
+    // An alert watches each device, so it starts above the highest one, not above the total.
+    expect(screen.getByRole("link", { name: /Create alert/ })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/%3Agt%3A7$/),
+    );
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Show" }), {
+      target: { value: "lowest" },
+    });
+    await waitFor(() =>
+      expect(api.getPanelData).toHaveBeenLastCalledWith(
+        "test-token",
+        "org-1",
+        expect.objectContaining({ device_group_id: "g-1", show: "lowest" }),
+      ),
+    );
+    // The same dashboard for the device at the top of the group.
+    fireEvent.click(await screen.findByRole("link", { name: "pump-2" }));
+    expect(screen.getByLabelText("address")).toHaveTextContent("device=dev-2");
+    expect(screen.getByLabelText("address")).not.toHaveTextContent("group=");
+    expect(screen.getByRole("radio", { name: "One device" })).toBeChecked();
+    expect(screen.queryByRole("combobox", { name: "Show" })).not.toBeInTheDocument();
+  });
+
+  it("opens on what the dashboard was saved with", async () => {
+    vi.mocked(api.getDashboard).mockResolvedValue(
+      dashboard({ default_device_id: null, default_all_devices: true }),
+    );
+    open(`${path}?show=each`);
+    await waitFor(() =>
+      expect(api.getPanelData).toHaveBeenCalledWith(
+        "test-token",
+        "org-1",
+        expect.objectContaining({ all_devices: true, show: "each" }),
+      ),
+    );
+    expect(screen.getByRole("radio", { name: "All devices" })).toBeChecked();
   });
 
   it("one broken panel does not take the others down", async () => {

@@ -141,7 +141,7 @@ POST /internal/v1/organizations/{org}/metrics/latest
 {"device_ids": ["<uuid>"], "metrics": [...], "since": "..."}
 ```
 
-- `query` answers one series per metric and device that has data, at most 20 (devices times metrics). With `combine` it answers one series per metric over all devices: `avg` is the mean of the devices' averages, so a device that reports more often does not count more, and `min` and `max` are the lowest and highest value of any device.
+- `query` answers one series per metric and device that has data, at most 20 (devices times metrics). With `combine` it answers one series per metric over all devices: `avg` is the mean of the devices' averages, so a device that reports more often does not count more, and `min` and `max` are the lowest and highest value of any device, and `devices` is how many devices the bucket covers (`avg` times `devices` is their total). A device without values in a bucket counts with its last ones for up to an hour, at least one bucket; `count` holds only what was reported.
 - `latest` answers the newest value of each metric on each device from `metric_latest`, leaving out values older than `since`. Its cost depends on the number of devices, not on the range. With `until` it answers the newest value before that time from the history; a device reading more than two days before `until` is the average of its last hour.
 - Per-minute device metrics are deleted before their hourly summaries (`DATAPLANE_RETENTION_METRICS_DAYS`, `DATAPLANE_RETENTION_METRICS_1H_DAYS`). A `query` that starts before the minutes that are kept gets buckets of whole hours.
 - `GET /internal/v1/metrics/retention` answers how many days are kept: `{"device_days": 730, "device_minute_days": 30, "app_days": 90}`, 0 for forever.
