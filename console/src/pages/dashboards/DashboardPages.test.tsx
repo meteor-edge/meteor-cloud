@@ -85,6 +85,7 @@ const panelData = (over: Partial<api.PanelData> = {}): api.PanelData => ({
       label: "Temp",
       unit: "°C",
       application_name: "Heating app",
+      devices: 1,
       aggregate: null,
       highest: null,
       lowest: null,
@@ -341,6 +342,7 @@ describe("DashboardPage", () => {
             label: "Temp",
             unit: "°C",
             application_name: "",
+            devices: 3,
             aggregate: "average",
             highest: null,
             lowest: null,
@@ -356,6 +358,25 @@ describe("DashboardPage", () => {
     expect(screen.getByText("Average of 3 devices")).toBeInTheDocument();
   });
 
+  it("counts the devices of each metric by itself", async () => {
+    const [metric] = panelData({}).metrics;
+    vi.mocked(api.getPanelData).mockResolvedValue(
+      panelData({
+        metrics: [
+          { ...metric, label: "Power", aggregate: "total", devices: 1 },
+          { ...metric, label: "Energy", aggregate: "total", devices: 2 },
+        ],
+        devices_total: 2,
+        devices_reporting: 2,
+        devices_shown: 2,
+      }),
+    );
+    open(path);
+    expect(
+      await screen.findByText(/Power: Total of 1 device · Energy: Total of 2 devices/),
+    ).toBeInTheDocument();
+  });
+
   it("shows a group as one, and leads to the devices that stand out", async () => {
     vi.mocked(api.getPanelData).mockResolvedValue(
       panelData({
@@ -364,6 +385,7 @@ describe("DashboardPage", () => {
             label: "Power",
             unit: "kW",
             application_name: "",
+            devices: 12,
             aggregate: "total",
             highest: { device_id: "dev-2", device_name: "pump-2", value: 7 },
             lowest: { device_id: "dev-1", device_name: "pump-1", value: 1.5 },

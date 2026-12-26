@@ -127,7 +127,14 @@ function Coverage({ panel, data }: { panel: Panel; data: PanelData }) {
     );
   } else if (combined.length > 0) {
     // Panels with several metrics name each line instead.
-    if (same) parts.push(combinedName(combined[0].aggregate, data.devices_reporting));
+    if (same) {
+      const alike = new Set(combined.map((m) => m.devices)).size === 1;
+      parts.push(
+        ...(alike
+          ? [combinedName(combined[0])]
+          : combined.map((m) => `${m.label}: ${combinedName(m)}`)),
+      );
+    }
     if (panel.type === "line" && data.series.length === 1 && combined[0].aggregate === "average") {
       parts.push("The band runs from the lowest to the highest");
     }

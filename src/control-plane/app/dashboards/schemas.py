@@ -218,9 +218,10 @@ class PanelDevice(BaseModel):
 class PanelMetric(BaseModel):
     label: str
     unit: str
-    # The same, also when the panel shows no unit: what may be added up or share an axis.
+    # What the name says, whatever the panel shows: decides what may be added up or share an axis.
     base_unit: str = ""
     application_name: str
+    devices: int = 0  # with a value of this metric
     # Several devices as one: how, and the devices with the highest and the lowest newest value.
     aggregate: Aggregate | None = None
     highest: PanelDevice | None = None

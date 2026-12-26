@@ -129,6 +129,7 @@ beforeEach(() => {
         label: "Metric",
         unit: "",
         application_name: "",
+        devices: 0,
         aggregate: null,
         highest: null,
         lowest: null,

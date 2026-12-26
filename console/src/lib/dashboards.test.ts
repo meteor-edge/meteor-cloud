@@ -22,6 +22,7 @@ const data = (over: Partial<PanelData>): PanelData => ({
       label: "Temperature",
       unit: "°C",
       application_name: "Heating",
+      devices: 2,
       aggregate: null,
       highest: null,
       lowest: null,
@@ -60,6 +61,7 @@ describe("chartGroups", () => {
             label: "Temperature",
             unit: "°C",
             application_name: "",
+            devices: 2,
             aggregate: null,
             highest: null,
             lowest: null,
@@ -68,6 +70,7 @@ describe("chartGroups", () => {
             label: "Speed",
             unit: "rpm",
             application_name: "",
+            devices: 2,
             aggregate: null,
             highest: null,
             lowest: null,
@@ -76,6 +79,7 @@ describe("chartGroups", () => {
             label: "Outside",
             unit: "°C",
             application_name: "",
+            devices: 2,
             aggregate: null,
             highest: null,
             lowest: null,
@@ -102,6 +106,7 @@ describe("chartGroups", () => {
             label: "Inside",
             unit: "°C",
             application_name: "",
+            devices: 2,
             aggregate: null,
             highest: null,
             lowest: null,
@@ -110,6 +115,7 @@ describe("chartGroups", () => {
             label: "Outside",
             unit: "°C",
             application_name: "",
+            devices: 2,
             aggregate: null,
             highest: null,
             lowest: null,
@@ -153,7 +159,7 @@ describe("panelCsv", () => {
   it("writes a row per point and guards against formulas", () => {
     const csv = panelCsv(data({ series: [line(0, "=cmd,1", point(1, 0, 2))] }));
     expect(csv).toBe(
-      "time,device,metric,average,lowest,highest\r\n" +
+      "time,device,metric,value,lowest,highest\r\n" +
         '2026-12-25T10:00:00Z,"\'=cmd,1",Temperature (°C),1,0,2\r\n',
     );
   });
@@ -161,11 +167,26 @@ describe("panelCsv", () => {
   it("writes the value of a number panel, also without a trend", () => {
     const value = { value: 21.5, at: "2026-12-25T11:59:00Z" };
     expect(panelCsv(data({ value }))).toBe(
-      "time,device,metric,average,lowest,highest\r\n" +
+      "time,device,metric,value,lowest,highest\r\n" +
         "2026-12-25T11:59:00Z,,Temperature (°C),21.5,,\r\n",
     );
     const trend = panelCsv(data({ value, series: [line(0, "pump-1", point(1, 0, 2))] }));
     expect(trend.split("\r\n")[2]).toBe("2026-12-25T11:59:00Z,pump-1,Temperature (°C),21.5,,");
+  });
+
+  it("counts the devices of each metric by itself", () => {
+    const metric = { ...data({}).metrics[0], aggregate: "total" as const, unit: "" };
+    const csv = panelCsv(
+      data({
+        metrics: [
+          { ...metric, label: "Power", devices: 1 },
+          { ...metric, label: "Energy", devices: 2 },
+        ],
+        series: [line(0, null, point(5)), line(1, null, point(9))],
+      }),
+    );
+    expect(csv).toContain(",Total of 1 device,Power,");
+    expect(csv).toContain(",Total of 2 devices,Energy,");
   });
 
   it("writes a row per device for a table", () => {

@@ -26,8 +26,8 @@ const AGGREGATES: Record<Aggregate, string> = {
 };
 
 /** "Total of 12 devices" */
-export const combinedName = (aggregate: Aggregate | null, devices: number) =>
-  `${AGGREGATES[aggregate ?? "average"]} of ${devices} devices`;
+export const combinedName = ({ aggregate, devices }: Pick<PanelMetric, "aggregate" | "devices">) =>
+  `${AGGREGATES[aggregate ?? "average"]} of ${devices} ${devices === 1 ? "device" : "devices"}`;
 
 /** Lines that share a unit, so they can share an axis. */
 export type ChartGroup = { unit: string; label: string; lines: ChartLine[] };
@@ -51,7 +51,7 @@ export function chartGroups(data: PanelData): ChartGroup[] {
   const groups = new Map<string, ChartGroup>();
   data.series.forEach((series, index) => {
     const metric = data.metrics[series.metric];
-    const device = series.device_name || combinedName(metric.aggregate, data.devices_reporting);
+    const device = series.device_name || combinedName(metric);
     const base = metric.base_unit ?? metric.unit;
     const group = groups.get(base) ?? { unit: metric.unit, label: "", lines: [] };
     groups.set(base, group);
@@ -95,7 +95,7 @@ const cell = (value: string | number) => {
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 };
 
-/** What the panel shows, as CSV: averages per time step, or the newest value per device. */
+/** What the panel shows, as CSV: values per time step, or the newest value per device. */
 export function panelCsv(data: PanelData): string {
   const named = (m: PanelMetric) => (m.unit ? `${m.label} (${m.unit})` : m.label);
   const rows: (string | number)[][] = data.rows.length
@@ -107,11 +107,11 @@ export function panelCsv(data: PanelData): string {
         ]),
       ]
     : [
-        ["time", "device", "metric", "average", "lowest", "highest"],
+        ["time", "device", "metric", "value", "lowest", "highest"],
         ...data.series.flatMap((s) =>
           s.points.map((p) => [
             p.t,
-            s.device_name || combinedName(data.metrics[s.metric].aggregate, data.devices_reporting),
+            s.device_name || combinedName(data.metrics[s.metric]),
             named(data.metrics[s.metric]),
             p.avg,
             p.min,
@@ -124,7 +124,7 @@ export function panelCsv(data: PanelData): string {
               [
                 data.value.at,
                 data.metrics[0].aggregate
-                  ? combinedName(data.metrics[0].aggregate, data.devices_reporting)
+                  ? combinedName(data.metrics[0])
                   : (data.series[0]?.device_name ?? ""),
                 named(data.metrics[0]),
                 data.value.value,

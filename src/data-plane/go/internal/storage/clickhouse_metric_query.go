@@ -28,7 +28,7 @@ func (c *ClickHouse) Metrics(ctx context.Context, q MetricsQuery) ([]DeviceSerie
 // metrics is Metrics with the watermark given; zero reads raw rows only.
 func (c *ClickHouse) metrics(ctx context.Context, q MetricsQuery, rolled time.Time) ([]DeviceSeries, error) {
 	width := q.Bucket.Microseconds()
-	firstBucket, held := q.Start.UnixMicro()/width*width, max(1, (holdFor.Microseconds()+width-1)/width)
+	firstBucket, held := q.Start.UnixMicro()/width*width, max(1, holdFor.Microseconds()/width)
 	if q.Combine {
 		// Values from before the window that still count at its start.
 		q.Start = time.UnixMicro(firstBucket - held*width).UTC()

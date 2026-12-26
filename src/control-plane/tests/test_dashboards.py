@@ -268,7 +268,7 @@ def test_line_panel_follows_the_dashboard_device(world: _World) -> None:
     assert world.data({}).json()["error"]["code"] == "device_required"
     body = world.data({}, device_id=device, range="7d").json()
     assert body["bucket_seconds"] == 900 and body["devices_total"] == 1
-    metric = {"label": "CPU usage", "unit": "%", "base_unit": "%", "application_name": ""}
+    metric = {"label": "CPU usage", "unit": "%", "base_unit": "%", "application_name": "", "devices": 1}
     assert body["metrics"] == [{**metric, "aggregate": None, "highest": None, "lowest": None}]
     assert body["series"][0]["device_name"] == "press-1" and body["series"][0]["points"][0]["avg"] == 5.0
     query = world.plane.last("query")
@@ -287,13 +287,14 @@ def test_line_panel_shows_reporting_devices_up_to_the_limit(world: _World) -> No
         {"devices": {"mode": "all"}, "metrics": [CPU, {"source": "device", "name": "memory_percent"}]}
     ).json()
     assert body["devices_shown"] == 4 and len(body["series"]) == 8
-    # Combined, every reporting device counts.
+    # Combined, every reporting device counts, and one that went quiet just before the start may still.
     body = world.data({"devices": {"mode": "all"}, "combine": True}).json()
-    assert body["devices_shown"] == 24 and len(world.plane.last("query")["device_ids"]) == 24
+    assert body["devices_shown"] == 24 and len(world.plane.last("query")["device_ids"]) == 25
     assert body["series"][0]["device_id"] is None
 
 
 POWER = {"source": "device", "name": "power_kw"}
+PLAIN = {"source": "device", "name": "reading"}
 
 
 def test_a_dashboard_shows_a_group_as_one(world: _World) -> None:
@@ -342,6 +343,11 @@ def test_totals_only_where_they_mean_something(world: _World) -> None:
         ("", "kW", "total"),
         ("", "%", "average"),
     ]
+    # So does another text; it counts only where the name says nothing.
+    for metric, unit, expected in ((CPU, "pct", "average"), (POWER, "kW (AC)", "total"), (PLAIN, "°C", "average")):
+        body = world.data({"metrics": [metric], "unit": unit, "aggregate": "total"}, **group).json()
+        assert (body["metrics"][0]["unit"], body["metrics"][0]["aggregate"]) == (unit, expected)
+    assert world.data({"metrics": [POWER], "unit": "kW (AC)"}, **group).json()["metrics"][0]["aggregate"] == "total"
 
 
 def test_too_many_lines_keep_the_devices_that_stand_out(world: _World) -> None:

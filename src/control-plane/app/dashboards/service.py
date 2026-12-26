@@ -424,7 +424,7 @@ class DashboardService:
                 PanelMetric(
                     label=label,
                     unit=unit if panel.unit is None else panel.unit,
-                    base_unit=panel.unit or unit,
+                    base_unit=unit or panel.unit or "",
                     application_name=apps.get(m.application_id, REMOVED_APP) if m.application_id else "",
                 )
             )
@@ -436,6 +436,8 @@ class DashboardService:
         found = self._latest_values(api, organization_id, request, list(names), min(since), end)
         values = [v for v in found if v.device_id in names and v.at >= since[v.metric]]
         reporting = {v.device_id for v in values}
+        for v in values:
+            metrics[v.metric].devices += 1
         data = PanelData(
             range=request.range,
             start=start,
@@ -471,7 +473,8 @@ class DashboardService:
             answer = api.metrics_query(
                 organization_id=organization_id,
                 body={
-                    "device_ids": shown,
+                    # Combined: also those that went quiet just before the start still count there.
+                    "device_ids": list(names) if combine else shown,
                     "metrics": wire,
                     "start": _iso(start),
                     "end": _iso(end),

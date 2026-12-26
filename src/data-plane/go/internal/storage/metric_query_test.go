@@ -186,6 +186,18 @@ func TestClickHouseCombinedHoldsQuietDevices(t *testing.T) {
 			t.Fatalf("%s after the start: %+v, want %d devices", p.Start.Sub(base), p, want)
 		}
 	}
+	// Never longer than an hour, also when the buckets do not divide it: one more of 40 minutes.
+	const width = 40 * time.Minute
+	got, err = QueryMetrics(ctx, ch, MetricsQuery{OrganizationID: org, DeviceIDs: devs[2:], Combine: true, Bucket: width,
+		Metrics: []MetricRef{{Source: MetricSourceApp, ApplicationID: app, Stream: "meter.metrics", Name: "power_kw"}},
+		Start:   base, End: base.Add(4 * time.Hour)})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	points = got[0].Points
+	if last, want := points[len(points)-1].Start, base.Add(115*time.Minute).Truncate(width).Add(width); !last.Equal(want) {
+		t.Fatalf("held until %s, want %s", last, want)
+	}
 }
 
 func TestClickHouseLatestBefore(t *testing.T) {
