@@ -13,13 +13,13 @@ Open the app's web page from Installed apps (give it a web address when you inst
 
 ## MQTT on the local network
 
-**Open MQTT to the local network** (on unless you switch it off in the install form) lets other devices and tools use Zigbee2MQTT without a login:
+Choose **Open, without a login** at **MQTT on the local network** in the install form or in the app's Settings, and other devices and tools can use Zigbee2MQTT directly:
 
-- MQTT: `<device's address>:1883`; MQTT over WebSocket: `ws://<device's address>:9001`.
-- They read `zigbee2mqtt/#` and `homeassistant/#`, and write `zigbee2mqtt/<name>/set` and `/get`. A Home Assistant elsewhere on the network finds the devices by itself.
-- Pairing, renaming and settings stay on the web page, behind its password.
-- It is not encrypted, and anyone on the network can read the sensors and switch the devices, also locks. Switch it off on a network you share with people you don't trust.
-- Both ports must be free on the device, also when it is switched off.
+- MQTT: `<device's address>:1883`; MQTT over WebSocket: `ws://<device's address>:9001`. Both ports must be free on the device.
+- They read `zigbee2mqtt/#` and `homeassistant/#`, and write `zigbee2mqtt/<name>/set`, `/set/<attribute>` and `/get`. A Home Assistant elsewhere on the network finds the devices by itself.
+- Pairing, renaming, backups and Zigbee2MQTT's own settings stay on the web page, behind its password.
+- Send commands without the retain flag: a retained one can be repeated when the device's broker restarts.
+- It is not encrypted. Anyone who can reach the device, on any of its networks, and any web page opened there can read the sensors and send the devices every command Zigbee2MQTT knows: open a lock, reset a plug. Keep it closed on a network you share with people you don't trust and on a device with a public address.
 
 ## What is tested
 

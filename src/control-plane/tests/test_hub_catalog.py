@@ -222,6 +222,12 @@ def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
             lambda t: t.replace("pattern = '^/dev/", "pattern = '^/"),
             "host device field",
         ),
+        (
+            "zigbee2mqtt",
+            lambda t: t.replace('name = "open-mqtt"\nshow_if = { open_mqtt = "on" }',
+                                'name = "open-mqtt"\nshow_if = { open_mqtt = "yes" }'),
+            "open-mqtt: show_if open_mqtt=yes names no select option",
+        ),
     ],
 )
 def test_catalog_check_refuses_broken_apps(tmp_path: Path, slug: str, edit, problem: str) -> None:
@@ -296,7 +302,7 @@ def test_local_bus_is_content_and_left_out_when_off() -> None:
 @pytest.mark.parametrize(("slug", "target"), [("zigbee2mqtt", "/dev/zigbee"), ("zwave-js-ui", "/dev/zwave")])
 def test_stick_path_from_the_form_becomes_a_device(slug: str, target: str) -> None:
     rendered = _render(slug, {"serial_port": "/dev/ttyACM1", "web_password": "secret-1"})
-    service = rendered.spec["services"][0]
+    (service,) = rendered.spec["services"]
     assert service["devices"] == [f"/dev/ttyACM1:{target}"]
     assert "host_devices" not in service
     # Passwords go to Deploy secrets only: the compose file names them, never holds them.
@@ -310,17 +316,19 @@ def test_stick_path_must_be_a_device(path: str) -> None:
     assert caught.value.field == "serial_port"
 
 
-def test_zigbee2mqtt_opens_mqtt_without_touching_the_devices_broker() -> None:
+def test_zigbee2mqtt_opens_mqtt_only_when_asked() -> None:
     values = {"serial_port": "/dev/ttyACM0", "web_password": "secret-1"}
-    for typed, expected in (({}, "true"), ({"open_mqtt": False}, "false")):
-        rendered = _render("zigbee2mqtt", values | typed)
-        service = rendered.spec["services"][1]
-        assert service["ports"] == ["1883:1883", "9001:9001"]
-        assert service["environment"]["OPEN_MQTT"] == expected
-    rules = rendered.files["open-mqtt.acl"].decode().splitlines()
-    # Without a login nobody pairs devices, changes settings or saves extensions, which are code.
-    assert not [rule for rule in rules if rule.startswith("topic") and "bridge" in rule]
-    assert not [rule for rule in rules if "write" in rule and rule.endswith(("zigbee2mqtt/#", "homeassistant/#"))]
+    # Also what an update of an install from before the choice gets.
+    closed = _render("zigbee2mqtt", values)
+    assert [service["name"] for service in closed.spec["services"]] == ["zigbee2mqtt"] and not closed.files
+    opened = _render("zigbee2mqtt", values | {"open_mqtt": "on"})
+    assert opened.spec["services"][1]["ports"] == ["1883:1883", "9001:9001"]
+    assert "show_if" not in opened.spec["services"][1]
+    rules = opened.files["open-mqtt.acl"].decode().splitlines()
+    # Without a login nobody pairs devices, saves extensions (code), or reads backups with the network key.
+    assert not [rule for rule in rules if rule.startswith("topic write") and "bridge" in rule]
+    assert not [rule for rule in rules if "write" in rule and rule.endswith("/#")]
+    assert "topic deny zigbee2mqtt/bridge/response/#" in rules
     assert "allow_anonymous false" in _render("mosquitto").files["mosquitto.conf"].decode()
 
 

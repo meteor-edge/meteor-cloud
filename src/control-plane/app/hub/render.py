@@ -54,7 +54,7 @@ class RenderedStack:
 
 
 def visible(show_if: dict[str, str], selects: dict[str, Any]) -> bool:
-    """Whether a field or file applies, given the chosen select values."""
+    """Whether a field, file or service applies, given the chosen select values."""
     return all(selects.get(name) == wanted for name, wanted in show_if.items())
 
 
@@ -319,7 +319,11 @@ def render(
     services: list[dict[str, Any]] = []
     secret_env: set[str] = set()
     for service in app.stack.services:
-        item = service.model_dump(exclude_none=True, exclude={"platform_image", "secret_env", "host_devices"})
+        if not visible(service.show_if, selected(app, values)):
+            continue
+        item = service.model_dump(
+            exclude_none=True, exclude={"platform_image", "secret_env", "host_devices", "show_if"}
+        )
         for host_device in service.host_devices:
             path = values.get(host_device.field)
             if path:

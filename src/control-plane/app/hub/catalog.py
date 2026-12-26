@@ -187,6 +187,8 @@ class HubService(StackService):
     platform_image: bool = False
     secret_env: list[str] = Field(default_factory=list)
     host_devices: list[HostDevice] = Field(default_factory=list, max_length=4)
+    # Left out of the stack, with its ports, unless these selects have these values.
+    show_if: dict[str, str] = Field(default_factory=dict)
 
 
 class Stack(_Strict):
@@ -292,11 +294,15 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
     if len(set(names)) != len(names):
         problem("form field names repeat")
     fields = {field.name: field for field in app.form}
-    for field in app.form:
-        for other, value in field.show_if.items():
+
+    def check_show_if(where: str, show_if: dict[str, str]) -> None:
+        for other, value in show_if.items():
             target = fields.get(other)
             if target is None or target.type != "select" or value not in {o.value for o in target.options}:
-                problem(f"{field.name}: show_if {other}={value} names no select option")
+                problem(f"{where}: show_if {other}={value} names no select option")
+
+    for field in app.form:
+        check_show_if(field.name, field.show_if)
 
     def check_placeholders(where: str, text: str, *, environment: bool = True) -> None:
         for name in _PLACEHOLDER.findall(text):
@@ -314,7 +320,10 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
 
     services = {service.name: service for service in app.stack.services}
     secret_envs: set[str] = set()
+    if all(service.show_if for service in app.stack.services):
+        problem("at least one service must always be there")
     for service in app.stack.services:
+        check_show_if(service.name, service.show_if)
         if service.privileged:
             problem(f"{service.name}: privileged containers are not allowed in the hub")
         if service.platform_image:
@@ -367,10 +376,7 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
         if not source.is_file() or folder.resolve() not in source.parents:
             problem(f"bundle {entry.path}: {entry.source} is not a file of the app")
             continue
-        for other, value in entry.show_if.items():
-            target = fields.get(other)
-            if target is None or target.type != "select" or value not in {o.value for o in target.options}:
-                problem(f"bundle {entry.path}: show_if {other}={value} names no select option")
+        check_show_if(f"bundle {entry.path}", entry.show_if)
         if entry.template:
             check_placeholders(entry.source, source.read_text(encoding="utf-8"), environment=False)
     mounted = {mount.split(":", 1)[0].removeprefix("./") for s in app.stack.services for mount in s.files}

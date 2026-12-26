@@ -1,11 +1,25 @@
-# What anyone on the local network may do: read everything, and switch or ask devices.
-# Not zigbee2mqtt/bridge/request/#: pairing, settings and extensions (code) need the web page's password.
+# What anyone on the local network may do: read the devices, and send them commands.
+# Not zigbee2mqtt/bridge/request: pairing, settings and extensions (code) need the web page's password.
 topic read zigbee2mqtt/#
 topic read homeassistant/#
+# Answers to the web page: a backup holds the Zigbee network's key.
+topic deny zigbee2mqtt/bridge/request/#
+topic deny zigbee2mqtt/bridge/response/#
+topic deny zigbee2mqtt/bridge/logging
+topic deny zigbee2mqtt/bridge/extensions
+topic deny zigbee2mqtt/bridge/converters
+# <name>/set, <name>/set/<attribute> and <name>/get. A name or an endpoint can add levels.
 topic write zigbee2mqtt/+/set
-topic write zigbee2mqtt/+/set/#
 topic write zigbee2mqtt/+/+/set
+topic write zigbee2mqtt/+/+/+/set
+topic write zigbee2mqtt/+/set/+
+topic write zigbee2mqtt/+/+/set/+
+topic write zigbee2mqtt/+/+/+/set/+
 topic write zigbee2mqtt/+/get
-topic write zigbee2mqtt/+/get/#
 topic write zigbee2mqtt/+/+/get
+topic write zigbee2mqtt/+/+/+/get
 topic write homeassistant/status
+# Would look like a device's availability to the MeteorCloud Bridge.
+topic deny zigbee2mqtt/+/set/availability
+topic deny zigbee2mqtt/+/+/set/availability
+topic deny zigbee2mqtt/+/+/+/set/availability
