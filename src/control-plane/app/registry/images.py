@@ -113,14 +113,16 @@ class RegistryImages:
         name: str,
         given_digest: str | None = None,
         reaches: Callable[[str], bool] | None = None,
+        allow_hub: bool = False,
     ) -> tuple[str, str]:
         """Full name (``host/namespace/repo:tag``) and digest of one of the organization's images.
 
+        With ``allow_hub`` also of a MeteorHub image, which every organization may use.
         ValidationAppError when it is not the organization's or not in the registry, ForbiddenError
         (``image_not_allowed``) when ``reaches`` refuses its repository, AppError (503) when the
         registry cannot be reached. The image is kept from garbage collection.
         """
-        return self._resolve(organization_id, name, given_digest, None, reaches)
+        return self._resolve(organization_id, name, given_digest, None, reaches, allow_hub)
 
     def _resolve(
         self,
@@ -170,10 +172,7 @@ class RegistryImages:
         if resolved is None:
             where = "MeteorHub's" if hub else "this organization's"
             raise ValidationAppError("image_not_found", f"{repository}:{tag} is not in {where} registry.")
-        if not hub:
-            # Hub images get no pin tag: no organization's clean-up would ever remove it, and
-            # platform admins keep the tags MeteorHub apps use.
-            self._keep(f"{namespace}/{repository}", resolved)
+        self._keep(f"{namespace}/{repository}", resolved)
         return image, resolved
 
     def _keep(self, repository: str, digest: str) -> None:

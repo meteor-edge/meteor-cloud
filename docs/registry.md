@@ -322,8 +322,8 @@ not count. Settings → Registry shows the usage.
 
 **Garbage collection:** deleting an image or a tag frees no storage by itself. On Compose, run
 `scripts/registry-gc.sh` from `deploy/compose` (`--dry-run` first); the registry is stopped meanwhile.
-Images that an artifact version or a Deploy uses are kept by hidden `meteorcloud-pin-…` tags, so
-rollbacks keep working after a tag moved or was deleted. To free an image, delete its tags **and** its
+Images that an artifact version or a Deploy uses are kept by hidden `meteorcloud-pin-…` tags (a `hub/`
+image: while any organization uses it), so rollbacks keep working after a tag moved or was deleted. To free an image, delete its tags **and** its
 artifact versions; the next comparison removes the pin. On Kubernetes, run
 `kubectl exec deploy/<release>-backend -c backend -- python -m app.cli registry-reconcile`, make sure
 nobody pushes, and run `registry garbage-collect --delete-untagged /etc/distribution/config.yml` in the
