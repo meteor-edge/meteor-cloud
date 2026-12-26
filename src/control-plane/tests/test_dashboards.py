@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -16,8 +18,10 @@ from app.audit.models import AuditEvent
 from app.authorization.models import AccessBinding, ScopeType
 from app.core.exceptions import AppError
 from app.dashboards.metrics import describe
-from app.dashboards.service import _bucket_for
+from app.dashboards.schemas import DashboardCreate
+from app.dashboards.service import DashboardService, _bucket_for
 from app.devices.models import Device, DeviceGroup
+from app.identity.models import User
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
 
@@ -163,6 +167,38 @@ def test_dashboard_lifecycle_and_conflicts(world: _World) -> None:
     assert world.client.get(url, headers=world.headers).status_code == 404
     actions = set(world.session.scalars(select(AuditEvent.action).where(AuditEvent.resource_type == "dashboard")).all())
     assert actions == {"dashboard.create", "dashboard.update", "dashboard.delete"}
+
+
+def test_two_dashboards_at_once_keep_to_the_limit(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.dashboards.service.MAX_DASHBOARDS", 1)
+    record, first_waits = DashboardService._record, threading.Event()
+
+    def slow_record(self, *args) -> None:
+        first_waits.set()  # the first dashboard is written, not yet committed
+        time.sleep(0.5)
+        record(self, *args)
+
+    monkeypatch.setattr(DashboardService, "_record", slow_record)
+    bind, owner_id, org_id = world.session.get_bind(), world.owner.id, world.org.id
+    outcomes: list[str] = []
+
+    def create(name: str) -> None:
+        with Session(bind) as session:
+            service = DashboardService(session, data_plane=None)
+            try:
+                service.create_dashboard(
+                    actor=session.get(User, owner_id), organization_id=org_id, payload=DashboardCreate(name=name)
+                )
+                outcomes.append("created")
+            except AppError as exc:
+                outcomes.append(exc.code)
+
+    first = threading.Thread(target=create, args=("one",))
+    first.start()
+    assert first_waits.wait(5)
+    create("two")
+    first.join(5)
+    assert outcomes == ["created", "too_many_dashboards"]
 
 
 def test_dashboard_permissions(world: _World) -> None:

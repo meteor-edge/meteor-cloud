@@ -78,3 +78,4 @@ A panel:
 - `aggregate`: `average`, `highest`, `lowest` or `total` for that line and for a number; `null` takes what suits the metric. The answer's `metrics[].aggregate` says what was used.
 - `unit`: `null` uses the unit guessed from the metric's name (`_c` is °C, `_pct` is %); `""` shows none.
 - At most 30 panels per dashboard and 200 dashboards per organization. A panel covers at most 5000 devices.
+- An organization with more than 2000 metrics: a search finds all of them by metric name, stream and application slug, but by readable label and application name only the 2000 on most devices.

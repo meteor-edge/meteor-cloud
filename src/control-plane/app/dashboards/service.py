@@ -229,6 +229,10 @@ class DashboardService:
 
     def create_dashboard(self, *, actor: User, organization_id: uuid.UUID, payload: DashboardCreate) -> Dashboard:
         membership = self._authorize(actor, organization_id, MANAGE)
+        # Until commit, so that two dashboards created at once can't both be the last one allowed.
+        self.session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(f"dashboards:{organization_id}", 0)))
+        )
         count = self.session.scalar(
             select(func.count()).select_from(Dashboard).where(Dashboard.organization_id == organization_id)
         )
