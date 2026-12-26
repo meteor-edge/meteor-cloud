@@ -343,8 +343,14 @@ def test_totals_only_where_they_mean_something(world: _World) -> None:
         ("", "kW", "total"),
         ("", "%", "average"),
     ]
-    # So does another text; it counts only where the name says nothing.
-    for metric, unit, expected in ((CPU, "pct", "average"), (POWER, "kW (AC)", "total"), (PLAIN, "°C", "average")):
+    # So does an unknown text. A unit we know wins: phase C of power_c is no temperature.
+    phase = {"source": "device", "name": "power_c"}
+    for metric, unit, expected in (
+        (CPU, "pct", "average"),
+        (POWER, "kW (AC)", "total"),
+        (PLAIN, "°C", "average"),
+        (phase, "kW", "total"),
+    ):
         body = world.data({"metrics": [metric], "unit": unit, "aggregate": "total"}, **group).json()
         assert (body["metrics"][0]["unit"], body["metrics"][0]["aggregate"]) == (unit, expected)
     assert world.data({"metrics": [POWER], "unit": "kW (AC)"}, **group).json()["metrics"][0]["aggregate"] == "total"

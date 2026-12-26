@@ -4,7 +4,11 @@ import type { PanelData } from "@/api/dashboards";
 
 import { chartGroups, formatReading, groupSpec, panelCsv } from "./dashboards";
 
-const point = (avg: number, min = avg, max = avg) => ({
+const point = (
+  avg: number,
+  min = avg,
+  max = avg,
+): PanelData["series"][number]["points"][number] => ({
   t: "2026-12-25T10:00:00Z",
   avg,
   min,
@@ -180,9 +184,9 @@ describe("panelCsv", () => {
       data({
         metrics: [
           { ...metric, label: "Power", devices: 1 },
-          { ...metric, label: "Energy", devices: 2 },
+          { ...metric, label: "Energy", devices: 1 },
         ],
-        series: [line(0, null, point(5)), line(1, null, point(9))],
+        series: [line(0, null, point(5)), line(1, null, { ...point(9), devices: 2 })],
       }),
     );
     expect(csv).toContain(",Total of 1 device,Power,");

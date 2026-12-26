@@ -67,7 +67,7 @@ export type PanelDevice = { device_id: string; device_name: string; value: numbe
 export type PanelMetric = {
   label: string;
   unit: string;
-  /** The unit its name says, whatever the panel shows. */
+  /** The unit as far as it is known, whatever the panel shows. */
   base_unit?: string;
   /** How many devices have a value of this metric. */
   devices: number;
@@ -86,7 +86,8 @@ export type PanelSeries = {
   /** null: all devices combined. */
   device_id: string | null;
   device_name: string;
-  points: TelemetryPoint[];
+  /** devices: how many of several combined ones count in this step, quiet ones too. */
+  points: (TelemetryPoint & { devices?: number | null })[];
 };
 
 /** What to look at: up to now, or whole days (`YYYY-MM-DD`, the last one included). */

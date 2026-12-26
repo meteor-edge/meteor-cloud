@@ -18,7 +18,7 @@ from app.applications.models import Application
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
 from app.core.exceptions import AppError, ConflictError, ForbiddenError, NotFoundError, ValidationAppError
-from app.dashboards.metrics import aggregate_for, describe
+from app.dashboards.metrics import aggregate_for, describe, known_unit
 from app.dashboards.models import Dashboard
 from app.dashboards.schemas import (
     DashboardCreate,
@@ -424,7 +424,7 @@ class DashboardService:
                 PanelMetric(
                     label=label,
                     unit=unit if panel.unit is None else panel.unit,
-                    base_unit=unit or panel.unit or "",
+                    base_unit=known_unit(panel.unit) or unit or panel.unit or "",
                     application_name=apps.get(m.application_id, REMOVED_APP) if m.application_id else "",
                 )
             )

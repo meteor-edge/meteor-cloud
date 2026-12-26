@@ -111,7 +111,12 @@ export function panelCsv(data: PanelData): string {
         ...data.series.flatMap((s) =>
           s.points.map((p) => [
             p.t,
-            s.device_name || combinedName(data.metrics[s.metric]),
+            // Quiet devices count for up to an hour, so the number differs from step to step.
+            s.device_name ||
+              combinedName({
+                ...data.metrics[s.metric],
+                devices: p.devices ?? data.metrics[s.metric].devices,
+              }),
             named(data.metrics[s.metric]),
             p.avg,
             p.min,
