@@ -384,12 +384,19 @@ class HubService:
         )
 
     def rollback(
-        self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, slug: str
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        device_id: uuid.UUID,
+        slug: str,
+        deployment_id: uuid.UUID | None = None,
     ) -> HubRollbackResponse:
         """Go back to the earlier version that worked on the device, with the settings it had then.
 
         Only the app itself: the broker and the bridge stay as they are. The device's own rollback
         after a failed health check already runs that version; this makes it the desired one too.
+        ``deployment_id`` is the one the user saw: refused when another one took its place since.
         """
         membership = self._membership(actor, organization_id, "hub.install")
         app = self._app(slug)
@@ -402,6 +409,11 @@ class HubService:
             raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
         row = self._lock(device, app)
         assert row is not None and row.desired_deployment_id is not None
+        if deployment_id not in (None, row.desired_deployment_id):
+            raise ConflictError(
+                "hub_app_changed",
+                f"{app.title} on {device.name} was changed meanwhile. Look at the list again, then roll back.",
+            )
         deployment = self.session.get(Deployment, row.desired_deployment_id)
         assert deployment is not None
         previous = self._previous(deployment, device.id)
@@ -732,7 +744,9 @@ class HubService:
             address = addresses.get((device.id, row.workload_key))
             running = None
             went_back = row.sync_status in {SoftwareSyncStatus.FAILED.value, SoftwareSyncStatus.ROLLED_BACK.value}
-            if went_back and row.installed_deployment_id not in (None, deployment.id):
+            # Only what the device said it put back: after another failure it may run neither.
+            restored = row.sync_status == SoftwareSyncStatus.ROLLED_BACK.value
+            if restored and row.installed_deployment_id not in (None, deployment.id):
                 installed = self._artifact_of(self.session.get(Deployment, row.installed_deployment_id))
                 if installed is not None and installed.hub_app == artifact.hub_app:
                     running = installed.hub_version

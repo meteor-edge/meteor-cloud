@@ -1001,9 +1001,8 @@ class DeploymentService:
         elif not deploy_ids:
             deployment.status = DeploymentStatus.COMPLETED.value
             deployment.provider_ref = None
-        self.session.commit()
-        self.session.refresh(deployment)
 
+        # In the same commit: an ordered Deploy always has its audit row, and never fails after it.
         self.audit.record(
             actor=actor,
             organization_id=organization_id,
@@ -1028,6 +1027,7 @@ class DeploymentService:
             },
         )
         self.session.commit()
+        self.session.refresh(deployment)
         DEPLOYMENTS_CREATED.labels(strategy=str(rollout.get("strategy") or "immediate")).inc()
         if deployment.status == DeploymentStatus.COMPLETED.value:
             DEPLOYMENTS_FINISHED.labels(status=DeploymentStatus.COMPLETED.value).inc()
@@ -1669,29 +1669,45 @@ class DeploymentService:
     def _rollback_target(self, original: Deployment, row: DeploymentDevice) -> uuid.UUID | None:
         """The last earlier Deploy that worked on this device and installed something else.
 
-        A first install has none. Earlier attempts that failed on the device, were cancelled or timed
-        out there, or installed the very same version with the same settings are passed over: going back to them
-        restores nothing. An Uninstall ends the history: the device had no app after it.
+        A first install has none. Earlier attempts that failed on the device, were cancelled or timed out
+        there, or installed the very same version with the same settings and passwords are passed over: going
+        back to them restores nothing. One without a result (replaced before the device got to it) is taken
+        only when the device reported none as installed.
+        An Uninstall ends the history: the device had no app after it.
         """
         candidate = row.previous_deployment_id
+        unreported: uuid.UUID | None = None
         seen: set[uuid.UUID] = {original.id}
         while candidate is not None and candidate not in seen and len(seen) <= _ROLLBACK_HISTORY_DEPTH:
             seen.add(candidate)
             previous = self.session.get(Deployment, candidate)
             if previous is None or previous.uninstalled_at is not None:
-                return None
+                break
             on_device = self.session.scalar(
                 select(DeploymentDevice).where(
                     DeploymentDevice.deployment_id == candidate, DeploymentDevice.device_id == row.device_id
                 )
             )
             # Older Deploys may have no row for the device (it was set some other way): trust them.
-            worked = on_device is None or on_device.status not in _NOT_INSTALLED_RESULTS
-            same = previous.artifact_id == original.artifact_id and (previous.spec or {}) == (original.spec or {})
-            if worked and not same:
-                return candidate
+            worked = on_device is None or on_device.status == DeploymentDeviceStatus.SUCCEEDED.value
+            failed = on_device is not None and on_device.status in _NOT_INSTALLED_RESULTS
+            if not failed and not self._installs_the_same(previous, original):
+                if worked:
+                    return candidate
+                unreported = unreported or candidate
             candidate = on_device.previous_deployment_id if on_device is not None else None
-        return None
+        return unreported
+
+    def _installs_the_same(self, one: Deployment, other: Deployment) -> bool:
+        if one.artifact_id != other.artifact_id or (one.spec or {}) != (other.spec or {}):
+            return False
+        if not (one.spec or {}).get("secret_env"):
+            return True
+        secrets = DeploymentSecrets(self.session, _settings())
+        try:
+            return secrets.values(one.id) == secrets.values(other.id)
+        except AppError:  # Not readable any more, so not a Deploy to go back to either.
+            return True
 
     def _rollback_blocked(self, original: Deployment) -> AppError | None:
         """Why this Deploy cannot be rolled back now, or None."""

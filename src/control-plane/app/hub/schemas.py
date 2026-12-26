@@ -165,6 +165,12 @@ class HubUninstallRequest(BaseModel):
     delete_data: bool = False
 
 
+class HubRollbackRequest(BaseModel):
+    # The deployment the user saw in the list (``HubInstalledApp.deployment_id``): when the app got
+    # another one since, nothing is rolled back (409 hub_app_changed).
+    deployment_id: uuid.UUID | None = None
+
+
 class HubRollbackResponse(BaseModel):
     app: str
     device_id: uuid.UUID
