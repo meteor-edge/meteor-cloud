@@ -83,6 +83,13 @@ describe("stackToCompose", () => {
     ).toBe(1024);
   });
 
+  it("keeps an empty entrypoint and command, which turn the image's own off", () => {
+    const parsed = composeToStack(
+      stackToCompose([{ name: "a", image: "a:1", entrypoint: [], command: [] }]),
+    );
+    expect(parsed.services[0]).toMatchObject({ entrypoint: [], command: [] });
+  });
+
   it("writes an empty stack as an empty services map", () => {
     expect(stackToCompose([])).toBe("services: {}\n");
   });

@@ -95,7 +95,9 @@ function prune<T extends Record<string, unknown>>(value: T): T {
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value)) {
     if (item === undefined || item === false) continue;
-    if (Array.isArray(item) && item.length === 0) continue;
+    // An empty entrypoint or command turns the image's own off.
+    if (Array.isArray(item) && item.length === 0 && key !== "entrypoint" && key !== "command")
+      continue;
     if (isObject(item) && Object.keys(item).length === 0) continue;
     out[key] = item;
   }

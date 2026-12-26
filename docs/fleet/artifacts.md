@@ -113,6 +113,8 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
 - **Networking:** every service joins the stack's own network and reaches the others by service
   name (`mqtt-bridge:1883`). `expose` lists ports only other services use; `ports` publishes on
   the device. Optional `networks` puts services on named networks of the stack.
+- **Entrypoint and command:** `entrypoint` and `command` take a list of words and replace the
+  image's own. An empty list turns the image's default off; without the field it stays.
 - **Shared memory:** `shm_size_mb` sets the size of `/dev/shm` (Docker's default is 64 MB), for
   video apps such as Frigate.
 - **Images** are pinned to digests on save. Images of this platform's registry

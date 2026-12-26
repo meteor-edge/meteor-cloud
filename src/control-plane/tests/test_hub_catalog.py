@@ -330,6 +330,9 @@ def test_chirpstack_gets_only_its_regions_file_and_topics() -> None:
         assert b"lora-pass-1" not in content and b"chirpstack-password" not in content
     assert services["postgres"]["environment"]["POSTGRES_PASSWORD"] == "${CHIRPSTACK_MQTT_PASSWORD}"
     assert services["chirpstack"]["entrypoint"] == ["sh"]
+    # ChirpStack refuses shorter ones only after the install has begun.
+    with pytest.raises(FormError):
+        _render("chirpstack", {"web_password": "lora-12"})
 
 
 def test_node_red_gets_its_login_from_the_environment_only() -> None:
