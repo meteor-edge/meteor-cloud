@@ -3,7 +3,7 @@ slug = "node-red"
 title = "Node-RED"
 summary = "Build flows in the browser that read the device's sensors and machines, transform the data and act on it."
 categories = ["automation", "connectivity"]
-version = "5.0.12-2"
+version = "5.0.12-3"
 maturity = "beta"
 license = { spdx = "Apache-2.0", file = "LICENSE.md" }
 homepage = "https://nodered.org/"
@@ -17,7 +17,7 @@ upstream = { registry = "docker.io", repository = "nodered/node-red", tag_patter
 [[form]]
 name = "web_password"
 label = "Editor password"
-help = "For the user admin in the Node-RED editor and the flows' web endpoints. Changing it here changes it there. At most 72 characters."
+help = "For the user admin in the Node-RED editor and the flows' web endpoints. Changing it here changes it there. At most 72 characters (accents and emoji count for more)."
 type = "password"
 required = true
 # bcrypt reads at most 72 bytes.

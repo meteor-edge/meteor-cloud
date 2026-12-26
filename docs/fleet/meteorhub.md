@@ -16,7 +16,7 @@ On the MeteorHub page, each installed app has:
 
 - **Update** when the catalog has a newer version. It keeps the app's settings (also the defaults it was installed with) and passwords. When the new version needs a setting it did not have, use **Settings** instead.
 - **Settings**, the install form filled in with the current values. A password left empty keeps the one on the device.
-- **Uninstall** (owners and admins), optionally with its data. The broker and the bridge go too when no other hub app on the device needs them; deleting data then also deletes theirs, with any data not sent to MeteorCloud yet.
+- **Uninstall** (owners and admins), optionally with its data. The broker and the bridge go too when no other hub app on the device needs them; deleting data then also deletes theirs, with any data not sent to MeteorCloud yet. A volume that another container on the device still uses is kept.
 - **Open** when it has a web address.
 - **Roll back** (owners, admins, developers) when an earlier version (or earlier settings) worked on that device. It installs that version again with the settings and passwords it had then; only the app goes back, not the broker or the bridge. The app's data stays, so an app that changed its data for the newer version may not read it any more. The web address stays as it is: if the newer version answers on another port, set the port back on the Endpoints page.
 - Its state, which links to the deployment.
@@ -35,7 +35,7 @@ Each Zigbee device becomes the thing `zigbee:<IEEE address>` and each Z-Wave nod
 
 ## Node-RED
 
-**Node-RED** gets a login for the user `admin` with the password from the install form, and its own login on the local broker: in an MQTT node use server `mosquitto`, user `${LOCAL_MQTT_USER}` and password `${LOCAL_MQTT_PASSWORD}`. Flows can read every app's topics and write under `nodered/`.
+**Node-RED** gets a login for the user `admin` with the password from the install form, and its own login on the local broker: in an MQTT node use server `mosquitto`, user `${LOCAL_MQTT_USER}` and password `${LOCAL_MQTT_PASSWORD}`. Flows can read every app's topics and write under `nodered/`. The flows' HTTP and WebSocket endpoints ask for the `admin` login too.
 
 ## Home Assistant and Uptime Kuma
 
