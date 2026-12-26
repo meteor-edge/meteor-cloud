@@ -269,6 +269,12 @@ without being a member. Use it for the people who run the installation for custo
 - Any request into an organization, reads included, writes `organization.platform_admin_access` to its
   audit log (once per admin every 30 minutes), and every row written in such a request carries
   `access=platform_admin`, so the organization sees who looked and what was changed.
+- An organization cannot end this access by removing them as a member: their personal registry tokens and
+  open download links keep working too. Disabling the membership ends it there; `platform-admin remove` ends
+  it everywhere (a registry sign-in already made lasts until it expires, [Registry](../registry.md)).
+- What they made for an organization stays after that, as it does for its own admins: robot tokens,
+  API keys, application credentials and SSH users on devices. When you remove a platform admin, look for
+  these in the audit log (rows with `access=platform_admin`) and revoke what should go.
 - Organizations cannot opt out. `/api/v1/me/access` answers `platform_admin: true` for them.
 - They alone publish MeteorHub apps of their own ([MeteorHub](../fleet/meteorhub.md#publishing-your-own-apps-platform-admins)).
 - They alone push to the registry's `hub/` namespace (MeteorHub images, [Registry](../registry.md#meteorhub-images-hub)).

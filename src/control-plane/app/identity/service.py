@@ -141,7 +141,8 @@ class AuthenticationService:
 
     def revoke_all_sessions(self, user: User) -> None:
         """End every access token issued to this user so far (\"log out everywhere\")."""
-        user.token_version = (user.token_version or 0) + 1
+        # Counted in the database: two at the same time must not end on the same number.
+        user.token_version = User.token_version + 1
         self.session.add(user)
         AuditRecorder(self.session).record(
             actor=user,

@@ -230,7 +230,7 @@ Stacks can use registry images too: see
 | For | A person's laptop | CI |
 | Acts as | That member, with their **current** role | The organization |
 | Who creates it | Members with `image.read` (`image.push` for push) | Owners and admins |
-| Stops working | Revoked, expired, member removed or account disabled | Revoked or expired |
+| Stops working | Revoked, expired, member removed (unless they are a [platform admin](authorization/rbac.md#platform-admins-whole-installation)) or account disabled | Revoked or expired |
 | Limit to a path | No | Optional: `ci` allows `ci` and `ci/*` |
 
 A client that already has an access token keeps its access until that expires (5 minutes by

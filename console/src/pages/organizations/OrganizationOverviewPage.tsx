@@ -85,11 +85,12 @@ export function OrganizationOverviewPage() {
 
       {token ? <FleetOnlineChart token={token} organizationId={organization.id} /> : null}
 
-      {canManageMembers(organization.current_user_role) && (
-        <p className="text-sm text-muted-foreground">
-          You can manage members from the members page.
-        </p>
-      )}
+      {canManageMembers(organization.current_user_role) &&
+        organization.access !== "platform_admin" && (
+          <p className="text-sm text-muted-foreground">
+            You can manage members from the members page.
+          </p>
+        )}
     </section>
   );
 }
