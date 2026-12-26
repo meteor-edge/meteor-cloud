@@ -102,19 +102,22 @@ export function NewDashboardDialog({
         ),
       });
     },
-    onSuccess: (dashboard) => {
-      void queryClient.invalidateQueries({ queryKey: ["dashboards", organizationId] });
-      navigate(
-        `/organizations/${organizationId}/dashboards/${dashboard.id}${start === "empty" ? "?edit=1" : ""}`,
-      );
-    },
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["dashboards", organizationId] }),
   });
   const ready =
     value.trim() !== "" && (start !== "devices" || (isChosen(scope) && metrics.length > 0));
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (ready) create.mutate();
+    if (!ready) return;
+    create.mutate(undefined, {
+      // Not when the dialog was closed in the meantime.
+      onSuccess: (dashboard) =>
+        navigate(
+          `/organizations/${organizationId}/dashboards/${dashboard.id}${start === "empty" ? "?edit=1" : ""}`,
+        ),
+    });
   }
 
   return (

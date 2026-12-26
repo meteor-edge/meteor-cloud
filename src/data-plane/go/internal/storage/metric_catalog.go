@@ -38,6 +38,8 @@ type MetricCatalogQuery struct {
 	OrganizationID string
 	DeviceIDs      []string // nil: every device; empty but not nil: none
 	Since          time.Time
+	Source         string   // MetricSourceDevice or MetricSourceApp; empty: both
+	ApplicationID  string   // empty: every application
 	Search         []string // every term must be in the name, stream or application
 }
 

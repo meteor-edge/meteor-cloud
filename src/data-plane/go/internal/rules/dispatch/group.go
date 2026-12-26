@@ -38,6 +38,7 @@ func (r *ControlPlaneResolver) ResolveGroup(ctx context.Context, items []state.O
 	}
 	err := r.CP.Post(ctx, "/internal/rules/deliveries", map[string]any{
 		"integration_id": ps[0].Action.IntegrationID, "organization_id": items[0].OrgID, "rule_id": items[0].RuleID,
+		"rule_version": items[0].RuleVersion, "episode": ps[0].Transition.Episode,
 		"device_id": deviceRef(ps[0]), "at": ps[0].Transition.At, "devices": devices,
 	}, &d)
 	if err == nil && len(d.Devices) != len(items) {

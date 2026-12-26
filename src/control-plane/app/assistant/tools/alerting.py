@@ -296,7 +296,8 @@ def update_rule(ctx: ToolContext, args: UpdateRuleArgs) -> Proposal:
                 "use_rule_editor", "This rule reads an application's data. Its condition is changed in the rule editor."
             )
         new["condition"] = _condition(ctx, args, old["condition"])
-        if combine := old["scope"].get("combine"):
+        combine = old["scope"].get("combine")
+        if combine and new["condition"] != old["condition"]:
             fields.append(("Compares", f"the {combine} of all its devices together, not each device"))
         labels = _labels(ctx)
         change("Alert when", describe(old["condition"], labels), describe(new["condition"], labels))

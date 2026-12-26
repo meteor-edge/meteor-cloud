@@ -119,7 +119,7 @@ export function MetricChart({
   bucketSeconds: number;
   range: TelemetryRange;
   /** The newest value itself. Without it, the average of the newest bucket stands in. */
-  current?: number | null;
+  current?: { value: number; at: string } | null;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const points = series.points;
@@ -132,8 +132,15 @@ export function MetricChart({
     [points, t0, t1, domain[0], domain[1], bucketSeconds],
   );
   const latest = points.length ? points[points.length - 1] : null;
-  const newest = current ?? latest?.avg ?? 0;
-  const peak = points.reduce((m, p) => Math.max(m, p.max), current ?? -Infinity);
+  const at = current ? Date.parse(current.at) : NaN;
+  // The value and the chart are asked for apart, up to a minute or so: one from before the newest
+  // bucket is old by now, and one from well after the end (a device whose clock is ahead) is no peak.
+  const fresh = current && !(latest && at < Date.parse(latest.t)) ? current.value : null;
+  const newest = fresh ?? latest?.avg ?? 0;
+  const peak = points.reduce(
+    (m, p) => Math.max(m, p.max),
+    fresh !== null && at <= t1 + 120_000 ? fresh : -Infinity,
+  );
 
   const line = (seg: TelemetryPoint[]) =>
     seg

@@ -448,10 +448,8 @@ func (c *ClickHouse) Expire(ctx context.Context, r Retention, now time.Time) (Ex
 			ferr = fmt.Errorf("app metrics history: %w", ferr)
 		}
 	}
-	lerr := c.fillMetricLatest(ctx, now)
-	if lerr == nil {
-		lerr = c.expireMetricLatest(ctx, r, now)
-	}
+	// Expired metrics leave the catalog even when its history could not be added.
+	lerr := errors.Join(c.fillMetricLatest(ctx, now), c.expireMetricLatest(ctx, r, now))
 	if lerr != nil {
 		lerr = fmt.Errorf("metric catalog: %w", lerr)
 	}

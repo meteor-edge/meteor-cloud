@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { isChosen, type DashboardScope } from "@/lib/dashboardScope";
 import { MAX_PANEL_METRICS, newPanel } from "@/lib/dashboards";
 import { cn } from "@/lib/utils";
-import { selectClass } from "@/pages/rules/shared";
+import { errorText, selectClass } from "@/pages/rules/shared";
 
 import { MetricPicker } from "./MetricPicker";
 import { PanelView } from "./PanelView";
@@ -163,7 +163,11 @@ export function PanelEditor({
                 }
               >
                 <option value="">
-                  {groups.data?.length === 0 ? "No groups yet" : "Choose a group"}
+                  {groups.isLoading
+                    ? "Loading groups…"
+                    : groups.data?.length === 0
+                      ? "No groups yet"
+                      : "Choose a group"}
                 </option>
                 {(groups.data ?? []).map((group) => (
                   <option key={group.id} value={group.id}>
@@ -171,6 +175,18 @@ export function PanelEditor({
                   </option>
                 ))}
               </select>
+            )}
+            {devices.mode === "group" && groups.isError && (
+              <p className="text-sm text-destructive" role="alert">
+                {errorText(groups.error, "Could not load the groups.")}{" "}
+                <button
+                  type="button"
+                  className="text-link hover:underline"
+                  onClick={() => void groups.refetch()}
+                >
+                  Try again
+                </button>
+              </p>
             )}
           </Step>
 
@@ -260,9 +276,18 @@ export function PanelEditor({
                   id="panel-unit"
                   maxLength={16}
                   value={draft.unit ?? ""}
-                  placeholder="Automatic"
+                  placeholder={draft.unit === "" ? "None" : "Automatic"}
+                  disabled={draft.unit === ""}
                   onChange={(event) => set({ unit: event.target.value || null })}
                 />
+                <label className="mt-1.5 flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={draft.unit === ""}
+                    onChange={(event) => set({ unit: event.target.checked ? "" : null })}
+                  />
+                  No unit
+                </label>
               </div>
             </div>
             <label className="flex items-center gap-2 text-sm">

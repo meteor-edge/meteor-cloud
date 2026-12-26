@@ -127,6 +127,7 @@ func TestClaimMoreTakesOnlyWhatCanShareAMessage(t *testing.T) {
 				other(item("later-resolve", "d2", now), func(o *OutboxItem) { o.Transition = "resolved" }),
 				other(item("org", "d4", now.Add(time.Second)), func(o *OutboxItem) { o.OrgID = "org-2" }),
 				other(item("target", "d5", now.Add(time.Second)), func(o *OutboxItem) { o.Target = "x" }),
+				other(item("version", "d7", now.Add(time.Second)), func(o *OutboxItem) { o.RuleVersion++ }),
 				other(item("rule", "d6", now.Add(time.Second)), func(o *OutboxItem) { o.RuleID = "r2" }),
 			}}}); errs[0] != nil {
 				t.Fatal(errs[0])
@@ -150,7 +151,7 @@ func TestClaimMoreTakesOnlyWhatCanShareAMessage(t *testing.T) {
 				t.Fatalf("same rule: %v", got)
 			}
 			// d2's resolve still waits for the firing that is being delivered.
-			if got := keys(true); len(got) != 1 || !got["rule"] {
+			if got := keys(true); len(got) != 2 || !got["rule"] || !got["version"] {
 				t.Fatalf("any rule: %v", got)
 			}
 		})

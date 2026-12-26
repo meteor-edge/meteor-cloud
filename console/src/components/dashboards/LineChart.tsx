@@ -43,6 +43,7 @@ export function LineChart({
   /** The time shown, in words: "the last 24h". */
   period: string;
 }) {
+  // A time, not a place in the list: new data must not move the crosshair.
   const [hover, setHover] = useState<number | null>(null);
   const { lines, unit } = group;
   const t0 = Date.parse(start);
@@ -63,6 +64,11 @@ export function LineChart({
     [lines],
   );
 
+  const time =
+    hover == null || !times.length
+      ? null
+      : times.reduce((best, t) => (Math.abs(t - hover) < Math.abs(best - hover) ? t : best));
+
   const half = (bucketSeconds * 1000) / 2; // a point sits in the middle of its time step
   const x = (t: number) => Math.min(W, Math.max(0, ((t + half - t0) / Math.max(1, t1 - t0)) * W));
   const y = (v: number) => H - ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo || 1)) * H;
@@ -73,24 +79,17 @@ export function LineChart({
     if (!times.length) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const px = ((event.clientX - rect.left) / Math.max(1, rect.width)) * W;
-    setHover(
-      times.reduce(
-        (best, t, i) => (Math.abs(x(t) - px) < Math.abs(x(times[best]) - px) ? i : best),
-        0,
-      ),
-    );
+    setHover(times.reduce((best, t) => (Math.abs(x(t) - px) < Math.abs(x(best) - px) ? t : best)));
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
     if (!step || !times.length) return;
     event.preventDefault();
-    setHover((current) =>
-      Math.min(times.length - 1, Math.max(0, (current ?? times.length - 1) + step)),
-    );
+    const from = time == null ? times.length - 1 : times.indexOf(time);
+    setHover(times[Math.min(times.length - 1, Math.max(0, from + step))]);
   }
 
-  const time = hover != null ? times[Math.min(hover, times.length - 1)] : null;
   const left = time != null ? (x(time) / W) * 100 : 0;
   const readings =
     time == null

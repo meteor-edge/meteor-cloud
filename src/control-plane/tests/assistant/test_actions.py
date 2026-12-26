@@ -321,6 +321,15 @@ def test_large_limits_are_shown_in_full(client, org, owner, chat: Chat, db_sessi
     assert "above 1073741824 →" in shown and shown.endswith("above 1073745000.5")
 
 
+def test_the_same_condition_on_combined_devices_is_no_change(client, org, owner, chat: Chat, device) -> None:
+    _rule(client, org, owner, _definition(scope={"type": "organization", "combine": "average"}))
+    first = chat.propose("update_rule", {"rule": "High CPU", "conditions": [{"field": "cpu_percent", "value": 70}]})
+    assert "average" in fields_of(first)["Compares"]
+    chat.confirm(first)
+    same = {"rule": "High CPU", "conditions": [{"field": "cpu_percent", "value": 70}]}
+    assert chat.tool("update_rule", same)["error"] == "no_change"
+
+
 def test_no_data_rule_on_a_stream_is_for_the_editor(client, org, owner, chat: Chat, device) -> None:
     absence = {"type": "absence", "duration": "5m", "streams": ["meteor.device.metrics"]}
     _rule(client, org, owner, _definition(condition=absence))

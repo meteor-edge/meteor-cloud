@@ -70,7 +70,10 @@ export function DashboardsPage() {
                 <span className="block truncate font-semibold" title={row.name}>
                   {row.name}
                 </span>
-                <span className="mt-1 block truncate text-sm text-muted-foreground">
+                <span
+                  className="mt-1 block truncate text-sm text-muted-foreground"
+                  title={row.updated_by_name ? `Changed by ${row.updated_by_name}` : undefined}
+                >
                   {row.panel_count} {row.panel_count === 1 ? "panel" : "panels"} · changed{" "}
                   {formatRelativeTime(row.updated_at)}
                   {row.updated_by_name ? ` by ${row.updated_by_name}` : ""}

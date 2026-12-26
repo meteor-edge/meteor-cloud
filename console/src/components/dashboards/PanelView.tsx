@@ -12,8 +12,15 @@ import {
 } from "@/api/dashboards";
 import { ApiError } from "@/api/http";
 import { Loading } from "@/components/ui/loading";
-import { formatRange, isOver, rangeRequest } from "@/lib/dashboardRange";
-import { chartGroups, combinedName, formatReading, panelCsv, panelTitle } from "@/lib/dashboards";
+import { formatRange, isComplete, rangeRequest } from "@/lib/dashboardRange";
+import {
+  chartGroups,
+  combinedName,
+  formatReading,
+  MAX_PANEL_DEVICES,
+  panelCsv,
+  panelTitle,
+} from "@/lib/dashboards";
 import { isChosen, scopeRequest, type DashboardScope, type Show } from "@/lib/dashboardScope";
 import { createAlertLink, type AlertDevices } from "@/lib/telemetry";
 import { cn, formatRelativeTime } from "@/lib/utils";
@@ -120,14 +127,25 @@ function Coverage({ panel, data }: { panel: Panel; data: PanelData }) {
     );
   } else if (combined.length > 0) {
     // Panels with several metrics name each line instead.
-    if (same) parts.push(combinedName(combined[0].aggregate, data.devices_reporting));
+    if (same) {
+      const alike = new Set(combined.map((m) => m.devices)).size === 1;
+      parts.push(
+        ...(alike
+          ? [combinedName(combined[0])]
+          : combined.map((m) => `${m.label}: ${combinedName(m)}`)),
+      );
+    }
     if (panel.type === "line" && data.series.length === 1 && combined[0].aggregate === "average") {
       parts.push("The band runs from the lowest to the highest");
     }
   }
-  const silent = data.devices_total - data.devices_reporting;
+  const asked = Math.min(data.devices_total, MAX_PANEL_DEVICES);
+  const silent = asked - data.devices_reporting;
   if (silent > 0) {
     parts.push(`${silent} ${silent === 1 ? "device" : "devices"} without data in this range`);
+  }
+  if (data.devices_total > asked) {
+    parts.push(`${data.devices_total - asked} more left out: a panel covers ${asked} at most`);
   }
   return parts.length ? (
     <p className="mt-2 text-xs text-muted-foreground">{parts.join(" · ")}</p>
@@ -154,8 +172,12 @@ function DataTable({ data }: { data: PanelData }) {
               group.lines.flatMap((line) =>
                 [...line.points].reverse().map((p) => (
                   <tr key={`${line.key}:${p.t}`} className="border-t border-border">
-                    <td className="py-1 pr-3">{new Date(p.t).toLocaleString()}</td>
-                    <td className="py-1 pr-3">{line.name}</td>
+                    <td className="whitespace-nowrap py-1 pr-3">
+                      {new Date(p.t).toLocaleString()}
+                    </td>
+                    <td className="max-w-40 truncate py-1 pr-3" title={line.name}>
+                      {line.name}
+                    </td>
                     <td className="py-1 pr-3 text-foreground">
                       {formatReading(p.avg, group.unit)}
                     </td>
@@ -246,7 +268,7 @@ function PanelBody({
     );
   }
   const charts = groups.map((group) => (
-    <div key={group.unit}>
+    <div key={group.lines[0].key}>
       {groups.length > 1 && (
         <p className="mb-2 truncate text-xs text-muted-foreground" title={group.label}>
           {group.label}
@@ -321,7 +343,8 @@ export function PanelView({
         ...rangeRequest(range),
       }),
     enabled: !waiting,
-    refetchInterval: isOver(range) ? false : range === "1h" ? 60_000 : 300_000,
+    refetchInterval: ({ state }) =>
+      isComplete(range, state.data?.end) ? false : range === "1h" ? 60_000 : 300_000,
     retry: (count, error) => !(error instanceof ApiError) && count < 1,
   });
   const data = query.data;
@@ -376,7 +399,7 @@ export function PanelView({
                   <BellPlus className="h-4 w-4" aria-hidden />
                 </Link>
               )}
-              {data && data.devices_reporting > 0 && (
+              {data && !query.isError && data.devices_reporting > 0 && (
                 <button
                   type="button"
                   className={iconClass}

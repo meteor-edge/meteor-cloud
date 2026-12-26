@@ -164,6 +164,24 @@ function ConditionCheck({
   );
 }
 
+/** Adds the names and units the check gave. A unit is the metric's own, not that of its rate. */
+function withChecked(
+  names: MetricMap,
+  conditions: FormCondition[],
+  checked: CheckedCondition[],
+): MetricMap {
+  const out = { ...names };
+  checked.forEach(({ label, unit }, i) => {
+    const { kind, fn, field } = conditions[i] ?? {};
+    if (!label || !field) return;
+    const over = kind === "aggregate" ? fn : "";
+    if (over === "rate") unit = unit.replace(/\/s$/, "");
+    if (over === "count") unit = out[field]?.unit ?? ""; // the check gives a number of readings none
+    out[field] = { label, unit };
+  });
+  return out;
+}
+
 /** Which devices are over the limits at this moment. */
 function DevicesOver({ form, check }: { form: RuleForm; check: RuleCheck }) {
   if (check.alerting === null) return null;
@@ -250,14 +268,7 @@ export function RuleFormFields({
   // Names and units of app metrics: from the list they were picked in, or from the check.
   const [picked, setPicked] = useState<Record<string, MetricOption>>({});
   const known: MetricMap = appSource
-    ? {
-        ...picked,
-        ...Object.fromEntries(
-          (checked?.conditions ?? []).flatMap((c, i) =>
-            c.label && form.conditions[i] ? [[form.conditions[i].field, c]] : [],
-          ),
-        ),
-      }
+    ? withChecked(picked, form.conditions, checked?.conditions ?? [])
     : metrics.byField;
   const apps: AppMetrics | undefined =
     token && (appSource || form.conditions.length === 1)
@@ -289,7 +300,11 @@ export function RuleFormFields({
     "";
   const appName = ownApp || (appId ? "an app" : "any app");
   const from = appSource
-    ? { app: appName, full: `${appName} · ${form.streams.join(", ")}` }
+    ? {
+        app: appName,
+        full: `${appName} · ${form.streams.join(", ")}`,
+        reads: { application_id: appId || undefined, streams: form.streams },
+      }
     : undefined;
   const whoOf = ({ type, group_id, device_type_id, device_ids }: FormScope) =>
     type === "group"
@@ -352,6 +367,10 @@ export function RuleFormFields({
     Boolean(form.scope.type) && (form.scope.type !== "device" || form.scope.device_ids.length > 1);
   const count =
     checked && form.scope.labels === undefined ? devicesText(checked.devices_total) : undefined;
+  // Kept from the JSON; the form has no field for it.
+  const perEvent =
+    (form.rest.alerting as { mode?: string } | undefined)?.mode === "per_event" &&
+    !form.scope.combine;
   const setScope = (over: Partial<FormScope>) => set({ scope: { ...form.scope, ...over } });
   // A channel that was deleted still shows, so it can be cleared.
   const channels = integrations.data ?? [];
@@ -453,6 +472,7 @@ export function RuleFormFields({
                 label,
                 disabled:
                   disabled ||
+                  (perEvent && Boolean(combine)) ||
                   (combine === "total" && Boolean(cannotAdd) && form.scope.combine !== "total"),
               }))}
               onChange={(combine) => setScope({ combine })}
@@ -470,6 +490,12 @@ export function RuleFormFields({
                   count ? ` This is ${count} now.` : ""
                 }`}
         </p>
+        {several && perEvent && (
+          <p className="text-xs text-muted-foreground">
+            This rule alerts once per event (“per_event” in its JSON), which only works for each
+            device on its own.
+          </p>
+        )}
         {several && cannotAdd && (
           <p className="text-xs text-muted-foreground">
             {form.scope.combine === "total"

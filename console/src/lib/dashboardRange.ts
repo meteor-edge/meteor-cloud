@@ -22,9 +22,8 @@ export function addDays(day: string, days: number): string {
 }
 
 function isDay(value: string | null): value is string {
-  return Boolean(
-    value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(startOfDay(value).getTime()),
-  );
+  // Written back it must be the same: a Date makes 3 March of 31 February.
+  return Boolean(value && /^20\d{2}-/.test(value) && toDay(startOfDay(value)) === value);
 }
 
 /** The range in a dashboard's address. Anything unreadable is the last 24 hours. */
@@ -57,9 +56,10 @@ export function rangeRequest(
   };
 }
 
-/** Whether new data can still arrive in the range. */
-export function isOver(range: DashboardRange): boolean {
-  return typeof range !== "string" && range.to < toDay(new Date());
+/** Whether data up to `end` holds the whole range, so that asking again brings nothing new. */
+export function isComplete(range: DashboardRange, end: string | undefined): boolean {
+  const asked = rangeRequest(range);
+  return end !== undefined && "end" in asked && Date.parse(end) >= Date.parse(asked.end);
 }
 
 /** "1 Dec 2026", in the person's language. */

@@ -11,7 +11,8 @@ _STATUS_VALUES = frozenset({"online", "offline"})
 _PERCENT_KEYS = ("cpu_percent", "memory_percent", "disk_percent")
 # Other readings (load, network, per-application) are kept as sent, so people can find
 # and filter on every metric a rule can use. Bounded: a device cannot grow its row.
-METRIC_NAME = re.compile(r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){0,7}\Z")
+# "~" comes from the agent, which shortens long container names to prefix~hash.
+METRIC_NAME = re.compile(r"^[A-Za-z0-9_~-]+(\.[A-Za-z0-9_~-]+){0,7}\Z")
 _MAX_EXTRA = 200
 _TEMP_MIN = -40.0
 _TEMP_MAX = 150.0

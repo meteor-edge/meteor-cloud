@@ -5,7 +5,7 @@ import type { Panel } from "@/api/dashboards";
 import {
   addDays,
   formatDays,
-  isOver,
+  isComplete,
   keptFor,
   oldestDay,
   rangeFromParams,
@@ -29,6 +29,9 @@ describe("the range in the address", () => {
       "from=2026-11-03&to=2026-11-01",
       "from=2026-13-01&to=2026-13-02",
       "from=x&to=y",
+      "from=2026-02-31&to=2026-03-01",
+      "from=NaN-NaN-NaN&to=NaN-NaN-NaN",
+      "from=2026-01-01&to=9999-12-31",
     ]) {
       expect(read(bad)).toBe("24h");
     }
@@ -53,11 +56,13 @@ describe("days", () => {
     });
   });
 
-  it("are over once the last one is before today", () => {
-    const today = toDay(new Date());
-    expect(isOver({ from: today, to: today })).toBe(false);
-    expect(isOver({ from: "2026-01-01", to: addDays(today, -1) })).toBe(true);
-    expect(isOver("30d")).toBe(false);
+  it("are complete only with data up to the end of the last one", () => {
+    const day = { from: "2026-02-28", to: "2026-02-28" };
+    // Asked for just before midnight, answered after it.
+    expect(isComplete(day, new Date(2026, 1, 28, 23, 59).toISOString())).toBe(false);
+    expect(isComplete(day, new Date(2026, 2, 1).toISOString())).toBe(true);
+    expect(isComplete(day, undefined)).toBe(false);
+    expect(isComplete("24h", new Date().toISOString())).toBe(false);
   });
 });
 

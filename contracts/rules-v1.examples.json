@@ -24,6 +24,19 @@
   },
   {
     "schema_version": 1,
+    "name": "An app with a long, shortened container name is down",
+    "scope": {
+      "type": "organization"
+    },
+    "condition": {
+      "type": "comparison",
+      "field": "app.assembly-line-7-vision-inspection-serv~1a2b3c4d.up",
+      "operator": "lt",
+      "value": 1
+    }
+  },
+  {
+    "schema_version": 1,
     "name": "Sustained high memory",
     "scope": {
       "type": "organization",

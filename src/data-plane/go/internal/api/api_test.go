@@ -937,6 +937,9 @@ func TestInternalDeviceMetrics(t *testing.T) {
 	if s := body["series"].([]any); len(s) != 1 || s[0].(map[string]any)["points"].([]any)[0].(map[string]any)["avg"] != float64(70) {
 		t.Fatalf("named metric keeps the first disk sample of the day: %v", body)
 	}
+	if code, body := e.internal("GET", path+"?names=app.long~1a2b3c4d.cpu", internalTok, nil); code != 200 {
+		t.Fatalf("the agent shortens long container names with a ~: %d %v", code, body)
+	}
 	for _, q := range []string{"?names=bad%20name", "?bucket=1500ms", "?start=yesterday",
 		"?start=2026-11-14T10:00:00Z&end=2026-11-14T09:00:00Z", "?start=2026-01-01T00:00:00Z&end=2026-11-01T00:00:00Z&bucket=1m"} {
 		if code, _ := e.internal("GET", path+q, internalTok, nil); code != 400 {
@@ -1134,10 +1137,15 @@ func TestInternalMetricCatalogValidation(t *testing.T) {
 		"devices":   {"device_ids": tooMany},
 		"since":     {"since": "yesterday"},
 		"search":    {"search": strings.Repeat("x", 201)},
+		"source":    {"source": "cloud"},
+		"app":       {"application_id": "nope"},
 	} {
 		if code, _ := e.internal("POST", path, internalTok, body); code != 400 {
 			t.Fatalf("%s must be refused: %d", name, code)
 		}
+	}
+	if code, _ := e.internal("POST", path, internalTok, map[string]any{"search": strings.Repeat("温", 200)}); code != 501 {
+		t.Fatalf("200 characters are fine in any script: %d", code)
 	}
 	if code, _ := e.internal("POST", "/internal/v1/organizations/nope/metrics/catalog", internalTok, map[string]any{}); code != 400 {
 		t.Fatalf("org must be a UUID: %d", code)
@@ -1198,6 +1206,12 @@ func TestInternalMetricQueryValidation(t *testing.T) {
 	} {
 		if code, _ := e.internal("POST", base+"query", internalTok, request(change)); code != 400 {
 			t.Fatalf("query, %s must be refused: %d", name, code)
+		}
+	}
+	// The test limit is 100 buckets.
+	for start, want := range map[string]int{"2026-12-01T04:20:00Z": 501, "2026-12-01T04:19:59Z": 400} {
+		if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"start": start, "bucket": "1m"})); code != want {
+			t.Fatalf("minutes from %s: %d, want %d", start, code, want)
 		}
 	}
 	if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"device_ids": many, "combine": true})); code != 501 {

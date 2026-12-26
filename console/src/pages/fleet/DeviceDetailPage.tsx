@@ -649,6 +649,7 @@ export function DeviceDetailPage() {
 
       {activeTab === "appdata" && canAppData && token && (
         <AppTelemetryCharts
+          key={deviceId}
           token={token}
           organizationId={organizationId}
           deviceId={deviceId}

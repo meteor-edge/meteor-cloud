@@ -54,9 +54,12 @@ type RuleState struct {
 	LastValues    map[string]float64 `json:"last_values,omitempty"`
 	Nodes         eval.State         `json:"nodes"`
 	// WarmUntil holds a rule on combined devices back until all of them have reported, or
-	// this time; MemberSource is the Member.Source it reads. Empty for other rules.
+	// this time; only values from after WarmFrom count for that. MemberSource is the
+	// Member.Source it reads, Combine its Scope.Combine. Empty for other rules.
 	WarmUntil    time.Time `json:"warm_until,omitzero"`
+	WarmFrom     time.Time `json:"warm_from,omitzero"`
 	MemberSource string    `json:"member_source,omitempty"`
+	Combine      string    `json:"combine,omitempty"`
 	// TimerDue is the due time currently stored for this rule and device (zero: none).
 	TimerDue time.Time `json:"timer_due,omitempty"`
 	// Version is the optimistic-lock version: 0 for a record never stored.

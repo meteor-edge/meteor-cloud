@@ -50,6 +50,13 @@ def describe(source: str, name: str) -> tuple[str, str]:
     return label[0].upper() + label[1:], unit
 
 
+def known_unit(text: str | None) -> str:
+    """The unit someone typed, if it is one of ours: ``pct`` is %, ``kW (AC)`` is none."""
+    if not text or text in _UNITS.values():
+        return text or ""
+    return _UNITS.get(text.lower(), "")
+
+
 # Units whose values add up across devices to something people ask for.
 _TOTAL_BY_DEFAULT = {"W", "kW", "kWh"}
 # Units of a level or a rate of one machine: the sum of 40 °C and 50 °C says nothing.

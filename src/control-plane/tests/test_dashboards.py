@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -16,8 +18,10 @@ from app.audit.models import AuditEvent
 from app.authorization.models import AccessBinding, ScopeType
 from app.core.exceptions import AppError
 from app.dashboards.metrics import describe
-from app.dashboards.service import _bucket_for
+from app.dashboards.schemas import DashboardCreate
+from app.dashboards.service import DashboardService, _bucket_for
 from app.devices.models import Device, DeviceGroup
+from app.identity.models import User
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
 
@@ -165,6 +169,38 @@ def test_dashboard_lifecycle_and_conflicts(world: _World) -> None:
     assert actions == {"dashboard.create", "dashboard.update", "dashboard.delete"}
 
 
+def test_two_dashboards_at_once_keep_to_the_limit(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.dashboards.service.MAX_DASHBOARDS", 1)
+    record, first_waits = DashboardService._record, threading.Event()
+
+    def slow_record(self, *args) -> None:
+        first_waits.set()  # the first dashboard is written, not yet committed
+        time.sleep(0.5)
+        record(self, *args)
+
+    monkeypatch.setattr(DashboardService, "_record", slow_record)
+    bind, owner_id, org_id = world.session.get_bind(), world.owner.id, world.org.id
+    outcomes: list[str] = []
+
+    def create(name: str) -> None:
+        with Session(bind) as session:
+            service = DashboardService(session, data_plane=None)
+            try:
+                service.create_dashboard(
+                    actor=session.get(User, owner_id), organization_id=org_id, payload=DashboardCreate(name=name)
+                )
+                outcomes.append("created")
+            except AppError as exc:
+                outcomes.append(exc.code)
+
+    first = threading.Thread(target=create, args=("one",))
+    first.start()
+    assert first_waits.wait(5)
+    create("two")
+    first.join(5)
+    assert sorted(outcomes) == ["created", "too_many_dashboards"]  # either may be noted first
+
+
 def test_dashboard_permissions(world: _World) -> None:
     created = world.client.post(f"{world.url}/dashboards", headers=world.headers, json={"name": "A"}).json()
     url = f"{world.url}/dashboards/{created['id']}"
@@ -232,7 +268,7 @@ def test_line_panel_follows_the_dashboard_device(world: _World) -> None:
     assert world.data({}).json()["error"]["code"] == "device_required"
     body = world.data({}, device_id=device, range="7d").json()
     assert body["bucket_seconds"] == 900 and body["devices_total"] == 1
-    metric = {"label": "CPU usage", "unit": "%", "application_name": ""}
+    metric = {"label": "CPU usage", "unit": "%", "base_unit": "%", "application_name": "", "devices": 1}
     assert body["metrics"] == [{**metric, "aggregate": None, "highest": None, "lowest": None}]
     assert body["series"][0]["device_name"] == "press-1" and body["series"][0]["points"][0]["avg"] == 5.0
     query = world.plane.last("query")
@@ -251,13 +287,14 @@ def test_line_panel_shows_reporting_devices_up_to_the_limit(world: _World) -> No
         {"devices": {"mode": "all"}, "metrics": [CPU, {"source": "device", "name": "memory_percent"}]}
     ).json()
     assert body["devices_shown"] == 4 and len(body["series"]) == 8
-    # Combined, every reporting device counts.
+    # Combined, every reporting device counts, and one that went quiet just before the start may still.
     body = world.data({"devices": {"mode": "all"}, "combine": True}).json()
-    assert body["devices_shown"] == 24 and len(world.plane.last("query")["device_ids"]) == 24
+    assert body["devices_shown"] == 24 and len(world.plane.last("query")["device_ids"]) == 25
     assert body["series"][0]["device_id"] is None
 
 
 POWER = {"source": "device", "name": "power_kw"}
+PLAIN = {"source": "device", "name": "reading"}
 
 
 def test_a_dashboard_shows_a_group_as_one(world: _World) -> None:
@@ -300,6 +337,23 @@ def test_totals_only_where_they_mean_something(world: _World) -> None:
     assert [s["points"][0]["avg"] for s in body["series"]] == [10.0, 5.0]  # 5 on each of 2 devices
     body = world.data({"type": "number", "metrics": [POWER]}, range="1h", **group).json()
     assert body["metrics"][0]["aggregate"] == "total" and body["value"]["value"] == 5.0
+    # Showing no unit hides the text only.
+    body = world.data({"metrics": [POWER, CPU], "unit": ""}, show="total", **group).json()
+    assert [(m["unit"], m["base_unit"], m["aggregate"]) for m in body["metrics"]] == [
+        ("", "kW", "total"),
+        ("", "%", "average"),
+    ]
+    # So does an unknown text. A unit we know wins: phase C of power_c is no temperature.
+    phase = {"source": "device", "name": "power_c"}
+    for metric, unit, expected in (
+        (CPU, "pct", "average"),
+        (POWER, "kW (AC)", "total"),
+        (PLAIN, "°C", "average"),
+        (phase, "kW", "total"),
+    ):
+        body = world.data({"metrics": [metric], "unit": unit, "aggregate": "total"}, **group).json()
+        assert (body["metrics"][0]["unit"], body["metrics"][0]["aggregate"]) == (unit, expected)
+    assert world.data({"metrics": [POWER], "unit": "kW (AC)"}, **group).json()["metrics"][0]["aggregate"] == "total"
 
 
 def test_too_many_lines_keep_the_devices_that_stand_out(world: _World) -> None:
@@ -343,6 +397,9 @@ def test_number_and_table_panels(world: _World) -> None:
     world.plane.values = {a: 20.0, b: 90.0, c: 40.0}
     body = world.data({"type": "number", "devices": {"mode": "all"}}).json()
     assert body["value"]["value"] == 50.0 and len(body["series"]) == 1
+    # One device's number has its name, not "average of 1 device".
+    one = world.data({"type": "number"}, device_id=b).json()
+    assert one["value"]["value"] == 90.0 and [x["device_name"] for x in one["series"]] == ["beta"]
     table = {"type": "table", "devices": {"mode": "all"}, "metrics": [CPU, {"source": "device", "name": "load_1m"}]}
     rows = world.data(table).json()["rows"]
     assert [r["device_name"] for r in rows] == ["beta", "Gamma", "Alpha"]
@@ -438,6 +495,9 @@ def test_metric_list_is_named_and_searchable(world: _World) -> None:
     assert len(metrics(search="motor_temp")["metrics"]) == 2
     assert {m["source"] for m in metrics(source="app")["metrics"]} == {"app"}
     assert {m["source"] for m in metrics(source="device")["metrics"]} == {"device"}
+    assert metrics(source="app", application_id=str(app.id))["metrics"][0]["label"] == "Motor temp"
+    asked = world.plane.last("catalog")
+    assert (asked["source"], asked["application_id"]) == ("app", str(app.id))
     assert metrics(application_id=str(uuid.uuid4()))["metrics"] == []
     assert metrics(limit=1)["more"] == 2
     calls = len(world.plane.calls)
