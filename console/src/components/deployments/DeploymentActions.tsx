@@ -16,6 +16,7 @@ import {
 import { ApiError } from "@/api/http";
 import { availableActions, type Action } from "@/components/deployments/deploymentActionRules";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 
 type Props = {
   token: string;
@@ -280,7 +281,7 @@ function UninstallDialog({
             : "Each device stops the service and removes its systemd unit."}{" "}
           Devices that are offline do it when they come back. Deploy again to reinstall.
         </p>
-        {previewQuery.isLoading && <p className="text-sm text-muted-foreground">Checking…</p>}
+        {previewQuery.isLoading && <Loading size="sm" label="Checking…" />}
         {previewQuery.isError && (
           <p className="text-sm text-destructive">Could not check which devices run it.</p>
         )}
@@ -382,7 +383,7 @@ function RollbackDialog({
         <h2 id="rollback-title" className="text-lg font-semibold">
           Roll back {label || "this deployment"}?
         </h2>
-        {previewQuery.isLoading && <p className="text-sm text-muted-foreground">Checking…</p>}
+        {previewQuery.isLoading && <Loading size="sm" label="Checking…" />}
         {previewQuery.isError && (
           <p className="text-sm text-destructive">
             Could not check where devices would go back to.

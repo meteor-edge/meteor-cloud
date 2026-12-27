@@ -9,6 +9,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { canManageTeams } from "@/lib/permissions";
 
 export function TeamsPage() {
@@ -106,7 +107,7 @@ export function TeamsPage() {
       )}
 
       {teamsQuery.isLoading ? (
-        <p className="text-muted-foreground">Loading teams…</p>
+        <Loading label="Loading teams…" />
       ) : teamsQuery.error ? null : teams.length === 0 ? (
         <p className="text-muted-foreground">No teams yet.</p>
       ) : (

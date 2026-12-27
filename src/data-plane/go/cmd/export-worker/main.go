@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"meteorcloud/dataplane/internal/exporter"
@@ -118,6 +119,15 @@ func run() error {
 		Token: token, Metrics: metrics,
 		NewBucket: func(d exporter.Destination) (exporter.Checker, error) { return newClient(d) },
 	})
+	// For the control plane's System health page; not used by probes, see above.
+	var source atomic.Pointer[storage.ClickHouse]
+	ops.Handler.(*http.ServeMux).Handle("GET /status", statusHandler(func(ctx context.Context) error {
+		ch := source.Load()
+		if ch == nil {
+			return errors.New("not connected")
+		}
+		return ch.Ping(ctx)
+	}))
 	errs := make(chan error, 1)
 	go service.Serve(ops, errs)
 
@@ -134,6 +144,7 @@ func run() error {
 		return err
 	}
 	defer ch.Close()
+	source.Store(ch)
 
 	runner := &exporter.Runner{
 		Cfg: cfg, Source: ch, Metrics: metrics, Log: log, Now: time.Now,
@@ -172,4 +183,18 @@ func onlyIn(host string, cidrs []netip.Prefix) bool {
 		}
 	}
 	return true
+}
+
+// statusHandler answers 200 while exports can read their data, asking ClickHouse each time.
+func statusHandler(ping func(context.Context) error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Shorter than the control plane waits for the answer.
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := ping(ctx); err != nil {
+			http.Error(w, "clickhouse: "+err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 }

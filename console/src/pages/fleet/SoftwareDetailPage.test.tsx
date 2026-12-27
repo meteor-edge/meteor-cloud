@@ -187,6 +187,32 @@ describe("SoftwareDetailPage", () => {
     window.confirm = vi.fn(() => true);
   });
 
+  it("links the Deploy it came from, for rollback or uninstall", async () => {
+    renderPage();
+    expect(await screen.findByRole("link", { name: "Deploy shop 2.0" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-1",
+    );
+  });
+
+  it("also links the Deploy the device still runs", async () => {
+    vi.mocked(getDeviceSoftware).mockResolvedValue(
+      detail({
+        desired_deployment_id: "dep-2",
+        desired: { ...detail().desired!, deployment_id: "dep-2", deployment_name: "Shop v3" },
+      }),
+    );
+    renderPage();
+    expect(await screen.findByRole("link", { name: "Deploy Shop v3" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-2",
+    );
+    expect(screen.getByRole("link", { name: "Deploy shop 2.0" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-1",
+    );
+  });
+
   it("shows the public URL when this workload has one", async () => {
     vi.mocked(listEndpoints).mockResolvedValue([
       {
@@ -227,7 +253,9 @@ describe("SoftwareDetailPage", () => {
     renderPage();
     const link = await screen.findByRole("link", { name: "https://shop.kiosk.acme.example.com" });
     expect(link).toHaveAttribute("href", "https://shop.kiosk.acme.example.com");
-    expect(screen.queryByRole("link", { name: "https://other.example.com" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "https://other.example.com" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows services and volumes and stops one service after asking", async () => {

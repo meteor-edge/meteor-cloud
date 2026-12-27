@@ -23,13 +23,14 @@ type Broker interface {
 }
 
 // API serves the control plane's side of contracts/mqtt-http.md on HTTP_ADDR:
-// GET /health, POST /v1/publish, POST /v1/subscriptions, POST
+// GET /health, GET /readyz, POST /v1/publish, POST /v1/subscriptions, POST
 // /v1/subscriptions/unwatch, and GET /metrics. Status codes and error bodies
 // follow the Python (FastAPI) service.
 type API struct {
 	Token    string
 	Broker   Broker // nil when MQTT_ENABLED=false
 	Metrics  *Metrics
+	Ready    func() bool          // connected and subscribed; nil when MQTT_ENABLED=false
 	Registry *prometheus.Registry // nil hides /metrics (METRICS_ENABLED=false)
 }
 
@@ -38,6 +39,15 @@ func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	// For the control plane's System health page. /health stays 200 while the broker is
+	// away: the container health check must not restart a forwarder that is reconnecting.
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if a.Ready != nil && !a.Ready() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ready": false, "checks": map[string]string{"mqtt": "not subscribed"}})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ready": true})
 	})
 	if a.Registry != nil {
 		mux.Handle("GET /metrics", promhttp.HandlerFor(a.Registry, promhttp.HandlerOpts{Registry: a.Registry}))
@@ -167,10 +177,10 @@ func (s *statusRecorder) WriteHeader(code int) {
 }
 
 // instrument records http_requests_total and http_request_duration_seconds
-// with the route as the path label, skipping /health and /metrics.
+// with the route as the path label, skipping /health, /readyz and /metrics.
 func (a *API) instrument(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" || r.URL.Path == "/metrics" {
+		if r.URL.Path == "/health" || r.URL.Path == "/readyz" || r.URL.Path == "/metrics" {
 			mux.ServeHTTP(w, r)
 			return
 		}

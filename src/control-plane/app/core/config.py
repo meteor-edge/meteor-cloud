@@ -219,6 +219,28 @@ class Settings(BaseSettings):
     # Internal API of the data plane's export-worker (destination tests). Empty: data export is
     # not offered (the console hides it, creating destinations answers 503).
     export_worker_url: str = Field(default="", alias="EXPORT_WORKER_URL")
+    # Private addresses the System health page checks. Empty: shown as not switched on.
+    health_clickhouse_url: str = Field(default="", alias="HEALTH_CLICKHOUSE_URL")
+    health_nats_url: str = Field(default="", alias="HEALTH_NATS_URL")
+    health_device_ingest_url: str = Field(default="", alias="HEALTH_DEVICE_INGEST_URL")
+    health_clickhouse_writer_url: str = Field(default="", alias="HEALTH_CLICKHOUSE_WRITER_URL")
+    health_rule_processor_url: str = Field(default="", alias="HEALTH_RULE_PROCESSOR_URL")
+    # Compose profiles of this installation: tells a service that is switched off from one that is down.
+    # Empty means Compose without profiles; unset means not Compose (Kubernetes).
+    compose_profiles: str | None = Field(default=None, alias="COMPOSE_PROFILES")
+    # The service monitor (uptime, alerts) checks every this many seconds; 0 turns it off.
+    service_monitor_interval_seconds: float = Field(default=60.0, ge=0, alias="SERVICE_MONITOR_INTERVAL_SECONDS")
+    # Mail server, Bot API and console address for service alerts: the rule processor's settings, as an
+    # installation has one of each. Plain text here: a wrong value must not stop the API.
+    alert_smtp_host: str = Field(default="", alias="RULES_SMTP_HOST")
+    alert_smtp_port: str = Field(default="", alias="RULES_SMTP_PORT")
+    alert_smtp_username: str = Field(default="", alias="RULES_SMTP_USERNAME")
+    alert_smtp_password: str = Field(default="", alias="RULES_SMTP_PASSWORD", repr=False)
+    alert_smtp_password_file: str = Field(default="", alias="RULES_SMTP_PASSWORD_FILE")
+    alert_smtp_from: str = Field(default="", alias="RULES_SMTP_FROM")
+    alert_smtp_tls: str = Field(default="", alias="RULES_SMTP_TLS")
+    alert_telegram_api_url: str = Field(default="", alias="RULES_TELEGRAM_API_URL")
+    rules_console_url: str = Field(default="", alias="RULES_CONSOLE_URL")
     # Shared secret between the control plane and the export-worker only (/internal/exports/* and the
     # worker's internal API). Separate from DATA_PLANE_INTERNAL_TOKEN: the snapshot holds customers'
     # bucket keys, so the other data-plane services must not be able to read it.
