@@ -243,7 +243,7 @@ CMD ["python", "app.py"]
 
 In MeteorCloud:
 
-1. Deploy the Docker image. MeteorCloud binds it to an application named after the artifact and mounts the SDK token and environment. In the console: **Software → Applications** to widen stream permissions if the app publishes outside `{artifact}.**`.
+1. Deploy the Docker image. MeteorCloud binds it to an application named after the artifact and mounts the SDK token and environment. It may publish to any stream except `meteor.*`.
 2. To bind a different application, add `meteorcloud` to the spec:
 
    ```json

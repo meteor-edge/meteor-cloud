@@ -52,6 +52,9 @@ time or emptied, so an old organization's images cannot end up under a new one.
 
 The restore replaces the current database, ClickHouse tables and artifacts. Application
 services are stopped while data is replaced and started again afterwards.
+A backup from before the switch to ClickHouse has no ClickHouse tables. The restore then stops before it
+changes anything, because newer events would stay next to an older database. Add
+`--property=Environment=KEEP_CLICKHOUSE=1` to restore the rest and keep the events ClickHouse has now.
 `/opt/edge-platform/backup.env` is a systemd EnvironmentFile (not for shell `source`).
 
 ```bash

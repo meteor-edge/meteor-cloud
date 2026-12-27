@@ -1,15 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { listDeviceGroups } from "@/api/fleet/deviceGroups";
-import { listApplications, publishedStreams } from "@/api/fleet/applications";
+import { listApplications } from "@/api/fleet/applications";
 import { listDeviceTypes } from "@/api/fleet/deviceTypes";
 import {
   getChannelCapabilities,
+  checkRule,
   listIntegrations,
-  queryLiveDevices,
-  type LiveQuery,
+  type CheckedCondition,
+  type CheckedDevice,
+  type RuleCheck,
   type Severity,
 } from "@/api/rules";
 import { useAuth } from "@/auth/AuthContext";
@@ -23,113 +25,180 @@ import { ConditionRow, DurationSelect } from "./ConditionRow";
 import { DevicePicker } from "./DevicePicker";
 import {
   canSetResolve,
+  checkRequest,
+  durationText,
   emptyForm,
   isPlatformStream,
   newCondition,
   readsAppData,
+  suggestedName,
   summary,
   TEMPLATES,
+  type Combine,
+  type FormCondition,
   type FormScope,
+  type MetricMap,
   type RuleForm,
 } from "./form";
-import { selectClass, useDebounced, useMetrics } from "./shared";
+import type { AppMetrics, MetricOption } from "./MetricPicker";
+import { formatNumber, selectClass, useDebounced, useMetrics } from "./shared";
 
-/** Current readings the conditions can be checked against; null when there are none. */
-const parseStreams = (text: string) =>
-  text
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean);
+const SCOPES: { type: FormScope["type"]; label: string }[] = [
+  { type: "device", label: "Chosen devices" },
+  { type: "group", label: "Device group" },
+  { type: "device_type", label: "Device type" },
+  { type: "organization", label: "All devices" },
+];
+const TOGETHER: { combine: Combine | undefined; label: string }[] = [
+  { combine: undefined, label: "Each on its own" },
+  { combine: "average", label: "Their average" },
+  { combine: "total", label: "Their total" },
+];
+const narrowSelect = cn(selectClass, "mt-0 h-9 w-auto min-w-44 max-w-full py-0");
 
-/** Comma-separated stream names. The text is kept as typed (a trailing comma stays while you type),
- * and the form gets the parsed list. */
-function StreamsInput({
-  streams,
-  disabled,
+const devicesText = (n: number) => `${n} device${n === 1 ? "" : "s"}`;
+
+/** One choice of a few, all of them visible. */
+function Choices<T>({
+  label,
+  options,
+  value,
   onChange,
 }: {
-  streams: string[];
-  disabled?: boolean;
-  onChange: (streams: string[]) => void;
+  label: string;
+  options: { value: T; label: string; disabled?: boolean }[];
+  value: T;
+  onChange: (value: T) => void;
 }) {
-  const [text, setText] = useState(() => streams.join(", "));
-  const [seen, setSeen] = useState(streams);
-  if (seen !== streams) {
-    // Changed from outside (template, source switch): show the new list.
-    setSeen(streams);
-    if (parseStreams(text).join(",") !== streams.join(",")) setText(streams.join(", "));
-  }
   return (
-    <Input
-      aria-label="Streams"
-      list="rule-app-streams"
-      placeholder="Stream, for example heating.metrics"
-      value={text}
-      disabled={disabled}
-      onChange={(e) => {
-        setText(e.target.value);
-        onChange(parseStreams(e.target.value));
-      }}
-      onBlur={() => setText(parseStreams(text).join(", "))}
-    />
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex max-w-full flex-wrap rounded-md border border-border bg-field p-0.5"
+    >
+      {options.map((option) => (
+        <button
+          key={option.label}
+          type="button"
+          role="radio"
+          aria-checked={value === option.value}
+          disabled={option.disabled}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "h-8 rounded px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            value === option.value
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground enabled:hover:bg-[var(--tab-hover)] enabled:hover:text-foreground disabled:opacity-50",
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
   );
 }
 
-function liveQuery(form: RuleForm): LiveQuery | null {
-  if (readsAppData(form)) return null; // current readings are the device's own metrics
-  const usable = form.conditions.filter((c) => c.kind !== "absence" && c.field);
-  if (usable.length !== form.conditions.length) return null;
-  if (
-    usable.some(
-      (c) =>
-        c.value.trim() === "" ||
-        (c.operator === "between" && (c.max.trim() === "" || Number(c.max) < Number(c.value))) ||
-        (c.kind === "aggregate" && ["delta", "rate", "sum", "count"].includes(c.fn)),
-    )
-  )
-    return null;
-  if (form.scope.type === "group" && !form.scope.group_id) return null;
-  if (form.scope.type === "device_type" && !form.scope.device_type_id) return null;
-  return {
-    match: form.match,
-    conditions: usable.map((c) => ({
-      field: c.field,
-      operator: c.operator,
-      value: Number(c.value),
-      ...(c.operator === "between" ? { max: Number(c.max) } : {}),
-    })),
-    ...(form.scope.type === "group" ? { group_id: form.scope.group_id } : {}),
-    ...(form.scope.type === "device_type" ? { device_type_id: form.scope.device_type_id } : {}),
-    limit: 500,
-  };
+/** Real values next to the limit, and a way out when the limit makes no sense. */
+function ConditionCheck({
+  condition,
+  checked,
+  combine,
+  disabled,
+  onChange,
+}: {
+  condition: FormCondition;
+  checked: CheckedCondition | undefined;
+  combine: Combine | undefined;
+  disabled?: boolean;
+  onChange: (condition: FormCondition) => void;
+}) {
+  if (!checked) return null;
+  const { lowest, highest, unit } = checked;
+  const value = (d: CheckedDevice) => (d.value === null ? "" : formatNumber(d.value, unit));
+  const when =
+    condition.kind === "aggregate"
+      ? `in the last ${durationText(condition.window).replace(/^1 /, "")}`
+      : "now";
+  return (
+    <>
+      {highest && lowest && (
+        <p className="text-xs text-muted-foreground" data-testid="condition-check">
+          {combine && checked.combined !== null && (
+            <span className="font-medium text-foreground">
+              {`${combine === "total" ? "Total" : "Average"} of ${devicesText(checked.devices)} ${when}: ${formatNumber(checked.combined, unit)}. `}
+            </span>
+          )}
+          {highest.device_id === lowest.device_id
+            ? `${highest.device_name}, ${when}: ${value(highest)}`
+            : `Highest ${when}: ${highest.device_name}, ${value(highest)}. Lowest: ${lowest.device_name}, ${value(lowest)}.`}
+        </p>
+      )}
+      {checked.checked && !highest && condition.field && (
+        <p className="text-xs text-muted-foreground" data-testid="condition-check">
+          None of these devices sent this {condition.kind === "aggregate" ? when : "yet"}.
+        </p>
+      )}
+      {checked.running_total && (
+        <div role="note" className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          <span>
+            This number only counts up, so the alert would open once and never close.{" "}
+            {combine
+              ? "Compare each device on its own to watch how much it rises."
+              : "Watch how much it rises instead."}
+          </span>
+          {!disabled && !combine && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                onChange({ ...condition, kind: "aggregate", fn: "delta", window: "1h", value: "" })
+              }
+            >
+              Use the rise in 1 hour
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
-function LiveMatches({ organizationId, form }: { organizationId: string; form: RuleForm }) {
-  const { token } = useAuth();
-  const query = useDebounced(liveQuery(form));
-  const live = useQuery({
-    queryKey: ["live-devices", organizationId, token, query],
-    queryFn: () => queryLiveDevices(token!, organizationId, query!),
-    enabled: Boolean(token && query),
-    refetchInterval: 30_000,
+/** Adds the names and units the check gave. A unit is the metric's own, not that of its rate. */
+function withChecked(
+  names: MetricMap,
+  conditions: FormCondition[],
+  checked: CheckedCondition[],
+): MetricMap {
+  const out = { ...names };
+  checked.forEach(({ label, unit }, i) => {
+    const { kind, fn, field } = conditions[i] ?? {};
+    if (!label || !field) return;
+    const over = kind === "aggregate" ? fn : "";
+    if (over === "rate") unit = unit.replace(/\/s$/, "");
+    if (over === "count") unit = out[field]?.unit ?? ""; // the check gives a number of readings none
+    out[field] = { label, unit };
   });
-  if (!query || !live.data) return null;
-  const devices =
-    form.scope.type === "device"
-      ? live.data.devices.filter((d) => form.scope.device_ids.includes(d.id))
-      : live.data.devices;
-  const count = form.scope.type === "device" ? devices.length : live.data.matching;
+  return out;
+}
+
+/** Which devices are over the limits at this moment. */
+function DevicesOver({ form, check }: { form: RuleForm; check: RuleCheck }) {
+  if (check.alerting === null) return null;
   return (
-    <p className="text-sm text-muted-foreground" data-testid="live-matches">
-      {count === 0
-        ? "No device is over these limits right now."
-        : `${count} device${count === 1 ? " is" : "s are"} over these limits right now: `}
-      {devices
-        .slice(0, 5)
-        .map((d) => d.name)
-        .join(", ")}
-      {count > 5 && " …"}
-      {form.scope.labels !== undefined && " (device labels are not considered here)"}
+    <p className="mt-1 text-sm text-muted-foreground" data-testid="live-matches">
+      {check.alerting === 0
+        ? check.devices_total === 1 || form.scope.combine
+          ? "It would not alert right now."
+          : `None of ${devicesText(check.devices_total)} would alert right now.`
+        : form.scope.combine
+          ? `It would alert right now${form.hold ? `, if it lasts ${durationText(form.hold)}` : ""}.`
+          : `${check.alerting} of ${devicesText(check.devices_total)} would alert right now${
+              form.hold ? `, if it lasts ${durationText(form.hold)}` : ""
+            }: ${check.devices
+              .slice(0, 5)
+              .map((d) => d.device_name)
+              .join(", ")}${check.alerting > 5 ? " …" : ""}`}
     </p>
   );
 }
@@ -139,12 +208,17 @@ export function RuleFormFields({
   form,
   onChange,
   isNew,
+  named,
+  onNamed,
   disabled,
 }: {
   organizationId: string;
   form: RuleForm;
   onChange: (form: RuleForm) => void;
   isNew: boolean;
+  /** The person named it. Until then a new rule is named after its conditions. */
+  named: boolean;
+  onNamed: () => void;
   disabled?: boolean;
 }) {
   const { token } = useAuth();
@@ -167,7 +241,6 @@ export function RuleFormFields({
     enabled: enabled && appSource,
   });
   const app = (applications.data ?? []).find((a) => a.id === form.scope.application_id);
-  const suggested = publishedStreams(app).filter((s) => !form.streams.includes(s));
   const integrations = useQuery({
     queryKey: ["notification-integrations", organizationId, token],
     queryFn: () => listIntegrations(token!, organizationId),
@@ -178,101 +251,176 @@ export function RuleFormFields({
     queryFn: () => getChannelCapabilities(token!, organizationId),
     enabled,
   });
-  const set = (over: Partial<RuleForm>) => onChange({ ...form, ...over });
+  const request = useDebounced(checkRequest(form));
+  const check = useQuery({
+    queryKey: ["rule-check", organizationId, token, request],
+    queryFn: () => checkRule(token!, organizationId, request!),
+    enabled: Boolean(enabled && request),
+    placeholderData: (previous) => previous,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  // Values of an earlier question must not stand under the one on screen.
+  const checked =
+    !check.isPlaceholderData && JSON.stringify(request) === JSON.stringify(checkRequest(form))
+      ? check.data
+      : undefined;
+  // Names and units of app metrics: from the list they were picked in, or from the check.
+  const [picked, setPicked] = useState<Record<string, MetricOption>>({});
+  const known: MetricMap = appSource
+    ? withChecked(picked, form.conditions, checked?.conditions ?? [])
+    : metrics.byField;
+  const apps: AppMetrics | undefined =
+    token && (appSource || form.conditions.length === 1)
+      ? {
+          token,
+          organizationId,
+          deviceId:
+            form.scope.type === "device" && form.scope.device_ids.length === 1
+              ? form.scope.device_ids[0]
+              : undefined,
+          groupId: (form.scope.type === "group" && form.scope.group_id) || undefined,
+          ...(form.conditions.length > 1 && {
+            only: {
+              application_id: form.scope.application_id ?? "",
+              streams: form.streams,
+            },
+          }),
+        }
+      : undefined;
+  // Written as JSON: any app that uses the stream name, or several streams.
+  const byName = appSource && (!form.scope.application_id || form.streams.length !== 1);
+  const appId = form.scope.application_id;
+  // The app's own name once it is known; "" for a rule on the device or on any app.
+  const ownApp =
+    (appId &&
+      (app?.name ??
+        form.conditions.map((c) => picked[c.field]?.app).find((a) => a?.application_id === appId)
+          ?.name)) ||
+    "";
+  const appName = ownApp || (appId ? "an app" : "any app");
+  const from = appSource
+    ? {
+        app: appName,
+        full: `${appName} · ${form.streams.join(", ")}`,
+        reads: { application_id: appId || undefined, streams: form.streams },
+      }
+    : undefined;
+  const whoOf = ({ type, group_id, device_type_id, device_ids }: FormScope) =>
+    type === "group"
+      ? (groups.data?.find((g) => g.id === group_id)?.name ?? "")
+      : type === "device_type"
+        ? (types.data?.find((t) => t.id === device_type_id)?.name ?? "")
+        : type === "device"
+          ? devicesText(device_ids.length)
+          : "all devices";
+  const who = whoOf(form.scope);
+  const goodName = suggestedName(form, known, who, ownApp);
+  // The names were made before the metric's, the group's or the app's own name was known.
+  const early = [{}, known].some((m) =>
+    ["", who].some((w) => ["", ownApp].some((a) => form.name === suggestedName(form, m, w, a))),
+  );
+  useEffect(() => {
+    if (!named && early && form.name !== goodName) onChange({ ...form, name: goodName });
+  }, [named, form, early, goodName, onChange]);
+
+  const [moreOpen, setMoreOpen] = useState(false);
+  const special = form.resolveValue !== "" || form.description !== "";
+  useEffect(() => {
+    if (special) setMoreOpen(true); // a setting that is in use is not hidden
+  }, [special]);
+
+  function changeCondition(index: number, next: FormCondition, metric?: MetricOption) {
+    const source = metric
+      ? {
+          scope: { ...form.scope, application_id: metric.app?.application_id },
+          streams: metric.app ? [metric.app.stream] : form.streams.filter(isPlatformStream),
+        }
+      : {};
+    // With more conditions the list only offers what the rule already reads.
+    const only = form.conditions.length === 1;
+    const changed: RuleForm = {
+      ...form,
+      ...(only && source),
+      conditions: form.conditions.map((c, i) => (i === index ? next : c)),
+    };
+    const names = metric ? { ...known, [metric.field]: metric } : known;
+    if (metric?.app) setPicked((current) => ({ ...current, [metric.field]: metric }));
+    update(changed, names, metric && only ? (metric.app?.name ?? "") : ownApp);
+  }
+
+  function update(next: RuleForm, names = known, app = ownApp) {
+    const renamed =
+      !named &&
+      (next.conditions !== form.conditions ||
+        next.match !== form.match ||
+        next.scope.combine !== form.scope.combine ||
+        (next.scope.combine && next.scope !== form.scope));
+    onChange(
+      renamed ? { ...next, name: suggestedName(next, names, whoOf(next.scope), app) } : next,
+    );
+  }
+  const set = (over: Partial<RuleForm>) => update({ ...form, ...over });
+  // Adding up °C over devices says nothing.
+  const cannotAdd = (checked?.conditions ?? []).find((c) => c.label && !c.adds_up);
+  const several =
+    Boolean(form.scope.type) && (form.scope.type !== "device" || form.scope.device_ids.length > 1);
+  const count =
+    checked && form.scope.labels === undefined ? devicesText(checked.devices_total) : undefined;
+  // Kept from the JSON; the form has no field for it.
+  const perEvent =
+    (form.rest.alerting as { mode?: string } | undefined)?.mode === "per_event" &&
+    !form.scope.combine;
   const setScope = (over: Partial<FormScope>) => set({ scope: { ...form.scope, ...over } });
   // A channel that was deleted still shows, so it can be cleared.
-  const known = integrations.data ?? [];
-  const gone = form.channels.filter((c) => !known.some((i) => i.id === c.integration_id));
+  const channels = integrations.data ?? [];
+  const gone = form.channels.filter((c) => !channels.some((i) => i.id === c.integration_id));
 
   return (
     <div className="space-y-6">
       {isNew && !disabled && (
         <div>
-          <p className="text-sm font-semibold">Start from</p>
-          <div className="mt-2 flex flex-wrap gap-2">
+          <p className="text-sm font-semibold" id="rule-examples">
+            Start from an example
+          </p>
+          <div role="group" aria-labelledby="rule-examples" className="mt-2 flex flex-wrap gap-2">
             {TEMPLATES.map((t) => (
               <button
                 key={t.id}
                 type="button"
-                className="rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-secondary"
+                title={t.hint}
+                className="rounded-full border border-border px-3 py-1 text-sm hover:bg-secondary"
                 onClick={() =>
                   onChange(
                     emptyForm({
                       ...t.form,
-                      scope: { ...form.scope, application_id: undefined },
+                      scope: { ...form.scope, application_id: undefined, combine: undefined },
                       channels: form.channels,
                       rest: form.rest,
                     }),
                   )
                 }
               >
-                <span className="block font-medium">{t.label}</span>
-                <span className="text-xs text-muted-foreground">{t.hint}</span>
+                {t.label}
               </button>
             ))}
           </div>
         </div>
       )}
 
-      <div className="grid gap-3 md:grid-cols-3">
-        <div>
-          <Label htmlFor="rule-name">Name</Label>
-          <Input
-            id="rule-name"
-            className="mt-1"
-            value={form.name}
-            maxLength={200}
-            disabled={disabled}
-            onChange={(e) => set({ name: e.target.value })}
-          />
-        </div>
-        <div>
-          <Label htmlFor="rule-severity">Severity</Label>
-          <select
-            id="rule-severity"
-            className={selectClass}
-            value={form.severity}
-            disabled={disabled}
-            onChange={(e) => set({ severity: e.target.value as Severity })}
-          >
-            <option value="critical">Critical</option>
-            <option value="warning">Warning</option>
-            <option value="info">Info</option>
-          </select>
-        </div>
-        <div>
-          <Label htmlFor="rule-description">Description</Label>
-          <Input
-            id="rule-description"
-            className="mt-1"
-            placeholder="Optional"
-            value={form.description}
-            maxLength={2000}
-            disabled={disabled}
-            onChange={(e) => set({ description: e.target.value })}
-          />
-        </div>
-      </div>
-
       <fieldset className="space-y-2">
         <legend className="text-sm font-semibold">Which devices</legend>
-        <div className="grid gap-3 md:grid-cols-3">
-          <select
-            aria-label="Applies to"
-            className={selectClass}
+        <div className="flex flex-wrap items-start gap-3">
+          <Choices
+            label="Which devices"
             value={form.scope.type}
-            disabled={disabled}
-            onChange={(e) => setScope({ type: e.target.value as FormScope["type"] })}
-          >
-            <option value="organization">All devices</option>
-            <option value="group">A device group</option>
-            <option value="device_type">A device type</option>
-            <option value="device">Chosen devices</option>
-          </select>
+            options={SCOPES.map(({ type, label }) => ({ value: type, label, disabled }))}
+            onChange={(type) => setScope({ type })}
+          />
           {form.scope.type === "group" && (
             <select
               aria-label="Device group"
-              className={selectClass}
+              className={narrowSelect}
               value={form.scope.group_id}
               disabled={disabled}
               onChange={(e) => setScope({ group_id: e.target.value })}
@@ -288,7 +436,7 @@ export function RuleFormFields({
           {form.scope.type === "device_type" && (
             <select
               aria-label="Device type"
-              className={selectClass}
+              className={narrowSelect}
               value={form.scope.device_type_id}
               disabled={disabled}
               onChange={(e) => setScope({ device_type_id: e.target.value })}
@@ -302,7 +450,7 @@ export function RuleFormFields({
             </select>
           )}
           {form.scope.type === "device" && (
-            <div className="md:col-span-2">
+            <div className="min-w-0 max-w-xl flex-1 basis-64">
               <DevicePicker
                 organizationId={organizationId}
                 label="Devices"
@@ -313,6 +461,48 @@ export function RuleFormFields({
             </div>
           )}
         </div>
+        {(several || form.scope.combine) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="text-sm">Compare</span>
+            <Choices
+              label="Compare"
+              value={form.scope.combine}
+              options={TOGETHER.map(({ combine, label }) => ({
+                value: combine,
+                label,
+                disabled:
+                  disabled ||
+                  (perEvent && Boolean(combine)) ||
+                  (combine === "total" && Boolean(cannotAdd) && form.scope.combine !== "total"),
+              }))}
+              onChange={(combine) => setScope({ combine })}
+            />
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground">
+          {!form.scope.type
+            ? "Choose first. The metrics below are then those of these devices."
+            : form.scope.combine
+              ? `One alert for ${count ? `all ${count}` : "all of them"} together, checked every 30 seconds. A new rule starts when all of them have reported, or after 15 minutes. A device that sends nothing for 15 minutes is left out${
+                  form.scope.combine === "total" ? ", so the total gets lower" : ""
+                }.`
+              : `Each device is checked on its own, and the alert names the device.${
+                  count ? ` This is ${count} now.` : ""
+                }`}
+        </p>
+        {several && perEvent && (
+          <p className="text-xs text-muted-foreground">
+            This rule alerts once per event (“per_event” in its JSON), which only works for each
+            device on its own.
+          </p>
+        )}
+        {several && cannotAdd && (
+          <p className="text-xs text-muted-foreground">
+            {form.scope.combine === "total"
+              ? `Adding up ${cannotAdd.unit} of several devices says nothing. Use their average.`
+              : `No total for ${cannotAdd.label}: adding up ${cannotAdd.unit} says nothing.`}
+          </p>
+        )}
         {form.scope.labels !== undefined && (
           <p className="text-xs text-muted-foreground">
             Only devices with labels <code>{JSON.stringify(form.scope.labels)}</code> (change in
@@ -321,73 +511,8 @@ export function RuleFormFields({
         )}
       </fieldset>
 
-      <fieldset className="space-y-2">
-        <legend className="text-sm font-semibold">Data from</legend>
-        <div className="grid gap-3 md:grid-cols-3">
-          <select
-            aria-label="Data from"
-            className={selectClass}
-            value={appSource ? (form.scope.application_id ?? "") || "*" : "device"}
-            disabled={disabled}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === "device") {
-                set({
-                  scope: { ...form.scope, application_id: undefined },
-                  streams: form.streams.filter(isPlatformStream),
-                });
-              } else {
-                set({
-                  scope: { ...form.scope, application_id: v === "*" ? "" : v },
-                  streams: form.streams.filter((s) => !isPlatformStream(s)),
-                });
-              }
-            }}
-          >
-            <option value="device">Device metrics (CPU, memory, disk…)</option>
-            {(applications.data ?? []).map((a) => (
-              <option key={a.id} value={a.id}>
-                App: {a.name}
-              </option>
-            ))}
-            {!appSource && <option value="*">App data…</option>}
-            {appSource && <option value="*">Any app, by stream name</option>}
-            {appSource && form.scope.application_id && !app && (
-              <option value={form.scope.application_id}>App {form.scope.application_id}</option>
-            )}
-          </select>
-          {appSource && (
-            <div className="md:col-span-2">
-              <StreamsInput
-                streams={form.streams}
-                disabled={disabled}
-                onChange={(streams) => set({ streams })}
-              />
-              <datalist id="rule-app-streams">
-                {suggested.map((s) => (
-                  <option key={s} value={s} />
-                ))}
-              </datalist>
-            </div>
-          )}
-        </div>
-        {appSource && (
-          <p className="text-xs text-muted-foreground">
-            {form.scope.application_id
-              ? "Only this app's events count. "
-              : "Events of every app that uses these stream names count. "}
-            Fields are the keys of what the app publishes; nested objects use dots (
-            <code>zone.temp</code>). App data reaches rules when app events are turned on (
-            <Link to="/docs/rules.md#rules-on-application-data" className="underline">
-              rules on application data
-            </Link>
-            ).
-          </p>
-        )}
-      </fieldset>
-
       <fieldset className="space-y-3">
-        <legend className="text-sm font-semibold">Alarm when</legend>
+        <legend className="text-sm font-semibold">Alert when</legend>
         {form.conditions.length > 1 && (
           <select
             aria-label="Match"
@@ -405,17 +530,37 @@ export function RuleFormFields({
             key={index}
             index={index}
             condition={condition}
-            metrics={appSource ? [] : metrics.list}
-            disabled={disabled}
-            onChange={(next) =>
-              set({ conditions: form.conditions.map((c, i) => (i === index ? next : c)) })
+            metrics={appSource && form.conditions.length > 1 ? [] : metrics.list}
+            apps={apps}
+            known={
+              known[condition.field] ??
+              (appSource ? { label: condition.field, unit: "" } : undefined)
             }
+            from={from}
+            note={
+              form.conditions.length === 1
+                ? undefined
+                : appSource
+                  ? `All conditions of a rule read the same data, here ${from?.full}.`
+                  : "All conditions of a rule read the same data. For a metric of an app, remove the other conditions first."
+            }
+            combined={Boolean(form.scope.combine)}
+            disabled={disabled}
+            onChange={(next, metric) => changeCondition(index, next, metric)}
             onRemove={
               form.conditions.length > 1
                 ? () => set({ conditions: form.conditions.filter((_, i) => i !== index) })
                 : undefined
             }
-          />
+          >
+            <ConditionCheck
+              condition={condition}
+              checked={checked?.conditions[index]}
+              combine={form.scope.combine}
+              disabled={disabled}
+              onChange={(next) => changeCondition(index, next)}
+            />
+          </ConditionRow>
         ))}
         {!disabled && form.conditions.length < 20 && (
           <Button
@@ -423,56 +568,38 @@ export function RuleFormFields({
             size="sm"
             variant="outline"
             onClick={() =>
-              set({ conditions: [...form.conditions, newCondition({ field: "memory_percent" })] })
+              set({
+                conditions: [
+                  ...form.conditions,
+                  appSource
+                    ? newCondition({ field: "", value: "" })
+                    : newCondition({ field: "memory_percent" }),
+                ],
+              })
             }
           >
-            Add condition
+            Add another condition
           </Button>
         )}
-        <div className="grid gap-3 md:grid-cols-3">
-          <div>
-            <Label htmlFor="rule-hold">It must last</Label>
-            <div className="mt-1">
-              <DurationSelect
-                id="rule-hold"
-                label="It must last"
-                none="Alarm at once"
-                value={form.hold}
-                disabled={disabled}
-                onChange={(hold) => set({ hold })}
-              />
-            </div>
-          </div>
-          {canSetResolve(form) && (
-            <div>
-              <Label htmlFor="rule-resolve">
-                Resolve when it is{" "}
-                {["gt", "gte"].includes(form.conditions[0].operator) ? "below" : "above"}
-              </Label>
-              <Input
-                id="rule-resolve"
-                className="mt-1"
-                type="number"
-                step="any"
-                placeholder="The alarm threshold"
-                value={form.resolveValue}
-                disabled={disabled}
-                onChange={(e) => set({ resolveValue: e.target.value })}
-              />
-            </div>
-          )}
-          <div>
-            <Label htmlFor="rule-cooldown">After it resolves, wait</Label>
-            <div className="mt-1">
-              <DurationSelect
-                id="rule-cooldown"
-                label="After it resolves, wait"
-                none="Do not wait"
-                value={form.cooldown}
-                disabled={disabled}
-                onChange={(cooldown) => set({ cooldown })}
-              />
-            </div>
+        {byName && (
+          <p className="text-xs text-muted-foreground">
+            This rule reads <code>{form.streams.join(", ")}</code> of {appName}.
+            {form.conditions.length === 1 && " Pick a metric above to read one app only."}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Label htmlFor="rule-hold" className="mb-0">
+            Alert after it lasts
+          </Label>
+          <div className="w-40">
+            <DurationSelect
+              id="rule-hold"
+              label="Alert after it lasts"
+              none="No wait"
+              value={form.hold}
+              disabled={disabled}
+              onChange={(hold) => set({ hold })}
+            />
           </div>
         </div>
       </fieldset>
@@ -489,7 +616,7 @@ export function RuleFormFields({
           Open an alert, and resolve it when it is over
         </label>
         {[
-          ...known.map((i) => ({
+          ...channels.map((i) => ({
             id: i.id,
             name: i.name,
             kind: KIND_LABEL[i.kind],
@@ -508,7 +635,9 @@ export function RuleFormFields({
             note: "no longer exists",
           })),
         ]
-          .filter((i) => integrations.isSuccess || known.length > 0 || i.kind !== "Deleted channel")
+          .filter(
+            (i) => integrations.isSuccess || channels.length > 0 || i.kind !== "Deleted channel",
+          )
           .map((item) => {
             const channel = form.channels.find((c) => c.integration_id === item.id);
             const update = (on: string[] | null) =>
@@ -557,7 +686,7 @@ export function RuleFormFields({
               </div>
             );
           })}
-        {integrations.isSuccess && known.length === 0 && (
+        {integrations.isSuccess && channels.length === 0 && (
           <p className="text-sm text-muted-foreground">
             To be notified,{" "}
             <Link className="underline" to={`/organizations/${organizationId}/channels`}>
@@ -573,11 +702,97 @@ export function RuleFormFields({
         )}
       </fieldset>
 
+      <div className="grid gap-3 md:grid-cols-3">
+        <div>
+          <Label htmlFor="rule-name">Name</Label>
+          <Input
+            id="rule-name"
+            className="mt-1"
+            value={form.name}
+            maxLength={200}
+            disabled={disabled}
+            onChange={(e) => {
+              onNamed();
+              set({ name: e.target.value });
+            }}
+          />
+        </div>
+        <div>
+          <Label htmlFor="rule-severity">Severity</Label>
+          <select
+            id="rule-severity"
+            className={selectClass}
+            value={form.severity}
+            disabled={disabled}
+            onChange={(e) => set({ severity: e.target.value as Severity })}
+          >
+            <option value="critical">Critical</option>
+            <option value="warning">Warning</option>
+            <option value="info">Info</option>
+          </select>
+        </div>
+      </div>
+
+      <details
+        className="text-sm"
+        open={moreOpen}
+        onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+      >
+        <summary className="cursor-pointer text-muted-foreground">
+          More options (when it closes, wait before the next alert, description)
+        </summary>
+        <div className="mt-3 grid gap-3 md:grid-cols-3">
+          {canSetResolve(form) && (
+            <div>
+              <Label htmlFor="rule-resolve">
+                Close the alert when it is{" "}
+                {["gt", "gte"].includes(form.conditions[0].operator) ? "below" : "above"}
+              </Label>
+              <Input
+                id="rule-resolve"
+                className="mt-1"
+                type="number"
+                step="any"
+                placeholder="The same limit"
+                value={form.resolveValue}
+                disabled={disabled}
+                onChange={(e) => set({ resolveValue: e.target.value })}
+              />
+            </div>
+          )}
+          <div>
+            <Label htmlFor="rule-cooldown">Wait before the next alert</Label>
+            <div className="mt-1">
+              <DurationSelect
+                id="rule-cooldown"
+                label="Wait before the next alert"
+                none="Do not wait"
+                value={form.cooldown}
+                disabled={disabled}
+                onChange={(cooldown) => set({ cooldown })}
+              />
+            </div>
+          </div>
+          <div>
+            <Label htmlFor="rule-description">Description</Label>
+            <Input
+              id="rule-description"
+              className="mt-1"
+              placeholder="Optional"
+              value={form.description}
+              maxLength={2000}
+              disabled={disabled}
+              onChange={(e) => set({ description: e.target.value })}
+            />
+          </div>
+        </div>
+      </details>
+
       <div className="rounded-md border border-border bg-secondary p-3">
         <p className="text-sm font-medium" data-testid="rule-summary">
-          {summary(form, appSource ? {} : metrics.byField)}
+          {summary(form, known, who, ownApp)}
         </p>
-        <LiveMatches organizationId={organizationId} form={form} />
+        {checked && <DevicesOver form={form} check={checked} />}
       </div>
     </div>
   );

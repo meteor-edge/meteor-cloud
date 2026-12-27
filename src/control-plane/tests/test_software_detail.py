@@ -409,8 +409,7 @@ def test_history(client: TestClient, db_session: Session) -> None:
     assert body["healthy_percent"] == pytest.approx(75, abs=0.1)
     assert [e["app"] for e in body["events"]] == ["web", "gone"]
     assert len(body["deployments"]) == 1
-    # The data plane takes no "~" in metric names.
-    assert plane.names == "app.web.cpu,app.web.mem"
+    assert plane.names == "app.web.cpu,app.web.mem,app.long~1.cpu,app.long~1.mem"
     assert [s["name"] for s in body["series"]] == ["web.cpu"]
     assert plane.orgs == {d.org.id}
 
