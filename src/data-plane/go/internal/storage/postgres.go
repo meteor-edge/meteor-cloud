@@ -296,6 +296,22 @@ func (p *Postgres) bounded(ctx context.Context, fn func(tx pgx.Tx) error) error 
 	return fn(tx)
 }
 
+// scanColumns are the columns scanEvent reads, in order.
+const scanColumns = `event_id, stream, kind, type, organization_id, application_id, application, device_id,
+		environment, ts, received_at, seq, schema_version, data`
+
+func scanEvent(rows pgx.CollectableRow) (*envelope.Event, error) {
+	ev := &envelope.Event{}
+	var data []byte
+	if err := rows.Scan(&ev.ID, &ev.Stream, &ev.Kind, &ev.Type, &ev.OrganizationID, &ev.ApplicationID,
+		&ev.Application, &ev.DeviceID, &ev.Environment, &ev.Time, &ev.ReceivedAt, &ev.Seq,
+		&ev.SchemaVersion, &data); err != nil {
+		return nil, err
+	}
+	ev.Time, ev.ReceivedAt, ev.Data = ev.Time.UTC(), ev.ReceivedAt.UTC(), data
+	return ev, nil
+}
+
 func (p *Postgres) QueryEvents(ctx context.Context, q Query) ([]*envelope.Event, *Cursor, error) {
 	var args []any
 	where := q.where(&args)
@@ -308,8 +324,7 @@ func (p *Postgres) QueryEvents(ctx context.Context, q Query) ([]*envelope.Event,
 		where += fmt.Sprintf(" AND (ts, event_id) %s ($%d, $%d)", cmp, len(args)-1, len(args))
 	}
 	args = append(args, q.Limit+1)
-	sql := fmt.Sprintf(`SELECT event_id, stream, kind, type, organization_id, application_id, application, device_id,
-		environment, ts, received_at, seq, schema_version, data
+	sql := fmt.Sprintf(`SELECT `+scanColumns+`
 		FROM dataplane.events WHERE %s ORDER BY ts %s, event_id %s LIMIT $%d`, where, order, order, len(args))
 	var out []*envelope.Event
 	err := p.bounded(ctx, func(tx pgx.Tx) error {
@@ -319,14 +334,10 @@ func (p *Postgres) QueryEvents(ctx context.Context, q Query) ([]*envelope.Event,
 		}
 		defer rows.Close()
 		for rows.Next() {
-			ev := &envelope.Event{}
-			var data []byte
-			if err := rows.Scan(&ev.ID, &ev.Stream, &ev.Kind, &ev.Type, &ev.OrganizationID, &ev.ApplicationID,
-				&ev.Application, &ev.DeviceID, &ev.Environment, &ev.Time, &ev.ReceivedAt, &ev.Seq,
-				&ev.SchemaVersion, &data); err != nil {
+			ev, err := scanEvent(rows)
+			if err != nil {
 				return err
 			}
-			ev.Time, ev.ReceivedAt, ev.Data = ev.Time.UTC(), ev.ReceivedAt.UTC(), data
 			out = append(out, ev)
 		}
 		return rows.Err()

@@ -18,7 +18,8 @@ var DefaultDeviceMetrics = []string{"cpu_percent", "memory_percent", "disk_perce
 
 const maxDeviceMetricNames = 16
 
-var metricName = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
+// "~" comes from the agent, which shortens long container names to prefix~hash.
+var metricName = regexp.MustCompile(`^[A-Za-z0-9_.:~-]{1,64}$`)
 
 // handleInternalDeviceMetrics serves bucketed device telemetry to the control
 // plane, which has already checked that the caller may read this device.
@@ -55,7 +56,7 @@ func (s *Server) handleInternalDeviceMetrics(w http.ResponseWriter, r *http.Requ
 		q.Names = nil
 		for _, n := range names {
 			if !metricName.MatchString(n) {
-				bad("names", "metric names are 1-64 characters of A-Z a-z 0-9 . _ : -")
+				bad("names", "metric names are 1-64 characters of A-Z a-z 0-9 . _ : ~ -")
 				return
 			}
 			if !seen[n] {
