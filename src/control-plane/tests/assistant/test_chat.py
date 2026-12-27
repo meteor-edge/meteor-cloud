@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select, update
@@ -140,7 +141,8 @@ def test_time_is_checked_between_tools(chat: Chat, monkeypatch: pytest.MonkeyPat
 
     def slow(*_args) -> str:
         ran.append(1)
-        monkeypatch.setattr(chat_module.time, "monotonic", lambda: float("inf"))
+        # Only this module's clock: the server's event loop runs on time.monotonic too.
+        monkeypatch.setattr(chat_module, "time", SimpleNamespace(monotonic=lambda: float("inf")))
         return "{}"
 
     monkeypatch.setattr(chat_module, "run_tool", slow)
