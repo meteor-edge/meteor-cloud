@@ -32,32 +32,48 @@ def _image(client: TestClient, org, headers: dict, name: str, version: str = "1.
 
 
 def test_group_lists_the_apps_on_its_devices(client: TestClient, db_session: Session) -> None:
-    org, headers, base, (a, b, outside) = _setup(client, db_session, 3)
+    org, headers, base, (a, b, c, outside) = _setup(client, db_session, 4)
     group = client.post(f"{base}/device-groups", headers=headers, json={"name": "Plant A"}).json()
     url = f"{base}/device-groups/{group['id']}/apps"
-    for device_id in (a, b):
+    for device_id in (a, b, c):
         client.patch(f"{base}/devices/{device_id}", headers=headers, json={"device_group_id": group["id"]})
     assert client.get(url, headers=headers).json() == []
 
-    v1 = _image(client, org, headers, "camera", "1.0")
-    first = client.post(
+    v1, v2 = (_image(client, org, headers, "camera", version) for version in ("1.0", "2.0"))
+    client.post(
         f"{base}/deployments",
         headers=headers,
-        json={"artifact_id": v1["id"], "target": {"group_ids": [group["id"]]}},
-    ).json()
-    # Installed on one device of the group only, and on a device outside it.
+        json={"artifact_id": v2["id"], "target": {"group_ids": [group["id"]]}},
+    )
+    # Two Deploys of one version, and one device that went back to an older one last.
+    again = deploy(client, org.id, headers, v2, [b], force=True)
+    deploy(client, org.id, headers, v1, [c])
     sensor = deploy(client, org.id, headers, _image(client, org, headers, "sensor"), [b, outside])
-    second = deploy(client, org.id, headers, _image(client, org, headers, "camera", "2.0"), [a])
-    row = db_session.query(DeviceSoftware).filter_by(device_id=uuid.UUID(b), workload_key="sensor").one()
-    row.sync_status = "failed"
-    db_session.commit()
 
+    def report(device_id: str, key: str, **values: object) -> None:
+        row = db_session.query(DeviceSoftware).filter_by(device_id=uuid.UUID(device_id), workload_key=key).one()
+        for name, value in values.items():
+            setattr(row, name, value)
+        db_session.commit()
+
+    def counts(app: dict) -> tuple[int, ...]:
+        return tuple(app[name] for name in ("devices", "pending", "problems", "stopped", "healthy"))
+
+    # The health of the version before says nothing about the one that is being installed.
+    report(a, "camera", health="unhealthy")
     camera, other = client.get(url, headers=headers).json()
-    assert (camera["workload_key"], camera["version"], camera["deployment_id"]) == ("camera", "2.0", second["id"])
-    assert (camera["devices"], camera["other_deploys"], camera["pending"], camera["problems"]) == (2, 1, 2, 0)
-    assert first["id"] != camera["deployment_id"]
+    assert (camera["workload_key"], camera["version"], camera["deployment_id"]) == ("camera", "2.0", again["id"])
+    assert camera["other_versions"] == 1 and counts(camera) == (3, 3, 0, 0, 0)
     assert (other["workload_key"], other["deployment_id"]) == ("sensor", sensor["id"])
-    assert (other["devices"], other["pending"], other["problems"]) == (1, 0, 1)
+    assert other["other_versions"] == 0 and counts(other) == (1, 1, 0, 0, 0)
+
+    report(a, "camera", sync_status="in_sync")
+    report(b, "camera", sync_status="in_sync", health="unknown", stopped_by_user=True)
+    report(c, "camera", sync_status="in_sync", health="healthy")
+    report(b, "sensor", sync_status="failed")
+    camera, other = client.get(url, headers=headers).json()
+    assert counts(camera) == (3, 0, 1, 1, 1)
+    assert counts(other) == (1, 0, 1, 0, 0)
 
 
 def test_group_apps_stay_in_the_organization(client: TestClient, db_session: Session) -> None:

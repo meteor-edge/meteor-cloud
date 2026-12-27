@@ -76,22 +76,25 @@ class DeviceSoftwareDetailResponse(DeviceSoftwareResponse):
 
 
 class GroupApp(BaseModel):
-    """One app on the devices of a group, with the newest of the Deploys they have it from."""
+    """One app on the devices of a group, in the version that most of them have."""
 
     workload_key: str
     kind: WorkloadKind
-    # The newest Deploy, and the artifact version it installs.
+    # That version, and the newest Deploy of it.
     deployment_id: uuid.UUID
     artifact_id: uuid.UUID
     name: str
     version: str
     deployed_at: datetime
-    # The group's devices that have the app, from any Deploy.
+    # The group's devices that have the app, in any version and from any Deploy.
     devices: int
-    # Of these: on another Deploy than the newest; not done installing; failed or unhealthy.
-    other_deploys: int
+    # Of these: in another version.
+    other_versions: int
+    # Of these: installing, failed or unhealthy, stopped by a user, and running well. The rest reported nothing.
     pending: int
     problems: int
+    stopped: int
+    healthy: int
 
 
 class DesiredSoftwareItem(BaseModel):

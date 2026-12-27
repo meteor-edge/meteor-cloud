@@ -95,7 +95,8 @@ A device belongs to at most one group; groups are flat (no nesting). A group has
 `device_count`. The routes mirror device types under `/device-groups`. A group
 that is still in use cannot be deleted (`device_group_in_use`).
 `GET /device-groups/{id}/apps` lists the apps on the group's devices, whichever Deploy they
-came with: the newest Deploy, how many devices have the app, and how many have a problem.
+came with: the version most of them have with its newest Deploy, how many devices have the app,
+and how many are installing, stopped, healthy or have a problem.
 
 ## Assigning devices
 
@@ -111,7 +112,7 @@ Devices are assigned a type/group in three ways:
 Manage both from **Devices → Device Types** and **Devices → Device Groups** in
 the organization menu. Each has a detail page: device types show Overview,
 Devices, and Artifacts tabs; device groups show Overview, Devices, and Apps (the
-apps on the group's devices, each linked to its newest Deploy). The
+apps on the group's devices, each linked to its Deploy). The
 create/edit/delete controls are only shown to owners and admins.
 
 Device types are grouped by family, and each shows the board maker's logo (a neutral icon for x86 and Other) with the badge on its bottom edge. The same icon

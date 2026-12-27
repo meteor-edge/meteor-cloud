@@ -136,7 +136,7 @@ export function listDeviceSoftware(
   return apiRequest<DeviceSoftware[]>(base(organizationId, deviceId), { token });
 }
 
-/** An app on a group's devices, with the newest of the Deploys they have it from. */
+/** An app on a group's devices, in the version most of them have, with the newest Deploy of it. */
 export type GroupApp = {
   workload_key: string;
   kind: WorkloadKind;
@@ -146,9 +146,12 @@ export type GroupApp = {
   version: string;
   deployed_at: string;
   devices: number;
-  other_deploys: number;
+  other_versions: number;
+  /** The rest of the devices reported nothing. */
   pending: number;
   problems: number;
+  stopped: number;
+  healthy: number;
 };
 
 export function listDeviceGroupApps(

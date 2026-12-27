@@ -16,9 +16,11 @@ const app: fleetApi.GroupApp = {
   version: "2.0+62fac28a43",
   deployed_at: "2026-12-27T10:00:00Z",
   devices: 3,
-  other_deploys: 1,
+  other_versions: 1,
   pending: 0,
   problems: 0,
+  stopped: 0,
+  healthy: 3,
 };
 
 function renderApps() {
@@ -33,10 +35,16 @@ function renderApps() {
   );
 }
 
-it("lists the group's apps with a link to each newest Deploy", async () => {
+it("lists the group's apps with a link to each Deploy", async () => {
   vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([
     app,
-    { ...app, workload_key: "hub-node-red", deployment_id: "dep-9", problems: 2, other_deploys: 0 },
+    {
+      ...app,
+      workload_key: "hub-node-red",
+      deployment_id: "dep-9",
+      problems: 2,
+      other_versions: 0,
+    },
   ]);
   vi.spyOn(hubApi, "listHubApps").mockResolvedValue([
     { slug: "node-red", title: "Node-RED" } as hubApi.HubApp,
@@ -48,12 +56,22 @@ it("lists the group's apps with a link to each newest Deploy", async () => {
     "href",
     "/organizations/org-1/deployments/dep-2",
   );
-  expect(own).toHaveTextContent("v2.0 (1 on an earlier Deploy)");
+  expect(own).toHaveTextContent("v2.0 (1 on another version)");
   expect(own).toHaveTextContent("3 of 5");
-  expect(own).toHaveTextContent("OK");
+  expect(own).toHaveTextContent("Healthy");
 
   const hub = (await screen.findByRole("link", { name: "Node-RED" })).closest("tr")!;
   expect(hub).toHaveTextContent("2 with a problem");
+});
+
+it.each([
+  [{ pending: 1, stopped: 1, healthy: 1 }, "1 installing"],
+  [{ stopped: 3, healthy: 0 }, "3 stopped"],
+  [{ healthy: 2 }, "Health unknown"],
+])("does not call an app healthy that is not: %o", async (counts, label) => {
+  vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([{ ...app, ...counts }]);
+  renderApps();
+  expect(await screen.findByText(label)).toBeInTheDocument();
 });
 
 it("says when the group has no apps", async () => {

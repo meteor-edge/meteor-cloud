@@ -175,7 +175,7 @@ class DeviceSoftwareService:
         return [self._to_response(row) for row in self.software.list_for_device(device_id=device_id)]
 
     def apps_in_group(self, *, actor: User, organization_id: uuid.UUID, group_id: uuid.UUID) -> list[GroupApp]:
-        """The apps on a group's devices, whichever Deploy they came with, newest Deploy first."""
+        """The apps on a group's devices, whichever Deploy they came with, by name."""
         membership = self.authz.require_membership(user_id=actor.id, organization_id=organization_id)
         self.authz.require(membership, "device.read", device_group_id=group_id)
         if DeviceGroupRepository(self.session).get(organization_id=organization_id, group_id=group_id) is None:
@@ -184,12 +184,14 @@ class DeviceSoftwareService:
         for row in self.software.apps_in_group(organization_id=organization_id, group_id=group_id):
             app = apps.get(row.workload_key)
             if app is None:
-                apps[row.workload_key] = GroupApp(**row._mapping, other_deploys=0)
+                apps[row.workload_key] = GroupApp(**row._mapping, other_versions=0)
                 continue
             app.devices += row.devices
-            app.other_deploys += row.devices
+            app.other_versions += row.devices
             app.pending += row.pending
             app.problems += row.problems
+            app.stopped += row.stopped
+            app.healthy += row.healthy
         return list(apps.values())
 
     def readable(

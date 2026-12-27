@@ -15,10 +15,11 @@ const HUB_KEY = "hub-";
 function status(app: GroupApp): string {
   if (app.problems > 0) return `${app.problems} with a problem`;
   if (app.pending > 0) return `${app.pending} installing`;
-  return "OK";
+  if (app.stopped > 0) return `${app.stopped} stopped`;
+  return app.healthy === app.devices ? "Healthy" : "Health unknown";
 }
 
-/** The apps on a group's devices, one row per app; its name opens the newest Deploy. */
+/** The apps on a group's devices, one row per app; its name opens the Deploy. */
 export function DeviceGroupApps({
   token,
   organizationId,
@@ -77,7 +78,7 @@ export function DeviceGroupApps({
                   <Link
                     to={deploymentPath(organizationId, app.deployment_id)}
                     className="text-link hover:underline"
-                    title="Open its newest Deploy"
+                    title="Open its Deploy"
                   >
                     {titles.get(app.workload_key) ?? app.workload_key}
                   </Link>
@@ -87,10 +88,10 @@ export function DeviceGroupApps({
                   title={`${app.name} ${app.version}`}
                 >
                   {versionLabel(app.version)}
-                  {app.other_deploys > 0 && (
+                  {app.other_versions > 0 && (
                     <span className="font-sans text-muted-foreground">
                       {" "}
-                      ({app.other_deploys} on an earlier Deploy)
+                      ({app.other_versions} on another version)
                     </span>
                   )}
                 </td>
