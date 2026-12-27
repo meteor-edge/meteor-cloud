@@ -1,10 +1,21 @@
+import type { ReactNode } from "react";
+import { X } from "lucide-react";
+
 import type { Metric } from "@/api/rules";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import { durationText, FUNCTIONS, OPERATORS, type FormCondition, type FormOperator } from "./form";
-import { MetricPicker } from "./MetricPicker";
-import { selectClass } from "./shared";
+import {
+  COMBINED_FUNCTIONS,
+  conditionUnit,
+  durationText,
+  FUNCTIONS,
+  OPERATORS,
+  type FormCondition,
+  type FormOperator,
+} from "./form";
+import { MetricPicker, type AppMetrics, type MetricOption, type ReadsApp } from "./MetricPicker";
+import { DEVICE_ITSELF, selectClass } from "./shared";
 
 const DURATIONS = ["30s", "1m", "2m", "5m", "10m", "15m", "30m", "1h", "2h", "6h", "12h", "24h"];
 
@@ -50,108 +61,136 @@ export function ConditionRow({
   index,
   condition,
   metrics,
+  apps,
+  known,
+  from,
+  note,
   kinds = true,
+  combined,
   disabled,
+  children,
   onChange,
   onRemove,
 }: {
   index: number;
   condition: FormCondition;
   metrics: Metric[];
+  /** Also offer what apps publish. */
+  apps?: AppMetrics;
+  /** Name and unit of the chosen metric; an app's field can be named like a device reading. */
+  known?: { label: string; unit: string };
+  /** The app the data comes from, and the same with its stream; without it, the device itself. */
+  from?: { app: string; full: string; reads: ReadsApp };
+  /** Why the metric list may lack something. */
+  note?: string;
   kinds?: boolean;
+  /** The rule watches its devices as one: only what fits one shared value is offered. */
+  combined?: boolean;
   disabled?: boolean;
-  onChange: (condition: FormCondition) => void;
+  /** What the readings say about this condition now. */
+  children?: ReactNode;
+  /** metric is set when another one was picked from the list. */
+  onChange: (condition: FormCondition, metric?: MetricOption) => void;
   onRemove?: () => void;
 }) {
   const n = index + 1;
+  const absence = condition.kind === "absence";
   const set = (over: Partial<FormCondition>) => onChange({ ...condition, ...over });
-  const unit = metrics.find((m) => m.field === condition.field)?.unit;
+  const unit = conditionUnit(
+    condition,
+    (known ?? metrics.find((m) => m.field === condition.field))?.unit,
+  );
   return (
     <div
       className="flex flex-wrap items-center gap-2 rounded-md border border-border p-3"
       role="group"
       aria-label={`Condition ${n}`}
     >
-      {kinds && (
-        <div className="w-full sm:w-44">
-          <select
-            aria-label={`Condition ${n} type`}
-            className={plain}
-            value={condition.kind}
-            disabled={disabled}
-            onChange={(e) => set({ kind: e.target.value as FormCondition["kind"] })}
-          >
-            <option value="value">Current value</option>
-            <option value="aggregate">Over a time window</option>
-            <option value="absence">No data received</option>
-          </select>
-        </div>
-      )}
-      {condition.kind === "absence" ? (
-        <>
-          <span className="text-sm">for</span>
-          <div className="w-40">
-            <DurationSelect
-              label={`Condition ${n} time without data`}
-              value={condition.window}
-              disabled={disabled}
-              onChange={(window) => set({ window })}
-            />
-          </div>
-        </>
-      ) : (
-        <>
-          {condition.kind === "aggregate" && (
-            <div className="w-40">
-              <select
-                aria-label={`Condition ${n} function`}
-                className={plain}
-                value={condition.fn}
-                disabled={disabled}
-                onChange={(e) => set({ fn: e.target.value })}
-              >
-                {FUNCTIONS.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          <div className="w-full sm:w-64">
-            <MetricPicker
-              metrics={metrics}
-              label={`Condition ${n} metric`}
-              value={condition.field}
-              disabled={disabled}
-              onChange={(field, metric) =>
-                set({
-                  field,
-                  ...(metric
+      <div className="w-full sm:w-72">
+        <MetricPicker
+          metrics={metrics}
+          apps={apps}
+          sources={absence}
+          reads={from?.reads}
+          note={note}
+          source={kinds && !absence ? (from?.app ?? "Device") : undefined}
+          sourceTitle={from?.full}
+          valueLabel={absence ? (from?.full ?? DEVICE_ITSELF) : known?.label}
+          label={absence ? `Condition ${n} data from` : `Condition ${n} metric`}
+          value={condition.field}
+          disabled={disabled}
+          onChange={(field, metric) =>
+            onChange(
+              {
+                ...condition,
+                field,
+                ...(metric?.app
+                  ? { value: "", max: "" } // only the person knows a good limit
+                  : metric
                     ? {
                         operator: metric.suggested_operator as FormOperator,
                         value: String(metric.suggested_value),
                         max: "",
                       }
                     : {}),
-                })
-              }
-            />
-          </div>
+              },
+              metric,
+            )
+          }
+        />
+      </div>
+      {kinds && (
+        <div className={absence ? "w-44" : "w-40"}>
+          <select
+            aria-label={`Condition ${n} reading`}
+            className={plain}
+            value={condition.kind === "aggregate" ? condition.fn : condition.kind}
+            disabled={disabled}
+            onChange={({ target: { value } }) =>
+              set(
+                value === "value" || value === "absence"
+                  ? { kind: value }
+                  : { kind: "aggregate", fn: value },
+              )
+            }
+          >
+            <option value="value">Current value</option>
+            {FUNCTIONS.filter(
+              (f) =>
+                !combined ||
+                COMBINED_FUNCTIONS.includes(f.id) ||
+                (condition.kind === "aggregate" && f.id === condition.fn),
+            ).map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label} over…
+              </option>
+            ))}
+            {(!combined || absence) && <option value="absence">Sends no data for…</option>}
+          </select>
+        </div>
+      )}
+      {absence ? (
+        <div className="w-36">
+          <DurationSelect
+            label={`Condition ${n} time without data`}
+            value={condition.window}
+            disabled={disabled}
+            onChange={(window) => set({ window })}
+          />
+        </div>
+      ) : (
+        <>
           {condition.kind === "aggregate" && (
-            <>
-              <span className="text-sm">over</span>
-              <div className="w-36">
-                <DurationSelect
-                  label={`Condition ${n} window`}
-                  value={condition.window}
-                  disabled={disabled}
-                  onChange={(window) => set({ window })}
-                />
-              </div>
-            </>
+            <div className="w-36">
+              <DurationSelect
+                label={`Condition ${n} window`}
+                value={condition.window}
+                disabled={disabled}
+                onChange={(window) => set({ window })}
+              />
+            </div>
           )}
-          <div className="w-40">
+          <div className={absence ? "w-44" : "w-40"}>
             <select
               aria-label={`Condition ${n} operator`}
               className={plain}
@@ -166,7 +205,7 @@ export function ConditionRow({
               ))}
             </select>
           </div>
-          <div className="w-36">
+          <div className="w-28">
             <Input
               aria-label={`Condition ${n} value`}
               type="number"
@@ -199,13 +238,15 @@ export function ConditionRow({
           type="button"
           size="sm"
           variant="ghost"
-          className="ml-auto"
+          className="ml-auto px-2"
           aria-label={`Remove condition ${n}`}
+          title="Remove"
           onClick={onRemove}
         >
-          Remove
+          <X className="h-4 w-4" aria-hidden />
         </Button>
       )}
+      {children && <div className="w-full">{children}</div>}
     </div>
   );
 }

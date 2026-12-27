@@ -20,13 +20,16 @@ type DeviceMetricsQuery struct {
 	Bucket         time.Duration
 }
 
-// MetricPoint is one bucket of one metric. Buckets without samples are left out.
+// MetricPoint is one bucket of one metric. Buckets without samples are left out,
+// unless the point combines devices of which one still counts (Count is 0 then).
 type MetricPoint struct {
 	Start time.Time `json:"t"`
 	Avg   float64   `json:"avg"`
 	Min   float64   `json:"min"`
 	Max   float64   `json:"max"`
 	Count int64     `json:"count"`
+	// Devices the point combines, those that count with earlier values included.
+	Devices int64 `json:"devices,omitempty"`
 }
 
 // MetricSeries is the points of one metric in time order.
