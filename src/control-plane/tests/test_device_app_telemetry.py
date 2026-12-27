@@ -75,6 +75,10 @@ def test_app_streams_are_authorized_and_named(client: TestClient, db_session: Se
                 "application": "energy",
                 "stream": "energy.metrics",
                 "fields": ["soc_percent", "phases.l1"],
+                "latest": [
+                    {"value": 87.5, "at": "2026-12-18T12:00:00Z"},
+                    {"value": 230, "at": "2026-12-18T11:59:00Z"},
+                ],
                 "more_fields": 3,
                 "last_seen": "2026-12-18T12:00:00Z",
             },
@@ -101,6 +105,11 @@ def test_app_streams_are_authorized_and_named(client: TestClient, db_session: Se
         ("Removed app", "energy.metrics"),
     ]
     assert body["streams"][0]["fields"] == ["soc_percent", "phases.l1"] and body["streams"][0]["more_fields"] == 3
+    assert body["streams"][0]["metrics"] == [
+        {"name": "soc_percent", "label": "Soc", "unit": "%", "value": 87.5, "at": "2026-12-18T12:00:00Z"},
+        {"name": "phases.l1", "label": "Phases l1", "unit": "", "value": 230.0, "at": "2026-12-18T11:59:00Z"},
+    ]
+    assert body["streams"][1]["metrics"][0]["value"] is None  # an older data plane does not tell
     call = fake.calls[0]
     assert call["organization_id"] == org.id and str(call["device_id"]) == device_id
     assert call["since"].endswith("Z")
@@ -215,6 +224,41 @@ def test_app_telemetry_csv_download(client: TestClient, db_session: Session) -> 
     assert client.get(url + bad, headers=headers).status_code == 422
     assert client.get(url + query.replace("7d", "90d"), headers=headers).status_code == 422
     assert len(fake.calls) == calls
+
+
+def test_app_telemetry_csv_download_for_chosen_dates(client: TestClient, db_session: Session) -> None:
+    org, headers, device_id = _device(client, db_session)
+    fake = _FakeDataPlane()
+    client.app.dependency_overrides[get_data_plane_api] = lambda: fake
+    url = f"/api/v1/organizations/{org.id}/devices/{device_id}/app-telemetry.csv"
+    base = {"application_id": str(uuid.uuid4()), "stream": "energy.metrics", "fields": "soc_percent"}
+
+    def get(**window: str):
+        return client.get(url, params={**base, **window}, headers=headers)
+
+    # Any UTC offset is accepted; the data plane and the file name get UTC.
+    response = get(start="2026-12-01T01:00:00+01:00", end="2026-12-03T12:30:00Z")
+    assert response.status_code == 200, response.text
+    call = fake.calls[-1]
+    assert (call["start"], call["end"]) == ("2026-12-01T00:00:00Z", "2026-12-03T12:30:00Z")
+    assert (
+        response.headers["content-disposition"]
+        == 'attachment; filename="energy.metrics-20261201T0000Z-20261203T1230Z.csv"'
+    )
+    assert get(start="2026-12-01T00:00:00Z", end="2027-01-01T00:00:00Z").status_code == 200  # 31 days
+
+    calls = len(fake.calls)
+    for bad in (
+        {"start": "2026-12-01T00:00:00Z"},
+        {"end": "2026-12-01T00:00:00Z"},
+        {"start": "2026-12-02T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
+        {"start": "2026-12-01T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
+        {"start": "2026-12-01T00:00:00Z", "end": "2027-01-01T00:01:00Z"},
+        {"start": "2026-12-01T00:00:00", "end": "2026-12-02T00:00:00"},  # no UTC offset
+        {"start": "yesterday", "end": "2026-12-02T00:00:00Z"},
+    ):
+        assert get(**bad).status_code == 422, bad
+    assert len(fake.calls) == calls, "invalid windows must not reach the data plane"
 
 
 def test_adapter_csv_download_streams_and_maps_errors(monkeypatch: pytest.MonkeyPatch) -> None:

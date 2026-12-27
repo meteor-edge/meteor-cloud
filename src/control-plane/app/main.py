@@ -33,6 +33,7 @@ from app.core.logging import configure_logging
 from app.core.metrics import BUILD_INFO, MetricsMiddleware, configure_metrics, metrics_enabled, metrics_response
 from app.core.request_id import RequestIdMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
+from app.dashboards.router import router as dashboards_router
 from app.deployments.router import agent_secrets_router, apps_router
 from app.deployments.router import router as deployments_router
 from app.deployments.sweeper import run_sweeper
@@ -63,6 +64,8 @@ from app.rules.internal_router import router as rules_internal_router
 from app.rules.router import router as rules_router
 from app.shell.router import router as shell_router
 from app.signing.router import router as signing_router
+from app.system_health.monitor import run_service_monitor
+from app.system_health.router import router as system_health_router
 from app.tenancy.router import router as organizations_router
 
 logger = logging.getLogger(__name__)
@@ -89,8 +92,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if checks_enabled(settings):
         certificates = asyncio.create_task(run_certificate_checks())
     assistant_retention = asyncio.create_task(run_assistant_retention())
+    service_monitor = asyncio.create_task(run_service_monitor(settings.service_monitor_interval_seconds))
     yield
-    for task in (sweeper, relay, reconciler, certificates, assistant_retention):
+    for task in (sweeper, relay, reconciler, certificates, assistant_retention, service_monitor):
         if task is not None:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -131,6 +135,7 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(application, on_forbidden=record_forbidden)
     application.include_router(health_router)
+    application.include_router(system_health_router)
     application.include_router(identity_router)
     application.include_router(authorization_router)
     application.include_router(organizations_router)
@@ -151,6 +156,7 @@ def create_app() -> FastAPI:
     application.include_router(applications_router)
     application.include_router(applications_agent_router)
     application.include_router(applications_internal_router)
+    application.include_router(dashboards_router)
     application.include_router(exports_router)
     application.include_router(exports_internal_router)
     application.include_router(rules_router)
