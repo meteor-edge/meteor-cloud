@@ -679,6 +679,7 @@ describe("StackBuilderPage", () => {
       kind: "docker",
       name: "shop",
       image_ref: "acme/shop:2",
+      image_digest: "sha256:abc",
       spec: { env: { MODE: "live" }, ports: ["8080:80"] },
       device_type_ids: [],
     } as never);
@@ -698,12 +699,30 @@ describe("StackBuilderPage", () => {
     expect(await screen.findByDisplayValue("acme/shop:2")).toBeInTheDocument();
     expect(screen.getByText(/Uninstall the single container/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText("Version")).toHaveValue("1"));
+    // A file joins the app, and its README.md takes the place of the old README.
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    await user.upload(screen.getByLabelText("More files"), [
+      new File(["events {}"], "nginx.conf"),
+      new File(["# New"], "README.md"),
+    ]);
+    expect(await screen.findByLabelText("Open nginx.conf")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save app" }));
     await waitFor(() => expect(saveStack).toHaveBeenCalled());
-    expect(vi.mocked(saveStack).mock.calls[0][2]).toMatchObject({
+    const sent = vi.mocked(saveStack).mock.calls[0][2];
+    expect(sent.page).not.toHaveProperty("readme");
+    expect(sent.page).not.toHaveProperty("icon");
+    expect(sent.files?.map((file) => file.path)).toEqual(["nginx.conf", "README.md"]);
+    expect(sent).toMatchObject({
       name: "shop",
-      services: [{ name: "shop", image: "acme/shop:2", environment: { MODE: "live" } }],
-      page: { summary: "Our shop", readme: "# Shop", web: { port: 80, service: "shop" } },
+      services: [
+        {
+          name: "shop",
+          image: "acme/shop:2",
+          image_digest: "sha256:abc",
+          environment: { MODE: "live" },
+        },
+      ],
+      page: { summary: "Our shop", web: { port: 80, service: "shop" } },
     });
   });
 });

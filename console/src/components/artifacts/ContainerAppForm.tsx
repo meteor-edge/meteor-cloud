@@ -19,19 +19,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
 import {
+  ENV_NAME_RE,
   firstProblem,
   workloadFields,
   workloadOptions,
   workloadProblems,
   workloadSettingsFrom,
+  type PortRow,
 } from "@/components/workloads/workloadSettings";
 import { canManageDeployments } from "@/lib/permissions";
-import { looksSecret } from "@/lib/stackCompose";
+import { looksSecret, SECRET_ENV_NAME } from "@/lib/stackCompose";
 
 /** A variable of the container: a fixed value, or one each Deploy asks for. */
 type Variable = { name: string; value: string; asked: boolean };
-
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** "ghcr.io/acme/web:1.4@sha256:…" is the image "web" with the tag "1.4". */
 export function splitImage(image: string): { name: string; tag: string } {
@@ -72,12 +72,39 @@ export function variablesProblem(variables: Variable[]): string | null {
   const names = variables.map((item) => item.name).filter(Boolean);
   const twice = names.find((name, index) => names.indexOf(name) !== index);
   if (twice) return `${twice} is there twice.`;
-  const bad = names.find((name) => !NAME.test(name));
-  if (bad) return `${bad}: a variable has letters, digits and "_", and starts with no digit.`;
+  // What a Deploy asks for has a stricter name (AppSetting on the server).
+  const bad = variables.find(
+    ({ name, asked }) => name && !(asked ? SECRET_ENV_NAME : ENV_NAME_RE).test(name),
+  );
+  return bad
+    ? bad.asked
+      ? `${bad.name}: a variable that is asked for has only letters, digits and "_".`
+      : `${bad.name}: a variable has letters, digits, "_", "." and "-", and starts with no digit.`
+    : null;
+}
+
+/** A value everyone could read, although its name says password: maybe fine (MAX_TOKENS=4096). */
+export function readableSecret(variables: Variable[]): string | null {
   const readable = variables.find((item) => !item.asked && item.value && looksSecret(item.name));
   return readable
-    ? `${readable.name} looks like a password, and everyone in the organization could read it here. Tick "Ask with every Deploy".`
+    ? `${readable.name} looks like a password, and everyone in the organization can read it here. If it is one, tick "Ask with every Deploy".`
     : null;
+}
+
+/** A device port two container ports would share: the container could not start. */
+function portTwice(ports: PortRow[]): string | null {
+  const taken = ports.map((port) => port.host).filter(Boolean);
+  const twice = taken.find((port, index) => taken.indexOf(port) !== index);
+  return twice ? `Port ${twice} of the device is there twice.` : null;
+}
+
+/** The device port for a container's: the same, 80 as 8080, or the next one that is free. */
+function freeDevicePort(container: string, ports: PortRow[]): string {
+  const taken = ports.map((port) => port.host);
+  // Ports below 1024 are often taken by the device itself.
+  let port = Number(container) < 1024 ? 8000 + Number(container) : Number(container);
+  while (taken.includes(String(port))) port += 1;
+  return String(port);
 }
 
 /** An app of one container: its image, then only what the image needs. */
@@ -134,6 +161,7 @@ export function ContainerAppForm({
   const problem =
     firstProblem(workloadProblems(settings, workloadOptions("docker"))) ??
     variablesProblem(variables) ??
+    portTwice(settings.ports) ??
     (versionTaken(version, versions) ? `${name} ${version} already exists.` : null);
   const canSave = Boolean(image.trim() && name && version) && !problem && !saving;
 
@@ -152,7 +180,8 @@ export function ContainerAppForm({
         version,
         device_type_ids: deviceTypeIds,
         spec: { container_name: defaultWorkloadName(name), ...fields, env },
-        ...(asked.length ? { page: { settings: asked } } : {}),
+        // Also when empty: settings of an earlier version would win over the values here.
+        page: { settings: asked },
       });
       await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
       navigate(
@@ -242,13 +271,9 @@ export function ContainerAppForm({
                 onClick={() =>
                   setSettings({
                     ...settings,
-                    // Ports below 1024 are often taken by the device itself.
                     ports: [
                       ...settings.ports,
-                      {
-                        host: Number(port) < 1024 ? String(8000 + Number(port)) : port,
-                        container: port,
-                      },
+                      { host: freeDevicePort(port, settings.ports), container: port },
                     ],
                   })
                 }
@@ -323,6 +348,9 @@ export function ContainerAppForm({
           >
             Add variable
           </Button>
+          {readableSecret(variables) && (
+            <p className="text-sm text-muted-foreground">⚠ {readableSecret(variables)}</p>
+          )}
         </fieldset>
         {(typesQuery.data ?? []).length > 0 && (
           <details>

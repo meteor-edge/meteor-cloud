@@ -130,16 +130,38 @@ describe("New app", () => {
     ]);
   });
 
-  it("refuses a password in plain text", async () => {
+  it("warns of a password in plain text, which may be none", async () => {
     const user = userEvent.setup();
     renderPage();
     await user.type(screen.getByLabelText("Image"), "postgres:17");
     await user.click(screen.getByRole("button", { name: "Add variable" }));
-    await user.type(screen.getByLabelText("Variable 1 name"), "DB_TOKEN");
+    await user.type(screen.getByLabelText("Variable 1 name"), "MAX_TOKENS");
     await user.click(screen.getByLabelText("Ask with every Deploy"));
-    await user.type(screen.getByLabelText("Variable 1 value"), "abc");
-    expect(screen.getByRole("alert")).toHaveTextContent("DB_TOKEN looks like a password");
-    expect(screen.getByRole("button", { name: "Save app" })).toBeDisabled();
+    await user.type(screen.getByLabelText("Variable 1 value"), "4096");
+    expect(screen.getByText(/MAX_TOKENS looks like a password/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    await user.type(screen.getByLabelText("Variable 2 name"), "discovery.type");
+    await user.type(screen.getByLabelText("Variable 2 value"), "single-node");
+    await user.click(screen.getByRole("button", { name: "Save app" }));
+    await screen.findByTestId("where");
+    const payload = vi.mocked(createImageArtifact).mock.calls[0][2];
+    expect(payload.spec.env).toEqual({ MAX_TOKENS: "4096", "discovery.type": "single-node" });
+    // Says that nothing is asked for, so no setting of an earlier version wins.
+    expect(payload.page).toEqual({ settings: [] });
+  });
+
+  it("opens each port on a device port of its own", async () => {
+    setCheck({ ports: ["80/tcp", "8080/tcp"] });
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByLabelText("Image"), "acme/web:1");
+    await user.click(await screen.findByRole("button", { name: "Open port 80 on the device" }));
+    await user.click(screen.getByRole("button", { name: "Open port 8080 on the device" }));
+    expect(screen.getByLabelText("Device port 1")).toHaveValue("8080");
+    expect(screen.getByLabelText("Device port 2")).toHaveValue("8081");
+    await user.clear(screen.getByLabelText("Device port 2"));
+    await user.type(screen.getByLabelText("Device port 2"), "8080");
+    expect(screen.getByRole("alert")).toHaveTextContent("Port 8080 of the device is there twice.");
   });
 
   it("says when the image is missing or does not fit the devices", async () => {

@@ -76,6 +76,7 @@ export function StackFilesEditor({
   compose,
   check,
   importing,
+  canAdd,
   onChange,
   onImport,
 }: {
@@ -85,14 +86,17 @@ export function StackFilesEditor({
   /** checkBundle of the stack: errors are ./paths compose.yaml uses that the zip lacks. */
   check: BundleCheck;
   importing: boolean;
+  /** The app has a container: single files can join it. */
+  canAdd: boolean;
   onChange: (files: BundleFile[]) => void;
   /** A folder's files, or one zip. */
-  onImport: (files: FolderFile[]) => void;
+  onImport: (files: FolderFile[] | Promise<FolderFile[]>) => void;
 }) {
   const [selected, setSelected] = useState<string>(COMPOSE_PATH);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const upload = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
+  const more = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const tree = useMemo(() => fileTree(files), [files]);
   const total = useMemo(() => files.reduce((sum, file) => sum + file.size_bytes, 0), [files]);
@@ -208,7 +212,7 @@ export function StackFilesEditor({
         onDrop={(event) => {
           event.preventDefault();
           setOver(false);
-          if (!importing) void droppedFiles(event.dataTransfer).then(onImport);
+          if (!importing) onImport(droppedFiles(event.dataTransfer));
         }}
       >
         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
@@ -220,7 +224,7 @@ export function StackFilesEditor({
           </p>
           <p className="text-sm text-muted-foreground">
             {files.length
-              ? `compose.yaml and ${files.length} file(s), ${size(total)}. Another folder replaces the containers and all files.`
+              ? `compose.yaml and ${files.length} file(s), ${size(total)}. Files join them; a folder with its own compose.yaml replaces everything.`
               : "The folder with compose.yaml and the files it uses, or a .zip or .tar.gz of it. It fills the Form and Compose YAML tabs."}
           </p>
         </div>
@@ -245,6 +249,28 @@ export function StackFilesEditor({
           hidden
           multiple
           aria-label="App folder"
+          onChange={(event) => {
+            const chosen = pickedFiles(event.target.files);
+            event.target.value = "";
+            if (chosen.length) onImport(chosen);
+          }}
+        />
+        {canAdd && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={importing}
+            onClick={() => more.current?.click()}
+          >
+            Add files…
+          </Button>
+        )}
+        <input
+          ref={more}
+          type="file"
+          hidden
+          multiple
+          aria-label="More files"
           onChange={(event) => {
             const chosen = pickedFiles(event.target.files);
             event.target.value = "";

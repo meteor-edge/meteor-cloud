@@ -33,7 +33,7 @@ from app.artifacts.app_page import (
     read_page,
     require_fit,
 )
-from app.artifacts.image_check import ImageFacts, architecture, check_images, platform_architectures
+from app.artifacts.image_check import ImageFacts, architecture, check_images, platform_architectures, runs_on
 from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
 from app.artifacts.kinds import (
     ArtifactKind,
@@ -626,7 +626,8 @@ class ArtifactService:
         checks = []
         for image in images:
             facts = found.get(image) or ImageFacts("unknown", "The image is only known when the app is deployed.")
-            missing = sorted(wanted - set(facts.architectures)) if facts.architectures else []
+            built = facts.architectures
+            missing = sorted(name for name in wanted if built and not runs_on(name, built))
             checks.append(ImageCheck(image=image, missing_architectures=missing, **vars(facts)))
         return checks
 

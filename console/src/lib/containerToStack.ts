@@ -1,6 +1,36 @@
 import type { AppPage, Artifact } from "@/api/fleet";
 import { defaultWorkloadName } from "@/components/deployments/deployLinks";
-import { SECRET_ENV_NAME, splitCommand, type StackService } from "@/lib/stackCompose";
+import { referenceName, type StackService } from "@/lib/stackCompose";
+
+/**
+ * The words of a container's command as the device reads it (shell rules, docker/shlex.go):
+ * a backslash outside quotes escapes the next character, inside "…" only " and \\.
+ */
+export function shellWords(line: string): string[] {
+  const words: string[] = [];
+  let word: string | null = null;
+  let quote = "";
+  for (let at = 0; at < line.length; at += 1) {
+    const char = line[at];
+    if (quote === "'" ? char !== "'" : char === "\\") {
+      if (quote === "'") word += char;
+      else {
+        at += 1;
+        const next = line[at] ?? "";
+        const kept = quote && next !== '"' && next !== "\\" ? "\\" : "";
+        word = (word ?? "") + kept + next;
+      }
+    } else if (quote ? char === quote : char === '"' || char === "'") {
+      quote = quote ? "" : char;
+      word ??= "";
+    } else if (!quote && /\s/.test(char)) {
+      if (word !== null) words.push(word);
+      word = null;
+    } else word = (word ?? "") + char;
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 const RESTARTS = ["no", "always", "on-failure", "unless-stopped"];
@@ -12,22 +42,31 @@ const RESTARTS = ["no", "always", "on-failure", "unless-stopped"];
 export function containerToStack(
   artifact: Artifact,
   page: AppPage,
-): { service: StackService; page: AppPage; secretEnv: string[] } {
+): {
+  service: StackService;
+  page: AppPage;
+  secretEnv: string[];
+  /** Values of the ${NAME}s that a Deploy can leave as they are. */
+  env: Record<string, string>;
+} {
   const spec = artifact.spec ?? {};
   const name = defaultWorkloadName(artifact.name)
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^[^a-z0-9]+/, "");
   const secrets = strings(spec.secret_env);
-  // A stack asks for ${NAME}s, which take fewer characters than a container's variables.
-  const settings = page.settings.filter((setting) => SECRET_ENV_NAME.test(setting.name));
+  const given = (spec.env ?? {}) as Record<string, unknown>;
+  const env: Record<string, string> = {};
   const environment: Record<string, string> = {};
-  for (const [key, value] of Object.entries((spec.env ?? {}) as Record<string, unknown>)) {
+  for (const [key, value] of Object.entries(given)) {
     // A literal $ would start a reference in a Compose file.
     environment[key] = String(value).replace(/\$/g, "$$$$");
   }
-  for (const key of [...settings.map((setting) => setting.name), ...secrets])
+  for (const { name: key, type } of page.settings) {
     environment[key] = `\${${key}}`;
-  const command = typeof spec.command === "string" ? splitCommand(spec.command) : [];
+    if (type !== "password" && given[key] !== undefined) env[key] = String(given[key]);
+  }
+  for (const key of secrets) environment[key] = `\${${referenceName(key)}}`;
+  const command = typeof spec.command === "string" ? shellWords(spec.command) : [];
   const service: StackService = { name: name || "app", image: artifact.image_ref ?? "" };
   if (Object.keys(environment).length) service.environment = environment;
   if (command.length) service.command = command.map((word) => word.replace(/\$/g, "$$$$"));
@@ -37,11 +76,15 @@ export function containerToStack(
   }
   if (spec.privileged === true) service.privileged = true;
   if (spec.resources) service.resources = spec.resources as StackService["resources"];
-  if (RESTARTS.includes(String(spec.restart)))
-    service.restart = spec.restart as StackService["restart"];
+  // "on-failure:3" also counts the tries, which a stack cannot; empty is never.
+  if (spec.restart !== undefined) {
+    const restart = String(spec.restart || "no").split(":")[0];
+    if (RESTARTS.includes(restart)) service.restart = restart as StackService["restart"];
+  }
   return {
     service,
-    page: { ...page, settings, web: page.web ? { ...page.web, service: service.name } : null },
-    secretEnv: secrets,
+    page: { ...page, web: page.web ? { ...page.web, service: service.name } : null },
+    secretEnv: secrets.map(referenceName),
+    env,
   };
 }

@@ -605,6 +605,13 @@ export function secretCandidates(services: StackService[]): SecretCandidate[] {
   return found;
 }
 
+/** The name of a variable as ${NAME} can hold it: db.password is db_password. */
+export function referenceName(name: string): string {
+  return SECRET_ENV_NAME.test(name)
+    ? name
+    : name.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "_$1");
+}
+
 /**
  * Takes a plain value out of the stack: the service reads ${SECRET} instead, and the
  * value is given with each deploy. Returns the services and the secret's name.
@@ -613,9 +620,7 @@ export function moveToSecret(
   services: StackService[],
   candidate: SecretCandidate,
 ): { services: StackService[]; secret: string } {
-  const secret = SECRET_ENV_NAME.test(candidate.name)
-    ? candidate.name
-    : candidate.name.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(\d)/, "_$1");
+  const secret = referenceName(candidate.name);
   return {
     secret,
     services: services.map((service) =>

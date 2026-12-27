@@ -136,7 +136,7 @@ function isPort(value: string): boolean {
 }
 
 const VOLUME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}:\/[^:\s]+(:ro)?$/;
-const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+export const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 
 /**
  * What is wrong with the settings, per field (null when fine). knownPorts are ports of the

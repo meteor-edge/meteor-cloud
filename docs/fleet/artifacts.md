@@ -28,8 +28,8 @@ says when it does not exist, has no build for the CPU of your devices (the chose
 all devices), or keeps data in a folder without a volume. A private registry cannot be asked.
 **Save and try on a device** opens the Deploy wizard with the new version.
 
-To give a container app a second container or files, use **Add a container or file** on its page. It
-makes a multi-container app with the same settings and page. Uninstall the single container from a
+To give a container app a second container or files, use **Add a container or file** on its page
+(files go on the **Files** tab). It makes a multi-container app with the same settings and page. Uninstall the single container from a
 device first: both would open the same ports. Data in its volumes does not move along.
 
 The other kinds have their own tab:

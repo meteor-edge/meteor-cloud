@@ -54,6 +54,14 @@ export async function droppedFiles(transfer: DataTransfer): Promise<FolderFile[]
 
 export const isArchive = (name: string) => /\.(zip|tar\.gz|tgz)$/i.test(name);
 
+/** One zip, or files with a compose.yaml: an app by itself, not files to add to one. */
+export function isWholeApp(files: FolderFile[]): boolean {
+  return (
+    (files.length === 1 && isArchive(files[0].path)) ||
+    files.some((item) => COMPOSE.test(item.path.split("/").pop() ?? ""))
+  );
+}
+
 /** Why these files are not an app yet, in words, or null. */
 export function folderProblem(files: FolderFile[]): string | null {
   if (files.length === 0) return "The folder is empty.";

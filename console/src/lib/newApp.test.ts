@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AppPage, Artifact } from "@/api/fleet";
-import { containerToStack } from "@/lib/containerToStack";
+import { containerToStack, shellWords } from "@/lib/containerToStack";
 import { exampleApp } from "@/lib/exampleApp";
 import { droppedFiles, folderArchive, folderProblem, pickedFiles } from "@/lib/folderUpload";
 import { composeToStack, stackToCompose } from "@/lib/stackCompose";
@@ -143,30 +143,41 @@ describe("one container as the first of several", () => {
         volumes: ["data:/data"],
         devices: [],
         resources: { memory_mb: 128 },
-        restart: "always",
-        secret_env: ["KEY"],
+        restart: "on-failure:3",
+        secret_env: ["db.key"],
       },
     } as unknown as Artifact;
     const setting = { name: "TZ", label: "Time zone", type: "text", help: "", required: false };
     const page = {
       ...PAGE,
       web: { port: 80, service: null },
-      settings: [{ ...setting, default: "UTC", options: [] }],
+      settings: [{ ...setting, default: null, options: [] }],
     } as AppPage;
     const made = containerToStack(artifact, page);
     expect(made.service).toEqual({
       name: "my-app",
       image: "nginx:1.29",
-      environment: { MODE: "a$$b", TZ: "${TZ}", KEY: "${KEY}" },
+      environment: { MODE: "a$$b", TZ: "${TZ}", "db.key": "${db_key}" },
       command: ["nginx", "-g", "daemon off;"],
       ports: ["8080:80"],
       volumes: ["data:/data"],
       resources: { memory_mb: 128 },
-      restart: "always",
+      restart: "on-failure",
     });
     expect(made.page.web).toEqual({ port: 80, service: "my-app" });
-    expect(made.secretEnv).toEqual(["KEY"]);
+    expect(made.secretEnv).toEqual(["db_key"]);
+    // The value the container had, for a setting without a default of its own.
+    expect(made.env).toEqual({ TZ: "UTC" });
     // The editor's YAML holds the same app.
     expect(composeToStack(stackToCompose([made.service])).services).toEqual([made.service]);
+  });
+
+  it("reads its command as the device does", () => {
+    expect(shellWords(String.raw`sh -c "echo \"hello world\" \n"`)).toEqual([
+      "sh",
+      "-c",
+      String.raw`echo "hello world" \n`,
+    ]);
+    expect(shellWords(String.raw`a\ b '' 'c\d' "e"f`)).toEqual(["a b", "", String.raw`c\d`, "ef"]);
   });
 });

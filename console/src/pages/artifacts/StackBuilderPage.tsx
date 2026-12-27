@@ -35,7 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs } from "@/components/ui/tabs";
 import { containerToStack } from "@/lib/containerToStack";
-import { folderArchive, type FolderFile } from "@/lib/folderUpload";
+import { folderArchive, isWholeApp, type FolderFile } from "@/lib/folderUpload";
 import { canManageDeployments } from "@/lib/permissions";
 import { saveFile } from "@/lib/saveFile";
 import {
@@ -50,10 +50,12 @@ import {
 } from "@/lib/stackCompose";
 import {
   bundleChoices,
+  bundlePathProblem,
   checkBundle,
   filesFromImport,
   filesFromVersion,
   filesPayload,
+  readLocalFile,
   type BundleFile,
 } from "@/lib/stackFiles";
 import { keptStackSettings } from "@/lib/stackUpdates";
@@ -117,6 +119,8 @@ export function StackBuilderPage() {
   const [page, setPage] = useState<StackPage | null>(null);
   // README, icon and summary of the app of one container this one is made from.
   const [carried, setCarried] = useState<Partial<AppPage>>({});
+  // The image of that app stays the build it is, until another image is typed.
+  const [pinned, setPinned] = useState<{ image: string; digest: string } | null>(null);
   const [yamlError, setYamlError] = useState<string | null>(null);
   const [yamlWarnings, setYamlWarnings] = useState<string[]>([]);
   const [serverWarnings, setServerWarnings] = useState<StackWarning[]>([]);
@@ -199,14 +203,39 @@ export function StackBuilderPage() {
 
   function setFiles(next: BundleFile[]) {
     filesTouched.current = true;
+    // A README.md or icon.svg among the files takes the place of the earlier one.
+    const paths = next.map((file) => file.path);
+    setCarried(({ readme, icon, ...rest }) => ({
+      ...rest,
+      ...(readme && !paths.includes("README.md") ? { readme } : {}),
+      ...(icon && !paths.includes("icon.svg") ? { icon } : {}),
+    }));
     setFilesState(next);
     setChecked(null);
   }
 
+  /** An image is named: files without a compose.yaml join this app instead of replacing it. */
+  const hasApp = services.some((service) => service.image.trim());
+
+  async function addFiles(chosen: FolderFile[]) {
+    if (chosen.some((item) => /(^|\/)\.env(\.|$)/.test(item.path)))
+      throw new Error(
+        "A .env file is not added: devices would hold its values in plain text. Put them under Secrets or in a container's Environment.",
+      );
+    const problem = chosen.map((item) => bundlePathProblem(item.path)).find(Boolean);
+    if (problem) throw new Error(problem);
+    const added = await Promise.all(chosen.map((item) => readLocalFile(item.file, item.path)));
+    const paths = new Set(added.map((file) => file.path));
+    setFiles([...files.filter((file) => !paths.has(file.path)), ...added]);
+  }
+
   /** A folder, or one zip: read as an archive, or why it is not an app. */
-  async function onImportFiles(chosen: FolderFile[]) {
+  async function onImportFiles(given: FolderFile[] | Promise<FolderFile[]>) {
+    setError(null);
     try {
-      await onImportArchive(await folderArchive(chosen));
+      const chosen = await given;
+      if (hasApp && !isWholeApp(chosen)) await addFiles(chosen);
+      else await onImportArchive(await folderArchive(chosen));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not read the folder.");
     }
@@ -267,8 +296,9 @@ export function StackBuilderPage() {
       page: await getAppPage(token!, organizationId, containerId!),
     }),
     enabled: Boolean(token && organizationId && containerId),
-    // Read once: a refetch would undo what was changed here.
+    // Read once per visit: a refetch would undo what was changed here.
     staleTime: Infinity,
+    gcTime: 0,
   });
   useEffect(() => {
     if (!containerQuery.data) return;
@@ -277,10 +307,17 @@ export function StackBuilderPage() {
     setName(artifact.name);
     setDeviceTypeIds(artifact.device_type_ids ?? []);
     setDescription(artifact.description ?? "");
-    setKept(keptStackSettings(artifact.spec ?? {}));
+    setKept({ ...keptStackSettings(artifact.spec ?? {}), env: made.env });
     setSecretEnv(made.secretEnv);
+    if (artifact.image_ref && artifact.image_digest)
+      setPinned({ image: artifact.image_ref, digest: artifact.image_digest });
     const { summary, readme, icon, settings, web } = made.page;
-    setCarried({ summary, readme, icon });
+    // Only what is there: an empty README would win over the README.md of a folder.
+    setCarried({
+      ...(summary ? { summary } : {}),
+      ...(readme ? { readme } : {}),
+      ...(icon ? { icon } : {}),
+    });
     setServices([made.service], { settings, web });
   }, [containerQuery.data]);
 
@@ -399,7 +436,11 @@ export function StackBuilderPage() {
       name: name.trim(),
       version: version.trim() || undefined,
       project_name: projectName,
-      services: current.services,
+      services: current.services.map((service) =>
+        pinned && service.image === pinned.image
+          ? { ...service, image_digest: pinned.digest }
+          : service,
+      ),
       ...(current.page || Object.keys(carried).length
         ? { page: { ...carried, ...current.page } }
         : {}),
@@ -620,6 +661,7 @@ export function StackBuilderPage() {
           compose={yamlText}
           check={bundle}
           importing={importing}
+          canAdd={hasApp}
           onChange={setFiles}
           onImport={(chosen) => void onImportFiles(chosen)}
         />

@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import json
+import socket
+import threading
+import time
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.artifacts import image_digest
+from app.artifacts import image_check, image_digest
 from app.artifacts.dependencies import get_artifact_service
-from app.artifacts.image_check import ImageFacts, architecture, check_image
+from app.artifacts.image_check import ImageFacts, architecture, check_image, check_images, runs_on
 from app.devices.models import DeviceType
 from app.registry.models import ContainerImage
 from app.tenancy.models import OrganizationRole
@@ -20,6 +23,7 @@ from tests.test_registry import HOST
 from tests.test_stacks import _setup, fake_registry, stacks  # noqa: F401 (fixtures)
 
 HUB = "https://registry-1.docker.io/v2/library/postgres"
+DIGEST = "sha256:" + "1" * 64
 INDEX = {
     "manifests": [
         {"digest": "sha256:amd", "platform": {"os": "linux", "architecture": "amd64"}},
@@ -39,12 +43,17 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[int, dict[str, 
     """Answers by address; anything else is 404. Requests to the registry need the token."""
     answers: dict[str, tuple[int, dict[str, str], Any]] = {
         f"{HUB}/manifests/17": (200, {}, INDEX),
+        f"{HUB}/manifests/{DIGEST}": (200, {}, INDEX),
         f"{HUB}/manifests/sha256:amd": (200, {}, {"config": {"digest": "sha256:cfg"}}),
         f"{HUB}/blobs/sha256:cfg": (307, {"location": "https://cdn.example.com/cfg"}, {}),
         "https://cdn.example.com/cfg": (200, {}, CONFIG),
     }
 
+    asked: list[str] = []
+    answers["asked"] = asked  # type: ignore[assignment]
+
     def request(url: str, *, method: str, headers: dict[str, str], limit: int = 0):  # noqa: ANN202
+        asked.append(f"{method} {url}")
         if url.startswith("https://auth.docker.io/token"):
             return 200, {}, b'{"token": "anon"}'
         if url.startswith("https://cdn."):
@@ -52,9 +61,12 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[int, dict[str, 
         elif headers.get("Authorization") != "Bearer anon":
             return 401, {"www-authenticate": 'Bearer realm="https://auth.docker.io/token",service="hub"'}, b""
         status, found, body = answers.get(url, (404, {}, {}))
+        if method == "HEAD":
+            return status, {**found, **({"docker-content-digest": DIGEST} if status == 200 else {})}, b""
         return status, found, body if isinstance(body, bytes) else json.dumps(body).encode()
 
     monkeypatch.setattr(image_digest, "_request", request)
+    monkeypatch.setattr(image_check, "_known", {})
     return answers
 
 
@@ -62,12 +74,12 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[int, dict[str, 
 def test_a_public_image_tells_its_cpus_ports_and_data_folders() -> None:
     facts = check_image("postgres:17")
     assert facts == ImageFacts(
-        "ok", architectures=["amd64", "arm"], ports=["5432/tcp"], volumes=["/var/lib/postgresql/data"]
+        "ok", architectures=["amd64", "arm/v7"], ports=["5432/tcp"], volumes=["/var/lib/postgresql/data"]
     )
 
 
 def test_an_image_for_one_cpu_has_no_platform_list(registry: dict[str, Any]) -> None:
-    registry[f"{HUB}/manifests/17"] = (200, {}, {"config": {"digest": "sha256:cfg"}})
+    registry[f"{HUB}/manifests/{DIGEST}"] = (200, {}, {"config": {"digest": "sha256:cfg"}})
     assert check_image("postgres:17").architectures == ["amd64"]
 
 
@@ -85,9 +97,65 @@ def test_an_image_for_one_cpu_has_no_platform_list(registry: dict[str, Any]) -> 
 def test_what_is_wrong_is_said_not_raised(
     registry: dict[str, Any], answer: tuple[int, dict[str, str], Any], status: str, message: str
 ) -> None:
-    registry[f"{HUB}/manifests/17"] = answer
+    # The tag's digest is answered; what it points to is not. Without a digest the tag is read.
+    registry[f"{HUB}/manifests/{DIGEST}"] = registry[f"{HUB}/manifests/17"] = answer
     facts = check_image("postgres:17")
     assert facts.status == status and message in (facts.message or "")
+
+
+def test_the_same_image_is_read_once(registry: dict[str, Any]) -> None:
+    first = check_image("postgres:17")
+    registry["asked"].clear()  # type: ignore[attr-defined]
+    assert check_image("postgres:17") == first
+    # Only the tag's digest, which Docker Hub does not count as a pull.
+    reads = [line for line in registry["asked"] if "/manifests/" in line or "/blobs/" in line]
+    assert {line.split()[0] for line in reads} == {"HEAD"}
+
+
+def test_older_arm_devices_need_an_older_build() -> None:
+    assert runs_on("arm/v7", ["amd64", "arm/v6"]) and runs_on("arm/v7", ["arm/v7"])
+    assert not runs_on("arm/v6", ["amd64", "arm/v7", "arm64"]) and not runs_on("arm64", ["arm/v7"])
+
+
+def test_a_slow_registry_does_not_hold_up_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+
+    def look_up(image: str) -> ImageFacts:
+        if image == "slow:1":
+            release.wait(10)
+        return ImageFacts("ok")
+
+    monkeypatch.setattr(image_check, "check_image", look_up)
+    monkeypatch.setattr(image_check, "_CHECK_SECONDS", 0.3)
+    found = check_images(["slow:1", "fast:1"])
+    release.set()
+    assert (found["slow:1"].status, found["fast:1"].status) == ("unknown", "ok")
+
+
+def test_a_host_that_drips_its_answer_is_cut_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+
+    def drip() -> None:
+        connection, _ = server.accept()
+        with connection:
+            try:
+                while not stop.wait(0.05):
+                    connection.sendall(b"\x16")
+            except OSError:
+                pass
+
+    thread = threading.Thread(target=drip, daemon=True)
+    thread.start()
+    monkeypatch.setattr(image_digest, "_require_public_host", lambda url: None)
+    monkeypatch.setattr(image_digest, "_TOTAL_SECONDS", 0.5)
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    started = time.monotonic()
+    with pytest.raises(image_digest.DigestResolutionError, match="unreachable"):
+        image_digest._request(f"https://127.0.0.1:{server.getsockname()[1]}/v2/", method="GET", headers={})
+    assert time.monotonic() - started < 4
+    stop.set()
+    server.close()
 
 
 def test_a_reference_that_does_not_parse_and_a_private_host() -> None:
@@ -98,9 +166,15 @@ def test_a_reference_that_does_not_parse_and_a_private_host() -> None:
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        ("aarch64", "arm64"), ("x86_64", "amd64"),
-        ("armv7l", "arm"), ("arm64", "arm64"),
-        ("riscv64", "riscv64"), ("", None),
+        ("aarch64", "arm64"),
+        ("x86_64", "amd64"),
+        ("armv7l", "arm/v7"),
+        ("armv6l", "arm/v6"),
+        ("arm", "arm/v7"),
+        ("armv8l", "arm64"),
+        ("arm64", "arm64"),
+        ("riscv64", "riscv64"),
+        ("", None),
     ],
 )
 def test_cpu_names_of_devices_and_images_compare(name: str, expected: str | None) -> None:

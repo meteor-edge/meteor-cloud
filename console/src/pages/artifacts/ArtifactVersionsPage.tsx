@@ -211,13 +211,15 @@ export function ArtifactVersionsPage() {
                   <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
                     New version with changed settings
                   </Button>
-                  <Button variant="secondary" asChild>
-                    <Link
-                      to={`/organizations/${organizationId}/artifacts/stacks/new?container=${latest.id}`}
-                    >
-                      Add a container or file
-                    </Link>
-                  </Button>
+                  {latest.kind === "docker" && (
+                    <Button variant="secondary" asChild>
+                      <Link
+                        to={`/organizations/${organizationId}/artifacts/stacks/new?container=${latest.id}`}
+                      >
+                        Add a container or file
+                      </Link>
+                    </Button>
+                  )}
                 </>
               ) : (
                 <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
