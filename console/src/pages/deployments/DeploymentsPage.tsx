@@ -17,6 +17,7 @@ import { DeployWizard } from "@/components/deployments/DeployWizard";
 import { listRefetchInterval } from "@/components/deployments/liveStatus";
 import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
 import { Button } from "@/components/ui/button";
+import { LoadingRow } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { canManageDeployments, canRollbackDeployments } from "@/lib/permissions";
@@ -329,6 +330,7 @@ export function DeploymentsPage() {
                 </tr>
               );
             })}
+            {deploymentsQuery.isLoading && <LoadingRow colSpan={6} label="Loading deployments…" />}
             {!deploymentsQuery.isLoading && items.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
