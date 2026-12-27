@@ -93,6 +93,7 @@ _NO_PREVIOUS_REASON = (
     "No earlier working version: this Deploy was its first install (or the ones before it failed), "
     "so it was left as is. Uninstall removes it."
 )
+_MOVED_ON_REASON = "It got another deployment of this software since, or this one was uninstalled from it."
 # How many earlier Deploys of one device a rollback looks through for one that worked.
 _ROLLBACK_HISTORY_DEPTH = 20
 # Results of an earlier Deploy on a device that mean it is not a version to go back to.
@@ -1461,12 +1462,18 @@ class DeploymentService:
             for row in self.deployments.list_devices(deployment_id=deployment.id)
             if row.status == DeploymentDeviceStatus.FAILED.value
         ]
+        moved_on = self._moved_on(deployment, [row.device_id for row in failed])
+        failed = [row for row in failed if row.device_id not in moved_on]
         if not failed:
             raise ValidationAppError(
                 "no_failed_devices",
                 "This deployment has no failed devices to retry.",
             )
-        provider.retry_failed(organization_id=organization_id, deployment_id=deployment_id)
+        provider.retry_failed(
+            organization_id=organization_id,
+            deployment_id=deployment_id,
+            device_ids=[row.device_id for row in failed],
+        )
         self.session.refresh(deployment)
         if deployment.status in {
             DeploymentStatus.COMPLETED.value,
@@ -1491,13 +1498,16 @@ class DeploymentService:
         actor: User,
         organization_id: uuid.UUID,
         deployment_id: uuid.UUID,
+        device_id: uuid.UUID | None = None,
     ) -> RollbackResponse:
         """Return every device that got this Deploy to the Deploy it ran before it.
 
         Devices are grouped by their own previous Deploy (one rollback Deploy per group), which is
         installed again with its artifact version, settings and secrets, so a fleet with mixed
         history never lands on something a device did not have. Devices with no previous Deploy
-        (this one was a first install) are skipped: there is nothing to go back to.
+        (this one was a first install) are skipped: there is nothing to go back to. So are devices
+        that run another Deploy of the software by now. ``device_id`` rolls back that device only,
+        and the Deploy goes on for its other devices.
         """
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "deployment.rollback")
@@ -1506,15 +1516,16 @@ class DeploymentService:
         # Lock first: a concurrent resume or tick must not activate devices after targets are read.
         original = self._lock_deployment(deployment_id)
         assert original is not None
-        blocked = self._rollback_blocked(original)
+        blocked = self._rollback_blocked(original, device_id)
         if blocked is not None:
             raise blocked
-        groups, no_previous = self._rollback_groups(original)
+        groups, left_alone = self._rollback_groups(original, device_id)
+        whole = device_id is None or self._only_device(original, device_id)
 
         # Validate every group before creating any Deploy, so a refusal leaves nothing half done.
         previous = {key: self._require_deployment(organization_id, key) for key in groups}
         artifacts = {key: self._require_artifact(organization_id, item.artifact_id) for key, item in previous.items()}
-        all_ids = [device_id for ids in groups.values() for device_id in ids] + no_previous
+        all_ids = [device_id for ids in groups.values() for device_id in ids] + list(left_alone)
         devices_by_id = {
             device.id: device
             for device in self.session.scalars(
@@ -1528,6 +1539,8 @@ class DeploymentService:
             self._reject_port_conflicts(install=install, devices=targets, endpoint_port=None)
 
         base_name = f"Rollback of {original.name or str(original.id)[:8]}"
+        if not whole:
+            base_name += "".join(f" on {device.name}" for device in devices_by_id.values())
         # Largest group first: the console opens that one when there are several.
         ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), str(item[0])))
         created: list[DeploymentResponse] = []
@@ -1549,7 +1562,8 @@ class DeploymentService:
                             # for an app that is already installed does not see.
                             force=True,
                         ),
-                        rollback_of_deployment_id=original.id,
+                        # On a Deploy to several devices this would mark all of it as rolled back.
+                        rollback_of_deployment_id=original.id if whole else None,
                         restore=previous[key],
                     )
                 )
@@ -1580,7 +1594,8 @@ class DeploymentService:
                 metadata={
                     "created_deployment_ids": [str(item.id) for item in created],
                     "failed_previous_deployment_ids": [str(item.previous_deployment_id) for item in failed],
-                    "skipped_devices": len(no_previous),
+                    "skipped_devices": len(left_alone),
+                    **({"device_id": str(device_id)} if device_id is not None else {}),
                 },
             )
             self.session.commit()
@@ -1589,11 +1604,11 @@ class DeploymentService:
             logger.exception("audit write for deployment.rollback failed")
         skipped = [
             RollbackSkippedDevice(
-                device_id=device_id,
-                device_name=devices_by_id[device_id].name if device_id in devices_by_id else str(device_id),
-                reason=_no_previous_reason(original),
+                device_id=key,
+                device_name=devices_by_id[key].name if key in devices_by_id else str(key),
+                reason=reason,
             )
-            for device_id in no_previous
+            for key, reason in left_alone.items()
         ]
         return RollbackResponse(deployments=created, skipped=skipped, failed=failed)
 
@@ -1633,6 +1648,7 @@ class DeploymentService:
         deployment_id: uuid.UUID,
         delete_data: bool,
         device_ids: list[uuid.UUID] | None = None,
+        device_id: uuid.UUID | None = None,
         commit: bool = True,
     ) -> UninstallResponse:
         """Remove this Deploy's software from the devices where it is current (see uninstall.py)."""
@@ -1643,33 +1659,75 @@ class DeploymentService:
             deployment_id=deployment_id,
             delete_data=delete_data,
             device_ids=device_ids,
+            device_id=device_id,
             commit=commit,
         )
 
     def preview_uninstall(
-        self, *, actor: User, organization_id: uuid.UUID, deployment_id: uuid.UUID
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        deployment_id: uuid.UUID,
+        device_id: uuid.UUID | None = None,
     ) -> UninstallPreview:
         return uninstall.preview_uninstall(
-            self, actor=actor, organization_id=organization_id, deployment_id=deployment_id
+            self, actor=actor, organization_id=organization_id, deployment_id=deployment_id, device_id=device_id
         )
 
-    def _rollback_groups(self, original: Deployment) -> tuple[dict[uuid.UUID, list[uuid.UUID]], list[uuid.UUID]]:
-        """Devices that received this Deploy, by the Deploy each goes back to; and those with none."""
+    def _only_device(self, deployment: Deployment, device_id: uuid.UUID) -> bool:
+        return all(row.device_id == device_id for row in self.deployments.list_devices(deployment_id=deployment.id))
+
+    def _moved_on(self, deployment: Deployment, device_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Those that got a later Deploy of the software, or had this one uninstalled.
+
+        Cancelling a Deploy points its devices back at an earlier one: those still count as its own.
+        """
+        software = self.software_rows.by_device_for_workload(
+            device_ids=device_ids, workload_key=deployment.workload_key
+        )
+        now_on = {key: row.desired_deployment_id for key, row in software.items() if row.desired_deployment_id}
+        others = set(now_on.values()) - {deployment.id}
+        later = (
+            set(
+                self.session.scalars(
+                    select(Deployment.id).where(
+                        Deployment.id.in_(others), Deployment.created_at > deployment.created_at
+                    )
+                )
+            )
+            if others
+            else set()
+        )
+        moved = {key for key, deployment_id in now_on.items() if deployment_id in later}
+        without = [device_id for device_id in device_ids if device_id not in now_on]
+        return moved | uninstall.uninstalled_from(self.session, deployment.id, without)
+
+    def _rollback_groups(
+        self, original: Deployment, device_id: uuid.UUID | None = None
+    ) -> tuple[dict[uuid.UUID, list[uuid.UUID]], dict[uuid.UUID, str]]:
+        """Devices that received this Deploy, by the Deploy each goes back to; and why the others stay."""
         # Only devices that received this Deploy; queued devices never changed.
         activated_rows = [
             row
             for row in self.deployments.list_devices(deployment_id=original.id)
-            if row.activated_at is not None and row.status != DeploymentDeviceStatus.SKIPPED.value
+            if row.activated_at is not None
+            and row.status != DeploymentDeviceStatus.SKIPPED.value
+            and device_id in (None, row.device_id)
         ]
+        targets = {row.device_id: self._rollback_target(original, row) for row in activated_rows}
+        with_target = [key for key, target in targets.items() if target is not None]
+        moved_on = self._moved_on(original, with_target) if with_target else set()
         groups: dict[uuid.UUID, list[uuid.UUID]] = {}
-        no_previous: list[uuid.UUID] = []
-        for row in activated_rows:
-            target = self._rollback_target(original, row)
+        left_alone: dict[uuid.UUID, str] = {}
+        for key, target in targets.items():
             if target is None:
-                no_previous.append(row.device_id)
+                left_alone[key] = _no_previous_reason(original)
+            elif key in moved_on:
+                left_alone[key] = _MOVED_ON_REASON
             else:
-                groups.setdefault(target, []).append(row.device_id)
-        return groups, no_previous
+                groups.setdefault(target, []).append(key)
+        return groups, left_alone
 
     def _rollback_target(self, original: Deployment, row: DeploymentDevice) -> uuid.UUID | None:
         """The last earlier Deploy that worked on this device and installed something else.
@@ -1722,7 +1780,7 @@ class DeploymentService:
         except AppError:  # Not readable any more, so not a Deploy to go back to either.
             return True
 
-    def _rollback_blocked(self, original: Deployment) -> AppError | None:
+    def _rollback_blocked(self, original: Deployment, device_id: uuid.UUID | None = None) -> AppError | None:
         """Why this Deploy cannot be rolled back now, or None."""
         if original.uninstalled_at is not None:
             return ConflictError(
@@ -1735,7 +1793,9 @@ class DeploymentService:
                 "deployment_still_in_progress",
                 "Cancel, pause, or wait for the deployment to finish before rolling back.",
             )
-        groups, _ = self._rollback_groups(original)
+        groups, left_alone = self._rollback_groups(original, device_id)
+        if not groups and left_alone and all(reason == _MOVED_ON_REASON for reason in left_alone.values()):
+            return ConflictError("deployment_replaced", _MOVED_ON_REASON)
         if not groups:
             return ValidationAppError(
                 "no_previous_deployment",
@@ -1748,13 +1808,20 @@ class DeploymentService:
             )
         return None
 
-    def preview_rollback(self, *, actor: User, organization_id: uuid.UUID, deployment_id: uuid.UUID) -> RollbackPreview:
+    def preview_rollback(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        deployment_id: uuid.UUID,
+        device_id: uuid.UUID | None = None,
+    ) -> RollbackPreview:
         """Where a rollback would send each device; ``blocked_*`` says why it cannot run now."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "deployment.read")
         original = self._require_deployment(organization_id, deployment_id)
-        groups, no_previous = self._rollback_groups(original)
-        devices = self._device_map([device_id for ids in groups.values() for device_id in ids] + no_previous)
+        groups, left_alone = self._rollback_groups(original, device_id)
+        devices = self._device_map([key for ids in groups.values() for key in ids] + list(left_alone))
         previous = {
             item.id: item
             for item in self.session.scalars(select(Deployment).where(Deployment.id.in_(list(groups))))
@@ -1767,7 +1834,7 @@ class DeploymentService:
             )
         }
         ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), str(item[0])))
-        blocked = self._rollback_blocked(original)
+        blocked = self._rollback_blocked(original, device_id)
         return RollbackPreview(
             groups=[
                 RollbackPreviewGroup(
@@ -1784,11 +1851,11 @@ class DeploymentService:
             ],
             skipped=[
                 RollbackSkippedDevice(
-                    device_id=device_id,
-                    device_name=devices[device_id].name if device_id in devices else str(device_id),
-                    reason=_no_previous_reason(original),
+                    device_id=key,
+                    device_name=devices[key].name if key in devices else str(key),
+                    reason=reason,
                 )
-                for device_id in no_previous
+                for key, reason in left_alone.items()
             ],
             blocked_code=blocked.code if blocked is not None else None,
             blocked_reason=blocked.message if blocked is not None else None,

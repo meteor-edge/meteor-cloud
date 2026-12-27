@@ -85,8 +85,10 @@ class DeploymentProvider(Protocol):
         """Cancel an in-progress deploy in the provider (and undo local apply if native)."""
         ...
 
-    def retry_failed(self, *, organization_id: uuid.UUID, deployment_id: uuid.UUID) -> None:
-        """Re-queue failed devices for the same Deploy."""
+    def retry_failed(
+        self, *, organization_id: uuid.UUID, deployment_id: uuid.UUID, device_ids: list[uuid.UUID] | None = None
+    ) -> None:
+        """Re-queue failed devices (only ``device_ids``, when given) for the same Deploy."""
         ...
 
     def rollback(self, *, organization_id: uuid.UUID, deployment_id: uuid.UUID) -> str:

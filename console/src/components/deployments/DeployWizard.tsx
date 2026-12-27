@@ -224,8 +224,8 @@ export function DeployWizard({
     queryFn: () => listDeviceGroups(token, organizationId),
   });
 
-  // "Deploy again" of a version older than the first 100: load it by its id.
-  const sourceArtifactId = fromQuery.data?.artifact_id ?? null;
+  // A version older than the first 100: load it by its id.
+  const sourceArtifactId = initialArtifactId ?? fromQuery.data?.artifact_id ?? null;
   const sourceMissing = Boolean(
     sourceArtifactId &&
     artifactsQuery.data &&

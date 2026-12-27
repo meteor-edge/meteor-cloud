@@ -286,6 +286,11 @@ timed out (or failed) ends as **failed**.
   container `web` and a Compose project `web`): `409 workload_kind_mismatch`.
   Use a different unit, container or project name (an override).
 
+- `?device_id=` on `rollback`, `rollback-preview`, `uninstall` and `uninstall-preview` acts on that one
+  device; its other devices keep the Deploy, which can still be resumed, retried or rolled back. The
+  device page uses it. **Retry failed** and a rollback of the whole Deploy leave out devices that got a
+  later Deploy of the software, or had it uninstalled (`409 deployment_replaced` when none is left).
+
 ### Uninstall
 
 **Uninstall** (`deployment.uninstall`: owners and admins; developers can deploy and roll back but
@@ -399,7 +404,7 @@ Under **Desired** (and **Installed**, while the device still runs an earlier Dep
 the Deploy the version came from, where it can be rolled back, uninstalled or deployed again.
 
 The **Settings** step starts from the artifact version's install defaults and shows the
-same fields as [Run an app](../registry.md#run-an-app), by kind: a single container has
+[settings of its kind](../registry.md#settings-of-a-container): a single container has
 ports, environment and secret values, volumes, and under Advanced devices, host paths,
 privileged mode and memory/CPU limits; a stack has values (plain or secret) for its
 `${NAME}`s; a systemd service has none of these. Docker and Compose apps receive

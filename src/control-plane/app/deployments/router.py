@@ -228,11 +228,14 @@ def rollback_deployment(
     deployment_id: uuid.UUID,
     current_user: CurrentUser,
     service: DeploymentSvc,
+    device_id: uuid.UUID | None = None,
 ) -> RollbackResponse:
+    """``device_id``: this device only; the others keep this deployment."""
     return service.rollback_deployment(
         actor=current_user,
         organization_id=organization_id,
         deployment_id=deployment_id,
+        device_id=device_id,
     )
 
 
@@ -243,14 +246,19 @@ def uninstall_deployment(
     payload: UninstallRequest,
     current_user: CurrentUser,
     service: DeploymentSvc,
+    device_id: uuid.UUID | None = None,
 ) -> UninstallResponse:
-    """Remove this deployment's software from the devices where it is current (owners and admins)."""
+    """Remove this deployment's software from the devices where it is current (owners and admins).
+
+    ``device_id``: from this device only; the others keep it.
+    """
     return service.uninstall_deployment(
         actor=current_user,
         organization_id=organization_id,
         deployment_id=deployment_id,
         delete_data=payload.delete_data,
         device_ids=payload.device_ids,
+        device_id=device_id,
     )
 
 
@@ -260,9 +268,12 @@ def preview_uninstall(
     deployment_id: uuid.UUID,
     current_user: CurrentUser,
     service: DeploymentSvc,
+    device_id: uuid.UUID | None = None,
 ) -> UninstallPreview:
     """Which devices an uninstall would act on; nothing is written."""
-    return service.preview_uninstall(actor=current_user, organization_id=organization_id, deployment_id=deployment_id)
+    return service.preview_uninstall(
+        actor=current_user, organization_id=organization_id, deployment_id=deployment_id, device_id=device_id
+    )
 
 
 @router.get("/{deployment_id}/rollback-preview", response_model=RollbackPreview)
@@ -271,6 +282,9 @@ def preview_rollback(
     deployment_id: uuid.UUID,
     current_user: CurrentUser,
     service: DeploymentSvc,
+    device_id: uuid.UUID | None = None,
 ) -> RollbackPreview:
     """Where a rollback would send each device; nothing is written."""
-    return service.preview_rollback(actor=current_user, organization_id=organization_id, deployment_id=deployment_id)
+    return service.preview_rollback(
+        actor=current_user, organization_id=organization_id, deployment_id=deployment_id, device_id=device_id
+    )

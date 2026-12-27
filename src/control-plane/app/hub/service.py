@@ -435,28 +435,10 @@ class HubService:
                 "hub_install_in_progress",
                 f"{app.title} is still being installed on {device.name}. Wait for it to finish, then roll back.",
             )
-        others = self.session.scalar(
-            select(DeploymentDevice.id)
-            .where(
-                DeploymentDevice.deployment_id == deployment.id,
-                DeploymentDevice.device_id != device.id,
-                # The devices a rollback of the Deploy would move (as DeploymentService rolls back).
-                DeploymentDevice.activated_at.isnot(None),
-                DeploymentDevice.status != "skipped",
-            )
-            .limit(1)
-        )
-        if others is not None:
-            # A rollback acts on the whole Deploy: every device of it would go back, not this one alone.
-            raise ValidationAppError(
-                "hub_rollback_shared",
-                f"{app.title} on {device.name} came with a deployment to several devices. Roll that deployment "
-                "back on its page.",
-            )
         self._hold_published(device, app)
         version = previous.hub_version or ""
         result = self.deployments.rollback_deployment(
-            actor=actor, organization_id=organization_id, deployment_id=deployment.id
+            actor=actor, organization_id=organization_id, deployment_id=deployment.id, device_id=device.id
         )
         if not result.deployments:
             failed = result.failed[0] if result.failed else None
@@ -548,7 +530,7 @@ class HubService:
                     organization_id=organization_id,
                     deployment_id=deployment_id,
                     delete_data=delete_data,
-                    device_ids=[device.id],
+                    device_id=device.id,
                     commit=False,
                 )
                 removed.append(item.slug)

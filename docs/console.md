@@ -40,8 +40,9 @@ If you add a third-party script or font to the console, extend the CSP in `nginx
 - **Device → Software → a workload** — what runs, health history, its logs, and restart, stop and start (`software.manage`). See [Software on a device](fleet/software.md).
 - **Device → Logs** — follow and search systemd, Docker, nginx and journal logs over WireGuard (`device.logs`). See [Device logs](fleet/logs.md).
 
-**Images** lists the organization's container images ([registry](registry.md)); **Run** on a tag opens
-the [Run an app](registry.md#run-an-app) sheet. The same sheet is on a device's Software tab.
+**Images** lists the organization's container images ([registry](registry.md)); **Deploy** on a tag opens
+the Deploy of that image. **Device → Installed → Deploy app** deploys any app to that device
+([Apps on a device](fleet/software.md#apps-on-a-device)).
 
 **Software → Applications** lists the identity each SDK app runs as and its stream permissions. Docker and Compose Deploys bind that identity automatically. See [Applications and credentials](data-plane/applications.md).
 

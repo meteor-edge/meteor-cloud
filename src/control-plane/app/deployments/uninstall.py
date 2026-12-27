@@ -97,6 +97,21 @@ def _uninstall_owners(session: Session, software: list[DeviceSoftware]) -> dict[
     return owners
 
 
+def uninstalled_from(session: Session, deployment_id: uuid.UUID, device_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """The devices among ``device_ids`` that were told to uninstall this Deploy."""
+    if not device_ids:
+        return set()
+    return set(
+        session.scalars(
+            select(DeviceAction.device_id).where(
+                DeviceAction.kind == KIND_WORKLOAD_UNINSTALL,
+                DeviceAction.deployment_id == deployment_id,
+                DeviceAction.device_id.in_(device_ids),
+            )
+        )
+    )
+
+
 def _skip_reason(
     deployment: Deployment, device: Device, software: DeviceSoftware | None, owner: uuid.UUID | None
 ) -> str | None:
@@ -119,10 +134,14 @@ def _blocked(deployment: Deployment) -> tuple[str, str] | None:
 
 
 def _plan(
-    service: DeploymentService, deployment: Deployment
+    service: DeploymentService, deployment: Deployment, device_id: uuid.UUID | None = None
 ) -> tuple[list[tuple[DeploymentDevice, DeviceSoftware]], list[UninstallDevice], dict[uuid.UUID, Device]]:
     """Devices to uninstall from (with their software row), and the skipped ones with why."""
-    rows = service.deployments.list_devices(deployment_id=deployment.id)
+    rows = [
+        row
+        for row in service.deployments.list_devices(deployment_id=deployment.id)
+        if device_id in (None, row.device_id)
+    ]
     devices = service._device_map([row.device_id for row in rows])
     software = service.software_rows.by_device_for_workload(
         device_ids=[row.device_id for row in rows], workload_key=deployment.workload_key
@@ -145,12 +164,17 @@ def _plan(
 
 
 def preview_uninstall(
-    service: DeploymentService, *, actor: User, organization_id: uuid.UUID, deployment_id: uuid.UUID
+    service: DeploymentService,
+    *,
+    actor: User,
+    organization_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    device_id: uuid.UUID | None = None,
 ) -> UninstallPreview:
     membership = service._require_membership(organization_id, actor.id)
     service.authz.require(membership, "deployment.read")
     deployment = service._require_deployment(organization_id, deployment_id)
-    targets, skipped, devices = _plan(service, deployment)
+    targets, skipped, devices = _plan(service, deployment, device_id)
     blocked = _blocked(deployment)
     return UninstallPreview(
         devices=[
@@ -170,9 +194,13 @@ def uninstall_deployment(
     deployment_id: uuid.UUID,
     delete_data: bool,
     device_ids: list[uuid.UUID] | None = None,
+    device_id: uuid.UUID | None = None,
     commit: bool = True,
 ) -> UninstallResponse:
-    """``commit=False`` leaves the commit (and waking the devices) to a caller that orders several."""
+    """``commit=False`` leaves the commit (and waking the devices) to a caller that orders several.
+
+    ``device_id`` uninstalls from that device only, and leaves the Deploy as it is for the others.
+    """
     membership = service._require_membership(organization_id, actor.id)
     service.authz.require(membership, "deployment.uninstall")
     service._require_deployment(organization_id, deployment_id)
@@ -182,7 +210,7 @@ def uninstall_deployment(
     blocked = _blocked(deployment)
     if blocked is not None:
         raise ConflictError(*blocked)
-    targets, skipped, devices = _plan(service, deployment)
+    targets, skipped, devices = _plan(service, deployment, device_id)
     if not targets:
         raise _nothing_to_uninstall(skipped)
     if device_ids is not None:
@@ -247,7 +275,8 @@ def uninstall_deployment(
         ordered.append(UninstallDevice(device_id=device.id, device_name=device.name))
     if not ordered:
         raise _nothing_to_uninstall(skipped)
-    deployment.uninstalled_at = now
+    if device_id is None or service._only_device(deployment, device_id):
+        deployment.uninstalled_at = now
     service.session.flush()
     for item in ordered:
         _sync_endpoints(service.session, organization_id, item.device_id, deployment.workload_key)

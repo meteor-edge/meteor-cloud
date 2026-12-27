@@ -26,8 +26,6 @@ type Props = {
   onChange: (next: WorkloadSettings) => void;
   /** Ports kept as they are, in forms the rows do not check (127.0.0.1:80:80, 53/udp). */
   knownPorts?: string[];
-  /** Why the target's device type does not allow the device access, shown under it. */
-  hostAccessProblem?: string | null;
   /** Stored secrets stay: they cannot be removed nor made plain (a Deploy reuses all of them). */
   lockStoredSecrets?: boolean;
   /** Secret names a stack's Compose file needs. */
@@ -41,7 +39,7 @@ type Props = {
 /**
  * The settings of a workload, by kind: a single container has ports, environment and secrets,
  * volumes, device access and limits; a stack has values for its ${NAME}s; a systemd service has
- * none of them (nothing is rendered). Used by Run an app and by the Deploy of an artifact.
+ * none of them (nothing is rendered). Used by New app and by the Deploy of an artifact.
  */
 export function WorkloadSettingsFields({
   kind,
@@ -49,7 +47,6 @@ export function WorkloadSettingsFields({
   value,
   onChange,
   knownPorts = [],
-  hostAccessProblem = null,
   lockStoredSecrets = false,
   requiredSecrets = [],
   askedElsewhere = [],
@@ -60,9 +57,7 @@ export function WorkloadSettingsFields({
   // Advanced starts open only when it is used.
   const [advancedOpen, setAdvancedOpen] = useState(() => usesAdvanced(value));
   // What blocks the form must stay in view.
-  const advancedProblem = Boolean(
-    problems.devices || problems.binds || problems.limits || hostAccessProblem,
-  );
+  const advancedProblem = Boolean(problems.devices || problems.binds || problems.limits);
   // A variable whose name is being typed stays, also while the text is one asked for elsewhere.
   const [renaming, setRenaming] = useState<number | null>(null);
   const id = (field: string) => `${idPrefix}-${field}`;
@@ -273,11 +268,6 @@ export function WorkloadSettingsFields({
                   />
                   Privileged (full access to the device)
                 </label>
-                {hostAccessProblem && (
-                  <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm text-midnight">
-                    {hostAccessProblem}
-                  </p>
-                )}
               </fieldset>
             )}
 

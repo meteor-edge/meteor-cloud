@@ -50,6 +50,8 @@ class DeviceSoftwareResponse(BaseModel):
     installed: DeploySummary | None = None
     # The newest version of the desired artifact when it is not the one deployed; None otherwise.
     newer: NewerVersion | None = None
+    # The device had another Deploy of this software before: a rollback may have something to go back to.
+    has_previous: bool = False
     health: str
     sync_status: str
     progress_percent: int

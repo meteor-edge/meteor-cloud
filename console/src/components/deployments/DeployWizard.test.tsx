@@ -643,7 +643,7 @@ describe("DeployWizard", () => {
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     await user.type(screen.getByLabelText("Variable 2 name"), "TOKEN");
     await user.type(screen.getByLabelText("Variable 2 value"), "abc");
-    // The same options as Run an app: device access and limits under Advanced.
+    // The same options as New app: device access and limits under Advanced.
     await user.click(screen.getByText("Advanced"));
     await user.type(screen.getByLabelText("Devices"), "/dev/video0");
     await user.type(screen.getByLabelText("Memory limit (MB)"), "256");

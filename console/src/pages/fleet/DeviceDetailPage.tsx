@@ -26,7 +26,6 @@ import { DeviceLocalNamesPanel } from "@/components/fleet/DeviceLocalNamesPanel"
 import { DeviceNetworkPanel } from "@/components/fleet/DeviceNetworkPanel";
 import { DeviceUplinkPanel } from "@/components/fleet/DeviceUplinkPanel";
 import { DeviceResourceMeters } from "@/components/fleet/DeviceResourceMeters";
-import { RunAppSheet } from "@/components/apps/RunAppSheet";
 import { DeviceSoftwarePanel } from "@/components/fleet/DeviceSoftwarePanel";
 import { AppTelemetryCharts } from "@/components/fleet/AppTelemetryCharts";
 import { DeviceTelemetryCharts } from "@/components/fleet/DeviceTelemetryCharts";
@@ -50,6 +49,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import {
+  canInstallHubApps,
+  canManageArtifacts,
   canManageDeviceUsers,
   canManageDeviceWifi,
   canManageDeployments,
@@ -57,12 +58,14 @@ import {
   canManageFleet,
   canOpenDeviceShell,
   canRebootDevice,
+  canRollbackDeployments,
+  canUninstallDeployments,
   canUpdateDeviceAgent,
   canViewDeviceLogs,
 } from "@/lib/permissions";
 import { agentCapabilities, supportsAction } from "@/lib/agentCapabilities";
 import { isWorkloadKind, matchesWorkloadLogs } from "@/lib/logSources";
-import { deviceHas, deviceUnsupported } from "@/lib/deviceSupport";
+import { deviceUnsupported } from "@/lib/deviceSupport";
 import { osUpdateSupport } from "@/lib/osUpdate";
 import { formatDateTime } from "@/lib/utils";
 
@@ -129,7 +132,7 @@ export function DeviceDetailPage() {
   });
 
   const canManage = canManageFleet(orgQuery.data?.current_user_role);
-  const [runOpen, setRunOpen] = useState(false);
+  const role = orgQuery.data?.current_user_role;
   const canDeploy = canManageDeployments(orgQuery.data?.current_user_role);
   const canEndpoints = canManageEndpoints(orgQuery.data?.current_user_role);
   // Effective permissions cover custom roles; the role check is the fallback.
@@ -362,6 +365,10 @@ export function DeviceDetailPage() {
             organizationId={organizationId}
             deviceId={deviceId}
             canDeploy={canDeploy}
+            canRollback={canRollbackDeployments(role)}
+            canUninstall={canUninstallDeployments(role)}
+            canInstallHub={canInstallHubApps(role)}
+            canCreateApp={canManageArtifacts(role)}
             deviceOnline={device.status === "online"}
             canViewLogs={canLogs}
             header={
@@ -372,40 +379,8 @@ export function DeviceDetailPage() {
                 </p>
               </>
             }
-            actions={
-              canDeploy &&
-              (deviceHas(device, "docker") === false ? (
-                <span className="flex flex-col items-end gap-1">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled
-                    aria-describedby="run-app-unavailable"
-                  >
-                    Run an app
-                  </Button>
-                  <span id="run-app-unavailable" className="text-xs text-muted-foreground">
-                    Docker is not installed on this device.
-                  </span>
-                </span>
-              ) : (
-                <Button size="sm" variant="secondary" onClick={() => setRunOpen(true)}>
-                  Run an app
-                </Button>
-              ))
-            }
           />
         </div>
-      )}
-
-      {runOpen && token && (
-        <RunAppSheet
-          token={token}
-          organizationId={organizationId}
-          deviceId={deviceId}
-          canPublish={canEndpoints}
-          onClose={() => setRunOpen(false)}
-        />
       )}
 
       {activeTab === "software" && token && (

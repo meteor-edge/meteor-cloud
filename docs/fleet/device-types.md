@@ -43,7 +43,7 @@ AI-64, BeaglePlay and BeagleY-AI; a generic x86-64 PC and the ASUS NUC 16 Pro. T
 ### Host access
 
 `capabilities.stack` says what [stacks](artifacts.md#stacks) and single containers
-([Run an app](../registry.md#run-an-app), or any `docker` Deploy with `devices`, `binds` or
+([settings of a container](../registry.md#settings-of-a-container): any `docker` Deploy with `devices`, `binds` or
 `privileged`) may use of a device of this type. Nothing is allowed until it is set (on the device
 type's **Overview** tab, **Host access**):
 

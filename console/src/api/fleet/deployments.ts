@@ -22,6 +22,9 @@ function buildQuery(params: DeploymentListParams): string {
   return query ? `?${query}` : "";
 }
 
+const onDevice = (deviceId?: string) =>
+  deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
+
 export function listDeployments(
   token: string,
   organizationId: string,
@@ -100,13 +103,15 @@ export function retryFailedDeployment(
   );
 }
 
+/** ``deviceId``: this device only; the others keep the Deploy. */
 export function rollbackDeployment(
   token: string,
   organizationId: string,
   deploymentId: string,
+  deviceId?: string,
 ): Promise<RollbackResponse> {
   return apiRequest<RollbackResponse>(
-    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/rollback`,
+    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/rollback${onDevice(deviceId)}`,
     { method: "POST", token },
   );
 }
@@ -122,9 +127,11 @@ export function uninstallDeployment(
   deploymentId: string,
   deleteData: boolean,
   deviceIds: string[],
+  /** This device only; the others keep the Deploy. */
+  deviceId?: string,
 ): Promise<UninstallResponse> {
   return apiRequest<UninstallResponse>(
-    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/uninstall`,
+    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/uninstall${onDevice(deviceId)}`,
     { method: "POST", token, body: { delete_data: deleteData, device_ids: deviceIds } },
   );
 }
@@ -133,9 +140,10 @@ export function previewUninstall(
   token: string,
   organizationId: string,
   deploymentId: string,
+  deviceId?: string,
 ): Promise<UninstallPreview> {
   return apiRequest<UninstallPreview>(
-    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/uninstall-preview`,
+    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/uninstall-preview${onDevice(deviceId)}`,
     { token },
   );
 }
@@ -157,9 +165,10 @@ export function previewRollback(
   token: string,
   organizationId: string,
   deploymentId: string,
+  deviceId?: string,
 ): Promise<RollbackPreview> {
   return apiRequest<RollbackPreview>(
-    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/rollback-preview`,
+    `/api/v1/organizations/${organizationId}/deployments/${deploymentId}/rollback-preview${onDevice(deviceId)}`,
     { token },
   );
 }

@@ -113,6 +113,18 @@ class DeviceSoftwareService:
             return None
         return NewerVersion(artifact_id=newest.id, version=newest.version)
 
+    def _has_previous(self, row: DeviceSoftware) -> bool:
+        return (
+            self.session.scalar(
+                select(DeploymentDevice.id).where(
+                    DeploymentDevice.deployment_id == row.desired_deployment_id,
+                    DeploymentDevice.device_id == row.device_id,
+                    DeploymentDevice.previous_deployment_id.is_not(None),
+                )
+            )
+            is not None
+        )
+
     def _to_response(self, row: DeviceSoftware) -> DeviceSoftwareResponse:
         return DeviceSoftwareResponse(
             id=row.id,
@@ -128,6 +140,7 @@ class DeviceSoftwareService:
             installed_version=row.installed_version,
             installed=self._summary(row.organization_id, row.installed_deployment_id),
             newer=self._newer(row),
+            has_previous=self._has_previous(row),
             health=row.health,
             sync_status=row.sync_status,
             progress_percent=row.progress_percent,

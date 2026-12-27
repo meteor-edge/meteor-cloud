@@ -1,141 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
-import { ApiError } from "@/api/http";
+import { updateHubApp, type HubApp, type HubInstalledApp } from "@/api/hub";
 import {
-  getHubApp,
-  getHubInstalled,
-  rollbackHubApp,
-  uninstallHubApp,
-  updateHubApp,
-  type HubApp,
-  type HubInstalledApp,
-} from "@/api/hub";
-import { HubInstallSheet } from "@/components/hub/HubInstallSheet";
+  HubRollbackDialog,
+  HubSettingsSheet,
+  HubUninstallDialog,
+  message,
+} from "@/components/hub/HubAppDialogs";
 import { installState } from "@/components/hub/installState";
 import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { Button } from "@/components/ui/button";
-
-function message(error: unknown, fallback: string): string {
-  return error instanceof ApiError ? error.message : fallback;
-}
-
-function SettingsSheet({
-  token,
-  organizationId,
-  item,
-  titles,
-  onClose,
-}: {
-  token: string;
-  organizationId: string;
-  item: HubInstalledApp;
-  titles: Record<string, string>;
-  onClose: () => void;
-}) {
-  const app = useQuery({
-    queryKey: ["hub-app", organizationId, item.app, token],
-    queryFn: () => getHubApp(token, organizationId, item.app),
-  });
-  const installed = useQuery({
-    queryKey: ["hub-installed-app", organizationId, item.device_id, item.app, token],
-    queryFn: () => getHubInstalled(token, organizationId, item.device_id, item.app),
-    gcTime: 0,
-  });
-  if (app.data && installed.data) {
-    return (
-      <HubInstallSheet
-        token={token}
-        organizationId={organizationId}
-        app={app.data}
-        titles={titles}
-        installed={installed.data}
-        onClose={onClose}
-      />
-    );
-  }
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Settings"
-        className="h-full w-full max-w-3xl border-l border-border bg-card p-6"
-      >
-        <p className="text-sm text-muted-foreground">
-          {app.isError || installed.isError
-            ? "Could not load the settings."
-            : "Loading settings..."}
-        </p>
-        <Button className="mt-4" variant="secondary" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/** A question over the page; the safe choice has the focus. Stays open while the request runs. */
-function ConfirmDialog({
-  label,
-  title,
-  busy,
-  onConfirm,
-  onClose,
-  children,
-}: {
-  /** Names the dialog and its button. */
-  label: string;
-  title: string;
-  busy: boolean;
-  onConfirm: () => void;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    cancel.current?.focus();
-    return () => opener?.focus?.();
-  }, []);
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !busy) onClose();
-        if (event.key !== "Tab") return;
-        // Tab stays inside: from the last control to the first, and back.
-        const controls = [
-          ...event.currentTarget.querySelectorAll<HTMLElement>("a[href], input, button"),
-        ].filter((control) => !control.matches(":disabled"));
-        const [from, to] = event.shiftKey ? [0, -1] : [-1, 0];
-        if (document.activeElement === controls.at(from)) {
-          event.preventDefault();
-          controls.at(to)?.focus();
-        }
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-border bg-card p-6 text-sm shadow-lg"
-      >
-        <h2 className="text-base font-semibold">{title}</h2>
-        {children}
-        <div className="mt-4 flex gap-2">
-          <Button size="sm" disabled={busy} onClick={onConfirm}>
-            {label}
-          </Button>
-          <Button ref={cancel} size="sm" variant="secondary" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /** Hub apps on devices, with Update, Settings and Uninstall for the apps users installed. */
 export function InstalledHubApps({
@@ -162,7 +38,6 @@ export function InstalledHubApps({
   const queryClient = useQueryClient();
   const [settings, setSettings] = useState<HubInstalledApp | null>(null);
   const [removing, setRemoving] = useState<HubInstalledApp | null>(null);
-  const [deleteData, setDeleteData] = useState(false);
   const [goingBack, setGoingBack] = useState<HubInstalledApp | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const titles = Object.fromEntries(apps.map((app) => [app.slug, app.title]));
@@ -181,39 +56,6 @@ export function InstalledHubApps({
       void refresh();
     },
     onError: (error) => setNotice(message(error, "The update failed.")),
-  });
-  const rollback = useMutation({
-    mutationFn: (item: HubInstalledApp) =>
-      rollbackHubApp(token, organizationId, item.device_id, item.app, item.deployment_id),
-    onSuccess: (result, item) => {
-      setGoingBack(null);
-      setNotice(`Putting ${item.title} ${result.version} back on ${item.device_name}.`);
-      void refresh();
-    },
-    onError: (error) => {
-      setGoingBack(null);
-      setNotice(message(error, "The rollback failed."));
-      void refresh();
-    },
-  });
-  const uninstall = useMutation({
-    mutationFn: (item: HubInstalledApp) =>
-      uninstallHubApp(token, organizationId, item.device_id, item.app, deleteData),
-    onSuccess: (result, item) => {
-      const others = result.removed
-        .filter((slug) => slug !== item.app)
-        .map((slug) => titles[slug] ?? slug);
-      setNotice(
-        `Removing ${item.title} from ${item.device_name}` +
-          (others.length ? `, and ${others.join(" and ")}, which nothing else needs.` : "."),
-      );
-      setRemoving(null);
-      void refresh();
-    },
-    onError: (error) => {
-      setRemoving(null);
-      setNotice(message(error, "The uninstall failed."));
-    },
   });
 
   if (items.length === 0) {
@@ -343,10 +185,7 @@ export function InstalledHubApps({
                           size="sm"
                           variant="ghost"
                           aria-label={`Uninstall ${item.title} from ${item.device_name}`}
-                          onClick={() => {
-                            setDeleteData(false);
-                            setRemoving(item);
-                          }}
+                          onClick={() => setRemoving(item)}
                         >
                           Uninstall
                         </Button>
@@ -361,52 +200,36 @@ export function InstalledHubApps({
       </table>
 
       {removing && (
-        <ConfirmDialog
-          label="Uninstall"
-          title={`Uninstall ${removing.title} from ${removing.device_name}?`}
-          busy={uninstall.isPending}
-          onConfirm={() => uninstall.mutate(removing)}
+        <HubUninstallDialog
+          token={token}
+          organizationId={organizationId}
+          item={removing}
+          titles={titles}
+          onDone={(text) => {
+            setRemoving(null);
+            setNotice(text);
+            void refresh();
+          }}
           onClose={() => setRemoving(null)}
-        >
-          <p className="mt-1 text-muted-foreground">
-            The local broker and the bridge go too when no other MeteorHub app on the device needs
-            them.
-          </p>
-          <label className="mt-3 flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={deleteData}
-              onChange={(event) => setDeleteData(event.target.checked)}
-            />
-            Also delete the data on the device
-          </label>
-          {deleteData && (
-            <p className="mt-1 text-muted-foreground">
-              This also deletes the data of the broker and the bridge when they go, with anything
-              not sent to MeteorCloud yet. It cannot be undone.
-            </p>
-          )}
-        </ConfirmDialog>
+        />
       )}
 
       {goingBack && (
-        <ConfirmDialog
-          label="Roll back"
-          title={`Put ${goingBack.title} ${goingBack.previous_version} back on ${goingBack.device_name}?`}
-          busy={rollback.isPending}
-          onConfirm={() => rollback.mutate(goingBack)}
+        <HubRollbackDialog
+          token={token}
+          organizationId={organizationId}
+          item={goingBack}
+          onDone={(text) => {
+            setGoingBack(null);
+            setNotice(text);
+            void refresh();
+          }}
           onClose={() => setGoingBack(null)}
-        >
-          <p className="mt-1 text-muted-foreground">
-            The device installs the earlier version again, with the settings and passwords it had
-            then. Its data stays. An app that changed its data for the newer version may not read it
-            any more.
-          </p>
-        </ConfirmDialog>
+        />
       )}
 
       {settings && (
-        <SettingsSheet
+        <HubSettingsSheet
           token={token}
           organizationId={organizationId}
           item={settings}
