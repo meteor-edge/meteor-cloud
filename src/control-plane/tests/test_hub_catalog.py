@@ -15,7 +15,7 @@ import yaml
 from app.artifacts.kinds import DockerComposeSpec
 from app.deployments.service import DeploymentService
 from app.devices.models import Device
-from app.hub.catalog import CATALOG_DIR, CatalogError, Variant, catalog, load
+from app.hub.catalog import CATALOG_DIR, CatalogError, FormField, Variant, catalog, load
 from app.hub.render import (
     DEFAULT_HEALTH_CHECK,
     FormError,
@@ -160,6 +160,29 @@ def test_bridge_is_bound_and_reads_every_profile() -> None:
                local_bus_password="x")
 
 
+def test_a_hidden_select_counts_as_its_default() -> None:
+    def pick(name: str, *values: str, **show_if: str) -> FormField:
+        options = [{"value": value} for value in values]
+        return FormField(
+            name=name, label=name, type="select", default=values[0], options=options, show_if=show_if
+        )
+
+    app = APPS["node-red"].model_copy(
+        update={
+            "form": [
+                FormField(name="host", label="Host", type="string", show_if={"transport": "tcp"}),
+                pick("transport", "serial", "tcp", mode="on"),
+                pick("mode", "off", "on"),
+            ]
+        }
+    )
+    given = {"mode": "off", "transport": "tcp", "host": "plc"}
+    values, _ = clean_values(app, given)
+    # What is kept gives the same again.
+    assert values == {"mode": "off"} == clean_values(app, values)[0]
+    assert clean_values(app, {**given, "mode": "on"})[0] == {**given, "mode": "on"}
+
+
 def test_variants_pick_the_first_match_and_fall_back_to_the_default() -> None:
     app = APPS["thingsboard-gateway"].model_copy(deep=True)
     app.variants = [
@@ -215,6 +238,16 @@ def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
         ),
         ("thingsboard-gateway", lambda t: t.replace('TB_GW_HOST = "mosquitto"', 'TB_GW_HOST = "${typo}"'), "${typo}"),
         ("meteor-bridge", lambda t: t.replace("hub_bridge_profiles", "hub_bridge_profile"), "no platform value"),
+        ("meteor-bridge", lambda t: t.replace("hub_bridge_profiles", "hub_BRIDGE_profiles"), "no platform value"),
+        (
+            "zigbee2mqtt",
+            lambda t: t + "".join(
+                f'\n[[form]]\nname = "{a}"\nlabel = "{a}"\ntype = "select"\n'
+                f'options = [{{ value = "on" }}]\nshow_if = {{ {b} = "on" }}\n'
+                for a, b in (("first", "second"), ("second", "first"))
+            ),
+            "in a circle",
+        ),
         # A stick path must come from a form field that only takes /dev paths.
         ("zigbee2mqtt", lambda t: t.replace('field = "serial_port"', 'field = "adapter"'), "host device field"),
         (

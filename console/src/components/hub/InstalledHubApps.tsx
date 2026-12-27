@@ -104,6 +104,16 @@ function ConfirmDialog({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !busy) onClose();
+        if (event.key !== "Tab") return;
+        // Tab stays inside: from the last control to the first, and back.
+        const controls = [
+          ...event.currentTarget.querySelectorAll<HTMLElement>("a[href], input, button"),
+        ].filter((control) => !control.matches(":disabled"));
+        const [from, to] = event.shiftKey ? [0, -1] : [-1, 0];
+        if (document.activeElement === controls.at(from)) {
+          event.preventDefault();
+          controls.at(to)?.focus();
+        }
       }}
     >
       <div

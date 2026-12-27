@@ -335,7 +335,15 @@ describe("MeteorHub installed apps", () => {
       await screen.findByRole("button", { name: "Uninstall ThingsBoard IoT Gateway from pi-1" }),
     );
     const dialog = screen.getByRole("dialog", { name: "Uninstall" });
-    fireEvent.click(within(dialog).getByLabelText("Also delete the data on the device"));
+    // The keyboard stays in the dialog.
+    const box = within(dialog).getByLabelText("Also delete the data on the device");
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(cancel, { key: "Tab" });
+    expect(box).toHaveFocus();
+    fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
+    expect(cancel).toHaveFocus();
+    fireEvent.click(box);
     fireEvent.click(within(dialog).getByRole("button", { name: "Uninstall" }));
     await waitFor(() =>
       expect(uninstallHubApp).toHaveBeenCalledWith(

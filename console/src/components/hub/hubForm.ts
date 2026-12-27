@@ -61,8 +61,8 @@ function selects(form: HubFormField[], values: FormValues): Record<string, unkno
   const chosen: Record<string, unknown> = {};
   const fields = new Map(form.filter((f) => f.type === "select").map((f) => [f.name, f]));
   const resolve = (field: HubFormField) => {
-    if (field.name in chosen) return;
-    chosen[field.name] = field.default; // also ends a circle of show_if
+    if (Object.hasOwn(chosen, field.name)) return;
+    chosen[field.name] = field.default; // also ends a circle of show_if, which the catalog refuses
     for (const name of Object.keys(field.show_if)) {
       const other = fields.get(name);
       if (other) resolve(other);
@@ -165,7 +165,8 @@ export function formPayload(
       out[field.name] = raw === true;
       continue;
     }
-    const text = String(raw ?? "").trim(); // the server trims too
+    const typed = String(raw ?? "");
+    const text = field.type === "select" ? typed : typed.trim(); // the server trims too
     if (text === "") {
       if (field.required && field.default == null && !kept.includes(field.name)) {
         return { problem: `${label}: required.` };

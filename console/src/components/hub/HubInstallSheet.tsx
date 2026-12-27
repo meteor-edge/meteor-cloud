@@ -32,7 +32,7 @@ type Props = {
 
 /** The request was lost: the server may have ordered the install all the same. */
 const NO_ANSWER =
-  "No answer from the server. Look under Installed on the MeteorHub page before you try again.";
+  "No answer from the server. Look under “On your devices” on the MeteorHub page before you try again.";
 
 /** What one device's install gave: its steps, or why it failed. */
 type Outcome = { target: HubTarget; install?: HubInstall; error?: string };
@@ -369,9 +369,15 @@ export function HubInstallSheet({
                     : ""}
                 </p>
                 {web && staysOff.length > 0 && (
-                  <p className="text-xs">
-                    No address now on {staysOff.map((device) => device.device_name).join(", ")}, and
-                    it stays that way.{" "}
+                  <p
+                    className="text-xs"
+                    title={staysOff.map((device) => device.device_name).join(", ")}
+                  >
+                    No address now on{" "}
+                    {staysOff.length > 3
+                      ? `${staysOff.length} devices`
+                      : staysOff.map((device) => device.device_name).join(", ")}
+                    , and it stays that way.{" "}
                     <button
                       type="button"
                       className="text-primary underline"
