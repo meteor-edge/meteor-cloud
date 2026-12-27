@@ -86,6 +86,11 @@ broker session is not up (publish waits up to 15 s for it). Success is `{"ok": t
 
 `{ "status": "ok" }`
 
+### `GET /readyz`
+
+200 `{ "ready": true }` while the broker session is up and subscribed, else 503. For the
+control plane's System health page; container health checks use `/health`.
+
 ### `POST /v1/publish`
 
 ```json

@@ -27,6 +27,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { canManageExports } from "@/lib/permissions";
 import { cardClass, errorText, selectClass, useOrgRole } from "@/pages/rules/shared";
 
@@ -132,6 +133,11 @@ export function DataExportPage() {
               onChanged={refresh}
             />
           ))}
+          {exports.isLoading && (
+            <li className="py-2">
+              <Loading size="sm" label="Loading exports…" />
+            </li>
+          )}
           {exports.data?.length === 0 && (
             <li className="py-2 text-muted-foreground">No exports yet.</li>
           )}
@@ -151,6 +157,11 @@ export function DataExportPage() {
               onChanged={refresh}
             />
           ))}
+          {destinations.isLoading && (
+            <li className="py-2">
+              <Loading size="sm" label="Loading buckets…" />
+            </li>
+          )}
           {destinations.data?.length === 0 && (
             <li className="py-2 text-muted-foreground">No buckets yet. Add one below.</li>
           )}
