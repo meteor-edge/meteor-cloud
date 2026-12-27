@@ -5,6 +5,7 @@ import { pruneArtifactVersions, type Artifact } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Loading } from "@/components/ui/loading";
 
 const KEEP_REASONS: Record<string, string> = {
   deployed: "deployed (kept for history and rollbacks)",
@@ -92,9 +93,7 @@ export function ArtifactCleanupDialog({ token, organizationId, artifact, onClose
             disabled={busy}
           />
         </label>
-        {previewQuery.isFetching && !preview && (
-          <p className="text-sm text-muted-foreground">Checking…</p>
-        )}
+        {previewQuery.isFetching && !preview && <Loading size="sm" label="Checking…" />}
         {preview && (
           <div className="space-y-2 text-sm">
             {preview.deleted.length === 0 ? (

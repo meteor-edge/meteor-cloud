@@ -75,6 +75,10 @@ def test_app_streams_are_authorized_and_named(client: TestClient, db_session: Se
                 "application": "energy",
                 "stream": "energy.metrics",
                 "fields": ["soc_percent", "phases.l1"],
+                "latest": [
+                    {"value": 87.5, "at": "2026-12-18T12:00:00Z"},
+                    {"value": 230, "at": "2026-12-18T11:59:00Z"},
+                ],
                 "more_fields": 3,
                 "last_seen": "2026-12-18T12:00:00Z",
             },
@@ -101,6 +105,11 @@ def test_app_streams_are_authorized_and_named(client: TestClient, db_session: Se
         ("Removed app", "energy.metrics"),
     ]
     assert body["streams"][0]["fields"] == ["soc_percent", "phases.l1"] and body["streams"][0]["more_fields"] == 3
+    assert body["streams"][0]["metrics"] == [
+        {"name": "soc_percent", "label": "Soc", "unit": "%", "value": 87.5, "at": "2026-12-18T12:00:00Z"},
+        {"name": "phases.l1", "label": "Phases l1", "unit": "", "value": 230.0, "at": "2026-12-18T11:59:00Z"},
+    ]
+    assert body["streams"][1]["metrics"][0]["value"] is None  # an older data plane does not tell
     call = fake.calls[0]
     assert call["organization_id"] == org.id and str(call["device_id"]) == device_id
     assert call["since"].endswith("Z")

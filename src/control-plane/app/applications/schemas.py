@@ -121,6 +121,12 @@ class ApplicationResponse(BaseModel):
     updated_at: datetime
 
 
+class ArtifactApplicationResponse(ApplicationResponse):
+    other_artifacts: list[str] = Field(
+        default_factory=list, description="Names of other artifacts installed on devices as this application."
+    )
+
+
 class CredentialCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     device_id: uuid.UUID | None = None

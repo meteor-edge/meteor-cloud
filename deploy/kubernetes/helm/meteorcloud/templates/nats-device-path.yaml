@@ -204,6 +204,24 @@ spec:
       port: 8095
       targetPort: api
 ---
+# Readiness for the System health page. Private: never on the ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-rule-processor-ops
+  labels:
+    {{- include "meteorcloud.componentLabels" (dict "ctx" . "component" "rule-processor") | nindent 4 }}
+spec:
+  type: ClusterIP
+  # An instance that is not ready must still answer the page.
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "meteorcloud.selectorLabels" (dict "ctx" . "component" "rule-processor") | nindent 4 }}
+  ports:
+    - name: ops
+      port: 8094
+      targetPort: ops
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -270,4 +288,40 @@ spec:
               drop: [ALL]
           resources:
             {{- toYaml .Values.nats.clickhouseWriter.resources | nindent 12 }}
+---
+# Readiness for the System health page. Private: never on the ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-device-ingest
+  labels:
+    {{- include "meteorcloud.componentLabels" (dict "ctx" . "component" "device-ingest") | nindent 4 }}
+spec:
+  type: ClusterIP
+  # An instance that is not ready must still answer the page.
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "meteorcloud.selectorLabels" (dict "ctx" . "component" "device-ingest") | nindent 4 }}
+  ports:
+    - name: ops
+      port: 8093
+      targetPort: 8093
+---
+# Readiness for the System health page. Private: never on the ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-clickhouse-writer
+  labels:
+    {{- include "meteorcloud.componentLabels" (dict "ctx" . "component" "clickhouse-writer") | nindent 4 }}
+spec:
+  type: ClusterIP
+  # An instance that is not ready must still answer the page.
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "meteorcloud.selectorLabels" (dict "ctx" . "component" "clickhouse-writer") | nindent 4 }}
+  ports:
+    - name: ops
+      port: 8095
+      targetPort: 8095
 {{- end }}
