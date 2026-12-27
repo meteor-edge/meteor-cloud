@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -195,15 +196,15 @@ func (d *Dispatcher) Pass(ctx context.Context) (int, error) {
 // do is the sender's decision (see grow).
 func (d *Dispatcher) split(items []state.OutboxItem) [][]state.OutboxItem {
 	var out [][]state.OutboxItem
-	index := map[[5]string]int{}
+	index := map[[6]string]int{}
 	for _, it := range items {
 		if _, ok := d.senders[it.ActionType].(GroupSender); !ok {
 			out = append(out, []state.OutboxItem{it})
 			continue
 		}
-		k := [5]string{it.OrgID, it.ActionType, it.Target, it.RuleID, it.Transition}
+		k := [6]string{it.OrgID, it.ActionType, it.Target, it.RuleID, it.Transition, strconv.Itoa(it.RuleVersion)}
 		if it.ActionType == dsl.ActionAlert {
-			k[3], k[4] = "", ""
+			k[3], k[4], k[5] = "", "", ""
 		}
 		if i, ok := index[k]; ok {
 			out[i] = append(out[i], it)

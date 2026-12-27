@@ -38,7 +38,8 @@ func (s *Service) watch(ctx context.Context) {
 		poll = t.C
 	}
 	events := make(chan struct{}, 1)
-	go func() { // owned: ends when f is closed below
+	events <- struct{}{} // a file written after Run loaded the identity but before this watch gave no event
+	go func() {          // owned: ends when f is closed below
 		buf := make([]byte, 4096)
 		for {
 			if _, err := f.Read(buf); err != nil {
