@@ -407,15 +407,21 @@ class HubService:
         self._lock_device(device)
         if self._installed(device, app) is None:
             raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
+        desired = self._desired_deployment(device, app)
+        # The Deploy before the device's row, as an uninstall or a cancel locks them: the other way round,
+        # the two could wait for each other. Then look again: the lock may have waited for one of them.
+        deployment = self.deployments._lock_deployment(desired) if desired is not None else None
         row = self._lock(device, app)
-        assert row is not None and row.desired_deployment_id is not None
-        if deployment_id not in (None, row.desired_deployment_id):
+        if (
+            deployment is None
+            or row is None
+            or row.desired_deployment_id != deployment.id
+            or deployment_id not in (None, deployment.id)
+        ):
             raise ConflictError(
                 "hub_app_changed",
                 f"{app.title} on {device.name} was changed meanwhile. Look at the list again, then roll back.",
             )
-        deployment = self.session.get(Deployment, row.desired_deployment_id)
-        assert deployment is not None
         previous = self._previous(deployment, device.id)
         if previous is None:
             raise ValidationAppError(

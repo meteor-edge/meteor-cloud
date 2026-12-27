@@ -89,11 +89,14 @@ function Result({
   organizationId,
   outcomes,
   titles,
+  onRetry,
   onClose,
 }: {
   organizationId: string;
   outcomes: Outcome[];
   titles: Record<string, string>;
+  /** Back to the filled-in form, for the devices that did not accept. */
+  onRetry: (targets: HubTarget[]) => void;
   onClose: () => void;
 }) {
   const failed = outcomes.filter((outcome) => outcome.error);
@@ -128,7 +131,14 @@ function Result({
           </li>
         ))}
       </ul>
-      <Button onClick={onClose}>Done</Button>
+      <div className="flex gap-2">
+        <Button onClick={onClose}>Done</Button>
+        {failed.length > 0 && (
+          <Button variant="secondary" onClick={() => onRetry(failed.map(({ target }) => target))}>
+            Try the {failed.length === 1 ? "other one" : `other ${failed.length}`} again
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -287,6 +297,11 @@ export function HubInstallSheet({
             organizationId={organizationId}
             outcomes={mutation.data}
             titles={titles}
+            onRetry={(devices) => {
+              setTargets(devices);
+              mutation.reset();
+              void queryClient.invalidateQueries({ queryKey: ["hub-preview", organizationId] });
+            }}
             onClose={onClose}
           />
         ) : (

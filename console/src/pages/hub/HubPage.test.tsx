@@ -682,6 +682,19 @@ describe("MeteorHub app page", () => {
     expect(within(dialog).getByText("pi-2 is offline.")).toBeInTheDocument();
     expect(installHubApp).toHaveBeenCalledTimes(2);
     expect(vi.mocked(installHubApp).mock.calls.map((call) => call[3])).toEqual(["d1", "d2"]);
+
+    // Again for the one that refused, from the same form.
+    vi.mocked(previewHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.6-1",
+      devices: [fit("d2", true)],
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try the other one again" }));
+    const again = await within(dialog).findByRole("button", { name: "Install" });
+    await waitFor(() => expect(again).toBeEnabled());
+    fireEvent.click(again);
+    expect(await within(dialog).findByText("pi-2 is offline.")).toBeInTheDocument();
+    expect(vi.mocked(installHubApp).mock.calls.map((call) => call[3])).toEqual(["d1", "d2", "d2"]);
   });
 
   it("asks again when a group changed while it loaded", async () => {

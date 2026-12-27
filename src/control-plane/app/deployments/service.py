@@ -1322,7 +1322,9 @@ class DeploymentService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "deployment.cancel")
         provider = self._provider_or_404()
-        deployment = self._require_deployment(organization_id, deployment_id)
+        self._require_deployment(organization_id, deployment_id)
+        deployment = self._lock_deployment(deployment_id)
+        assert deployment is not None
         if deployment.status not in _CANCELLABLE_STATUSES:
             raise ConflictError(
                 "deployment_not_cancellable",
