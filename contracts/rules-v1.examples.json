@@ -24,6 +24,19 @@
   },
   {
     "schema_version": 1,
+    "name": "An app with a long, shortened container name is down",
+    "scope": {
+      "type": "organization"
+    },
+    "condition": {
+      "type": "comparison",
+      "field": "app.assembly-line-7-vision-inspection-serv~1a2b3c4d.up",
+      "operator": "lt",
+      "value": 1
+    }
+  },
+  {
+    "schema_version": 1,
     "name": "Sustained high memory",
     "scope": {
       "type": "organization",
@@ -239,6 +252,54 @@
         "operator": "gt",
         "value": 30
       }
+    }
+  },
+  {
+    "schema_version": 1,
+    "name": "Hall A uses too much power",
+    "severity": "warning",
+    "scope": {
+      "type": "group",
+      "group_id": "6f1c2d3e-0000-4000-8000-000000000002",
+      "application_id": "6f1c2d3e-0000-4000-8000-000000000001",
+      "combine": "total"
+    },
+    "source": {
+      "streams": [
+        "press.metrics"
+      ]
+    },
+    "condition": {
+      "type": "aggregate",
+      "function": "avg",
+      "field": "active_power_kw",
+      "window": "15m",
+      "operator": "gt",
+      "value": 200
+    }
+  },
+  {
+    "schema_version": 1,
+    "name": "Sensors warm on average",
+    "scope": {
+      "type": "organization",
+      "combine": "average"
+    },
+    "condition": {
+      "type": "duration",
+      "duration": "5m",
+      "condition": {
+        "type": "comparison",
+        "field": "temperature_c",
+        "operator": "gt",
+        "value": 30
+      }
+    },
+    "resolve": {
+      "type": "comparison",
+      "field": "temperature_c",
+      "operator": "lt",
+      "value": 28
     }
   }
 ]

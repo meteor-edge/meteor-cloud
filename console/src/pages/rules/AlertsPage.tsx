@@ -18,6 +18,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LoadingRow } from "@/components/ui/loading";
 import { canActOnAlerts } from "@/lib/permissions";
 
 import { SeverityBadge, StatusBadge } from "./badges";
@@ -115,7 +116,7 @@ export function AlertsPage() {
     queryClient.invalidateQueries({ queryKey: ["alert-summary", organizationId] });
   };
   const hush = useMutation({
-    mutationFn: ({ rule_id, device_id }: { rule_id: string; device_id: string }) =>
+    mutationFn: ({ rule_id, device_id }: { rule_id: string; device_id?: string }) =>
       createSilence(token!, organizationId, {
         rule_id,
         device_id,
@@ -339,12 +340,21 @@ export function AlertsPage() {
                   <div className="text-xs text-muted-foreground">version {alert.rule_version}</div>
                 </td>
                 <td className="px-4 py-3">
-                  <Link
-                    className="hover:underline"
-                    to={`/organizations/${organizationId}/devices/${alert.device_id}`}
-                  >
-                    {alert.device_name || alert.device_id.slice(0, 8)}
-                  </Link>
+                  {alert.device_id ? (
+                    <Link
+                      className="hover:underline"
+                      to={`/organizations/${organizationId}/devices/${alert.device_id}`}
+                    >
+                      {alert.device_name || alert.device_id.slice(0, 8)}
+                    </Link>
+                  ) : (
+                    <span
+                      className="block max-w-64 truncate"
+                      title={alert.device_name || undefined}
+                    >
+                      {alert.device_name || "All its devices together"}
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-3">
                   <SeverityBadge severity={alert.severity} />
@@ -371,9 +381,12 @@ export function AlertsPage() {
                       size="sm"
                       variant="ghost"
                       disabled={hush.isPending}
-                      title="Hold notifications of this rule for this device for 2 hours"
+                      title={`Hold notifications of this rule${alert.device_id ? " for this device" : ""} for 2 hours`}
                       onClick={() =>
-                        hush.mutate({ rule_id: alert.rule_id, device_id: alert.device_id })
+                        hush.mutate({
+                          rule_id: alert.rule_id,
+                          device_id: alert.device_id ?? undefined,
+                        })
                       }
                     >
                       Silence 2 h
@@ -382,6 +395,7 @@ export function AlertsPage() {
                 </td>
               </tr>
             ))}
+            {alerts.isLoading && <LoadingRow colSpan={7} label="Loading alerts…" />}
             {!alerts.isLoading && rows.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-4 py-6 text-center text-muted-foreground">
