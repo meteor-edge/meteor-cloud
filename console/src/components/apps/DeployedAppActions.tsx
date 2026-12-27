@@ -34,8 +34,9 @@ export function DeployedAppActions({
     rollback.reset();
     uninstall.reset();
   };
-  // An uninstall that failed leaves no desired Deploy: it can run again for the installed one.
-  const deploymentId = row.desired_deployment_id ?? row.installed_deployment_id;
+  // An uninstall that failed leaves no desired Deploy: it runs again for the one it was ordered for.
+  const deploymentId =
+    row.uninstall_deployment_id ?? row.desired_deployment_id ?? row.installed_deployment_id;
   const rollback = useMutation({
     mutationFn: () =>
       rollbackDeployment(token, organizationId, row.desired_deployment_id!, row.device_id),

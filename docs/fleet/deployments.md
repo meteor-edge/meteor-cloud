@@ -94,7 +94,7 @@ stored encrypted for this Deploy and fetched by the device when it starts the co
 stack; a stack's `secret_env` names are required (`422 secrets_missing` names the ones not
 given), and a device whose agent does not list `compose_secrets` is skipped for it;
 they are never returned (`secret_names` lists the names). `secrets_from_deployment_id` reuses
-the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them.
+the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them, and `drop_secrets` names the ones to leave out.
 
 Responses also carry `rolled_back` (a rollback was made from this Deploy, so resume and retry
 are refused) and `has_previous` (a device that received it has an earlier working Deploy, so a
@@ -411,7 +411,7 @@ privileged mode and memory/CPU limits; a stack has values (plain or secret) for 
 SDK environment and a token automatically. Other spec fields such as command or `health_check`
 stay as on the artifact, or as on the earlier Deploy when you **Deploy again**. Only what
 differs from the defaults is sent as `overrides`; secrets reused from an earlier Deploy
-show as rows that keep their value until you type a new one. Device access the target's device type does not
+show as rows that keep their value until you type a new one or remove the row. Device access the target's device type does not
 allow shows in the review as a skipped device. The **Review**
 step asks the server for a preview: what each device runs now and whether it installs or is
 skipped (and why), plus the settings devices get. The review

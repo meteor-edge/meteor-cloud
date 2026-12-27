@@ -27,6 +27,7 @@ from app.deployments.software_schemas import (
     NewerVersion,
     SoftwareReportItem,
 )
+from app.deployments.uninstall import uninstall_owners
 from app.device_actions.models import KIND_WORKLOAD_UNINSTALL, DeviceAction
 from app.devices.models import Device
 from app.devices.repository import DeviceRepository
@@ -141,6 +142,11 @@ class DeviceSoftwareService:
             installed=self._summary(row.organization_id, row.installed_deployment_id),
             newer=self._newer(row),
             has_previous=self._has_previous(row),
+            uninstall_deployment_id=(
+                row.desired_deployment_id
+                or uninstall_owners(self.session, [row]).get(row.device_id)
+                or row.installed_deployment_id
+            ),
             health=row.health,
             sync_status=row.sync_status,
             progress_percent=row.progress_percent,

@@ -21,7 +21,8 @@ export function NewAppPage() {
   const deviceId = searchParams.get("device_id");
   const start = (path: string, query: Record<string, string> = {}) => {
     const all = new URLSearchParams({ ...query, ...(deviceId ? { device_id: deviceId } : {}) });
-    return `${artifacts}/${path}${all.size ? `?${all}` : ""}`;
+    const text = all.toString();
+    return `${artifacts}/${path}${text && `?${text}`}`;
   };
 
   return (
@@ -82,6 +83,17 @@ export function NewAppPage() {
               Download an example
             </Button>
           </div>
+          <p className="text-sm text-muted-foreground">
+            Not an app but a whole operating system? Upload an{" "}
+            <Link to={`${artifacts}?kind=os_update`} className="text-link hover:underline">
+              OS update
+            </Link>{" "}
+            or an{" "}
+            <Link to={`${artifacts}?kind=os_image`} className="text-link hover:underline">
+              OS image
+            </Link>{" "}
+            on its own tab.
+          </p>
         </>
       )}
     </section>

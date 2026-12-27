@@ -12,8 +12,11 @@ import { HubInstallSheet } from "@/components/hub/HubInstallSheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-/** What a device installs; the API lists one kind at a time. */
-const KINDS: ArtifactKind[] = ["docker", "docker_compose", "systemd", "os_update"];
+/**
+ * Containers only; the API lists one kind at a time. OS updates replace the whole system and reboot
+ * the device, so they are deployed from their own Artifacts tab.
+ */
+const KINDS: ArtifactKind[] = ["docker", "docker_compose"];
 const PER_KIND = 20;
 
 const ROW =
@@ -58,12 +61,13 @@ export function DeployAppSheet({
   const dialog = useRef<HTMLDivElement>(null);
 
   const own = useQuery({
-    queryKey: ["artifact-packages", organizationId, "deploy-app", search, token],
+    queryKey: ["artifact-packages", organizationId, "deploy-app", deviceId, search, token],
     queryFn: async () => {
       const pages = await Promise.all(
         KINDS.map((kind) =>
           listArtifactPackages(token, organizationId, {
             kind,
+            device_id: deviceId,
             search: search || undefined,
             page_size: PER_KIND,
           }),

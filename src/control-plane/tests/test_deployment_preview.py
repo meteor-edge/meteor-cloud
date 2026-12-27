@@ -150,3 +150,8 @@ def test_deploy_again_reuses_stored_secrets(client: TestClient, db_session: Sess
     values = DeploymentSecrets(db_session, get_settings()).values(again["id"])
     assert values == {"TOKEN": "s3cret", "EXTRA": "x"}
     assert "s3cret" not in str(again)
+
+    without = _deploy_with(
+        client, org.id, headers, web, device, secrets_from_deployment_id=again["id"], drop_secrets=["TOKEN"], force=True
+    )
+    assert without["secret_names"] == ["EXTRA"]

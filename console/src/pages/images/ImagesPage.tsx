@@ -227,7 +227,10 @@ export function ImagesPage() {
       // A tag pushed again has one version for each content.
       const artifact = items.find((item) => item.image_digest === image.digest);
       if (artifact) navigate(deployArtifactPath(organizationId, artifact.id));
-      else setError(`${image.repository}:${image.tag} has no artifact yet. Try again in a minute.`);
+      else
+        setError(
+          `There is no artifact for ${image.repository}:${image.tag}: it was deleted, or the tag cannot be a version (longer than 64 characters, or starting with "_"). Push the image again, with another tag in that case.`,
+        );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not open the Deploy.");
     }

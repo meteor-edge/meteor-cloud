@@ -722,10 +722,11 @@ describe("DeployWizard", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByLabelText("Device port 1")).toHaveValue("9090");
     expect(screen.getByText(/Secrets TOKEN are reused from Shop v1/)).toBeInTheDocument();
-    // The reused secret is a row that keeps its value and cannot be removed.
+    // The reused secret is a row that keeps its value; removing the row leaves it out.
     expect(screen.getByLabelText("Variable 1 name")).toHaveValue("TOKEN");
     expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute("placeholder", "unchanged");
-    expect(screen.getByLabelText("Remove variable 1")).toBeDisabled();
+    expect(screen.getByLabelText("Variable 1 is secret")).toBeDisabled();
+    await user.click(screen.getByLabelText("Remove variable 1"));
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("option", { name: "edge-01" })).toHaveAttribute(
       "aria-selected",
@@ -737,6 +738,7 @@ describe("DeployWizard", () => {
       artifact_id: "rel-1",
       overrides: { ports: ["9090:80"], command: "serve" },
       secrets_from_deployment_id: "dep-0",
+      drop_secrets: ["TOKEN"],
       target: { device_ids: ["dev-1"] },
       // The source's batch size, not the default.
       rollout: { strategy: "batched", batch_size: 1 },

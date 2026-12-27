@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.deployments.models import DeploymentDevice
+from app.deployments.models import Deployment, DeploymentDevice
 from app.device_actions.service import DeviceActionService
 from tests.test_deployment_rollback import _deploy, _systemd_release
 from tests.test_deployments import _register_device, _report, _setup_release
@@ -81,9 +81,58 @@ def test_uninstall_from_one_device_leaves_the_others(fleet) -> None:
     assert _software(client, base, headers, b)["desired"]["artifact_id"] == v2["id"]
     assert client.get(url, headers=headers).json()["uninstalled_at"] is None
 
+    states = {row["device_id"]: row["uninstall_state"] for row in client.get(url, headers=headers).json()["devices"]}
+    assert states[a] is not None and states[b] is None
+
     # Neither a retry nor a rollback of the Deploy brings it back on the first device.
     whole = client.get(f"{url}/rollback-preview", headers=headers).json()
     assert [group["device_ids"] for group in whole["groups"]] == [[b]]
     assert [item["device_id"] for item in whole["skipped"]] == [a]
     assert client.post(f"{url}/retry-failed", headers=headers).status_code == 200
     assert _software(client, base, headers, a)["desired"] is None
+
+
+def test_a_retry_does_not_bring_back_what_was_uninstalled_after_a_rollback(fleet, db_session: Session) -> None:
+    client, base, headers, bad, _, _, a, _ = fleet
+    url = f"{base}/deployments/{bad['id']}"
+    (back,) = client.post(f"{url}/rollback?device_id={a}", headers=headers).json()["deployments"]
+    db_session.get(Deployment, uuid.UUID(back["id"])).status = "completed"
+    db_session.commit()
+    removed = client.post(f"{base}/deployments/{back['id']}/uninstall?device_id={a}", headers=headers, json={})
+    assert removed.status_code == 202, removed.text
+    assert client.post(f"{url}/retry-failed", headers=headers).status_code == 200
+    assert _software(client, base, headers, a)["desired"] is None
+
+
+def test_a_rollback_on_one_device_does_not_hold_up_the_next_wave(fleet, db_session: Session) -> None:
+    client, base, headers, bad, _, _, a, b = fleet
+    row = db_session.scalar(
+        select(DeploymentDevice).where(
+            DeploymentDevice.deployment_id == uuid.UUID(bad["id"]), DeploymentDevice.device_id == uuid.UUID(a)
+        )
+    )
+    row.status = "updating"
+    db_session.commit()
+    url = f"{base}/deployments/{bad['id']}"
+    assert client.post(f"{url}/rollback?device_id={a}", headers=headers).status_code == 201
+    detail = client.get(url, headers=headers).json()
+    assert {item["device_id"]: item["status"] for item in detail["devices"]} == {a: "cancelled", b: "failed"}
+    # It had an earlier version: the page must not call it a failed first install.
+    assert detail["has_previous"] is True
+
+
+def test_apps_for_a_device_are_versions_its_type_can_run(fleet) -> None:
+    client, base, headers, _, _, v2, a, _ = fleet
+    other = client.post(f"{base}/device-types", headers=headers, json={"name": "Other", "slug": "other-type"})
+    assert other.status_code == 201, other.text
+    v3 = client.post(
+        f"{base}/artifacts/{v2['id']}/versions",
+        headers=headers,
+        json={"version": "3.0.0", "device_type_ids": [other.json()["id"]]},
+    )
+    assert v3.status_code == 201, v3.text
+    packages = f"{base}/artifacts/packages?kind=systemd"
+    assert client.get(packages, headers=headers).json()["items"][0]["latest"]["version"] == "3.0.0"
+    fitting = client.get(f"{packages}&device_id={a}", headers=headers).json()["items"]
+    assert [item["latest"]["version"] for item in fitting] == ["2.0.0"]
+    assert client.get(f"{packages}&device_id={uuid.uuid4()}", headers=headers).status_code == 404

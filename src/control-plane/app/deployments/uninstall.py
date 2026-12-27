@@ -74,7 +74,7 @@ def _current(deployment: Deployment, software: DeviceSoftware | None, owner: uui
     return software.installed_deployment_id == deployment.id
 
 
-def _uninstall_owners(session: Session, software: list[DeviceSoftware]) -> dict[uuid.UUID, uuid.UUID]:
+def uninstall_owners(session: Session, software: list[DeviceSoftware]) -> dict[uuid.UUID, uuid.UUID]:
     """Per device, the Deploy whose uninstall order is at the row's desired revision."""
     ended = {row.device_id: row.desired_revision for row in software if row.desired_deployment_id is None}
     if not ended:
@@ -97,16 +97,17 @@ def _uninstall_owners(session: Session, software: list[DeviceSoftware]) -> dict[
     return owners
 
 
-def uninstalled_from(session: Session, deployment_id: uuid.UUID, device_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """The devices among ``device_ids`` that were told to uninstall this Deploy."""
+def uninstalled_since(session: Session, deployment: Deployment, device_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """The devices among ``device_ids`` told to uninstall the software after this Deploy, whichever Deploy it was."""
     if not device_ids:
         return set()
     return set(
         session.scalars(
             select(DeviceAction.device_id).where(
                 DeviceAction.kind == KIND_WORKLOAD_UNINSTALL,
-                DeviceAction.deployment_id == deployment_id,
+                DeviceAction.workload_key == deployment.workload_key,
                 DeviceAction.device_id.in_(device_ids),
+                DeviceAction.created_at > deployment.created_at,
             )
         )
     )
@@ -146,7 +147,7 @@ def _plan(
     software = service.software_rows.by_device_for_workload(
         device_ids=[row.device_id for row in rows], workload_key=deployment.workload_key
     )
-    owners = _uninstall_owners(service.session, list(software.values()))
+    owners = uninstall_owners(service.session, list(software.values()))
     targets: list[tuple[DeploymentDevice, DeviceSoftware]] = []
     skipped: list[UninstallDevice] = []
     for row in rows:
@@ -232,7 +233,7 @@ def uninstall_deployment(
         software = service.software_rows.get_by_workload(
             device_id=device.id, workload_key=deployment.workload_key, for_update=True
         )
-        owner = _uninstall_owners(service.session, [software]).get(device.id) if software else None
+        owner = uninstall_owners(service.session, [software]).get(device.id) if software else None
         reason = _skip_reason(deployment, device, software, owner)
         if reason is not None or software is None:
             skipped.append(UninstallDevice(device_id=device.id, device_name=device.name, reason=reason))

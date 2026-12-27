@@ -52,6 +52,8 @@ class DeviceSoftwareResponse(BaseModel):
     newer: NewerVersion | None = None
     # The device had another Deploy of this software before: a rollback may have something to go back to.
     has_previous: bool = False
+    # The Deploy that an uninstall acts on: the desired one, or the one whose uninstall failed.
+    uninstall_deployment_id: uuid.UUID | None = None
     health: str
     sync_status: str
     progress_percent: int

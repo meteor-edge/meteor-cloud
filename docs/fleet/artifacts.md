@@ -20,6 +20,8 @@ Open **Software → Artifacts**. **New app** asks what you have:
   configs, `README.md` and `icon.svg`; no zip is needed. Both open the [app editor](#stacks).
 - **Download an example** gives a small app that shows how the parts fit together.
 
+OS updates and OS images are uploaded on their own tabs, which the page links to.
+
 An image you push to your organization's registry becomes an app by itself, every push a version
 (**Containers → Registry images** has the address and login, [Container registry](../registry.md)).
 

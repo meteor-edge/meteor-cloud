@@ -26,7 +26,7 @@ type Props = {
   onChange: (next: WorkloadSettings) => void;
   /** Ports kept as they are, in forms the rows do not check (127.0.0.1:80:80, 53/udp). */
   knownPorts?: string[];
-  /** Stored secrets stay: they cannot be removed nor made plain (a Deploy reuses all of them). */
+  /** Stored secrets stay: their name and kind are fixed, they can only be replaced or removed. */
   lockStoredSecrets?: boolean;
   /** Secret names a stack's Compose file needs. */
   requiredSecrets?: string[];
@@ -167,7 +167,6 @@ export function WorkloadSettingsFields({
                   variant="ghost"
                   size="sm"
                   aria-label={`Remove variable ${index + 1}`}
-                  disabled={locked}
                   onClick={() => set({ env: value.env.filter((_, i) => i !== index) })}
                 >
                   ✕

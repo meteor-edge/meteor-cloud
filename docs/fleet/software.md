@@ -4,10 +4,10 @@
 
 **Device → Installed** lists what the device should run and what it reports.
 
-- **Deploy app** opens a searchable list of your [apps](artifacts.md) and the [MeteorHub](meteorhub.md)
+- **Deploy app** opens a searchable list of your container [apps](artifacts.md) and the [MeteorHub](meteorhub.md)
   apps. An app of yours goes on in the [Deploy](deployments.md) with its newest version and this device
-  filled in; a MeteorHub app opens its install form. **New app** makes one, and its Deploy starts with
-  this device.
+  filled in (the newest one for its device type); a MeteorHub app opens its install form. **New app** makes one, and its Deploy starts with
+  this device. [OS updates](os-updates.md) are not in the list: deploy them from **Artifacts → OS updates**.
 - **Update** is on a row when a newer version is there. The menu next to it has **Settings** (deploy the
   same version with other settings), **Roll back** (to what this device ran before) and **Uninstall**.
   They act on this device only, also when the app was deployed to several.

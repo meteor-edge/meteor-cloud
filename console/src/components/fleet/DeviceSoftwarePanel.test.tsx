@@ -205,6 +205,7 @@ describe("DeviceSoftwarePanel", () => {
     await waitFor(() =>
       expect(listArtifactPackages).toHaveBeenCalledWith("t", "org-1", {
         kind: "docker",
+        device_id: "dev-1",
         search: "red",
         page_size: 20,
       }),
