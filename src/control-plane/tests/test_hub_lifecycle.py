@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 import app.hub.catalog as hub_catalog
@@ -525,6 +525,34 @@ def test_roll_back_to_a_version_that_was_replaced_while_it_was_installed(
     )
     assert done.status_code == 201, done.text
     assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-2"
+
+
+def test_roll_back_waits_for_an_uninstall_from_the_deployments_page(
+    client: TestClient, db_session: Session, org, test_catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An uninstall locks the Deploy, then the device's row: a rollback must not hold the row by then."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    for key in ("k-1", "k-2"):
+        assert _install(client, organization, headers, device, {**SAMPLE, "api_key": key}).status_code == 201
+        _reported(db_session, device, "succeeded")
+    real = DeploymentService._lock_deployment
+
+    def uninstall_first(self, deployment_id):
+        with Session(db_session.get_bind()) as other:
+            other.execute(text("SET lock_timeout = '2s'"))
+            assert real(DeploymentService(other), deployment_id) is not None
+            rows = DeploymentService(other).software_rows
+            row = rows.get_by_workload(device_id=device.id, workload_key="hub-thingsboard-gateway", for_update=True)
+            row.desired_deployment_id, row.sync_status = None, "uninstalling"
+            other.commit()
+        return real(self, deployment_id)
+
+    monkeypatch.setattr(DeploymentService, "_lock_deployment", uninstall_first)
+    refused = client.post(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}/rollback"), headers=headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "hub_app_changed")
+    db_session.expire_all()
+    assert _software(db_session, device).desired_deployment_id is None
 
 
 def test_roll_back_needs_install_rights(client: TestClient, db_session: Session, org, test_catalog) -> None:
