@@ -31,6 +31,7 @@ import { StackHostAccessCard } from "@/components/fleet/StackHostAccessCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { Tabs } from "@/components/ui/tabs";
 import {
   canManageArtifacts,
@@ -115,7 +116,7 @@ export function DeviceTypeDetailPage() {
   }, [artifactsQuery.data]);
 
   if (typeQuery.isLoading) {
-    return <p className="text-muted-foreground">Loading device type…</p>;
+    return <Loading label="Loading device type…" />;
   }
   if (!typeQuery.data) {
     return (
@@ -251,9 +252,11 @@ export function DeviceTypeDetailPage() {
                 onTogglePublished={type === "os_image" ? onTogglePublished : undefined}
                 canPublish={canPublish}
                 emptyMessage={
-                  artifactsQuery.isLoading
-                    ? "Loading…"
-                    : `No ${ARTIFACT_KIND_SECTION_LABELS[type]} for ${deviceType.name} yet.`
+                  artifactsQuery.isLoading ? (
+                    <Loading className="py-4" />
+                  ) : (
+                    `No ${ARTIFACT_KIND_SECTION_LABELS[type]} for ${deviceType.name} yet.`
+                  )
                 }
               />
             </div>

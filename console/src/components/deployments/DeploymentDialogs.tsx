@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { previewRollback, previewUninstall, type Deployment } from "@/api/fleet";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 
 /** Asks before an Uninstall: of the whole Deploy, or from one device. */
 export function UninstallDialog({
@@ -89,7 +90,7 @@ export function UninstallDialog({
             : "Each device stops the service and removes its systemd unit."}{" "}
           Devices that are offline do it when they come back. Deploy again to reinstall.
         </p>
-        {previewQuery.isLoading && <p className="text-sm text-muted-foreground">Checking…</p>}
+        {previewQuery.isLoading && <Loading size="sm" label="Checking…" />}
         {previewQuery.isError && (
           <p className="text-sm text-destructive">Could not check which devices run it.</p>
         )}
@@ -195,7 +196,7 @@ export function RollbackDialog({
         <h2 id="rollback-title" className="text-lg font-semibold">
           Roll back {label || "this deployment"}?
         </h2>
-        {previewQuery.isLoading && <p className="text-sm text-muted-foreground">Checking…</p>}
+        {previewQuery.isLoading && <Loading size="sm" label="Checking…" />}
         {previewQuery.isError && (
           <p className="text-sm text-destructive">
             Could not check where devices would go back to.

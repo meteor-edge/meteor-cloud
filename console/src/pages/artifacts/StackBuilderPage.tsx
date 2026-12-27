@@ -33,6 +33,7 @@ import { StackServiceForm } from "@/components/stacks/StackServiceForm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { Tabs } from "@/components/ui/tabs";
 import { containerToStack } from "@/lib/containerToStack";
 import { folderArchive, isWholeApp, type FolderFile } from "@/lib/folderUpload";
@@ -652,9 +653,7 @@ export function StackBuilderPage() {
         ]}
       />
 
-      {tab === "files" && filesLoading && (
-        <p className="text-sm text-muted-foreground">Loading the app's files…</p>
-      )}
+      {tab === "files" && filesLoading && <Loading size="sm" label="Loading the app's files…" />}
       {tab === "files" && !filesLoading && (
         <StackFilesEditor
           files={files}

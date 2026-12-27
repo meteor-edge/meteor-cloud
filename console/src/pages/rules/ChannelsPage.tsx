@@ -17,6 +17,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { canEditRules } from "@/lib/permissions";
 
 import { KIND_LABEL } from "./channelKinds";
@@ -95,6 +96,7 @@ export function ChannelsPage() {
           {errorText(error, "Could not change the channels.")}
         </p>
       )}
+      {integrations.isLoading && <Loading label="Loading channels…" />}
       {integrations.data && (
         <ul className={`divide-y divide-border text-sm ${cardClass}`}>
           {(integrations.data ?? []).map((item) => (

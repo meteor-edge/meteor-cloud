@@ -90,6 +90,66 @@
   }
 }
 
+/* Loading meteor (components/ui/loading.tsx). */
+@layer components {
+  /* Appears after a moment, so an answer that comes at once does not flash a loader. */
+  .loading-appear {
+    animation: loading-appear 200ms ease-out 150ms backwards;
+  }
+  .meteor-loader-streak {
+    animation: meteor-streak 1.2s linear infinite;
+  }
+  .meteor-loader-streak-2 {
+    animation-duration: 0.8s;
+  }
+  .meteor-loader-streak-3 {
+    animation-delay: -0.5s;
+  }
+  .meteor-loader-body {
+    animation: meteor-drift 2.4s ease-in-out infinite;
+  }
+  .meteor-loader-glow {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: meteor-glow 1.2s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .loading-appear,
+    .meteor-loader-streak,
+    .meteor-loader-body,
+    .meteor-loader-glow {
+      animation: none;
+    }
+  }
+}
+
+@keyframes loading-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 44 is one dash plus its gap, so the loop has no visible seam. */
+@keyframes meteor-streak {
+  to {
+    stroke-dashoffset: 44;
+  }
+}
+
+@keyframes meteor-drift {
+  50% {
+    transform: translate(3px, 0);
+  }
+}
+
+@keyframes meteor-glow {
+  50% {
+    transform: scale(1.2);
+    opacity: 1;
+  }
+}
+
 /* Rendered docs pages (src/docs). */
 @layer components {
   .docs-prose {

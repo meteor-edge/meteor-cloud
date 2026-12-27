@@ -10,7 +10,7 @@ An **application** is the identity your code runs as. It is separate from the de
 
 ## Console
 
-**Software → Applications** lists applications. Most apps need nothing there: a Docker or Compose Deploy binds itself to an application named after the artifact, creating it if needed, and the app can publish to any stream and receive commands. The device mounts the token and sets the SDK environment; you do not copy a token onto the device. **Settings** on an application turns commands off or limits its streams (under **Limit streams (advanced)**).
+There is no page for applications, because most apps need no setup: a Docker or Compose Deploy binds itself to an application named after the artifact, creating it if needed, and the app can publish to any stream and receive commands. The device mounts the token and sets the SDK environment; you do not copy a token onto the device. To cut an app off, open it under **Software → Artifacts** and choose **Turn off**. Artifacts with the same last name part (`team-a/meter`, `team-b/meter`) run as the same application; the page names the others that are turned off with it. To limit its streams, turn commands off, or create an application for code outside a Deploy, use the API below.
 
 ## Quick start
 
@@ -49,13 +49,14 @@ APP=$(curl -s $API/organizations/$ORG/applications -H "authorization: Bearer $TO
 }
 ```
 
-`publish_any: true` lets the application publish to every stream except the reserved `meteor.*`. That is safe because identity comes from the token, never the message: every stored message carries the application and device that sent it, so one app cannot pass as another, and MQTT clients may only publish under their own application and device topics. New applications from the console and from a Deploy get `publish_any: true`. `*` matches one name segment and a trailing `**` matches one or more. A bare `**` is refused, so read and subscribe can never grant everything by accident. `send_commands` lists application slugs of the same organization. An application with empty permissions can do nothing. Changing permissions (`PATCH .../applications/{id}`) takes effect within seconds, without new tokens.
+`publish_any: true` lets the application publish to every stream except the reserved `meteor.*`. That is safe because identity comes from the token, never the message: every stored message carries the application and device that sent it, so one app cannot pass as another, and MQTT clients may only publish under their own application and device topics. Applications created by a Deploy get `publish_any: true`. `*` matches one name segment and a trailing `**` matches one or more. A bare `**` is refused, so read and subscribe can never grant everything by accident. `send_commands` lists application slugs of the same organization. An application with empty permissions can do nothing. Changing permissions (`PATCH .../applications/{id}`) takes effect within seconds, without new tokens. The `permissions` you send replace the old ones as a whole: read them first and send all of them back with your change.
 
 ## API
 
 | Route | Does | Permission |
 | --- | --- | --- |
 | `GET /applications`, `GET /applications/{id}` | List, read | `application.read` |
+| `GET /applications/by-artifact/{artifact_id}` | The applications an artifact runs as on devices, plus the one its next Deploy uses. `other_artifacts` names other artifacts that share it | `application.read` |
 | `POST /applications` | Create (`slug`, `name`, `description?`, `permissions?`, `rate_limit?`) | `application.create` |
 | `PATCH /applications/{id}` | Change name, permissions, `enabled`, `rate_limit` | `application.update` |
 | `DELETE /applications/{id}` | Delete with all credentials | `application.delete` |

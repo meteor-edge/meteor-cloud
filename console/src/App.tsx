@@ -2,17 +2,19 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
+import { Loading } from "@/components/ui/loading";
 import { AppLayout } from "@/layouts/AppLayout";
 import { AuthLayout } from "@/layouts/AuthLayout";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { RegisterPage } from "@/pages/auth/RegisterPage";
 import { HealthPage } from "@/pages/HealthPage";
 import { LandingPage } from "@/pages/LandingPage";
-import { ApplicationsPage } from "@/pages/applications/ApplicationsPage";
 import { ArtifactsPage } from "@/pages/artifacts/ArtifactsPage";
 import { ArtifactVersionsPage } from "@/pages/artifacts/ArtifactVersionsPage";
 import { NewAppPage } from "@/pages/artifacts/NewAppPage";
 import { StackBuilderPage } from "@/pages/artifacts/StackBuilderPage";
+import { DashboardPage } from "@/pages/dashboards/DashboardPage";
+import { DashboardsPage } from "@/pages/dashboards/DashboardsPage";
 import { DeploymentDetailPage } from "@/pages/deployments/DeploymentDetailPage";
 import { DeploymentsPage } from "@/pages/deployments/DeploymentsPage";
 import { EndpointsPage } from "@/pages/endpoints/EndpointsPage";
@@ -62,7 +64,7 @@ export function App() {
       <Route
         path="docs/*"
         element={
-          <Suspense fallback={<p className="p-6 text-muted-foreground">Loading docs…</p>}>
+          <Suspense fallback={<Loading label="Loading docs…" className="min-h-[60vh]" />}>
             <DocsPage />
           </Suspense>
         }
@@ -70,7 +72,8 @@ export function App() {
 
       <Route element={<AppLayout />}>
         <Route index element={<LandingPage />} />
-        <Route path="health" element={<HealthPage />} />
+        <Route path="system-health" element={<HealthPage />} />
+        <Route path="health" element={<Navigate to="/system-health" replace />} />
         <Route
           path="organizations"
           element={
@@ -124,6 +127,22 @@ export function App() {
           element={
             <ProtectedRoute>
               <AlertsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="organizations/:organizationId/dashboards"
+          element={
+            <ProtectedRoute>
+              <DashboardsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="organizations/:organizationId/dashboards/:dashboardId"
+          element={
+            <ProtectedRoute>
+              <DashboardPage />
             </ProtectedRoute>
           }
         />
@@ -268,14 +287,6 @@ export function App() {
           element={
             <ProtectedRoute>
               <ArtifactVersionsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="organizations/:organizationId/applications"
-          element={
-            <ProtectedRoute>
-              <ApplicationsPage />
             </ProtectedRoute>
           }
         />
