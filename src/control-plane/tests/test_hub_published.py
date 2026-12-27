@@ -10,6 +10,7 @@ import tarfile
 import tomllib
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -316,6 +317,9 @@ def test_a_shipped_app_gets_a_new_version_and_goes_back(
     device = _device(db_session, organization)
     assert _install(client, organization, headers, device, PASSWORD, slug="uptime-kuma").status_code == 201
 
+    # Not a version the admin has not seen.
+    stale = client.delete(f"{URL}/uptime-kuma", headers=admin, params={"version": "2.5.13-9"})
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "hub_app_changed"
     # Removing it goes back to the version that comes with MeteorCloud, also while it is installed.
     assert client.delete(f"{URL}/uptime-kuma", headers=admin).status_code == 204
     assert client.get(_url(organization, "/apps/uptime-kuma"), headers=headers).json()["version"] == "2.5.13-2"
@@ -347,7 +351,7 @@ def test_a_new_app_from_the_form(
         "device_port": 8088,
         "web_login": False,
         "data_folders": ["/data", "/var/cache/nginx"],
-        "environment": [{"name": "GREETING", "value": 'say "hi" \\ $bye'}],
+        "environment": [{"name": "GREETING", "value": 'say "hi" \\ $bye ${user}'}],
         "memory_mb": 64,
     }
     assert client.post(f"{URL}/draft", headers=headers, json=form).status_code == 403
@@ -379,6 +383,13 @@ def test_digests_belong_to_their_image(monkeypatch: pytest.MonkeyPatch, db_sessi
     assert pinned(text, _unreachable) == text  # a registry only the devices can read
     with pytest.raises(CatalogError, match="not the one of web:2"):
         pinned(text, lambda image: "sha256:" + "cd" * 32)
+    # Written in a way no line can be added to: refused, never published with another image's digest.
+    before = tomllib.loads(text)["stack"]["services"][0]["image_digest"]
+    for same in (text.replace("stack.services", 'stack."services"'), text.replace('"web:2"', '"""\nweb:2"""')):
+        old = SimpleNamespace(stack=SimpleNamespace(services=[SimpleNamespace(image="web:1", image_digest=before)]))
+        with pytest.raises(CatalogError, match="write image_digest"):
+            pin_images(same, tomllib.loads(same), old, lambda image: "sha256:" + "cd" * 32)
+        assert pinned(same, lambda image: NEW_DIGEST) == same
     for wrong in ("[[stack]]\nservices = 1\n", '[stack]\n[[stack.services]]\nimage = "a"\nimage_digest = ["x"]\n'):
         assert pinned(wrong, _unreachable) == wrong  # left to the full check
 

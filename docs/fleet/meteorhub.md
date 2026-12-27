@@ -124,7 +124,7 @@ Users see published apps with a **Published here** label and install them like t
 | `GET /{slug}/files`, `GET /{slug}/archive` | An app's files as JSON, or as a zip |
 | `POST /draft` | The files of a new app from the form's values; publishes nothing |
 | `POST /files` `{"files": [{"path", "text"}]}` | Publish files (`base64` instead of `text` for binary ones) |
-| `PATCH /{slug}` `{"listed": false}`, `DELETE /{slug}` | Unlist; remove |
+| `PATCH /{slug}` `{"listed": false}`, `DELETE /{slug}?version=…` | Unlist; remove (with the optional `version`, only while that one is still published) |
 
 ## Testing without hardware
 

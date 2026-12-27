@@ -192,5 +192,6 @@ def update_published(slug: str, payload: PublishedAppUpdate, current_user: Curre
 
 
 @platform_router.delete("/{slug}", status_code=204)
-def remove_published(slug: str, current_user: CurrentUser, publishing: Publishing):
-    publishing.remove(current_user, slug)
+def remove_published(slug: str, current_user: CurrentUser, publishing: Publishing, version: str | None = None):
+    """With ``version``: only when that is still the published one."""
+    publishing.remove(current_user, slug, version)

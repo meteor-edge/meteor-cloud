@@ -304,8 +304,10 @@ export function setPublishedHubAppListed(
   });
 }
 
-export function removePublishedHubApp(token: string, slug: string): Promise<void> {
-  return apiRequest<void>(`${platformBase}/${encodeURIComponent(slug)}`, {
+/** Removes the version the admin saw, not one that was published since. */
+export function removePublishedHubApp(token: string, slug: string, version: string): Promise<void> {
+  const query = new URLSearchParams({ version });
+  return apiRequest<void>(`${platformBase}/${encodeURIComponent(slug)}?${query}`, {
     token,
     method: "DELETE",
   });
