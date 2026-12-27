@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import tomllib
 from functools import lru_cache
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any, Literal
 
@@ -304,16 +305,23 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
 
     for field in app.form:
         check_show_if(field.name, field.show_if)
+    try:
+        TopologicalSorter({field.name: field.show_if for field in app.form}).prepare()
+    except CycleError:
+        problem("show_if goes in a circle")
 
     def check_placeholders(where: str, text: str, *, environment: bool = True) -> None:
         if environment:
             text = text.replace("$$", "")  # Compose's own way to write a plain "$"
         for name in _PLACEHOLDER.findall(text):
-            if environment and not name.islower():
-                continue  # Compose fills it from the Deploy secrets
             if name.startswith(PLATFORM_PREFIX):
                 if name not in PLATFORM_VALUES:
                     problem(f"{where}: ${{{name}}} is no platform value")
+                continue
+            if environment and not name.islower():
+                # Compose fills it from the Deploy secrets, and one that is not there is just empty.
+                if not any(name in service.secret_env for service in app.stack.services):
+                    problem(f"{where}: ${{{name}}} is in no service's secret_env")
                 continue
             field = fields.get(name)
             if field is None:

@@ -115,6 +115,8 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
   the device. Optional `networks` puts services on named networks of the stack.
 - **Entrypoint and command:** `entrypoint` and `command` take a list of words and replace the
   image's own. An empty list turns the image's default off; without the field it stays.
+  As in Compose, a service with an `entrypoint` (an empty one too) no longer gets the image's own
+  command: set `command` as well if it needs one.
 - **Shared memory:** `shm_size_mb` sets the size of `/dev/shm` (Docker's default is 64 MB), for
   video apps such as Frigate.
 - **Images** are pinned to digests on save. Images of this platform's registry

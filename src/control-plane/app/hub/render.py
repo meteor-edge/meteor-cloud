@@ -61,8 +61,23 @@ def visible(show_if: dict[str, str], selects: dict[str, Any]) -> bool:
 
 
 def selected(app: HubApp, raw: dict[str, Any]) -> dict[str, Any]:
-    """The value of every select (given or default), which show_if looks at."""
-    return {f.name: raw.get(f.name) or f.default for f in app.form if f.type == "select"}
+    """The value of every select, which show_if looks at. A hidden one counts as its default: it is
+    not kept with the app, so the next update would see the default too."""
+    selects = {f.name: f for f in app.form if f.type == "select"}
+    chosen: dict[str, Any] = {}
+
+    def resolve(f: FormField) -> None:
+        if f.name in chosen:
+            return
+        chosen[f.name] = f.default  # also ends a circle of show_if, in an app published before it was refused
+        for name in f.show_if:
+            resolve(selects[name])
+        if visible(f.show_if, chosen):
+            chosen[f.name] = raw.get(f.name) or f.default
+
+    for f in selects.values():
+        resolve(f)
+    return chosen
 
 
 def _number(field_name: str, raw: Any, *, integer: bool, low: float | None, high: float | None) -> int | float:

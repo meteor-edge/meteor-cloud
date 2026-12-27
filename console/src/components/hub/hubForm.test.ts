@@ -164,6 +164,20 @@ describe("hub install form", () => {
     expect(formPayload(form, values)).toEqual({ problem: "X: required." });
   });
 
+  it("sends a choice exactly as the app names it, whatever the field is called", () => {
+    const form: HubFormField[] = [
+      field({
+        name: "constructor",
+        type: "select",
+        default: "tcp",
+        options: ["tcp", "rtu "].map((value) => ({ value, label: "" })),
+      }),
+      field({ name: "note", show_if: { constructor: "rtu " } }),
+    ];
+    const values = { constructor: "rtu ", note: "hi" };
+    expect(formPayload(form, values)).toEqual({ values });
+  });
+
   it("trims text like the server, and refuses a whole number it cannot send exactly", () => {
     const values = { ...initialValues(FORM), host: " plc.local " };
     expect(formPayload(FORM, values)).toMatchObject({ values: { host: "plc.local" } });
