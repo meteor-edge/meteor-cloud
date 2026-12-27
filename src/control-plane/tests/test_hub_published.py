@@ -225,6 +225,16 @@ def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: 
     manifest = logins / "app.toml"
     manifest.write_text(manifest.read_text().replace('"files/settings.js"', '"./files//settings.js"'))
     assert "platform values" in _refused(client, admin, _tar(logins))
+    # "$$" is a plain "$": no platform value is read.
+    plain = _app_folder(tmp_path / "p")
+    manifest = plain / "app.toml"
+    text = manifest.read_text()
+    service = '[[stack.services]]\nenvironment = { A = "${hub_x}" }\n'
+    manifest.write_text("hidden = true\n" + text.replace("[[stack.services]]\n", service, 1))
+    assert "platform values" in _refused(client, admin, _tar(plain))
+    manifest.write_text(manifest.read_text().replace("${hub_x}", "$${hub_x}"))
+    message = _refused(client, admin, _tar(plain))
+    assert "hidden" in message and "platform values" not in message
     # An install could not store a longer version.
     assert "at most 50" in _refused(client, admin, _tar(_app_folder(tmp_path / "v", version="1." * 24 + "1-1")))
     assert "not a .zip or .tar.gz" in _refused(client, admin, b"plain text")

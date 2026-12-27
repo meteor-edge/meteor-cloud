@@ -1795,11 +1795,12 @@ class DeploymentService:
         )
 
     def _lock_deployment(self, deployment_id: uuid.UUID) -> Deployment | None:
-        """Re-load the row with SELECT ... FOR UPDATE so concurrent ticks serialize."""
+        """Re-load the row locked, so concurrent ticks serialize. FOR NO KEY UPDATE: another
+        workload row may still come to point at this Deploy, or the two could deadlock."""
         return self.session.scalar(
             select(Deployment)
             .where(Deployment.id == deployment_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
 
