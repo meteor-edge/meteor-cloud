@@ -11,6 +11,9 @@ import {
 } from "@/api/hub";
 import { Button } from "@/components/ui/button";
 
+/** With the slug: two apps may have the same title. */
+const appLabel = (app: HubApp) => `${app.title} ${app.version} (${app.slug})`;
+
 /** For platform admins: three ways to publish an app, and the apps published on this installation. */
 export function PublishedHubApps({
   token,
@@ -87,13 +90,13 @@ export function PublishedHubApps({
             placeholder="Search apps"
             className="h-8 w-full rounded-md border border-border bg-background px-2"
             onChange={(event) => {
-              const app = apps.find((a) => `${a.title} ${a.version}` === event.target.value);
+              const app = apps.find((a) => appLabel(a) === event.target.value);
               if (app) navigate(`${hub}/${app.slug}/edit`);
             }}
           />
           <datalist id="edit-app-names">
             {apps.map((app) => (
-              <option key={app.slug} value={`${app.title} ${app.version}`} />
+              <option key={app.slug} value={appLabel(app)} />
             ))}
           </datalist>
         </div>
