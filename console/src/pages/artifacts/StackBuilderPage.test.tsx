@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -583,5 +583,42 @@ describe("StackBuilderPage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("camera-stack 2 already exists");
     await user.click(screen.getByRole("button", { name: "Save stack" }));
     expect(saveStack).not.toHaveBeenCalled();
+  });
+
+  it("sends x-meteorcloud with the save, and nothing when the file has none", async () => {
+    vi.mocked(saveStack).mockResolvedValue({
+      artifact: { kind: "docker_compose", name: "web", version: "1" },
+      compose: "",
+      warnings: [],
+    } as never);
+    const user = userEvent.setup();
+    renderPage("/organizations/org-1/artifacts/stacks/new");
+    await user.type(await screen.findByLabelText("Name"), "web");
+    await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
+    const services =
+      "services:\n  web:\n    image: nginx:1.27\n    environment:\n      TZ: ${TZ}\n";
+    const yaml = screen.getByLabelText("Compose file");
+    fireEvent.change(yaml, { target: { value: services } });
+    await user.click(screen.getByRole("button", { name: "Save stack" }));
+    await waitFor(() => expect(saveStack).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(saveStack).mock.calls[0][2]).not.toHaveProperty("page");
+    cleanup();
+
+    renderPage("/organizations/org-1/artifacts/stacks/new");
+    await user.type(await screen.findByLabelText("Name"), "web");
+    await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
+    fireEvent.change(screen.getByLabelText("Compose file"), {
+      target: { value: `${services}x-meteorcloud:\n  settings:\n    TZ: Time zone\n` },
+    });
+    // The form rewrites the YAML: the labels stay in it.
+    await user.click(screen.getByRole("tab", { name: "Form" }));
+    await user.click(screen.getByRole("button", { name: "Add service" }));
+    await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Compose file").value).toContain("Time zone");
+    await user.click(screen.getByRole("button", { name: "Save stack" }));
+    await waitFor(() => expect(saveStack).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(saveStack).mock.calls[1][2].page?.settings).toMatchObject([
+      { name: "TZ", label: "Time zone" },
+    ]);
   });
 });

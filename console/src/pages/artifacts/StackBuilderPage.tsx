@@ -36,6 +36,7 @@ import {
   secretCandidates,
   stackToCompose,
   unknownServiceReferences,
+  type StackPage,
   type StackService,
 } from "@/lib/stackCompose";
 import {
@@ -49,6 +50,9 @@ import {
 import { keptStackSettings } from "@/lib/stackUpdates";
 
 type Tab = "form" | "yaml" | "files";
+
+/** What the editor holds: its services, and the file's x-meteorcloud part if it has one. */
+type Stack = { services: StackService[]; page: StackPage | null };
 
 const NEW_SERVICE: StackService = { name: "", image: "" };
 
@@ -96,6 +100,8 @@ export function StackBuilderPage() {
   const [newSecret, setNewSecret] = useState("");
   const [services, setServicesState] = useState<StackService[]>([{ ...NEW_SERVICE, name: "app" }]);
   const [yamlText, setYamlText] = useState(() => stackToCompose([{ ...NEW_SERVICE, name: "app" }]));
+  // The file's x-meteorcloud part. Null: the stack keeps the settings of its newest version.
+  const [page, setPage] = useState<StackPage | null>(null);
   const [yamlError, setYamlError] = useState<string | null>(null);
   const [yamlWarnings, setYamlWarnings] = useState<string[]>([]);
   const [serverWarnings, setServerWarnings] = useState<StackWarning[]>([]);
@@ -151,9 +157,10 @@ export function StackBuilderPage() {
   });
 
   /** Form edits: the YAML follows. */
-  function setServices(next: StackService[]) {
+  function setServices(next: StackService[], nextPage: StackPage | null = page) {
     setServicesState(next);
-    setYamlText(stackToCompose(next));
+    setPage(nextPage);
+    setYamlText(stackToCompose(next, nextPage));
     setYamlError(null);
     setYamlWarnings([]);
     setChecked(null);
@@ -189,7 +196,7 @@ export function StackBuilderPage() {
     try {
       const result = await importStackArchive(token, organizationId, file);
       const parsed = composeToStack(result.compose);
-      setServices(parsed.services);
+      setServices(parsed.services, parsed.page ?? null);
       setYamlWarnings([...result.warnings, ...parsed.warnings]);
       setFiles(filesFromImport(result.files));
       setEnvFiles(result.env_files);
@@ -256,7 +263,7 @@ export function StackBuilderPage() {
     if (importQuery.data === undefined) return;
     try {
       const parsed = composeToStack(importQuery.data);
-      setServices(parsed.services);
+      setServices(parsed.services, parsed.page ?? null);
       setYamlWarnings(parsed.warnings);
     } catch {
       setError(
@@ -280,30 +287,32 @@ export function StackBuilderPage() {
     parseTimer.current = setTimeout(() => applyYaml(text), 300);
   }
 
-  /** The services the text holds (also put in the form), or null when it does not parse. */
-  function applyYaml(text: string): StackService[] | null {
+  /** What the text holds (also put in the form), or null when it does not parse. */
+  function applyYaml(text: string): Stack | null {
     try {
       const parsed = composeToStack(text);
-      setServicesState(parsed.services);
+      const stack = { services: parsed.services, page: parsed.page ?? null };
+      setServicesState(stack.services);
+      setPage(stack.page);
       setYamlWarnings(parsed.warnings);
       setYamlError(null);
-      return parsed.services;
+      return stack;
     } catch (err) {
       setYamlError(err instanceof Error ? err.message : "Not a Compose file.");
       return null;
     }
   }
 
-  /** The services to send: on the YAML tab, the text as it is now (not a pending parse). */
-  function currentServices(): StackService[] | null {
-    if (tab !== "yaml") return services;
+  /** The stack to send: on the YAML tab, the text as it is now (not a pending parse). */
+  function currentStack(): Stack | null {
+    if (tab !== "yaml") return { services, page };
     if (parseTimer.current) clearTimeout(parseTimer.current);
     return applyYaml(yamlText);
   }
 
   function selectTab(next: Tab) {
     // Leaving YAML that does not parse would save the services from before the edit.
-    if (tab === "yaml" && next !== "yaml" && !currentServices()) return;
+    if (tab === "yaml" && next !== "yaml" && !currentStack()) return;
     setTab(next);
   }
 
@@ -324,12 +333,13 @@ export function StackBuilderPage() {
     setChecked(null);
   }
 
-  function payload(current: StackService[]): StackSavePayload {
+  function payload(current: Stack): StackSavePayload {
     return {
       name: name.trim(),
       version: version.trim() || undefined,
       project_name: projectName,
-      services: current,
+      services: current.services,
+      ...(current.page ? { page: current.page } : {}),
       ...kept,
       secret_env: secretEnv,
       device_type_ids: deviceTypeIds,
@@ -340,11 +350,14 @@ export function StackBuilderPage() {
 
   // What the editor holds now; a Check whose answer comes after a change is dropped.
   const editorState = useRef("");
-  editorState.current = JSON.stringify([payload(services), tab === "yaml" ? yamlText : null]);
+  editorState.current = JSON.stringify([
+    payload({ services, page }),
+    tab === "yaml" ? yamlText : null,
+  ]);
 
   async function onCheck() {
     if (!token) return;
-    const current = currentServices();
+    const current = currentStack();
     if (!current) return;
     setError(null);
     const sent = JSON.stringify([payload(current), tab === "yaml" ? yamlText : null]);
@@ -364,7 +377,7 @@ export function StackBuilderPage() {
       setError(versionProblem);
       return;
     }
-    const current = currentServices();
+    const current = currentStack();
     if (!current) return;
     setError(null);
     setSaving(true);
@@ -604,7 +617,7 @@ export function StackBuilderPage() {
           />
           <p className="text-xs text-muted-foreground">
             Paste a Compose file or edit this one: the form follows. Images are pinned to digests
-            when you save.
+            when you save. Labels for the settings of the app go under <code>x-meteorcloud</code>.
           </p>
           {yamlError && (
             <p
@@ -664,10 +677,10 @@ export function StackBuilderPage() {
                   variant="secondary"
                   onClick={() => {
                     // On the YAML tab, the text as it is now: a pending parse is not lost.
-                    const current = currentServices();
+                    const current = currentStack();
                     if (!current) return;
-                    const moved = moveToSecret(current, candidate);
-                    setServices(moved.services);
+                    const moved = moveToSecret(current.services, candidate);
+                    setServices(moved.services, current.page);
                     addSecret(moved.secret);
                   }}
                 >

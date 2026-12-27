@@ -96,6 +96,45 @@ There is no separate table: `GET …/artifacts/packages` groups the rows, and
 - **Running on** counts devices that have a version installed now (`device_count` on each
   version, and on the package for all versions together).
 
+## README, icon and settings
+
+`docker`, `docker_compose` and `systemd` artifacts can explain themselves. Their versions page shows a
+summary, an icon, a README, the settings and the uploaded files, and **Edit** changes them at any
+time without a new version. A new version, a pushed image too, starts with the texts of the version
+before it.
+
+- **Settings** (containers and stacks) are the questions a Deploy asks: a label, help and an answer
+  (`text`, `number`, `switch`, `choice`, `password`) for one variable. For a container that is an
+  environment variable, for a stack a `${NAME}` that a service uses. The other variables are under
+  **More settings** in the Deploy wizard. The wizard checks **required** answers; a password is
+  stored encrypted, as a [secret](deployments.md) of the Deploy.
+- **Web page port** is the port inside the container (and the service of a stack). **Publish on the
+  internet** suggests the device port that leads to it.
+- **From a stack zip:** `README.md` and `icon.svg` (under 50 KB, no scripts) next to `compose.yaml`
+  are used as README and icon. Devices do not get them unless a service mounts them.
+- **From a Compose file:** in the stack builder, `x-meteorcloud` holds the settings and the web page.
+  Without it the stack keeps those of its newest version; `x-meteorcloud: {}` removes them. The
+  defaults go into the stack's `env` and required passwords into its `secret_env`.
+  `meteorcli stack push` does not read `x-meteorcloud`: label the settings on the versions page.
+
+```yaml
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      TZ: ${TZ}
+x-meteorcloud:
+  web: { service: db, port: 8080 }
+  settings:
+    DB_PASSWORD: { label: Password, type: password, required: true }
+    TZ:
+      label: Time zone
+      type: choice
+      default: UTC
+      options: { UTC: UTC, Europe/Berlin: Berlin }
+```
+
 ## Stacks
 
 A **stack** is a `docker_compose` artifact made in the stack builder: a list
@@ -397,10 +436,12 @@ Publishing an OS image (`published`, at upload or with `PATCH`) also needs
 | `POST` | `/api/v1/organizations/{org}/artifacts` | `multipart/form-data`: `file`, `name`, `version`, `kind` (default `os_image`), `spec` (JSON object; `systemd` only here). Kind `docker_compose` is refused (`422 use_stack_builder`): save a [stack](#stacks), optional `device_type_ids` (repeat the field, or separate IDs with commas; `device_type_id` is still accepted), `description`, `metadata` (JSON string), `published` (OS images only) |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}` | |
 | `POST` | `/api/v1/organizations/{org}/artifacts/images` | JSON `{"image": "nginx:1.27", "name": "...", "version": "...", "image_digest": "sha256:...", "spec": {...}, "device_type_ids": [...], "description": "..."}`: a `docker` artifact with source `external_image`. Name and version default to the repository and tag. The digest comes from `image@sha256:…`, from `image_digest`, or is looked up anonymously in a public registry (`RELEASE_RESOLVE_IMAGE_DIGESTS`); when that fails it stays pinned by tag unless `RELEASE_REQUIRE_IMAGE_DIGESTS` refuses it (`422 image_digest_unresolved`). Images of this platform's registry are refused (`422 use_registry_push`): a push makes those |
-| `POST` | `/api/v1/organizations/{org}/artifacts/stacks` | JSON `{"name": "camera-stack", "version": "3", "services": [...], "env": {...}, "project_name": "...", "health_check": {...}, "device_type_ids": [...], "description": "...", "files": [{"path": "nginx/nginx.conf", "content_base64": "..."}, {"path": "html/logo.png", "keep": true}], "files_from": "<version id>"}`: save a [stack](#stacks) version. Returns `artifact`, the rendered `compose` and `warnings`. Needs `artifact.create` (and `image.read` for registry images); audited as `artifact.stack_save` |
+| `POST` | `/api/v1/organizations/{org}/artifacts/stacks` | JSON `{"name": "camera-stack", "version": "3", "services": [...], "env": {...}, "project_name": "...", "health_check": {...}, "device_type_ids": [...], "description": "...", "files": [{"path": "nginx/nginx.conf", "content_base64": "..."}, {"path": "html/logo.png", "keep": true}], "files_from": "<version id>", "page": {...}}`: save a [stack](#stacks) version. Returns `artifact`, the rendered `compose` and `warnings`. Needs `artifact.create` (and `image.read` for registry images); audited as `artifact.stack_save` |
 | `POST` | `/api/v1/organizations/{org}/artifacts/stacks/preview` | Same body: validates and returns `spec`, `compose` and `warnings` without saving or contacting a registry |
 | `POST` | `/api/v1/organizations/{org}/artifacts/stacks/import` | `multipart/form-data` `file`: a `.zip` or `.tar.gz` with a Compose file. Returns `compose_file`, `compose` (text), `files` (`path`, `size_bytes`, `sha256`, `text` for small UTF-8 files, `content_base64`), `env_files` and `warnings`; saves nothing (`422 invalid_stack_bundle` for a refused archive). Needs `artifact.create` |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}/stack-files` | The files a stack version ships (`path`, `size_bytes`, `sha256`, `text` for small UTF-8 files). Needs `artifact.read` |
+| `GET` | `/api/v1/organizations/{org}/artifacts/{id}/page` | The [README, icon and settings](#readme-icon-and-settings) of a version: `summary`, `readme`, `icon` (SVG text), `web` (`port`, `service`), `settings` (`name`, `label`, `type`, `help`, `required`, `default`, `options`). Needs `artifact.read` |
+| `PUT` | `/api/v1/organizations/{org}/artifacts/{id}/page` | Same body, replaces them. `422 invalid_app_page` when a setting does not fit the artifact (no service uses the variable, a password that has a readable value). Needs `artifact.update` |
 | `POST` | `/api/v1/organizations/{org}/artifacts/{id}/versions` | JSON `{"version": "1.4.1", "spec": {...}, "device_type_ids": [...], "description": "..."}`: new version with the same content, nothing uploaded. Needs `artifact.create` |
 | `PATCH` | `/api/v1/organizations/{org}/artifacts/{id}` | JSON `{"published": true}`: show or hide an OS image in [Meteor Imager](#meteor-imager-public-os-images). `{"device_type_ids": [...]}`: change the device types |
 | `GET` | `/api/v1/organizations/{org}/artifacts/{id}/devices` | Devices with **any** version of this artifact installed: device, version, workload, and the Deploy it came with, newest Deploy first. Group-scoped members see their groups only |
@@ -529,7 +570,7 @@ and roll back to what they ran before if it is not. See [automatic rollback](rol
   of versions, how many devices run it, and a **New version** button. Filters: kind, device type,
   name.
 - Clicking an artifact opens its **versions** page (`/artifacts/{kind}/{name}`): every version
-  newest first, the latest marked, **Running on** per version, **Upload new version**, and
+  newest first, with its [README, icon and settings](#readme-icon-and-settings), the latest marked, **Running on** per version, **Upload new version**, and
   **New version with changed settings** on each row. Image artifacts show their image reference
   and digest. `?version=` shows one version.
 - Uploading a `systemd` artifact takes a `.service` file or a bundle (`.zip`, `.tar.gz`) and offers an

@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.artifacts.app_page import AppPage
 from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
 
 # Versions are free-form (semver, dates, build ids) but must be URL/file safe.
@@ -350,6 +351,9 @@ class StackSave(BaseModel):
     files: list[StackFileIn] = Field(default_factory=list, max_length=1000)
     # A version of this stack to copy ``keep`` files from.
     files_from: uuid.UUID | None = None
+    # README, icon, labelled settings. Fields left out come from README.md and icon.svg in
+    # ``files``, then from the stack's newest version.
+    page: AppPage | None = None
 
     @field_validator("name")
     @classmethod

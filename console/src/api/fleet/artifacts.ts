@@ -317,6 +317,56 @@ export function pruneArtifactVersions(
   );
 }
 
+export type AppSettingType = "text" | "number" | "switch" | "choice" | "password";
+
+/** A question of the Deploy form; the answer is the value of the variable `name`. */
+export type AppSetting = {
+  name: string;
+  label: string;
+  type: AppSettingType;
+  help: string;
+  required: boolean;
+  default: string | null;
+  options: { value: string; label: string }[];
+};
+
+/** The port of the app's web page inside its container, and which service of a stack has it. */
+export type AppWeb = { port: number; service: string | null };
+
+/** What an artifact version shows and asks for: README, icon, labelled settings. */
+export type AppPage = {
+  summary: string;
+  readme: string;
+  /** An SVG file's text. */
+  icon: string | null;
+  web: AppWeb | null;
+  settings: AppSetting[];
+};
+
+export function getAppPage(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+): Promise<AppPage> {
+  return apiRequest<AppPage>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/page`,
+    { token },
+  );
+}
+
+/** Replaces the page of a version; its content and its Deploys stay as they are. */
+export function saveAppPage(
+  token: string,
+  organizationId: string,
+  artifactId: string,
+  page: AppPage,
+): Promise<AppPage> {
+  return apiRequest<AppPage>(
+    `/api/v1/organizations/${organizationId}/artifacts/${artifactId}/page`,
+    { method: "PUT", token, body: page },
+  );
+}
+
 /** A stack version from the stack builder (POST …/artifacts/stacks). */
 export type StackSavePayload = {
   name: string;
@@ -336,6 +386,8 @@ export type StackSavePayload = {
   files?: StackFilePayload[];
   /** The version whose files `keep` entries copy. */
   files_from?: string;
+  /** Fields left out come from README.md and icon.svg in files, then from the newest version. */
+  page?: Partial<AppPage>;
 };
 
 /** A file of a stack in a save: its content, or keep to copy it from files_from. */

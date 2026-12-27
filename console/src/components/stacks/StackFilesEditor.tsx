@@ -199,9 +199,7 @@ export function StackFilesEditor({
           <Upload className="h-6 w-6" />
         </div>
         <div className="min-w-0 flex-1 space-y-1">
-          <p className="font-semibold">
-            {files.length ? "Stack uploaded" : "Upload a stack"}
-          </p>
+          <p className="font-semibold">{files.length ? "Stack uploaded" : "Upload a stack"}</p>
           <p className="text-sm text-muted-foreground">
             {files.length
               ? `compose.yaml and ${files.length} file(s), ${size(total)}. Another zip replaces the services and all files.`
@@ -238,13 +236,14 @@ export function StackFilesEditor({
               <code>./html:/usr/share/nginx/html:ro</code>.
             </p>
             <p>
-              Uploading checks that every <code>./</code> path is in the zip. A{" "}
-              <code>.env</code> is offered as variables or secrets; secrets never belong in the
-              files.
+              Uploading checks that every <code>./</code> path is in the zip. A <code>.env</code> is
+              offered as variables or secrets; secrets never belong in the files.
             </p>
           </div>
           <pre className="rounded-md bg-field p-3 font-mono text-xs text-foreground">
-            {"my-stack.zip\n├── compose.yaml\n├── nginx/\n│   └── nginx.conf\n└── html/\n    └── index.html"}
+            {
+              "my-stack.zip\n├── compose.yaml\n├── README.md   (shown on the app's page)\n├── icon.svg    (its icon)\n├── nginx/\n│   └── nginx.conf\n└── html/\n    └── index.html"
+            }
           </pre>
         </div>
       </details>

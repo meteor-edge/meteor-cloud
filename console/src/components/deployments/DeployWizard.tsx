@@ -6,6 +6,7 @@ import {
   createDeployment,
   listDeviceGroups,
   listEndpoints,
+  getAppPage,
   getArtifact,
   getDeployment,
   listArtifacts,
@@ -16,6 +17,7 @@ import {
   type DeploymentCreatePayload,
   type Device,
   type RolloutPhase,
+  type AppSetting,
 } from "@/api/fleet";
 import {
   deployableOf,
@@ -29,6 +31,8 @@ import {
   supportsSecrets,
   type SettingsForm,
 } from "@/components/deployments/deploySettings";
+import { AppSettingsFields } from "@/components/workloads/AppSettingsFields";
+import { settingsProblem, withSettingDefaults } from "@/components/workloads/appSettings";
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
 import {
   hasVersionNumber,
@@ -50,6 +54,8 @@ import {
 import { agentCapabilities, supportsDeployKind } from "@/lib/agentCapabilities";
 import { skipsOsUpdate } from "@/lib/osUpdate";
 import { parseYamlObject, toYaml } from "@/lib/yaml";
+
+const NO_SETTINGS: AppSetting[] = [];
 
 const KIND_LABELS: Record<string, string> = {
   systemd: "systemd service",
@@ -274,14 +280,25 @@ export function DeployWizard({
 
   // A new version starts from its own install defaults.
   const selectedId = selected?.id;
+  // The app's own questions and web page, from its page. Without them the form asks by variable.
+  const pageQuery = useQuery({
+    queryKey: ["app-page", organizationId, selectedId, token],
+    queryFn: () => getAppPage(token, organizationId, selectedId!),
+    enabled: selected?.kind === "docker" || selected?.kind === "docker_compose",
+  });
+  const appSettings = pageQuery.data?.settings ?? NO_SETTINGS;
   useEffect(() => {
     if (selected) {
-      setSettings(
-        settingsForm(selected.kind, selected.spec, baseOverrides, secretsFrom?.names ?? []),
+      const form = settingsForm(
+        selected.kind,
+        selected.spec,
+        baseOverrides,
+        secretsFrom?.names ?? [],
       );
+      setSettings({ ...form, workload: withSettingDefaults(form.workload, appSettings) });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, baseOverrides, secretsFrom]);
+  }, [selectedId, baseOverrides, secretsFrom, appSettings]);
 
   /** Carry over an earlier Deploy's settings and secrets (not its version). */
   function copySettingsFrom(source: Deployment) {
@@ -429,6 +446,8 @@ export function DeployWizard({
   const settingsResult = useMemo(() => {
     if (!selected) return { overrides: {}, secrets: {}, error: null as string | null };
     try {
+      const problem = settingsProblem(settings.workload, appSettings);
+      if (problem) throw new Error(problem);
       return { ...buildSettings(selected.kind, selected.spec, settings), error: null };
     } catch (err) {
       return {
@@ -437,7 +456,26 @@ export function DeployWizard({
         error: err instanceof Error ? err.message : "Invalid settings.",
       };
     }
-  }, [selected, settings]);
+  }, [selected, settings, appSettings]);
+  const unlabelledSecrets = selected
+    ? requiredSecrets(selected.kind, selected.spec).filter(
+        (secret) => !appSettings.some((setting) => setting.name === secret),
+      )
+    : [];
+  const workloadFields = selected && (
+    <WorkloadSettingsFields
+      // A new version starts the fields again (Advanced opens when it is used).
+      key={selected.id}
+      kind={selected.kind}
+      idPrefix="deploy"
+      value={settings.workload}
+      onChange={(workload) => setSettings({ ...settings, workload })}
+      knownPorts={Array.isArray(selected.spec.ports) ? selected.spec.ports.map(String) : []}
+      lockStoredSecrets
+      requiredSecrets={unlabelledSecrets}
+      askedElsewhere={appSettings.map((setting) => setting.name)}
+    />
+  );
   // Publish checks the ports devices will actually get: artifact defaults + this Deploy's overrides.
   const installWorkload = useMemo(() => {
     if (!selected) return undefined;
@@ -922,7 +960,7 @@ export function DeployWizard({
                 <div className="flex justify-end gap-2 pt-2">
                   <Button
                     type="button"
-                    disabled={!selected || Boolean(versionProblem)}
+                    disabled={!selected || Boolean(versionProblem) || pageQuery.isLoading}
                     onClick={() => setStep(2)}
                   >
                     Next
@@ -949,19 +987,29 @@ export function DeployWizard({
                     A systemd service takes its settings from its unit file.
                   </p>
                 )}
-                <WorkloadSettingsFields
-                  // A new version starts the fields again (Advanced opens when it is used).
-                  key={selected.id}
-                  kind={selected.kind}
-                  idPrefix="deploy"
-                  value={settings.workload}
-                  onChange={(workload) => setSettings({ ...settings, workload })}
-                  knownPorts={
-                    Array.isArray(selected.spec.ports) ? selected.spec.ports.map(String) : []
-                  }
-                  lockStoredSecrets
-                  requiredSecrets={requiredSecrets(selected.kind, selected.spec)}
-                />
+                {appSettings.length > 0 ? (
+                  <>
+                    <AppSettingsFields
+                      settings={appSettings}
+                      idPrefix="deploy"
+                      value={settings.workload}
+                      onChange={(workload) => setSettings({ ...settings, workload })}
+                    />
+                    <details
+                      key={selected.id}
+                      className="rounded-md border border-border p-3"
+                      // A secret nobody labelled must be found.
+                      open={unlabelledSecrets.length > 0 || undefined}
+                    >
+                      <summary className="cursor-pointer text-sm font-medium">
+                        More settings
+                      </summary>
+                      <div className="mt-3">{workloadFields}</div>
+                    </details>
+                  </>
+                ) : (
+                  workloadFields
+                )}
                 <details className="rounded-md border border-border p-3">
                   <summary className="cursor-pointer text-sm font-medium">
                     Artifact defaults
@@ -1306,7 +1354,9 @@ export function DeployWizard({
                           if (currentKey) setPublishFollowed(currentKey);
                           setPublish(event.target.checked);
                           if (event.target.checked && !endpointPort.trim()) {
-                            setEndpointPort(suggestedEndpointPort(installWorkload));
+                            setEndpointPort(
+                              suggestedEndpointPort(installWorkload, pageQuery.data?.web),
+                            );
                           }
                         }}
                       />

@@ -20,6 +20,9 @@ export type BundleFile = {
   keep?: boolean;
 };
 
+/** Shown on the app's page instead of being sent to devices, unless a service mounts them. */
+export const PAGE_FILES: readonly string[] = ["README.md", "icon.svg"];
+
 export type BundleCheck = { errors: string[]; warnings: string[] };
 
 const RESERVED = new Set([
@@ -89,7 +92,7 @@ export function checkBundle(services: StackService[], files: BundleFile[]): Bund
     const used = [...sources].some(
       (source) => file.path === source || file.path.startsWith(`${source}/`),
     );
-    if (!used)
+    if (!used && !PAGE_FILES.includes(file.path))
       warnings.push(
         `${file.path} is not mounted into any service: devices get it, but nothing reads it.`,
       );

@@ -8,6 +8,7 @@ import {
   createDeployment,
   listDeviceGroups,
   listDevices,
+  getAppPage,
   getArtifact,
   getDeployment,
   listArtifacts,
@@ -30,6 +31,7 @@ vi.mock("@/api/fleet", () => ({
   listArtifacts: vi.fn(),
   previewDeployment: vi.fn(),
   getDeployment: vi.fn(),
+  getAppPage: vi.fn(),
   getArtifact: vi.fn(),
   listRunningDevices: vi.fn(),
 }));
@@ -59,6 +61,13 @@ beforeEach(() => {
     page_size: 100,
   } as never);
   vi.mocked(listDeviceGroups).mockResolvedValue([]);
+  vi.mocked(getAppPage).mockResolvedValue({
+    summary: "",
+    readme: "",
+    icon: null,
+    web: null,
+    settings: [],
+  });
   vi.mocked(listEndpoints).mockResolvedValue([]);
   vi.mocked(suggestHostname).mockImplementation(async (_token, _org, _device, app) => ({
     apps_domain: "apps.example.com",
@@ -118,6 +127,88 @@ async function openReview() {
   await user.click(screen.getByRole("button", { name: "Next" }));
   return user;
 }
+
+describe("DeployWizard with labelled settings", () => {
+  const setting = { help: "", required: false, default: null, options: [] };
+
+  it("asks the app's questions and publishes its web page", async () => {
+    setArtifacts([
+      {
+        id: "rel-1",
+        name: "camera-agent",
+        version: "1.2.0",
+        kind: "docker_compose",
+        spec: {
+          project_name: "camera",
+          env: { INTERNAL: "1" },
+          secret_env: ["DB_PASSWORD"],
+          services: [
+            { name: "db", ports: ["5432:5432"] },
+            { name: "web", ports: ["8080:80"] },
+          ],
+        },
+      },
+    ]);
+    vi.mocked(getAppPage).mockResolvedValue({
+      summary: "",
+      readme: "",
+      icon: null,
+      web: { port: 80, service: "web" },
+      settings: [
+        { ...setting, name: "TZ", label: "Time zone", type: "text", default: "Europe/Berlin" },
+        { ...setting, name: "DB_PASSWORD", label: "Password", type: "password", required: true },
+        { ...setting, name: "DEBUG", label: "Log everything", type: "switch" },
+        { ...setting, name: "NOTE", label: "Note", type: "text" },
+        {
+          ...setting,
+          name: "MODE",
+          label: "Mode",
+          type: "choice",
+          options: [
+            { value: "a", label: "Fast" },
+            { value: "b", label: "" },
+          ],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(screen.getByLabelText("Time zone")).toHaveValue("Europe/Berlin");
+    // The other variables stay reachable, without asking twice.
+    expect(screen.getByLabelText("Variable 1 name")).toHaveValue("INTERNAL");
+    expect(screen.queryByDisplayValue("TZ")).not.toBeInTheDocument();
+    expect(screen.getByText("Password: enter a value.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    await user.type(screen.getByLabelText(/^Password/), "s3cret");
+    await user.click(screen.getByLabelText("Log everything"));
+    await user.selectOptions(screen.getByLabelText("Mode"), "Fast");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await user.click(await screen.findByRole("option", { name: "edge-01" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Publish on the internet" }));
+    expect(screen.getByLabelText("Port the app listens on")).toHaveValue(8080);
+    await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    await waitFor(() => expect(createDeployment).toHaveBeenCalled());
+    const payload = vi.mocked(createDeployment).mock.calls[0][2];
+    expect(payload.overrides).toEqual({
+      env: { INTERNAL: "1", TZ: "Europe/Berlin", DEBUG: "true", MODE: "a" },
+    });
+    expect(payload.secrets).toEqual({ DB_PASSWORD: "s3cret" });
+  });
+});
 
 describe("DeployWizard version number", () => {
   function useTaggedImages() {

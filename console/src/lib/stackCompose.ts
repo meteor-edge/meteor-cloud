@@ -5,6 +5,7 @@
  * on save, with images pinned to digests). `composeToStack` reads a pasted or edited Compose file
  * back into services, listing what it had to leave out (`build:`, `env_file:`, …) as warnings.
  */
+import type { AppPage, AppSetting } from "@/api/fleet";
 import { parseYamlObject, toYaml } from "@/lib/yaml";
 
 export type DependsOnCondition =
@@ -45,8 +46,13 @@ export type StackService = {
   shm_size_mb?: number;
 };
 
+/** The x-meteorcloud part of a Compose file: labelled settings and the web page. */
+export type StackPage = Pick<AppPage, "settings" | "web">;
+
 export type StackParseResult = {
   services: StackService[];
+  /** Only when the file has x-meteorcloud. */
+  page?: StackPage;
   /** What the file had that a stack cannot hold (build:, env_file:, …), left out. */
   warnings: string[];
 };
@@ -166,9 +172,31 @@ export function composeDocument(services: StackService[]): Record<string, unknow
   });
 }
 
-export function stackToCompose(services: StackService[]): string {
+export function stackToCompose(services: StackService[], page?: StackPage | null): string {
   if (!services.length) return "services: {}\n";
-  return toYaml(composeDocument(services));
+  const document = composeDocument(services);
+  return toYaml(page ? { ...document, "x-meteorcloud": pageDocument(page) } : document);
+}
+
+function pageDocument(page: StackPage): Record<string, unknown> {
+  return prune({
+    web: page.web ? prune({ service: page.web.service ?? undefined, port: page.web.port }) : {},
+    settings: Object.fromEntries(
+      page.settings.map((setting) => [
+        setting.name,
+        prune({
+          label: setting.label,
+          type: setting.type === "text" ? undefined : setting.type,
+          help: setting.help || undefined,
+          required: setting.required || undefined,
+          default: setting.default ?? undefined,
+          options: setting.options.length
+            ? Object.fromEntries(setting.options.map((item) => [item.value, item.label]))
+            : undefined,
+        }),
+      ]),
+    ),
+  });
 }
 
 // ------------------------------------------------------------------ reading
@@ -448,6 +476,54 @@ function readService(name: string, raw: unknown, warnings: string[]): StackServi
   return service;
 }
 
+const SETTING_TYPES: readonly string[] = ["text", "number", "switch", "choice", "password"];
+
+/** Options as a list of values, or as value: label. */
+function readOptions(raw: unknown): AppSetting["options"] {
+  if (Array.isArray(raw)) return raw.map((value) => ({ value: text(value), label: "" }));
+  if (!isObject(raw)) return [];
+  return Object.entries(raw).map(([value, label]) => ({ value, label: text(label ?? "") }));
+}
+
+/** x-meteorcloud. The server checks the values; what cannot be read is named in the warnings. */
+function readPage(raw: unknown, warnings: string[]): StackPage {
+  const page: StackPage = { settings: [], web: null };
+  if (raw === null) return page;
+  if (!isObject(raw)) {
+    warnings.push("x-meteorcloud needs web: and settings: under it, and was left out.");
+    return page;
+  }
+  if (raw.web !== undefined) {
+    const web = isObject(raw.web) ? raw.web : { port: raw.web };
+    const port = Number(web.port);
+    if (Number.isInteger(port) && port >= 1 && port <= 65535)
+      page.web = { port, service: web.service === undefined ? null : text(web.service) };
+    else warnings.push("x-meteorcloud: web needs a port from 1 to 65535, and was left out.");
+  }
+  for (const [name, value] of Object.entries(isObject(raw.settings) ? raw.settings : {})) {
+    // NAME: Label is short for NAME: {label: Label}.
+    const setting = isObject(value) ? value : { label: value };
+    const type = text(setting.type ?? "text");
+    if (!SETTING_TYPES.includes(type)) {
+      warnings.push(
+        `x-meteorcloud: ${name} has type ${type}; use ${SETTING_TYPES.join(", ")}. It was left out.`,
+      );
+      continue;
+    }
+    page.settings.push({
+      name,
+      label: text(setting.label ?? "") || name,
+      type: type as AppSetting["type"],
+      help: text(setting.help ?? ""),
+      required: setting.required === true,
+      default:
+        setting.default === undefined || setting.default === null ? null : text(setting.default),
+      options: readOptions(setting.options),
+    });
+  }
+  return page;
+}
+
 /** Services of a Compose file. Throws with a readable message when it is not a Compose file. */
 export function composeToStack(yamlText: string): StackParseResult {
   const document = parseYamlObject(yamlText);
@@ -475,7 +551,9 @@ export function composeToStack(yamlText: string): StackParseResult {
   const services = Object.entries(document.services).map(([name, raw]) =>
     readService(name, raw, warnings),
   );
-  return { services, warnings };
+  const page =
+    "x-meteorcloud" in document ? readPage(document["x-meteorcloud"], warnings) : undefined;
+  return { services, warnings, ...(page ? { page } : {}) };
 }
 
 // ------------------------------------------------------------ form helpers

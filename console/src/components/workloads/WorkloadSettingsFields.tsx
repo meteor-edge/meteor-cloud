@@ -32,6 +32,8 @@ type Props = {
   lockStoredSecrets?: boolean;
   /** Secret names a stack's Compose file needs. */
   requiredSecrets?: string[];
+  /** Variables asked for elsewhere on the page (the app's labelled settings). */
+  askedElsewhere?: string[];
 };
 
 /**
@@ -48,6 +50,7 @@ export function WorkloadSettingsFields({
   hostAccessProblem = null,
   lockStoredSecrets = false,
   requiredSecrets = [],
+  askedElsewhere = [],
 }: Props) {
   const options = workloadOptions(kind);
   const problems = workloadProblems(value, options, knownPorts);
@@ -120,6 +123,11 @@ export function WorkloadSettingsFields({
             </p>
           )}
           {value.env.map((row, index) => {
+            if (
+              askedElsewhere.includes(row.key) &&
+              value.env.findIndex((other) => other.key === row.key) === index
+            )
+              return null;
             const locked = lockStoredSecrets && row.stored === true;
             return (
               <div key={index} className="flex items-center gap-2">
