@@ -20,6 +20,7 @@ import { ConnectionState } from "@/components/assistant/ConnectionState";
 import { Markdown } from "@/components/assistant/Markdown";
 import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { cn } from "@/lib/utils";
 
 const EXAMPLES = [
@@ -284,9 +285,7 @@ export function AskAiPanel({ organizationId, available, connected, open, onClose
                   {messageOf(conversation.error)}
                 </p>
               )}
-              {conversationId && conversation.isPending && (
-                <p className="text-sm text-muted-foreground">Loading…</p>
-              )}
+              {conversationId && conversation.isPending && <Loading size="sm" />}
               {!messages.length &&
                 !waiting &&
                 !conversation.isLoading &&
@@ -502,7 +501,7 @@ function ConversationList({
           {messageOf(error)}
         </p>
       )}
-      {conversations.isPending && <p className="p-2 text-sm text-muted-foreground">Loading…</p>}
+      {conversations.isPending && <Loading size="sm" className="p-2" />}
       {conversations.data?.length === 0 && (
         <p className="p-2 text-sm text-muted-foreground">No earlier chats.</p>
       )}
