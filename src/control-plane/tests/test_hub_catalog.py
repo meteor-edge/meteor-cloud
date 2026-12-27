@@ -265,6 +265,18 @@ def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
                                 'name = "open-mqtt"\nshow_if = { open_mqtt = "yes" }'),
             "open-mqtt: show_if open_mqtt=yes names no select option",
         ),
+        (
+            "zigbee2mqtt",
+            lambda t: t.replace("[stack.services.environment]",
+                                '[stack.services.depends_on]\nopen-mqtt = "service_started"\n'
+                                "\n[stack.services.environment]"),
+            "zigbee2mqtt: depends on open-mqtt, which is not always there",
+        ),
+        (
+            "zigbee2mqtt",
+            lambda t: t.replace('service = "zigbee2mqtt", port = 8080', 'service = "open-mqtt", port = 1883'),
+            "web.service open-mqtt must always be there",
+        ),
     ],
 )
 def test_catalog_check_refuses_broken_apps(tmp_path: Path, slug: str, edit, problem: str) -> None:

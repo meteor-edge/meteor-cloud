@@ -3,7 +3,7 @@ slug = "zigbee2mqtt"
 title = "Zigbee2MQTT"
 summary = "Pair Zigbee sensors, plugs and lights with a USB Zigbee stick and send their readings to MeteorCloud."
 categories = ["connectivity", "wireless", "home"]
-version = "2.14.4-3"
+version = "2.14.4-4"
 maturity = "beta"
 license = { spdx = "GPL-3.0", file = "LICENSE.md", notes = "Runs the official image unmodified, in its own container. Source: https://github.com/Koenkk/zigbee2mqtt" }
 homepage = "https://www.zigbee2mqtt.io/"

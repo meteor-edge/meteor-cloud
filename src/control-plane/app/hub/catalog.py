@@ -335,6 +335,9 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
         problem("at least one service must always be there")
     for service in app.stack.services:
         check_show_if(service.name, service.show_if)
+        for other in service.depends_on:
+            if other in services and not services[other].show_if.items() <= service.show_if.items():
+                problem(f"{service.name}: depends on {other}, which is not always there with it (show_if)")
         if service.privileged:
             problem(f"{service.name}: privileged containers are not allowed in the hub")
         if service.platform_image:
@@ -380,6 +383,8 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
             for binding in docker_host_ports({"ports": web_service.ports})
         ):
             problem(f"web.port {app.web.port} is not a device port that {app.web.service} publishes")
+        if web_service is not None and web_service.show_if:
+            problem(f"web.service {app.web.service} must always be there (it has a show_if)")
     if app.data is not None and "meteor-bridge" not in app.requires.apps:
         problem("data needs the meteor-bridge app in requires.apps")
     for entry in app.stack.bundle:

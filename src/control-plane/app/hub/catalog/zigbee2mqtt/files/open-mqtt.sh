@@ -34,7 +34,8 @@ cleansession true
 local_cleansession true
 bridge_outgoing_retain false
 topic zigbee2mqtt/# in 1
-topic homeassistant/# in 1
+topic homeassistant/+/+/config in 1
+topic homeassistant/+/+/+/config in 1
 topic homeassistant/status out 1
 $(sed -n 's|^topic write \(zigbee2mqtt/.*\)|topic \1 out 1|p' /meteor/open-mqtt.acl)
 EOF
