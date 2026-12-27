@@ -93,7 +93,9 @@ def without_old_block(text: str) -> str:
     if at < 0:
         return text
     rest = text[at + len(OLD_HTTP_BLOCK) :]
-    if rest.strip() and rest.lstrip("\n")[:1] in " \t":
+    # A comment does not end the block: what follows it can still belong to http:.
+    lines = (line for line in rest.splitlines() if line.strip() and not line.lstrip().startswith("#"))
+    if next(lines, "")[:1] in (" ", "\t"):
         return text  # the owner added lines to it: leave the file as it is
     return text[:at] + "\n" + rest
 
