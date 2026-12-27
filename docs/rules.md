@@ -29,6 +29,7 @@ Prefix: `/api/v1/organizations/{organization_id}`. Every change is written to th
 | `POST` | `/rules/test` | `rule.read` | Run a definition over sample events (`{"definition", "events": [{"time", "data"}], "until"}`) in the engine with a virtual clock; every step comes back. Nothing is stored and no action runs |
 | `GET` | `/rules/metrics?search=` | `rule.read`, `device.read` | Metrics rules can use: name, unit, how many devices report each and the range of current readings |
 | `POST` | `/rules/live-devices` | `device.read` | Devices by their last readings (`conditions`, `match` `all`/`any`), connection, group, type and active alerts, with or without a rule. Readings older than `fresh_minutes` (5) do not match |
+| `POST` | `/rules/check` | `rule.read` + `device.read` | What a rule being written would do now: `{scope, streams, match, conditions: [{kind, field, function, window, operator, value, max}]}` gives `devices_total`, `devices_reporting`, `alerting` (null when stored values cannot tell, or when app data does not reach the rule engine), up to 5 `devices` over the limits, and per condition the `lowest` and `highest` device and `running_total`. Current device readings are the last ones each device sent, app metrics and time windows come from the stored history; readings older than an hour do not count |
 | `GET` | `/rules/{id}/status?after=&limit=` | `rule.read` | The engine's state of the rule per device: phase, episode, last values, next timer |
 | `GET` | `/rules/{id}` | `rule.read` | One rule |
 | `PUT` | `/rules/{id}` | `rule.update` | Save a new version |
@@ -70,16 +71,25 @@ Under **Monitoring** in the sidebar:
   rule, device, metric, severity and text, acknowledge, and silences (2 hours from a row,
   or 1 hour to 1 week, end early).
 - **Rules**: every rule in words, with its active alerts and an on/off switch.
-- **Rule editor**: a form (templates, device scope, searchable metrics, conditions, how
-  long it must last, channels) or the same rule as JSON, switchable at any time. The form
-  shows which devices are over the limits right now. A rule the form cannot show in full
-  (for example nested conditions) is edited as JSON, so nothing is ever dropped. Also
-  *Validate*, *Preview devices*, *Run test* (sample events through the engine with a
-  virtual clock), the status per device, and earlier versions.
-  *Data from* picks device metrics or app data: one of the organization's apps (sets
-  `scope.application_id`, which must be an app of this organization) or any app by stream
-  name, then the stream(s) and a field typed by name. *Create alert* under a chart on
-  **Device → App data** opens the editor filled in with that app, stream and field.
+- **Rule editor**: a form (templates, which devices, conditions, how long it must last,
+  channels) or the same rule as JSON, switchable at any time. A new rule first asks which
+  devices it watches: chosen ones, a group, a type or all. *Compare* then says how: each on
+  its own (one alert per device), their average or their total
+  ([devices as one](#devices-as-one)). The metric search lists what apps and devices have sent,
+  grouped by app, limited to a chosen device or group; picking an app's metric sets
+  `scope.application_id` and the stream. The app stands next to the chosen metric and in the
+  suggested name (`Temperature above 30 °C · greenhouse-app`). *Sends no data for* watches the device itself or one
+  app's stream. Under each condition stand the lowest and highest
+  value now, and under the rule how many devices would alert. A number that only counts up,
+  such as `energy_kwh`, stays above any limit for good: the form then offers its rise in a
+  time window. *Create alert* under a chart fills in the metric and the devices the chart
+  shows. A name nothing has sent yet can be typed; a stream by name (any app, or several
+  streams) is written as JSON. *More options* holds the limit that closes the alert, the wait
+  before the next one and the description.
+  A rule the form cannot show in full (for example nested conditions) is edited as JSON,
+  so nothing is ever dropped. JSON also has *Validate* and *Preview devices*. Below are
+  *Test with sample events* (runs them
+  through the engine with a virtual clock), the status per device, and earlier versions.
   A rule on a stream the engine does not receive is saved with a warning: a misspelt
   `meteor.*` stream, or an application's own stream while app events are off (see
   [Rules on application data](#rules-on-application-data)). A condition on it never matches,
@@ -91,6 +101,27 @@ Members limited to device groups see only those devices, their metrics and their
 Viewers can read everything; changing rules and channels needs the developer,
 admin or owner role, and acknowledging or silencing also works for operators.
 
+### Devices as one
+
+*Their average* and *Their total* (`scope.combine`: `average` or `total`) compare one number
+for all the rule's devices, and open one alert for them, named after them: `Hall A (total)`.
+
+| Question | Compare | Condition |
+| --- | --- | --- |
+| Does the hall draw too much power? | total | average of active power over 15 minutes above 200 kW |
+| Is the building too warm? | average | temperature above 30 °C, for 5 minutes |
+| Do the inverters together produce too little? | total | power below 50 kW, for 30 minutes |
+| Is any one machine too hot? | each on its own | temperature above 75 °C |
+
+- The number is taken every 30 seconds from each device's latest value. A new rule starts when
+  all its devices have reported, or after 15 minutes. A device that sent nothing for 15 minutes is left out, so a total
+  gets lower when devices go silent: add a *device offline* rule next to a "total below" one.
+- Percentages, temperatures, pressures and the like have no useful total; the form offers
+  their average only.
+- *No data received*, a change over time, counting readings and device commands need each device on its own.
+- Members limited to device groups see the alert when the rule is on one of their groups, or
+  on chosen devices of one group.
+
 ## Email and Telegram
 
 - **Email** goes through the platform's mail server (`RULES_SMTP_*`, off by default).
@@ -101,9 +132,9 @@ admin or owner role, and acknowledging or silencing also works for operators.
   returned and never logged. Messages (device and rule name, readings) are sent to
   Telegram's servers.
 - **Grouping**: email, Telegram and Slack messages wait 10 seconds, and all devices the
-  same rule fired (or resolved) for by then share one message: the count and the first 20
+  same version of a rule fired (or resolved) for by then share one message: the count and the first 20
   names, up to 1,000 devices. Devices under a silence are left out. Webhooks go to programs
-  and stay one request per alert, and the alerts page always has one alert per device.
+  and stay one request per alert, and the alerts page always has one alert per device (one in all for devices as one).
 - Each channel is delivered and retried on its own: one that is down does not delay the
   others. Within a channel, *resolved* never overtakes *firing*.
 - Disabling or deleting a rule resolves its alerts without notifying its channels.
@@ -125,7 +156,9 @@ admin or owner role, and acknowledging or silencing also works for operators.
   device (including device-group scope).
 - **Members limited to device groups** manage only rules whose scope is one of their
   groups or devices in them, and preview, acknowledge and silence only their devices. A
-  silence without a device needs organization-wide access.
+  silence without a device needs organization-wide access, or a rule on only their devices.
+  Such a silence stops holding messages when the rule gets devices of other groups. An alert
+  on chosen devices together shows only to members whose groups have all of them now.
 - **Duplicates.** The engine remembers the last 64 event ids per device and source (the
   device itself, or one application on it). An event that is redelivered after more than
   64 newer ones from the same source can count twice.
@@ -143,7 +176,8 @@ counts. A rule for one application must name its streams in `source.streams`: ap
 publish `meteor.*` streams, so such a rule is refused.
 
 - **Turn it on** with `DATAPLANE_APP_EVENTS_NATS=true` (Compose `.env`, Helm
-  `dataApi.appEventsNats`). The data API then sends app events to the rule engine
+  `dataApi.appEventsNats`). `make up` and `make aws-up` turn it on by themselves when the
+  NATS path runs; an existing install gets it with the next run. The data API then sends app events to the rule engine
   ([JetStream](data-plane/jetstream.md#app-events)), the rule processor reads `app.v1.>`,
   and the control plane stops warning about application streams (Compose and Helm set
   `RULES_APP_EVENTS` on both from the same switch). Events from cloud instances (no

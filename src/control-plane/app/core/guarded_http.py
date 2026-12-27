@@ -155,7 +155,7 @@ def guarded_post(
         timer = threading.Timer(max(deadline - time.monotonic(), 0), stop)
         timer.daemon = True
         timer.start()
-        path = urllib.parse.urlunsplit(("", "", parts.path or "/", "", ""))
+        path = urllib.parse.urlunsplit(("", "", parts.path or "/", parts.query, ""))
         connection.request("POST", path, body=body, headers=headers)
         with connection.getresponse() as response:
             yield response

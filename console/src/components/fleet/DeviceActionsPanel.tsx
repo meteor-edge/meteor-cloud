@@ -15,6 +15,7 @@ import { PasswordWithGenerate } from "@/components/PasswordWithGenerate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { cn, formatDateTime } from "@/lib/utils";
 
 type Props = {
@@ -338,7 +339,7 @@ export function DeviceActionsPanel({
         <p className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">{error}</p>
       )}
 
-      {actionsQuery.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {actionsQuery.isLoading && <Loading size="sm" />}
       {!actionsQuery.isLoading && actions.length === 0 && (
         <p className="text-sm text-muted-foreground">No recent actions yet.</p>
       )}

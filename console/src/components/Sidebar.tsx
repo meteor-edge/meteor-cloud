@@ -3,10 +3,12 @@ import {
   BellRing,
   BookOpen,
   Building2,
+  ChartSpline,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircuitBoard,
+  HeartPulse,
   House,
   Layers,
   LayoutDashboard,
@@ -16,7 +18,6 @@ import {
   Mail,
   Package,
   Store,
-  Boxes,
   Router,
   Rocket,
   Settings,
@@ -32,6 +33,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 
 import { useAuth } from "@/auth/AuthContext";
+import { usePlatformAdmin } from "@/auth/usePlatformAdmin";
 import { BrandMark } from "@/components/BrandMark";
 import { useOrganizationContext } from "@/context/OrganizationContext";
 import { resolveDocsBaseUrl } from "@/lib/docsUrl";
@@ -147,6 +149,7 @@ function SubLink({
 
 export function Sidebar() {
   const { isAuthenticated } = useAuth();
+  const platformAdmin = usePlatformAdmin();
   const { selectedOrganization } = useOrganizationContext();
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(
@@ -267,9 +270,7 @@ export function Sidebar() {
                 <NavSection
                   icon={Rocket}
                   label="Software"
-                  active={["hub", "artifacts", "images", "deployments", "applications"].some(
-                    isPage,
-                  )}
+                  active={["hub", "artifacts", "images", "deployments"].some(isPage)}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
@@ -287,21 +288,23 @@ export function Sidebar() {
                   <SubLink to={`${orgPath}/deployments`} icon={Send} active={isPage("deployments")}>
                     Deployments
                   </SubLink>
-                  <SubLink
-                    to={`${orgPath}/applications`}
-                    icon={Boxes}
-                    active={isPage("applications")}
-                  >
-                    Applications
-                  </SubLink>
                 </NavSection>
                 <NavSection
                   icon={BellRing}
                   label="Monitoring"
-                  active={["device-health", "alerts", "rules", "channels"].some(isPage)}
+                  active={["dashboards", "device-health", "alerts", "rules", "channels"].some(
+                    isPage,
+                  )}
                   collapsed={collapsed}
                   onExpand={() => setCollapsed(false)}
                 >
+                  <SubLink
+                    to={`${orgPath}/dashboards`}
+                    icon={ChartSpline}
+                    active={isPage("dashboards")}
+                  >
+                    Dashboards
+                  </SubLink>
                   <SubLink
                     to={`${orgPath}/device-health`}
                     icon={Activity}
@@ -388,6 +391,16 @@ export function Sidebar() {
         )}
       </nav>
       <div className={cn("border-t border-border", collapsed ? "p-3" : "p-4")}>
+        {platformAdmin && (
+          <NavLink
+            to="/system-health"
+            className={(state) => linkClass(state, collapsed)}
+            title="System health"
+          >
+            <HeartPulse className="h-4 w-4" />
+            <span className={collapsed ? "sr-only" : undefined}>System health</span>
+          </NavLink>
+        )}
         <a
           href={resolveDocsBaseUrl()}
           target="_blank"
