@@ -11,6 +11,7 @@ import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { deviceLogsHref } from "@/lib/logSources";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
@@ -209,7 +210,7 @@ export function DeviceSoftwarePanel({
     return (
       <div className="space-y-4">
         {header}
-        <p className="text-sm text-muted-foreground">Loading software…</p>
+        <Loading size="sm" label="Loading software…" />
       </div>
     );
   }

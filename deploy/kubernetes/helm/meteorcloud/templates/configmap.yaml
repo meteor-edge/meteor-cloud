@@ -85,6 +85,9 @@ data:
   DATA_PLANE_API_URL: {{ printf "http://%s-data-api:8092" $fullname | quote }}
   DATA_PLANE_PUBLIC_URL: {{ .Values.config.publicUrl | quote }}
   {{- end }}
+  {{- if or .Values.clickhouse.enabled .Values.clickhouse.external.url }}
+  HEALTH_CLICKHOUSE_URL: {{ .Values.clickhouse.external.url | default (printf "http://%s-clickhouse:8123" $fullname) | quote }}
+  {{- end }}
   {{- if .Values.exports.enabled }}
   # export-worker: destination tests (ClusterIP only; never on the ingress).
   EXPORT_WORKER_URL: {{ printf "http://%s-export-worker:8096" $fullname | quote }}
@@ -92,6 +95,11 @@ data:
   {{- if .Values.nats.enabled }}
   # Rule processor internal API (ClusterIP only; never on the ingress).
   RULES_ENGINE_URL: {{ printf "http://%s-rule-processor:8095" $fullname | quote }}
+  # What the System health page checks (ClusterIP only).
+  HEALTH_NATS_URL: {{ printf "http://%s-nats:8222" $fullname | quote }}
+  HEALTH_DEVICE_INGEST_URL: {{ printf "http://%s-device-ingest:8093" $fullname | quote }}
+  HEALTH_CLICKHOUSE_WRITER_URL: {{ printf "http://%s-clickhouse-writer:8095" $fullname | quote }}
+  HEALTH_RULE_PROCESSOR_URL: {{ printf "http://%s-rule-processor-ops:8094" $fullname | quote }}
   {{- if and .Values.dataApi.enabled .Values.dataApi.appEventsNats }}
   RULES_APP_EVENTS: "true"
   {{- end }}

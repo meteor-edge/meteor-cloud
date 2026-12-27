@@ -90,6 +90,9 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		}
 		e := StatusEntry{DeviceID: st.DeviceID, RuleVersion: st.RuleVersion, Phase: st.Phase, PhaseSince: st.PhaseSince,
 			Episode: st.Episode, LastEvaluated: st.LastEvaluated, LastEventID: st.LastEventID, LastValues: st.LastValues}
+		if st.DeviceID == st.RuleID {
+			e.DeviceID = "" // the rule watches its devices as one
+		}
 		if !st.CooldownUntil.IsZero() {
 			e.CooldownUntil = &st.CooldownUntil
 		}

@@ -16,6 +16,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { assignableRoles, canManageMembers, roleDescription, roleLabel } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
 
@@ -116,7 +117,7 @@ export function OrganizationMembersPage() {
   }
 
   if (orgQuery.isLoading || membersQuery.isLoading) {
-    return <p className="text-muted-foreground">Loading members…</p>;
+    return <Loading label="Loading members…" />;
   }
 
   if (!orgQuery.data) {
