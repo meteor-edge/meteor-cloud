@@ -91,6 +91,10 @@ nats_ingest_password: "{{ EDGE_PLATFORM_NATS_INGEST_PASSWORD | default(lookup('e
 nats_rules_password: "{{ EDGE_PLATFORM_NATS_RULES_PASSWORD | default(lookup('env', 'EDGE_PLATFORM_NATS_RULES_PASSWORD'), true) }}"
 nats_chwriter_password: "{{ EDGE_PLATFORM_NATS_CHWRITER_PASSWORD | default(lookup('env', 'EDGE_PLATFORM_NATS_CHWRITER_PASSWORD'), true) }}"
 nats_admin_password: "{{ EDGE_PLATFORM_NATS_ADMIN_PASSWORD | default(lookup('env', 'EDGE_PLATFORM_NATS_ADMIN_PASSWORD'), true) }}"
+nats_dataapi_password: "{{ EDGE_PLATFORM_NATS_DATAAPI_PASSWORD | default(lookup('env', 'EDGE_PLATFORM_NATS_DATAAPI_PASSWORD'), true) }}"
+# Rules on application data: the data API also sends app events to the rule engine. On as soon as
+# EDGE_PLATFORM_NATS_DATAAPI_PASSWORD is set (make up and make aws-up generate it).
+dataplane_app_events_nats: "{{ nats_dataapi_password | length > 0 }}"
 # Bundled Mosquitto broker with the MeteorCloud auth plugin (mqtt_provider=mosquitto).
 mosquitto_image: edge-platform-mosquitto:0.2.0
 frontend_image: edge-platform-frontend:0.2.0
