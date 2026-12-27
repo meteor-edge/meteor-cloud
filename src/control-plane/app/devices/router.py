@@ -9,6 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
+from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
 from app.applications.dependencies import ApplicationSvc, get_data_plane_api
@@ -523,6 +524,8 @@ def download_device_app_telemetry(
     stream: Annotated[str, Query(min_length=1, max_length=128)],
     fields: Annotated[str, Query(min_length=1, max_length=FIELDS_PARAM_MAX)],
     range_: Annotated[TelemetryRange, Query(alias="range")] = "24h",
+    start: Annotated[AwareDatetime | None, Query(description="With end: this window instead of range.")] = None,
+    end: Annotated[AwareDatetime | None, Query(description="At most 31 days after start.")] = None,
 ) -> StreamingResponse:
     """Raw values of the chosen fields of one application stream as CSV (one row per event)."""
     service.get_device(actor=current_user, organization_id=organization_id, device_id=device_id)
@@ -536,6 +539,8 @@ def download_device_app_telemetry(
         fields=parse_fields(fields),
         range_=range_,
         now=datetime.now(UTC),
+        start=start,
+        end=end,
     )
     return StreamingResponse(
         body,

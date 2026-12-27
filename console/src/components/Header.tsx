@@ -1,5 +1,6 @@
 import { Sparkles } from "lucide-react";
-import { Link } from "react-router-dom";
+import { flushSync } from "react-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { useAuth } from "@/auth/AuthContext";
 import { BrandMark } from "@/components/BrandMark";
@@ -11,6 +12,7 @@ import { resolveDocsBaseUrl } from "@/lib/docsUrl";
 
 export function Header({ onAskAi }: { onAskAi?: () => void }) {
   const { user, isAuthenticated, logout } = useAuth();
+  const navigate = useNavigate();
   const { selectedOrganization } = useOrganizationContext();
 
   return (
@@ -56,7 +58,16 @@ export function Header({ onAskAi }: { onAskAi?: () => void }) {
           {isAuthenticated ? (
             <>
               <span className="hidden text-sm text-nav lg:inline">{user?.email}</span>
-              <Button variant="secondary" size="sm" onClick={logout}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  // First the redirect of signed-out pages, which remembers this page; then
+                  // without it, so the next person to sign in does not start here.
+                  flushSync(logout);
+                  navigate("/login", { replace: true });
+                }}
+              >
                 Log out
               </Button>
             </>

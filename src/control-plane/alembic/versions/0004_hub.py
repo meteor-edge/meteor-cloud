@@ -1,7 +1,7 @@
 """MeteorHub: hub artifacts, the local broker's logins, and the hub permissions.
 
 Revision ID: 0004_hub
-Revises: 0003_assistant_connected
+Revises: 0009_silence_device_groups
 Create Date: 2026-12-23 14:00:00.000000
 
 """
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0004_hub"
-down_revision: str | Sequence[str] | None = "0003_assistant_connected"
+down_revision: str | Sequence[str] | None = "0009_silence_device_groups"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
