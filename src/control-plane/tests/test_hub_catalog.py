@@ -558,6 +558,13 @@ def test_home_assistant_trusts_the_web_address_proxy() -> None:
     # Lines the owner added under it: the file is left alone rather than broken.
     extended = "default_config:\n" + script.OLD_HTTP_BLOCK + "    - 10.8.0.1\n"
     assert script.without_old_block(extended) == extended
+    # A comment between them does not end the block, a new section after it does.
+    commented = "scene: !include scenes.yaml\n" + script.OLD_HTTP_BLOCK + "# mine\n\n  ip_ban_enabled: true\n"
+    assert script.without_old_block(commented) == commented
+    indented = "a:\n  b: >\n    text\n" + script.OLD_HTTP_BLOCK + "    # - 10.8.0.1\nlogger:\n"
+    assert script.without_old_block(indented) == indented
+    section = script.without_old_block(script.OLD_HTTP_BLOCK + "# mine\nlogger:\n  default: info\n")
+    assert "# mine" in section and yaml.safe_load(section) == {"logger": {"default": "info"}}
     own_yaml = "http:\n  server_port: 8123\n"
     assert script.without_old_block(own_yaml) == own_yaml
 
