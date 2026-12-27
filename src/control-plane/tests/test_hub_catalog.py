@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import shutil
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -565,3 +568,29 @@ def test_home_assistant_gets_the_local_broker_once_and_keeps_the_owners_choice()
     assert script.with_local_broker([], "one", True, now)[0] == []  # the owner removed ours
     moved = [{**entries[0], "data": {**entries[0]["data"], "broker": "10.0.0.9"}}]
     assert script.with_local_broker(moved, "two", True, now)[0] == moved
+
+
+def test_home_assistant_does_not_bring_back_a_removed_broker_after_a_cut_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first start saved the entry and was stopped before it left its marker."""
+    script = _home_assistant_owner_script()
+    saved = {"entries": script.with_local_broker([], "one", False, "2026-12-24T17:00:00+00:00")[0]}
+
+    class FakeStore:
+        def __init__(self, hass: object) -> None: ...
+
+        async def async_load(self) -> dict:
+            return dict(saved)
+
+        async def async_save(self, data: dict) -> None:
+            saved.update(data)
+
+    monkeypatch.setattr(script, "ConfigEntryStore", FakeStore)
+    monkeypatch.setattr(script, "dt_util", SimpleNamespace(utcnow=lambda: datetime.now(UTC)))
+    monkeypatch.setattr(script, "MQTT_MARKER", tmp_path / "meteorhub_mqtt")
+    asyncio.run(script.use_local_broker(object(), "one"))
+    assert len(saved["entries"]) == 1
+    saved["entries"] = []  # removed on Home Assistant's page
+    asyncio.run(script.use_local_broker(object(), "one"))
+    assert saved["entries"] == []

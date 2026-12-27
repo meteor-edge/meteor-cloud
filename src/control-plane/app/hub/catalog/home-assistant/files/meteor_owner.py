@@ -180,6 +180,8 @@ async def use_local_broker(hass: HomeAssistant, password: str) -> None:
     )
     if entries != stored["entries"]:
         await store.async_save({**stored, "entries": entries})
+    if any(entry["entry_id"] == MQTT_ENTRY_ID for entry in entries):
+        # Also when the entry was there before: a start cut short right after saving it left no marker.
         MQTT_MARKER.touch(mode=0o600)
     print(f"meteorhub: {done}", flush=True)
 

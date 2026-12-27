@@ -226,4 +226,8 @@ func TestZigbeeButtonPressAsTextIsIgnored(t *testing.T) {
 	if _, err := p.Map(Input{Topic: "zigbee2mqtt/Remote", Payload: []byte("single")}); err == nil || errors.Is(err, ErrIgnored) {
 		t.Fatalf("got %v, want an error about the output format", err)
 	}
+	// A device that is itself named action.
+	if _, err := p.Map(Input{Topic: "zigbee2mqtt/action", Payload: []byte("single")}); err == nil || errors.Is(err, ErrIgnored) {
+		t.Fatalf("got %v, want an error about the output format", err)
+	}
 }
