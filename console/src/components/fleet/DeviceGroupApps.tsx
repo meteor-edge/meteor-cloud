@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { listDeviceGroupApps, type GroupApp } from "@/api/fleet";
 import { listHubApps } from "@/api/hub";
 import { deploymentPath } from "@/components/deployments/deployLinks";
+import { HealthBadge } from "@/components/fleet/StatusBadge";
 import { LoadingRow } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
@@ -12,11 +13,29 @@ import { versionLabel } from "@/lib/versions";
 
 const HUB_KEY = "hub-";
 
-function status(app: GroupApp): string {
-  if (app.problems > 0) return `${app.problems} with a problem`;
-  if (app.pending > 0) return `${app.pending} installing`;
-  if (app.stopped > 0) return `${app.stopped} stopped`;
-  return app.healthy === app.devices ? "Healthy" : "Health unknown";
+/** The most urgent state among the devices that have the app. */
+function AppStatus({ app }: { app: GroupApp }) {
+  const text =
+    app.problems > 0
+      ? `${app.problems} with a problem`
+      : app.pending > 0
+        ? `${app.pending} installing`
+        : app.stopped > 0
+          ? `${app.stopped} stopped`
+          : null;
+  if (text === null) {
+    return <HealthBadge status={app.healthy === app.devices ? "healthy" : "unknown"} />;
+  }
+  return (
+    <span
+      className={cn(
+        "rounded-full px-2.5 py-0.5 text-xs font-medium",
+        app.problems > 0 ? "bg-ember text-midnight" : "bg-muted text-muted-foreground",
+      )}
+    >
+      {text}
+    </span>
+  );
 }
 
 /** The apps on a group's devices, one row per app; its name opens the Deploy. */
@@ -99,16 +118,7 @@ export function DeviceGroupApps({
                   {app.devices} of {deviceCount}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3">
-                  <span
-                    className={cn(
-                      "rounded-full px-2.5 py-0.5 text-xs font-medium",
-                      app.problems > 0
-                        ? "bg-ember text-midnight"
-                        : "bg-muted text-muted-foreground",
-                    )}
-                  >
-                    {status(app)}
-                  </span>
+                  <AppStatus app={app} />
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
                   {formatRelativeTime(app.deployed_at)}

@@ -67,7 +67,7 @@ it("lists the group's apps with a link to each Deploy", async () => {
 it.each([
   [{ pending: 1, stopped: 1, healthy: 1 }, "1 installing"],
   [{ stopped: 3, healthy: 0 }, "3 stopped"],
-  [{ healthy: 2 }, "Health unknown"],
+  [{ healthy: 2 }, "Unknown"],
 ])("does not call an app healthy that is not: %o", async (counts, label) => {
   vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([{ ...app, ...counts }]);
   renderApps();

@@ -286,13 +286,13 @@ export function DeviceSoftwarePanel({
         </p>
       )}
       <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full min-w-[640px] table-fixed text-left text-sm">
+        <table className="w-full min-w-[720px] table-fixed text-left text-sm">
           <thead className="border-b border-border bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
               <th className="w-[30%] px-4 py-2.5 font-medium">App</th>
               <th className="w-[18%] px-4 py-2.5 font-medium">Version</th>
               <th className="px-4 py-2.5 font-medium">Status</th>
-              <th className="w-[15rem] px-4 py-2.5 text-right font-medium">
+              <th className="w-[17rem] px-4 py-2.5 text-right font-medium">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>
