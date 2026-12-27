@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { Input } from "@/components/ui/input";
+import { Loading } from "@/components/ui/loading";
 import { cn, formatBytes, formatDateTime, formatDuration } from "@/lib/utils";
 
 // History of one device kept by the data plane: availability (in the telemetry
@@ -185,7 +186,7 @@ export function DeploymentHistoryPanel({
         </div>
       </div>
       {query.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading deployment history…</p>
+        <Loading size="sm" label="Loading deployment history…" />
       ) : query.isError ? (
         <p className="text-sm text-muted-foreground">{unavailableText(query.error)}</p>
       ) : !query.data?.items.length ? (
@@ -466,7 +467,7 @@ export function DeviceLogHistory({
         </Button>
       </form>
       {query.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading size="sm" />
       ) : query.isError && !entries.length ? (
         <p className="text-sm text-muted-foreground">{unavailableText(query.error)}</p>
       ) : !entries.length ? (

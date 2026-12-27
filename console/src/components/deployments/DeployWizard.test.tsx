@@ -26,6 +26,7 @@ vi.mock("@/api/fleet", () => ({
   suggestHostname: vi.fn(),
   checkHostname: vi.fn(),
   listDevices: vi.fn(),
+  getDevice: vi.fn(),
   listArtifacts: vi.fn(),
   previewDeployment: vi.fn(),
   getDeployment: vi.fn(),
@@ -113,7 +114,7 @@ async function openReview() {
   await user.click(screen.getByRole("button", { name: "Next" }));
   // Settings: keep the artifact's defaults.
   await user.click(await screen.findByRole("button", { name: "Next" }));
-  await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+  await user.click(await screen.findByRole("option", { name: "edge-01" }));
   await user.click(screen.getByRole("button", { name: "Next" }));
   return user;
 }
@@ -167,7 +168,7 @@ describe("DeployWizard version number", () => {
     await user.type(screen.getByLabelText("Version number"), "2.0.0");
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Next" }));
-    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(await screen.findByRole("option", { name: "edge-01" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByText("kidapp 2.0.0")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Deploy" }));
@@ -363,7 +364,7 @@ describe("DeployWizard", () => {
     await user.type(screen.getByLabelText("Device port 1"), "80");
     await user.type(screen.getByLabelText("Container port 1"), "80");
     await user.click(screen.getByRole("button", { name: "Next" }));
-    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(await screen.findByRole("option", { name: "edge-01" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
     expect(screen.getByLabelText("Port the app listens on")).toHaveValue(80);
@@ -441,8 +442,8 @@ describe("DeployWizard", () => {
     await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Next" }));
-    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
-    await user.click(screen.getByRole("checkbox", { name: "edge-02" }));
+    await user.click(await screen.findByRole("option", { name: "edge-01" }));
+    await user.click(screen.getByRole("option", { name: "edge-02" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
     // The port the container maps on the device is offered, with the port inside it.
@@ -537,7 +538,7 @@ describe("DeployWizard", () => {
     await user.type(screen.getByLabelText("Devices"), "/dev/video0");
     await user.type(screen.getByLabelText("Memory limit (MB)"), "256");
     await user.click(screen.getByRole("button", { name: "Next" }));
-    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(await screen.findByRole("option", { name: "edge-01" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
 
     expect(await screen.findByText(/1 of 1 device install/)).toBeInTheDocument();
@@ -616,7 +617,10 @@ describe("DeployWizard", () => {
     expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute("placeholder", "unchanged");
     expect(screen.getByLabelText("Remove variable 1")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByRole("checkbox", { name: "edge-01" })).toBeChecked();
+    expect(await screen.findByRole("option", { name: "edge-01" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
@@ -760,7 +764,10 @@ describe("DeployWizard", () => {
     await user.click(await screen.findByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Devices running camera-agent" }));
     expect(await screen.findByText("Could not list the devices.")).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "edge-01" })).not.toBeChecked();
+    expect(screen.getByRole("option", { name: "edge-01" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
   });
 
   it("selects the devices running the artifact and keeps their settings", async () => {
@@ -800,7 +807,10 @@ describe("DeployWizard", () => {
     await user.click(await screen.findByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Devices running camera-agent" }));
     expect(await screen.findByText(/settings copied from Shop 1.3/)).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "edge-01" })).toBeChecked();
+    expect(screen.getByRole("option", { name: "edge-01" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
@@ -854,7 +864,10 @@ describe("DeployWizard", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByLabelText("Device port 1")).toHaveValue("9090");
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByRole("checkbox", { name: "edge-01" })).toBeChecked();
+    expect(await screen.findByRole("option", { name: "edge-01" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
@@ -904,8 +917,14 @@ describe("DeployWizard", () => {
     expect(screen.getByLabelText("Artifact version")).toHaveValue("rel-1");
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Next" }));
-    expect(await screen.findByRole("checkbox", { name: "edge-02" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "edge-01" })).not.toBeChecked();
+    expect(await screen.findByRole("option", { name: "edge-02" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("option", { name: "edge-01" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
@@ -931,7 +950,7 @@ describe("DeployWizard SDK defaults", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.queryByLabelText("Application")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Next" }));
-    await user.click(await screen.findByRole("checkbox", { name: "edge-01" }));
+    await user.click(await screen.findByRole("option", { name: "edge-01" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2].overrides ?? {}).not.toHaveProperty(
