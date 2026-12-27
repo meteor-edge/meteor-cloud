@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import tomllib
 from functools import lru_cache
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any, Literal
 
@@ -226,7 +227,8 @@ class HubApp(_Strict):
     title: str = Field(min_length=2, max_length=80)
     summary: str = Field(min_length=10, max_length=200)
     categories: list[str] = Field(min_length=1)
-    version: str = Field(pattern=r"^[0-9][0-9A-Za-z.+_-]*-[0-9]+$")
+    # An install stores it with "+" and a 10 character hash, in 64 characters.
+    version: str = Field(pattern=r"^[0-9][0-9A-Za-z.+_-]*-[0-9]+$", max_length=50)
     maturity: Literal["stable", "beta"] = "beta"
     # Shown in the hub but installed only with another app (the broker, the bridge).
     hidden: bool = False
@@ -303,14 +305,23 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
 
     for field in app.form:
         check_show_if(field.name, field.show_if)
+    try:
+        TopologicalSorter({field.name: field.show_if for field in app.form}).prepare()
+    except CycleError:
+        problem("show_if goes in a circle")
 
     def check_placeholders(where: str, text: str, *, environment: bool = True) -> None:
+        if environment:
+            text = text.replace("$$", "")  # Compose's own way to write a plain "$"
         for name in _PLACEHOLDER.findall(text):
-            if environment and not name.islower():
-                continue  # Compose fills it from the Deploy secrets
             if name.startswith(PLATFORM_PREFIX):
                 if name not in PLATFORM_VALUES:
                     problem(f"{where}: ${{{name}}} is no platform value")
+                continue
+            if environment and not name.islower():
+                # Compose fills it from the Deploy secrets, and one that is not there is just empty.
+                if not any(name in service.secret_env for service in app.stack.services):
+                    problem(f"{where}: ${{{name}}} is in no service's secret_env")
                 continue
             field = fields.get(name)
             if field is None:
@@ -324,6 +335,9 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
         problem("at least one service must always be there")
     for service in app.stack.services:
         check_show_if(service.name, service.show_if)
+        for other in service.depends_on:
+            if other in services and not services[other].show_if.items() <= service.show_if.items():
+                problem(f"{service.name}: depends on {other}, which is not always there with it (show_if)")
         if service.privileged:
             problem(f"{service.name}: privileged containers are not allowed in the hub")
         if service.platform_image:
@@ -369,6 +383,8 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
             for binding in docker_host_ports({"ports": web_service.ports})
         ):
             problem(f"web.port {app.web.port} is not a device port that {app.web.service} publishes")
+        if web_service is not None and web_service.show_if:
+            problem(f"web.service {app.web.service} must always be there (it has a show_if)")
     if app.data is not None and "meteor-bridge" not in app.requires.apps:
         problem("data needs the meteor-bridge app in requires.apps")
     for entry in app.stack.bundle:

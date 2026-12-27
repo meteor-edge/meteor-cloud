@@ -12,21 +12,23 @@ printf '{"token": "%s", "name": "%s"}\n' "$token" "$name" > "$file"
 
 (
   # Once the server answers with the new token (however long its start takes), the
-  # file is removed and the older MeteorHub tokens deleted. Tokens made by people
-  # on the device are left alone.
-  until INFLUXDB3_AUTH_TOKEN="$token" influxdb3 show tokens --format jsonl > /tmp/meteorhub-tokens 2>/dev/null; do
+  # file is removed and the older MeteorHub tokens deleted, again until none is left.
+  # Tokens made by people on the device are left alone.
+  export INFLUXDB3_AUTH_TOKEN="$token"
+  while true; do
+    if tokens="$(influxdb3 show tokens --format jsonl 2>/dev/null)"; then
+      rm -f "$file"
+      old="$(printf '%s' "$tokens" | grep -oE '"name":"meteorhub-[0-9a-f]{12}"' | cut -d'"' -f4 | grep -vx "$name")" || break
+      for each in $old; do
+        if influxdb3 delete token --token-name "$each" --yes >/dev/null; then
+          echo "meteorhub: old token $each deleted"
+        else
+          echo "meteorhub: could not delete the old token $each, trying again" >&2
+        fi
+      done
+    fi
     sleep 3
   done
-  rm -f "$file"
-  grep -o '"name":"meteorhub-[0-9a-f]*"' /tmp/meteorhub-tokens | cut -d'"' -f4 | while read -r old; do
-    [ "$old" = "$name" ] && continue
-    if INFLUXDB3_AUTH_TOKEN="$token" influxdb3 delete token --token-name "$old" --yes >/dev/null; then
-      echo "meteorhub: old token $old deleted"
-    else
-      echo "meteorhub: could not delete the old token $old" >&2
-    fi
-  done
-  rm -f /tmp/meteorhub-tokens
 ) &
 
 unset token

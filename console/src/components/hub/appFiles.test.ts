@@ -38,11 +38,13 @@ describe("app.toml quick fields", () => {
     const changed = setManifestImage(TOML, 1, "two:3");
     expect(manifestImages(changed)).toEqual(["one:1", "two:3"]);
     expect(changed).toContain('image_digest = "sha256:aa"');
+    expect(manifestImages('image = """web:1"""\n')).toEqual([]);
   });
 
   it("counts the packaging revision up", () => {
     expect(nextVersion("2026.12.3-9")).toBe("2026.12.3-10");
     expect(nextVersion("1.0")).toBe("1.0-1");
+    expect(nextVersion("1.0-9007199254740992")).toBe("1.0-9007199254740993");
     expect(nextVersion("2026.12.3-4", true)).toBe("2026.12.3-4-1");
     expect(nextVersion("2026.12.3-4-1")).toBe("2026.12.3-4-2");
   });

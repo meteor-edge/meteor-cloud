@@ -1,7 +1,9 @@
 # What anyone on the local network may do: read the devices, and send them commands.
 # Not zigbee2mqtt/bridge/request: pairing, settings and extensions (code) need the web page's password.
 topic read zigbee2mqtt/#
-topic read homeassistant/#
+# How Home Assistant finds the devices; not what apps write elsewhere under homeassistant/.
+topic read homeassistant/+/+/config
+topic read homeassistant/+/+/+/config
 # Whether this broker is connected to the device's own (open-mqtt.sh looks).
 topic read $SYS/broker/connection/+/state
 # Answers to the web page: a backup holds the Zigbee network's key.
@@ -10,7 +12,7 @@ topic deny zigbee2mqtt/bridge/response/#
 topic deny zigbee2mqtt/bridge/logging
 topic deny zigbee2mqtt/bridge/extensions
 topic deny zigbee2mqtt/bridge/converters
-# <name>/set, <name>/set/<attribute> and <name>/get. A name or an endpoint can add levels.
+# <name>/set, <name>/set/<attribute> and <name>/get. A name or an endpoint can add up to two levels.
 topic write zigbee2mqtt/+/set
 topic write zigbee2mqtt/+/+/set
 topic write zigbee2mqtt/+/+/+/set

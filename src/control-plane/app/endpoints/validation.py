@@ -79,9 +79,13 @@ def app_name_label(value: str, number: int = 1) -> str:
 
     A ``number`` above 1 is added for an app whose own name is taken (``web-shop-2``).
     """
+    return numbered_name(slugify(value.rsplit("/", 1)[-1]) or "app", number)
+
+
+def numbered_name(name: str, number: int) -> str:
+    """``name`` as the user typed it (``plant--room`` too), with ``-<number>`` above 1."""
     suffix = f"-{number}" if number > 1 else ""
-    name = slugify(value.rsplit("/", 1)[-1])[: MAX_APP_NAME_LENGTH - len(suffix)].strip("-")
-    return f"{name or 'app'}{suffix}"
+    return f"{name.lower()[: MAX_APP_NAME_LENGTH - len(suffix)].strip('-')}{suffix}"
 
 
 def app_hostname(name: str, *, device_public_id: str, apps_base_domain: str) -> str:
@@ -122,6 +126,9 @@ def validate_hostname(
             "Use letters, digits and hyphens for the name, not starting or ending with a hyphen "
             f"(at most {MAX_APP_NAME_LENGTH} characters).",
         )
+    if name.startswith("xn--"):
+        # Marks an encoded international name; browsers refuse to open anything else.
+        raise HostnameRejected("invalid", "A name cannot start with 'xn--'.")
     if label in _RESERVED_HOSTS or label in reserved:
         raise HostnameRejected("reserved", f"'{label}' is reserved. Choose another name.")
     if name == label:

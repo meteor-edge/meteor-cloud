@@ -1,6 +1,7 @@
 package landns
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -99,6 +101,23 @@ func TestZoneApexAnswersSOAAndNS(t *testing.T) {
 	ns := unpack(t, s.Answer(ask(t, "lan.example.com.", dnsmessage.TypeNS)))
 	if len(ns.Answers) != 1 || ns.Answers[0].Body.(*dnsmessage.NSResource).NS.String() != "ns1.example.com." {
 		t.Fatalf("NS: %+v", ns)
+	}
+}
+
+func TestTooLongForUDPAsksForTCP(t *testing.T) {
+	s := server()
+	if out := s.Answer(ask(t, "lan.example.com.", dnsmessage.TypeNS)); !bytes.Equal(truncate(out), out) {
+		t.Error("a short reply changed")
+	}
+	long := strings.Repeat(strings.Repeat("a", 60)+".", 3)
+	s.NS = []string{"b." + long + "example.com", "c." + long + "example.net", "d." + long + "example.org"}
+	out := s.Answer(ask(t, "lan.example.com.", dnsmessage.TypeNS))
+	if len(out) <= maxUDP {
+		t.Fatalf("the reply is only %d bytes", len(out))
+	}
+	m := unpack(t, truncate(out))
+	if !m.Truncated || m.ID != 99 || len(m.Questions) != 1 || len(m.Answers) != 0 {
+		t.Errorf("%+v", m)
 	}
 }
 

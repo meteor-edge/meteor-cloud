@@ -37,6 +37,7 @@ from app.endpoints.validation import (
     assert_wireguard_upstream,
     normalize_domain,
     normalize_hostname,
+    numbered_name,
     validate_hostname,
 )
 from app.identity.models import User
@@ -175,7 +176,7 @@ class EndpointService:
         for number in range(1, MAX_SUGGESTION_ATTEMPTS + 1):
             try:
                 candidates.append(
-                    self.validate_device_hostname(self._hostname(device, app_name_label(name, number)), device=device)
+                    self.validate_device_hostname(self._hostname(device, numbered_name(name, number)), device=device)
                 )
             except HostnameRejected:  # Reserved by the site (APPS_RESERVED_NAMES).
                 continue
@@ -522,6 +523,7 @@ class EndpointService:
                 .where(
                     ApplicationEndpoint.enabled.is_(True),
                     DeviceSoftware.sync_status.in_(INSTALLING),
+                    Device.is_enabled.is_(True),
                     Device.last_seen_at >= cutoff,
                 )
             )

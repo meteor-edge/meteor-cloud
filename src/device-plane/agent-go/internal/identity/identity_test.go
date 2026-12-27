@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -610,6 +611,26 @@ func TestSetPublicIDIgnoresTheAnswerOfAReplacedIdentity(t *testing.T) {
 	}
 	if err := src.SetPublicID("dev_1", "k7m2x"); err != nil || src.PublicID() != "k7m2x" {
 		t.Errorf("public id %q, %v", src.PublicID(), err)
+	}
+	// Another device in its place does not take over the name.
+	r.cp.On("POST", routeRegister, fakecp.Created(registered("d-2", "dev_2", nil)))
+	if _, err := r.svc.Register(context.Background(), "reg", ""); err != nil {
+		t.Fatal(err)
+	}
+	if src.PublicID() != "" {
+		t.Errorf("the new device kept %q", src.PublicID())
+	}
+	// Removed by meteorcli config, before the agent noticed: device.json does not come back.
+	for _, f := range []string{r.p.DeviceTokenFile(), r.p.DeviceFile()} {
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := src.SetPublicID("dev_2", "z9y8x"); err != nil || src.PublicID() != "" {
+		t.Errorf("stored for a removed identity: %q, %v", src.PublicID(), err)
+	}
+	if _, err := os.Stat(r.p.DeviceFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("device.json came back: %v", err)
 	}
 }
 

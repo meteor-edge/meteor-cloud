@@ -20,7 +20,10 @@ export function installState(
   item: HubInstalledApp,
   now: number,
 ): { label: string; detail?: string } {
-  if (item.stopped_by_user) return { label: "Stopped" };
+  // Someone stopped the app; a newer order (an update, removing it) goes before that.
+  if (item.stopped_by_user && !isInstalling(item) && item.sync_status !== "uninstalling") {
+    return { label: "Stopped" };
+  }
   if (item.sync_status === "in_sync") return { label: HEALTH[item.health] ?? "Starting" };
   if (!isInstalling(item)) return { label: DONE[item.sync_status] ?? item.sync_status };
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { listDeviceGroups, listDevices } from "@/api/fleet";
@@ -23,6 +23,9 @@ type Props = {
 export function HubDevicePicker({ token, organizationId, selected, onChange }: Props) {
   const [problem, setProblem] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // What is chosen now: it can change while a group loads.
+  const chosenNow = useRef(selected);
+  chosenNow.current = selected;
 
   const groups = useQuery({
     queryKey: ["device-groups", organizationId, token],
@@ -47,9 +50,10 @@ export function HubDevicePicker({ token, organizationId, selected, onChange }: P
     if (!groupId) return;
     setAdding(true);
     try {
-      const found: HubTarget[] = [];
+      const found = new Map<string, HubTarget>();
+      let total = 0;
       // The device list gives 100 a page; a group bigger than one install is refused by choose().
-      for (let page = 1; found.length <= MAX_TARGETS; page += 1) {
+      for (let page = 1; found.size <= MAX_TARGETS; page += 1) {
         const result = await listDevices(token, organizationId, {
           device_group_id: groupId,
           page,
@@ -57,13 +61,18 @@ export function HubDevicePicker({ token, organizationId, selected, onChange }: P
           sort: "name",
           order: "asc",
         });
-        found.push(...result.items.map((item) => ({ id: item.id, name: item.name })));
-        if (found.length >= result.total || result.items.length === 0) break;
+        for (const { id, name } of result.items) found.set(id, { id, name });
+        total = result.total;
+        if (page * 100 >= total || result.items.length === 0) break;
       }
-      if (found.length === 0) setProblem("That group has no devices.");
-      else {
-        const chosen = new Set(selected.map((target) => target.id));
-        choose([...selected, ...found.filter((target) => !chosen.has(target.id))]);
+      if (total === 0) setProblem("That group has no devices.");
+      else if (found.size < total && found.size <= MAX_TARGETS) {
+        // Renamed or added devices move between pages: one may be missing.
+        setProblem("The group changed while it was loading. Add it again.");
+      } else {
+        const now = chosenNow.current;
+        const chosen = new Set(now.map((target) => target.id));
+        choose([...now, ...[...found.values()].filter((target) => !chosen.has(target.id))]);
       }
     } catch {
       setProblem("The group's devices could not be loaded.");

@@ -26,6 +26,8 @@ from app.hub.catalog import LOCAL_BUS_NETWORK, PLATFORM_PREFIX, FormField, HubAp
 # For an app whose app.toml has no health_check: up within 3 minutes, then 30 s without a break.
 DEFAULT_HEALTH_CHECK = HealthCheck(timeout_seconds=180, stable_seconds=30, rollback=True)
 
+# What bcrypt reads of a password.
+BCRYPT_BYTES = 72
 _PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
@@ -59,8 +61,23 @@ def visible(show_if: dict[str, str], selects: dict[str, Any]) -> bool:
 
 
 def selected(app: HubApp, raw: dict[str, Any]) -> dict[str, Any]:
-    """The value of every select (given or default), which show_if looks at."""
-    return {f.name: raw.get(f.name) or f.default for f in app.form if f.type == "select"}
+    """The value of every select, which show_if looks at. A hidden one counts as its default: it is
+    not kept with the app, so the next update would see the default too."""
+    selects = {f.name: f for f in app.form if f.type == "select"}
+    chosen: dict[str, Any] = {}
+
+    def resolve(f: FormField) -> None:
+        if f.name in chosen:
+            return
+        chosen[f.name] = f.default  # also ends a circle of show_if, in an app published before it was refused
+        for name in f.show_if:
+            resolve(selects[name])
+        if visible(f.show_if, chosen):
+            chosen[f.name] = raw.get(f.name) or f.default
+
+    for f in selects.values():
+        resolve(f)
+    return chosen
 
 
 def _number(field_name: str, raw: Any, *, integer: bool, low: float | None, high: float | None) -> int | float:
@@ -91,11 +108,11 @@ def _string(
     value = raw.strip()
     if len(value) > max_length:
         raise FormError(field_name, f"must be at most {max_length} characters")
-    # Apps hash passwords with bcrypt and the like, which count bytes, not characters.
-    if password and len(value.encode()) > max_length:
+    # bcrypt reads 72 bytes, not characters. Apps with a longer limit hash in another way.
+    if password and max_length <= BCRYPT_BYTES and len(value.encode()) > max_length:
         raise FormError(field_name, f"must be at most {max_length} bytes (accents and emoji take more than one)")
-    if any(ord(char) < 32 for char in value):
-        raise FormError(field_name, "must be one line")
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise FormError(field_name, "must be one line, without control characters")
     if pattern and value and not re.fullmatch(pattern, value):
         raise FormError(field_name, "has an invalid format")
     return value
@@ -250,6 +267,11 @@ def _substitute(text: str, values: dict[str, Any], platform: dict[str, str], enc
     return _PLACEHOLDER.sub(replace, text)
 
 
+def _environment(text: str, values: dict[str, Any], platform: dict[str, str]) -> str:
+    # "$$" is Compose's plain "$", so the "${name}" of "$${name}" is no placeholder.
+    return "$$".join(_substitute(part, values, platform, _env_value) for part in text.split("$$"))
+
+
 def _env_value(value: Any) -> str:
     # "$" doubled: Compose must not expand a typed "${NAME}" into a secret or host value.
     return (value if isinstance(value, str) else json.dumps(value)).replace("$", "$$")
@@ -342,14 +364,10 @@ def render(
         if variant is not None and variant.image is not None and variant.image.service == service.name:
             item["image"] = f"{service.image.rsplit(':', 1)[0]}:{variant.image.tag}"
             item["image_digest"] = variant.image.digest
-        environment = {
-            name: _substitute(value, values, platform, _env_value) for name, value in service.environment.items()
-        }
+        environment = {name: _environment(value, values, platform) for name, value in service.environment.items()}
         if variant is not None:
             overrides = variant.environment.get(service.name, {})
-            environment |= {
-                name: _substitute(value, values, platform, _env_value) for name, value in overrides.items()
-            }
+            environment |= {name: _environment(value, values, platform) for name, value in overrides.items()}
         for name in service.secret_env:
             environment[name] = "${" + name + "}"
             secret_env.add(name)

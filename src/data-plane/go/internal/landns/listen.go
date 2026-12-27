@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // tcpIdle bounds how long a TCP client may keep a connection without asking.
@@ -32,10 +34,31 @@ func (s *Server) ServeUDP(ctx context.Context, pc net.PacketConn, log *slog.Logg
 		if !s.Limit.Allow(from) {
 			continue
 		}
-		if out := s.Answer(buf[:n]); out != nil {
+		if out := truncate(s.Answer(buf[:n])); out != nil {
 			_, _ = pc.WriteTo(out, from)
 		}
 	}
+}
+
+// maxUDP is what every client takes in one UDP message (RFC 1035).
+const maxUDP = 512
+
+// truncate empties a reply too long for UDP and says so, which makes the client ask over TCP.
+func truncate(out []byte) []byte {
+	if len(out) <= maxUDP {
+		return out
+	}
+	var m dnsmessage.Message
+	if m.Unpack(out) != nil {
+		return nil
+	}
+	m.Truncated = true
+	m.Answers, m.Authorities, m.Additionals = nil, nil, nil
+	short, err := m.Pack()
+	if err != nil {
+		return nil
+	}
+	return short
 }
 
 // ServeTCP answers on l until ctx ends (RFC 7766: length-prefixed messages).

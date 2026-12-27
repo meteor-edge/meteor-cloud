@@ -104,6 +104,16 @@ function ConfirmDialog({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       onKeyDown={(event) => {
         if (event.key === "Escape" && !busy) onClose();
+        if (event.key !== "Tab") return;
+        // Tab stays inside: from the last control to the first, and back.
+        const controls = [
+          ...event.currentTarget.querySelectorAll<HTMLElement>("a[href], input, button"),
+        ].filter((control) => !control.matches(":disabled"));
+        const [from, to] = event.shiftKey ? [0, -1] : [-1, 0];
+        if (document.activeElement === controls.at(from)) {
+          event.preventDefault();
+          controls.at(to)?.focus();
+        }
       }}
     >
       <div
@@ -157,8 +167,11 @@ export function InstalledHubApps({
   const [notice, setNotice] = useState<string | null>(null);
   const titles = Object.fromEntries(apps.map((app) => [app.slug, app.title]));
   const hidden = new Set(apps.filter((app) => app.hidden).map((app) => app.slug));
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
+  const refresh = () => {
+    // The platform admin's list counts the devices of each app.
+    void queryClient.invalidateQueries({ queryKey: ["hub-published"] });
+    return queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
+  };
 
   const update = useMutation({
     mutationFn: (item: HubInstalledApp) =>
@@ -171,7 +184,7 @@ export function InstalledHubApps({
   });
   const rollback = useMutation({
     mutationFn: (item: HubInstalledApp) =>
-      rollbackHubApp(token, organizationId, item.device_id, item.app),
+      rollbackHubApp(token, organizationId, item.device_id, item.app, item.deployment_id),
     onSuccess: (result, item) => {
       setGoingBack(null);
       setNotice(`Putting ${item.title} ${result.version} back on ${item.device_name}.`);
@@ -180,6 +193,7 @@ export function InstalledHubApps({
     onError: (error) => {
       setGoingBack(null);
       setNotice(message(error, "The rollback failed."));
+      void refresh();
     },
   });
   const uninstall = useMutation({

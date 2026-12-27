@@ -11,6 +11,9 @@ import {
 } from "@/api/hub";
 import { Button } from "@/components/ui/button";
 
+/** With the slug: two apps may have the same title. */
+const appLabel = (app: HubApp) => `${app.title} ${app.version} (${app.slug})`;
+
 /** For platform admins: three ways to publish an app, and the apps published on this installation. */
 export function PublishedHubApps({
   token,
@@ -49,9 +52,13 @@ export function PublishedHubApps({
     onError,
   });
   const remove = useMutation({
-    mutationFn: (slug: string) => removePublishedHubApp(token, slug),
+    mutationFn: ({ slug, version }: { slug: string; version: string }) =>
+      removePublishedHubApp(token, slug, version),
     onSuccess: refresh,
-    onError,
+    onError: (err) => {
+      refresh(); // refused when another version was published since: show that one
+      onError(err);
+    },
   });
 
   return (
@@ -76,21 +83,22 @@ export function PublishedHubApps({
             New version of an app
           </label>
           <p className="text-muted-foreground">See and edit its files, also of built-in apps.</p>
-          <select
+          <input
             id="edit-app"
+            list="edit-app-names"
+            autoComplete="off"
+            placeholder="Search apps"
             className="h-8 w-full rounded-md border border-border bg-background px-2"
-            value=""
-            onChange={(event) => navigate(`${hub}/${event.target.value}/edit`)}
-          >
-            <option value="" disabled>
-              Choose an app
-            </option>
+            onChange={(event) => {
+              const app = apps.find((a) => appLabel(a) === event.target.value);
+              if (app) navigate(`${hub}/${app.slug}/edit`);
+            }}
+          />
+          <datalist id="edit-app-names">
             {apps.map((app) => (
-              <option key={app.slug} value={app.slug}>
-                {app.title} {app.version}
-              </option>
+              <option key={app.slug} value={appLabel(app)} />
             ))}
-          </select>
+          </datalist>
         </div>
         <div className="space-y-2 rounded-md border border-border p-3 text-sm">
           <p className="font-medium">Upload a zip</p>
@@ -125,6 +133,14 @@ export function PublishedHubApps({
           className="whitespace-pre-wrap rounded-md bg-ember px-2 py-1 text-sm text-midnight"
         >
           {error}
+        </p>
+      )}
+      {published.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not load the published apps: {published.error.message}{" "}
+          <button type="button" className="underline" onClick={() => void published.refetch()}>
+            Try again
+          </button>
         </p>
       )}
       {published.data && published.data.length > 0 ? (
@@ -165,7 +181,7 @@ export function PublishedHubApps({
                   title={
                     app.installed_on > 0 && !app.builtin ? "Still installed on devices" : undefined
                   }
-                  onClick={() => remove.mutate(app.slug)}
+                  onClick={() => remove.mutate(app)}
                 >
                   {app.builtin ? "Use built-in version" : "Remove"}
                 </Button>

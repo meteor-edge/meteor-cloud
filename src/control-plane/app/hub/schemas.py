@@ -106,6 +106,8 @@ class HubInstallResponse(BaseModel):
     device_id: uuid.UUID
     # The required apps first (the local broker, the bridge), then the app itself.
     steps: list[HubInstallStep]
+    # The app's web address, when it has one.
+    url: str | None = None
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -161,6 +163,12 @@ class HubUninstallRequest(BaseModel):
 
     # Also delete the app's volumes (its data) on the device.
     delete_data: bool = False
+
+
+class HubRollbackRequest(BaseModel):
+    # The deployment the user saw in the list (``HubInstalledApp.deployment_id``): when the app got
+    # another one since, nothing is rolled back (409 hub_app_changed).
+    deployment_id: uuid.UUID | None = None
 
 
 class HubRollbackResponse(BaseModel):

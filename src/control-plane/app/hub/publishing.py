@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import tempfile
+import tomllib
 from base64 import b64decode, b64encode
 from collections.abc import Callable
 from datetime import datetime
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.artifacts.image_digest import DigestResolutionError, resolve_image_digest
@@ -24,9 +25,9 @@ from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, Va
 from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware, SoftwareSyncStatus
 from app.hub.archive import MAX_ARCHIVE_BYTES, MAX_FILES, check_files, pack, pack_zip, read_archive, read_folder
-from app.hub.catalog import CatalogError, HubApp, catalog
+from app.hub.catalog import CatalogError, HubApp, catalog, local_bus_users
 from app.hub.drafts import HubAppDraft, draft_files
-from app.hub.models import HubPublishedApp
+from app.hub.models import HubLocalLogin, HubPublishedApp
 from app.hub.published import Entry, HubCatalog, check_upload, manifest_of, version_key
 from app.identity.models import User
 from app.ports.registry import RegistryUnavailableError
@@ -55,7 +56,7 @@ class PublishedAppUpdate(BaseModel):
 class AppFile(BaseModel):
     """One file of an app: ``text``, or ``base64`` when it is not UTF-8."""
 
-    path: str = Field(min_length=1, max_length=300)
+    path: str = Field(min_length=1)  # check_files has the limits, also for uploaded archives
     text: str | None = None
     base64: str | None = None
 
@@ -96,8 +97,7 @@ def pin_images(text: str, manifest: dict[str, Any], previous: HubApp | None, loo
     before = {(s.image, s.image_digest) for s in previous.stack.services} if previous is not None else set()
     old_digests = {digest for _, digest in before}
     blocks = re.split(r"(?m)^(?=[ \t]*\[\[[ \t]*stack\.services[ \t]*\]\])", text)
-    if len(blocks) != len(services) + 1:
-        return text  # written another way: its digests are its author's to keep
+    looked_up: dict[int, str] = {}
     for number, service in enumerate(services, start=1):
         image, digest = service.get("image"), service.get("image_digest")
         if not isinstance(image, str) or not isinstance(digest, str | None) or service.get("platform_image"):
@@ -117,10 +117,22 @@ def pin_images(text: str, manifest: dict[str, Any], previous: HubApp | None, loo
                 f"image_digest is not the one of {image}, which is {found}. "
                 "Delete the image_digest line to have it looked up."
             )
+        looked_up[number] = found
+        if len(blocks) != len(services) + 1:
+            continue  # written another way: refused below
         line = f'image_digest = "{found}"'
         block = re.sub(r"(?m)^[ \t]*image_digest[ \t]*=.*\n?", "", blocks[number], count=1)
         blocks[number] = re.sub(r"(?m)^([ \t]*image[ \t]*=.*)$", rf"\g<1>\n{line}", block, count=1)
-    return "".join(blocks)
+    text = "".join(blocks)
+    try:
+        pinned = tomllib.loads(text)["stack"]["services"]
+    except tomllib.TOMLDecodeError:
+        pinned = services  # the image is written over several lines
+    for number, found in looked_up.items():
+        service = pinned[number - 1]
+        if service.get("image_digest") != found:
+            raise CatalogError(f'write image_digest = "{found}" for the image {service["image"]} in app.toml.')
+    return text
 
 
 class HubPublishing:
@@ -172,6 +184,8 @@ class HubPublishing:
     def publish(self, actor: User, files: dict[str, bytes]) -> PublishedAppResponse:
         """Add an app, or a new version of one (shipped ones too): checked like the shipped catalog."""
         self._require(actor)
+        # One publish at a time, so versions and broker logins are checked against what is there on commit.
+        self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended("hub-publish", 0))))
         entries = HubCatalog(self.session).entries
         others = {slug: entry.app for slug, entry in entries.items() if entry.published}
         with tempfile.TemporaryDirectory() as scratch:
@@ -234,10 +248,16 @@ class HubPublishing:
             self.session.commit()
         return self._response(row)
 
-    def remove(self, actor: User, slug: str) -> None:
-        """Only when no device of any organization should run it; unlist it first otherwise."""
+    def remove(self, actor: User, slug: str, version: str | None = None) -> None:
+        """Only when no device of any organization should run it; unlist it first otherwise.
+        ``version`` is the one the admin saw: a newer one published since is not removed."""
         self._require(actor)
-        row = self._row(slug)
+        # Waits for installs that hold the row (HubService._hold_published), then counts them too.
+        row = self._row(slug, for_update=True)
+        if version is not None and version != row.version:
+            raise ConflictError(
+                "hub_app_changed", f"{row.title} {row.version} was published in the meantime. Look at it again first."
+            )
         installed = self._installed_on(slug)
         # A shipped app goes back to the version MeteorCloud has, so devices keep an app they can manage.
         if installed and slug not in catalog():
@@ -253,6 +273,11 @@ class HubPublishing:
             resource_id=row.id,
             metadata={"slug": slug, "version": row.version},
         )
+        apps = HubCatalog(self.session).apps
+        login = apps.pop(slug).local_bus if slug in apps and slug not in catalog() else None
+        if login is not None and login.user not in local_bus_users(apps):
+            # Another app may take the login's name later: it gets a password of its own.
+            self.session.execute(delete(HubLocalLogin).where(HubLocalLogin.username == login.user))
         self.session.delete(row)
         self.session.commit()
 
@@ -277,8 +302,9 @@ class HubPublishing:
             raise NotFoundError("hub_app_not_found", f"No MeteorHub app {slug}.")
         return entry
 
-    def _row(self, slug: str) -> HubPublishedApp:
-        row = self.session.scalar(select(HubPublishedApp).where(HubPublishedApp.slug == slug))
+    def _row(self, slug: str, *, for_update: bool = False) -> HubPublishedApp:
+        statement = select(HubPublishedApp).where(HubPublishedApp.slug == slug)
+        row = self.session.scalar(statement.with_for_update() if for_update else statement)
         if row is None:
             hint = " It comes with MeteorCloud and has no version published here." if slug in catalog() else ""
             raise NotFoundError("hub_app_not_found", f"No published MeteorHub app {slug}.{hint}")

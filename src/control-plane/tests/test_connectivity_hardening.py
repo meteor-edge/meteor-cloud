@@ -623,7 +623,10 @@ def test_unreachable_app_addresses_get_the_error_page(client: TestClient, db_ses
     db_session.commit()
     off = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]
     assert off["routers"][name]["middlewares"] == ["app-unavailable-page"]
+    device.last_seen_at = datetime.now(UTC)
+    db_session.commit()
 
+    # Nor does one that was turned off here a moment ago.
     client.post(f"/api/v1/organizations/{org.id}/devices/{reg['device_id']}/disable", headers=headers)
     down = client.get("/internal/routing/traefik", headers=ROUTING).json()["http"]
     assert down["routers"][name]["service"] == "app-unavailable"

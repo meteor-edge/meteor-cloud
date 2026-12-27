@@ -125,8 +125,12 @@ func cached(path, expected string) bool {
 
 // progress sends a heartbeat that carries only an "updating" report, so the
 // console shows where an install is. It is best
-// effort: the final result goes through the outbox.
+// effort: the final result goes through the outbox. Nothing more is sent with a
+// token the server refused.
 func (c *cycle) progress(ctx context.Context, rep report) {
+	if c.refused {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, progressTimeout)
 	defer cancel()
 	body, _ := jsonRaw(rep)
