@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { NavLink, Outlet, useMatch } from "react-router-dom";
+import { Outlet, useMatch } from "react-router-dom";
 
 import { PanelBoundary } from "@/components/assistant/PanelBoundary";
 import { useAssistantStatus } from "@/components/assistant/useAssistantStatus";
@@ -55,14 +55,6 @@ export function AppLayout() {
               >
                 Documentation
               </a>
-              <NavLink
-                to="/health"
-                className={({ isActive }) =>
-                  cn("text-link hover:underline", isActive && "text-foreground")
-                }
-              >
-                System health
-              </NavLink>
             </div>
           </div>
         </footer>
