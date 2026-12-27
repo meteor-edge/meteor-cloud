@@ -22,6 +22,7 @@ import { SoftwareHealth } from "@/components/fleet/SoftwareHealth";
 import { SoftwareOverview } from "@/components/fleet/SoftwareOverview";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
@@ -142,13 +143,15 @@ export function SoftwareDetailPage() {
             onClick={() => void refresh()}
           />
         </div>
-        <p className="text-sm text-muted-foreground">
-          {softwareQuery.isError
-            ? softwareQuery.error instanceof ApiError
+        {softwareQuery.isError ? (
+          <p className="text-sm text-muted-foreground">
+            {softwareQuery.error instanceof ApiError
               ? softwareQuery.error.message
-              : "Could not load this software."
-            : "Loading software…"}
-        </p>
+              : "Could not load this software."}
+          </p>
+        ) : (
+          <Loading label="Loading software…" />
+        )}
       </div>
     );
   }

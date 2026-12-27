@@ -32,7 +32,7 @@ func stores(t *testing.T) map[string]Store {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := p.pool.Exec(ctx, `TRUNCATE rules.rule_state, rules.device_cursor, rules.rule_timers, rules.action_outbox, rules.action_dead_letters`); err != nil {
+		if _, err := p.pool.Exec(ctx, `TRUNCATE rules.rule_state, rules.device_cursor, rules.rule_timers, rules.action_outbox, rules.action_dead_letters, rules.rule_members`); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(p.Close)
@@ -147,6 +147,51 @@ func TestStoreContract(t *testing.T) {
 			}
 			if err := s.Ping(ctx); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestMembers(t *testing.T) {
+	for name, s := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			m := func(source, device string, value float64, at time.Duration) Member {
+				return Member{RuleID: "r1", Source: source, DeviceID: device, OrgID: "org", Field: "kw", Value: value, At: t0.Add(at)}
+			}
+			values := func(source string) map[string]float64 {
+				t.Helper()
+				all, err := s.LoadMembers(context.Background(), "r1", source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := map[string]float64{}
+				for _, v := range all {
+					out[v.DeviceID] = v.Value
+				}
+				return out
+			}
+			for _, b := range []*Batch{
+				{Members: []Member{m("a", "d1", 1, time.Minute), m("a", "d2", 2, 0), m("b", "d1", 9, time.Minute)}},
+				{Members: []Member{m("a", "d1", 5, 0)}}, // late: the newer value stays
+			} {
+				if err := commit(t, s, b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if a, b := values("a"), values("b"); a["d1"] != 1 || a["d2"] != 2 || len(b) != 1 || b["d1"] != 9 {
+				t.Fatalf("a %v, b %v", a, b)
+			}
+			if err := commit(t, s, &Batch{MembersClear: []MemberClear{{RuleID: "r1", Before: t0.Add(time.Second)}}}); err != nil {
+				t.Fatal(err)
+			}
+			if a := values("a"); len(a) != 1 || a["d1"] != 1 {
+				t.Fatalf("only older ones go: %v", a)
+			}
+			if err := commit(t, s, &Batch{MembersClear: []MemberClear{{RuleID: "r1"}}}); err != nil {
+				t.Fatal(err)
+			}
+			if a, b := values("a"), values("b"); len(a)+len(b) != 0 {
+				t.Fatalf("left: %v %v", a, b)
 			}
 		})
 	}
