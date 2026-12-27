@@ -39,7 +39,7 @@ WorkloadHealth = Literal["healthy", "unhealthy", "stopped", "unknown"]
 
 # The data plane reads at most 16 metrics per query: CPU and memory of 8 containers.
 MAX_CHARTED = 8
-_METRIC = re.compile(r"^[A-Za-z0-9_.:-]{1,50}$")
+_METRIC = re.compile(r"^[A-Za-z0-9_.:~-]{1,50}$")
 
 
 class HealthSegment(BaseModel):

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import { listDevices, type DeviceListParams } from "@/api/fleet";
 import { StatusBadge } from "@/components/fleet/StatusBadge";
+import { LoadingRow } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { formatRelativeTime } from "@/lib/utils";
@@ -55,13 +56,7 @@ export function DeviceListTable({
             </tr>
           </thead>
           <tbody>
-            {devicesQuery.isLoading && (
-              <tr>
-                <td className="px-4 py-6 text-center text-muted-foreground" colSpan={4}>
-                  Loading devices…
-                </td>
-              </tr>
-            )}
+            {devicesQuery.isLoading && <LoadingRow colSpan={4} label="Loading devices…" />}
             {devicesQuery.isError && (
               <tr>
                 <td className="px-4 py-6 text-center text-muted-foreground" colSpan={4}>

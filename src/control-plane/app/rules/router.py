@@ -11,7 +11,7 @@ from fastapi import APIRouter, Query
 from app.core.config import get_settings
 from app.identity.dependencies import CurrentUser
 from app.rules.definition import stream_warnings
-from app.rules.dependencies import RuleSvc
+from app.rules.dependencies import RuleCheckerDep, RuleSvc
 from app.rules.models import Alert, AlertSilence, Rule, RuleVersion
 from app.rules.schemas import (
     AlertDetail,
@@ -29,6 +29,8 @@ from app.rules.schemas import (
     LiveResult,
     MetricResponse,
     ProblemResponse,
+    RuleCheck,
+    RuleCheckRequest,
     RuleResponse,
     RuleTestRequest,
     RuleVersionResponse,
@@ -113,6 +115,14 @@ def preview_devices(
 ) -> DevicePreview:
     """Devices the definition's scope selects now (first 200, with the total)."""
     return service.preview_devices(actor=current_user, organization_id=organization_id, definition=payload.definition)
+
+
+@router.post("/rules/check", response_model=RuleCheck)
+def check_rule(
+    organization_id: uuid.UUID, current_user: CurrentUser, checker: RuleCheckerDep, payload: RuleCheckRequest
+) -> RuleCheck:
+    """Compare a rule being written with what its devices report now. Nothing is stored."""
+    return checker.check(actor=current_user, organization_id=organization_id, request=payload)
 
 
 @router.post("/rules/test")

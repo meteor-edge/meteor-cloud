@@ -132,6 +132,10 @@ func TestClickHouseAppMetrics(t *testing.T) {
 	if strings.Join(energy.Fields, ",") != "charging,soc_percent,phases.l1" || energy.ApplicationID != appA {
 		t.Fatalf("energy fields: %+v", energy)
 	}
+	if l := energy.Latest; len(l) != 3 || l[0].Value != 0 || l[1].Value != 90 || l[2].Value != 230 ||
+		!l[1].At.Equal(base.Add(30*time.Second)) || !l[2].At.Equal(base) {
+		t.Fatalf("energy newest values: %+v", l)
+	}
 	if f := byKey["solar/energy.metrics"].Fields; len(f) != 1 || f[0] != "soc_percent" {
 		t.Fatalf("solar: %+v", f)
 	}
@@ -167,13 +171,15 @@ func TestClickHouseAppStreamsCaps(t *testing.T) {
 		batch = append(batch, appEvent(org, dev, app, "a", fmt.Sprintf("s%d", i), fmt.Sprintf("s%02d.x", i),
 			base.Add(time.Duration(i)*time.Second), `{"v":1}`))
 	}
-	wide := map[string]int{}
-	for i := 0; i < AppStreamFieldsMax+5; i++ {
-		wide[fmt.Sprintf("f%02d", i)] = i
+	// The widest stream is also the most recent. One event holds only some of its fields.
+	for from := 0; from < AppStreamFieldsMax+5; from += AppMetricsMaxFields {
+		wide := map[string]int{}
+		for i := from; i < min(from+AppMetricsMaxFields, AppStreamFieldsMax+5); i++ {
+			wide[fmt.Sprintf("f%03d", i)] = i
+		}
+		raw, _ := json.Marshal(wide)
+		batch = append(batch, appEvent(org, dev, app, "a", fmt.Sprintf("w%d", from), "wide.x", base.Add(time.Minute), string(raw)))
 	}
-	raw, _ := json.Marshal(wide)
-	// The widest stream is also the most recent.
-	batch = append(batch, appEvent(org, dev, app, "a", "w", "wide.x", base.Add(time.Minute), string(raw)))
 	if _, err := ch.InsertEvents(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +191,7 @@ func TestClickHouseAppStreamsCaps(t *testing.T) {
 		t.Fatalf("streams: %d more %d", len(res.Streams), res.MoreStreams)
 	}
 	w := res.Streams[0]
-	if w.Stream != "wide.x" || len(w.Fields) != AppStreamFieldsMax || w.MoreFields != 5 || w.Fields[0] != "f00" {
+	if w.Stream != "wide.x" || len(w.Fields) != AppStreamFieldsMax || w.MoreFields != 5 || w.Fields[0] != "f000" {
 		t.Fatalf("wide: %+v", w)
 	}
 	// The oldest streams are the ones left out.

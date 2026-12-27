@@ -937,6 +937,9 @@ func TestInternalDeviceMetrics(t *testing.T) {
 	if s := body["series"].([]any); len(s) != 1 || s[0].(map[string]any)["points"].([]any)[0].(map[string]any)["avg"] != float64(70) {
 		t.Fatalf("named metric keeps the first disk sample of the day: %v", body)
 	}
+	if code, body := e.internal("GET", path+"?names=app.long~1a2b3c4d.cpu", internalTok, nil); code != 200 {
+		t.Fatalf("the agent shortens long container names with a ~: %d %v", code, body)
+	}
 	for _, q := range []string{"?names=bad%20name", "?bucket=1500ms", "?start=yesterday",
 		"?start=2026-11-14T10:00:00Z&end=2026-11-14T09:00:00Z", "?start=2026-01-01T00:00:00Z&end=2026-11-01T00:00:00Z&bucket=1m"} {
 		if code, _ := e.internal("GET", path+q, internalTok, nil); code != 400 {
@@ -1113,5 +1116,157 @@ func TestInternalAppMetricsValidationAndPostgresStore(t *testing.T) {
 	}
 	if code, _ := e.internal("GET", "/internal/v1/organizations/"+orgA+"/devices/nope/app-streams", internalTok, nil); code != 400 {
 		t.Fatalf("device must be a UUID: %d", code)
+	}
+}
+
+func TestInternalMetricCatalogValidation(t *testing.T) {
+	e := newEnv(t, nil)
+	path := "/internal/v1/organizations/" + orgA + "/metrics/catalog"
+	if code, _ := e.internal("POST", path, "wrong", map[string]any{}); code != 401 {
+		t.Fatalf("wrong token: %d", code)
+	}
+	if code, body := e.internal("POST", path, internalTok, map[string]any{}); code != 501 {
+		t.Fatalf("a store without the catalog: %d %v", code, body)
+	}
+	tooMany := make([]string, maxMetricsDevices+1)
+	for i := range tooMany {
+		tooMany[i] = dev1
+	}
+	for name, body := range map[string]map[string]any{
+		"device id": {"device_ids": []string{"nope"}},
+		"devices":   {"device_ids": tooMany},
+		"since":     {"since": "yesterday"},
+		"search":    {"search": strings.Repeat("x", 201)},
+		"source":    {"source": "cloud"},
+		"app":       {"application_id": "nope"},
+	} {
+		if code, _ := e.internal("POST", path, internalTok, body); code != 400 {
+			t.Fatalf("%s must be refused: %d", name, code)
+		}
+	}
+	if code, _ := e.internal("POST", path, internalTok, map[string]any{"search": strings.Repeat("温", 200)}); code != 501 {
+		t.Fatalf("200 characters are fine in any script: %d", code)
+	}
+	if code, _ := e.internal("POST", "/internal/v1/organizations/nope/metrics/catalog", internalTok, map[string]any{}); code != 400 {
+		t.Fatalf("org must be a UUID: %d", code)
+	}
+}
+
+func TestInternalMetricQueryValidation(t *testing.T) {
+	e := newEnv(t, nil)
+	base := "/internal/v1/organizations/" + orgA + "/metrics/"
+	app := "eeeeeeee-0000-0000-0000-000000000001"
+	cpu := map[string]any{"source": "device", "name": "cpu_percent"}
+	rpm := map[string]any{"source": "app", "application_id": app, "stream": "press.metrics", "name": "rpm"}
+	since := "2026-12-01T00:00:00Z"
+	request := func(change map[string]any) map[string]any {
+		body := map[string]any{"device_ids": []string{dev1}, "metrics": []any{cpu, rpm},
+			"start": "2026-12-01T00:00:00Z", "end": "2026-12-01T06:00:00Z", "bucket": "5m", "since": since}
+		for k, v := range change {
+			body[k] = v
+		}
+		return body
+	}
+	for _, path := range []string{"query", "latest", "window"} {
+		if path == "window" {
+			since = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+		}
+		if code, _ := e.internal("POST", base+path, "wrong", request(nil)); code != 401 {
+			t.Fatalf("%s, wrong token: %d", path, code)
+		}
+		if code, body := e.internal("POST", base+path, internalTok, request(nil)); code != 501 {
+			t.Fatalf("%s, a store without metric tables: %d %v", path, code, body)
+		}
+		for name, change := range map[string]map[string]any{
+			"device id":       {"device_ids": []string{"nope"}},
+			"no metrics":      {"metrics": []any{}},
+			"too many":        {"metrics": []any{cpu, cpu, cpu, cpu, cpu, cpu, cpu, cpu, cpu}},
+			"source":          {"metrics": []any{map[string]any{"source": "x", "name": "a"}}},
+			"device + app":    {"metrics": []any{map[string]any{"source": "device", "application_id": app, "name": "a"}}},
+			"snapshot marker": {"metrics": []any{map[string]any{"source": "device", "name": "_snapshot"}}},
+			"platform stream": {"metrics": []any{map[string]any{"source": "app", "application_id": app, "stream": "meteor.device.metrics", "name": "a"}}},
+			"field":           {"metrics": []any{map[string]any{"source": "app", "application_id": app, "stream": "a.b", "name": "a.b.c"}}},
+			"app id":          {"metrics": []any{map[string]any{"source": "app", "application_id": "x", "stream": "a.b", "name": "a"}}},
+		} {
+			if code, _ := e.internal("POST", base+path, internalTok, request(change)); code != 400 {
+				t.Fatalf("%s, %s must be refused: %d", path, name, code)
+			}
+		}
+	}
+	many := make([]string, 11)
+	for i := range many {
+		many[i] = fmt.Sprintf("dddddddd-0000-0000-0000-%012d", i)
+	}
+	for name, change := range map[string]map[string]any{
+		"series":  {"device_ids": many},
+		"buckets": {"start": "2026-01-01T00:00:00Z", "bucket": "1m"},
+		"window":  {"end": "2026-11-01T00:00:00Z"},
+		"start":   {"start": ""},
+		"bucket":  {"bucket": "1500ms"},
+	} {
+		if code, _ := e.internal("POST", base+"query", internalTok, request(change)); code != 400 {
+			t.Fatalf("query, %s must be refused: %d", name, code)
+		}
+	}
+	// The test limit is 100 buckets.
+	for start, want := range map[string]int{"2026-12-01T04:20:00Z": 501, "2026-12-01T04:19:59Z": 400} {
+		if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"start": start, "bucket": "1m"})); code != want {
+			t.Fatalf("minutes from %s: %d, want %d", start, code, want)
+		}
+	}
+	if code, _ := e.internal("POST", base+"query", internalTok, request(map[string]any{"device_ids": many, "combine": true})); code != 501 {
+		t.Fatalf("combined series are not limited by the number of devices: %d", code)
+	}
+	since = "2026-12-01T00:00:00Z"
+	if code, _ := e.internal("POST", base+"window", internalTok, request(map[string]any{"since": time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339)})); code != 400 {
+		t.Fatalf("a window is at most a day: %d", code)
+	}
+	if code, _ := e.internal("POST", base+"latest", internalTok, request(map[string]any{"since": "yesterday"})); code != 400 {
+		t.Fatalf("since must be a time: %d", code)
+	}
+	for until, want := range map[string]int{"2026-12-02T00:00:00Z": 501, "2026-12-01T00:00:00Z": 400, "soon": 400} {
+		if code, _ := e.internal("POST", base+"latest", internalTok, request(map[string]any{"until": until})); code != want {
+			t.Fatalf("until %s: %d, want %d", until, code, want)
+		}
+	}
+}
+
+func TestMetricRetention(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.Retention = storage.Retention{MetricsDays: 30, Metrics1hDays: 730, AppDays: 90} })
+	path := "/internal/v1/metrics/retention"
+	if code, _ := e.internal("GET", path, "wrong", nil); code != 401 {
+		t.Fatalf("wrong token: %d", code)
+	}
+	code, body := e.internal("GET", path, internalTok, nil)
+	if code != 200 || body["device_days"] != 730.0 || body["device_minute_days"] != 30.0 || body["app_days"] != 90.0 {
+		t.Fatalf("retention: %d %v", code, body)
+	}
+	e.server.opts.Retention.Metrics1hDays = 0 // summaries are kept forever
+	if _, body = e.internal("GET", path, internalTok, nil); body["device_days"] != 0.0 {
+		t.Fatalf("0 is forever, not the shortest: %v", body)
+	}
+	e.server.opts.Retention.MetricsDays, e.server.opts.Retention.Metrics1hDays = 0, 90 // long windows need the summaries
+	if _, body = e.internal("GET", path, internalTok, nil); body["device_days"] != 90.0 {
+		t.Fatalf("minutes kept longer than the summaries: %v", body)
+	}
+	e.server.opts.Retention.MetricsDays = 30
+
+	device, app := []storage.MetricRef{{Source: storage.MetricSourceDevice}}, []storage.MetricRef{{Source: storage.MetricSourceApp}}
+	now := time.Now()
+	for name, c := range map[string]struct {
+		metrics      []storage.MetricRef
+		days         int
+		bucket, want time.Duration
+	}{
+		"minutes are kept":  {device, 29, 15 * time.Minute, 15 * time.Minute},
+		"only hours are":    {device, 40, 15 * time.Minute, time.Hour},
+		"90 minutes":        {device, 40, 90 * time.Minute, 2 * time.Hour},
+		"whole hours":       {device, 40, 6 * time.Hour, 6 * time.Hour},
+		"apps keep minutes": {app, 40, 15 * time.Minute, 15 * time.Minute},
+	} {
+		q := storage.MetricsQuery{Metrics: c.metrics, Start: now.AddDate(0, 0, -c.days), Bucket: c.bucket}
+		if got := e.server.keptBucket(q); got != c.want {
+			t.Fatalf("%s: %s, want %s", name, got, c.want)
+		}
 	}
 }
