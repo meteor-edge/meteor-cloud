@@ -310,7 +310,10 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
                     problem(f"{where}: ${{{name}}} is no platform value")
                 continue
             if environment and not name.islower():
-                continue  # Compose fills it from the Deploy secrets
+                # Compose fills it from the Deploy secrets, and one that is not there is just empty.
+                if not any(name in service.secret_env for service in app.stack.services):
+                    problem(f"{where}: ${{{name}}} is in no service's secret_env")
+                continue
             field = fields.get(name)
             if field is None:
                 problem(f"{where}: ${{{name}}} is no form field")

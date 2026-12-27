@@ -248,6 +248,7 @@ def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
             ),
             "in a circle",
         ),
+        ("thingsboard-gateway", lambda t: t.replace('TB_GW_HOST = "mosquitto"', 'TB_GW_HOST = "${NO}"'), "secret_env"),
         # A stick path must come from a form field that only takes /dev paths.
         ("zigbee2mqtt", lambda t: t.replace('field = "serial_port"', 'field = "adapter"'), "host device field"),
         (
