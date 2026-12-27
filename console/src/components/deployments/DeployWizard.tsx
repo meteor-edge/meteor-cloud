@@ -286,6 +286,8 @@ export function DeployWizard({
     queryFn: () => getAppPage(token, organizationId, selectedId!),
     enabled: selected?.kind === "docker" || selected?.kind === "docker_compose",
   });
+  // Going on without them would leave out required values.
+  const pageMissing = pageQuery.isError && !pageQuery.data;
   const appSettings = pageQuery.data?.settings ?? NO_SETTINGS;
   useEffect(() => {
     if (selected) {
@@ -295,7 +297,14 @@ export function DeployWizard({
         baseOverrides,
         secretsFrom?.names ?? [],
       );
-      setSettings({ ...form, workload: withSettingDefaults(form.workload, appSettings) });
+      setSettings({
+        ...form,
+        workload: withSettingDefaults(
+          form.workload,
+          appSettings,
+          (baseOverrides.env as Record<string, unknown> | undefined) ?? {},
+        ),
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, baseOverrides, secretsFrom, appSettings]);
@@ -957,10 +966,24 @@ export function DeployWizard({
                     {autoNote}
                   </p>
                 )}
+                {pageMissing && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Could not load the settings this app asks for.{" "}
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void pageQuery.refetch()}
+                    >
+                      Try again
+                    </button>
+                  </p>
+                )}
                 <div className="flex justify-end gap-2 pt-2">
                   <Button
                     type="button"
-                    disabled={!selected || Boolean(versionProblem) || pageQuery.isLoading}
+                    disabled={
+                      !selected || Boolean(versionProblem) || pageQuery.isLoading || pageMissing
+                    }
                     onClick={() => setStep(2)}
                   >
                     Next

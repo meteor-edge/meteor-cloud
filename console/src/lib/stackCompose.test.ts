@@ -364,5 +364,7 @@ x-meteorcloud:
     );
     expect(bad.page).toEqual({ settings: [], web: null });
     expect(bad.warnings).toHaveLength(2);
+    const list = composeToStack(`${services}x-meteorcloud: {settings: [{name: TZ}]}\n`);
+    expect(list.warnings).toEqual([expect.stringContaining("not as a list")]);
   });
 });

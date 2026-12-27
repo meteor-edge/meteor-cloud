@@ -210,6 +210,27 @@ describe("DeployWizard with labelled settings", () => {
   });
 });
 
+describe("DeployWizard without the app's settings", () => {
+  it("does not go on until they are loaded", async () => {
+    useDockerArtifact([]);
+    vi.mocked(getAppPage).mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the settings");
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+  });
+});
+
 describe("DeployWizard version number", () => {
   function useTaggedImages() {
     setArtifacts([

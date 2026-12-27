@@ -34,23 +34,36 @@ export function setSettingValue(
     ...settings,
     env:
       value || row.stored
-        ? settings.env.map((other) => (other === row ? { ...row, value } : other))
+        ? settings.env.map((other) =>
+            other === row
+              ? { ...row, value, secret: row.stored ? row.secret : setting.type === "password" }
+              : other,
+          )
         : settings.env.filter((other) => other !== row),
   };
 }
 
-/** The form's start: defaults of settings that have no value yet, and no readable passwords. */
+/**
+ * The form's start. A setting's default wins over the value the artifact has for the variable
+ * (as on the server), but not over one an earlier Deploy gave (chosen). An unset switch is off,
+ * as it looks, and a password never starts with a readable value.
+ */
 export function withSettingDefaults(
   settings: WorkloadSettings,
   questions: AppSetting[],
+  chosen: Record<string, unknown> = {},
 ): WorkloadSettings {
   let next = settings;
   for (const setting of questions) {
     const row = rowOf(next, setting.name);
     if (row && !row.secret && setting.type === "password") {
       next = { ...next, env: next.env.filter((other) => other !== row) };
-    } else if (!row && setting.default !== null) {
+    } else if (row?.stored || Object.hasOwn(chosen, setting.name)) {
+      continue;
+    } else if (setting.default !== null) {
       next = setSettingValue(next, setting, setting.default);
+    } else if (!row && setting.type === "switch") {
+      next = setSettingValue(next, setting, "false");
     }
   }
   return next;

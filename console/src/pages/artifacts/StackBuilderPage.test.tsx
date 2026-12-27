@@ -608,15 +608,19 @@ describe("StackBuilderPage", () => {
     await user.type(await screen.findByLabelText("Name"), "web");
     await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
     fireEvent.change(screen.getByLabelText("Compose file"), {
-      target: { value: `${services}x-meteorcloud:\n  settings:\n    TZ: Time zone\n` },
+      target: {
+        value: `${services}x-meteorcloud:\n  web: {service: web, port: 80}\n  settings:\n    TZ: Time zone\n`,
+      },
     });
     // The form rewrites the YAML: the labels stay in it.
     await user.click(screen.getByRole("tab", { name: "Form" }));
-    await user.click(screen.getByRole("button", { name: "Add service" }));
+    // A renamed service keeps the web page.
+    await user.type(screen.getAllByDisplayValue("web")[1], "2");
     await user.click(screen.getByRole("tab", { name: "Compose YAML" }));
     expect(screen.getByLabelText<HTMLTextAreaElement>("Compose file").value).toContain("Time zone");
     await user.click(screen.getByRole("button", { name: "Save stack" }));
     await waitFor(() => expect(saveStack).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(saveStack).mock.calls[1][2].page?.web).toEqual({ port: 80, service: "web2" });
     expect(vi.mocked(saveStack).mock.calls[1][2].page?.settings).toMatchObject([
       { name: "TZ", label: "Time zone" },
     ]);

@@ -36,7 +36,8 @@ export function AppPageCard({
   const page = pageQuery.data;
   const files = filesQuery.data ?? [];
 
-  if (pageQuery.isError) {
+  // Not when only a reload failed: what is shown or typed stays.
+  if (pageQuery.isError && !page) {
     return (
       <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
         Could not load the README and settings of this version.{" "}

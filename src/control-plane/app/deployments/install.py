@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from app.artifacts.app_page import setting_defaults
 from app.artifacts.kinds import ArtifactSource, default_unit_name
 from app.artifacts.models import Artifact
 from app.core.exceptions import ValidationAppError
@@ -115,6 +116,11 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
         spec.pop("services", None)
     elif kind == WorkloadKind.OS_UPDATE:
         _os_update_source(artifact, spec)
+    if kind in (WorkloadKind.DOCKER, WorkloadKind.DOCKER_COMPOSE) and "env" not in overrides:
+        # The defaults of the labelled settings. A Deploy with its own env gives all of it.
+        defaults = {name: value for name, value in setting_defaults(artifact).items() if name not in secret_names}
+        if defaults:
+            spec["env"] = {**(spec.get("env") or {}), **defaults}
     # A stack names the secrets its file needs; a Deploy must give each of them.
     declared = sorted((artifact.spec or {}).get("secret_env") or []) if kind == WorkloadKind.DOCKER_COMPOSE else []
     missing = sorted(set(declared) - set(secret_names))

@@ -133,6 +133,24 @@ describe("AppPageCard", () => {
     expect(screen.getByLabelText("README")).toHaveValue("Hello");
   });
 
+  it("does not split option values that have an equals sign", async () => {
+    const options = [{ value: "--log=debug", label: "" }];
+    vi.mocked(getAppPage).mockResolvedValue({
+      ...PAGE,
+      settings: [{ ...PAGE.settings[0], type: "choice", default: null, options }],
+    });
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Options"), "\n--log=info = Less");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveAppPage).toHaveBeenCalled());
+    expect(vi.mocked(saveAppPage).mock.calls[0][3].settings[0].options).toEqual([
+      ...options,
+      { value: "--log=info", label: "Less" },
+    ]);
+  });
+
   it("asks a systemd service for no settings", async () => {
     vi.mocked(getAppPage).mockResolvedValue(EMPTY);
     const user = userEvent.setup();

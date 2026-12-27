@@ -500,6 +500,10 @@ function readPage(raw: unknown, warnings: string[]): StackPage {
       page.web = { port, service: web.service === undefined ? null : text(web.service) };
     else warnings.push("x-meteorcloud: web needs a port from 1 to 65535, and was left out.");
   }
+  if (raw.settings !== undefined && raw.settings !== null && !isObject(raw.settings))
+    warnings.push(
+      "x-meteorcloud: write settings as NAME: {label: …} lines, not as a list. They were left out.",
+    );
   for (const [name, value] of Object.entries(isObject(raw.settings) ? raw.settings : {})) {
     // NAME: Label is short for NAME: {label: Label}.
     const setting = isObject(value) ? value : { label: value };

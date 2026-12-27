@@ -13,6 +13,7 @@ from app.artifacts.app_page import AppPage
 from app.artifacts.models import Artifact
 from app.artifacts.registry_images import sync_registry_artifact
 from app.audit.models import AuditEvent
+from app.deployments.install import effective_spec
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.test_stacks import _save, _setup, fake_registry, stacks  # noqa: F401 (fixtures)
 
@@ -51,9 +52,9 @@ def test_readme_and_icon_of_the_folder_become_the_page_and_stay_for_the_next_ver
     saved = _save(client, org.id, headers, DATABASE, files=files, page=page)
     assert saved.status_code == 201, saved.text
     artifact = saved.json()["artifact"]
-    # Devices do not get them, and the settings' defaults and passwords are the stack's own.
+    # Devices do not get them, and every Deploy must give the password.
     assert not artifact["spec"].get("files") and artifact["file_name"] != "stack.zip"
-    assert artifact["spec"]["env"] == {"TIMEZONE": "Europe/Berlin"}
+    assert not artifact["spec"].get("env")
     assert artifact["spec"]["secret_env"] == ["DB_PASSWORD"]
     assert saved.json()["warnings"] == []
     first = _page(client, org, headers, artifact["id"])
@@ -143,6 +144,46 @@ def test_the_page_changes_without_a_new_version(client: TestClient, db_session: 
     assert client.get(stranger, headers=other_headers).status_code == 404
     assert client.put(stranger, headers=other_headers, json=changed).status_code == 404
     assert client.put(url, headers=other_headers, json=changed).status_code == 404
+
+
+@pytest.mark.usefixtures("stacks")
+def test_a_changed_default_or_type_is_used_by_the_next_deploy(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    env = {"TIMEZONE": "UTC"}
+    saved = _save(client, org.id, headers, DATABASE, env=env, page={"settings": [TIMEZONE]}).json()["artifact"]
+    row = db_session.get(Artifact, saved["id"])
+    assert row is not None
+    assert effective_spec(row, {}, [])["env"] == {"TIMEZONE": "Europe/Berlin"}
+    # A Deploy's own env is all of it, and a secret is no default.
+    assert not effective_spec(row, {"env": {}}, []).get("env")
+    # The builder sends the env of the version before: a setting made a password drops the value.
+    secret = {**TIMEZONE, "type": "password", "default": None}
+    second = _save(client, org.id, headers, DATABASE, env=env, page={"settings": [secret]})
+    assert second.status_code == 201, second.text
+    assert not second.json()["artifact"]["spec"].get("env")
+
+
+@pytest.mark.usefixtures("stacks")
+def test_a_kept_readme_does_not_undo_an_edit(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    services = [{"name": "web", "image": "nginx:1.27", "files": ["./README.md:/srv/README.md:ro"]}]
+    body = {"name": "web", "services": services}
+    first = _save(client, org.id, headers, body, files=[_file("README.md", "old")]).json()["artifact"]
+    url = f"/api/v1/organizations/{org.id}/artifacts/{first['id']}/page"
+    assert client.put(url, headers=headers, json={"readme": "edited"}).status_code == 200
+    kept = [{"path": "README.md", "keep": True}]
+    second = _save(client, org.id, headers, body, files=kept, files_from=first["id"]).json()["artifact"]
+    assert _page(client, org, headers, second["id"])["readme"] == "edited"
+
+
+@pytest.mark.usefixtures("stacks")
+def test_a_utf16_readme_is_left_out_with_a_warning(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    saved = _save(client, org.id, headers, DATABASE, files=[_file("README.md", "h\x00i\x00")])
+    assert saved.status_code == 201, saved.text
+    assert "app_page" in [warning["code"] for warning in saved.json()["warnings"]]
+    url = f"/api/v1/organizations/{org.id}/artifacts/{saved.json()['artifact']['id']}/page"
+    assert client.put(url, headers=headers, json={"summary": "a\x00"}).status_code == 422
 
 
 def _push(db_session: Session, org, tag: str, digest: str) -> Artifact:

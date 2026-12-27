@@ -10,9 +10,9 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -32,11 +32,21 @@ def is_plain_svg(data: bytes) -> bool:
     return len(data) <= MAX_ICON_BYTES and b"<svg" in data[:2048] and b"<script" not in data.lower()
 
 
+def _no_nul(value: str) -> str:
+    # PostgreSQL cannot store it; a UTF-16 file read as UTF-8 is full of them.
+    if "\x00" in value:
+        raise ValueError("The text has NUL characters: save the file as UTF-8")
+    return value
+
+
+Text = Annotated[str, AfterValidator(_no_nul)]
+
+
 class AppSettingOption(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    value: str = Field(max_length=200)
-    label: str = Field(default="", max_length=120)
+    value: Text = Field(max_length=200)
+    label: Text = Field(default="", max_length=120)
 
 
 class AppSetting(BaseModel):
@@ -45,12 +55,13 @@ class AppSetting(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=100)
-    label: str = Field(min_length=1, max_length=120)
+    label: Text = Field(min_length=1, max_length=120)
     # switch answers "true" or "false"; password is stored encrypted, as a secret of the Deploy.
     type: Literal["text", "number", "switch", "choice", "password"] = "text"
-    help: str = Field(default="", max_length=500)
+    help: Text = Field(default="", max_length=500)
     required: bool = False
-    default: str | None = Field(default=None, max_length=2000)
+    # Used by a Deploy that gives no value, before a value the artifact's own env has.
+    default: Text | None = Field(default=None, max_length=2000)
     options: list[AppSettingOption] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
@@ -76,16 +87,16 @@ class AppWeb(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     port: int = Field(ge=1, le=65535)
-    service: str | None = Field(default=None, max_length=63)
+    service: Text | None = Field(default=None, max_length=63)
 
 
 class AppPage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    summary: str = Field(default="", max_length=200)
-    readme: str = ""
+    summary: Text = Field(default="", max_length=200)
+    readme: Text = ""
     # An SVG file's text.
-    icon: str | None = None
+    icon: Text | None = None
     web: AppWeb | None = None
     settings: list[AppSetting] = Field(default_factory=list, max_length=50)
 
@@ -126,6 +137,12 @@ def read_page(artifact: Artifact) -> AppPage:
     return AppPage.model_validate(artifact.app_page or {})
 
 
+def setting_defaults(artifact: Artifact) -> dict[str, str]:
+    """The values a Deploy starts with, by variable."""
+    settings = (artifact.app_page or {}).get("settings") or []
+    return {setting["name"]: setting["default"] for setting in settings if setting.get("default") is not None}
+
+
 def previous_page(session: Session, organization_id: uuid.UUID, kind: ArtifactKind, name: str) -> AppPage:
     """The page of the newest version with this kind and name; an empty one when there is none."""
     stored = session.scalar(
@@ -140,6 +157,13 @@ def previous_page(session: Session, organization_id: uuid.UUID, kind: ArtifactKi
         .limit(1)
     )
     return AppPage.model_validate(stored or {})
+
+
+def carried_page(
+    session: Session, organization_id: uuid.UUID, kind: ArtifactKind, name: str, spec: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """What a new version starts with: the page of the newest version, as far as it fits the spec."""
+    return fit_page(previous_page(session, organization_id, kind, name), kind, spec)[0].stored()
 
 
 def _setting_problem(setting: AppSetting, spec: dict[str, Any], services: str | None) -> str | None:

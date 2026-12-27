@@ -88,13 +88,14 @@ export function suggestedEndpointPort(
   web: AppWeb | null = null,
 ): string {
   const ports = (publishablePorts(workload) ?? []).filter((p) => !p.loopbackOnly);
-  const match =
-    ports.find(
-      (p) =>
-        web !== null &&
-        p.containerPort === String(web.port) &&
-        (!web.service || !p.service || p.service === web.service),
-    ) ?? ports[0];
+  // Without a port that leads to the web page, any other would publish something else.
+  const match = !web
+    ? ports[0]
+    : ports.find(
+        (p) =>
+          p.containerPort === String(web.port) &&
+          (!web.service || !p.service || p.service === web.service),
+      );
   return match ? String(match.port) : "";
 }
 

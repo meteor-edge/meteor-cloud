@@ -577,6 +577,9 @@ export function StackBuilderPage() {
                     delete dependsOn[renamed];
                     return { ...item, depends_on: dependsOn };
                   }),
+                  page?.web && page.web.service === service.name
+                    ? { ...page, web: { ...page.web, service: next.name } }
+                    : page,
                 );
               }}
               onRemove={() =>
@@ -589,6 +592,7 @@ export function StackBuilderPage() {
                       delete dependsOn[service.name];
                       return { ...item, depends_on: dependsOn };
                     }),
+                  page?.web && page.web.service === service.name ? { ...page, web: null } : page,
                 )
               }
             />

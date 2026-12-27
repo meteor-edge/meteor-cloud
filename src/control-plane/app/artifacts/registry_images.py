@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.artifacts.app_page import fit_page, previous_page
+from app.artifacts.app_page import carried_page
 from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.artifacts.models import Artifact
 from app.artifacts.schemas import valid_version
@@ -64,7 +64,7 @@ def sync_registry_artifact(
             row.tag_moved_at = now
     if current is None:
         # The README and settings of the version before it; a push has no install defaults.
-        page = previous_page(session, organization_id, ArtifactKind.DOCKER, repository)
+        page = carried_page(session, organization_id, ArtifactKind.DOCKER, repository, None)
         current = Artifact(
             organization_id=organization_id,
             name=repository,
@@ -75,7 +75,7 @@ def sync_registry_artifact(
             image_digest=digest,
             size_bytes=size_bytes,
             platforms=platforms,
-            app_page=fit_page(page, ArtifactKind.DOCKER, None)[0].stored(),
+            app_page=page,
             metadata_={"pushed_by_token_id": str(pushed_by_token_id)} if pushed_by_token_id else {},
             created_by_user_id=created_by_user_id,
         )

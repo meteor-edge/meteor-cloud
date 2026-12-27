@@ -24,7 +24,7 @@ const TYPES: { value: AppSettingType; label: string }[] = [
 ];
 const selectClass = "h-10 w-full rounded-md border border-border bg-background px-3 text-sm";
 
-/** "value" or "value = Label", one per line. */
+/** "value" or "value = Label", one per line; a value may have "=" itself (--log=debug). */
 function optionsText(options: AppSetting["options"]): string {
   return options
     .map((option) => (option.label ? `${option.value} = ${option.label}` : option.value))
@@ -37,10 +37,10 @@ function readOptions(text: string): AppSetting["options"] {
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const at = line.indexOf("=");
+      const at = line.indexOf(" = ");
       return at < 0
         ? { value: line, label: "" }
-        : { value: line.slice(0, at).trim(), label: line.slice(at + 1).trim() };
+        : { value: line.slice(0, at).trim(), label: line.slice(at + 3).trim() };
     });
 }
 
@@ -52,13 +52,14 @@ function toDraft(setting: AppSetting): Draft {
 }
 
 function fromDraft({ optionsText: text, ...setting }: Draft): AppSetting {
+  const untouched = text === optionsText(setting.options);
   const noDefault = setting.type === "password" || !setting.default;
   return {
     ...setting,
     name: setting.name.trim(),
     label: setting.label.trim() || setting.name.trim(),
     default: noDefault ? null : setting.default,
-    options: setting.type === "choice" ? readOptions(text) : [],
+    options: setting.type !== "choice" ? [] : untouched ? setting.options : readOptions(text),
   };
 }
 
@@ -104,7 +105,10 @@ function SettingRow({
             className={selectClass}
             value={draft.type}
             onChange={(event) =>
-              onChange({ type: event.target.value as AppSettingType, default: null })
+              onChange({
+                type: event.target.value as AppSettingType,
+                default: event.target.value === "switch" ? "false" : null,
+              })
             }
           >
             {TYPES.map((type) => (

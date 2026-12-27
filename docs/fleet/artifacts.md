@@ -113,9 +113,11 @@ before it.
 - **From a stack zip:** `README.md` and `icon.svg` (under 50 KB, no scripts) next to `compose.yaml`
   are used as README and icon. Devices do not get them unless a service mounts them.
 - **From a Compose file:** in the stack builder, `x-meteorcloud` holds the settings and the web page.
-  Without it the stack keeps those of its newest version; `x-meteorcloud: {}` removes them. The
-  defaults go into the stack's `env` and required passwords into its `secret_env`.
+  Without it the stack keeps those of its newest version; `x-meteorcloud: {}` removes them.
+  Required passwords go into the stack's `secret_env`.
   `meteorcli stack push` does not read `x-meteorcloud`: label the settings on the versions page.
+- **Defaults** apply to a Deploy that gives no value for the variable, through the API when it sends no
+  `env`. They win over the value the artifact's own `env` has.
 
 ```yaml
 services:

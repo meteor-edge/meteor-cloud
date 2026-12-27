@@ -60,6 +60,8 @@ export function WorkloadSettingsFields({
   const advancedProblem = Boolean(
     problems.devices || problems.binds || problems.limits || hostAccessProblem,
   );
+  // A variable whose name is being typed stays, also while the text is one asked for elsewhere.
+  const [renaming, setRenaming] = useState<number | null>(null);
   const id = (field: string) => `${idPrefix}-${field}`;
   const set = (patch: Partial<WorkloadSettings>) => onChange({ ...value, ...patch });
   const setPort = (index: number, change: Partial<PortRow>) =>
@@ -123,11 +125,7 @@ export function WorkloadSettingsFields({
             </p>
           )}
           {value.env.map((row, index) => {
-            if (
-              askedElsewhere.includes(row.key) &&
-              value.env.findIndex((other) => other.key === row.key) === index
-            )
-              return null;
+            if (askedElsewhere.includes(row.key) && renaming !== index) return null;
             const locked = lockStoredSecrets && row.stored === true;
             return (
               <div key={index} className="flex items-center gap-2">
@@ -136,6 +134,8 @@ export function WorkloadSettingsFields({
                   placeholder="NAME"
                   value={row.key}
                   disabled={locked}
+                  onFocus={() => setRenaming(index)}
+                  onBlur={() => setRenaming(null)}
                   onChange={(event) => setEnvRow(index, { key: event.target.value.trim() })}
                 />
                 <Input

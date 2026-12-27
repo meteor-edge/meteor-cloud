@@ -26,6 +26,7 @@ from app.artifacts.app_page import (
     ICON_FILE,
     README_FILE,
     AppPage,
+    carried_page,
     fit_page,
     page_from_files,
     previous_page,
@@ -478,7 +479,7 @@ class ArtifactService:
         )
         try:
             self.artifacts.lock_names(organization_id=organization_id)
-            artifact.app_page = self._carried_page(organization_id, payload.kind, payload.name, spec)
+            artifact.app_page = carried_page(self.session, organization_id, payload.kind, payload.name, spec)
             self._refuse_duplicate(
                 organization_id, payload.device_type_ids, payload.kind, payload.name, payload.version
             )
@@ -573,7 +574,7 @@ class ArtifactService:
         )
         self.artifacts.lock_names(organization_id=organization_id)
         self._refuse_duplicate(organization_id, payload.device_type_ids, ArtifactKind.DOCKER, name, version)
-        artifact.app_page = self._carried_page(organization_id, ArtifactKind.DOCKER, name, spec)
+        artifact.app_page = carried_page(self.session, organization_id, ArtifactKind.DOCKER, name, spec)
         self.artifacts.create(artifact)
         self.audit.record(
             actor=actor,
@@ -862,37 +863,34 @@ class ArtifactService:
         files = self._stack_files(organization_id, payload)
         spec = self._stack_spec(payload, files)
         services = spec["services"]
-        fields, problems = page_from_files(files)
+        # A kept file is no news: a README changed on the page since then stays.
+        sent = {item.path for item in payload.files if not item.keep}
+        fields, problems = page_from_files({path: data for path, data in files.items() if path in sent})
         given = payload.page.model_dump(exclude_unset=True) if payload.page else {}
         before = previous_page(self.session, organization_id, ArtifactKind.DOCKER_COMPOSE, payload.name)
         page = AppPage.model_validate({**before.model_dump(), **fields, **given})
+        if "settings" in given:
+            # A setting made a password: the value everyone could read goes.
+            passwords = {setting.name for setting in page.settings if setting.type == "password"}
+            spec["env"] = {name: value for name, value in (spec.get("env") or {}).items() if name not in passwords}
         page, unfit = fit_page(page, ArtifactKind.DOCKER_COMPOSE, spec)
         if unfit and given.keys() & {"settings", "web"}:
             raise ValidationAppError("invalid_app_page", " ".join(unfit))
         only_page = {path for field, path in (("readme", README_FILE), ("icon", ICON_FILE)) if field in fields}
         only_page &= set(unmounted_files(services, set(files)))
         files = {path: data for path, data in files.items() if path not in only_page}
-        # The settings' defaults and required passwords belong to the stack, so that a Deploy
-        # through the API gets them too.
-        env = {setting.name: setting.default for setting in page.settings if setting.default is not None}
+        # Every Deploy of the stack must give them, through the API too.
         secrets = {setting.name for setting in page.settings if setting.type == "password" and setting.required}
         spec = validate_artifact_spec(
             ArtifactKind.DOCKER_COMPOSE,
             {
                 **spec,
-                "env": {**env, **(spec.get("env") or {})},
                 "secret_env": sorted(secrets | set(spec.get("secret_env") or [])),
                 "files": manifest(files),
             },
         )
         assert spec is not None
         return spec, files, page, [StackWarning(code="app_page", message=text) for text in problems + unfit]
-
-    def _carried_page(
-        self, organization_id: uuid.UUID, kind: ArtifactKind, name: str, spec: dict[str, Any] | None
-    ) -> dict[str, Any] | None:
-        """The app page a new version starts with: the one of the newest version, as far as it fits."""
-        return fit_page(previous_page(self.session, organization_id, kind, name), kind, spec)[0].stored()
 
     def get_page(self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID) -> AppPage:
         """The app page of a version (empty when nobody wrote one)."""
