@@ -408,12 +408,14 @@ class HubService:
         if self._installed(device, app) is None:
             raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
         desired = self._desired_deployment(device, app)
-        # The Deploy before the device's row, as an uninstall locks them: the other way round, the two
-        # could wait for each other. Then look again: the lock may have waited for one from its page.
+        # The Deploy before the device's row, as an uninstall or a cancel locks them: the other way round,
+        # the two could wait for each other. Then look again: the lock may have waited for one of them.
         deployment = self.deployments._lock_deployment(desired) if desired is not None else None
+        row = self._lock(device, app)
         if (
             deployment is None
-            or self._desired_deployment(device, app) != deployment.id
+            or row is None
+            or row.desired_deployment_id != deployment.id
             or deployment_id not in (None, deployment.id)
         ):
             raise ConflictError(
