@@ -83,6 +83,7 @@ from app.artifacts.stacks import (
 )
 from app.artifacts.systemd_bundles import SystemdInspection, inspect_systemd_upload, read_systemd_upload
 from app.audit.service import AuditRecorder
+from app.authorization.models import MembershipStatus
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import (
@@ -1705,7 +1706,7 @@ class ArtifactService:
         """Validate a download ticket and return metadata and an open content stream.
 
         Recheck the ticket user's membership. Raise UnauthorizedError for an
-        invalid, expired, mismatched ticket or removed membership, NotFoundError
+        invalid, expired, mismatched ticket or inactive membership, NotFoundError
         for missing metadata/content, and AppError (503) for other storage-open
         failures. Database and later stream-read errors propagate.
         """
@@ -1721,8 +1722,9 @@ class ArtifactService:
             or claims.get("aid") != str(artifact_id)
         ):
             raise invalid
-        # Re-check membership so a removed member cannot use a link issued earlier.
-        if self.organizations.get_for_user(organization_id=organization_id, user_id=user_id) is None:
+        # Re-check membership so a removed or disabled member cannot use a link issued earlier.
+        found = self.organizations.get_for_user(organization_id=organization_id, user_id=user_id)
+        if found is None or found[1].status != MembershipStatus.ACTIVE.value:
             raise invalid
         artifact = self._require_artifact(organization_id, artifact_id)
         return artifact, self._open(artifact)

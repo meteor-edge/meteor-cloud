@@ -107,6 +107,7 @@ def check_upload(
     # Among them the logins of every app on the local broker, which are the broker's alone.
     filled = [value for service in app.stack.services for value in service.environment.values()]
     filled += [value for variant in app.variants for env in variant.environment.values() for value in env.values()]
+    filled = [value.replace("$$", "") for value in filled]  # a plain "$" in Compose, not in a template
     for entry in app.stack.bundle:
         path = (folder / entry.source).resolve()  # as render reads it
         if entry.template and folder.resolve() in path.parents and path.is_file():

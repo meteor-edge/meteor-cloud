@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +23,8 @@ from app.deployments.models import Deployment, DeploymentDevice
 from app.deployments.secrets import DeploymentSecrets
 from app.deployments.service import DeploymentService
 from app.deployments.software_models import DeviceSoftware
+from app.deployments.software_schemas import SoftwareReportItem
+from app.deployments.software_service import DeviceSoftwareService
 from app.device_actions.models import DeviceAction
 from app.devices.models import Device
 from app.tenancy.models import OrganizationRole
@@ -553,6 +557,44 @@ def test_roll_back_waits_for_an_uninstall_from_the_deployments_page(
     assert (refused.status_code, refused.json()["error"]["code"]) == (409, "hub_app_changed")
     db_session.expire_all()
     assert _software(db_session, device).desired_deployment_id is None
+
+
+@pytest.mark.deploys_running
+def test_a_report_waits_for_a_cancel(client: TestClient, db_session: Session, org, test_catalog) -> None:
+    """A cancel locks the Deploy, then the device's row: a report must not hold the row by then."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    workload = "hub-thingsboard-gateway"
+    report = SoftwareReportItem(workload_key=workload, sync_status="updating", health="unknown", progress_percent=40)
+    engine, organization_id, device_id = db_session.get_bind(), organization.id, device.id
+    deployment_id = _software(db_session, device).desired_deployment_id
+    db_session.commit()
+
+    def send() -> None:
+        with Session(engine) as session:
+            DeviceSoftwareService(session).apply_software_reports(
+                organization_id=organization_id, device_id=device_id, reports=[report]
+            )
+
+    with ThreadPoolExecutor(max_workers=1) as pool, Session(engine) as cancel:
+        cancel.execute(text("SET LOCAL lock_timeout = '2s'"))
+        service = DeploymentService(cancel)
+        assert service._lock_deployment(deployment_id) is not None
+        with Session(engine) as other:  # a foreign key to the Deploy, as an install writes
+            other.execute(text("SELECT id FROM deployments FOR KEY SHARE NOWAIT"))
+        sent = pool.submit(send)
+        blocked = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+        for _ in range(100):
+            if cancel.scalar(blocked):
+                break
+            time.sleep(0.05)
+        assert cancel.scalar(blocked)
+        assert service.software_rows.get_by_workload(device_id=device_id, workload_key=workload, for_update=True)
+        cancel.commit()
+        sent.result(timeout=10)
+    db_session.expire_all()
+    assert _software(db_session, device).progress_percent == 40
 
 
 def test_roll_back_needs_install_rights(client: TestClient, db_session: Session, org, test_catalog) -> None:
