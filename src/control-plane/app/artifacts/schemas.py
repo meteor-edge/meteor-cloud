@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -104,6 +104,8 @@ class ExternalImageCreate(BaseModel):
     spec: dict[str, Any] | None = None
     device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
     description: str | None = Field(default=None, max_length=2000)
+    # README, icon, labelled settings; fields left out come from the newest version of this name.
+    page: AppPage | None = None
 
     @field_validator("image")
     @classmethod
@@ -129,6 +131,26 @@ class ExternalImageCreate(BaseModel):
     @classmethod
     def _distinct_device_types(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
         return list(dict.fromkeys(value))
+
+
+class ImageCheckRequest(BaseModel):
+    """Images of an app being made, and the device types it is for (none: any device)."""
+
+    images: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(min_length=1, max_length=30)
+    device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
+
+
+class ImageCheck(BaseModel):
+    image: str
+    # missing: devices cannot pull it. unknown: the registry could not be asked (message says why).
+    status: Literal["ok", "missing", "unknown"]
+    message: str | None = None
+    architectures: list[str] = Field(default_factory=list)
+    # CPUs of the device types, or of the organization's devices, that the image has no build for.
+    missing_architectures: list[str] = Field(default_factory=list)
+    # What the image declares: ports it listens on ("80/tcp") and folders it keeps data in.
+    ports: list[str] = Field(default_factory=list)
+    volumes: list[str] = Field(default_factory=list)
 
 
 class ArtifactVersionCreate(BaseModel):

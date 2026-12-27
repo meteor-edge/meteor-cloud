@@ -104,12 +104,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
-def _request(url: str, *, method: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
+def _request(
+    url: str, *, method: str, headers: dict[str, str], limit: int = 65536
+) -> tuple[int, dict[str, str], bytes]:
     _require_public_host(url)
     request = urllib.request.Request(url, method=method, headers={"User-Agent": "meteorcloud", **headers})
     try:
         with _opener.open(request, timeout=_TIMEOUT_SECONDS) as response:
-            return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read(65536)
+            return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read(limit)
     except urllib.error.HTTPError as exc:
         return exc.code, {k.lower(): v for k, v in exc.headers.items()}, b""
     except (urllib.error.URLError, TimeoutError, OSError) as exc:

@@ -26,6 +26,8 @@ from app.artifacts.schemas import (
     ArtifactUpdate,
     ArtifactVersionCreate,
     ExternalImageCreate,
+    ImageCheck,
+    ImageCheckRequest,
     RunningDevice,
     StackFilesResponse,
     StackImportResponse,
@@ -192,6 +194,17 @@ def create_external_image_artifact(
 ) -> ArtifactResponse:
     """Artifact for an image in another registry (e.g. ``nginx:1.27``), pinned by digest when possible."""
     return service.create_external_image(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.post("/images/check", response_model=list[ImageCheck])
+def check_images(
+    organization_id: uuid.UUID,
+    payload: ImageCheckRequest,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> list[ImageCheck]:
+    """Whether images exist, fit the devices' CPUs, and which ports and data folders they declare."""
+    return service.check_images(actor=current_user, organization_id=organization_id, payload=payload)
 
 
 @router.post("/stacks", response_model=StackSaveResponse, status_code=201)

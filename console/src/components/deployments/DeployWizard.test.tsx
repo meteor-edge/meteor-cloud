@@ -617,9 +617,7 @@ describe("DeployWizard", () => {
     expect(
       screen.queryByRole("checkbox", { name: "Publish on the internet" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/available for single container and stack artifacts/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/available for apps/i)).toBeInTheDocument();
   });
 
   it("sends changed settings as overrides and secrets, and shows the preview", async () => {

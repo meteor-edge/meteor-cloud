@@ -34,6 +34,8 @@ type Props = {
   requiredSecrets?: string[];
   /** Variables asked for elsewhere on the page (the app's labelled settings). */
   askedElsewhere?: string[];
+  /** False when the page has its own fields for the variables. */
+  showEnvironment?: boolean;
 };
 
 /**
@@ -51,6 +53,7 @@ export function WorkloadSettingsFields({
   lockStoredSecrets = false,
   requiredSecrets = [],
   askedElsewhere = [],
+  showEnvironment = true,
 }: Props) {
   const options = workloadOptions(kind);
   const problems = workloadProblems(value, options, knownPorts);
@@ -114,7 +117,7 @@ export function WorkloadSettingsFields({
         </fieldset>
       )}
 
-      {options.env && (
+      {options.env && showEnvironment && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Environment</legend>
           {kind === "docker_compose" && (

@@ -1,23 +1,39 @@
 # Artifacts
 
-An **artifact** is an immutable, versioned unit for devices: a Docker image, a stack
-(several containers that devices run with Docker Compose), a systemd unit, or an OS image.
+An **artifact** is an immutable, versioned unit for devices: an app (one container,
+or several that devices run with Docker Compose), a systemd unit, or an OS image.
 All but OS images can be deployed; OS images are flashed with Meteor Imager or updated over
 the air.
 
-In the console, **Software → Artifacts** lists them with one tab per kind (Docker images,
-Stacks, systemd Units, OS Images). Docker image versions come from registry pushes
-(**Registry images** on that tab), stacks from the [stack builder](#stacks) (**New
-stack** on that tab), and systemd units and OS images are uploaded files (**Upload systemd
-unit**, **Upload OS image** on theirs). Each tab shows only the button that adds its kind.
+In the console, **Software → Artifacts** lists them with one tab per kind (Containers,
+Multi-container, systemd Units, OS updates, OS Images). **New app** makes an app; systemd units
+and OS images are uploaded files (**Upload systemd unit**, **Upload OS image** on their tabs).
+The API and older pages call a multi-container app a *stack*.
 
 ## Create an artifact
 
-Open **Software → Artifacts** and choose the tab of its kind:
+Open **Software → Artifacts**. **New app** asks what you have:
 
-- **Docker image**: push it to your organization's registry with `docker push`. Every push makes
-  a version. **Registry images** has the address and the login ([Container registry](../registry.md)).
-- **Stack** (several containers): **New stack** opens the [stack builder](#stacks).
+- **One container image** from a public registry: type its name, such as `nginx:1.29`. The console
+  suggests its version, ports and data folders.
+- **A Compose file**: paste it. **A folder with files**: drop the folder with `compose.yaml`, its
+  configs, `README.md` and `icon.svg`; no zip is needed. Both open the [app editor](#stacks).
+- **Download an example** gives a small app that shows how the parts fit together.
+
+An image you push to your organization's registry becomes an app by itself, every push a version
+(**Containers → Registry images** has the address and login, [Container registry](../registry.md)).
+
+While you type, the console asks the registry about each image (`POST …/artifacts/images/check`) and
+says when it does not exist, has no build for the CPU of your devices (the chosen device types, else
+all devices), or keeps data in a folder without a volume. A private registry cannot be asked.
+**Save and try on a device** opens the Deploy wizard with the new version.
+
+To give a container app a second container or files, use **Add a container or file** on its page. It
+makes a multi-container app with the same settings and page. Uninstall the single container from a
+device first: both would open the same ports. Data in its volumes does not move along.
+
+The other kinds have their own tab:
+
 - **systemd unit**: **Upload systemd unit**, with a name and a version.
 - **OS image**: **Upload OS image**.
 
@@ -26,7 +42,7 @@ version: existing versions never change.
 
 ## What artifacts are for
 
-Artifacts are the thing you deploy: pick a Docker image (`docker`), stack (`docker_compose`)
+Artifacts are the thing you deploy: pick a container (`docker`), multi-container (`docker_compose`)
 or systemd (`systemd`) artifact version and [Deploy](deployments.md) it. Its install **spec** is the default; a Deploy can
 change settings such as ports or env for that rollout (overrides), never the content.
 
@@ -110,9 +126,9 @@ before it.
   stored encrypted, as a [secret](deployments.md) of the Deploy.
 - **Web page port** is the port inside the container (and the service of a stack). **Publish on the
   internet** suggests the device port that leads to it.
-- **From a stack zip:** `README.md` and `icon.svg` (under 50 KB, no scripts) next to `compose.yaml`
+- **From an app's folder or zip:** `README.md` and `icon.svg` (under 50 KB, no scripts) next to `compose.yaml`
   are used as README and icon. Devices do not get them unless a service mounts them.
-- **From a Compose file:** in the stack builder, `x-meteorcloud` holds the settings and the web page.
+- **From a Compose file:** in the app editor, `x-meteorcloud` holds the settings and the web page.
   Without it the stack keeps those of its newest version; `x-meteorcloud: {}` removes them.
   Required passwords go into the stack's `secret_env`.
   `meteorcli stack push` does not read `x-meteorcloud`: label the settings on the versions page.
@@ -139,7 +155,7 @@ x-meteorcloud:
 
 ## Stacks
 
-A **stack** is a `docker_compose` artifact made in the stack builder: a list
+A **stack** (multi-container app) is a `docker_compose` artifact made in the app editor: a list
 of services (image, ports, env, volumes, start order, health check, limits) from which the control
 plane writes the Compose file. Devices run it with `docker compose up` like any Compose artifact,
 so deploys, phased rollout, health rollback and "deploy previous version" work unchanged.
@@ -172,7 +188,7 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
   file (`422 use_stack_builder`): the file must be rendered again.
 - **No uploads:** Compose files cannot be uploaded any more (`POST …/artifacts` with kind
   `docker_compose` returns `422 use_stack_builder`); paste a file into the builder's YAML tab
-  instead. Compose artifacts uploaded before keep deploying, and **Open in stack builder** on their
+  instead. Compose artifacts uploaded before keep deploying, and **Open in app editor** on their
   versions page reads a plain Compose file into the builder as the next version, keeping its
   Compose project. Zip bundles uploaded before cannot be opened; import the zip in the builder
   instead (see Files below).
@@ -186,8 +202,8 @@ so deploys, phased rollout, health rollback and "deploy previous version" work u
 - **From the command line:** `meteorcli stack push` saves a version from a Compose file, building and
   pushing its images first ([Push a stack](../registry.md#push-a-stack)).
 - **Files (bundles):** a stack can ship files next to its Compose file: configs, html, certificates
-  an image does not have. Put `compose.yaml` and every file it uses in one `.zip` or `.tar.gz`,
-  referenced relative to `compose.yaml`, and upload it in the builder's **Upload stack** tab (the first tab; it shows `compose.yaml` and the files as a tree, and a click shows a file) (or with
+  an image does not have. Put `compose.yaml` and every file it uses in one folder, referenced relative to
+  `compose.yaml`, and drop the folder (or a `.zip` or `.tar.gz` of it) on the editor's **Files** tab (the first tab; it shows `compose.yaml` and the files as a tree, and a click shows a file) (or with
   **Import .zip or .tar.gz**): it fills the form and YAML, lists the files (text files can be edited
   there, binary files show size and SHA-256) and checks that every `./` path is in the archive.
   There is no per-file path or mount form: the archive says where everything goes. Or let

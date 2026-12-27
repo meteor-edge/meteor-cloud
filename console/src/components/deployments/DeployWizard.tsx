@@ -59,8 +59,8 @@ const NO_SETTINGS: AppSetting[] = [];
 
 const KIND_LABELS: Record<string, string> = {
   systemd: "systemd service",
-  docker: "Single container",
-  docker_compose: "Stack",
+  docker: "Container",
+  docker_compose: "Multi-container",
   os_update: "OS update",
 };
 
@@ -1363,8 +1363,7 @@ export function DeployWizard({
                 </div>
                 {hasTargets && !publishableKind && (
                   <p className="text-xs text-muted-foreground">
-                    Publishing on the internet is available for Single container and Stack
-                    artifacts.
+                    Publishing on the internet is available for apps (one or several containers).
                   </p>
                 )}
                 {canPublish && (

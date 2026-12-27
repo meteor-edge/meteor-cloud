@@ -194,7 +194,7 @@ export function ArtifactVersionsPage() {
                   <Link
                     to={`/organizations/${organizationId}/artifacts/stacks/new?from=${latest.id}`}
                   >
-                    Edit stack (new version)
+                    Edit app (new version)
                   </Link>
                 </Button>
               ) : latest.kind === "docker_compose" ? (
@@ -203,13 +203,22 @@ export function ArtifactVersionsPage() {
                   <Link
                     to={`/organizations/${organizationId}/artifacts/stacks/new?import=${latest.id}`}
                   >
-                    Open in stack builder
+                    Open in app editor
                   </Link>
                 </Button>
               ) : isImage ? (
-                <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
-                  New version with changed settings
-                </Button>
+                <>
+                  <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
+                    New version with changed settings
+                  </Button>
+                  <Button variant="secondary" asChild>
+                    <Link
+                      to={`/organizations/${organizationId}/artifacts/stacks/new?container=${latest.id}`}
+                    >
+                      Add a container or file
+                    </Link>
+                  </Button>
+                </>
               ) : (
                 <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
               )}

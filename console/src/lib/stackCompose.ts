@@ -332,7 +332,7 @@ function readVolume(
   const suffix = readOnly ? ":ro" : "";
   if (source.startsWith("/")) return { kind: "bind", entry: `${source}:${target}${suffix}` };
   if (source.startsWith("./") && source.length > 2 && !source.split("/").includes("..")) {
-    // A file or folder next to the Compose file: shipped with the stack (Upload stack tab).
+    // A file or folder next to the Compose file: shipped with the stack (Files tab).
     const path = source
       .slice(2)
       .split("/")
@@ -349,7 +349,7 @@ function readVolume(
   }
   if (source.startsWith(".") || source.startsWith("~")) {
     warnings.push(
-      `${service}: ${source} is outside the stack's folder. Mount files with ./path (Upload stack tab), a named volume or an absolute path on the device.`,
+      `${service}: ${source} is outside the stack's folder. Mount files with ./path (Files tab), a named volume or an absolute path on the device.`,
     );
     return null;
   }
@@ -587,12 +587,17 @@ export const SECRET_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export type SecretCandidate = { service: string; name: string };
 
+/** Whether a variable's name says that its value is a password, token or key. */
+export function looksSecret(name: string): boolean {
+  return SECRET_NAME.test(name.toUpperCase());
+}
+
 /** Environment values that look like secrets written in plain text. */
 export function secretCandidates(services: StackService[]): SecretCandidate[] {
   const found: SecretCandidate[] = [];
   for (const service of services) {
     for (const [name, value] of Object.entries(service.environment ?? {})) {
-      if (value && SECRET_NAME.test(name.toUpperCase()) && !REFERENCE.test(value.trim())) {
+      if (value && looksSecret(name) && !REFERENCE.test(value.trim())) {
         found.push({ service: service.name, name });
       }
     }

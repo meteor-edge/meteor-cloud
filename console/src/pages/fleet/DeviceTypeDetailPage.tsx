@@ -224,7 +224,7 @@ export function DeviceTypeDetailPage() {
           {canManage && (
             <div className="flex justify-end">
               <Button variant="secondary" asChild>
-                <Link to={`/organizations/${organizationId}/artifacts/stacks/new`}>New stack</Link>
+                <Link to={`/organizations/${organizationId}/artifacts/new`}>New app</Link>
               </Button>
               <Button variant="secondary" onClick={() => setUploadType("systemd")}>
                 Upload other artifact

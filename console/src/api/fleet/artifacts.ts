@@ -368,6 +368,51 @@ export function saveAppPage(
 }
 
 /** A stack version from the stack builder (POST …/artifacts/stacks). */
+/** What the registry says about an image of an app being made. */
+export type ImageCheck = {
+  image: string;
+  /** missing: devices cannot pull it. unknown: it could not be looked up (message says why). */
+  status: "ok" | "missing" | "unknown";
+  message: string | null;
+  architectures: string[];
+  /** CPUs of the devices it is for that the image has no build for. */
+  missing_architectures: string[];
+  ports: string[];
+  volumes: string[];
+};
+
+export function checkImages(
+  token: string,
+  organizationId: string,
+  images: string[],
+  deviceTypeIds: string[],
+): Promise<ImageCheck[]> {
+  return apiRequest<ImageCheck[]>(
+    `/api/v1/organizations/${organizationId}/artifacts/images/check`,
+    { method: "POST", token, body: { images, device_type_ids: deviceTypeIds } },
+  );
+}
+
+/** An app of one container from a public registry. */
+export function createImageArtifact(
+  token: string,
+  organizationId: string,
+  payload: {
+    image: string;
+    name: string;
+    version: string;
+    device_type_ids: string[];
+    spec: Record<string, unknown>;
+    page?: Partial<AppPage>;
+  },
+): Promise<Artifact> {
+  return apiRequest<Artifact>(`/api/v1/organizations/${organizationId}/artifacts/images`, {
+    method: "POST",
+    token,
+    body: payload,
+  });
+}
+
 export type StackSavePayload = {
   name: string;
   /** Omit for the next whole number. */

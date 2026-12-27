@@ -74,15 +74,19 @@ describe("ArtifactsPage", () => {
     expect(screen.queryByText("No artifacts found.")).not.toBeInTheDocument();
   });
 
-  it("offers each kind's own way to add it, and nothing on All artifacts", async () => {
+  it("offers New app on All artifacts, and no upload there", async () => {
     renderPage();
     await screen.findByText("No artifacts found.");
-    expect(screen.queryByRole("link", { name: "New stack" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "New app" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/artifacts/new",
+    );
     expect(screen.queryByRole("button", { name: /Upload/ })).not.toBeInTheDocument();
   });
 
   it.each([
-    ["docker_compose", "link", "New stack"],
+    ["docker_compose", "link", "New app"],
+    ["docker", "link", "New app"],
     ["docker", "link", "Registry images"],
     ["systemd", "button", "Upload systemd unit"],
     ["os_image", "button", "Upload OS image"],
@@ -164,11 +168,11 @@ describe("deleting an artifact from its row", () => {
     } as never);
     renderPage();
     expect(
-      await screen.findByRole("link", { name: "New version of shop in the stack builder" }),
+      await screen.findByRole("link", { name: "New version of shop in the app editor" }),
     ).toHaveAttribute("href", "/organizations/org-1/artifacts/stacks/new?from=s-2");
     // A Compose file uploaded before stacks is imported into a new stack.
     expect(
-      screen.getByRole("link", { name: "New version of legacy in the stack builder" }),
+      screen.getByRole("link", { name: "New version of legacy in the app editor" }),
     ).toHaveAttribute("href", "/organizations/org-1/artifacts/stacks/new?import=l-1");
     expect(screen.queryByRole("button", { name: /Upload new version/ })).not.toBeInTheDocument();
   });

@@ -33,6 +33,7 @@ from app.artifacts.app_page import (
     read_page,
     require_fit,
 )
+from app.artifacts.image_check import ImageFacts, architecture, check_images, platform_architectures
 from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
 from app.artifacts.kinds import (
     ArtifactKind,
@@ -55,6 +56,8 @@ from app.artifacts.schemas import (
     ArtifactUpdate,
     ArtifactVersionCreate,
     ExternalImageCreate,
+    ImageCheck,
+    ImageCheckRequest,
     KeptVersion,
     PrunedVersion,
     PublicOsImage,
@@ -204,6 +207,7 @@ class ArtifactService:
         self.authz = AuthzService(session)
         # Contacts public registries only; replaced in tests.
         self.resolve_digest = resolve_image_digest
+        self.look_up_images = check_images
         # This platform's registry client for stacks; None builds the configured one (tests replace it).
         self.container_registry: Any = None
 
@@ -574,7 +578,12 @@ class ArtifactService:
         )
         self.artifacts.lock_names(organization_id=organization_id)
         self._refuse_duplicate(organization_id, payload.device_type_ids, ArtifactKind.DOCKER, name, version)
-        artifact.app_page = carried_page(self.session, organization_id, ArtifactKind.DOCKER, name, spec)
+        if payload.page is None:
+            artifact.app_page = carried_page(self.session, organization_id, ArtifactKind.DOCKER, name, spec)
+        else:
+            before = previous_page(self.session, organization_id, ArtifactKind.DOCKER, name).model_dump()
+            page = AppPage.model_validate({**before, **payload.page.model_dump(exclude_unset=True)})
+            artifact.app_page = require_fit(page, ArtifactKind.DOCKER, spec).stored()
         self.artifacts.create(artifact)
         self.audit.record(
             actor=actor,
@@ -587,6 +596,63 @@ class ArtifactService:
         self.session.commit()
         self.session.refresh(artifact)
         return self._to_responses([artifact])[0]
+
+    def check_images(
+        self, *, actor: User, organization_id: uuid.UUID, payload: ImageCheckRequest
+    ) -> list[ImageCheck]:
+        """What the registries say about the images of an app being made. Nothing is saved."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        types = self._require_device_types(organization_id, payload.device_type_ids)
+        reported = (
+            [device_type.architecture for device_type in types]
+            if types
+            else self.session.scalars(
+                select(Device.architecture).where(Device.organization_id == organization_id).distinct()
+            ).all()
+        )
+        wanted = {name for name in map(architecture, reported) if name}
+        images = list(dict.fromkeys(image.strip() for image in payload.images))
+        own = [image for image in images if self._is_registry_image(image)]
+        public = [image for image in images if image not in own and "$" not in image]
+        # The lookups take seconds: no transaction stays open meanwhile.
+        found = {image: self._own_image_facts(membership, image) for image in own}
+        self.session.rollback()
+        if self.settings.release_resolve_image_digests:
+            found.update(self.look_up_images(public))
+        else:
+            off = "This installation does not ask registries (RELEASE_RESOLVE_IMAGE_DIGESTS is off)."
+            found.update({image: ImageFacts("unknown", off) for image in public})
+        checks = []
+        for image in images:
+            facts = found.get(image) or ImageFacts("unknown", "The image is only known when the app is deployed.")
+            missing = sorted(wanted - set(facts.architectures)) if facts.architectures else []
+            checks.append(ImageCheck(image=image, missing_architectures=missing, **vars(facts)))
+        return checks
+
+    def _own_image_facts(self, membership: OrganizationMembership, image: str) -> ImageFacts:
+        """The same for an image of this platform's registry, from the copy of its tags."""
+        from app.registry.models import ContainerImage
+        from app.registry.service import namespace_for
+        from app.tenancy.models import Organization
+
+        self.authz.require(membership, "image.read")
+        organization_id = membership.organization_id
+        namespace = namespace_for(self.session, self.session.get(Organization, organization_id))
+        name, _, tag = image.removeprefix(f"{self.settings.registry_public_host}/").partition(":")
+        own, _, repository = name.partition("/")
+        if own != namespace or "@" in image:
+            return ImageFacts("unknown", "This image belongs to another namespace of the registry.")
+        platforms = self.session.scalar(
+            select(ContainerImage.platforms).where(
+                ContainerImage.organization_id == organization_id,
+                ContainerImage.repository == repository,
+                ContainerImage.tag == (tag or "latest"),
+            )
+        )
+        if platforms is None:
+            return ImageFacts("missing", f"{repository}:{tag or 'latest'} is not in your registry. Push it first.")
+        return ImageFacts("ok", architectures=platform_architectures(platforms))
 
     def create_version(
         self,

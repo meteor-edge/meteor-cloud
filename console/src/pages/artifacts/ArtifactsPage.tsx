@@ -130,21 +130,21 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            What you install on devices: Docker images, stacks, systemd units, OS updates and OS
-            images. Each artifact keeps all its versions; all but OS images can be deployed (OS
-            images are flashed).
+            What you install on devices: apps (one or several containers), systemd units, OS updates
+            and OS images. Each artifact keeps all its versions; all but OS images can be deployed
+            (OS images are flashed).
           </p>
         </div>
-        {/* Each kind tab offers the one way to add that kind; the All tab offers none. */}
+        {/* Apps start from New app; the other kinds are uploaded on their own tab. */}
         <div className="flex flex-wrap gap-2">
           {type === "docker" && (
-            <Button asChild>
+            <Button variant="secondary" asChild>
               <Link to={`/organizations/${organizationId}/images`}>Registry images</Link>
             </Button>
           )}
-          {canManage && type === "docker_compose" && (
+          {canManage && (!type || type === "docker" || type === "docker_compose") && (
             <Button asChild>
-              <Link to={`/organizations/${organizationId}/artifacts/stacks/new`}>New stack</Link>
+              <Link to={`/organizations/${organizationId}/artifacts/new`}>New app</Link>
             </Button>
           )}
           {canManage && (type === "systemd" || type === "os_image") && (
