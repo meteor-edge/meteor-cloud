@@ -278,7 +278,7 @@ describe("MeteorHub installed apps", () => {
       device_id: "d1",
       device_name: "pi-1",
       deployment_id: "dep1",
-      sync_status: "in_sync",
+      sync_status: "rolled_back",
       values: { modbus_host: "10.0.0.5" },
       passwords_set: ["api_key"],
       url: null,
@@ -309,6 +309,9 @@ describe("MeteorHub installed apps", () => {
     );
     const dialog = await screen.findByRole("dialog", { name: /on pi-1/ });
     expect(within(dialog).getByLabelText(/Address of the PLC/)).toHaveValue("10.0.0.5");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "These settings did not start, so pi-1 still runs the app with the earlier ones.",
+    );
     expect(within(dialog).getByLabelText(/API key/)).toHaveAttribute(
       "placeholder",
       "Unchanged (type to replace)",

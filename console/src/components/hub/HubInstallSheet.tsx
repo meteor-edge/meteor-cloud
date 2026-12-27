@@ -314,6 +314,15 @@ export function HubInstallSheet({
                 onChange={setTargets}
               />
             )}
+            {installed?.sync_status === "rolled_back" && (
+              <p
+                role="alert"
+                className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+              >
+                These settings did not start, so {installed.device_name} still runs the app with the
+                earlier ones.
+              </p>
+            )}
             {fit.isError && (
               <div
                 role="alert"
