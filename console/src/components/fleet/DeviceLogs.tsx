@@ -10,6 +10,7 @@ import type { LogSessionRequest, LogSource } from "@/api/fleet/types";
 import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Loading } from "@/components/ui/loading";
 import { websocketUrl } from "@/lib/apiBase";
 import { groupSources, sourceKey, sourceLabel } from "@/lib/logSources";
 import { formatRelativeTime } from "@/lib/utils";
@@ -249,7 +250,7 @@ export function DeviceLogs({ token, organizationId, deviceId, deviceName, only }
         </div>
         <div className="max-h-[28rem] space-y-3 overflow-y-auto rounded-md border border-border p-2">
           {sourcesQuery.isLoading && (
-            <p className="text-xs text-muted-foreground">Asking the device for its logs…</p>
+            <Loading size="sm" label="Asking the device for its logs…" className="text-xs" />
           )}
           {data?.restricted && (
             <p className="text-xs text-muted-foreground">

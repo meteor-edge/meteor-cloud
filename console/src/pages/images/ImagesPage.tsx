@@ -16,6 +16,7 @@ import { useAuth } from "@/auth/AuthContext";
 import { RunAppSheet } from "@/components/apps/RunAppSheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Loading, LoadingRow } from "@/components/ui/loading";
 import { canDeleteImages, canManageDeployments, canManageEndpoints } from "@/lib/permissions";
 import { formatBytes, formatDateTime } from "@/lib/utils";
 
@@ -118,6 +119,7 @@ function Tags({
             </tr>
           </thead>
           <tbody>
+            {tagsQuery.isLoading && <LoadingRow colSpan={7} label="Loading tags…" />}
             {(tagsQuery.data?.items ?? []).map((image) => (
               <tr key={image.tag} className="border-t border-border">
                 <td className="px-3 py-2 font-medium">{image.tag}</td>
@@ -243,6 +245,8 @@ export function ImagesPage() {
         </p>
       )}
 
+      {registryQuery.isLoading && <Loading label="Loading images…" />}
+
       {registry && !registry.enabled && (
         <p className="rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground">
           The container registry is not enabled on this platform.
@@ -261,6 +265,7 @@ export function ImagesPage() {
               setSearch(event.target.value);
             }}
           />
+          {imagesQuery.isLoading && <Loading label="Loading images…" />}
           {imagesQuery.isSuccess && images.length === 0 && search && (
             <p className="text-sm text-muted-foreground">No image matches.</p>
           )}

@@ -10,6 +10,7 @@ import { DevicesNav } from "@/components/fleet/DevicesNav";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { canManageDeviceGroups } from "@/lib/permissions";
 
 export function DeviceGroupsPage() {
@@ -104,7 +105,7 @@ export function DeviceGroupsPage() {
       )}
 
       {groupsQuery.isLoading ? (
-        <p className="text-muted-foreground">Loading device groups…</p>
+        <Loading label="Loading device groups…" />
       ) : groups.length === 0 ? (
         <p className="text-muted-foreground">No device groups yet.</p>
       ) : (
