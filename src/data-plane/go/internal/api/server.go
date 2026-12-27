@@ -34,13 +34,15 @@ type Options struct {
 	MaxBatch      int
 	// RateLimit is shared with the MQTT ingress; nil builds one from RateLimitPerSec
 	// and RateLimitBurst (no organization ceiling).
-	RateLimit        *ratelimit.Limiter
-	RateLimitPerSec  float64
-	RateLimitBurst   int
-	QueryMaxLimit    int
-	QueryMaxBuckets  int
-	QueryTimeout     time.Duration
-	LifecycleEvents  bool
+	RateLimit       *ratelimit.Limiter
+	RateLimitPerSec float64
+	RateLimitBurst  int
+	QueryMaxLimit   int
+	QueryMaxBuckets int
+	QueryTimeout    time.Duration
+	LifecycleEvents bool
+	// Retention is how long the store keeps each kind of data.
+	Retention        storage.Retention
 	AllowedWSOrigins []string
 	// Direct MQTT access for applications: the secret shared with the broker's JWT
 	// authenticator (empty disables it), the broker URL clients use, and token lifetime.
@@ -119,6 +121,11 @@ func (s *Server) OpsHandler() http.Handler {
 	mux.Handle("GET /internal/v1/organizations/{org}/devices/{device}/app-streams", s.internal("internal_app_streams", s.handleInternalAppStreams))
 	mux.Handle("GET /internal/v1/organizations/{org}/devices/{device}/app-metrics", s.internal("internal_app_metrics", s.handleInternalAppMetrics))
 	mux.Handle("GET /internal/v1/organizations/{org}/devices/{device}/app-metrics.csv", s.internal("internal_app_metrics_csv", s.handleInternalAppMetricsCSV))
+	mux.Handle("POST /internal/v1/organizations/{org}/metrics/catalog", s.internal("internal_metric_catalog", s.handleInternalMetricCatalog))
+	mux.Handle("POST /internal/v1/organizations/{org}/metrics/query", s.internal("internal_metrics_query", s.handleInternalMetricsQuery))
+	mux.Handle("POST /internal/v1/organizations/{org}/metrics/latest", s.internal("internal_metrics_latest", s.handleInternalMetricsLatest))
+	mux.Handle("POST /internal/v1/organizations/{org}/metrics/window", s.internal("internal_metrics_window", s.handleInternalMetricsWindow))
+	mux.Handle("GET /internal/v1/metrics/retention", s.internal("internal_metrics_retention", s.handleInternalRetention))
 	mux.Handle("GET /internal/v1/organizations/{org}/devices/online", s.internal("internal_devices_online", s.handleInternalOnlineDevices))
 	mux.Handle("GET /internal/v1/organizations/{org}/events", s.internal("internal_events_query", s.handleInternalEventsQuery))
 	mux.Handle("POST /internal/v1/events", s.internal("internal_events_write", s.handleInternalEventsWrite))

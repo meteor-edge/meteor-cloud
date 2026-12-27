@@ -13,12 +13,13 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel
 
 from app.applications.models import Application
 from app.core.exceptions import AppError
+from app.dashboards.metrics import describe
 from app.devices.telemetry import RANGES, TelemetryRange, TelemetrySeries
 from app.ports.data_plane import DataPlaneApi
 
@@ -29,6 +30,16 @@ MAX_FIELDS = 16
 # Longest "fields" query value: MAX_FIELDS paths of 64 + "." + 64, comma-separated.
 FIELDS_PARAM_MAX = MAX_FIELDS * 129 + MAX_FIELDS - 1
 REMOVED_APP = "Removed app"
+# Longest window of one download, as the data plane bounds it.
+MAX_DOWNLOAD_WINDOW = timedelta(days=31)
+
+
+class AppMetricInfo(BaseModel):
+    name: str  # the field
+    label: str
+    unit: str
+    value: float | None = None  # newest in the range
+    at: datetime | None = None
 
 
 class AppStreamInfo(BaseModel):
@@ -37,6 +48,7 @@ class AppStreamInfo(BaseModel):
     application_name: str  # current name, or "Removed app"
     stream: str
     fields: list[str]
+    metrics: list[AppMetricInfo]  # the same fields, as people read them
     more_fields: int
     last_seen: datetime
 
@@ -102,13 +114,22 @@ def list_device_app_streams(
             app_id = uuid.UUID(str(item.get("application_id")))
         except ValueError:
             continue
+        fields = [str(f) for f in item.get("fields", [])]
+        latest = item.get("latest") or [{}] * len(fields)  # absent from an older data plane
+        metrics = []
+        for field, newest in zip(fields, latest, strict=False):
+            label, unit = describe("app", field)
+            metrics.append(
+                AppMetricInfo(name=field, label=label, unit=unit, value=newest.get("value"), at=newest.get("at"))
+            )
         streams.append(
             AppStreamInfo(
                 application_id=app_id,
                 application=str(item.get("application", "")),
                 application_name=names.get(app_id, REMOVED_APP),
                 stream=str(item.get("stream", "")),
-                fields=[str(f) for f in item.get("fields", [])],
+                fields=fields,
+                metrics=metrics,
                 more_fields=int(item.get("more_fields", 0)),
                 last_seen=item.get("last_seen", since),
             )
@@ -138,8 +159,13 @@ def parse_fields(raw: str) -> list[str]:
     return fields
 
 
+def valid_app_stream(stream: str) -> bool:
+    """A stream name applications may use: well formed, and not one of the platform's."""
+    return len(stream) <= 128 and bool(STREAM.fullmatch(stream)) and stream.split(".")[0] != "meteor"
+
+
 def _check_stream(stream: str) -> None:
-    if len(stream) > 128 or not STREAM.fullmatch(stream) or stream == "meteor" or stream.startswith("meteor."):
+    if not valid_app_stream(stream):
         raise AppError("invalid_stream", f"{stream!r} is not an application stream.", status_code=422)
 
 
@@ -188,6 +214,21 @@ def get_device_app_telemetry(
     )
 
 
+def _download_window(start: datetime | None, end: datetime | None) -> tuple[datetime, datetime] | None:
+    """The chosen start and end in UTC, or None when the request names neither."""
+    if start is None and end is None:
+        return None
+    if start is None or end is None:
+        raise AppError("invalid_window", "Give both start and end, or neither.", status_code=422)
+    if end <= start:
+        raise AppError("invalid_window", "The end must be after the start.", status_code=422)
+    if end - start > MAX_DOWNLOAD_WINDOW:
+        raise AppError(
+            "invalid_window", f"One download covers at most {MAX_DOWNLOAD_WINDOW.days} days.", status_code=422
+        )
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
 def download_device_app_telemetry_csv(
     data_plane: DataPlaneApi | None,
     *,
@@ -198,19 +239,27 @@ def download_device_app_telemetry_csv(
     fields: list[str],
     range_: TelemetryRange,
     now: datetime,
+    start: datetime | None = None,
+    end: datetime | None = None,
 ) -> tuple[str, Iterator[bytes]]:
     """Raw values of fields of one application stream as CSV: file name and body.
 
     One row per event: ``time`` (UTC), then one column per field, empty where
-    the event did not carry it. Same window as the chart range. Caller must
-    already have checked that the user may read the device and the
-    organization's applications.
+    the event did not carry it. The window is ``start`` to ``end`` when given,
+    else the same as the chart range. Caller must already have checked that
+    the user may read the device and the organization's applications.
     """
     api = _require(data_plane)
     _check_stream(stream)
-    window, _ = RANGES[range_]
-    end = now.replace(microsecond=0)
-    start = end - window
+    stamp = "%Y%m%dT%H%MZ"
+    chosen = _download_window(start, end)
+    if chosen:
+        start, end = chosen
+        name = f"{stream}-{start.strftime(stamp)}-{end.strftime(stamp)}.csv"
+    else:
+        end = now.replace(microsecond=0)
+        start = end - RANGES[range_][0]
+        name = f"{stream}-{end.strftime(stamp)}-{range_}.csv"
     body = api.open_device_app_metrics_csv(
         organization_id=organization_id,
         device_id=device_id,
@@ -222,4 +271,4 @@ def download_device_app_telemetry_csv(
             "end": _iso(end),
         },
     )
-    return f"{stream}-{end.strftime('%Y%m%dT%H%MZ')}-{range_}.csv", body
+    return name, body

@@ -1,4 +1,5 @@
 import { Rocket, Trash2, Upload } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type { ArtifactPackage } from "@/api/fleet";
@@ -19,7 +20,7 @@ type ArtifactPackageTableProps = {
   onUploadVersion: (pkg: ArtifactPackage) => void;
   /** Delete the artifact with all its versions. */
   onDelete?: (pkg: ArtifactPackage) => void;
-  emptyMessage?: string;
+  emptyMessage?: ReactNode;
 };
 
 /** One row per artifact (kind + name): its latest version, how many versions, where it runs. */

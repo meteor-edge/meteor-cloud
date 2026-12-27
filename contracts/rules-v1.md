@@ -54,6 +54,25 @@ every organization and are accepted only from platform administrators. An
 organization rule only ever sees that organization's devices; the engine
 re-checks the organization of every event against the device index.
 
+`combine` (`average` or `total`, every type except `platform`) watches the devices as one:
+the conditions read the average or the sum of the devices' latest values of each `field`,
+and there is one alert for all of them. Without it, every device is on its own.
+
+- The value is taken every 30 seconds. A device's latest value counts for 15 minutes, by
+  event time; a device without one is left out. When no device has a value of a field, the last
+  outcome of the comparisons on it stands.
+- A total of the first few devices would look too low, so a rule first waits until all its devices
+  have reported, at most 15 minutes: when it is new, reads another stream or field, no worker ran
+  for 5 minutes (then only reports from after that began count), or no device had a
+  value. Another limit does not make it wait.
+- Conditions are evaluated with each value, so a `duration` or a cooldown ends up to 30 seconds late.
+- Without any device in scope the alert resolves (`device_out_of_scope`).
+- Allowed: `comparison` with a number (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `between`),
+  `aggregate` (`avg`, `min`, `max`; a window of at least 1 minute, over the
+  combined value), `all`, `any`, `not`, `duration`. No `command` action and no `per_event` alerts.
+- Actions carry an empty `device_id` and `"combine": "average"|"total"`, as it was when the alert opened; in idempotency keys the
+  rule's id stands in for the device's. A rule test reads its sample events as the combined value.
+
 ## Condition nodes
 
 | `type` | Fields | True when |
@@ -73,7 +92,10 @@ one of the rule's sources only count for the absence nodes.
 
 Operators: `eq`, `ne` (number, string or boolean), `gt`, `gte`, `lt`, `lte`
 (number), `between` (`min` and `max`, inclusive), `in`, `not_in` (`values`, up to
-100), `exists`, `not_exists` (no value).
+100), `exists`, `not_exists` (no value). Where a number is compared or aggregated, a
+boolean in the event counts as 1 (`true`) or 0 (`false`). The stored metrics, and so the
+check in the rule form, do the same for applications; they leave out booleans in a
+device's own readings.
 
 Aggregate functions: `avg`, `min`, `max`, `sum`, `count`, `delta` (newest minus
 oldest sample in the window), `rate` (`delta` per second). Aggregates allow the
@@ -85,7 +107,7 @@ operators `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `between`.
 ### Fields
 
 `field` is a dotted path into the event payload: `{"net": {"eth0": {"rx": 5}}}`
-gives `net.eth0.rx`. Arrays and nulls are not fields. If a literal key `"net.eth0.rx"`
+gives `net.eth0.rx`. A key is `A-Z a-z 0-9 _ ~ -`. Arrays and nulls are not fields. If a literal key `"net.eth0.rx"`
 spells the same field, the nested path wins. A comparison on a field the
 event does not carry keeps its previous outcome, because devices may report
 metrics in separate messages. Such an event is no evidence either way for
@@ -175,6 +197,9 @@ Outbox payload (one per action):
   "action": {"type": "webhook", "on": ["firing"], "integration_id": "…"}
 }
 ```
+
+For a rule on combined devices `device_id` is empty (`null` in webhooks and calls to the
+control plane) and `combine` is set.
 
 ## Snapshot (control plane to engine)
 
