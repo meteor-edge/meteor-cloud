@@ -18,6 +18,7 @@ import { PendingEnrollmentRequests } from "@/components/fleet/PendingEnrollmentR
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LoadingRow } from "@/components/ui/loading";
 import { describeAutoApproveRule } from "@/lib/autoApprove";
 import { canManageEnrollmentKeys } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
@@ -183,7 +184,10 @@ export function ApiKeysPage() {
                 )}
               </tr>
             ))}
-            {(keysQuery.data ?? []).length === 0 && (
+            {keysQuery.isLoading && (
+              <LoadingRow colSpan={canManage ? 6 : 5} label="Loading API keys…" />
+            )}
+            {!keysQuery.isLoading && (keysQuery.data ?? []).length === 0 && (
               <tr>
                 <td
                   className="px-4 py-6 text-center text-muted-foreground"

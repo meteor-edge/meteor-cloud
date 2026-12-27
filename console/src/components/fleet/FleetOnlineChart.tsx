@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getFleetOnlineHistory } from "@/api/fleet/history";
 import type { TelemetryRange } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
+import { Loading } from "@/components/ui/loading";
 import { fillBuckets } from "@/lib/telemetry";
 import { cn } from "@/lib/utils";
 
@@ -103,7 +104,7 @@ export function FleetOnlineChart({
       </div>
 
       {query.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <Loading size="sm" />
       ) : query.isError ? (
         <p className="text-sm text-muted-foreground">
           {query.error instanceof ApiError && query.error.code === "telemetry_unavailable"

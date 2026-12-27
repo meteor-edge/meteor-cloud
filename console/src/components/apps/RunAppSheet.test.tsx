@@ -78,7 +78,10 @@ describe("RunAppSheet", () => {
       page_size: 100,
     });
     vi.mocked(listDevices).mockResolvedValue({
-      items: [{ id: "dev-2", name: "pi", status: "online" }],
+      items: [{ id: "dev-2", name: "pi", status: "online", is_enabled: true }],
+      total: 1,
+      page: 1,
+      page_size: 50,
     } as never);
     vi.mocked(suggestHostname).mockResolvedValue({
       apps_domain: "example.com",
@@ -193,8 +196,7 @@ describe("RunAppSheet", () => {
   it("runs a given image on a chosen device", async () => {
     vi.mocked(runApp).mockRejectedValue(new ApiError(409, "app_exists", "Already runs web."));
     renderSheet({ deviceId: undefined, image: "web:1.0", canPublish: false });
-    await screen.findByRole("option", { name: "pi (online)" });
-    fireEvent.change(screen.getByLabelText("Device"), { target: { value: "dev-2" } });
+    fireEvent.click(await screen.findByRole("option", { name: "pi" }));
     fireEvent.click(screen.getByRole("button", { name: "Add variable" }));
     fireEvent.change(screen.getByLabelText("Variable 1 name"), { target: { value: "KEY" } });
     fireEvent.change(screen.getByLabelText("Variable 1 value"), { target: { value: "v" } });
