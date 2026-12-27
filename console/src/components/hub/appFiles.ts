@@ -28,7 +28,7 @@ export function setManifestValue(toml: string, key: ManifestKey, value: string):
   );
 }
 
-const IMAGE = /^([ \t]*image[ \t]*=[ \t]*)("(?:[^"\\\n]|\\.)*")/gm;
+const IMAGE = /^([ \t]*image[ \t]*=[ \t]*)("(?:[^"\\\n]|\\.)*")(?!")/gm;
 
 /** The images of app.toml's services, in order. */
 export function manifestImages(toml: string): string[] {
@@ -49,7 +49,7 @@ export function setManifestImage(toml: string, index: number, value: string): st
 export function nextVersion(version: string, builtin = false): string {
   if (builtin) return `${version}-1`;
   const found = /^(.*-)(\d+)$/.exec(version);
-  return found ? `${found[1]}${Number(found[2]) + 1}` : `${version}-1`;
+  return found ? `${found[1]}${BigInt(found[2]) + 1n}` : `${version}-1`;
 }
 
 export function fileText(files: HubAppFile[], path: string): string {

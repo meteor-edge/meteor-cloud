@@ -912,6 +912,21 @@ describe("apps published by platform admins", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("sha256 digest");
   });
 
+  it("opens the editor of the app that was searched for", async () => {
+    vi.mocked(getMyAccess).mockResolvedValue({ organizations: [], platform_admin: true });
+    vi.mocked(listPublishedHubApps).mockResolvedValue([]);
+    renderAt("/organizations/org-1/hub");
+    const search = await screen.findByLabelText("New version of an app");
+    await screen.findByText("Nothing published yet.");
+    fireEvent.change(search, { target: { value: "My Mon" } });
+    expect(search).toBeInTheDocument();
+    const option = document.querySelector<HTMLOptionElement>(
+      '#edit-app-names [value^="My Monitor "]',
+    )!;
+    fireEvent.change(search, { target: { value: option.value } });
+    await waitFor(() => expect(search).not.toBeInTheDocument());
+  });
+
   it("says when the published apps cannot be loaded", async () => {
     vi.mocked(getMyAccess).mockResolvedValue({ organizations: [], platform_admin: true });
     vi.mocked(listPublishedHubApps).mockRejectedValueOnce(new Error("offline"));

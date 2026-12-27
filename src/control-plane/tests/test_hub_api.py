@@ -348,6 +348,9 @@ def test_images_built_on_the_server_come_from_its_registry(
     monkeypatch.setattr(settings, "hub_platform_image_tag", versions["meteor-bridge"])
     assert "make up" in _install(client, organization, headers, device).json()["error"]["message"]
     registry.push("hub/hub-tb-gateway", versions["meteor-bridge"], "b")
+    monkeypatch.setattr(settings, "hub_platform_image_prefix", "registry.example.com/mirror/")
+    assert "under hub/" in _install(client, organization, headers, device).json()["error"]["message"]
+    monkeypatch.setattr(settings, "hub_platform_image_prefix", "registry.example.com/hub/")
     assert _install(client, organization, headers, device).status_code == 201
     # The device may pull what it was given.
     images = RegistryImages(db_session, settings, registry)

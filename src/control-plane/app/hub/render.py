@@ -252,6 +252,11 @@ def _substitute(text: str, values: dict[str, Any], platform: dict[str, str], enc
     return _PLACEHOLDER.sub(replace, text)
 
 
+def _environment(text: str, values: dict[str, Any], platform: dict[str, str]) -> str:
+    # "$$" is Compose's plain "$", so the "${name}" of "$${name}" is no placeholder.
+    return "$$".join(_substitute(part, values, platform, _env_value) for part in text.split("$$"))
+
+
 def _env_value(value: Any) -> str:
     # "$" doubled: Compose must not expand a typed "${NAME}" into a secret or host value.
     return (value if isinstance(value, str) else json.dumps(value)).replace("$", "$$")
@@ -340,14 +345,10 @@ def render(
         if variant is not None and variant.image is not None and variant.image.service == service.name:
             item["image"] = f"{service.image.rsplit(':', 1)[0]}:{variant.image.tag}"
             item["image_digest"] = variant.image.digest
-        environment = {
-            name: _substitute(value, values, platform, _env_value) for name, value in service.environment.items()
-        }
+        environment = {name: _environment(value, values, platform) for name, value in service.environment.items()}
         if variant is not None:
             overrides = variant.environment.get(service.name, {})
-            environment |= {
-                name: _substitute(value, values, platform, _env_value) for name, value in overrides.items()
-            }
+            environment |= {name: _environment(value, values, platform) for name, value in overrides.items()}
         for name in service.secret_env:
             environment[name] = "${" + name + "}"
             secret_env.add(name)

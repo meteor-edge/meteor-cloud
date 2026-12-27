@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import tempfile
+import tomllib
 from base64 import b64decode, b64encode
 from collections.abc import Callable
 from datetime import datetime
@@ -55,7 +56,7 @@ class PublishedAppUpdate(BaseModel):
 class AppFile(BaseModel):
     """One file of an app: ``text``, or ``base64`` when it is not UTF-8."""
 
-    path: str = Field(min_length=1, max_length=300)
+    path: str = Field(min_length=1)  # check_files has the limits, also for uploaded archives
     text: str | None = None
     base64: str | None = None
 
@@ -96,8 +97,7 @@ def pin_images(text: str, manifest: dict[str, Any], previous: HubApp | None, loo
     before = {(s.image, s.image_digest) for s in previous.stack.services} if previous is not None else set()
     old_digests = {digest for _, digest in before}
     blocks = re.split(r"(?m)^(?=[ \t]*\[\[[ \t]*stack\.services[ \t]*\]\])", text)
-    if len(blocks) != len(services) + 1:
-        return text  # written another way: its digests are its author's to keep
+    looked_up: dict[int, str] = {}
     for number, service in enumerate(services, start=1):
         image, digest = service.get("image"), service.get("image_digest")
         if not isinstance(image, str) or not isinstance(digest, str | None) or service.get("platform_image"):
@@ -117,10 +117,22 @@ def pin_images(text: str, manifest: dict[str, Any], previous: HubApp | None, loo
                 f"image_digest is not the one of {image}, which is {found}. "
                 "Delete the image_digest line to have it looked up."
             )
+        looked_up[number] = found
+        if len(blocks) != len(services) + 1:
+            continue  # written another way: refused below
         line = f'image_digest = "{found}"'
         block = re.sub(r"(?m)^[ \t]*image_digest[ \t]*=.*\n?", "", blocks[number], count=1)
         blocks[number] = re.sub(r"(?m)^([ \t]*image[ \t]*=.*)$", rf"\g<1>\n{line}", block, count=1)
-    return "".join(blocks)
+    text = "".join(blocks)
+    try:
+        pinned = tomllib.loads(text)["stack"]["services"]
+    except tomllib.TOMLDecodeError:
+        pinned = services  # the image is written over several lines
+    for number, found in looked_up.items():
+        service = pinned[number - 1]
+        if service.get("image_digest") != found:
+            raise CatalogError(f'write image_digest = "{found}" for the image {service["image"]} in app.toml.')
+    return text
 
 
 class HubPublishing:
@@ -236,11 +248,16 @@ class HubPublishing:
             self.session.commit()
         return self._response(row)
 
-    def remove(self, actor: User, slug: str) -> None:
-        """Only when no device of any organization should run it; unlist it first otherwise."""
+    def remove(self, actor: User, slug: str, version: str | None = None) -> None:
+        """Only when no device of any organization should run it; unlist it first otherwise.
+        ``version`` is the one the admin saw: a newer one published since is not removed."""
         self._require(actor)
         # Waits for installs that hold the row (HubService._hold_published), then counts them too.
         row = self._row(slug, for_update=True)
+        if version is not None and version != row.version:
+            raise ConflictError(
+                "hub_app_changed", f"{row.title} {row.version} was published in the meantime. Look at it again first."
+            )
         installed = self._installed_on(slug)
         # A shipped app goes back to the version MeteorCloud has, so devices keep an app they can manage.
         if installed and slug not in catalog():

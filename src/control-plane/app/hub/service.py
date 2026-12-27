@@ -236,7 +236,8 @@ class HubService:
         if any(service.platform_image and not self._platform_image(service.image) for service in app.stack.services):
             return (
                 f"{app.title} uses an image built with MeteorCloud, and this server does not have it yet. "
-                "Run make up on the server again: it builds the image. Or set HUB_PLATFORM_IMAGE_TAG to a release."
+                "Run make up on the server again: it builds the image. Or set HUB_PLATFORM_IMAGE_TAG to a release "
+                f"(in this server's own registry its images must be under {HUB_NAMESPACE}/)."
             )
         architecture = hub_architecture(device.architecture)
         if architecture is not None and architecture not in app.architectures:
@@ -818,9 +819,12 @@ class HubService:
             image = f"{settings.hub_platform_image_prefix}{name}:{settings.hub_platform_image_tag}"
         else:
             image = f"{settings.registry_public_host}/{HUB_NAMESPACE}/{name}:{_platform_image_versions()[name]}"
-        prefix = f"{settings.registry_public_host}/{HUB_NAMESPACE}/"
-        if settings.hub_platform_image_tag and not (settings.registry_public_host and image.startswith(prefix)):
+        own = f"{settings.registry_public_host}/"
+        if settings.hub_platform_image_tag and not (settings.registry_public_host and image.startswith(own)):
             return image
+        prefix = f"{own}{HUB_NAMESPACE}/"
+        if not image.startswith(prefix):
+            return ""  # an organization's part of this registry: other organizations' devices can't pull from it
         if name not in self._own_images:
             repository, _, tag = image.removeprefix(prefix).partition(":")
             try:

@@ -300,6 +300,8 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
                 problem(f"{field.name}: show_if {other}={value} names no select option")
 
     def check_placeholders(where: str, text: str, *, environment: bool = True) -> None:
+        if environment:
+            text = text.replace("$$", "")  # Compose's own way to write a plain "$"
         for name in _PLACEHOLDER.findall(text):
             if environment and not name.islower():
                 continue  # Compose fills it from the Deploy secrets

@@ -250,7 +250,7 @@ def test_a_blank_value_is_not_filled_in() -> None:
 
 def test_a_variants_environment_is_filled_in() -> None:
     app = APPS["thingsboard-gateway"]
-    variant = Variant(key="standard", environment={"gateway": {"MACHINE": "${device_name}"}})
+    variant = Variant(key="standard", environment={"gateway": {"MACHINE": "${device_name} $${device_name}"}})
     stack = render(
         app,
         {"modbus_host": "plc", "device_name": "Tank A"},
@@ -259,7 +259,7 @@ def test_a_variants_environment_is_filled_in() -> None:
         local_bus_password="secret",
         variant=variant,
     )
-    assert stack.spec["services"][0]["environment"]["MACHINE"] == "Tank A"
+    assert stack.spec["services"][0]["environment"]["MACHINE"] == "Tank A $${device_name}"  # "$$": Compose's "$"
 
 
 def test_template_may_not_use_a_password(tmp_path: Path) -> None:
