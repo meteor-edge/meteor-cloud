@@ -16,8 +16,8 @@ import (
 type Outbox interface {
 	ClaimOutbox(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]OutboxItem, error)
 	// ClaimMore claims, next to an already claimed action, others that can be delivered
-	// with it: same organization, type, target and, unless anyRule, rule and
-	// transition. Besides due ones it takes never-tried ones due until dueBy. The
+	// with it: same organization, type, target and, unless anyRule, rule, its
+	// version and transition. Besides due ones it takes never-tried ones due until dueBy. The
 	// per-device order of ClaimOutbox holds here too.
 	ClaimMore(ctx context.Context, leader OutboxItem, anyRule bool, now, dueBy time.Time, lease time.Duration, limit int) ([]OutboxItem, error)
 	MarkDelivered(ctx context.Context, now time.Time, ids ...int64) error
@@ -44,7 +44,7 @@ const (
 	claimSQL     = claimHead + `c.next_attempt_at <= $1` + claimTail
 	claimMoreSQL = claimHead + `(c.next_attempt_at <= $1 OR (c.attempts = 0 AND c.next_attempt_at <= $4))
 		  AND c.organization_id = $5 AND c.action_type = $6 AND c.target = $7
-		  AND ($8 OR (c.rule_id = $9 AND c.transition = $10))` + claimTail
+		  AND ($8 OR (c.rule_id = $9 AND c.transition = $10 AND c.rule_version = $11))` + claimTail
 )
 
 func (p *Postgres) ClaimOutbox(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]OutboxItem, error) {
@@ -52,7 +52,7 @@ func (p *Postgres) ClaimOutbox(ctx context.Context, now time.Time, lease time.Du
 }
 
 func (p *Postgres) ClaimMore(ctx context.Context, l OutboxItem, anyRule bool, now, dueBy time.Time, lease time.Duration, limit int) ([]OutboxItem, error) {
-	return p.claim(ctx, claimMoreSQL, now, now.Add(lease), limit, dueBy, l.OrgID, l.ActionType, l.Target, anyRule, l.RuleID, l.Transition)
+	return p.claim(ctx, claimMoreSQL, now, now.Add(lease), limit, dueBy, l.OrgID, l.ActionType, l.Target, anyRule, l.RuleID, l.Transition, l.RuleVersion)
 }
 
 func (p *Postgres) claim(ctx context.Context, sql string, args ...any) ([]OutboxItem, error) {
@@ -140,7 +140,7 @@ func (m *Memory) ClaimMore(_ context.Context, l OutboxItem, anyRule bool, now, d
 	return m.claim(now, lease, limit, func(o *OutboxItem) bool {
 		return (!o.NextAttempt.After(now) || (o.Attempts == 0 && !o.NextAttempt.After(dueBy))) &&
 			o.OrgID == l.OrgID && o.ActionType == l.ActionType && o.Target == l.Target &&
-			(anyRule || (o.RuleID == l.RuleID && o.Transition == l.Transition))
+			(anyRule || (o.RuleID == l.RuleID && o.RuleVersion == l.RuleVersion && o.Transition == l.Transition))
 	})
 }
 

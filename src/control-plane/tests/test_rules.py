@@ -137,6 +137,7 @@ INVALID = [
     ),
     ({"cooldown": "soon"}, "cooldown"),
     ({"actions": [{"type": "webhook"}]}, "actions[0].integration_id"),
+    ({"actions": [{"type": "command", "command": "a~b"}]}, "actions[0].command"),
     ({"actions": [{"type": "alert"}, {"type": "alert"}]}, "actions"),
 ]
 

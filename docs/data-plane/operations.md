@@ -8,7 +8,7 @@ The data API is one stateless Go binary (`meteorcloud/data-api` image, source `s
 | --- | --- |
 | Laptop | `make dev` with `data-api` and `clickhouse` in `COMPOSE_PROFILES` (the default in `.env.example`). API on `http://localhost:8082` |
 | Production Compose | Add `data-api` and `clickhouse` to `COMPOSE_PROFILES`, set the secrets below, including `CLICKHOUSE_PASSWORD`. Traefik routes `https://<domain>/v1/...` to it, so `DATA_PLANE_PUBLIC_URL=https://<domain>` |
-| Ansible (`make up`) | `data_api_enabled: true` runs the data API. Storage defaults to PostgreSQL (`dataplane_storage: postgres`); set `dataplane_storage: clickhouse` for ClickHouse |
+| Ansible (`make up`) | The data API, ClickHouse and the NATS device path are on, so device charts, app data, history and alert rules work. They need about 1 GB of memory. An install from before this default gets them with the next `make up`, and its stored events move to ClickHouse. A playbook of your own: `data_api_enabled`, `dataplane_storage: clickhouse`, `nats_enabled` (role defaults are off) |
 | `make aws-up` | With `services.mqtt.enabled` (the example), the installer sets `data_api_enabled`, `nats_enabled`, and `dataplane_storage: clickhouse`. Passwords come from `ensure-platform-secrets.sh` |
 | Kubernetes (Helm) | `dataApi.enabled=true` (on in `values-dev.yaml`). Storage is `postgres` or `memory` today; the chart does not deploy ClickHouse yet |
 | Standalone | Run the binary anywhere it can reach ClickHouse (or PostgreSQL), PostgreSQL for commands, and the control plane |
@@ -126,7 +126,7 @@ Logs are JSON lines on stdout. Tokens, credentials and message payloads are neve
 ## Security
 
 - **Identity from the token only.** Organization, application, device and environment are taken from the credential. Request bodies and MQTT payloads cannot override them.
-- **Least privilege.** An application can do nothing until permissions are granted, and patterns cannot grant everything (`**` alone is refused).
+- **Identity from the token.** Organization, application and device come from the credential, never the message, so data is always attributed to who sent it. New applications may publish to any non-reserved stream (`publish_any`); reading, live subscriptions and sending commands still need explicit grants, and patterns cannot grant everything (`**` alone is refused).
 - **Tenant isolation.** Every storage query and every live match is bound to the caller's organization. Command targets are resolved inside the sender's organization.
 - **Tokens.** Opaque, 256 bits of randomness, only the SHA-256 hash is stored. They expire, can be rotated and revoked. When the control plane is reachable, revocation reaches HTTP/WebSocket clients within one policy poll (`DATAPLANE_POLICY_INTERVAL`). If the control plane is unreachable, the data plane keeps serving from its last snapshot until `DATAPLANE_POLICY_MAX_STALE`, then refuses all credentials. Direct MQTT is a further exception: a connected MQTT client keeps its session until its broker token expires (`DATAPLANE_MQTT_TOKEN_TTL`); see the known limits in the [contract](../../contracts/data-plane-v1.md#mqtt).
 - **Fail closed.** No policy, or a policy older than `DATAPLANE_POLICY_MAX_STALE`, means every request is refused.
@@ -141,7 +141,7 @@ Logs are JSON lines on stdout. Tokens, credentials and message payloads are neve
 - Run several replicas behind a load balancer with `DATAPLANE_BUS=mqtt`. Replicas share nothing but ClickHouse, PostgreSQL and the broker. WebSocket connections can land on any replica.
 - The command sweeper claims work with row locks, so replicas do not deliver the same redelivery twice.
 - MQTT ingestion uses a shared subscription, so the broker splits publishes between replicas.
-- ClickHouse takes the write load. It needs about 1 GB of memory even when idle; on a very small server use `DATAPLANE_STORAGE=postgres` and leave the `clickhouse` profile off. Moving from PostgreSQL to ClickHouse later does not copy old events: they stay in `dataplane.events` in PostgreSQL.
+- ClickHouse takes the write load. It needs about 1 GB of memory even when idle; on a very small server use `DATAPLANE_STORAGE=postgres` and leave the `clickhouse` profile off. After a switch from PostgreSQL to ClickHouse the data API moves the stored events over in the background, oldest first, and deletes each batch from PostgreSQL once ClickHouse has it (`moved stored events` in its log). Turn on a data export of older data only after that, or use **Re-export** for the hours it wrote before: it does not see events that are still in PostgreSQL. Switching back does not move them back.
 - An id is checked before it is stored, so a repeated publish stores nothing twice. Two replicas that receive the same id in the same instant can both store it.
 - First limits you will meet: one ClickHouse server (add replicas or use a managed ClickHouse through `DATAPLANE_CLICKHOUSE_URL`) and the bundled broker being a single node (see [licensing](../licensing.md)).
 - Kafka is not part of the design. Add it when several independent consumers must replay the same stream, or when ingestion must outlive long storage outages. The ingestion pipeline is the place to put it.
@@ -154,7 +154,7 @@ Logs are JSON lines on stdout. Tokens, credentials and message payloads are neve
 | `/readyz` says `policy: ...` | The control plane is unreachable or the internal token differs. `curl -H "X-Data-Plane-Internal-Token: ..." $CONTROL_PLANE_URL/internal/data-plane/policy` must answer 200 |
 | `/readyz` says `transport: not connected` | Broker address, CA or platform password. The log shows each attempt |
 | SDK: `AuthenticationError invalid_credentials` | Token expired, revoked, application disabled, or wrong endpoint. A token created seconds ago needs one policy poll; the SDK retries that by itself |
-| SDK: `PublishError forbidden_stream` | The application's `publish` permission does not cover the stream. `client.whoami().permissions` shows what the token may do |
+| SDK: `PublishError forbidden_stream` | The stream is reserved (`meteor.*`) or the application's stream limits do not cover it; the message lists what it may publish. To allow any stream, send its current `permissions` back with `publish_any: true` to `PATCH /applications/{id}` ([permissions](applications.md#permissions)) |
 | SDK: `ConfigurationError` about the token file | The container is not bound to an application, or runs outside MeteorCloud without `METEORCLOUD_TOKEN_FILE` |
 | Workload failed with "no data plane address" | Set `DATA_PLANE_PUBLIC_URL` on the control plane, or `METEORCLOUD_ENDPOINT` in the workload env |
 | Workload failed with "Could not obtain application credentials" | The application named in the spec does not exist or is disabled |
