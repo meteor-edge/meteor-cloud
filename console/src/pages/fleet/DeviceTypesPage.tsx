@@ -15,6 +15,7 @@ import { DeviceTypeIcon } from "@/components/fleet/DeviceTypeIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 import { FAMILY_LOOKS, familyLabel, groupByFamily } from "@/lib/deviceFamilies";
 import { canManageDeviceTypes } from "@/lib/permissions";
 
@@ -182,7 +183,7 @@ export function DeviceTypesPage() {
       )}
 
       {typesQuery.isLoading ? (
-        <p className="text-muted-foreground">Loading device types…</p>
+        <Loading label="Loading device types…" />
       ) : types.length === 0 ? (
         <p className="text-muted-foreground">
           No device types yet. Add one for each kind of hardware you run, e.g. Raspberry Pi 4.

@@ -115,6 +115,7 @@ func run() error {
 				return fmt.Errorf("storage: %w", err)
 			}
 			store = &storage.Split{Store: pg, Events: ch}
+			go storage.RunMoveEvents(ctx, pg, ch, time.Hour, log)
 		}
 	}
 	defer store.Close()
@@ -169,7 +170,7 @@ func run() error {
 		InternalToken: cfg.InternalToken, Limits: limits, MaxBatch: cfg.MaxBatch,
 		RateLimit:     limiter,
 		QueryMaxLimit: cfg.QueryMaxLimit, QueryMaxBuckets: cfg.QueryMaxBuckets, QueryTimeout: cfg.QueryTimeout,
-		LifecycleEvents: cfg.LifecycleEvents, AllowedWSOrigins: cfg.AllowedWSOrigins,
+		LifecycleEvents: cfg.LifecycleEvents, Retention: cfg.Retention, AllowedWSOrigins: cfg.AllowedWSOrigins,
 		MQTTJWTSecret: cfg.MQTTJWTSecret, MQTTPublicURL: cfg.MQTTPublicURL, MQTTTokenTTL: cfg.MQTTTokenTTL,
 		Ready: func(ctx context.Context) map[string]error {
 			checks := map[string]error{"storage": store.Ping(ctx), "transport": nil}

@@ -13,6 +13,11 @@ Internal MQTT callbacks (`/internal/mqtt/*`) are **not** operator APIs; they req
 | --- | --- |
 | `GET` | `/health` |
 | `GET` | `/api/v1/health` |
+| `GET` | `/api/v1/system/services` (platform admins only): status and description of every platform service. It works without the database, so a token that was revoked still reads it until it expires |
+| `GET` | `/api/v1/system/uptime?days=30` (platform admins only): uptime per service and UTC day (up to 90), past problems |
+| `GET`, `POST` | `/api/v1/system/alert-channels` (platform admins only): who is told when a service fails or recovers |
+| `DELETE` | `/api/v1/system/alert-channels/{id}` |
+| `POST` | `/api/v1/system/alert-channels/{id}/test`: send a test message |
 
 ## Auth (operators)
 
@@ -68,7 +73,7 @@ Prefix: `/api/v1/organizations/{organization_id}`
 | Device logs | `GET .../devices/{device_id}/log-sources`, `POST .../devices/{device_id}/log-sessions` then WebSocket `/api/v1/log-sessions/{id}/ws` ([Device logs](fleet/logs.md)) |
 | Endpoints | `/endpoints`, `/endpoints/{id}` |
 | MQTT test | `/mqtt/events` (SSE), `/mqtt/publish` |
-| Rules and alerts | `/rules` (+ validate, preview-devices, versions, enable/disable, metrics, live-devices), `/alerts` (+ acknowledge, summary), `/alert-silences`, `/notification-integrations` (+ test) ([Rules and alerts](rules.md)) |
+| Rules and alerts | `/rules` (+ validate, preview-devices, versions, enable/disable, metrics, live-devices, check), `/alerts` (+ acknowledge, summary), `/alert-silences`, `/notification-integrations` (+ test) ([Rules and alerts](rules.md)) |
 | Audit | `/audit-events` (filters and paging: [Audit log](audit-log.md)) |
 | Artifacts | `/artifacts` (separate router; upload, download, download-link) |
 
