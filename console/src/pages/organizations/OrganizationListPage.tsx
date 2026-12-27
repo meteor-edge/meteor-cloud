@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { useOrganizationContext } from "@/context/OrganizationContext";
 import { formatDateTime } from "@/lib/utils";
 
@@ -19,7 +20,7 @@ export function OrganizationListPage() {
         </Button>
       </div>
 
-      {isLoading && <p className="text-muted-foreground">Loading organizations…</p>}
+      {isLoading && <Loading label="Loading organizations…" />}
 
       {!isLoading && organizations.length === 0 && (
         <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center">
