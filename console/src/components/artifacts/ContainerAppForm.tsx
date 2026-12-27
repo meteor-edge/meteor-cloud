@@ -356,18 +356,11 @@ export function ContainerAppForm({
           )}
         </fieldset>
         {(typesQuery.data ?? []).length > 0 && (
-          <details>
-            <summary className="cursor-pointer text-sm font-medium">
-              Only for some device types
-            </summary>
-            <div className="mt-2">
-              <DeviceTypeChecklist
-                deviceTypes={typesQuery.data ?? []}
-                selected={deviceTypeIds}
-                onChange={setDeviceTypeIds}
-              />
-            </div>
-          </details>
+          <DeviceTypeChecklist
+            deviceTypes={typesQuery.data ?? []}
+            selected={deviceTypeIds}
+            onChange={setDeviceTypeIds}
+          />
         )}
       </div>
 

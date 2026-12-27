@@ -336,6 +336,15 @@ class DeploymentService:
         problem = host_access_problem(needs, stack_host_access(device_type.capabilities), device_type.name)
         return f"{problem} Allow it in the device type's host access settings." if problem else None
 
+    def _device_type_mismatch(self, device: Device, artifact: Artifact) -> str | None:
+        """Why the artifact is not for this device's type, or None. Without types it is for any device."""
+        if not artifact.device_types or device.device_type_id in artifact.device_type_ids:
+            return None
+        meant_for = ", ".join(sorted(item.name for item in artifact.device_types))
+        own = self.session.get(DeviceType, device.device_type_id) if device.device_type_id else None
+        actual = f"is a {own.name}" if own is not None else "has no device type"
+        return f"{device.name} {actual}; {artifact.name} {artifact.version} is for {meant_for}."
+
     @staticmethod
     def os_mismatch(device: Device, spec: dict[str, Any]) -> str | None:
         """Why the device cannot take this OS update, or None.
@@ -640,6 +649,12 @@ class DeploymentService:
         # A stack's services are in the artifact; a container's settings are the Deploy's own.
         uses_device = host_needs(kind.value, artifact.spec if kind == WorkloadKind.DOCKER_COMPOSE else spec)
         for device in devices:
+            # A rollback goes back to what the device ran, also when the types changed since.
+            mismatch = self._device_type_mismatch(device, artifact) if restore is None else None
+            if mismatch is not None:
+                code = "device_type_mismatch"
+                mismatches[device.id] = mismatch
+                continue
             if kind == WorkloadKind.OS_UPDATE:
                 code = "os_update_mismatch"
                 mismatch = self.os_mismatch(device, spec)

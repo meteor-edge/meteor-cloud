@@ -13,6 +13,11 @@ export function workloadKindForArtifactKind(kind: ArtifactKind): WorkloadKind | 
   return (WORKLOAD_KINDS as readonly string[]).includes(kind) ? (kind as WorkloadKind) : null;
 }
 
+/** One Deploy: its devices, progress, rollback and uninstall. */
+export function deploymentPath(organizationId: string, deploymentId: string): string {
+  return `/organizations/${organizationId}/deployments/${deploymentId}`;
+}
+
 /** Deployments list filtered to the Deploys of one artifact version. */
 export function deploymentsForArtifactPath(organizationId: string, artifactId: string): string {
   return `/organizations/${organizationId}/deployments?artifact_id=${encodeURIComponent(artifactId)}`;

@@ -120,7 +120,9 @@ Devices beyond the batch stay **queued** until the current batch is terminal.
 Phased example: see [Phased body](#phased-body).
 
 At least one of `device_ids`, `group_ids`, or `device_type_ids` is required.
-Disabled devices are skipped. Empty expansion after filters returns `422`.
+Disabled devices are skipped, and so are devices whose type the artifact is not for
+([device types](artifacts.md)); when that is all of them the answer is `422 device_type_mismatch`.
+A rollback does not check the types. Empty expansion after filters returns `422`.
 
 Responses include `provider` (e.g. `native`) and optional `provider_ref` (vendor id).
 

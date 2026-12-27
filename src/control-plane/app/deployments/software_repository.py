@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Row, and_, func, not_, or_, select
 from sqlalchemy.orm import Session
 
-from app.deployments.software_models import DeviceSoftware
+from app.artifacts.models import Artifact
+from app.deployments.kinds import WorkloadKind
+from app.deployments.models import Deployment
+from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
+from app.devices.models import Device
 
 
 class DeviceSoftwareRepository:
@@ -47,6 +52,44 @@ class DeviceSoftwareRepository:
             .order_by(DeviceSoftware.workload_key.asc())
         )
         return list(self.session.scalars(statement).all())
+
+    def apps_in_group(self, *, organization_id: uuid.UUID, group_id: uuid.UUID) -> list[Row[Any]]:
+        """The apps on a group's devices, one row per app and Deploy, newest Deploy first."""
+        problem = or_(
+            DeviceSoftware.sync_status.in_([SoftwareSyncStatus.FAILED.value, SoftwareSyncStatus.ROLLED_BACK.value]),
+            DeviceSoftware.health == SoftwareHealth.UNHEALTHY.value,
+        )
+        pending = DeviceSoftware.sync_status.in_([SoftwareSyncStatus.PENDING.value, SoftwareSyncStatus.UPDATING.value])
+        statement = (
+            select(
+                DeviceSoftware.workload_key,
+                Deployment.kind,
+                Deployment.id.label("deployment_id"),
+                Deployment.created_at.label("deployed_at"),
+                Artifact.id.label("artifact_id"),
+                Artifact.name,
+                Artifact.version,
+                func.count().label("devices"),
+                func.count().filter(problem).label("problems"),
+                func.count().filter(and_(pending, not_(problem))).label("pending"),
+            )
+            .join(Device, Device.id == DeviceSoftware.device_id)
+            .join(
+                Deployment,
+                Deployment.id
+                == func.coalesce(DeviceSoftware.desired_deployment_id, DeviceSoftware.installed_deployment_id),
+            )
+            .join(Artifact, Artifact.id == Deployment.artifact_id)
+            .where(
+                DeviceSoftware.organization_id == organization_id,
+                Device.device_group_id == group_id,
+                DeviceSoftware.kind != WorkloadKind.OS_UPDATE.value,
+                DeviceSoftware.sync_status != SoftwareSyncStatus.UNINSTALLING.value,
+            )
+            .group_by(DeviceSoftware.workload_key, Deployment.id, Artifact.id)
+            .order_by(Deployment.created_at.desc(), Deployment.id)
+        )
+        return list(self.session.execute(statement).all())
 
     def create(self, row: DeviceSoftware) -> DeviceSoftware:
         self.session.add(row)

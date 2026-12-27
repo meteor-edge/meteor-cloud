@@ -363,6 +363,10 @@ describe("DeviceSoftwarePanel", () => {
     expect(await screen.findByText("camera-agent.service")).toBeInTheDocument();
     expect(screen.getByText("v1.2.0")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Deploy of camera-agent.service" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-1",
+    );
   });
 
   it("shows updating progress percent", async () => {

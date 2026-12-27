@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpCircle, Clock, ExternalLink, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, Clock, ExternalLink, RefreshCw, Rocket } from "lucide-react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
@@ -9,7 +9,7 @@ import { listHubApps, listHubInstalled } from "@/api/hub";
 import { DeployAppSheet } from "@/components/apps/DeployAppSheet";
 import { DeployedAppActions } from "@/components/apps/DeployedAppActions";
 import { HubAppActions } from "@/components/apps/HubAppActions";
-import { deployPath } from "@/components/deployments/deployLinks";
+import { deploymentPath, deployPath } from "@/components/deployments/deployLinks";
 import { osPhaseLabel } from "@/lib/osUpdate";
 import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
 import { deviceLogsHref } from "@/lib/logSources";
 import { cn, formatRelativeTime } from "@/lib/utils";
+import { shortVersion, versionLabel } from "@/lib/versions";
 
 const SYNC_LABELS: Record<string, string> = {
   in_sync: "In sync",
@@ -51,18 +52,6 @@ const isHubKey = (row: DeviceSoftware) => row.workload_key.startsWith("hub-");
 /** When the workload was last deployed (ISO, sorts as text); the newest Deploy is listed first. */
 function deployedAt(row: DeviceSoftware): string {
   return row.desired?.deployed_at ?? row.installed?.deployed_at ?? row.created_at;
-}
-
-/** ``2.5.13-1+62fac28a43`` → ``2.5.13-1``: the build part after ``+`` is noise in a list. */
-function shortVersion(version: string): string {
-  const plus = version.indexOf("+");
-  return plus > 0 ? version.slice(0, plus) : version;
-}
-
-/** ``2.0`` → ``v2.0``, without doubling a ``v`` the version already has. */
-function versionLabel(version: string): string {
-  const short = shortVersion(version);
-  return /^v\d/.test(short) ? short : `v${short}`;
 }
 
 /**
@@ -403,6 +392,19 @@ export function DeviceSoftwarePanel({
                           className="text-xs text-link hover:underline"
                         >
                           View logs
+                        </Link>
+                      )}
+                      {(row.desired ?? row.installed) && (
+                        <Link
+                          to={deploymentPath(
+                            organizationId,
+                            (row.desired ?? row.installed)!.deployment_id,
+                          )}
+                          aria-label={`Deploy of ${hubApp?.title ?? row.workload_key}`}
+                          title="Open the Deploy it came with"
+                          className="rounded p-1 text-muted-foreground hover:text-link"
+                        >
+                          <Rocket aria-hidden className="h-4 w-4" />
                         </Link>
                       )}
                       {canUpdate && (

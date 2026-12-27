@@ -75,6 +75,25 @@ class DeviceSoftwareDetailResponse(DeviceSoftwareResponse):
     can_manage: bool
 
 
+class GroupApp(BaseModel):
+    """One app on the devices of a group, with the newest of the Deploys they have it from."""
+
+    workload_key: str
+    kind: WorkloadKind
+    # The newest Deploy, and the artifact version it installs.
+    deployment_id: uuid.UUID
+    artifact_id: uuid.UUID
+    name: str
+    version: str
+    deployed_at: datetime
+    # The group's devices that have the app, from any Deploy.
+    devices: int
+    # Of these: on another Deploy than the newest; not done installing; failed or unhealthy.
+    other_deploys: int
+    pending: int
+    problems: int
+
+
 class DesiredSoftwareItem(BaseModel):
     """What the agent should install for one workload."""
 

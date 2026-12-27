@@ -136,6 +136,32 @@ export function listDeviceSoftware(
   return apiRequest<DeviceSoftware[]>(base(organizationId, deviceId), { token });
 }
 
+/** An app on a group's devices, with the newest of the Deploys they have it from. */
+export type GroupApp = {
+  workload_key: string;
+  kind: WorkloadKind;
+  deployment_id: string;
+  artifact_id: string;
+  name: string;
+  version: string;
+  deployed_at: string;
+  devices: number;
+  other_deploys: number;
+  pending: number;
+  problems: number;
+};
+
+export function listDeviceGroupApps(
+  token: string,
+  organizationId: string,
+  groupId: string,
+): Promise<GroupApp[]> {
+  return apiRequest<GroupApp[]>(
+    `/api/v1/organizations/${organizationId}/device-groups/${groupId}/apps`,
+    { token },
+  );
+}
+
 export function getDeviceSoftware(
   token: string,
   organizationId: string,

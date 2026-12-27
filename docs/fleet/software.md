@@ -8,6 +8,7 @@
   apps. An app of yours goes on in the [Deploy](deployments.md) with its newest version and this device
   filled in (the newest one for its device type); a MeteorHub app opens its install form. **New app** makes one, and its Deploy starts with
   this device. [OS updates](os-updates.md) are not in the list: deploy them from **Artifacts → OS updates**.
+- The rocket on a row opens the Deploy the app came with.
 - **Update** is on a row when a newer version is there. The menu next to it has **Settings** (deploy the
   same version with other settings), **Roll back** (to what this device ran before) and **Uninstall**.
   They act on this device only, also when the app was deployed to several.

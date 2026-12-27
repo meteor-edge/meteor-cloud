@@ -55,7 +55,8 @@ already running an A/B image ([OS updates](os-updates.md)).
 
 Artifacts are organization-scoped. An artifact is for one or several
 [device types](device-types.md) (`device_type_ids`), for example one OS image for
-Raspberry Pi 3, 4 and 5. An empty list means it applies to any device type. The
+Raspberry Pi 3, 4 and 5. An empty list means it applies to any device type. A Deploy
+skips devices of other types, and devices without a type. The
 types can be changed after upload (**Device types** in the artifact's row).
 `device_type_id` is still returned (the only type, or null) for older clients.
 
