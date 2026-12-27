@@ -41,3 +41,8 @@ def test_parse_metrics_drops_out_of_range_and_allows_null_temp() -> None:
 def test_parse_metrics_rejects_empty() -> None:
     assert parse_metrics_payload("{}") is None
     assert parse_metrics_payload("[]") is None
+
+
+def test_parse_metrics_keeps_apps_with_a_shortened_name() -> None:
+    snapshot = parse_metrics_payload('{"cpu_percent":1,"app.long-name~1a2b3c4d.cpu":3,"bad name":4}')
+    assert snapshot == {"cpu_percent": 1.0, "temperature_c": None, "app.long-name~1a2b3c4d.cpu": 3.0}

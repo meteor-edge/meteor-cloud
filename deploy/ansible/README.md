@@ -81,6 +81,7 @@ Infrastructure options:
 | `dataplane_export_delete_grace_days` | With data exports: days app data a running export has not written is kept past retention; 0 means no extra time ([Data retention](../../docs/data-plane/operations.md#data-retention)) | unset (7) |
 | `exports_enabled` | Start `export-worker` when the data API and ClickHouse run. Needs `EDGE_PLATFORM_EXPORT_WORKER_TOKEN` (32+). Private bucket endpoints stay refused | `true` |
 | `nats_enabled` | Device event path (MQTT → JetStream → rule-processor / clickhouse-writer). Needs `mqtt_enabled`, `dataplane_storage=clickhouse`, `EDGE_PLATFORM_DATA_PLANE_INTERNAL_TOKEN`, `EDGE_PLATFORM_CLICKHOUSE_PASSWORD`, and `EDGE_PLATFORM_NATS_*_PASSWORD`. `make aws-up` sets this when MQTT is enabled | `false` |
+| `dataplane_app_events_nats` | [Rules on application data](../../docs/rules.md#rules-on-application-data). Needs `nats_enabled`, `data_api_enabled` and `EDGE_PLATFORM_NATS_DATAAPI_PASSWORD` | on when that password is set |
 | `observability_enabled` | Prometheus, Loki, Alloy, Alertmanager, Grafana on 127.0.0.1 | `true` (set `false` / `make up OBS=0`) |
 | `observability_components` | Any of `metrics`, `logs`, `alerting`, `dashboards` (retention, webhook and external URLs: [Observability](../../docs/observability.md#ansible)) | all four |
 | `image_source` | `git` (build on host), `registry` (pull) | `git` |
