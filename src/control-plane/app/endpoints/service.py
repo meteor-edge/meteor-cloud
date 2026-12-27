@@ -523,6 +523,7 @@ class EndpointService:
                 .where(
                     ApplicationEndpoint.enabled.is_(True),
                     DeviceSoftware.sync_status.in_(INSTALLING),
+                    Device.is_enabled.is_(True),
                     Device.last_seen_at >= cutoff,
                 )
             )
