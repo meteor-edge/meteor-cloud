@@ -12,6 +12,7 @@ import {
 } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
+import { ArtifactAccess } from "@/components/artifacts/ArtifactAccess";
 import { ArtifactCleanupDialog } from "@/components/artifacts/ArtifactCleanupDialog";
 import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDeviceTypesDialog";
 import { ArtifactNewVersionDialog } from "@/components/artifacts/ArtifactNewVersionDialog";
@@ -27,7 +28,9 @@ import { deployArtifactPath } from "@/components/deployments/deployLinks";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { StackUpdateOffers } from "@/components/stacks/StackUpdateOffers";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import {
+  canManageApplications,
   canManageArtifacts,
   canManageDeployments,
   canManageEnrollmentKeys,
@@ -243,6 +246,15 @@ export function ArtifactVersionsPage() {
         <p className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">{error}</p>
       )}
 
+      {latest && token && !version && (
+        <ArtifactAccess
+          token={token}
+          organizationId={organizationId}
+          artifactId={latest.id}
+          canManage={canManageApplications(orgQuery.data?.current_user_role)}
+        />
+      )}
+
       <ArtifactTable
         artifacts={versions}
         canManage={canManage}
@@ -262,11 +274,13 @@ export function ArtifactVersionsPage() {
         onEditDeviceTypes={setEditTypesOf}
         organizationId={organizationId}
         emptyMessage={
-          versionsQuery.isLoading
-            ? "Loading versions…"
-            : versionsQuery.isError
-              ? "Could not load the versions. Reload the page to try again."
-              : "No versions found."
+          versionsQuery.isLoading ? (
+            <Loading label="Loading versions…" className="py-4" />
+          ) : versionsQuery.isError ? (
+            "Could not load the versions. Reload the page to try again."
+          ) : (
+            "No versions found."
+          )
         }
       />
 
