@@ -162,6 +162,8 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "Manage data exports",
         "Add buckets with their keys, and create, switch on, pause and delete exports of app data.",
     ),
+    PermissionDef("dashboard", "read", "View dashboards", "Open dashboards. They show only devices within scope."),
+    PermissionDef("dashboard", "manage", "Manage dashboards", "Create, change and delete shared dashboards."),
     PermissionDef(
         "assistant",
         "use",
@@ -197,6 +199,7 @@ _VIEWER = frozenset(
         "rule.read",
         "alert.read",
         "export.read",
+        "dashboard.read",
         "assistant.use",
     }
 )
@@ -208,6 +211,7 @@ _DEVELOPER = _VIEWER | frozenset(
         "alert.acknowledge",
         "alert.silence",
         "integration.manage",
+        "dashboard.manage",
         "application.create",
         "application.update",
         "application.delete",
@@ -236,6 +240,7 @@ _DEVELOPER = _VIEWER | frozenset(
 )
 _OPERATOR = _VIEWER | frozenset(
     {
+        "dashboard.manage",
         "alert.acknowledge",
         "alert.silence",
         "team.read",
