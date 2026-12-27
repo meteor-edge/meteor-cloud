@@ -4,7 +4,9 @@ import { Link, useParams } from "react-router-dom";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { FleetOnlineChart } from "@/components/fleet/FleetOnlineChart";
+import { SystemHealthCard } from "@/components/health/SystemHealthCard";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { canManageMembers, canUpdateOrganization } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
 
@@ -19,7 +21,7 @@ export function OrganizationOverviewPage() {
   });
 
   if (orgQuery.isLoading) {
-    return <p className="text-muted-foreground">Loading organization…</p>;
+    return <Loading label="Loading organization…" />;
   }
 
   if (orgQuery.isError || !orgQuery.data) {
@@ -82,6 +84,8 @@ export function OrganizationOverviewPage() {
           <p className="mt-1 text-sm">{formatDateTime(organization.created_at)}</p>
         </div>
       </div>
+
+      <SystemHealthCard token={token} />
 
       {token ? <FleetOnlineChart token={token} organizationId={organization.id} /> : null}
 

@@ -9,6 +9,7 @@ import type { TelemetrySeries } from "@/api/fleet/telemetry";
 import { ApiError } from "@/api/http";
 import { describeEvent, unavailableText } from "@/components/fleet/DeviceHistoryPanels";
 import { MetricChart } from "@/components/fleet/DeviceTelemetryCharts";
+import { Loading } from "@/components/ui/loading";
 import { cn, formatDateTime } from "@/lib/utils";
 
 const RANGES: SoftwareRange[] = ["24h", "7d", "30d"];
@@ -139,7 +140,7 @@ export function SoftwareHealth({
           </div>
         </div>
       </div>
-      {query.isLoading && <p className="text-sm text-muted-foreground">Loading health history…</p>}
+      {query.isLoading && <Loading size="sm" label="Loading health history…" />}
       {query.isError && (
         <p className="text-sm text-muted-foreground">{unavailableText(query.error)}</p>
       )}

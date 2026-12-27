@@ -21,6 +21,7 @@ import {
 } from "@/api/rules";
 import { useAuth } from "@/auth/AuthContext";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { Tabs } from "@/components/ui/tabs";
 import { canEditRules } from "@/lib/permissions";
 
@@ -31,10 +32,11 @@ import {
   newCondition,
   readsAppData,
   sampleEvents,
-  summary,
+  suggestedName,
   toDefinition,
   type FormCondition,
   type FormOperator,
+  type FormScope,
   type RuleForm,
 } from "./form";
 import { RuleFormFields } from "./RuleFormFields";
@@ -89,7 +91,9 @@ function parse<T>(text: string): { value?: T; error?: string } {
 
 /**
  * A new rule's form; filters from the device health page come as
- * ?c=field:operator:value:max, a chart of app data adds &app=<application id>&stream=<stream>.
+ * ?c=field:operator:value:max, a chart of app data adds &app=<application id>&stream=<stream>,
+ * and its devices come as &device=<id> (repeated), &group=<id> or &all=1, watched as one with
+ * &combine=average or total.
  */
 function initialForm(params: URLSearchParams): RuleForm {
   const conditions: FormCondition[] = params
@@ -100,19 +104,30 @@ function initialForm(params: URLSearchParams): RuleForm {
       newCondition({ field, operator: operator as FormOperator, value, max }),
     );
   const stream = params.get("stream");
-  const app = stream
-    ? {
-        scope: { ...emptyForm().scope, application_id: params.get("app") ?? "" },
-        streams: [stream],
-      }
-    : {};
+  const devices = params.getAll("device").filter(Boolean);
+  const group = params.get("group");
+  // The device health page filters all devices; anything else without devices has yet to choose.
+  const all = params.has("all") || (conditions.length > 0 && !stream);
+  const type = devices.length ? "device" : group ? "group" : all ? "organization" : "";
+  const combine = params.get("combine");
+  const app = {
+    scope: {
+      ...emptyForm().scope,
+      type,
+      device_ids: devices,
+      group_id: group ?? "",
+      ...(stream && { application_id: params.get("app") ?? "" }),
+      ...((combine === "average" || combine === "total") && { combine }),
+    } satisfies FormScope,
+    streams: stream ? [stream] : [],
+  };
   if (conditions.length === 0) return emptyForm(app);
   const form = emptyForm({
     ...app,
     conditions,
     match: params.get("match") === "any" ? "any" : "all",
   });
-  return { ...form, name: summary(form, {}).replace(/^When (.*?), for at least.*$/, "$1") };
+  return { ...form, name: suggestedName(form, {}) };
 }
 
 export function RuleEditorPage() {
@@ -144,6 +159,7 @@ export function RuleEditorPage() {
 
   const [params] = useSearchParams();
   const [form, setForm] = useState<RuleForm>(() => initialForm(params));
+  const [named, setNamed] = useState(false);
   const [mode, setMode] = useState<"form" | "json">("form");
   const [formNote, setFormNote] = useState("");
   const [text, setText] = useState("");
@@ -179,10 +195,18 @@ export function RuleEditorPage() {
     if (rule.data) load({ ...rule.data.definition, enabled: rule.data.enabled });
   }, [rule.data]);
 
-  function switchMode(next: "form" | "json") {
-    setLocalError("");
+  /** What was said about the definition before an edit does not hold after it. */
+  function clearChecks() {
     setProblems(null);
     setWarnings([]);
+    setPreview(null);
+    validate.reset();
+    previewing.reset();
+  }
+
+  function switchMode(next: "form" | "json") {
+    setLocalError("");
+    clearChecks();
     if (next === mode) return;
     if (next === "json") {
       setText(pretty(ordered(toDefinition(form))));
@@ -200,6 +224,7 @@ export function RuleEditorPage() {
       setFormNote(NOT_IN_FORM);
       return;
     }
+    if (asForm.name !== form.name) setNamed(true);
     setForm(asForm);
     setFormNote("");
     setMode("form");
@@ -269,6 +294,9 @@ export function RuleEditorPage() {
   const actionError =
     save.error ?? validate.error ?? previewing.error ?? toggle.error ?? remove.error;
 
+  // Not the empty form: it would look like the saved rule and take edits that load() drops.
+  if (rule.isLoading) return <Loading label="Loading rule…" />;
+
   return (
     <section className="mx-auto max-w-6xl space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -318,26 +346,27 @@ export function RuleEditorPage() {
       </div>
 
       <div className={`relative z-20 space-y-3 ${cardClass}`}>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-lg font-semibold">Definition</h2>
-          <a
-            className="text-sm text-muted-foreground underline"
-            href="https://github.com/meteor-edge/meteor-cloud/blob/master/contracts/rules-v1.md"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Rule format reference
-          </a>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Tabs
+            label="Edit as"
+            tabs={[
+              { id: "form", label: "Form" },
+              { id: "json", label: "JSON" },
+            ]}
+            active={mode}
+            onChange={switchMode}
+          />
+          {mode === "json" && (
+            <a
+              className="text-sm text-muted-foreground underline"
+              href="https://github.com/meteor-edge/meteor-cloud/blob/master/contracts/rules-v1.md"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Rule format reference
+            </a>
+          )}
         </div>
-        <Tabs
-          label="Edit as"
-          tabs={[
-            { id: "form", label: "Form" },
-            { id: "json", label: "JSON" },
-          ]}
-          active={mode}
-          onChange={switchMode}
-        />
         {formNote && (
           <p className="text-sm text-muted-foreground" role="status">
             {formNote}
@@ -348,11 +377,12 @@ export function RuleEditorPage() {
             organizationId={organizationId}
             form={form}
             isNew={isNew}
+            named={!isNew || named}
+            onNamed={() => setNamed(true)}
             disabled={!canEdit}
             onChange={(next) => {
               setForm(next);
-              setProblems(null);
-              setWarnings([]);
+              clearChecks();
               setLocalError("");
             }}
           />
@@ -370,8 +400,7 @@ export function RuleEditorPage() {
               readOnly={!canEdit}
               onChange={(event) => {
                 setText(event.target.value);
-                setProblems(null);
-                setWarnings([]);
+                clearChecks();
               }}
             />
           </>
@@ -385,28 +414,32 @@ export function RuleEditorPage() {
                 setForm({ ...form, rest: { ...form.rest, enabled: event.target.checked } })
               }
             />
-            Activate the alarm as soon as it is created
+            Switch the rule on as soon as it is created
           </label>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            onClick={() => {
-              const d = definition();
-              if (d) validate.mutate(d);
-            }}
-          >
-            Validate
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              const d = definition();
-              if (d) previewing.mutate(d);
-            }}
-          >
-            Preview devices
-          </Button>
+          {mode === "json" && (
+            <>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const d = definition();
+                  if (d) validate.mutate(d);
+                }}
+              >
+                Validate
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const d = definition();
+                  if (d) previewing.mutate(d);
+                }}
+              >
+                Preview devices
+              </Button>
+            </>
+          )}
           {canEdit && (
             <Button
               disabled={save.isPending}
@@ -466,97 +499,102 @@ export function RuleEditorPage() {
         )}
       </div>
 
-      <div className={`space-y-3 ${cardClass}`}>
-        <h2 className="text-lg font-semibold">Test with sample events</h2>
-        <p className="text-sm text-muted-foreground">
-          Runs the definition above over these events with a virtual clock. Nothing is stored and no
-          action runs.
-        </p>
-        <label htmlFor="rule-events" className="sr-only">
-          Sample events (JSON)
-        </label>
-        <textarea
-          id="rule-events"
-          className={textareaClass}
-          rows={10}
-          spellCheck={false}
-          value={eventsText}
-          onChange={(event) => setEventsText(event.target.value)}
-        />
-        <Button
-          variant="outline"
-          className="mr-2"
-          onClick={() => {
-            const def = definition();
-            const asForm = def && fromDefinition(def);
-            if (asForm) setEventsText(pretty(sampleEvents(asForm)));
-            else if (def)
-              setLocalError("Sample events can only be made for rules the form can show.");
-          }}
-        >
-          Make events for this rule
-        </Button>
-        <Button
-          variant="outline"
-          disabled={testing.isPending}
-          onClick={() => {
-            const def = definition();
-            const events = parse<TestEvent[]>(eventsText);
-            if (events.error) {
-              setLocalError(`The sample events are not valid JSON: ${events.error}`);
-              return;
-            }
-            if (def) testing.mutate({ def, events: events.value! });
-          }}
-        >
-          Run test
-        </Button>
-        {testing.isError && (
-          <p className="text-sm text-destructive" role="alert">
-            {errorText(testing.error, "The test could not run.")}
+      <details className={cardClass}>
+        <summary className="cursor-pointer text-lg font-semibold">Test with sample events</summary>
+        <div className="mt-3 space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Runs the definition above over these events with a virtual clock. Nothing is stored and
+            no action runs.
           </p>
-        )}
-        {steps && (
-          <table className="min-w-full text-left text-sm">
-            <thead className={tableHeadClass}>
-              <tr>
-                <th className="px-3 py-2 font-semibold">At</th>
-                <th className="px-3 py-2 font-semibold">Phase</th>
-                <th className="px-3 py-2 font-semibold">Transitions</th>
-                <th className="px-3 py-2 font-semibold">Values</th>
-              </tr>
-            </thead>
-            <tbody>
-              {steps.map((step, index) => (
-                <tr key={index} className="border-b border-border last:border-0">
-                  <td className="whitespace-nowrap px-3 py-2">
-                    {new Date(step.at).toLocaleTimeString()}
-                    {step.timer && <span className="text-xs text-muted-foreground"> (timer)</span>}
-                  </td>
-                  <td className="px-3 py-2">{step.phase}</td>
-                  <td className="px-3 py-2 font-semibold">
-                    {(step.transitions ?? [])
-                      .map((t) => t.transition + (t.reason ? ` (${t.reason})` : ""))
-                      .join(", ")}
-                    {step.skipped && (
-                      <span className="font-normal text-muted-foreground">
-                        skipped: {step.skipped}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
-                    {formatReadings(step.values, readingMetrics)}
-                  </td>
+          <label htmlFor="rule-events" className="sr-only">
+            Sample events (JSON)
+          </label>
+          <textarea
+            id="rule-events"
+            className={textareaClass}
+            rows={10}
+            spellCheck={false}
+            value={eventsText}
+            onChange={(event) => setEventsText(event.target.value)}
+          />
+          <Button
+            variant="outline"
+            className="mr-2"
+            onClick={() => {
+              const def = definition();
+              const asForm = def && fromDefinition(def);
+              if (asForm) setEventsText(pretty(sampleEvents(asForm)));
+              else if (def)
+                setLocalError("Sample events can only be made for rules the form can show.");
+            }}
+          >
+            Make events for this rule
+          </Button>
+          <Button
+            variant="outline"
+            disabled={testing.isPending}
+            onClick={() => {
+              const def = definition();
+              const events = parse<TestEvent[]>(eventsText);
+              if (events.error) {
+                setLocalError(`The sample events are not valid JSON: ${events.error}`);
+                return;
+              }
+              if (def) testing.mutate({ def, events: events.value! });
+            }}
+          >
+            Run test
+          </Button>
+          {testing.isError && (
+            <p className="text-sm text-destructive" role="alert">
+              {errorText(testing.error, "The test could not run.")}
+            </p>
+          )}
+          {steps && (
+            <table className="min-w-full text-left text-sm">
+              <thead className={tableHeadClass}>
+                <tr>
+                  <th className="px-3 py-2 font-semibold">At</th>
+                  <th className="px-3 py-2 font-semibold">Phase</th>
+                  <th className="px-3 py-2 font-semibold">Transitions</th>
+                  <th className="px-3 py-2 font-semibold">Values</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+              </thead>
+              <tbody>
+                {steps.map((step, index) => (
+                  <tr key={index} className="border-b border-border last:border-0">
+                    <td className="whitespace-nowrap px-3 py-2">
+                      {new Date(step.at).toLocaleTimeString()}
+                      {step.timer && (
+                        <span className="text-xs text-muted-foreground"> (timer)</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">{step.phase}</td>
+                    <td className="px-3 py-2 font-semibold">
+                      {(step.transitions ?? [])
+                        .map((t) => t.transition + (t.reason ? ` (${t.reason})` : ""))
+                        .join(", ")}
+                      {step.skipped && (
+                        <span className="font-normal text-muted-foreground">
+                          skipped: {step.skipped}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
+                      {formatReadings(step.values, readingMetrics)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </details>
 
       {!isNew && (
         <div className={`space-y-3 ${cardClass}`}>
           <h2 className="text-lg font-semibold">Evaluation status</h2>
+          {status.isLoading && <Loading size="sm" />}
           {status.isError && (
             <p className="text-sm text-muted-foreground">
               {errorText(status.error, "The rule engine is not reachable.")}
@@ -581,12 +619,16 @@ export function RuleEditorPage() {
                 {status.data.devices.map((device) => (
                   <tr key={device.device_id} className="border-b border-border last:border-0">
                     <td className="px-3 py-2 font-mono text-xs">
-                      <Link
-                        className="hover:underline"
-                        to={`/organizations/${organizationId}/devices/${device.device_id}`}
-                      >
-                        {device.device_id.slice(0, 8)}
-                      </Link>
+                      {device.device_id ? (
+                        <Link
+                          className="hover:underline"
+                          to={`/organizations/${organizationId}/devices/${device.device_id}`}
+                        >
+                          {device.device_id.slice(0, 8)}
+                        </Link>
+                      ) : (
+                        <span className="font-sans text-sm">All together</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">{device.phase}</td>
                     <td className="px-3 py-2">{new Date(device.phase_since).toLocaleString()}</td>
