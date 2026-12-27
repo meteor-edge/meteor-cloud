@@ -63,7 +63,7 @@ Console-facing (control plane): `GET /api/v1/organizations/{org}/devices/{id}/te
 
 App data (numbers apps publish to their own streams, ClickHouse only), same permission and ranges:
 
-- `GET /api/v1/organizations/{org}/devices/{id}/app-streams?range=7d` lists each app's streams and numeric fields seen in the range, with the app's current name (`Removed app` once it is deleted).
+- `GET /api/v1/organizations/{org}/devices/{id}/app-streams?range=7d` lists each app's streams and numeric fields seen in the range, with the app's current name (`Removed app` once it is deleted). `metrics` has a readable label, the unit and the newest value of each field.
 - `GET /api/v1/organizations/{org}/devices/{id}/app-telemetry?application_id=<uuid>&stream=energy.metrics&fields=soc_percent,phases.l1&range=24h` answers like `/telemetry`, one series per field (up to 16).
 
 A data plane on PostgreSQL answers 501 `data_plane_not_supported`.
@@ -108,9 +108,45 @@ GET /internal/v1/organizations/{org}/devices/{device}/app-metrics.csv
     ?application_id=<uuid>&stream=energy.metrics&fields=soc_percent,phases.l1&start=...&end=...
 ```
 
-`app-streams` lists `{application_id, application, stream, fields, more_fields, last_seen}` seen since `since` (default 7 days, at most 90), most recent first, at most 20 streams of 32 fields (`more_streams` and `more_fields` count the rest). `app-metrics` answers like `metrics` above, one series per field, up to 16. With `DATAPLANE_STORAGE=postgres` or `memory` all three answer `501 not_supported`.
+`app-streams` lists `{application_id, application, stream, fields, latest, more_fields, last_seen}` (`latest` is `{value, at}` for each of `fields`) seen since `since` (default 7 days, at most 90), most recent first, at most 20 streams of 128 fields (`more_streams` and `more_fields` count the rest). `app-metrics` answers like `metrics` above, one series per field, up to 16. With `DATAPLANE_STORAGE=postgres` or `memory` all three answer `501 not_supported`.
 
 **Download** (`app-metrics.csv`, console *Download CSV*, control plane `GET /api/v1/organizations/{org}/devices/{id}/app-telemetry.csv?application_id&stream&fields&range`, or `&start&end` (RFC 3339 with a UTC offset) instead of `range`): the raw values, not buckets. Header row, then one row per event that sent at least one of the chosen fields, in time order: `time` (UTC, `2026-12-21 06:00:00.000000`), then one column per field (a field named `time` becomes `field_time`), empty where that event did not send the field. At most 31 days and 1,000,000 rows; more answers `413 too_many_rows` before any byte is sent. For whole streams on a schedule use [data exports](exports.md).
+
+## Metric catalog
+
+`metric_latest` (ClickHouse schema version 5) keeps one row per metric and device with its newest time and value, filled by a view on `device_metrics` and one on `app_metrics`. It answers "which metrics exist" without scanning the history:
+
+```http
+POST /internal/v1/organizations/{org}/metrics/catalog
+{"device_ids": ["<uuid>"], "since": "2026-12-18T00:00:00Z", "search": "motor temp"}
+```
+
+- `since` defaults to 7 days ago and goes back at most 90 days. Every word of `search` must appear in the metric name, stream or application slug.
+- `source` (`device` or `app`) and `application_id` narrow the list.
+- `device_ids` is optional. The control plane sends the devices the caller may read when that is not the whole organization.
+- After upgrading, devices that still report appear with their next message. The hourly retention job adds the metrics of the last 13 weeks once.
+- A metric leaves the catalog when its newest value is older than the retention of its data (`DATAPLANE_RETENTION_METRICS_DAYS`, `DATAPLANE_RETENTION_APP_DAYS`).
+
+## Several devices at once
+
+Dashboard panels read several metrics on several devices with one request:
+
+```http
+POST /internal/v1/organizations/{org}/metrics/query
+{"device_ids": ["<uuid>", "<uuid>"],
+ "metrics": [{"source": "device", "name": "cpu_percent"},
+             {"source": "app", "application_id": "<uuid>", "stream": "press.metrics", "name": "motor_temp_c"}],
+ "start": "...", "end": "...", "bucket": "15m", "combine": false}
+
+POST /internal/v1/organizations/{org}/metrics/latest
+{"device_ids": ["<uuid>"], "metrics": [...], "since": "..."}
+```
+
+- `query` answers one series per metric and device that has data, at most 20 (devices times metrics). With `combine` it answers one series per metric over all devices: `avg` is the mean of the devices' averages, so a device that reports more often does not count more, and `min` and `max` are the lowest and highest value of any device, and `devices` is how many devices the bucket covers (`avg` times `devices` is their total). A device without values in a bucket counts with its last ones for up to an hour, at least one bucket; `count` holds only what was reported. For app metrics, a copy of an event that ClickHouse has not merged yet still counts here, in its device's average and in `count`; without `combine` it never does.
+- `latest` answers the newest value of each metric on each device from `metric_latest`, leaving out values older than `since`. Its cost depends on the number of devices, not on the range. Like the catalog, it does not know app values stored more than 13 weeks before the upgrade to schema version 5. With `until` it answers the newest value before that time from the history; a device reading more than two days before `until` is the average of its last hour.
+- `metrics/window` takes the same as `latest`, with a `since` at most 24 hours ago, and answers the first, last, average, lowest and highest value and the count since then. The rule form uses it to show what a rule would do now.
+- Per-minute device metrics are deleted before their hourly summaries (`DATAPLANE_RETENTION_METRICS_DAYS`, `DATAPLANE_RETENTION_METRICS_1H_DAYS`). A `query` that starts before the minutes that are kept gets buckets of whole hours.
+- `GET /internal/v1/metrics/retention` answers how many days are kept: `{"device_days": 730, "device_minute_days": 30, "app_days": 90}`, 0 for forever.
 
 ## Requirements
 
