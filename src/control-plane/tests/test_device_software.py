@@ -8,8 +8,6 @@ from sqlalchemy.orm import Session
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.deploy_helpers import current_deployment, deploy, make_artifact
 
-UNIT = b"[Unit]\nDescription=Camera\n[Service]\nExecStart=/bin/true\n"
-
 
 def _setup(client: TestClient, db_session: Session):
     owner = create_user(db_session, email="owner@example.com")
@@ -25,7 +23,7 @@ def _setup(client: TestClient, db_session: Session):
         json={"token": token, "mac_addresses": ["aa:bb:cc:dd:ee:01"], "name": "edge-01"},
     ).json()
     release = make_artifact(
-        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"unit_name": "camera-agent.service"}
+        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"container_name": "camera-agent"}
     )
     return org, headers, registration, release
 
@@ -43,7 +41,7 @@ def test_set_desired_lists_pending_until_agent_reports(client: TestClient, db_se
     assert listed.status_code == 200, listed.text
     items = listed.json()
     assert len(items) == 1
-    assert items[0]["workload_key"] == "camera-agent.service"
+    assert items[0]["workload_key"] == "camera-agent"
     assert items[0]["desired"]["version"] == "1.2.0"
     assert items[0]["installed_deployment_id"] is None
     assert items[0]["sync_status"] == "pending"
@@ -53,8 +51,8 @@ def test_set_desired_lists_pending_until_agent_reports(client: TestClient, db_se
     assert desired.status_code == 200
     assert len(desired.json()) == 1
     assert desired.json()[0]["artifact_version"] == "1.2.0"
-    assert desired.json()[0]["artifact_id"] == release["id"]
-    assert desired.json()[0]["artifact_sha256"] == release["checksum_sha256"]
+    assert desired.json()[0]["spec"]["image"] == release["image_ref"]
+    assert desired.json()[0]["artifact_sha256"] is None  # an image, not a file
 
 
 def test_heartbeat_report_marks_in_sync(client: TestClient, db_session: Session) -> None:
@@ -70,7 +68,7 @@ def test_heartbeat_report_marks_in_sync(client: TestClient, db_session: Session)
             "capabilities": {"systemd": True},
             "software_report": [
                 {
-                    "workload_key": "camera-agent.service",
+                    "workload_key": "camera-agent",
                     "installed_deployment_id": current_deployment(client, registration["device_token"]),
                     "installed_version": "1.2.0",
                     "health": "healthy",
@@ -173,7 +171,7 @@ def test_lists_a_newer_version_of_the_deployed_artifact(client: TestClient, db_s
 
     def upload(version: str) -> Artifact:
         made = make_artifact(
-            client, org.id, headers, name="camera-agent", version=version, spec={"unit_name": "camera-agent.service"}
+            client, org.id, headers, name="camera-agent", version=version, spec={"container_name": "camera-agent"}
         )
         row = db_session.get(Artifact, uuid.UUID(made["id"]))
         assert row is not None

@@ -1,18 +1,9 @@
 import type { Artifact, ArtifactKind } from "@/api/fleet";
 
 /** Display order: what you deploy first; OS images last (flashed or updated, not deployed). */
-export const ARTIFACT_KINDS: ArtifactKind[] = [
-  "docker",
-  "docker_compose",
-  "systemd",
-  "os_update",
-  "os_image",
-];
+export const ARTIFACT_KINDS: ArtifactKind[] = ["docker", "docker_compose", "os_update", "os_image"];
 
-/** Kinds made by uploading a file. Docker images come from registry pushes (or the API). */
-// Stacks are built in the stack builder, not uploaded.
-export const UPLOAD_KINDS: ArtifactKind[] = ["systemd", "os_update", "os_image"];
-
+// systemd was removed: ones from before are still listed under All artifacts and can be deleted.
 export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Image",
   os_update: "OS update",
@@ -41,7 +32,6 @@ export function artifactDeviceTypeIds(artifact: Artifact): string[] {
 
 /** Kinds a device installs as a workload; their install defaults (spec) can be set per version. */
 export const SPEC_EXAMPLES: Partial<Record<ArtifactKind, string>> = {
-  systemd: '{ "unit_name": "camera.service" }',
   docker: '{ "container_name": "web", "image": "web:1.0", "ports": ["8080:80"] }',
   docker_compose: '{ "project_name": "stack" }',
   // artifact_name and the boards are read from the .mender file; these are the optional rest.

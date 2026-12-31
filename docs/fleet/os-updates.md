@@ -16,7 +16,7 @@ signatures and history as apps. There is no separate OTA server.
 
 | You want to… | Use |
 | --- | --- |
-| Update an app (container, Compose, systemd service) | A normal Deploy of an app artifact ([Artifacts](artifacts.md)) |
+| Update an app (container, Compose) | A normal Deploy of an app artifact ([Artifacts](artifacts.md)) |
 | Patch the OS: kernel, firmware, Debian packages, Docker itself | A Deploy of an `os_update` artifact (this page) |
 | Set up a new device | Flash an A/B image with Meteor Imager (an `os_image` **artifact**, see [Flashing devices](flashing.md)) |
 

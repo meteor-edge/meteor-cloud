@@ -13,9 +13,11 @@ from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.mender_files import mender_artifact
 from tests.storage import InMemoryObjectStorage
 
-UNIT = b"[Service]\nExecStart=/usr/bin/camera\n"
+UPDATE = mender_artifact("camera-1")
+SPEC = '{"artifact_name": "camera-1"}'
 
 
 def _setup(client: TestClient, db_session: Session):
@@ -25,12 +27,12 @@ def _setup(client: TestClient, db_session: Session):
 
 
 def _upload(client: TestClient, org_id, headers, **fields) -> dict:
-    data = {"name": "camera", "version": "1.0", "kind": "systemd", **fields}
+    data = {"name": "camera", "version": "1.0", "kind": "os_update", "spec": SPEC, **fields}
     response = client.post(
         f"/api/v1/organizations/{org_id}/artifacts",
         headers=headers,
         data=data,
-        files={"file": ("camera.service", UNIT, "text/plain")},
+        files={"file": ("camera.mender", UPDATE, "application/octet-stream")},
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -41,9 +43,9 @@ def _install(db_session: Session, org_id, artifact_id, *, devices: int, name: st
     deployment = Deployment(
         organization_id=org_id,
         artifact_id=artifact_id,
-        kind=WorkloadKind.SYSTEMD.value,
+        kind=WorkloadKind.OS_UPDATE.value,
         workload_key=name,
-        spec={"unit_name": "camera.service"},
+        spec={"artifact_name": "camera-1"},
         target={},
         rollout={},
         status="completed",
@@ -60,7 +62,7 @@ def _install(db_session: Session, org_id, artifact_id, *, devices: int, name: st
                 organization_id=org_id,
                 device_id=device.id,
                 workload_key=name,
-                kind="systemd",
+                kind="os_update",
                 desired_deployment_id=deployment.id,
                 installed_deployment_id=deployment.id,
                 desired_spec=deployment.spec,
@@ -92,19 +94,19 @@ def test_packages_group_versions_under_the_latest(client: TestClient, db_session
     body = page.json()
     assert body["total"] == 2
     by_kind = {item["kind"]: item for item in body["items"]}
-    systemd = by_kind["systemd"]
-    assert systemd["latest"]["version"] == "1.2"
-    assert systemd["version_count"] == 3
-    assert systemd["device_count"] == 3
+    update = by_kind["os_update"]
+    assert update["latest"]["version"] == "1.2"
+    assert update["version_count"] == 3
+    assert update["device_count"] == 3
     assert by_kind["docker_compose"]["version_count"] == 1
     assert by_kind["docker_compose"]["device_count"] == 0
 
-    assert client.get(url, headers=headers, params={"kind": "systemd"}).json()["total"] == 1
+    assert client.get(url, headers=headers, params={"kind": "os_update"}).json()["total"] == 1
     assert client.get(url, headers=headers, params={"search": "cam"}).json()["total"] == 2
     assert client.get(url, headers=headers, params={"search": "nothing"}).json()["total"] == 0
     # An exact name is one artifact per kind, not every name containing it.
     _upload(client, org.id, headers, name="camera-old", version="0.1")
-    exact = client.get(url, headers=headers, params={"kind": "systemd", "name": "Camera"}).json()
+    exact = client.get(url, headers=headers, params={"kind": "os_update", "name": "Camera"}).json()
     assert [(item["latest"]["name"], item["device_count"]) for item in exact["items"]] == [("CAMERA", 3)]
 
 
@@ -130,7 +132,7 @@ def test_version_filter_is_a_substring_unless_exact(client: TestClient, db_sessi
     for version in ("1.0", "1.0.1", "2.1.0"):
         _upload(client, org.id, headers, version=version)
     url = f"/api/v1/organizations/{org.id}/artifacts"
-    params = {"kind": "systemd", "name": "camera", "version": "1.0"}
+    params = {"kind": "os_update", "name": "camera", "version": "1.0"}
 
     def versions(**extra) -> list[str]:
         response = client.get(url, headers=headers, params={**params, **extra})
@@ -151,7 +153,7 @@ def test_versions_list_and_device_counts(client: TestClient, db_session: Session
     versions = client.get(
         f"/api/v1/organizations/{org.id}/artifacts",
         headers=headers,
-        params={"kind": "systemd", "name": "Camera"},
+        params={"kind": "os_update", "name": "Camera"},
     ).json()
     assert [item["version"] for item in versions["items"]] == ["1.1", "1.0"]
     assert [item["device_count"] for item in versions["items"]] == [0, 2]
@@ -172,7 +174,7 @@ def test_new_version_reuses_content_and_copies_settings(
     client: TestClient, db_session: Session, object_storage: InMemoryObjectStorage
 ) -> None:
     org, headers = _setup(client, db_session)
-    source = _upload(client, org.id, headers, spec='{"unit_name": "camera.service"}', description="first")
+    source = _upload(client, org.id, headers, description="first")
 
     created = client.post(
         f"/api/v1/organizations/{org.id}/artifacts/{source['id']}/versions",
@@ -182,7 +184,7 @@ def test_new_version_reuses_content_and_copies_settings(
     assert created.status_code == 201, created.text
     version = created.json()
     assert version["id"] != source["id"]
-    assert version["name"] == "camera" and version["kind"] == "systemd"
+    assert version["name"] == "camera" and version["kind"] == "os_update"
     assert version["spec"] == source["spec"]
     assert version["checksum_sha256"] == source["checksum_sha256"]
     assert version["description"] == "same file"
@@ -191,7 +193,7 @@ def test_new_version_reuses_content_and_copies_settings(
     assert row is not None and row.storage_key == db_session.get(Artifact, source["id"]).storage_key
 
     download = client.get(f"/api/v1/organizations/{org.id}/artifacts/{version['id']}/download", headers=headers)
-    assert download.status_code == 200 and download.content == UNIT
+    assert download.status_code == 200 and download.content == UPDATE
 
     event = db_session.query(AuditEvent).filter_by(action="artifact.version_create").one()
     assert event.metadata_["from_version"] == "1.0"
@@ -199,12 +201,12 @@ def test_new_version_reuses_content_and_copies_settings(
 
 def test_new_version_with_changed_or_cleared_spec(client: TestClient, db_session: Session) -> None:
     org, headers = _setup(client, db_session)
-    source = _upload(client, org.id, headers, spec='{"unit_name": "camera.service"}')
+    source = _upload(client, org.id, headers)
     url = f"/api/v1/organizations/{org.id}/artifacts/{source['id']}/versions"
 
-    changed = client.post(url, headers=headers, json={"version": "1.1", "spec": {"unit_name": "cam2.service"}})
+    changed = client.post(url, headers=headers, json={"version": "1.1", "spec": {"artifact_name": "camera-2"}})
     assert changed.status_code == 201, changed.text
-    assert changed.json()["spec"]["unit_name"] == "cam2.service"
+    assert changed.json()["spec"]["artifact_name"] == "camera-2"
 
     cleared = client.post(url, headers=headers, json={"version": "1.2", "spec": None})
     assert cleared.status_code == 201, cleared.text

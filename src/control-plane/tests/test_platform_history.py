@@ -75,7 +75,7 @@ def _deploy_and_succeed(client: TestClient, db_session: Session):
         json={
             "software_report": [
                 {
-                    "workload_key": "camera-agent.service",
+                    "workload_key": "camera-agent",
                     "installed_deployment_id": current_deployment(client, reg["device_token"]),
                     "installed_version": release["version"],
                     "health": "healthy",

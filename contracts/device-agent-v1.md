@@ -245,7 +245,8 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
     name `mosquitto`. Agents without the feature would fail `compose up` on the missing network, so the
     server skips them.
 
-Deploy kinds today: `systemd`, `docker`, `docker_compose`, `os_update`.
+Deploy kinds today: `systemd`, `docker`, `docker_compose`, `os_update`. The cloud no longer creates
+`systemd` items: it only sends the ones from before that (current, or after a rollback).
 
 A workload the user stopped from the console is reported `in_sync` with `health` `unknown` and
 `stopped_by_user: true` (new in v1, additive). The agent neither health-checks nor re-applies it, and

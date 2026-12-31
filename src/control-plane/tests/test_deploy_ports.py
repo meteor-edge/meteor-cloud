@@ -134,16 +134,6 @@ def test_redeploy_with_publish_keeps_the_existing_address(client: TestClient, db
     assert listed[0]["deployment_id"] == second.json()["id"]
 
 
-def test_systemd_service_cannot_be_published(client: TestClient, db_session: Session) -> None:
-    org, headers, token, systemd_release = _setup_release(client, db_session)
-    device = _register_device(client, token, name="edge-unit", mac="aa:bb:cc:dd:30:06")
-    response = _deploy(client, org.id, headers, systemd_release["id"], device["device_id"], {"port": 8080})
-    assert response.status_code == 422, response.text
-    assert response.json()["error"]["code"] == "endpoint_requires_container"
-    listed = client.get(f"/api/v1/organizations/{org.id}/deployments", headers=headers).json()
-    assert listed["total"] == 0  # refused before anything was recorded
-
-
 def test_endpoint_needs_a_fixed_tcp_host_port(client: TestClient, db_session: Session) -> None:
     org, headers, token, _ = _setup_release(client, db_session)
     device = _register_device(client, token, name="edge-noport", mac="aa:bb:cc:dd:30:07")

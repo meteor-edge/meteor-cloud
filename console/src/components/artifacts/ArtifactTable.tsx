@@ -261,7 +261,7 @@ export function ArtifactTable({
                         </Link>
                       </Button>
                     )}
-                    {canManage && onNewVersion && (
+                    {canManage && onNewVersion && artifact.kind !== "systemd" && (
                       <Button
                         variant="outline"
                         size="sm"

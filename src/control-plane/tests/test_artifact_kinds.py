@@ -14,9 +14,11 @@ from app.artifacts.models import Artifact
 from app.core.exceptions import ValidationAppError
 from app.deployments.kinds import WorkloadKind, validate_workload_spec
 from tests.conftest import auth_header, create_org_with_owner, create_user
+from tests.mender_files import mender_artifact
 from tests.storage import InMemoryObjectStorage
 
-UNIT = b"[Service]\nExecStart=/usr/bin/camera\n"
+UPDATE = mender_artifact("camera-1")
+SPEC = '{"artifact_name": "camera-1", "commit_timeout_seconds": 300}'
 DIGEST = "sha256:" + "a" * 64
 
 
@@ -24,10 +26,6 @@ DIGEST = "sha256:" + "a" * 64
 def test_spec_is_validated_and_normalized_like_a_deploy_spec() -> None:
     spec = {"container_name": " web ", "image": "web:1.0", "ports": ["8080:80"]}
     assert validate_artifact_spec(ArtifactKind.DOCKER, spec) == validate_workload_spec(WorkloadKind.DOCKER, spec)
-    assert validate_artifact_spec(ArtifactKind.SYSTEMD, {"unit_name": "cam.service"}) == {
-        "unit_name": "cam.service",
-        "start": True,
-    }
 
 
 def test_spec_is_optional() -> None:
@@ -39,7 +37,7 @@ def test_spec_is_optional() -> None:
 @pytest.mark.parametrize(
     ("kind", "spec"),
     [
-        (ArtifactKind.SYSTEMD, {}),
+        (ArtifactKind.OS_UPDATE, {}),
         (ArtifactKind.DOCKER_COMPOSE, {"project_name": ""}),
         (ArtifactKind.DOCKER, {"container_name": "web", "volumes": ["/etc:/etc"]}),
         # Kinds without an install spec.
@@ -63,12 +61,12 @@ def _setup(client: TestClient, db_session: Session):
 
 
 def _upload(client: TestClient, org_id, headers, **fields):
-    data = {"name": "camera", "version": "1.0", "kind": "systemd", **fields}
+    data = {"name": "camera", "version": "1.0", "kind": "os_update", "spec": SPEC, **fields}
     return client.post(
         f"/api/v1/organizations/{org_id}/artifacts",
         headers=headers,
         data=data,
-        files={"file": ("camera.service", UNIT, "text/plain")},
+        files={"file": ("camera.mender", UPDATE, "application/octet-stream")},
     )
 
 
@@ -80,21 +78,14 @@ def _stack(client: TestClient, org_id, headers, **fields):
 def test_upload_with_spec(client: TestClient, db_session: Session) -> None:
     org, headers = _setup(client, db_session)
 
-    uploaded = _upload(
-        client,
-        org.id,
-        headers,
-        spec='{"unit_name": " camera.service ", "health_check": {"timeout_seconds": 30}}',
-    )
+    uploaded = _upload(client, org.id, headers)
     assert uploaded.status_code == 201, uploaded.text
     artifact = uploaded.json()
-    assert artifact["kind"] == "systemd"
+    assert artifact["kind"] == "os_update"
     assert artifact["source"] == "file"
-    assert artifact["spec"] == {
-        "unit_name": "camera.service",
-        "start": True,
-        "health_check": {"timeout_seconds": 30, "stable_seconds": 10, "http_url": None, "rollback": True},
-    }
+    assert artifact["spec"]["artifact_name"] == "camera-1"
+    assert artifact["spec"]["commit_timeout_seconds"] == 300
+    assert artifact["spec"]["engine"] == "mender"  # the default is filled in
     assert artifact["image_ref"] is None and artifact["image_digest"] is None
     assert artifact["platforms"] == []
 
@@ -102,34 +93,31 @@ def test_upload_with_spec(client: TestClient, db_session: Session) -> None:
     assert fetched["spec"] == artifact["spec"]
 
 
-def test_upload_without_spec(client: TestClient, db_session: Session) -> None:
-    org, headers = _setup(client, db_session)
-    uploaded = _upload(client, org.id, headers)
-    assert uploaded.status_code == 201, uploaded.text
-    # Nobody has to give the unit name: it is the file's.
-    assert uploaded.json()["spec"] == {"unit_name": "camera.service", "start": True}
-
-
 def test_upload_refuses_a_spec_that_does_not_fit_the_kind(
     client: TestClient, db_session: Session, object_storage: InMemoryObjectStorage
 ) -> None:
     org, headers = _setup(client, db_session)
 
-    wrong = _upload(client, org.id, headers, spec='{"start": "maybe"}')
+    wrong = _upload(client, org.id, headers, spec='{"artifact_name": "camera-1", "commit_timeout_seconds": 1}')
     assert wrong.status_code == 422
     assert wrong.json()["error"]["code"] == "invalid_artifact_spec"
 
-    on_os_image = _upload(client, org.id, headers, kind="os_image", spec='{"unit_name": "x.service"}')
+    on_os_image = client.post(
+        f"/api/v1/organizations/{org.id}/artifacts",
+        headers=headers,
+        data={"name": "os", "version": "1.0", "kind": "os_image", "spec": SPEC},
+        files={"file": ("os.img", b"x", "application/octet-stream")},
+    )
     assert on_os_image.status_code == 422
     assert on_os_image.json()["error"]["code"] == "invalid_artifact_spec"
 
-    not_json = _upload(client, org.id, headers, spec="unit_name=x")
+    not_json = _upload(client, org.id, headers, spec="artifact_name=x")
     assert not_json.status_code == 422
     not_object = _upload(client, org.id, headers, spec='["x"]')
     assert not_object.status_code == 422
 
     # The field from before kinds is refused, not ignored (that would upload an os_image).
-    old_field = _upload(client, org.id, headers, type="systemd")
+    old_field = _upload(client, org.id, headers, type="os_update")
     assert old_field.status_code == 422
 
     # Refused before anything is stored.
@@ -142,7 +130,7 @@ def test_list_filters_by_kind_and_source(client: TestClient, db_session: Session
     assert _stack(client, org.id, headers).status_code == 201
     url = f"/api/v1/organizations/{org.id}/artifacts"
 
-    assert client.get(url, headers=headers, params={"kind": "systemd"}).json()["total"] == 1
+    assert client.get(url, headers=headers, params={"kind": "os_update"}).json()["total"] == 1
     assert client.get(url, headers=headers, params={"source": "file"}).json()["total"] == 2
     assert client.get(url, headers=headers, params={"source": "registry_image"}).json()["total"] == 0
     assert client.get(url, headers=headers, params={"kind": "nope"}).status_code == 422

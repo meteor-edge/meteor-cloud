@@ -88,7 +88,7 @@ describe("ArtifactsPage", () => {
     ["docker_compose", "link", "New app"],
     ["docker", "link", "New app"],
     ["docker", "link", "Registry images"],
-    ["systemd", "button", "Upload systemd unit"],
+    ["os_update", "button", "Upload .mender"],
     ["os_image", "button", "Upload OS image"],
   ] as const)("the %s tab offers %s %s", async (kind, role, name) => {
     renderPage(`/organizations/org-1/artifacts?kind=${kind}`);

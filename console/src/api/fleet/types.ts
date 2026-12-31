@@ -39,7 +39,7 @@ export type DeviceGroup = {
   updated_at: string;
 };
 
-/** How a device applies an artifact. docker, docker_compose and systemd take an install spec. */
+/** How a device applies an artifact. systemd: only from before it was removed. */
 export type ArtifactKind = "os_image" | "os_update" | "docker" | "docker_compose" | "systemd";
 
 /** Where an artifact's content is: an uploaded file, or a container image pinned by digest. */
@@ -426,7 +426,7 @@ export type Artifact = {
   version: string;
   kind: ArtifactKind;
   source?: ArtifactSource;
-  /** Install defaults (docker, docker_compose, systemd); null when none were given. */
+  /** Install defaults (docker, docker_compose); null when none were given. */
   spec?: Record<string, unknown> | null;
   description: string | null;
   /** Null for image artifacts, which have no file. */

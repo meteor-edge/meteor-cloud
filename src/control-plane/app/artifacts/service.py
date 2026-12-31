@@ -38,8 +38,8 @@ from app.artifacts.image_digest import DigestResolutionError, parse_reference, r
 from app.artifacts.kinds import (
     ArtifactKind,
     ArtifactSource,
-    default_unit_name,
     host_access_problem,
+    refuse_removed_kind,
     stack_host_access,
     stack_host_needs,
     unmounted_files,
@@ -96,7 +96,6 @@ from app.artifacts.stacks import (
     secret_warnings,
     unmounted_file_warnings,
 )
-from app.artifacts.systemd_bundles import SystemdInspection, inspect_systemd_upload, read_systemd_upload
 from app.audit.service import AuditRecorder
 from app.authorization.models import MembershipStatus
 from app.authorization.service import AuthzService
@@ -392,11 +391,8 @@ class ArtifactService:
         file_name: str | None,
         content_type: str | None,
         declared_size: int | None = None,
-        keep_logs: bool = True,
     ) -> ArtifactResponse:
         """Store content, commit metadata and an audit event, and return metadata.
-
-        ``keep_logs`` is for a systemd bundle: False drops what its program prints (errors stay).
 
         Read data from its current position while computing byte size and
         SHA-256. declared_size is only an early size check; the configured
@@ -427,10 +423,8 @@ class ArtifactService:
                 "Compose files are no longer uploaded. Build a stack, or paste the Compose file into the "
                 "stack builder (POST …/artifacts/stacks).",
             )
-        if payload.kind == ArtifactKind.SYSTEMD:
-            # Checked (and a bundle rewritten) before anything is stored.
-            data, file_name, content_type, spec = self._systemd_upload(payload, data, file_name, keep_logs)
-        elif payload.kind == ArtifactKind.OS_UPDATE:
+        refuse_removed_kind(payload.kind)
+        if payload.kind == ArtifactKind.OS_UPDATE:
             data, spec = self._os_update_upload(payload, data)
         else:
             if payload.kind == ArtifactKind.OS_IMAGE:
@@ -684,6 +678,7 @@ class ArtifactService:
         # Held until commit: a delete of the source cannot remove the shared object meanwhile.
         self.artifacts.lock_names(organization_id=organization_id)
         source = self._require_artifact(organization_id, artifact_id)
+        refuse_removed_kind(source.kind)
         kind = payload.kind or source.kind
         if kind != source.kind:
             if {kind, source.kind} != {ArtifactKind.DOCKER, ArtifactKind.OS_UPDATE} or (
@@ -798,72 +793,9 @@ class ArtifactService:
             given["compatible_device_types"] = header.device_types
         return data, validate_artifact_spec(ArtifactKind.OS_UPDATE, given)
 
-    def _systemd_upload(
-        self, payload: ArtifactCreate, data: BinaryIO, file_name: str | None, keep_logs: bool = True
-    ) -> tuple[BinaryIO, str | None, str, dict[str, Any] | None]:
-        """A checked unit file or bundle (app/artifacts/systemd_bundles.py): content, name, type and spec.
-
-        The spec's ``files`` are written from the bundle, never taken from the request: they are
-        what the device checks each unpacked file against.
-        """
-        spec = dict(payload.spec or {})
-        if "files" in spec:
-            raise ValidationAppError(
-                "invalid_artifact_spec", "files are read from the uploaded bundle; leave them out of the spec."
-            )
-        raw, limits = self._read_systemd_file(data)
-        given = spec.get("unit_name")
-        upload = read_systemd_upload(
-            raw, file_name, given.strip() if isinstance(given, str) else None, limits, keep_logs=keep_logs
-        )
-        if not given:
-            # Nothing to ask for: the bundle's unit file, the uploaded .service file or the
-            # artifact's name names the unit.
-            spec["unit_name"] = upload.unit_name or default_unit_name(file_name, payload.name)
-        if upload.files:
-            spec["files"] = upload.files
-        validated = validate_artifact_spec(ArtifactKind.SYSTEMD, spec) if spec or payload.spec is not None else None
-        return io.BytesIO(upload.content), upload.file_name, upload.content_type, validated
-
-    def _read_systemd_file(self, data: BinaryIO) -> tuple[bytes, BundleLimits]:
-        """An uploaded systemd file, at most the bundle limit, and the limits to read it with."""
-        limit = self.settings.systemd_bundle_max_bytes
-        raw = data.read(limit + 1)
-        if len(raw) > limit:
-            raise ArtifactTooLargeError(limit)
-        if not raw:
-            raise AppError("artifact_empty", "The uploaded file is empty.", status_code=422)
-        return raw, BundleLimits(
-            max_bytes=limit, max_file_bytes=limit, max_files=self.settings.systemd_bundle_max_files
-        )
-
-    def inspect_systemd_file(
-        self,
-        *,
-        actor: User,
-        organization_id: uuid.UUID,
-        data: BinaryIO,
-        file_name: str | None,
-        unit_name: str | None,
-        keep_logs: bool = True,
-        artifact_name: str | None = None,
-    ) -> SystemdInspection:
-        """Read a unit file or bundle as an upload would, for the upload dialog's review; nothing is saved."""
-        membership = self._require_membership(organization_id, actor.id)
-        self.authz.require(membership, "artifact.create")
-        raw, limits = self._read_systemd_file(data)
-        found = inspect_systemd_upload(raw, file_name, (unit_name or "").strip() or None, limits, keep_logs=keep_logs)
-        if found.kind == "unit" and not found.unit_name and not found.problems:
-            # As the upload names it.
-            found.unit_name = default_unit_name(file_name, artifact_name or "")
-        return found
-
     @staticmethod
     def _version_spec(source: Artifact, given: dict[str, Any] | None) -> dict[str, Any] | None:
-        """The spec of a new version with the source's content: its bundle files are the source's.
-
-        A systemd bundle's unit is stored in the zip under its unit name, so the name stays too.
-        """
+        """The spec of a new version with the source's content: its bundle files are the source's."""
         files = (source.spec or {}).get("files")
         if given is not None and "files" in given and given["files"] != files:
             raise ValidationAppError(
@@ -872,13 +804,6 @@ class ArtifactService:
         if not files:
             return given
         spec = dict(given or {})
-        if source.kind == ArtifactKind.SYSTEMD:
-            unit = (source.spec or {})["unit_name"]
-            if spec.setdefault("unit_name", unit) != unit:
-                raise ValidationAppError(
-                    "invalid_artifact_spec",
-                    f"This bundle's unit is {unit}; upload the bundle again to name it otherwise.",
-                )
         spec["files"] = files
         return spec
 

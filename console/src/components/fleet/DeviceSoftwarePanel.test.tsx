@@ -281,6 +281,32 @@ describe("DeviceSoftwarePanel", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
+  it("only rolls back or uninstalls a systemd service from before they were removed", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({
+        kind: "systemd",
+        has_previous: true,
+        newer: { artifact_id: "art-2", version: "2.0" },
+      }),
+    ]);
+    vi.mocked(previewUninstall).mockResolvedValue({
+      devices: [{ device_id: "dev-1", device_name: "kiosk" }],
+      skipped: [],
+      blocked_code: null,
+      blocked_reason: null,
+    } as never);
+    renderPanel({ canDeploy: true, canRollback: true, canUninstall: true });
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for app" }));
+    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual([
+      "Roll back",
+      "Uninstall",
+    ]);
+    expect(screen.queryByRole("link", { name: /^Update/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Uninstall" }));
+    expect(await screen.findByText(/this cannot be undone/)).toBeInTheDocument();
+    expect(screen.queryByText(/Deploy again to reinstall/)).not.toBeInTheDocument();
+  });
+
   it("changes a MeteorHub app through MeteorHub, and leaves its helpers alone", async () => {
     listMock.mockResolvedValue([
       inSyncRow({

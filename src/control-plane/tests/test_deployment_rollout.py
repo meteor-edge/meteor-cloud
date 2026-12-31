@@ -25,7 +25,7 @@ def _report_in_sync(client: TestClient, device_token: str, artifact_id: str, ver
         json={
             "software_report": [
                 {
-                    "workload_key": "camera-agent.service",
+                    "workload_key": "camera-agent",
                     "installed_deployment_id": current_deployment(client, device_token),
                     "installed_version": version,
                     "sync_status": "in_sync",
@@ -40,7 +40,7 @@ def _report_in_sync(client: TestClient, device_token: str, artifact_id: str, ver
 
 def _second_release(client: TestClient, org_id, headers: dict) -> dict:
     return make_artifact(
-        client, org_id, headers, name="camera-agent", version="2.0.0", spec={"unit_name": "camera-agent.service"}
+        client, org_id, headers, name="camera-agent", version="2.0.0", spec={"container_name": "camera-agent"}
     )
 
 
@@ -85,7 +85,7 @@ def test_batched_rollout_then_retry_and_rollback(client: TestClient, db_session:
         json={
             "software_report": [
                 {
-                    "workload_key": "camera-agent.service",
+                    "workload_key": "camera-agent",
                     "sync_status": "failed",
                     "progress_percent": 0,
                     "health": "unhealthy",
@@ -325,7 +325,7 @@ def _report_health(client: TestClient, reg: dict, release: dict, *, health: str,
         json={
             "software_report": [
                 {
-                    "workload_key": "camera-agent.service",
+                    "workload_key": "camera-agent",
                     "installed_deployment_id": current_deployment(client, reg["device_token"]),
                     "installed_version": release["version"],
                     "sync_status": sync_status,
@@ -435,7 +435,7 @@ def test_device_rollback_counts_as_a_failure_and_pauses(client: TestClient, db_s
         json={
             "software_report": [
                 {
-                    "workload_key": "camera-agent.service",
+                    "workload_key": "camera-agent",
                     "sync_status": "rolled_back",
                     "progress_percent": 100,
                     "health": "healthy",

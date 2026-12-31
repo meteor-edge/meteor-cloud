@@ -7,8 +7,6 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-UNIT = b"[Unit]\nDescription=Test\n[Service]\nExecStart=/bin/true\n"
-
 
 def make_artifact(
     client: TestClient,
@@ -17,14 +15,14 @@ def make_artifact(
     *,
     name: str,
     version: str = "1.0.0",
-    kind: str = "systemd",
+    kind: str = "docker",
     spec: dict[str, Any] | None = None,
     based_on: str | None = None,
 ) -> dict:
     """An artifact version a Deploy can install, as the API returns it.
 
-    A docker spec with ``image`` makes an external image artifact (the image is its content,
-    the rest of the spec its install defaults). Other kinds upload a small file. ``based_on``
+    A docker artifact is an external image (``image`` in the spec, or one per version; the rest
+    of the spec is its install defaults). Other kinds upload a small file. ``based_on``
     makes a new version of that artifact with this spec.
     """
     spec = dict(spec or {})
@@ -34,8 +32,8 @@ def make_artifact(
             headers=headers,
             json={"version": version, "spec": spec},
         )
-    elif kind == "docker" and spec.get("image"):
-        image = spec.pop("image")
+    elif kind == "docker":
+        image = spec.pop("image", f"registry.example.com/{name}:{version}")
         spec.pop("registry", None)
         digest = spec.pop("image_digest", None)
         body: dict[str, Any] = {"image": image, "name": name, "version": version, "spec": spec}
@@ -53,7 +51,7 @@ def make_artifact(
             f"/api/v1/organizations/{org_id}/artifacts",
             headers=headers,
             data={"name": name, "version": version, "kind": kind, "spec": json.dumps(spec)},
-            files={"file": (f"{name}.bin", UNIT, "application/octet-stream")},
+            files={"file": (f"{name}.bin", b"content", "application/octet-stream")},
         )
     assert response.status_code == 201, response.text
     return response.json()

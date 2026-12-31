@@ -413,20 +413,20 @@ describe("Artifacts", () => {
 
   it("uploads the next version with the latest version's settings", async () => {
     const user = userEvent.setup();
-    const unit = {
+    const update = {
       ...osImage,
-      id: "unit-2",
+      id: "update-2",
       name: "camera",
-      kind: "systemd" as const,
+      kind: "os_update" as const,
       version: "1.4.0",
-      spec: { unit_name: "camera.service", start: true },
+      spec: { artifact_name: "camera-1", commit_timeout_seconds: 300 },
     };
     vi.mocked(fleetApi.listArtifactPackages).mockResolvedValue({
       items: [
         {
           name: "camera",
-          kind: "systemd",
-          latest: unit,
+          kind: "os_update",
+          latest: update,
           version_count: 2,
           all_version_count: 2,
           device_count: 0,
@@ -437,8 +437,8 @@ describe("Artifacts", () => {
       page_size: 20,
     });
     vi.mocked(fleetApi.uploadArtifact).mockResolvedValue({
-      ...unit,
-      id: "unit-3",
+      ...update,
+      id: "update-3",
       version: "1.4.1",
     });
     vi.mocked(fleetApi.listArtifacts).mockResolvedValue({
@@ -457,40 +457,13 @@ describe("Artifacts", () => {
     expect(within(dialog).getByLabelText(/^version$/i)).toHaveValue("1.4.1");
     expect(
       JSON.parse((within(dialog).getByLabelText(/install defaults/i) as HTMLTextAreaElement).value),
-    ).toEqual(unit.spec);
+    ).toEqual({ commit_timeout_seconds: 300 });
 
     await user.upload(
       within(dialog).getByLabelText(/^file$/i),
-      new File(["unit"], "camera.service", { type: "text/plain" }),
+      new File(["update"], "camera.mender"),
     );
-    // A systemd file is reviewed first.
-    vi.mocked(fleetApi.inspectSystemdFile).mockResolvedValue({
-      kind: "unit",
-      file_name: "camera.service",
-      unit_path: null,
-      unit_name: "camera.service",
-      app_dir: null,
-      data_dir: null,
-      unit: "[Service]\nExecStart=/usr/bin/camera\n",
-      lines: [
-        { text: "[Service]", change: null, was: null },
-        { text: "ExecStart=/usr/bin/camera", change: null, was: null },
-      ],
-      files: [],
-      problems: [],
-      warnings: [],
-    });
-    await user.click(within(dialog).getByRole("button", { name: "Next: review" }));
-    expect(fleetApi.inspectSystemdFile).toHaveBeenCalledWith(
-      "token-123",
-      "org-1",
-      expect.any(File),
-      "camera.service",
-      true,
-      "camera",
-    );
-    const review = await screen.findByRole("dialog", { name: "Review camera.service" });
-    await user.click(within(review).getByRole("button", { name: /^upload$/i }));
+    await user.click(within(dialog).getByRole("button", { name: /^upload$/i }));
     await waitFor(() => {
       expect(fleetApi.uploadArtifact).toHaveBeenCalledWith(
         "token-123",
@@ -498,8 +471,8 @@ describe("Artifacts", () => {
         expect.objectContaining({
           name: "camera",
           version: "1.4.1",
-          kind: "systemd",
-          spec: unit.spec,
+          kind: "os_update",
+          spec: { commit_timeout_seconds: 300 },
         }),
         expect.anything(),
       );
@@ -508,20 +481,20 @@ describe("Artifacts", () => {
 });
 
 describe("Artifact versions", () => {
-  const base = { ...osImage, name: "camera", kind: "systemd" as const };
+  const base = { ...osImage, name: "camera", kind: "os_update" as const };
   const latest = {
     ...base,
     id: "v2",
     version: "1.1.0",
     device_count: 0,
-    spec: { unit_name: "a.service" },
+    spec: { artifact_name: "camera-a" },
   };
   const older = {
     ...base,
     id: "v1",
     version: "1.0.0",
     device_count: 4,
-    spec: { unit_name: "a.service" },
+    spec: { artifact_name: "camera-a" },
   };
 
   it("lists versions with the latest marked and where each runs", async () => {
@@ -536,7 +509,7 @@ describe("Artifact versions", () => {
       items: [
         {
           name: "camera",
-          kind: "systemd",
+          kind: "os_update",
           latest,
           version_count: 60,
           all_version_count: 60,
@@ -548,12 +521,12 @@ describe("Artifact versions", () => {
       page_size: 1,
     });
 
-    renderApp(["/organizations/org-1/artifacts/systemd/camera"]);
+    renderApp(["/organizations/org-1/artifacts/os_update/camera"]);
     expect(await screen.findByRole("heading", { name: "camera" })).toBeInTheDocument();
     expect(fleetApi.listArtifacts).toHaveBeenCalledWith(
       "token-123",
       "org-1",
-      expect.objectContaining({ kind: "systemd", name: "camera" }),
+      expect.objectContaining({ kind: "os_update", name: "camera" }),
     );
     await screen.findByText("1.0.0");
     const latestRow = screen
@@ -568,7 +541,7 @@ describe("Artifact versions", () => {
     expect(fleetApi.listArtifactPackages).toHaveBeenCalledWith(
       "token-123",
       "org-1",
-      expect.objectContaining({ kind: "systemd", name: "camera" }),
+      expect.objectContaining({ kind: "os_update", name: "camera" }),
     );
   });
 
@@ -577,7 +550,7 @@ describe("Artifact versions", () => {
       if (params?.version) throw new Error("offline");
       return { items: [latest], total: 1, page: 1, page_size: 1 };
     });
-    renderApp(["/organizations/org-1/artifacts/systemd/camera?version=1.0"]);
+    renderApp(["/organizations/org-1/artifacts/os_update/camera?version=1.0"]);
     expect(await screen.findByText(/could not load the versions/i)).toBeInTheDocument();
     expect(screen.queryByText("No versions found.")).not.toBeInTheDocument();
     expect(fleetApi.listArtifacts).toHaveBeenCalledWith(
@@ -601,7 +574,7 @@ describe("Artifact versions", () => {
       version: "1.1.1",
     });
 
-    renderApp(["/organizations/org-1/artifacts/systemd/camera"]);
+    renderApp(["/organizations/org-1/artifacts/os_update/camera"]);
     await user.click(
       await screen.findByRole("button", { name: "New version of camera from 1.0.0" }),
     );
@@ -612,13 +585,13 @@ describe("Artifact versions", () => {
     const spec = within(dialog).getByLabelText(/install defaults/i);
     await user.clear(spec);
     await user.click(spec);
-    await user.paste('{"unit_name": "b.service"}');
+    await user.paste('{"artifact_name": "camera-b"}');
     await user.click(within(dialog).getByRole("button", { name: /create version/i }));
 
     await waitFor(() => {
       expect(fleetApi.createArtifactVersion).toHaveBeenCalledWith("token-123", "org-1", "v1", {
         version: "1.1.1",
-        spec: { unit_name: "b.service" },
+        spec: { artifact_name: "camera-b" },
         description: null,
       });
     });

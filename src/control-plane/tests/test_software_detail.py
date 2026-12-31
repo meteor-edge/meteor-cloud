@@ -22,7 +22,7 @@ from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
 from tests.test_deployments import _register_device, _setup_release
 
-KEY = "camera-agent.service"
+KEY = "camera-agent"
 KINDS = ["workload_restart", "workload_stop", "workload_start", "workload_snapshot"]
 
 
@@ -45,7 +45,7 @@ def _snapshot(key: str = KEY, **extra) -> dict:
     return {
         "snapshot": {
             "workload_key": key,
-            "kind": "systemd",
+            "kind": "docker",
             "taken_at": "2026-11-24T10:00:00Z",
             "managed": True,
             "unit": {"name": key, "active_state": "active", "environment": "SECRET=1"},

@@ -20,7 +20,7 @@ from app.applications.service import (
     application_unavailable,
     default_application_slug,
 )
-from app.artifacts.kinds import host_access_problem, host_needs, stack_host_access
+from app.artifacts.kinds import host_access_problem, host_needs, refuse_removed_kind, stack_host_access
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.audit.service import AuditRecorder
@@ -603,6 +603,8 @@ class DeploymentService:
         """
         artifact = self._require_artifact(organization_id, payload.artifact_id)
         kind = workload_kind(artifact)
+        if restore is None:
+            refuse_removed_kind(artifact.kind)
         if restore is not None:
             secrets = DeploymentSecrets(self.session, _settings()).values(restore.id)
             spec = dict(restore.spec)
@@ -634,12 +636,6 @@ class DeploymentService:
         )
         if payload.endpoint is not None and kind == WorkloadKind.OS_UPDATE:
             raise ValidationAppError("endpoint_requires_container", "An OS update cannot be published on the internet.")
-        if payload.endpoint is not None and kind == WorkloadKind.SYSTEMD:
-            # A systemd service declares no port to check or route to; publish containers only.
-            raise ValidationAppError(
-                "endpoint_requires_container",
-                "Only Single container and Compose apps can be published on the internet.",
-            )
         # Devices without the workload's runtime (or whose agent cannot install
         # the kind) are skipped: they change no workload and bind nothing.
         mismatches: dict[uuid.UUID, str] = {}

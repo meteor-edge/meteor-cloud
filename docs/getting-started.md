@@ -40,7 +40,6 @@ NVIDIA Jetson AGX Thor. Three are online, one is offline and one was never seen.
 
 | Artifact | Versions | Notes |
 | --- | --- | --- |
-| `seed-systemd` | `1.0.0-ok`, `1.0.0-fail` | systemd unit (`seed-systemd.service`) |
 | `seed-docker` | `1.0.0-ok`, `1.0.0-fail` | container `seed-nginx` (`nginx:alpine` vs exiting `busybox`) |
 | `seed-compose` | `1.0.0-ok`, `1.0.0-fail` | stack, project `seed-compose` (nginx on port 8080 vs exiting busybox) |
 

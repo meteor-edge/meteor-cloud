@@ -206,7 +206,7 @@ export function DeployWizard({
     // Only kinds a device installs as a workload can be deployed.
     queryFn: async () => {
       const pages = await Promise.all(
-        (["docker", "docker_compose", "systemd", "os_update"] as const).map((kind) =>
+        (["docker", "docker_compose", "os_update"] as const).map((kind) =>
           listArtifacts(token, organizationId, { kind, page_size: 100 }),
         ),
       );
@@ -532,7 +532,7 @@ export function DeployWizard({
   }, [selected, deviceIds, devices]);
 
   const singleDevice = deviceIds.length === 1 && groupIds.length === 0;
-  // Only containers declare a port to route to: systemd units and OS updates are never published.
+  // Only containers declare a port to route to: OS updates are never published.
   const publishableKind = selected?.kind === "docker" || selected?.kind === "docker_compose";
   const hasTargets = deviceIds.length + groupIds.length + deviceTypeIds.length > 0;
   // One device: pick its address. Several (or a group): one name, and each device adds its public ID.
@@ -1011,11 +1011,6 @@ export function DeployWizard({
                   <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     Secrets {secretsFrom.names.join(", ")} are reused from {copiedFrom}. Type a
                     value to replace one, or remove its row.
-                  </p>
-                )}
-                {selected.kind === "systemd" && (
-                  <p className="text-sm text-muted-foreground">
-                    A systemd service takes its settings from its unit file.
                   </p>
                 )}
                 {appSettings.length > 0 ? (

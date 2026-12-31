@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.deployments.models import Deployment, DeploymentDevice
 from app.device_actions.service import DeviceActionService
-from tests.test_deployment_rollback import _deploy, _systemd_release
+from tests.test_deployment_rollback import _camera_release, _deploy
 from tests.test_deployments import _register_device, _report, _setup_release
 
 
@@ -25,7 +25,7 @@ def fleet(client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPat
         _register_device(client, token, name=f"one-{name}", mac=f"aa:bb:cc:dd:51:0{index}")
         for index, name in enumerate("ab")
     )
-    v2 = _systemd_release(client, org.id, headers, "2.0.0")
+    v2 = _camera_release(client, org.id, headers, "2.0.0")
     ids = [a["device_id"], b["device_id"]]
     _deploy(client, org.id, headers, v1, ids)
     for reg in (a, b):
@@ -131,7 +131,7 @@ def test_apps_for_a_device_are_versions_its_type_can_run(fleet) -> None:
         json={"version": "3.0.0", "device_type_ids": [other.json()["id"]]},
     )
     assert v3.status_code == 201, v3.text
-    packages = f"{base}/artifacts/packages?kind=systemd"
+    packages = f"{base}/artifacts/packages?kind=docker"
     assert client.get(packages, headers=headers).json()["items"][0]["latest"]["version"] == "3.0.0"
     fitting = client.get(f"{packages}&device_id={a}", headers=headers).json()["items"]
     assert [item["latest"]["version"] for item in fitting] == ["2.0.0"]

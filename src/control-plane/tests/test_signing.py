@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.audit.models import AuditEvent
 from app.signing.service import DESIRED_CONTEXT, canonical_json, endorsement_payload
 from tests.conftest import auth_header, create_org_with_owner, create_user
-from tests.deploy_helpers import UNIT, deploy, make_artifact
+from tests.deploy_helpers import deploy, make_artifact
 
 
 def _b64(value: str) -> bytes:
@@ -56,9 +56,10 @@ def _setup(client: TestClient, db_session: Session):
         headers,
         name="camera-agent",
         version="1.2.0",
-        spec={"unit_name": "camera-agent.service", "note": "Grüße"},
+        kind="docker_compose",
     )
-    deploy(client, org.id, headers, release, [registration["device_id"]])
+    overrides = {"env": {"NOTE": "Grüße"}}
+    deploy(client, org.id, headers, release, [registration["device_id"]], overrides=overrides)
     device_headers = {"Authorization": f"Bearer {registration['device_token']}"}
     return org, headers, registration, device_headers
 
@@ -75,7 +76,7 @@ def test_desired_software_is_signed_with_the_organization_key(client: TestClient
 
     [item] = client.get("/api/v1/agent/software", headers=device_headers).json()
     assert item["key_id"] == key["key_id"]
-    assert item["artifact_sha256"] == hashlib.sha256(UNIT).hexdigest()
+    assert item["artifact_sha256"] and item["spec"]["env"] == {"NOTE": "Grüße"}
     message = DESIRED_CONTEXT + canonical_json(_payload(registration["device_id"], item))
     _verify(key["public_key"], item["signature"], message)
 

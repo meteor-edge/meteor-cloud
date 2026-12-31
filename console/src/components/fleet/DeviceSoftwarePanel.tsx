@@ -9,7 +9,7 @@ import { listHubApps, listHubInstalled } from "@/api/hub";
 import { DeployAppSheet } from "@/components/apps/DeployAppSheet";
 import { DeployedAppActions } from "@/components/apps/DeployedAppActions";
 import { HubAppActions } from "@/components/apps/HubAppActions";
-import { deploymentPath, deployPath } from "@/components/deployments/deployLinks";
+import { deploymentPath, deployPath, isRemovedKind } from "@/components/deployments/deployLinks";
 import { osPhaseLabel } from "@/lib/osUpdate";
 import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
@@ -306,7 +306,11 @@ export function DeviceSoftwarePanel({
               );
               const hubApp = hubByKey.get(row.workload_key);
               const canUpdate =
-                canDeploy && !hubApp && row.newer && row.sync_status !== "uninstalling";
+                canDeploy &&
+                !hubApp &&
+                !isRemovedKind(row.kind) &&
+                row.newer &&
+                row.sync_status !== "uninstalling";
               const running = row.installed ? row.installed.version : row.installed_version;
               // The device runs another Deploy or build: show it, with the build when that is all that differs.
               const runsOther = Boolean(

@@ -50,8 +50,8 @@ beforeEach(() => {
       id: "rel-1",
       name: "camera-agent",
       version: "1.2.0",
-      kind: "systemd",
-      spec: { unit_name: "camera-agent.service" },
+      kind: "docker",
+      spec: { container_name: "camera-agent" },
     },
   ]);
   vi.mocked(listDevices).mockResolvedValue({
@@ -78,10 +78,10 @@ beforeEach(() => {
   }));
   vi.mocked(previewDeployment).mockReset();
   vi.mocked(previewDeployment).mockResolvedValue({
-    artifact: { id: "rel-1", name: "camera-agent", version: "1.2.0", kind: "systemd" },
-    kind: "systemd",
-    workload_key: "camera-agent.service",
-    spec: { unit_name: "camera-agent.service" },
+    artifact: { id: "rel-1", name: "camera-agent", version: "1.2.0", kind: "docker" },
+    kind: "docker",
+    workload_key: "camera-agent",
+    spec: { container_name: "camera-agent" },
     overrides: {},
     devices: [
       {
@@ -610,14 +610,6 @@ describe("DeployWizard", () => {
     await user.click(screen.getByRole("checkbox", { name: "Reinstall where already installed" }));
     await user.click(screen.getByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2].force).toBe(true);
-  });
-
-  it("does not offer publishing for a systemd unit", async () => {
-    await openReview();
-    expect(
-      screen.queryByRole("checkbox", { name: "Publish on the internet" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText(/available for apps/i)).toBeInTheDocument();
   });
 
   it("sends changed settings as overrides and secrets, and shows the preview", async () => {

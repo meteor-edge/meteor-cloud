@@ -19,11 +19,7 @@ import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDevice
 import { ArtifactNewVersionDialog } from "@/components/artifacts/ArtifactNewVersionDialog";
 import { ArtifactTable } from "@/components/artifacts/ArtifactTable";
 import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
-import {
-  ARTIFACT_KIND_LABELS,
-  ARTIFACT_KINDS,
-  suggestNextVersion,
-} from "@/components/artifacts/artifactTypes";
+import { ARTIFACT_KIND_LABELS, suggestNextVersion } from "@/components/artifacts/artifactTypes";
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import {
   deployArtifactPath,
@@ -44,12 +40,12 @@ import {
 
 const PAGE_SIZE = 50;
 /** Kinds with a README and settings of their own. */
-const APP_KINDS: readonly ArtifactKind[] = ["docker", "docker_compose", "systemd"];
+const APP_KINDS: readonly ArtifactKind[] = ["docker", "docker_compose"];
 
 /** Every version of one artifact (kind + name), newest first, with where each one runs. */
 export function ArtifactVersionsPage() {
   const { organizationId = "", kind: kindParam = "", name = "" } = useParams();
-  const kind = ARTIFACT_KINDS.find((item) => item === kindParam) as ArtifactKind | undefined;
+  const kind = kindParam in ARTIFACT_KIND_LABELS ? (kindParam as ArtifactKind) : undefined;
   const { token } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const version = searchParams.get("version") ?? "";
@@ -225,7 +221,9 @@ export function ArtifactVersionsPage() {
                   )}
                 </>
               ) : (
-                <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
+                kind !== "systemd" && (
+                  <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
+                )
               )}
             </>
           )}
