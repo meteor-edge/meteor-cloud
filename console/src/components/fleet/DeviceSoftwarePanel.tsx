@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 
 import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fleet";
 import { listHubApps, listHubInstalled } from "@/api/hub";
+import { installState, isInstalling } from "@/components/hub/installState";
 import { DeployAppSheet } from "@/components/apps/DeployAppSheet";
 import { DeployedAppActions } from "@/components/apps/DeployedAppActions";
 import { HubAppActions } from "@/components/apps/HubAppActions";
@@ -63,13 +64,17 @@ function RowStatus({
   row,
   deviceOnline,
   detailHref,
+  install,
 }: {
   row: DeviceSoftware;
+  /** How far the install of a MeteorHub app is, in words. */
+  install?: { label: string; detail?: string };
   deviceOnline: boolean;
   detailHref: string;
 }) {
   const phase = row.kind === "os_update" ? osPhaseLabel(row.phase) : null;
   const details = [
+    install?.detail,
     row.last_error,
     row.reported_at ? `Reported ${formatRelativeTime(row.reported_at)}` : null,
   ]
@@ -91,8 +96,8 @@ function RowStatus({
             failed ? "bg-ember text-midnight" : "bg-muted text-muted-foreground",
           )}
         >
-          {SYNC_LABELS[row.sync_status] ?? row.sync_status}
-          {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
+          {install?.label ?? SYNC_LABELS[row.sync_status] ?? row.sync_status}
+          {row.sync_status === "updating" && !install ? ` (${row.progress_percent}%)` : ""}
         </span>
         {(row.stopped_by_user || row.health === "unhealthy") && health}
       </>
@@ -172,7 +177,7 @@ export function DeviceSoftwarePanel({
     queryKey: ["hub-installed", organizationId, deviceId, token],
     queryFn: () => listHubInstalled(token, organizationId, deviceId),
     enabled: Boolean(token && organizationId && deviceId && canDeploy),
-    refetchInterval: 15_000,
+    refetchInterval: (query) => (query.state.data?.some(isInstalling) ? 5_000 : 15_000),
   });
   const hubApps = useQuery({
     queryKey: ["hub-apps", organizationId, token],
@@ -383,7 +388,16 @@ export function DeviceSoftwarePanel({
                     )}
                   </td>
                   <td className="max-w-0 px-4 py-2.5">
-                    <RowStatus row={row} deviceOnline={deviceOnline} detailHref={detailHref} />
+                    <RowStatus
+                      row={row}
+                      deviceOnline={deviceOnline}
+                      detailHref={detailHref}
+                      install={
+                        hubApp && isInstalling(hubApp) && row.sync_status !== "in_sync"
+                          ? installState(hubApp, hubInstalledQuery.dataUpdatedAt)
+                          : undefined
+                      }
+                    />
                   </td>
                   <td className="px-4 py-2.5">
                     <div className="flex flex-wrap items-center justify-end gap-2">

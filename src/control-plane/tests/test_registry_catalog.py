@@ -58,6 +58,11 @@ class FakeRegistry:
         self._check()
         self.images[repository][tag] = digest
 
+    def copy(self, source: str, digest: str, target: str, tag: str) -> None:
+        self._check()
+        assert digest in self.images[source].values()
+        self.images.setdefault(target, {})[tag] = digest
+
     def delete_tag(self, repository: str, tag: str) -> None:
         self._check()
         self.images[repository].pop(tag, None)

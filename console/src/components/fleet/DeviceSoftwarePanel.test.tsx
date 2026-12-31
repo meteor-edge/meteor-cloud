@@ -346,6 +346,29 @@ describe("DeviceSoftwarePanel", () => {
     ]);
   });
 
+  it("says how far the install of a MeteorHub app is", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({ workload_key: "hub-nodered", sync_status: "updating", health: "unknown" }),
+    ]);
+    vi.mocked(listHubInstalled).mockResolvedValue([
+      {
+        app: "nodered",
+        title: "Node-RED",
+        workload_key: "hub-nodered",
+        sync_status: "updating",
+        phase: "verifying",
+        health: "unknown",
+        device_online: true,
+      },
+    ] as never);
+    renderPanel({ canDeploy: true, canInstallHub: true });
+    const state = await screen.findByText("Starting");
+    expect(state.parentElement).toHaveAttribute(
+      "title",
+      expect.stringContaining("waits for the app to answer"),
+    );
+  });
+
   it("hides the deploy button above the table without deploy permission", async () => {
     listMock.mockResolvedValue([inSyncRow()]);
     renderPanel();

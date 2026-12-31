@@ -276,7 +276,8 @@ without being a member. Use it for the people who run the installation for custo
   API keys, application credentials and SSH users on devices. When you remove a platform admin, look for
   these in the audit log (rows with `access=platform_admin`) and revoke what should go.
 - Organizations cannot opt out. `/api/v1/me/access` answers `platform_admin: true` for them.
-- They alone publish MeteorHub apps of their own ([MeteorHub](../fleet/meteorhub.md#publishing-your-own-apps-platform-admins)).
+- They alone decide which apps MeteorHub shows ([MeteorHub](../fleet/meteorhub.md#show-an-app-in-meteorhub-platform-admins)).
+- The first one owns the organization meteor-edge, whose artifacts MeteorHub offers.
 - They alone push to the registry's `hub/` namespace (MeteorHub images, [Registry](../registry.md#meteorhub-images-hub)).
 
 ---

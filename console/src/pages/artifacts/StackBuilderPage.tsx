@@ -27,7 +27,8 @@ import {
   nextFreeVersion,
   versionTaken,
 } from "@/components/artifacts/artifactTypes";
-import { deployArtifactPath } from "@/components/deployments/deployLinks";
+import { installPath } from "@/components/deployments/deployLinks";
+import { useKeepInHub } from "@/components/hub/useKeepInHub";
 import { StackFilesEditor } from "@/components/stacks/StackFilesEditor";
 import { StackServiceForm } from "@/components/stacks/StackServiceForm";
 import { Button } from "@/components/ui/button";
@@ -162,7 +163,12 @@ export function StackBuilderPage() {
     () => (versionsQuery.data?.items ?? []).map((item) => item.version),
     [versionsQuery.data],
   );
-  const version = typedVersion ?? (stackName ? nextFreeVersion(existingVersions) : "");
+  // After "4-2" that comes with MeteorCloud, "4-2-1": "4-3" is the next one it brings.
+  const newest = versionsQuery.data?.items[0];
+  const suggestedVersion = newest?.metadata?.hub_shipped
+    ? `${newest.version}-1`
+    : nextFreeVersion(existingVersions);
+  const version = typedVersion ?? (stackName ? suggestedVersion : "");
   const versionProblem = !version.trim()
     ? stackName
       ? "Enter a version."
@@ -476,6 +482,8 @@ export function StackBuilderPage() {
     }
   }
 
+  const hub = useKeepInHub(token, versionsQuery.data?.items[0]?.id);
+
   async function onSave(deploy: boolean) {
     if (!token) return;
     if (versionProblem) {
@@ -489,15 +497,17 @@ export function StackBuilderPage() {
     try {
       const result = await saveStack(token, organizationId, payload(current));
       setServerWarnings(result.warnings);
+      const notice = await hub.keep(result.artifact.id);
       await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
       navigate(
-        deploy
-          ? deployArtifactPath(organizationId, result.artifact.id, searchParams.get("device_id"))
+        deploy && !notice
+          ? installPath(organizationId, result.artifact, searchParams.get("device_id"))
           : artifactVersionsPath(organizationId, {
               kind: result.artifact.kind,
               name: result.artifact.name,
               version: result.artifact.version,
             }),
+        { state: { notice } },
       );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save the app.");
@@ -924,6 +934,7 @@ export function StackBuilderPage() {
         </div>
       )}
 
+      {hub.field}
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => void onSave(false)} disabled={!canSave}>
           {saving ? "Saving…" : "Save app"}

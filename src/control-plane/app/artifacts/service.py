@@ -45,7 +45,7 @@ from app.artifacts.kinds import (
     unmounted_files,
     validate_artifact_spec,
 )
-from app.artifacts.models import Artifact
+from app.artifacts.models import HUB_SHIPPED, HUB_SLUG, Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import (
     ArtifactCreate,
@@ -480,7 +480,7 @@ class ArtifactService:
             size_bytes=reader.size,
             checksum_sha256=reader.hexdigest(),
             platforms=[],
-            metadata_=payload.metadata,
+            metadata_={k: v for k, v in payload.metadata.items() if k not in (HUB_SLUG, HUB_SHIPPED)},
             created_by_user_id=actor.id,
             published=payload.published,
         )
@@ -723,10 +723,13 @@ class ArtifactService:
             image_ref=source.image_ref,
             image_digest=source.image_digest,
             platforms=list(source.platforms),
-            app_page=fit_page(read_page(source), kind, spec)[0].stored(),
+            app_page=fit_page(read_page(source), kind, spec, hub=HUB_SLUG in source.metadata_)[0].stored(),
             # A copy is the user's choice of content, not a registry tag's history: registry pushes of
             # a tag with this version leave it alone (sync_registry_artifact).
-            metadata_={**source.metadata_, "copied_from": str(source.id)},
+            metadata_={
+                **{name: value for name, value in source.metadata_.items() if name != HUB_SHIPPED},
+                "copied_from": str(source.id),
+            },
             created_by_user_id=actor.id,
             # Showing an OS image publicly stays a separate, deliberate step.
             published=False,
@@ -853,6 +856,40 @@ class ArtifactService:
         check_files(files, self._bundle_limits())
         return files
 
+    def _hub_slug(self, organization_id: uuid.UUID, name: str) -> str | None:
+        """The MeteorHub app that stacks of this name are versions of (HUB_SLUG)."""
+        return self.session.scalar(
+            select(Artifact.metadata_[HUB_SLUG].astext)
+            .where(
+                Artifact.organization_id == organization_id,
+                Artifact.kind == ArtifactKind.DOCKER_COMPOSE,
+                func.lower(Artifact.name) == name.lower(),
+                Artifact.hub_app.is_(None),
+            )
+            .order_by(Artifact.created_at.desc())
+            .limit(1)
+        )
+
+    @staticmethod
+    def _built_in_images() -> frozenset[str]:
+        from app.hub.catalog import catalog
+
+        return frozenset(s.image for app in catalog().values() for s in app.stack.services if s.platform_image)
+
+    def _shown_in_hub(self, artifacts: list[Artifact]) -> set[uuid.UUID]:
+        from app.hub.home import shown_in_hub
+
+        return shown_in_hub(self.session, [item.id for item in artifacts])
+
+    def _refuse_shown_in_hub(self, artifacts: list[Artifact]) -> None:
+        shown = self._shown_in_hub(artifacts)
+        if shown:
+            versions = ", ".join(item.version for item in artifacts if item.id in shown)
+            raise ConflictError(
+                "artifact_in_hub",
+                f"MeteorHub offers {artifacts[0].name} {versions}. Untick Show in MeteorHub first.",
+            )
+
     def _stack_with_page(
         self, organization_id: uuid.UUID, payload: StackSave
     ) -> tuple[dict[str, Any], dict[str, bytes], AppPage, list[StackWarning]]:
@@ -874,7 +911,8 @@ class ArtifactService:
             # A setting made a password: the value everyone could read goes.
             passwords = {setting.name for setting in page.settings if setting.type == "password"}
             spec["env"] = {name: value for name, value in (spec.get("env") or {}).items() if name not in passwords}
-        page, unfit = fit_page(page, ArtifactKind.DOCKER_COMPOSE, spec)
+        hub = self._hub_slug(organization_id, payload.name) is not None
+        page, unfit = fit_page(page, ArtifactKind.DOCKER_COMPOSE, spec, hub=hub)
         if unfit and given.keys() & {"settings", "web"}:
             raise ValidationAppError("invalid_app_page", " ".join(unfit))
         only_page = {path for field, path in (("readme", README_FILE), ("icon", ICON_FILE)) if field in fields}
@@ -906,7 +944,7 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.update")
         artifact = self._require_artifact(organization_id, artifact_id)
-        page = require_fit(page, artifact.kind, artifact.spec)
+        page = require_fit(page, artifact.kind, artifact.spec, hub=HUB_SLUG in artifact.metadata_)
         before = read_page(artifact).model_dump()
         changed = sorted(field for field, value in page.model_dump().items() if value != before[field])
         if changed:
@@ -979,10 +1017,12 @@ class ArtifactService:
         organization_id: uuid.UUID,
         spec: dict[str, Any],
         reaches: Callable[[str], bool] | None = None,
+        built_in: frozenset[str] = frozenset(),
     ) -> tuple[dict[str, Any], list[StackWarning]]:
         """Every service's image pinned to a digest; registry images also listed in ``registry_images``.
 
         ``reaches`` limits which of the organization's repositories may be used (a registry token's prefix).
+        ``built_in`` are images MeteorHub adds on install, which no registry knows by that name.
         """
         from app.registry.images import RegistryImages
 
@@ -1000,7 +1040,9 @@ class ArtifactService:
         for service in spec["services"]:
             service = dict(service)
             image = service["image"]
-            if self._is_registry_image(image):
+            if image.removesuffix(":latest") in built_in:
+                service.pop("image_digest", None)
+            elif self._is_registry_image(image):
                 if own is None:
                     require_image_read()
                     own = RegistryImages(self.session, self.settings, self.container_registry)
@@ -1208,8 +1250,12 @@ class ArtifactService:
     ) -> StackSaveResponse:
         spec, files, page, page_warnings = self._stack_with_page(organization_id, payload)
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
-        self._check_host_access(spec, device_types)
-        spec, warnings = self._pin_stack_images(require_image_read, organization_id, spec, reaches)
+        hub_slug = self._hub_slug(organization_id, payload.name)
+        if hub_slug is None:  # MeteorHub checks the device it installs on
+            self._check_host_access(spec, device_types)
+        spec, warnings = self._pin_stack_images(
+            require_image_read, organization_id, spec, reaches, self._built_in_images() if hub_slug else frozenset()
+        )
         # Again with the pinned images: a deploy validates the same spec.
         spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, spec) or spec
         warnings = (
@@ -1257,7 +1303,11 @@ class ArtifactService:
             size_bytes=len(data),
             checksum_sha256=hashlib.sha256(data).hexdigest(),
             platforms=[],
-            metadata_={"stack": True, **({"bundle": True} if files else {})},
+            metadata_={
+                "stack": True,
+                **({"bundle": True} if files else {}),
+                **({HUB_SLUG: hub_slug} if hub_slug else {}),
+            },
             app_page=page.stored(),
             created_by_user_id=created_by,
         )
@@ -1476,6 +1526,7 @@ class ArtifactService:
         # Other versions made with a changed spec may still use the same object; the lock
         # keeps a new one from being made from this artifact until the delete commits.
         self.artifacts.lock_names(organization_id=organization_id)
+        self._refuse_shown_in_hub([artifact])
         key = None if self.artifacts.others_share_content(artifact) else artifact.storage_key
         self.audit.record(
             actor=actor,
@@ -1525,6 +1576,7 @@ class ArtifactService:
                 f"{artifact.name} has {len(versions)} versions now, not {expected_count}; nothing was deleted. "
                 "Look at them again before deleting.",
             )
+        self._refuse_shown_in_hub(versions)
         counts = self._deployment_counts([item.id for item in versions])
         deployed = [item.version for item in versions if counts.get(item.id)]
         if deployed:
@@ -1642,10 +1694,19 @@ class ArtifactService:
         artifact = self._require_artifact(organization_id, artifact_id)
         older = self._package_versions(artifact)[keep:]
         deployed = self._deployment_counts([item.id for item in older])
+        in_hub = self._shown_in_hub(older)
         deleted: list[PrunedVersion] = []
         kept: list[KeptVersion] = []
         for item in older:
-            reason = "deployed" if deployed.get(item.id) else "published" if item.published else None
+            reason = (
+                "deployed"
+                if deployed.get(item.id)
+                else "published"
+                if item.published
+                else "in_hub"
+                if item.id in in_hub
+                else None
+            )
             if reason is not None:
                 kept.append(KeptVersion(id=item.id, version=item.version, created_at=item.created_at, reason=reason))
             else:

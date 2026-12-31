@@ -3,20 +3,12 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getMyAccess } from "@/api/access";
 import { getDevice, listDeviceGroups, listDevices, suggestHostname } from "@/api/fleet";
 import {
   getHubApp,
-  getHubInstalled,
   installHubApp,
   listHubApps,
-  listHubInstalled,
-  listPublishedHubApps,
   previewHubApp,
-  publishHubApp,
-  rollbackHubApp,
-  uninstallHubApp,
-  updateHubApp,
   type HubApp,
   type HubAppDetail,
   type HubInstall,
@@ -34,21 +26,11 @@ vi.mock("@/api/fleet", () => ({
   listDeviceGroups: vi.fn(),
   suggestHostname: vi.fn(),
 }));
-vi.mock("@/api/access", () => ({ getMyAccess: vi.fn() }));
 vi.mock("@/api/hub", () => ({
   listHubApps: vi.fn(),
   getHubApp: vi.fn(),
   previewHubApp: vi.fn(),
   installHubApp: vi.fn(),
-  listHubInstalled: vi.fn(),
-  getHubInstalled: vi.fn(),
-  updateHubApp: vi.fn(),
-  rollbackHubApp: vi.fn(),
-  uninstallHubApp: vi.fn(),
-  listPublishedHubApps: vi.fn(),
-  publishHubApp: vi.fn(),
-  setPublishedHubAppListed: vi.fn(),
-  removePublishedHubApp: vi.fn(),
 }));
 
 function app(slug: string, title: string, extra: Partial<HubApp> = {}): HubApp {
@@ -128,26 +110,7 @@ function renderAt(path: string, role = "owner") {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(listHubApps).mockResolvedValue(APPS);
-  vi.mocked(getMyAccess).mockResolvedValue({ organizations: [], platform_admin: false });
   vi.mocked(getHubApp).mockResolvedValue(DETAIL);
-  vi.mocked(listHubInstalled).mockResolvedValue([
-    {
-      app: "thingsboard-gateway",
-      title: "ThingsBoard IoT Gateway",
-      version: "3.8.5-1",
-      latest_version: "3.8.6-1",
-      device_id: "d1",
-      device_name: "pi-1",
-      workload_key: "hub-thingsboard-gateway",
-      deployment_id: "dep1",
-      sync_status: "in_sync",
-      health: "healthy",
-      ordered_at: "2026-12-24T10:00:00Z",
-      device_online: true,
-      variant: null,
-      url: null,
-    },
-  ]);
   vi.mocked(listDevices).mockResolvedValue({
     items: [{ id: "d1", name: "pi-1" }],
     total: 1,
@@ -165,7 +128,7 @@ beforeEach(() => {
 });
 
 describe("MeteorHub page", () => {
-  it("lists the apps users install, filters them, and shows where they run", async () => {
+  it("lists the apps users install, and filters them", async () => {
     renderAt("/organizations/o1/hub");
     expect(
       await screen.findByText("ThingsBoard IoT Gateway", { selector: "span" }),
@@ -180,253 +143,6 @@ describe("MeteorHub page", () => {
     expect(
       screen.queryByText("ThingsBoard IoT Gateway", { selector: "span" }),
     ).not.toBeInTheDocument();
-
-    const row = (await screen.findByRole("link", { name: "pi-1" })).closest("tr")!;
-    expect(within(row).getByText("3.8.6-1 available")).toBeInTheDocument();
-    expect(within(row).getByRole("link", { name: "Running" })).toHaveAttribute(
-      "href",
-      "/organizations/o1/deployments/dep1",
-    );
-  });
-});
-
-describe("MeteorHub installed apps", () => {
-  it("shows a failed update and rolls back to the version before", async () => {
-    vi.mocked(listHubInstalled).mockResolvedValue([
-      {
-        app: "thingsboard-gateway",
-        title: "ThingsBoard IoT Gateway",
-        version: "3.8.6-1",
-        latest_version: "3.8.6-1",
-        device_id: "d1",
-        device_name: "pi-1",
-        workload_key: "hub-thingsboard-gateway",
-        deployment_id: "dep2",
-        sync_status: "rolled_back",
-        health: "healthy",
-        ordered_at: "2026-12-24T10:00:00Z",
-        device_online: true,
-        variant: null,
-        url: null,
-        running_version: "3.8.5-1",
-        last_error: "Rolled back to 3.8.5-1: Health check failed",
-        previous_version: "3.8.5-1",
-      },
-    ]);
-    vi.mocked(rollbackHubApp).mockResolvedValue({
-      app: "thingsboard-gateway",
-      device_id: "d1",
-      version: "3.8.5-1",
-      deployment_id: "dep3",
-    });
-    renderAt("/organizations/o1/hub");
-    const row = (await screen.findByRole("link", { name: "pi-1" })).closest("tr")!;
-    expect(within(row).getByText("3.8.6-1 did not start")).toBeInTheDocument();
-    expect(within(row).getByText(/Health check failed/)).toBeInTheDocument();
-    fireEvent.click(
-      within(row).getByRole("button", { name: "Roll back ThingsBoard IoT Gateway on pi-1" }),
-    );
-    const dialog = await screen.findByRole("dialog", { name: "Roll back" });
-    expect(dialog).toHaveTextContent("Put ThingsBoard IoT Gateway 3.8.5-1 back on pi-1?");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Roll back" }));
-    await waitFor(() =>
-      expect(rollbackHubApp).toHaveBeenCalledWith(
-        "test-token",
-        "o1",
-        "d1",
-        "thingsboard-gateway",
-        "dep2",
-      ),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Putting ThingsBoard IoT Gateway 3.8.5-1 back on pi-1.",
-    );
-  });
-
-  it("offers no rollback for a first install", async () => {
-    renderAt("/organizations/o1/hub");
-    await screen.findByRole("button", { name: "Update ThingsBoard IoT Gateway on pi-1" });
-    expect(
-      screen.queryByRole("button", { name: "Roll back ThingsBoard IoT Gateway on pi-1" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("updates an app to the newest version", async () => {
-    vi.mocked(updateHubApp).mockResolvedValue({} as never);
-    renderAt("/organizations/o1/hub");
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Update ThingsBoard IoT Gateway on pi-1" }),
-    );
-    await waitFor(() =>
-      expect(updateHubApp).toHaveBeenCalledWith("test-token", "o1", "d1", "thingsboard-gateway"),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Updating ThingsBoard IoT Gateway on pi-1.",
-    );
-  });
-
-  it("changes settings, keeping a password left empty", async () => {
-    const form = [
-      ...DETAIL.form,
-      { ...DETAIL.form[0], name: "api_key", label: "API key", type: "password" as const },
-    ];
-    vi.mocked(getHubApp).mockResolvedValue({ ...DETAIL, form });
-    vi.mocked(getHubInstalled).mockResolvedValue({
-      app: "thingsboard-gateway",
-      version: "3.8.5-1",
-      latest_version: "3.8.6-1",
-      device_id: "d1",
-      device_name: "pi-1",
-      deployment_id: "dep1",
-      sync_status: "rolled_back",
-      values: { modbus_host: "10.0.0.5" },
-      passwords_set: ["api_key"],
-      url: null,
-    });
-    vi.mocked(previewHubApp).mockResolvedValue({
-      app: "thingsboard-gateway",
-      version: "3.8.6-1",
-      devices: [
-        {
-          device_id: "d1",
-          device_name: "pi-1",
-          can_install: true,
-          reason: null,
-          variant: null,
-          installed_version: "3.8.5-1",
-        },
-      ],
-    });
-    vi.mocked(installHubApp).mockResolvedValue({
-      app: "thingsboard-gateway",
-      device_id: "d1",
-      warnings: [],
-      steps: [],
-    });
-    renderAt("/organizations/o1/hub");
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Settings of ThingsBoard IoT Gateway on pi-1" }),
-    );
-    const dialog = await screen.findByRole("dialog", { name: /on pi-1/ });
-    expect(within(dialog).getByLabelText(/Address of the PLC/)).toHaveValue("10.0.0.5");
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
-      "These settings did not start, so pi-1 still runs the app with the earlier ones.",
-    );
-    expect(within(dialog).getByLabelText(/API key/)).toHaveAttribute(
-      "placeholder",
-      "Unchanged (type to replace)",
-    );
-    await waitFor(() =>
-      expect(within(dialog).getByRole("button", { name: "Save and install" })).toBeEnabled(),
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save and install" }));
-    await waitFor(() =>
-      expect(installHubApp).toHaveBeenCalledWith(
-        "test-token",
-        "o1",
-        "thingsboard-gateway",
-        "d1",
-        {
-          modbus_host: "10.0.0.5",
-        },
-        undefined,
-      ),
-    );
-  });
-
-  it("uninstalls, optionally with its data, and names what went with it", async () => {
-    vi.mocked(uninstallHubApp).mockResolvedValue({
-      app: "thingsboard-gateway",
-      device_id: "d1",
-      removed: ["thingsboard-gateway", "meteor-bridge", "mosquitto"],
-    });
-    renderAt("/organizations/o1/hub");
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Uninstall ThingsBoard IoT Gateway from pi-1" }),
-    );
-    const dialog = screen.getByRole("dialog", { name: "Uninstall" });
-    // The keyboard stays in the dialog.
-    const box = within(dialog).getByLabelText("Also delete the data on the device");
-    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
-    expect(cancel).toHaveFocus();
-    fireEvent.keyDown(cancel, { key: "Tab" });
-    expect(box).toHaveFocus();
-    fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
-    expect(cancel).toHaveFocus();
-    fireEvent.click(box);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Uninstall" }));
-    await waitFor(() =>
-      expect(uninstallHubApp).toHaveBeenCalledWith(
-        "test-token",
-        "o1",
-        "d1",
-        "thingsboard-gateway",
-        true,
-      ),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "and MeteorCloud Bridge and Mosquitto, which nothing else needs.",
-    );
-  });
-
-  it("opens an app's web address", async () => {
-    vi.mocked(listHubInstalled).mockResolvedValue([
-      {
-        app: "node-red",
-        title: "Node-RED",
-        version: "4.1.0-1",
-        latest_version: "4.1.0-1",
-        device_id: "d1",
-        device_name: "pi-1",
-        workload_key: "hub-node-red",
-        deployment_id: "dep9",
-        sync_status: "in_sync",
-        health: "healthy",
-        ordered_at: "2026-12-24T10:00:00Z",
-        device_online: true,
-        variant: "standard",
-        url: "https://node-red-k7m2x.example.com",
-      },
-    ]);
-    renderAt("/organizations/o1/hub");
-    expect(await screen.findByRole("link", { name: "Open Node-RED on pi-1" })).toHaveAttribute(
-      "href",
-      "https://node-red-k7m2x.example.com",
-    );
-    expect(screen.getByText("standard build")).toBeInTheDocument();
-  });
-
-  it("says when the address has no certificate yet, instead of opening it", async () => {
-    vi.mocked(listHubInstalled).mockResolvedValue([
-      {
-        app: "node-red",
-        title: "Node-RED",
-        version: "4.1.0-1",
-        latest_version: "4.1.0-1",
-        device_id: "d1",
-        device_name: "pi-1",
-        workload_key: "hub-node-red",
-        deployment_id: "dep9",
-        sync_status: "in_sync",
-        health: "healthy",
-        ordered_at: "2026-12-24T10:00:00Z",
-        device_online: true,
-        variant: "standard",
-        url: "https://node-red-k7m2x.example.com",
-        certificate_status: "pending",
-      },
-    ]);
-    renderAt("/organizations/o1/hub");
-    expect(await screen.findByText(/Setting up HTTPS/)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Open Node-RED on pi-1" })).not.toBeInTheDocument();
-  });
-
-  it("lets an operator update but not uninstall", async () => {
-    renderAt("/organizations/o1/hub", "operator");
-    expect(
-      await screen.findByRole("button", { name: "Update ThingsBoard IoT Gateway on pi-1" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Uninstall/ })).not.toBeInTheDocument();
   });
 });
 
@@ -890,61 +606,9 @@ describe("MeteorHub app page", () => {
 });
 
 describe("apps published by platform admins", () => {
-  it("marks published apps and shows the upload only to platform admins", async () => {
+  it("marks them", async () => {
     renderAt("/organizations/org-1/hub");
     const card = await screen.findByText("My Monitor");
     expect(within(card.closest("a")!).getByText("Published here")).toBeTruthy();
-    await waitFor(() => expect(getMyAccess).toHaveBeenCalled());
-    expect(screen.queryByRole("button", { name: "Create app" })).toBeNull();
-  });
-
-  it("lets a platform admin upload an app archive", async () => {
-    vi.mocked(getMyAccess).mockResolvedValue({ organizations: [], platform_admin: true });
-    vi.mocked(listPublishedHubApps).mockResolvedValue([
-      {
-        slug: "my-monitor",
-        title: "My Monitor",
-        version: "1.0-1",
-        listed: true,
-        builtin: false,
-        size_bytes: 10,
-        checksum_sha256: "0".repeat(64),
-        installed_on: 2,
-        updated_at: "2026-12-23T00:00:00Z",
-      },
-    ]);
-    vi.mocked(publishHubApp).mockRejectedValue(new Error("my-app: image needs a sha256 digest"));
-    renderAt("/organizations/org-1/hub");
-    expect(await screen.findByText("on 2 device(s)")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Remove" })).toHaveProperty("disabled", true);
-    const file = new File(["x"], "my-app.tar.gz", { type: "application/gzip" });
-    fireEvent.change(screen.getByLabelText("App archive"), { target: { files: [file] } });
-    await waitFor(() => expect(publishHubApp).toHaveBeenCalledWith("test-token", file));
-    expect((await screen.findByRole("alert")).textContent).toContain("sha256 digest");
-  });
-
-  it("opens the editor of the app that was searched for", async () => {
-    vi.mocked(getMyAccess).mockResolvedValue({ organizations: [], platform_admin: true });
-    vi.mocked(listPublishedHubApps).mockResolvedValue([]);
-    renderAt("/organizations/org-1/hub");
-    const search = await screen.findByLabelText("New version of an app");
-    await screen.findByText("Nothing published yet.");
-    fireEvent.change(search, { target: { value: "My Mon" } });
-    expect(search).toBeInTheDocument();
-    const option = document.querySelector<HTMLOptionElement>(
-      '#edit-app-names [value^="My Monitor "]',
-    )!;
-    fireEvent.change(search, { target: { value: option.value } });
-    await waitFor(() => expect(search).not.toBeInTheDocument());
-  });
-
-  it("says when the published apps cannot be loaded", async () => {
-    vi.mocked(getMyAccess).mockResolvedValue({ organizations: [], platform_admin: true });
-    vi.mocked(listPublishedHubApps).mockRejectedValueOnce(new Error("offline"));
-    renderAt("/organizations/org-1/hub");
-    expect((await screen.findByRole("alert")).textContent).toContain("offline");
-    vi.mocked(listPublishedHubApps).mockResolvedValue([]);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Nothing published yet.")).toBeTruthy();
   });
 });

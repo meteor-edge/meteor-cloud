@@ -1,27 +1,27 @@
 # MeteorHub
 
-MeteorHub is the catalog of ready-made apps that you install on devices: a local MQTT broker, protocol gateways and the bridge that sends their data to MeteorCloud. It ships with the control plane, so a new stack shows every app with no setup. Your own uploads stay under [Artifacts](artifacts.md); hub apps are not listed there.
+MeteorHub is the catalog of ready-made apps that you install on devices: a local MQTT broker, protocol gateways and the bridge that sends their data to MeteorCloud. It ships with the control plane, so a new stack shows every app with no setup. Your own apps are under [Artifacts](artifacts.md); a platform admin can [show them in MeteorHub](#show-an-app-in-meteorhub-platform-admins) too.
 
 The catalog format is in [`app/hub/catalog/README.md`](../../src/control-plane/app/hub/catalog/README.md).
 
 ## In the console
 
-**Software → MeteorHub** lists the apps, with a search and categories, and the hub apps on your devices with their state and any newer version. Open an app to read what it does and what it needs, then **Install**: tick one or more devices (find them by name) or add every device of a group, and the form says right away which devices cannot run the app and why. Those are left out; the others install one after another, and the result names any device that refused and lets you try only those again. Each step of the install links to its deployment.
+**Software → MeteorHub** lists the apps, with a search and categories. Open an app to read what it does and what it needs, then **Install**: tick one or more devices (find them by name) or add every device of a group, and the form says right away which devices cannot run the app and why. Those are left out; the others install one after another, and the result names any device that refused and lets you try only those again. Each step of the install links to its deployment.
 
 An app with its own web page (Node-RED, Home Assistant and others) can get a **web address**, `<app>-<public ID>.<apps domain>`, over the device's secure tunnel ([endpoints](endpoints.md)). **Give it a web address** in the install form is on by default for apps with their own login. Type only the name: each device adds its public ID and the apps domain (a number is added when the name is taken there). The address reaches the app's port on the device through the tunnel, so no port forwarding is needed. The app also answers on that port in the device's own network, with or without an address; its own login is what protects it there, and an app without a login is open to that network. An update keeps the address, and turning it off keeps an existing one until you delete it on the Endpoints page.
 
-When an app has a build per device type (variants), each device gets the build that fits its type's family and board, its architecture and capabilities. The install form names the build, and the installed list shows it.
+When an app has a build per device type (variants), each device gets the build that fits its type's family and board, its architecture and capabilities. The install form names the build.
 
-On the MeteorHub page, each installed app has:
+The apps a device has are on its own page, under **Software** ([software](software.md)). Each MeteorHub app there has:
 
 - **Update** when the catalog has a newer version. It keeps the app's settings (also the defaults it was installed with) and passwords. When the new version needs a setting it did not have, use **Settings** instead.
 - **Settings**, the install form filled in with the current values. A password left empty keeps the one on the device.
 - **Uninstall** (owners and admins), optionally with its data. The broker and the bridge go too when no other hub app on the device needs them; deleting data then also deletes theirs, with any data not sent to MeteorCloud yet. A volume that another container on the device still uses is kept.
 - **Open** when it has a web address.
 - **Roll back** (owners, admins, developers) when an earlier version (or earlier settings) worked on that device. It installs that version again with the settings and passwords it had then; only the app goes back, not the broker or the bridge. The app's data stays, so an app that changed its data for the newer version may not read it any more. The web address stays as it is: if the newer version answers on another port, set the port back on the Endpoints page.
-- Its state, which links to the deployment.
+- Its state, and a link to its deployment.
 
-Every hub app is watched after an install or update ([automatic rollback](rollback.md)). When the new version does not come up in time, the device goes back to the version it ran before on its own. The list then shows the version the device runs, "<new version> did not start", the device's reason, and **Roll back**, which makes the earlier version the one the device should run. An app whose `app.toml` has no `health_check` gets one: up within 3 minutes, then healthy for 30 seconds.
+Every hub app is watched after an install or update ([automatic rollback](rollback.md)). When the new version does not come up in time, the device goes back to the version it ran before on its own. The device's page then shows the version it runs, the device's reason, and **Roll back**, which makes the earlier version the one the device should run. An app whose `app.toml` has no `health_check` gets one: up within 3 minutes, then healthy for 30 seconds.
 
 ## Apps with a USB stick
 
@@ -97,34 +97,32 @@ Every catalog image is pinned by digest, so installs and rollbacks are exact. Th
 
 To set it up, turn on **Settings → Actions → Allow GitHub Actions to create and approve pull requests**. PRs opened with the default token do not start CI, so add the secret `HUB_UPDATE_TOKEN` (a token with contents and pull requests write) to have the checks run by themselves.
 
-## Publishing your own apps (platform admins)
+## Show an app in MeteorHub (platform admins)
 
-[Platform admins](../authorization/rbac.md#platform-admins-whole-installation) can add apps to the hub of their installation, for every organization, without a new MeteorCloud release.
+Every app in MeteorHub is an [artifact](artifacts.md). [Platform admins](../authorization/rbac.md#platform-admins-whole-installation) decide which ones it shows, for every organization of the installation.
 
-On **MeteorHub → Publish apps** there are three ways:
+The apps that come with MeteorCloud are artifacts of the organization **meteor-edge**, which MeteorCloud makes when the first platform admin exists; that person owns it. An organization that is already called meteor-edge is used only when a platform admin owns it; otherwise the new one gets the address `meteor-edge-2`. It cannot be deleted. Invite others to it to prepare apps there; only platform admins can show them.
 
-- **Create app:** a short form for one container: name, image with its tag, the port of its web page, folders to keep, settings. MeteorCloud writes the app's files from it, and you can change them before you publish.
-- **New version of an app:** opens an app's files (`app.toml`, `README.md`, `files/` ...) in an editor, also for apps that come with MeteorCloud, such as Home Assistant. The next version number is already filled in. **Edit files** on the app's page opens the same editor.
-- **Upload a zip:** the app folder with `app.toml` as a `.zip` or `.tar.gz` (at most 5 MB, 20 MB unpacked, 300 files and folders). To work on an app on your computer, open it in the editor, press **Download current zip**, change it, raise `version` and upload it.
+To show an app:
 
-What the files mean is in the [catalog README](../../src/control-plane/app/hub/catalog/README.md). Images are pinned by digest: leave `image_digest` out, or change only the tag, and MeteorCloud looks the digest up when you publish (public registries and your own `hub/` images; for others, write it yourself). Put your own images in the registry's `hub/` namespace ([Registry](../registry.md#meteorhub-images-hub)).
+1. Make it like any other app ([Artifacts](artifacts.md)), and give it a README, a summary and labels for its settings on its page. A setting of type password is asked for at install and is never in the app.
+2. On the app's page, tick **Show in MeteorHub**. The page lists what is missing first. Pick a category and type the license; for an app with a web page, say if it asks for a login (without one, the page gets no web address by default).
 
-Every way runs the same checks as the shipped catalog, and errors list every problem. An app can only require the local broker and the bridge, and cannot be `hidden`, use `${hub_*}` values or `stack.meteorcloud` (both are for the broker and the bridge), use a shipped app's local broker login, or use an image built with MeteorCloud (only a new version of an app that already does may).
+MeteorCloud then checks the app like its own: every image must be public or in your own [registry](../registry.md), and is pinned to its exact version. CPUs come from the images. Device types must be built-in ones, because every organization has its own; the app then installs only on those.
 
-- **New version:** needs a higher `version`. Devices keep what they run; the hub shows **Update**.
-- **Your version of a built-in app** replaces the built-in one on this installation, until a MeteorCloud upgrade brings the same or a newer version. The editor suggests a version such as `2026.12.3-4-1`, between the built-in `-4` and the next `-5`. **Use built-in version** goes back at once; devices keep what they run and are not offered the older version. The local broker and the bridge cannot be replaced.
-- **Unlist:** no new installs from the hub. Devices that run it keep it, and its settings and updates still work.
-- **Remove:** for your own apps, only when no device of any organization should run it (an uninstall that waits for an offline device does not count).
+- **An app of another organization** you are a member of is copied into meteor-edge, with its images from your registry (to `hub/<app>/`). The original stays private, and the copy changes only when you show another version.
+- **New version:** the save form asks, already ticked, if MeteorHub shows the new version instead. It must be a higher version. In MeteorHub, `1.4` is `1.4-1`. Devices keep what they run and get **Update**. A corrected README, summary or icon shows at once; changed labels of settings show after **Save** on the MeteorHub card.
+- **An app that comes with MeteorCloud** changes the same way, for example `2026.12.3-4-1` after `2026.12.3-4`. Your version stays in use until a MeteorCloud upgrade brings the same or a newer one. To go back at once, tick the version that came with MeteorCloud. Its own version stays as it came, except for README, summary and icon. Parts the form has no fields for (a USB stick, builds per device type, the login on the local broker, templates) are listed under **Advanced** and stay in new versions.
+- **Untick it:** no new installs. Devices that have the app keep it, and its settings, updates and rollback still work.
+- The local broker and the bridge are always there, because other apps need them.
 
-Users see published apps with a **Published here** label and install them like the others. Publishing, unlisting and removing are audited (`hub_app.publish`, `hub_app.unlist`, `hub_app.list`, `hub_app.remove`).
+A version that MeteorHub shows cannot be deleted. Hub apps of meteor-edge with such special parts are installed from MeteorHub, not with a Deploy (`422 install_from_hub`). Changes are audited (`hub_app.publish`, `hub_app.unlist`).
 
-| API, under `/api/v1/platform/hub/apps` | |
+| API: `/api/v1/platform/hub/artifacts/{artifact_id}` | |
 | --- | --- |
-| `GET ""`, `POST ""` | List; upload an archive: `curl -H "Authorization: Bearer $TOKEN" -F file=@my-app.zip https://cloud.example.com/api/v1/platform/hub/apps` |
-| `GET /{slug}/files`, `GET /{slug}/archive` | An app's files as JSON, or as a zip |
-| `POST /draft` | The files of a new app from the form's values; publishes nothing |
-| `POST /files` `{"files": [{"path", "text"}]}` | Publish files (`base64` instead of `text` for binary ones) |
-| `PATCH /{slug}` `{"listed": false}`, `DELETE /{slug}?version=…` | Unlist; remove (with the optional `version`, only while that one is still published) |
+| `GET` | If MeteorHub shows this version, and what is missing |
+| `PUT` `{"category", "license", "license_text", "homepage", "web_login"}` | Show it, or change these. `422 hub_app_invalid` lists every problem |
+| `DELETE` | Untick |
 
 ## Testing without hardware
 

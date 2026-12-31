@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { listArtifactPackages, type ArtifactKind, type ArtifactPackage } from "@/api/fleet";
 import { getHubApp, listHubApps, type HubApp } from "@/api/hub";
 import { ARTIFACT_KIND_LABELS } from "@/components/artifacts/artifactTypes";
-import { deployArtifactPath } from "@/components/deployments/deployLinks";
+import { deployArtifactPath, hubSlugOf } from "@/components/deployments/deployLinks";
 import { HubIcon } from "@/components/hub/HubIcon";
 import { HubInstallSheet } from "@/components/hub/HubInstallSheet";
 import { Button } from "@/components/ui/button";
@@ -104,7 +104,8 @@ export function DeployAppSheet({
       !app.hidden &&
       `${app.title} ${app.summary}`.toLowerCase().includes(text.trim().toLowerCase()),
   );
-  const ownApps = own.data?.items ?? [];
+  // In meteor-edge, the MeteorHub apps are artifacts too: listed once, below.
+  const ownApps = (own.data?.items ?? []).filter((app) => !hubSlugOf(app.latest));
   const nothing =
     own.isSuccess && (!canInstallHub || hub.isSuccess) && !ownApps.length && !hubApps.length;
 

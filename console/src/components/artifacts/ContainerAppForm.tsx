@@ -13,7 +13,8 @@ import {
   nextFreeVersion,
   versionTaken,
 } from "@/components/artifacts/artifactTypes";
-import { defaultWorkloadName, deployArtifactPath } from "@/components/deployments/deployLinks";
+import { defaultWorkloadName, installPath } from "@/components/deployments/deployLinks";
+import { useKeepInHub } from "@/components/hub/useKeepInHub";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -166,6 +167,7 @@ export function ContainerAppForm({
     variablesProblem(variables) ??
     portTwice(settings.ports) ??
     (versionTaken(version, versions) ? `${name} ${version} already exists.` : null);
+  const hub = useKeepInHub(token, versionsQuery.data?.items[0]?.id);
   const canSave = Boolean(image.trim() && name && version) && !problem && !saving;
 
   const setVariable = (index: number, change: Partial<Variable>) =>
@@ -186,11 +188,13 @@ export function ContainerAppForm({
         // Also when empty: settings of an earlier version would win over the values here.
         page: { settings: asked },
       });
+      const notice = await hub.keep(artifact.id);
       await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
       navigate(
-        deploy
-          ? deployArtifactPath(organizationId, artifact.id, deviceId)
+        deploy && !notice
+          ? installPath(organizationId, artifact, deviceId)
           : artifactVersionsPath(organizationId, { kind: artifact.kind, name: artifact.name }),
+        { state: { notice } },
       );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save the app. Try again.");
@@ -369,6 +373,7 @@ export function ContainerAppForm({
           {error ?? problem}
         </p>
       )}
+      {hub.field}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!canSave}>
           {saving ? "Saving…" : "Save app"}

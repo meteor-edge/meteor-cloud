@@ -58,6 +58,8 @@ export function AppPageCard({
         onClose={() => setEditing(false)}
         onSaved={(saved) => {
           queryClient.setQueryData(pageKey, saved);
+          // What MeteorHub still misses may be there now.
+          void queryClient.invalidateQueries({ queryKey: ["hub-listing"] });
           setEditing(false);
         }}
       />

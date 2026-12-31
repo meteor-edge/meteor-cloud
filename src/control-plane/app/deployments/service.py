@@ -21,7 +21,7 @@ from app.applications.service import (
     default_application_slug,
 )
 from app.artifacts.kinds import host_access_problem, host_needs, refuse_removed_kind, stack_host_access
-from app.artifacts.models import Artifact
+from app.artifacts.models import HUB_SLUG, Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -605,6 +605,10 @@ class DeploymentService:
         kind = workload_kind(artifact)
         if restore is None:
             refuse_removed_kind(artifact.kind)
+            if HUB_SLUG in (artifact.metadata_ or {}):
+                raise ValidationAppError(
+                    "install_from_hub", f"{artifact.name} is a MeteorHub app. Install it from MeteorHub."
+                )
         if restore is not None:
             secrets = DeploymentSecrets(self.session, _settings()).values(restore.id)
             spec = dict(restore.spec)

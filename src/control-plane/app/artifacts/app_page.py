@@ -177,8 +177,13 @@ def _setting_problem(setting: AppSetting, spec: dict[str, Any], services: str | 
     return None
 
 
-def fit_page(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None) -> tuple[AppPage, list[str]]:
-    """The page without what does not fit this kind and spec, and why each part was left out."""
+def fit_page(
+    page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None, *, hub: bool = False
+) -> tuple[AppPage, list[str]]:
+    """The page without what does not fit this kind and spec, and why each part was left out.
+
+    ``hub``: a version of a MeteorHub app, whose install also writes settings into files.
+    """
     if not page.settings and page.web is None:
         return page, []
     if kind not in (ArtifactKind.DOCKER, ArtifactKind.DOCKER_COMPOSE):
@@ -188,7 +193,7 @@ def fit_page(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None) -> 
     spec = spec or {}
     # An uploaded Compose file has no services here: its ${NAME}s are not known.
     declared = spec.get("services") if kind == ArtifactKind.DOCKER_COMPOSE else None
-    services = json.dumps(declared) if declared else None
+    services = json.dumps(declared) if declared and not hub else None
     problems: list[str] = []
     settings = []
     for setting in page.settings:
@@ -210,9 +215,9 @@ def fit_page(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None) -> 
     return page.model_copy(update={"settings": settings, "web": web}), problems
 
 
-def require_fit(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None) -> AppPage:
+def require_fit(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None, *, hub: bool = False) -> AppPage:
     """The page for this kind and spec; ValidationAppError (422) when a part of it does not fit."""
-    fitted, problems = fit_page(page, kind, spec)
+    fitted, problems = fit_page(page, kind, spec, hub=hub)
     if problems:
         raise ValidationAppError("invalid_app_page", " ".join(problems))
     return fitted

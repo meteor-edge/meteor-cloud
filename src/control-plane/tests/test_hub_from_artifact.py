@@ -1,0 +1,193 @@
+"""An artifact as a MeteorHub app and back (app/hub/from_artifact.py)."""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+import pytest
+
+from app.artifacts.app_page import AppPage
+from app.artifacts.kinds import ArtifactKind, validate_artifact_spec
+from app.artifacts.models import Artifact
+from app.hub.archive import write_files
+from app.hub.catalog import HubApp, _read_app, app_folder, catalog, check_app
+from app.hub.from_artifact import (
+    Listing,
+    NotReadyError,
+    app_files,
+    artifact_parts,
+    hub_version,
+    listing_of,
+    special_parts,
+)
+
+DIGEST = "sha256:" + "a" * 64
+LISTING = Listing(category="tools", license="MIT", homepage="https://example.com", web_login=True)
+
+
+def _artifact(kind: ArtifactKind, spec: dict, *, name: str = "Door counter", version: str = "1.4", **more) -> Artifact:
+    return Artifact(id=uuid.uuid4(), name=name, version=version, kind=kind, spec=spec, **more)
+
+
+def _page(**more) -> AppPage:
+    return AppPage(summary="Counts people at the door.", readme="# Door counter", **more)
+
+
+def _app(artifact: Artifact, page: AppPage, into: Path, files: dict[str, bytes] | None = None, **more) -> HubApp:
+    """The checked hub app of an artifact, as an install reads it."""
+    given = {"slug": "door-counter", "base": None, "architectures": ["arm64"], "device_types": [], **more}
+    written = app_files(artifact, page, files or {}, given.pop("listing", LISTING), **given)
+    folder = into / given["slug"]
+    write_files(written, folder)
+    app = _read_app(folder)
+    assert check_app(app, folder) == []
+    return app
+
+
+@pytest.mark.parametrize("slug", sorted(catalog()))
+def test_a_shipped_app_comes_back_the_same(slug: str, tmp_path: Path) -> None:
+    app, folder = catalog()[slug], app_folder(slug)
+    parts = artifact_parts(app, folder)
+    spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, parts.spec)
+    artifact = _artifact(ArtifactKind.DOCKER_COMPOSE, spec, name=app.title, version=app.version)
+    # As it is stored and read again.
+    page = AppPage.model_validate(parts.page.stored())
+    back = _app(
+        artifact,
+        page,
+        tmp_path,
+        parts.files,
+        slug=slug,
+        base=app,
+        listing=listing_of(app, folder),
+        architectures=list(app.architectures),
+    )
+
+    def plain(value: HubApp) -> dict:
+        document = value.model_dump()
+        for service in document["stack"]["services"]:
+            service["secret_env"] = sorted(service["secret_env"])
+        document["stack"]["bundle"] = {
+            (entry["path"], entry["template"], str(entry["show_if"])) for entry in document["stack"]["bundle"]
+        }
+        return document
+
+    assert plain(back) == plain(app)
+    for entry in app.stack.bundle:
+        assert (tmp_path / slug / "files" / entry.path).read_bytes() == (folder / entry.source).read_bytes()
+
+
+def test_special_parts_are_named() -> None:
+    lines = " ".join(special_parts(catalog()["zigbee2mqtt"]))
+    assert "“Zigbee stick” is a device of the host" in lines
+    assert "open-mqtt runs only with “MQTT on the local network” set to “Open, without a login”" in lines
+    assert "login on the device’s local broker: z2m" in lines
+
+
+def test_a_single_container(tmp_path: Path) -> None:
+    artifact = _artifact(
+        ArtifactKind.DOCKER,
+        {
+            "container_name": "door-counter",
+            "ports": ["8080:80"],
+            "env": {"CAMERA_URL": "rtsp://camera", "COST": "5$"},
+            "volumes": ["data:/data"],
+            "command": "serve --port '80'",
+            "resources": {"memory_mb": 128},
+        },
+        image_ref="ghcr.io/acme/door-counter:1.4",
+        image_digest=DIGEST,
+    )
+    page = _page(
+        web={"port": 80},
+        settings=[
+            {"name": "CAMERA_URL", "label": "Camera address", "required": True},
+            {"name": "INTERVAL", "label": "Seconds", "type": "number", "default": "5"},
+            {"name": "API_KEY", "label": "Key", "type": "password", "required": True},
+        ],
+    )
+    app = _app(artifact, page, tmp_path)
+    (service,) = app.stack.services
+    assert (app.version, app.title, app.requires.memory_mb) == ("1.4-1", "Door counter", 128)
+    assert service.environment == {"CAMERA_URL": "${camera_url}", "INTERVAL": "${interval}", "COST": "5$$"}
+    assert (service.secret_env, service.command) == (["API_KEY"], ["serve", "--port", "80"])
+    assert (app.web.service, app.web.port, app.web.login) == ("door-counter", 8080, "app")
+    assert [(f.name, f.type, f.default) for f in app.form] == [
+        ("camera_url", "string", "rtsp://camera"),
+        ("interval", "string", "5"),
+        ("api_key", "password", None),
+    ]
+
+
+def test_several_containers(tmp_path: Path) -> None:
+    services = [
+        {
+            "name": "web",
+            "image": "acme/web:2",
+            "image_digest": DIGEST,
+            "environment": {
+                "URL": "http://${HOST:-db}/$$x",
+                "ZONE": "${ZONE}",
+                "DB": "postgres://app:${DB_PASSWORD:?needed}@db",
+            },
+            "ports": ["80:8080"],
+            "files": ["./web.conf:/etc/web.conf:ro"],
+        },
+        {
+            "name": "db",
+            "image": "postgres:18",
+            "image_digest": DIGEST,
+            "environment": {"DB_PASSWORD": "${DB_PASSWORD}"},
+        },
+    ]
+    artifact = _artifact(ArtifactKind.DOCKER_COMPOSE, {"services": services, "env": {"ZONE": "UTC"}})
+    page = _page(settings=[{"name": "DB_PASSWORD", "label": "Password", "type": "password"}])
+    app = _app(artifact, page, tmp_path, {"web.conf": b"x"})
+    web, db = app.stack.services
+    assert web.environment == {"URL": "http://db/$$x", "ZONE": "UTC", "DB": "postgres://app:${DB_PASSWORD}@db"}
+    assert (web.secret_env, db.secret_env, db.environment) == ([], ["DB_PASSWORD"], {})
+    assert app.web is None
+
+
+def test_everything_missing_is_said_at_once() -> None:
+    services = [
+        {
+            "name": "web",
+            "image": "acme/web:2",
+            "environment": {"API_TOKEN": "abc", "ZONE": "${ZONE}"},
+            "ports": ["80:8080"],
+        }
+    ]
+    artifact = _artifact(ArtifactKind.DOCKER_COMPOSE, {"services": services}, version="latest")
+    with pytest.raises(NotReadyError) as raised:
+        app_files(
+            artifact,
+            AppPage(web={"port": 81}),
+            {},
+            Listing(),
+            slug="door-counter",
+            base=None,
+            architectures=["arm64"],
+            device_types=[],
+        )
+    said = str(raised.value)
+    parts = ("README", "summary", "category", "license", "latest has none", "API_TOKEN looks", "${ZONE}", "port 81")
+    for part in parts:
+        assert part in said
+
+
+def test_other_kinds_are_refused() -> None:
+    artifact = _artifact(ArtifactKind.OS_UPDATE, {})
+    with pytest.raises(NotReadyError, match="containers only"):
+        app_files(
+            artifact, _page(), {}, LISTING, slug="os", base=None, architectures=["arm64"], device_types=[]
+        )
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [("1.4", "1.4-1"), ("v2.0.1", "2.0.1-1"), ("2.14.4-5", "2.14.4-5"), ("latest", None), ("1" * 60, None)],
+)
+def test_hub_versions(version: str, expected: str | None) -> None:
+    assert hub_version(version) == expected

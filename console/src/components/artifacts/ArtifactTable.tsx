@@ -9,8 +9,9 @@ import {
   artifactDeviceTypeIds,
 } from "@/components/artifacts/artifactTypes";
 import {
-  deployArtifactPath,
   deploymentsForArtifactPath,
+  hubSlugOf,
+  installPath,
   workloadKindForArtifactKind,
 } from "@/components/deployments/deployLinks";
 import { Button } from "@/components/ui/button";
@@ -124,7 +125,11 @@ export function ArtifactTable({
           {artifacts.map((artifact) => {
             const deployCount = artifact.deployment_count ?? 0;
             const workloadKind = workloadKindForArtifactKind(artifact.kind);
-            const deployLabel = workloadKind === "os_update" ? "Deploy OS update" : "Deploy";
+            const deployLabel = hubSlugOf(artifact)
+              ? "Open in MeteorHub:"
+              : workloadKind === "os_update"
+                ? "Deploy OS update"
+                : "Deploy";
             return (
               <tr key={artifact.id} className="border-b border-border align-top">
                 <td className="min-w-[11rem] max-w-[15rem] px-3 py-3">
@@ -253,9 +258,9 @@ export function ArtifactTable({
                     {(canDeploy ?? canManage) && organizationId && workloadKind && (
                       <Button variant="outline" size="sm" className="h-8 w-8 p-0" asChild>
                         <Link
-                          to={deployArtifactPath(organizationId, artifact.id)}
+                          to={installPath(organizationId, artifact)}
                           aria-label={`${deployLabel} ${artifact.name} ${artifact.version}`}
-                          title={deployLabel}
+                          title={deployLabel.replace(":", "")}
                         >
                           <Rocket className="h-4 w-4" aria-hidden />
                         </Link>
