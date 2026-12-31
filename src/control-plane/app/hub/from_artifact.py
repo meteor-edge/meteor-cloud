@@ -570,5 +570,3 @@ def listing_of(app: HubApp, folder: Path) -> Listing:
         homepage=app.homepage,
         web_login=app.web is not None and app.web.login == "app",
     )
-
-
