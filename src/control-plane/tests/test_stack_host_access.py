@@ -220,8 +220,10 @@ def test_deploy_skips_devices_whose_type_does_not_allow_it(
 ) -> None:
     org, headers = _setup(client, db_session)
     pi = _device_type(db_session, org, "Pi 5", {"devices": ["/dev/video0"], "host_paths": ["/opt/models"]})
-    nuc = _device_type(db_session, org, "NUC", {})
-    artifact = _save(client, org, headers, CAMERA, device_type_ids=[str(pi.id)]).json()["artifact"]
+    nuc = _device_type(db_session, org, "NUC", {"devices": ["/dev/video0"], "host_paths": ["/opt/models"]})
+    artifact = _save(client, org, headers, CAMERA, device_type_ids=[str(pi.id), str(nuc.id)]).json()["artifact"]
+    # The access was taken away after the stack was saved.
+    nuc.capabilities = {}
     allowed = Device(organization_id=org.id, name="pi-1", device_type_id=pi.id)
     other = Device(organization_id=org.id, name="nuc-1", device_type_id=nuc.id)
     untyped = Device(organization_id=org.id, name="bare-1")

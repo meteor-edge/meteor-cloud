@@ -15,7 +15,6 @@ import logging
 import secrets
 import uuid
 from functools import cached_property
-from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select
@@ -38,6 +37,7 @@ from app.deployments.service import DeploymentService
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.device_actions.models import KIND_WORKLOAD_UNINSTALL
 from app.device_actions.service import DeviceActionService, advertised_actions
+from app.devices.catalog import CATALOG as DEVICE_TYPES
 from app.devices.models import Device, DeviceType
 from app.devices.status import offline_cutoff
 from app.endpoints.certificates import certificate_status
@@ -122,8 +122,7 @@ def _latest(app: HubApp | None, installed: str) -> str:
     return app.version
 
 
-def _icon(folder: Path) -> str:
-    data = (folder / "icon.svg").read_bytes()
+def _icon(data: bytes) -> str:
     return "data:image/svg+xml;base64," + base64.b64encode(data).decode()
 
 
@@ -132,7 +131,7 @@ def _summary(app: HubApp, hub: HubCatalog) -> dict[str, Any]:
     return {
         "slug": app.slug,
         "title": app.title,
-        "summary": app.summary,
+        "summary": hub.entries[app.slug].summary,
         "categories": app.categories,
         "version": app.version,
         "maturity": app.maturity,
@@ -145,7 +144,7 @@ def _summary(app: HubApp, hub: HubCatalog) -> dict[str, Any]:
         "disk_mb": app.requires.disk_mb,
         "sends_data": app.data is not None,
         "web": app.web,
-        "icon": _icon(hub.folder(app.slug)),
+        "icon": _icon(hub.entries[app.slug].icon),
         "published": hub.entries[app.slug].published,
     }
 
@@ -185,7 +184,7 @@ class HubService:
         folder = self.hub.folder(slug)
         return HubAppDetail(
             **_summary(app, self.hub),
-            readme=(folder / "README.md").read_text(encoding="utf-8"),
+            readme=self.hub.entries[slug].readme,
             license_text=(folder / app.license.file).read_text(encoding="utf-8"),
             form=app.form,
             variants=[variant.key for variant in app.variants],
@@ -263,6 +262,11 @@ class HubService:
             refused = self.deployments._host_access_mismatch(device, [("host_network", app.title)])
             if refused is not None:
                 return refused
+        if app.device_types:
+            device_type = self.session.get(DeviceType, device.device_type_id) if device.device_type_id else None
+            if ((device_type.metadata_ or {}).get("builtin") if device_type else None) not in app.device_types:
+                names = ", ".join(item.name for item in DEVICE_TYPES if item.key in app.device_types)
+                return f"{app.title} is made for {names}."
         if app.variants and self._variant(app, device) is None:
             return f"There is no build of {app.title} for {device.name}'s hardware."
         return None
@@ -435,28 +439,10 @@ class HubService:
                 "hub_install_in_progress",
                 f"{app.title} is still being installed on {device.name}. Wait for it to finish, then roll back.",
             )
-        others = self.session.scalar(
-            select(DeploymentDevice.id)
-            .where(
-                DeploymentDevice.deployment_id == deployment.id,
-                DeploymentDevice.device_id != device.id,
-                # The devices a rollback of the Deploy would move (as DeploymentService rolls back).
-                DeploymentDevice.activated_at.isnot(None),
-                DeploymentDevice.status != "skipped",
-            )
-            .limit(1)
-        )
-        if others is not None:
-            # A rollback acts on the whole Deploy: every device of it would go back, not this one alone.
-            raise ValidationAppError(
-                "hub_rollback_shared",
-                f"{app.title} on {device.name} came with a deployment to several devices. Roll that deployment "
-                "back on its page.",
-            )
         self._hold_published(device, app)
         version = previous.hub_version or ""
         result = self.deployments.rollback_deployment(
-            actor=actor, organization_id=organization_id, deployment_id=deployment.id
+            actor=actor, organization_id=organization_id, deployment_id=deployment.id, device_id=device.id
         )
         if not result.deployments:
             failed = result.failed[0] if result.failed else None
@@ -548,7 +534,7 @@ class HubService:
                     organization_id=organization_id,
                     deployment_id=deployment_id,
                     delete_data=delete_data,
-                    device_ids=[device.id],
+                    device_id=device.id,
                     commit=False,
                 )
                 removed.append(item.slug)
@@ -939,17 +925,14 @@ class HubService:
         self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
     def _hold_published(self, device: Device, app: HubApp) -> None:
-        """Keep a published app in the catalog until the next commit: a platform admin's unlist or
-        remove waits, and a remove then sees this device."""
-        if not self.hub.entries[app.slug].published:
-            return
+        """Keep the app in the hub until the next commit: a platform admin who unticks it waits."""
         listed = self.session.scalar(
             select(HubPublishedApp.listed).where(HubPublishedApp.slug == app.slug).with_for_update(read=True)
         )
-        if listed is None:
+        if listed is None and self.hub.entries[app.slug].published:
             raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
-        if not listed and self._installed(device, app) is None:
-            # Unlisted by a platform admin: devices that run it keep it (settings, updates), no new ones.
+        if listed is False and not app.hidden and self._installed(device, app) is None:
+            # Unticked by a platform admin: devices that run it keep it (settings, updates), no new ones.
             raise ValidationAppError("hub_app_unlisted", f"{app.title} is no longer offered for new installs.")
 
     def _lock(self, device: Device, app: HubApp) -> DeviceSoftware | None:

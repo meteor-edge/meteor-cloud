@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.applications.dependencies import ApplicationSvc, get_data_plane_api
 from app.core.database import get_db
 from app.deployments.software_dependencies import DeviceSoftwareSvc
-from app.deployments.software_schemas import DeviceSoftwareDetailResponse, DeviceSoftwareResponse
+from app.deployments.software_schemas import DeviceSoftwareDetailResponse, DeviceSoftwareResponse, GroupApp
 from app.devices.app_telemetry import (
     FIELDS_PARAM_MAX,
     DeviceAppStreamsResponse,
@@ -172,6 +172,17 @@ def get_device_group(
     service: FleetSvc,
 ) -> DeviceGroupResponse:
     return service.get_device_group(actor=current_user, organization_id=organization_id, group_id=group_id)
+
+
+@router.get("/device-groups/{group_id}/apps", response_model=list[GroupApp])
+def list_device_group_apps(
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID,
+    current_user: CurrentUser,
+    software: DeviceSoftwareSvc,
+) -> list[GroupApp]:
+    """The apps on the group's devices, one entry per app."""
+    return software.apps_in_group(actor=current_user, organization_id=organization_id, group_id=group_id)
 
 
 @router.patch("/device-groups/{group_id}", response_model=DeviceGroupResponse)

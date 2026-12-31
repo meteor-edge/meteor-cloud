@@ -123,7 +123,7 @@ meteorcli stack push                           # builds both, pushes one multi-p
   one platform of an image locally.
 ## Images page
 
-Console → **Software → Artifacts → Docker images → Registry images** lists the organization's images with tags, digest, platforms, size,
+Console → **Software → Artifacts → Containers → Registry images** lists the organization's images with tags, digest, platforms, size,
 who pushed them, and the pull command. Owners and admins can delete a tag or a whole image. The same
 is in the API under `/api/v1/organizations/{id}/registry/images`.
 
@@ -141,21 +141,14 @@ Tags that cannot be a version (longer than 64 characters or starting with `_`) g
 Images pushed before this existed get their artifacts from the next comparison. Deleting an artifact
 version does not delete the tag, and the version does not come back until the tag is pushed again.
 
-## Run an app
+## Deploy an image
 
-**Images → Run**, or **device → Software → Run an app**: choose an image and tag (or a public image),
-ports (default `8080 → 8080`), environment, and **Public URL**. The sheet follows it from "Waiting for
-the device" over "Pulling and starting" to "Healthy" or "Failed", then offers **Open URL**.
+**Images → Deploy** on a tag opens the [Deploy](fleet/deployments.md) of that image's artifact version.
+On a device, **Installed → Deploy app** lists it with your other apps
+([Apps on a device](fleet/software.md#apps-on-a-device)). For a public image, make an app of it first
+with [New app](fleet/artifacts.md).
 
-It deploys the image's artifact version (a pushed image already is one; a public image gets an
-`external_image` artifact named after the repository, version from the tag, made once) with an
-immediate Deploy to that one device, plus the public address. The app's settings are the Deploy's
-overrides. Needs `deployment.create`, and `endpoint.create` for the URL; operators can run apps
-without being able to manage artifacts. A device has one app per name
-(`app_exists`).
-
-The settings form is shared with the **Settings** step of a [Deploy](fleet/deployments.md)
-of a single-container artifact, so the same options are there.
+### Settings of a container
 
 | Setting | Meaning |
 | --- | --- |
@@ -169,35 +162,11 @@ of a single-container artifact, so the same options are there.
 Devices, host paths and privileged mode follow the same rules as a [stack's](fleet/artifacts.md#stacks):
 the device's type must allow each of them in its **Host access** settings
 ([`capabilities.stack`](fleet/device-types.md#host-access)). A device without a type allows none of it.
-Otherwise the run is refused (`422 host_access_not_allowed`) and the message names what is missing; the
-sheet says it before **Run**. This applies to every Deploy of a `docker` artifact with these settings.
+Otherwise the Deploy is refused (`422 host_access_not_allowed`) and the message names what is missing.
+This applies to every Deploy of a `docker` artifact with these settings.
 
 An agent too old for the registry or for these settings is refused (`agent_update_needed`; devices,
 host paths and privileged mode need the agent feature `host_access`).
-
-A Raspberry Pi camera app, on a device type that allows `/dev/video*`, the host path `/run/udev` and
-privileged containers:
-
-```bash
-curl -X POST "$API/api/v1/organizations/$ORG/devices/$DEVICE/apps/run" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"image": "meter-reader:arm64", "registry": null, "ports": ["8090:8080"],
-       "env": {"CAMERA_SOURCE": "/dev/video0", "CAMERA_BACKEND": "picamera2"},
-       "volumes": ["data:/var/lib/app"], "devices": ["/dev/video0", "/dev/video1"],
-       "binds": ["/run/udev:/run/udev:ro"], "privileged": true}'
-```
-
-**device → Software → Apps** lists running apps. **Edit** changes settings and deploys again;
-**Update** appears when the tag points to a newer image or a newer tag was pushed. Each makes a new
-Deploy. A failed update rolls back to the Deploy before; an app with secrets needs the server for
-that.
-
-```bash
-curl -X POST "$API/api/v1/organizations/$ORG/devices/$DEVICE/apps/run" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"image": "my-app:1.0", "ports": ["8080:8080"], "endpoint": {}}'
-# change: POST …/apps/my-app/redeploy {"image": "my-app:2.0"}     list: GET …/apps/deployed
-```
 
 ## Deploy to devices
 
@@ -354,6 +323,8 @@ MeteorHub apps.
 - **Pull:** every valid token of every organization. A deploy may name a hub image by its full
   name (`registry.example.com/hub/my-gateway:1.0`); devices then get a pull password for it, like
   for the organization's own images.
+- **Show in MeteorHub** copies an app's images from its organization to `hub/<app>/…`, so every
+  organization can pull them ([MeteorHub](fleet/meteorhub.md#show-an-app-in-meteorhub-platform-admins)).
 - The Images page and quotas count only an organization's own namespace.
 - No organization is given the namespace `hub`. On an installation where one already had it before
   this, that organization keeps it and the hub namespace stays off.

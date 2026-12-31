@@ -128,7 +128,7 @@ function FileMounts({
   const chosen = source || choices[0]?.path || "";
   return (
     <div className="md:col-span-2">
-      <Label htmlFor={`${id}-source`}>Stack files</Label>
+      <Label htmlFor={`${id}-source`}>Files</Label>
       {mounts.length > 0 && (
         <ul className="mt-1 space-y-1">
           {mounts.map((entry) => (
@@ -148,13 +148,13 @@ function FileMounts({
       )}
       {choices.length === 0 ? (
         <p className="mt-1 text-xs text-muted-foreground">
-          Configs and html come from the stack zip (Upload stack tab); mount them here as ./path.
+          Configs and html come from the Files tab; mount them here as ./path.
         </p>
       ) : (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <select
             id={`${id}-source`}
-            aria-label="Stack file or folder"
+            aria-label="App file or folder"
             className={SELECT}
             value={chosen}
             onChange={(event) => setSource(event.target.value)}
@@ -205,7 +205,7 @@ export function StackServiceForm({
   index: number;
   otherServices: string[];
   imageOptions: string[];
-  /** Files and folders of the stack (Upload stack tab), for the mount picker. */
+  /** Files and folders of the stack (Files tab), for the mount picker. */
   fileChoices?: { path: string; folder: boolean }[];
   onChange: (next: StackService) => void;
   onRemove: () => void;
@@ -228,7 +228,7 @@ export function StackServiceForm({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="grid flex-1 gap-3 md:grid-cols-2">
           <div>
-            <Label htmlFor={id("name")}>Service name</Label>
+            <Label htmlFor={id("name")}>Container name</Label>
             <Input
               id={id("name")}
               value={service.name}
@@ -253,13 +253,13 @@ export function StackServiceForm({
           </div>
         </div>
         <Button type="button" variant="ghost" onClick={onRemove}>
-          Remove service
+          Remove container
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
         {hostNetwork
-          ? "Uses the device's network: other services reach it at the device's address."
-          : `Other services reach this as ${service.name || "its name"}${
+          ? "Uses the device's network: other containers reach it at the device's address."
+          : `Other containers reach this as ${service.name || "its name"}${
               service.expose?.length ? ` on port ${service.expose.join(", ")}` : ""
             }.`}
       </p>
@@ -268,7 +268,7 @@ export function StackServiceForm({
         <TextField
           id={id("expose")}
           label="Internal ports"
-          hint="Only other services of the stack use these. One per line, such as 1883."
+          hint="Only other containers of the app use these. One per line, such as 1883."
           value={service.expose}
           format={joinLines}
           parse={lines}
@@ -288,7 +288,7 @@ export function StackServiceForm({
         <TextField
           id={id("environment")}
           label="Environment"
-          hint="NAME=value per line. ${VAR} takes the stack's value; $$ is a literal $."
+          hint="NAME=value per line. ${VAR} takes the app's value; $$ is a literal $."
           value={service.environment}
           format={formatEnv}
           parse={parseEnv}
@@ -460,7 +460,7 @@ export function StackServiceForm({
         <summary className="cursor-pointer text-sm font-medium">Device access and networks</summary>
         <p className="mt-2 text-xs text-muted-foreground">
           Devices, host paths, the device&apos;s network and privileged mode must be allowed on the
-          device types the stack is for.
+          device types the app is for.
         </p>
         <div className="mt-3 grid gap-3 md:grid-cols-2">
           <TextField
@@ -485,7 +485,7 @@ export function StackServiceForm({
           <TextField
             id={id("networks")}
             label="Networks"
-            hint="Leave empty for the stack's network, which every service shares."
+            hint="Leave empty for the app's network, which every container shares."
             value={service.networks}
             format={joinLines}
             parse={lines}

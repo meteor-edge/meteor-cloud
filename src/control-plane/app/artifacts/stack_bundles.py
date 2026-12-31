@@ -327,17 +327,6 @@ def _read_tar(data: bytes, budget: _Budget) -> ArchiveEntries:
     return ArchiveEntries(out, executable)
 
 
-def is_archive(data: bytes, file_name: str | None) -> bool:
-    """Whether an upload looks like a zip or tar(.gz) rather than a single file."""
-    name = (file_name or "").lower()
-    return (
-        data[:4] in (b"PK\x03\x04", b"PK\x05\x06")
-        or data[:2] == b"\x1f\x8b"
-        or data[257:262] == b"ustar"
-        or name.endswith((".zip", ".tar", ".tar.gz", ".tgz"))
-    )
-
-
 def read_entries(data: bytes, file_name: str | None, limits: BundleLimits, *, what: str) -> ArchiveEntries:
     """The files of an uploaded zip or tar(.gz), with one top folder around everything taken off.
 

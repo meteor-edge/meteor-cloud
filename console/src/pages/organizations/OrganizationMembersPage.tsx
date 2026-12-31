@@ -17,12 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loading } from "@/components/ui/loading";
-import {
-  assignableRoles,
-  canManageMembers,
-  roleDescription,
-  roleLabel,
-} from "@/lib/permissions";
+import { assignableRoles, canManageMembers, roleDescription, roleLabel } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
 
 export function OrganizationMembersPage() {

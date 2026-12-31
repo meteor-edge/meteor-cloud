@@ -114,7 +114,7 @@ export function ArtifactPackageTable({
                       {!canManage ? null : pkg.kind === "docker_compose" ? (
                         <Button variant="outline" size="sm" asChild>
                           <Link
-                            aria-label={`New version of ${pkg.name} in the stack builder`}
+                            aria-label={`New version of ${pkg.name} in the app editor`}
                             to={`/organizations/${organizationId}/artifacts/stacks/new?${
                               Array.isArray(pkg.latest.spec?.services) ? "from" : "import"
                             }=${pkg.latest.id}`}
@@ -124,6 +124,7 @@ export function ArtifactPackageTable({
                         </Button>
                       ) : (
                         /* Image artifacts get new versions from registry pushes, not uploads. */
+                        pkg.kind !== "systemd" &&
                         (pkg.latest.source ?? "file") === "file" && (
                           <Button
                             variant="outline"

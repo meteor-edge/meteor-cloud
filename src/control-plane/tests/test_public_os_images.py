@@ -11,6 +11,7 @@ from app.artifacts.dependencies import get_public_os_image_rate_limiter
 from app.devices.rate_limit import InMemoryRateLimiter
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_user
+from tests.mender_files import mender_artifact
 from tests.test_artifacts import IMAGE, _device_type, _owner_setup, _upload
 
 PUBLIC = "/api/v1/os-images"
@@ -69,12 +70,12 @@ def test_published_can_be_set_at_upload_for_os_images_only(client: TestClient, d
     assert image.status_code == 201, image.text
     assert image.json()["published"] is True
 
-    unit_file = b"[Service]\nExecStart=/bin/true\n"
-    unit = _upload(client, org.id, headers, content=unit_file, kind="systemd", version="2.0", published="true")
-    assert unit.status_code == 422
+    update_file = mender_artifact("os-2.0")
+    update = _upload(client, org.id, headers, content=update_file, kind="os_update", version="2.0", published="true")
+    assert update.status_code == 422
 
-    unit = _upload(client, org.id, headers, content=unit_file, kind="systemd", version="2.0").json()
-    response = _publish(client, org.id, headers, unit["id"])
+    update = _upload(client, org.id, headers, content=update_file, kind="os_update", version="2.0").json()
+    response = _publish(client, org.id, headers, update["id"])
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "artifact_not_publishable"
 

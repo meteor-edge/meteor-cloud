@@ -11,6 +11,7 @@ import { HealthPage } from "@/pages/HealthPage";
 import { LandingPage } from "@/pages/LandingPage";
 import { ArtifactsPage } from "@/pages/artifacts/ArtifactsPage";
 import { ArtifactVersionsPage } from "@/pages/artifacts/ArtifactVersionsPage";
+import { NewAppPage } from "@/pages/artifacts/NewAppPage";
 import { StackBuilderPage } from "@/pages/artifacts/StackBuilderPage";
 import { DashboardPage } from "@/pages/dashboards/DashboardPage";
 import { DashboardsPage } from "@/pages/dashboards/DashboardsPage";
@@ -37,7 +38,6 @@ import { OrganizationOverviewPage } from "@/pages/organizations/OrganizationOver
 import { OrganizationSettingsPage } from "@/pages/organizations/OrganizationSettingsPage";
 import { HubAppPage } from "@/pages/hub/HubAppPage";
 import { HubPage } from "@/pages/hub/HubPage";
-import { HubPublishPage } from "@/pages/hub/HubPublishPage";
 import { ImagesPage } from "@/pages/images/ImagesPage";
 import { RegistrySettingsPage } from "@/pages/organizations/RegistrySettingsPage";
 import { TeamDetailPage } from "@/pages/organizations/TeamDetailPage";
@@ -266,6 +266,14 @@ export function App() {
           }
         />
         <Route
+          path="organizations/:organizationId/artifacts/new"
+          element={
+            <ProtectedRoute>
+              <NewAppPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="organizations/:organizationId/artifacts/stacks/new"
           element={
             <ProtectedRoute>
@@ -350,22 +358,6 @@ export function App() {
           element={
             <ProtectedRoute>
               <HubAppPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="organizations/:organizationId/hub/publish/new"
-          element={
-            <ProtectedRoute>
-              <HubPublishPage key="new" />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="organizations/:organizationId/hub/:slug/edit"
-          element={
-            <ProtectedRoute>
-              <HubPublishPage key="edit" />
             </ProtectedRoute>
           }
         />

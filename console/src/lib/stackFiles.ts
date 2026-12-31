@@ -1,5 +1,5 @@
 /**
- * Stack files: what the builder's Upload stack tab edits, and the checks shown before save.
+ * Stack files: what the builder's Files tab edits, and the checks shown before save.
  *
  * A stack ships these next to compose.yaml; services mount them with "./path:/in/container".
  * Files loaded from the version being edited are `keep`: the server copies them, so binary
@@ -19,6 +19,9 @@ export type BundleFile = {
   /** Unchanged from the version the builder started from: copied by the server. */
   keep?: boolean;
 };
+
+/** Shown on the app's page instead of being sent to devices, unless a service mounts them. */
+export const PAGE_FILES: readonly string[] = ["README.md", "icon.svg"];
 
 export type BundleCheck = { errors: string[]; warnings: string[] };
 
@@ -89,7 +92,7 @@ export function checkBundle(services: StackService[], files: BundleFile[]): Bund
     const used = [...sources].some(
       (source) => file.path === source || file.path.startsWith(`${source}/`),
     );
-    if (!used)
+    if (!used && !PAGE_FILES.includes(file.path))
       warnings.push(
         `${file.path} is not mounted into any service: devices get it, but nothing reads it.`,
       );

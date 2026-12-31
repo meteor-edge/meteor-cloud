@@ -35,8 +35,9 @@ def fake(registry: TestClient, monkeypatch: pytest.MonkeyPatch) -> FakeRegistry:
 
     value = Fake()
     monkeypatch.setattr(registry_images, "registry_client", lambda session, settings: value)
-    for name in ("app.deployments.apps", "app.deployments.service"):
-        monkeypatch.setattr(f"{name}.RegistryImages", lambda s, *_: RegistryImages(s, registry_settings(), value))
+    monkeypatch.setattr(
+        "app.deployments.service.RegistryImages", lambda s, *_: RegistryImages(s, registry_settings(), value)
+    )
     return value
 
 

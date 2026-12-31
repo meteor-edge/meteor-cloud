@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import enum
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -29,7 +28,17 @@ class ArtifactKind(enum.StrEnum):
     OS_UPDATE = "os_update"
     DOCKER = "docker"
     DOCKER_COMPOSE = "docker_compose"
+    # Removed: no new artifacts, versions or Deploys (refuse_removed_kind). Kept so that a device
+    # which has such a service still shows it, and can go back to an earlier version or uninstall it.
     SYSTEMD = "systemd"
+
+
+def refuse_removed_kind(kind: ArtifactKind) -> None:
+    if kind == ArtifactKind.SYSTEMD:
+        raise ValidationAppError(
+            "artifact_kind_removed",
+            "systemd services can no longer be added or deployed. Put the program in a container.",
+        )
 
 
 class ArtifactSource(enum.StrEnum):
@@ -281,8 +290,6 @@ def unmounted_files(services: list[dict[str, Any]], paths: set[str]) -> list[str
 
 # Unit names the device's helper accepts (agent-go internal/helper/systemd.go).
 UNIT_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,54}\.service")
-# Where a device unpacks a systemd bundle; the unit refers to its files under <dir>/<name>/current/.
-SYSTEMD_APPS_DIR = "/opt/meteor/apps"
 
 
 def unit_name_problem(name: str) -> str | None:
@@ -297,39 +304,12 @@ def unit_name_problem(name: str) -> str | None:
     return None
 
 
-def default_unit_name(file_name: str | None, artifact_name: str) -> str:
-    """The unit name of a systemd artifact that does not give one.
-
-    The uploaded file's name when it is a unit name (``camera.service``), else one made from the
-    artifact's name (``My Camera`` → ``my-camera.service``).
-    """
-    base = (file_name or "").rsplit("/", 1)[-1]
-    if base.endswith(".service") and not unit_name_problem(base):
-        return base
-    # Stripped as the artifact's name is when it is saved, so review and upload agree.
-    plain = (
-        unicodedata.normalize("NFKD", artifact_name.strip().rsplit("/", 1)[-1].strip())
-        .encode("ascii", "ignore")
-        .decode()
-    )
-    slug = re.sub(r"[^a-z0-9._-]+", "-", plain.lower())
-    slug = re.sub(r"^[^a-z0-9]+", "", slug.removesuffix(".service"))[:54].rstrip("-._")
-    if not slug or slug.startswith("meteorcli"):
-        slug = f"app-{slug}".rstrip("-")[:54].rstrip("-._")
-    return f"{slug}.service"
-
-
-def systemd_app_dir(unit_name: str) -> str:
-    """The stable directory a bundle's unit runs its files from: /opt/meteor/apps/<name>/current."""
-    return f"{SYSTEMD_APPS_DIR}/{unit_name.removesuffix('.service')}/current"
-
-
 class SystemdSpec(BaseModel):
     unit_name: str = Field(min_length=1, max_length=255)
     start: bool = True
     health_check: HealthCheck | None = None
     # A systemd bundle: the files the unit runs, shipped with it in the artifact's zip
-    # (app/artifacts/systemd_bundles.py). Written by the control plane from the upload.
+    # (the unit points at them under /opt/meteor/apps/<name>/current).
     files: list[SystemdFile] = Field(default_factory=list, max_length=2000)
 
     @field_validator("unit_name")

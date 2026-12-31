@@ -8,6 +8,7 @@ import {
   createDeployment,
   listDeviceGroups,
   listDevices,
+  getAppPage,
   getArtifact,
   getDeployment,
   listArtifacts,
@@ -30,6 +31,7 @@ vi.mock("@/api/fleet", () => ({
   listArtifacts: vi.fn(),
   previewDeployment: vi.fn(),
   getDeployment: vi.fn(),
+  getAppPage: vi.fn(),
   getArtifact: vi.fn(),
   listRunningDevices: vi.fn(),
 }));
@@ -48,8 +50,8 @@ beforeEach(() => {
       id: "rel-1",
       name: "camera-agent",
       version: "1.2.0",
-      kind: "systemd",
-      spec: { unit_name: "camera-agent.service" },
+      kind: "docker",
+      spec: { container_name: "camera-agent" },
     },
   ]);
   vi.mocked(listDevices).mockResolvedValue({
@@ -59,6 +61,13 @@ beforeEach(() => {
     page_size: 100,
   } as never);
   vi.mocked(listDeviceGroups).mockResolvedValue([]);
+  vi.mocked(getAppPage).mockResolvedValue({
+    summary: "",
+    readme: "",
+    icon: null,
+    web: null,
+    settings: [],
+  });
   vi.mocked(listEndpoints).mockResolvedValue([]);
   vi.mocked(suggestHostname).mockImplementation(async (_token, _org, _device, app) => ({
     apps_domain: "apps.example.com",
@@ -69,10 +78,10 @@ beforeEach(() => {
   }));
   vi.mocked(previewDeployment).mockReset();
   vi.mocked(previewDeployment).mockResolvedValue({
-    artifact: { id: "rel-1", name: "camera-agent", version: "1.2.0", kind: "systemd" },
-    kind: "systemd",
-    workload_key: "camera-agent.service",
-    spec: { unit_name: "camera-agent.service" },
+    artifact: { id: "rel-1", name: "camera-agent", version: "1.2.0", kind: "docker" },
+    kind: "docker",
+    workload_key: "camera-agent",
+    spec: { container_name: "camera-agent" },
     overrides: {},
     devices: [
       {
@@ -118,6 +127,109 @@ async function openReview() {
   await user.click(screen.getByRole("button", { name: "Next" }));
   return user;
 }
+
+describe("DeployWizard with labelled settings", () => {
+  const setting = { help: "", required: false, default: null, options: [] };
+
+  it("asks the app's questions and publishes its web page", async () => {
+    setArtifacts([
+      {
+        id: "rel-1",
+        name: "camera-agent",
+        version: "1.2.0",
+        kind: "docker_compose",
+        spec: {
+          project_name: "camera",
+          env: { INTERNAL: "1" },
+          secret_env: ["DB_PASSWORD"],
+          services: [
+            { name: "db", ports: ["5432:5432"] },
+            { name: "web", ports: ["8080:80"] },
+          ],
+        },
+      },
+    ]);
+    vi.mocked(getAppPage).mockResolvedValue({
+      summary: "",
+      readme: "",
+      icon: null,
+      web: { port: 80, service: "web" },
+      settings: [
+        { ...setting, name: "TZ", label: "Time zone", type: "text", default: "Europe/Berlin" },
+        { ...setting, name: "DB_PASSWORD", label: "Password", type: "password", required: true },
+        { ...setting, name: "DEBUG", label: "Log everything", type: "switch" },
+        { ...setting, name: "NOTE", label: "Note", type: "text" },
+        {
+          ...setting,
+          name: "MODE",
+          label: "Mode",
+          type: "choice",
+          options: [
+            { value: "a", label: "Fast" },
+            { value: "b", label: "" },
+          ],
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(screen.getByLabelText("Time zone")).toHaveValue("Europe/Berlin");
+    // The other variables stay reachable, without asking twice.
+    expect(screen.getByLabelText("Variable 1 name")).toHaveValue("INTERNAL");
+    expect(screen.queryByDisplayValue("TZ")).not.toBeInTheDocument();
+    expect(screen.getByText("Password: enter a value.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    await user.type(screen.getByLabelText(/^Password/), "s3cret");
+    await user.click(screen.getByLabelText("Log everything"));
+    await user.selectOptions(screen.getByLabelText("Mode"), "Fast");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+
+    await user.click(await screen.findByRole("option", { name: "edge-01" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Publish on the internet" }));
+    expect(screen.getByLabelText("Port the app listens on")).toHaveValue(8080);
+    await user.click(screen.getByRole("checkbox", { name: "Publish on the internet" }));
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    await waitFor(() => expect(createDeployment).toHaveBeenCalled());
+    const payload = vi.mocked(createDeployment).mock.calls[0][2];
+    expect(payload.overrides).toEqual({
+      env: { INTERNAL: "1", TZ: "Europe/Berlin", DEBUG: "true", MODE: "a" },
+    });
+    expect(payload.secrets).toEqual({ DB_PASSWORD: "s3cret" });
+  });
+});
+
+describe("DeployWizard without the app's settings", () => {
+  it("does not go on until they are loaded", async () => {
+    useDockerArtifact([]);
+    vi.mocked(getAppPage).mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the settings");
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+  });
+});
 
 describe("DeployWizard version number", () => {
   function useTaggedImages() {
@@ -500,16 +612,6 @@ describe("DeployWizard", () => {
     expect(vi.mocked(createDeployment).mock.calls[0][2].force).toBe(true);
   });
 
-  it("does not offer publishing for a systemd unit", async () => {
-    await openReview();
-    expect(
-      screen.queryByRole("checkbox", { name: "Publish on the internet" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/available for single container and stack artifacts/i),
-    ).toBeInTheDocument();
-  });
-
   it("sends changed settings as overrides and secrets, and shows the preview", async () => {
     useDockerArtifact(["8080:80"]);
     const user = userEvent.setup();
@@ -533,7 +635,7 @@ describe("DeployWizard", () => {
     await user.click(screen.getByRole("button", { name: "Add variable" }));
     await user.type(screen.getByLabelText("Variable 2 name"), "TOKEN");
     await user.type(screen.getByLabelText("Variable 2 value"), "abc");
-    // The same options as Run an app: device access and limits under Advanced.
+    // The same options as New app: device access and limits under Advanced.
     await user.click(screen.getByText("Advanced"));
     await user.type(screen.getByLabelText("Devices"), "/dev/video0");
     await user.type(screen.getByLabelText("Memory limit (MB)"), "256");
@@ -612,10 +714,11 @@ describe("DeployWizard", () => {
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByLabelText("Device port 1")).toHaveValue("9090");
     expect(screen.getByText(/Secrets TOKEN are reused from Shop v1/)).toBeInTheDocument();
-    // The reused secret is a row that keeps its value and cannot be removed.
+    // The reused secret is a row that keeps its value; removing the row leaves it out.
     expect(screen.getByLabelText("Variable 1 name")).toHaveValue("TOKEN");
     expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute("placeholder", "unchanged");
-    expect(screen.getByLabelText("Remove variable 1")).toBeDisabled();
+    expect(screen.getByLabelText("Variable 1 is secret")).toBeDisabled();
+    await user.click(screen.getByLabelText("Remove variable 1"));
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("option", { name: "edge-01" })).toHaveAttribute(
       "aria-selected",
@@ -627,6 +730,7 @@ describe("DeployWizard", () => {
       artifact_id: "rel-1",
       overrides: { ports: ["9090:80"], command: "serve" },
       secrets_from_deployment_id: "dep-0",
+      drop_secrets: ["TOKEN"],
       target: { device_ids: ["dev-1"] },
       // The source's batch size, not the default.
       rollout: { strategy: "batched", batch_size: 1 },

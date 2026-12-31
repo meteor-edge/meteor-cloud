@@ -57,8 +57,9 @@ through the rule processor and still arrive while the database is down. Email us
 [rule alarms](rules.md) (`RULES_SMTP_*`). If the main server itself stops, the message comes after it
 is back; use an outside uptime check on `/api/v1/health` to know at once.
 
-**Images** lists the organization's container images ([registry](registry.md)); **Run** on a tag opens
-the [Run an app](registry.md#run-an-app) sheet. The same sheet is on a device's Software tab.
+**Images** lists the organization's container images ([registry](registry.md)); **Deploy** on a tag opens
+the Deploy of that image. **Device → Installed → Deploy app** deploys any app to that device
+([Apps on a device](fleet/software.md#apps-on-a-device)).
 
 An app's page under **Software → Artifacts** has a **Connection to MeteorCloud** switch once the app was deployed. **Turn off** stops it sending data and receiving commands on every device, and blocks new Deploys of it until you turn it on again. The identity behind it is created by the Deploy; everything else about it is in the API. See [Applications and credentials](data-plane/applications.md).
 

@@ -12,7 +12,7 @@ import {
 
 /** What the Settings step edits: the artifact's defaults, changed per Deploy. */
 export type SettingsForm = {
-  /** The settings the kind has, in the same form as Run an app. */
+  /** The settings the kind has, in the same form as New app. */
   workload: WorkloadSettings;
   /** Overrides the Settings form does not edit (health_check, command, restart, ...). */
   extra: string;

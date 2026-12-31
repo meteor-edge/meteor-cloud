@@ -11,10 +11,8 @@ from app.devices.models import Device
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.deploy_helpers import make_artifact
 
-UNIT = b"[Unit]\nDescription=Camera\n[Service]\nExecStart=/bin/true\n"
 
-
-def test_systemd_deploy_skips_device_without_systemd_capability(client: TestClient, db_session: Session) -> None:
+def test_deploy_skips_device_without_docker(client: TestClient, db_session: Session) -> None:
     owner = create_user(db_session, email="owner@example.com")
     org, _ = create_org_with_owner(db_session, owner)
     headers = auth_header(client, "owner@example.com")
@@ -26,11 +24,11 @@ def test_systemd_deploy_skips_device_without_systemd_capability(client: TestClie
 
     ok = client.post(
         "/api/v1/agent/register",
-        json={"token": token, "mac_addresses": ["aa:bb:cc:dd:ee:01"], "name": "with-systemd"},
+        json={"token": token, "mac_addresses": ["aa:bb:cc:dd:ee:01"], "name": "with-docker"},
     ).json()
     no = client.post(
         "/api/v1/agent/register",
-        json={"token": token, "mac_addresses": ["aa:bb:cc:dd:ee:02"], "name": "no-systemd"},
+        json={"token": token, "mac_addresses": ["aa:bb:cc:dd:ee:02"], "name": "no-docker"},
     ).json()
 
     device_no = db_session.get(Device, uuid.UUID(no["device_id"]))
@@ -39,7 +37,7 @@ def test_systemd_deploy_skips_device_without_systemd_capability(client: TestClie
     db_session.commit()
 
     release = make_artifact(
-        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"unit_name": "camera-agent.service"}
+        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"container_name": "camera-agent"}
     )
 
     created = client.post(
@@ -55,7 +53,7 @@ def test_systemd_deploy_skips_device_without_systemd_capability(client: TestClie
     by_device = {row["device_id"]: row for row in body["devices"]}
     assert by_device[ok["device_id"]]["status"] == "pending"
     assert by_device[no["device_id"]]["status"] == "skipped"
-    assert "systemd" in (by_device[no["device_id"]]["last_error"] or "")
+    assert "docker" in (by_device[no["device_id"]]["last_error"] or "")
 
     # Desired software only on the compatible device.
     soft_ok = client.get(
@@ -80,17 +78,17 @@ def test_deploy_skips_device_whose_agent_cannot_install_the_kind(client: TestCli
     ).json()["token"]
     device = client.post(
         "/api/v1/agent/register",
-        json={"token": token, "mac_addresses": ["aa:bb:cc:dd:ee:03"], "name": "docker-only-agent"},
+        json={"token": token, "mac_addresses": ["aa:bb:cc:dd:ee:03"], "name": "old-agent"},
     ).json()
     beat = client.post(
         "/api/v1/agent/heartbeat",
         headers={"Authorization": f"Bearer {device['device_token']}"},
-        json={"capabilities": {"systemd": True, "docker": True, "deploy_kinds": ["docker"]}},
+        json={"capabilities": {"systemd": True, "docker": True, "deploy_kinds": ["docker_compose"]}},
     )
     assert beat.status_code == 200, beat.text
 
     release = make_artifact(
-        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"unit_name": "camera-agent.service"}
+        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"container_name": "camera-agent"}
     )
     created = client.post(
         f"/api/v1/organizations/{org.id}/deployments",
@@ -100,4 +98,4 @@ def test_deploy_skips_device_whose_agent_cannot_install_the_kind(client: TestCli
     assert created.status_code == 201, created.text
     [row] = created.json()["devices"]
     assert row["status"] == "skipped"
-    assert row["last_error"] == "The device's agent cannot install systemd workloads."
+    assert row["last_error"] == "The device's agent cannot install docker workloads."

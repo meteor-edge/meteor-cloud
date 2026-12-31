@@ -22,17 +22,30 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.artifacts import mender
+from app.artifacts.app_page import (
+    ICON_FILE,
+    README_FILE,
+    AppPage,
+    carried_page,
+    fit_page,
+    page_from_files,
+    previous_page,
+    read_page,
+    require_fit,
+)
+from app.artifacts.image_check import ImageFacts, architecture, check_images, platform_architectures, runs_on
 from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
 from app.artifacts.kinds import (
     ArtifactKind,
     ArtifactSource,
-    default_unit_name,
     host_access_problem,
+    refuse_removed_kind,
     stack_host_access,
     stack_host_needs,
+    unmounted_files,
     validate_artifact_spec,
 )
-from app.artifacts.models import Artifact
+from app.artifacts.models import HUB_SHIPPED, HUB_SLUG, Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.artifacts.schemas import (
     ArtifactCreate,
@@ -43,6 +56,8 @@ from app.artifacts.schemas import (
     ArtifactUpdate,
     ArtifactVersionCreate,
     ExternalImageCreate,
+    ImageCheck,
+    ImageCheckRequest,
     KeptVersion,
     PrunedVersion,
     PublicOsImage,
@@ -81,9 +96,9 @@ from app.artifacts.stacks import (
     secret_warnings,
     unmounted_file_warnings,
 )
-from app.artifacts.systemd_bundles import SystemdInspection, inspect_systemd_upload, read_systemd_upload
 from app.audit.service import AuditRecorder
 from app.authorization.models import MembershipStatus
+from app.authorization.platform import is_platform_admin
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import (
@@ -97,7 +112,7 @@ from app.core.exceptions import (
 from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device, DeviceType
-from app.devices.repository import DeviceTypeRepository
+from app.devices.repository import DeviceRepository, DeviceTypeRepository
 from app.devices.schemas import Page
 from app.identity.models import User
 from app.ports.storage import ObjectStorage, StoredObject, StoredObjectNotFoundError
@@ -192,6 +207,7 @@ class ArtifactService:
         self.authz = AuthzService(session)
         # Contacts public registries only; replaced in tests.
         self.resolve_digest = resolve_image_digest
+        self.look_up_images = check_images
         # This platform's registry client for stacks; None builds the configured one (tests replace it).
         self.container_registry: Any = None
 
@@ -252,6 +268,7 @@ class ArtifactService:
         organization_id: uuid.UUID,
         kind: ArtifactKind | None = None,
         device_type_id: uuid.UUID | None = None,
+        device_id: uuid.UUID | None = None,
         search: str | None = None,
         name: str | None = None,
         page: int = 1,
@@ -260,10 +277,18 @@ class ArtifactService:
         """Artifacts grouped by kind and name, newest upload first, with version and device counts."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
+        device = None
+        if device_id is not None:
+            device = DeviceRepository(self.session).get(organization_id=organization_id, device_id=device_id)
+            if device is None or not self.authz.check(
+                membership, "device.read", device_group_id=device.device_group_id
+            ):
+                raise NotFoundError("device_not_found", "Device was not found.")
         rows, total = self.artifacts.list_packages(
             organization_id=organization_id,
             kind=kind,
             device_type_id=device_type_id,
+            device=device,
             search=search,
             name=name,
             page=page,
@@ -367,11 +392,8 @@ class ArtifactService:
         file_name: str | None,
         content_type: str | None,
         declared_size: int | None = None,
-        keep_logs: bool = True,
     ) -> ArtifactResponse:
         """Store content, commit metadata and an audit event, and return metadata.
-
-        ``keep_logs`` is for a systemd bundle: False drops what its program prints (errors stay).
 
         Read data from its current position while computing byte size and
         SHA-256. declared_size is only an early size check; the configured
@@ -402,10 +424,8 @@ class ArtifactService:
                 "Compose files are no longer uploaded. Build a stack, or paste the Compose file into the "
                 "stack builder (POST …/artifacts/stacks).",
             )
-        if payload.kind == ArtifactKind.SYSTEMD:
-            # Checked (and a bundle rewritten) before anything is stored.
-            data, file_name, content_type, spec = self._systemd_upload(payload, data, file_name, keep_logs)
-        elif payload.kind == ArtifactKind.OS_UPDATE:
+        refuse_removed_kind(payload.kind)
+        if payload.kind == ArtifactKind.OS_UPDATE:
             data, spec = self._os_update_upload(payload, data)
         else:
             if payload.kind == ArtifactKind.OS_IMAGE:
@@ -461,12 +481,13 @@ class ArtifactService:
             size_bytes=reader.size,
             checksum_sha256=reader.hexdigest(),
             platforms=[],
-            metadata_=payload.metadata,
+            metadata_={k: v for k, v in payload.metadata.items() if k not in (HUB_SLUG, HUB_SHIPPED)},
             created_by_user_id=actor.id,
             published=payload.published,
         )
         try:
             self.artifacts.lock_names(organization_id=organization_id)
+            artifact.app_page = carried_page(self.session, organization_id, payload.kind, payload.name, spec)
             self._refuse_duplicate(
                 organization_id, payload.device_type_ids, payload.kind, payload.name, payload.version
             )
@@ -561,6 +582,12 @@ class ArtifactService:
         )
         self.artifacts.lock_names(organization_id=organization_id)
         self._refuse_duplicate(organization_id, payload.device_type_ids, ArtifactKind.DOCKER, name, version)
+        if payload.page is None:
+            artifact.app_page = carried_page(self.session, organization_id, ArtifactKind.DOCKER, name, spec)
+        else:
+            before = previous_page(self.session, organization_id, ArtifactKind.DOCKER, name).model_dump()
+            page = AppPage.model_validate({**before, **payload.page.model_dump(exclude_unset=True)})
+            artifact.app_page = require_fit(page, ArtifactKind.DOCKER, spec).stored()
         self.artifacts.create(artifact)
         self.audit.record(
             actor=actor,
@@ -573,6 +600,64 @@ class ArtifactService:
         self.session.commit()
         self.session.refresh(artifact)
         return self._to_responses([artifact])[0]
+
+    def check_images(
+        self, *, actor: User, organization_id: uuid.UUID, payload: ImageCheckRequest
+    ) -> list[ImageCheck]:
+        """What the registries say about the images of an app being made. Nothing is saved."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        types = self._require_device_types(organization_id, payload.device_type_ids)
+        reported = (
+            [device_type.architecture for device_type in types]
+            if types
+            else self.session.scalars(
+                select(Device.architecture).where(Device.organization_id == organization_id).distinct()
+            ).all()
+        )
+        wanted = {name for name in map(architecture, reported) if name}
+        images = list(dict.fromkeys(image.strip() for image in payload.images))
+        own = [image for image in images if self._is_registry_image(image)]
+        public = [image for image in images if image not in own and "$" not in image]
+        # The lookups take seconds: no transaction stays open meanwhile.
+        found = {image: self._own_image_facts(membership, image) for image in own}
+        self.session.rollback()
+        if self.settings.release_resolve_image_digests:
+            found.update(self.look_up_images(public))
+        else:
+            off = "This installation does not ask registries (RELEASE_RESOLVE_IMAGE_DIGESTS is off)."
+            found.update({image: ImageFacts("unknown", off) for image in public})
+        checks = []
+        for image in images:
+            facts = found.get(image) or ImageFacts("unknown", "The image is only known when the app is deployed.")
+            built = facts.architectures
+            missing = sorted(name for name in wanted if built and not runs_on(name, built))
+            checks.append(ImageCheck(image=image, missing_architectures=missing, **vars(facts)))
+        return checks
+
+    def _own_image_facts(self, membership: OrganizationMembership, image: str) -> ImageFacts:
+        """The same for an image of this platform's registry, from the copy of its tags."""
+        from app.registry.models import ContainerImage
+        from app.registry.service import namespace_for
+        from app.tenancy.models import Organization
+
+        self.authz.require(membership, "image.read")
+        organization_id = membership.organization_id
+        namespace = namespace_for(self.session, self.session.get(Organization, organization_id))
+        name, _, tag = image.removeprefix(f"{self.settings.registry_public_host}/").partition(":")
+        own, _, repository = name.partition("/")
+        if own != namespace or "@" in image:
+            return ImageFacts("unknown", "This image belongs to another namespace of the registry.")
+        platforms = self.session.scalar(
+            select(ContainerImage.platforms).where(
+                ContainerImage.organization_id == organization_id,
+                ContainerImage.repository == repository,
+                ContainerImage.tag == (tag or "latest"),
+            )
+        )
+        if platforms is None:
+            return ImageFacts("missing", f"{repository}:{tag or 'latest'} is not in your registry. Push it first.")
+        return ImageFacts("ok", architectures=platform_architectures(platforms))
 
     def create_version(
         self,
@@ -594,6 +679,7 @@ class ArtifactService:
         # Held until commit: a delete of the source cannot remove the shared object meanwhile.
         self.artifacts.lock_names(organization_id=organization_id)
         source = self._require_artifact(organization_id, artifact_id)
+        refuse_removed_kind(source.kind)
         kind = payload.kind or source.kind
         if kind != source.kind:
             if {kind, source.kind} != {ArtifactKind.DOCKER, ArtifactKind.OS_UPDATE} or (
@@ -638,9 +724,13 @@ class ArtifactService:
             image_ref=source.image_ref,
             image_digest=source.image_digest,
             platforms=list(source.platforms),
+            app_page=fit_page(read_page(source), kind, spec, hub=HUB_SLUG in source.metadata_)[0].stored(),
             # A copy is the user's choice of content, not a registry tag's history: registry pushes of
             # a tag with this version leave it alone (sync_registry_artifact).
-            metadata_={**source.metadata_, "copied_from": str(source.id)},
+            metadata_={
+                **{name: value for name, value in source.metadata_.items() if name != HUB_SHIPPED},
+                "copied_from": str(source.id),
+            },
             created_by_user_id=actor.id,
             # Showing an OS image publicly stays a separate, deliberate step.
             published=False,
@@ -707,72 +797,9 @@ class ArtifactService:
             given["compatible_device_types"] = header.device_types
         return data, validate_artifact_spec(ArtifactKind.OS_UPDATE, given)
 
-    def _systemd_upload(
-        self, payload: ArtifactCreate, data: BinaryIO, file_name: str | None, keep_logs: bool = True
-    ) -> tuple[BinaryIO, str | None, str, dict[str, Any] | None]:
-        """A checked unit file or bundle (app/artifacts/systemd_bundles.py): content, name, type and spec.
-
-        The spec's ``files`` are written from the bundle, never taken from the request: they are
-        what the device checks each unpacked file against.
-        """
-        spec = dict(payload.spec or {})
-        if "files" in spec:
-            raise ValidationAppError(
-                "invalid_artifact_spec", "files are read from the uploaded bundle; leave them out of the spec."
-            )
-        raw, limits = self._read_systemd_file(data)
-        given = spec.get("unit_name")
-        upload = read_systemd_upload(
-            raw, file_name, given.strip() if isinstance(given, str) else None, limits, keep_logs=keep_logs
-        )
-        if not given:
-            # Nothing to ask for: the bundle's unit file, the uploaded .service file or the
-            # artifact's name names the unit.
-            spec["unit_name"] = upload.unit_name or default_unit_name(file_name, payload.name)
-        if upload.files:
-            spec["files"] = upload.files
-        validated = validate_artifact_spec(ArtifactKind.SYSTEMD, spec) if spec or payload.spec is not None else None
-        return io.BytesIO(upload.content), upload.file_name, upload.content_type, validated
-
-    def _read_systemd_file(self, data: BinaryIO) -> tuple[bytes, BundleLimits]:
-        """An uploaded systemd file, at most the bundle limit, and the limits to read it with."""
-        limit = self.settings.systemd_bundle_max_bytes
-        raw = data.read(limit + 1)
-        if len(raw) > limit:
-            raise ArtifactTooLargeError(limit)
-        if not raw:
-            raise AppError("artifact_empty", "The uploaded file is empty.", status_code=422)
-        return raw, BundleLimits(
-            max_bytes=limit, max_file_bytes=limit, max_files=self.settings.systemd_bundle_max_files
-        )
-
-    def inspect_systemd_file(
-        self,
-        *,
-        actor: User,
-        organization_id: uuid.UUID,
-        data: BinaryIO,
-        file_name: str | None,
-        unit_name: str | None,
-        keep_logs: bool = True,
-        artifact_name: str | None = None,
-    ) -> SystemdInspection:
-        """Read a unit file or bundle as an upload would, for the upload dialog's review; nothing is saved."""
-        membership = self._require_membership(organization_id, actor.id)
-        self.authz.require(membership, "artifact.create")
-        raw, limits = self._read_systemd_file(data)
-        found = inspect_systemd_upload(raw, file_name, (unit_name or "").strip() or None, limits, keep_logs=keep_logs)
-        if found.kind == "unit" and not found.unit_name and not found.problems:
-            # As the upload names it.
-            found.unit_name = default_unit_name(file_name, artifact_name or "")
-        return found
-
     @staticmethod
     def _version_spec(source: Artifact, given: dict[str, Any] | None) -> dict[str, Any] | None:
-        """The spec of a new version with the source's content: its bundle files are the source's.
-
-        A systemd bundle's unit is stored in the zip under its unit name, so the name stays too.
-        """
+        """The spec of a new version with the source's content: its bundle files are the source's."""
         files = (source.spec or {}).get("files")
         if given is not None and "files" in given and given["files"] != files:
             raise ValidationAppError(
@@ -781,13 +808,6 @@ class ArtifactService:
         if not files:
             return given
         spec = dict(given or {})
-        if source.kind == ArtifactKind.SYSTEMD:
-            unit = (source.spec or {})["unit_name"]
-            if spec.setdefault("unit_name", unit) != unit:
-                raise ValidationAppError(
-                    "invalid_artifact_spec",
-                    f"This bundle's unit is {unit}; upload the bundle again to name it otherwise.",
-                )
         spec["files"] = files
         return spec
 
@@ -836,6 +856,123 @@ class ArtifactService:
             files[item.path] = kept[item.path]
         check_files(files, self._bundle_limits())
         return files
+
+    def _hub_slug(self, organization_id: uuid.UUID, name: str) -> str | None:
+        """The MeteorHub app that stacks of this name are versions of (HUB_SLUG)."""
+        return self.session.scalar(
+            select(Artifact.metadata_[HUB_SLUG].astext)
+            .where(
+                Artifact.organization_id == organization_id,
+                Artifact.kind == ArtifactKind.DOCKER_COMPOSE,
+                func.lower(Artifact.name) == name.lower(),
+                Artifact.hub_app.is_(None),
+            )
+            .order_by(Artifact.created_at.desc())
+            .limit(1)
+        )
+
+    @staticmethod
+    def _built_in_images() -> frozenset[str]:
+        from app.hub.catalog import catalog
+
+        return frozenset(s.image for app in catalog().values() for s in app.stack.services if s.platform_image)
+
+    def _shown_in_hub(self, artifacts: list[Artifact]) -> set[uuid.UUID]:
+        from app.hub.home import kept_for_hub
+
+        return kept_for_hub(self.session, artifacts)
+
+    def _require_hub_page_access(self, actor: User, artifact: Artifact) -> None:
+        """Every organization reads the page of an app that MeteorHub shows."""
+        from app.hub.home import shown_in_hub
+
+        if shown_in_hub(self.session, [artifact.id]) and not is_platform_admin(self.session, actor.id):
+            raise ForbiddenError(
+                "platform_admin_required",
+                "MeteorHub shows this version to every organization, so only platform admins change its page. "
+                "Save a new version instead.",
+            )
+
+    def _refuse_shown_in_hub(self, artifacts: list[Artifact]) -> None:
+        shown = self._shown_in_hub(artifacts)
+        if shown:
+            versions = ", ".join(item.version for item in artifacts if item.id in shown)
+            raise ConflictError(
+                "artifact_in_hub",
+                f"MeteorHub needs {artifacts[0].name} {versions}: it is shown there (untick Show in MeteorHub first), "
+                "or it comes with this version of MeteorCloud.",
+            )
+
+    def _stack_with_page(
+        self, organization_id: uuid.UUID, payload: StackSave
+    ) -> tuple[dict[str, Any], dict[str, bytes], AppPage, list[StackWarning]]:
+        """The spec, files and app page of a stack being saved, and warnings about the page.
+
+        README.md and icon.svg next to the Compose file become the page, not files of the devices.
+        What neither the save nor its files give comes from the stack's newest version.
+        """
+        files = self._stack_files(organization_id, payload)
+        spec = self._stack_spec(payload, files)
+        services = spec["services"]
+        # A kept file is no news: a README changed on the page since then stays.
+        sent = {item.path for item in payload.files if not item.keep}
+        fields, problems = page_from_files({path: data for path, data in files.items() if path in sent})
+        given = payload.page.model_dump(exclude_unset=True) if payload.page else {}
+        before = previous_page(self.session, organization_id, ArtifactKind.DOCKER_COMPOSE, payload.name)
+        page = AppPage.model_validate({**before.model_dump(), **fields, **given})
+        if "settings" in given:
+            # A setting made a password: the value everyone could read goes.
+            passwords = {setting.name for setting in page.settings if setting.type == "password"}
+            spec["env"] = {name: value for name, value in (spec.get("env") or {}).items() if name not in passwords}
+        hub = self._hub_slug(organization_id, payload.name) is not None
+        page, unfit = fit_page(page, ArtifactKind.DOCKER_COMPOSE, spec, hub=hub)
+        if unfit and given.keys() & {"settings", "web"}:
+            raise ValidationAppError("invalid_app_page", " ".join(unfit))
+        only_page = {path for field, path in (("readme", README_FILE), ("icon", ICON_FILE)) if field in fields}
+        only_page &= set(unmounted_files(services, set(files)))
+        files = {path: data for path, data in files.items() if path not in only_page}
+        # Every Deploy of the stack must give them, through the API too.
+        secrets = {setting.name for setting in page.settings if setting.type == "password" and setting.required}
+        spec = validate_artifact_spec(
+            ArtifactKind.DOCKER_COMPOSE,
+            {
+                **spec,
+                "secret_env": sorted(secrets | set(spec.get("secret_env") or [])),
+                "files": manifest(files),
+            },
+        )
+        assert spec is not None
+        return spec, files, page, [StackWarning(code="app_page", message=text) for text in problems + unfit]
+
+    def get_page(self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID) -> AppPage:
+        """The app page of a version (empty when nobody wrote one)."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.read")
+        return read_page(self._require_artifact(organization_id, artifact_id))
+
+    def set_page(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID, page: AppPage
+    ) -> AppPage:
+        """Replace the app page of a version. Its content and its Deploys stay as they are."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.update")
+        artifact = self._require_artifact(organization_id, artifact_id)
+        self._require_hub_page_access(actor, artifact)
+        page = require_fit(page, artifact.kind, artifact.spec, hub=HUB_SLUG in artifact.metadata_)
+        before = read_page(artifact).model_dump()
+        changed = sorted(field for field, value in page.model_dump().items() if value != before[field])
+        if changed:
+            artifact.app_page = page.stored()
+            self.audit.record(
+                actor=actor,
+                organization_id=organization_id,
+                action="artifact.update",
+                resource_type="artifact",
+                resource_id=artifact.id,
+                metadata={"name": artifact.name, "version": artifact.version, "app_page": changed},
+            )
+            self.session.commit()
+        return page
 
     def _stack_spec(self, payload: StackSave, files: dict[str, bytes] | None = None) -> dict[str, Any]:
         """The validated, normalized spec of a stack (images not pinned yet)."""
@@ -894,10 +1031,12 @@ class ArtifactService:
         organization_id: uuid.UUID,
         spec: dict[str, Any],
         reaches: Callable[[str], bool] | None = None,
+        built_in: frozenset[str] = frozenset(),
     ) -> tuple[dict[str, Any], list[StackWarning]]:
         """Every service's image pinned to a digest; registry images also listed in ``registry_images``.
 
         ``reaches`` limits which of the organization's repositories may be used (a registry token's prefix).
+        ``built_in`` are images MeteorHub adds on install, which no registry knows by that name.
         """
         from app.registry.images import RegistryImages
 
@@ -915,7 +1054,9 @@ class ArtifactService:
         for service in spec["services"]:
             service = dict(service)
             image = service["image"]
-            if self._is_registry_image(image):
+            if image.removesuffix(":latest") in built_in:
+                service.pop("image_digest", None)
+            elif self._is_registry_image(image):
                 if own is None:
                     require_image_read()
                     own = RegistryImages(self.session, self.settings, self.container_registry)
@@ -996,12 +1137,12 @@ class ArtifactService:
         """Validate a stack and render its Compose file without saving or contacting a registry."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
-        spec = self._stack_spec(payload, self._stack_files(organization_id, payload))
+        spec, _, _, page_warnings = self._stack_with_page(organization_id, payload)
         return StackPreviewResponse(
             spec=spec,
             compose=render_compose(spec),
             warnings=self._warning_responses(
-                secret_warnings(spec) + host_network_warnings(spec) + unmounted_file_warnings(spec)
+                secret_warnings(spec) + host_network_warnings(spec) + unmounted_file_warnings(spec) + page_warnings
             ),
         )
 
@@ -1121,14 +1262,23 @@ class ArtifactService:
         reaches: Callable[[str], bool] | None = None,
         via_token: uuid.UUID | None = None,
     ) -> StackSaveResponse:
-        files = self._stack_files(organization_id, payload)
-        spec = self._stack_spec(payload, files)
+        spec, files, page, page_warnings = self._stack_with_page(organization_id, payload)
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
-        self._check_host_access(spec, device_types)
-        spec, warnings = self._pin_stack_images(require_image_read, organization_id, spec, reaches)
+        hub_slug = self._hub_slug(organization_id, payload.name)
+        if hub_slug is None:  # MeteorHub checks the device it installs on
+            self._check_host_access(spec, device_types)
+        spec, warnings = self._pin_stack_images(
+            require_image_read, organization_id, spec, reaches, self._built_in_images() if hub_slug else frozenset()
+        )
         # Again with the pinned images: a deploy validates the same spec.
         spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, spec) or spec
-        warnings = secret_warnings(spec) + host_network_warnings(spec) + unmounted_file_warnings(spec) + warnings
+        warnings = (
+            secret_warnings(spec)
+            + host_network_warnings(spec)
+            + unmounted_file_warnings(spec)
+            + page_warnings
+            + warnings
+        )
         compose = render_compose(spec)
         # A stack with files is a zip bundle (compose.yaml and the files); devices unpack it.
         if files:
@@ -1167,7 +1317,12 @@ class ArtifactService:
             size_bytes=len(data),
             checksum_sha256=hashlib.sha256(data).hexdigest(),
             platforms=[],
-            metadata_={"stack": True, **({"bundle": True} if files else {})},
+            metadata_={
+                "stack": True,
+                **({"bundle": True} if files else {}),
+                **({HUB_SLUG: hub_slug} if hub_slug else {}),
+            },
+            app_page=page.stored(),
             created_by_user_id=created_by,
         )
         try:
@@ -1385,6 +1540,7 @@ class ArtifactService:
         # Other versions made with a changed spec may still use the same object; the lock
         # keeps a new one from being made from this artifact until the delete commits.
         self.artifacts.lock_names(organization_id=organization_id)
+        self._refuse_shown_in_hub([artifact])
         key = None if self.artifacts.others_share_content(artifact) else artifact.storage_key
         self.audit.record(
             actor=actor,
@@ -1434,6 +1590,7 @@ class ArtifactService:
                 f"{artifact.name} has {len(versions)} versions now, not {expected_count}; nothing was deleted. "
                 "Look at them again before deleting.",
             )
+        self._refuse_shown_in_hub(versions)
         counts = self._deployment_counts([item.id for item in versions])
         deployed = [item.version for item in versions if counts.get(item.id)]
         if deployed:
@@ -1551,10 +1708,19 @@ class ArtifactService:
         artifact = self._require_artifact(organization_id, artifact_id)
         older = self._package_versions(artifact)[keep:]
         deployed = self._deployment_counts([item.id for item in older])
+        in_hub = self._shown_in_hub(older)
         deleted: list[PrunedVersion] = []
         kept: list[KeptVersion] = []
         for item in older:
-            reason = "deployed" if deployed.get(item.id) else "published" if item.published else None
+            reason = (
+                "deployed"
+                if deployed.get(item.id)
+                else "published"
+                if item.published
+                else "in_hub"
+                if item.id in in_hub
+                else None
+            )
             if reason is not None:
                 kept.append(KeptVersion(id=item.id, version=item.version, created_at=item.created_at, reason=reason))
             else:

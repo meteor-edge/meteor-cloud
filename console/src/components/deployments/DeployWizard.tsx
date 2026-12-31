@@ -6,6 +6,7 @@ import {
   createDeployment,
   listDeviceGroups,
   listEndpoints,
+  getAppPage,
   getArtifact,
   getDeployment,
   listArtifacts,
@@ -16,6 +17,7 @@ import {
   type DeploymentCreatePayload,
   type Device,
   type RolloutPhase,
+  type AppSetting,
 } from "@/api/fleet";
 import {
   deployableOf,
@@ -29,6 +31,8 @@ import {
   supportsSecrets,
   type SettingsForm,
 } from "@/components/deployments/deploySettings";
+import { AppSettingsFields } from "@/components/workloads/AppSettingsFields";
+import { settingsProblem, withSettingDefaults } from "@/components/workloads/appSettings";
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
 import {
   hasVersionNumber,
@@ -52,10 +56,12 @@ import { agentCapabilities, supportsDeployKind } from "@/lib/agentCapabilities";
 import { skipsOsUpdate } from "@/lib/osUpdate";
 import { parseYamlObject, toYaml } from "@/lib/yaml";
 
+const NO_SETTINGS: AppSetting[] = [];
+
 const KIND_LABELS: Record<string, string> = {
   systemd: "systemd service",
-  docker: "Single container",
-  docker_compose: "Stack",
+  docker: "Container",
+  docker_compose: "Multi-container",
   os_update: "OS update",
 };
 
@@ -200,7 +206,7 @@ export function DeployWizard({
     // Only kinds a device installs as a workload can be deployed.
     queryFn: async () => {
       const pages = await Promise.all(
-        (["docker", "docker_compose", "systemd", "os_update"] as const).map((kind) =>
+        (["docker", "docker_compose", "os_update"] as const).map((kind) =>
           listArtifacts(token, organizationId, { kind, page_size: 100 }),
         ),
       );
@@ -219,8 +225,8 @@ export function DeployWizard({
     queryFn: () => listDeviceGroups(token, organizationId),
   });
 
-  // "Deploy again" of a version older than the first 100: load it by its id.
-  const sourceArtifactId = fromQuery.data?.artifact_id ?? null;
+  // A version older than the first 100: load it by its id.
+  const sourceArtifactId = initialArtifactId ?? fromQuery.data?.artifact_id ?? null;
   const sourceMissing = Boolean(
     sourceArtifactId &&
     artifactsQuery.data &&
@@ -275,14 +281,34 @@ export function DeployWizard({
 
   // A new version starts from its own install defaults.
   const selectedId = selected?.id;
+  // The app's own questions and web page, from its page. Without them the form asks by variable.
+  const pageQuery = useQuery({
+    queryKey: ["app-page", organizationId, selectedId, token],
+    queryFn: () => getAppPage(token, organizationId, selectedId!),
+    enabled: selected?.kind === "docker" || selected?.kind === "docker_compose",
+  });
+  // Going on without them would leave out required values.
+  const pageMissing = pageQuery.isError && !pageQuery.data;
+  const appSettings = pageQuery.data?.settings ?? NO_SETTINGS;
   useEffect(() => {
     if (selected) {
-      setSettings(
-        settingsForm(selected.kind, selected.spec, baseOverrides, secretsFrom?.names ?? []),
+      const form = settingsForm(
+        selected.kind,
+        selected.spec,
+        baseOverrides,
+        secretsFrom?.names ?? [],
       );
+      setSettings({
+        ...form,
+        workload: withSettingDefaults(
+          form.workload,
+          appSettings,
+          (baseOverrides.env as Record<string, unknown> | undefined) ?? {},
+        ),
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, baseOverrides, secretsFrom]);
+  }, [selectedId, baseOverrides, secretsFrom, appSettings]);
 
   /** Carry over an earlier Deploy's settings and secrets (not its version). */
   function copySettingsFrom(source: Deployment) {
@@ -430,6 +456,8 @@ export function DeployWizard({
   const settingsResult = useMemo(() => {
     if (!selected) return { overrides: {}, secrets: {}, error: null as string | null };
     try {
+      const problem = settingsProblem(settings.workload, appSettings);
+      if (problem) throw new Error(problem);
       return { ...buildSettings(selected.kind, selected.spec, settings), error: null };
     } catch (err) {
       return {
@@ -438,7 +466,26 @@ export function DeployWizard({
         error: err instanceof Error ? err.message : "Invalid settings.",
       };
     }
-  }, [selected, settings]);
+  }, [selected, settings, appSettings]);
+  const unlabelledSecrets = selected
+    ? requiredSecrets(selected.kind, selected.spec).filter(
+        (secret) => !appSettings.some((setting) => setting.name === secret),
+      )
+    : [];
+  const workloadFields = selected && (
+    <WorkloadSettingsFields
+      // A new version starts the fields again (Advanced opens when it is used).
+      key={selected.id}
+      kind={selected.kind}
+      idPrefix="deploy"
+      value={settings.workload}
+      onChange={(workload) => setSettings({ ...settings, workload })}
+      knownPorts={Array.isArray(selected.spec.ports) ? selected.spec.ports.map(String) : []}
+      lockStoredSecrets
+      requiredSecrets={unlabelledSecrets}
+      askedElsewhere={appSettings.map((setting) => setting.name)}
+    />
+  );
   // Publish checks the ports devices will actually get: artifact defaults + this Deploy's overrides.
   const installWorkload = useMemo(() => {
     if (!selected) return undefined;
@@ -485,7 +532,7 @@ export function DeployWizard({
   }, [selected, deviceIds, devices]);
 
   const singleDevice = deviceIds.length === 1 && groupIds.length === 0;
-  // Only containers declare a port to route to: systemd units and OS updates are never published.
+  // Only containers declare a port to route to: OS updates are never published.
   const publishableKind = selected?.kind === "docker" || selected?.kind === "docker_compose";
   const hasTargets = deviceIds.length + groupIds.length + deviceTypeIds.length > 0;
   // One device: pick its address. Several (or a group): one name, and each device adds its public ID.
@@ -548,6 +595,11 @@ export function DeployWizard({
     return { strategy: "immediate" };
   }
 
+  // Secrets of the earlier Deploy whose row was removed.
+  const droppedSecrets = (secretsFrom?.names ?? []).filter(
+    (secret) => !settings.workload.env.some((row) => row.key === secret),
+  );
+
   function buildPayload(): DeploymentCreatePayload {
     const rollout = buildRollout();
     const port = endpointPort.trim() ? Number(endpointPort) : null;
@@ -558,7 +610,10 @@ export function DeployWizard({
         : {}),
       ...(Object.keys(settingsResult.secrets).length ? { secrets: settingsResult.secrets } : {}),
       ...(secretsFrom && selected && supportsSecrets(selected.kind)
-        ? { secrets_from_deployment_id: secretsFrom.id }
+        ? {
+            secrets_from_deployment_id: secretsFrom.id,
+            ...(droppedSecrets.length ? { drop_secrets: droppedSecrets } : {}),
+          }
         : {}),
       name: name.trim() || null,
       target: {
@@ -682,6 +737,7 @@ export function DeployWizard({
         ...(raw.secrets_from_deployment_id
           ? { secrets_from_deployment_id: String(raw.secrets_from_deployment_id) }
           : {}),
+        ...(Array.isArray(raw.drop_secrets) ? { drop_secrets: raw.drop_secrets.map(String) } : {}),
         name: raw.name == null ? null : String(raw.name),
         target: {
           device_ids: Array.isArray(target.device_ids) ? target.device_ids.map(String) : [],
@@ -918,10 +974,24 @@ export function DeployWizard({
                     {autoNote}
                   </p>
                 )}
+                {pageMissing && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Could not load the settings this app asks for.{" "}
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => void pageQuery.refetch()}
+                    >
+                      Try again
+                    </button>
+                  </p>
+                )}
                 <div className="flex justify-end gap-2 pt-2">
                   <Button
                     type="button"
-                    disabled={!selected || Boolean(versionProblem)}
+                    disabled={
+                      !selected || Boolean(versionProblem) || pageQuery.isLoading || pageMissing
+                    }
                     onClick={() => setStep(2)}
                   >
                     Next
@@ -940,27 +1010,32 @@ export function DeployWizard({
                 {secretsFrom && supportsSecrets(selected.kind) && (
                   <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     Secrets {secretsFrom.names.join(", ")} are reused from {copiedFrom}. Type a
-                    value to replace one.
+                    value to replace one, or remove its row.
                   </p>
                 )}
-                {selected.kind === "systemd" && (
-                  <p className="text-sm text-muted-foreground">
-                    A systemd service takes its settings from its unit file.
-                  </p>
+                {appSettings.length > 0 ? (
+                  <>
+                    <AppSettingsFields
+                      settings={appSettings}
+                      idPrefix="deploy"
+                      value={settings.workload}
+                      onChange={(workload) => setSettings({ ...settings, workload })}
+                    />
+                    <details
+                      key={selected.id}
+                      className="rounded-md border border-border p-3"
+                      // A secret nobody labelled must be found.
+                      open={unlabelledSecrets.length > 0 || undefined}
+                    >
+                      <summary className="cursor-pointer text-sm font-medium">
+                        More settings
+                      </summary>
+                      <div className="mt-3">{workloadFields}</div>
+                    </details>
+                  </>
+                ) : (
+                  workloadFields
                 )}
-                <WorkloadSettingsFields
-                  // A new version starts the fields again (Advanced opens when it is used).
-                  key={selected.id}
-                  kind={selected.kind}
-                  idPrefix="deploy"
-                  value={settings.workload}
-                  onChange={(workload) => setSettings({ ...settings, workload })}
-                  knownPorts={
-                    Array.isArray(selected.spec.ports) ? selected.spec.ports.map(String) : []
-                  }
-                  lockStoredSecrets
-                  requiredSecrets={requiredSecrets(selected.kind, selected.spec)}
-                />
                 <details className="rounded-md border border-border p-3">
                   <summary className="cursor-pointer text-sm font-medium">
                     Artifact defaults
@@ -1292,8 +1367,7 @@ export function DeployWizard({
                 </div>
                 {hasTargets && !publishableKind && (
                   <p className="text-xs text-muted-foreground">
-                    Publishing on the internet is available for Single container and Stack
-                    artifacts.
+                    Publishing on the internet is available for apps (one or several containers).
                   </p>
                 )}
                 {canPublish && (
@@ -1306,7 +1380,9 @@ export function DeployWizard({
                           if (currentKey) setPublishFollowed(currentKey);
                           setPublish(event.target.checked);
                           if (event.target.checked && !endpointPort.trim()) {
-                            setEndpointPort(suggestedEndpointPort(installWorkload));
+                            setEndpointPort(
+                              suggestedEndpointPort(installWorkload, pageQuery.data?.web),
+                            );
                           }
                         }}
                       />

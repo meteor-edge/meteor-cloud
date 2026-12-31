@@ -12,6 +12,7 @@ import {
 import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
+import { DeviceGroupApps } from "@/components/fleet/DeviceGroupApps";
 import { DeviceListTable } from "@/components/fleet/DeviceListTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +22,8 @@ import { Tabs } from "@/components/ui/tabs";
 import { canManageDeviceGroups } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
 
-type Tab = "overview" | "devices";
+const TABS = ["overview", "devices", "apps"] as const;
+type Tab = (typeof TABS)[number];
 
 export function DeviceGroupDetailPage() {
   const { organizationId = "", groupId = "" } = useParams();
@@ -30,7 +32,7 @@ export function DeviceGroupDetailPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [error, setError] = useState<string | null>(null);
-  const tab: Tab = searchParams.get("tab") === "devices" ? "devices" : "overview";
+  const tab: Tab = TABS.find((item) => item === searchParams.get("tab")) ?? "overview";
 
   const orgQuery = useQuery({
     queryKey: ["organization", organizationId, token],
@@ -102,6 +104,7 @@ export function DeviceGroupDetailPage() {
         tabs={[
           { id: "overview", label: "Overview" },
           { id: "devices", label: "Devices", count: group.device_count },
+          { id: "apps", label: "Apps" },
         ]}
       />
 
@@ -135,6 +138,15 @@ export function DeviceGroupDetailPage() {
           organizationId={organizationId}
           filter={{ device_group_id: groupId }}
           secondaryColumn={{ label: "Device Type", names: typeNames, key: "device_type_id" }}
+        />
+      )}
+
+      {tab === "apps" && token && (
+        <DeviceGroupApps
+          token={token}
+          organizationId={organizationId}
+          groupId={groupId}
+          deviceCount={group.device_count}
         />
       )}
     </section>

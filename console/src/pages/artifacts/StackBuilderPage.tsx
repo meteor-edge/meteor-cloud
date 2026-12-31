@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 
 import {
   downloadArtifactText,
+  getAppPage,
   getArtifact,
   getStackFiles,
   importStackArchive,
@@ -11,18 +12,23 @@ import {
   listDeviceTypes,
   previewStack,
   saveStack,
+  type AppPage,
   type StackImportResult,
   type StackSavePayload,
   type StackWarning,
 } from "@/api/fleet";
 import { ApiError } from "@/api/http";
+import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { DeviceTypeChecklist } from "@/components/artifacts/DeviceTypeChecklist";
+import { ImageChecks, useImageChecks, volumeNameFor } from "@/components/artifacts/ImageChecks";
 import {
   artifactVersionsPath,
   nextFreeVersion,
   versionTaken,
 } from "@/components/artifacts/artifactTypes";
+import { hubSlugOf, installPath } from "@/components/deployments/deployLinks";
+import { useKeepInHub } from "@/components/hub/useKeepInHub";
 import { StackFilesEditor } from "@/components/stacks/StackFilesEditor";
 import { StackServiceForm } from "@/components/stacks/StackServiceForm";
 import { Button } from "@/components/ui/button";
@@ -30,6 +36,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loading } from "@/components/ui/loading";
 import { Tabs } from "@/components/ui/tabs";
+import { containerToStack } from "@/lib/containerToStack";
+import { folderArchive, isWholeApp, type FolderFile } from "@/lib/folderUpload";
+import { canManageDeployments } from "@/lib/permissions";
+import { saveFile } from "@/lib/saveFile";
 import {
   composeToStack,
   moveToSecret,
@@ -37,19 +47,25 @@ import {
   secretCandidates,
   stackToCompose,
   unknownServiceReferences,
+  type StackPage,
   type StackService,
 } from "@/lib/stackCompose";
 import {
   bundleChoices,
+  bundlePathProblem,
   checkBundle,
   filesFromImport,
   filesFromVersion,
   filesPayload,
+  readLocalFile,
   type BundleFile,
 } from "@/lib/stackFiles";
 import { keptStackSettings } from "@/lib/stackUpdates";
 
 type Tab = "form" | "yaml" | "files";
+
+/** What the editor holds: its services, and the file's x-meteorcloud part if it has one. */
+type Stack = { services: StackService[]; page: StackPage | null };
 
 const NEW_SERVICE: StackService = { name: "", image: "" };
 
@@ -73,15 +89,19 @@ function servicesFromSpec(spec: Record<string, unknown> | null | undefined): Sta
 export function StackBuilderPage() {
   const { organizationId = "" } = useParams();
   const [searchParams] = useSearchParams();
-  // from: a stack's version to edit; import: a Compose file uploaded before stacks.
+  // from: a stack's version to edit; import: a Compose file uploaded before stacks;
+  // container: an app of one container that gets more containers or files.
+  const containerId = searchParams.get("container");
   const importId = searchParams.get("import");
   const fromId = searchParams.get("from") ?? importId;
   const { token } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  // A new stack opens on Upload stack, the first tab; a new version of one on its Form.
-  const [tab, setTab] = useState<Tab>(fromId ? "form" : "files");
+  // A new app opens on Files, the first tab, or where New app sent it; a new version on its Form.
+  const [tab, setTab] = useState<Tab>(
+    searchParams.get("start") === "yaml" ? "yaml" : fromId || containerId ? "form" : "files",
+  );
   const [name, setName] = useState("");
   // null: the suggested next version (the newest number plus one), until the user types one.
   const [typedVersion, setVersion] = useState<string | null>(null);
@@ -97,6 +117,12 @@ export function StackBuilderPage() {
   const [newSecret, setNewSecret] = useState("");
   const [services, setServicesState] = useState<StackService[]>([{ ...NEW_SERVICE, name: "app" }]);
   const [yamlText, setYamlText] = useState(() => stackToCompose([{ ...NEW_SERVICE, name: "app" }]));
+  // The file's x-meteorcloud part. Null: the stack keeps the settings of its newest version.
+  const [page, setPage] = useState<StackPage | null>(null);
+  // README, icon and summary of the app of one container this one is made from.
+  const [carried, setCarried] = useState<Partial<AppPage>>({});
+  // The image of that app stays the build it is, until another image is typed.
+  const [pinned, setPinned] = useState<{ image: string; digest: string } | null>(null);
   const [yamlError, setYamlError] = useState<string | null>(null);
   const [yamlWarnings, setYamlWarnings] = useState<string[]>([]);
   const [serverWarnings, setServerWarnings] = useState<StackWarning[]>([]);
@@ -137,7 +163,12 @@ export function StackBuilderPage() {
     () => (versionsQuery.data?.items ?? []).map((item) => item.version),
     [versionsQuery.data],
   );
-  const version = typedVersion ?? (stackName ? nextFreeVersion(existingVersions) : "");
+  // After "4-2" that comes with MeteorCloud, "4-2-1": "4-3" is the next one it brings.
+  const newest = versionsQuery.data?.items[0];
+  const suggestedVersion = newest?.metadata?.hub_shipped
+    ? `${newest.version}-1`
+    : nextFreeVersion(existingVersions);
+  const version = typedVersion ?? (stackName ? suggestedVersion : "");
   const versionProblem = !version.trim()
     ? stackName
       ? "Enter a version."
@@ -152,9 +183,10 @@ export function StackBuilderPage() {
   });
 
   /** Form edits: the YAML follows. */
-  function setServices(next: StackService[]) {
+  function setServices(next: StackService[], nextPage: StackPage | null = page) {
     setServicesState(next);
-    setYamlText(stackToCompose(next));
+    setPage(nextPage);
+    setYamlText(stackToCompose(next, nextPage));
     setYamlError(null);
     setYamlWarnings([]);
     setChecked(null);
@@ -166,23 +198,57 @@ export function StackBuilderPage() {
     enabled: Boolean(token && organizationId && fromId && !importId),
   });
 
-  // The source version's files fill the Upload stack tab until the user changes them or imports.
+  // The source version's files fill the Files tab until the user changes them or imports.
   const filesTouched = useRef(false);
   useEffect(() => {
     if (filesQuery.data && !filesTouched.current) setFilesState(filesFromVersion(filesQuery.data));
   }, [filesQuery.data]);
 
-  // Until they load, the Upload stack tab cannot be edited: an edit would hide them from the new version.
+  // Until they load, the Files tab cannot be edited: an edit would hide them from the new version.
   const filesLoading =
     Boolean(fromId) && !importId && !filesQuery.isSuccess && !filesTouched.current;
 
   function setFiles(next: BundleFile[]) {
     filesTouched.current = true;
+    // A README.md or icon.svg among the files takes the place of the earlier one.
+    const paths = next.map((file) => file.path);
+    setCarried(({ readme, icon, ...rest }) => ({
+      ...rest,
+      ...(readme && !paths.includes("README.md") ? { readme } : {}),
+      ...(icon && !paths.includes("icon.svg") ? { icon } : {}),
+    }));
     setFilesState(next);
     setChecked(null);
   }
 
-  /** A zip or tar.gz: its Compose file fills the form and YAML, its files the Upload stack tab. */
+  /** An image is named: files without a compose.yaml join this app instead of replacing it. */
+  const hasApp = services.some((service) => service.image.trim());
+
+  async function addFiles(chosen: FolderFile[]) {
+    if (chosen.some((item) => /(^|\/)\.env(\.|$)/.test(item.path)))
+      throw new Error(
+        "A .env file is not added: devices would hold its values in plain text. Put them under Secrets or in a container's Environment.",
+      );
+    const problem = chosen.map((item) => bundlePathProblem(item.path)).find(Boolean);
+    if (problem) throw new Error(problem);
+    const added = await Promise.all(chosen.map((item) => readLocalFile(item.file, item.path)));
+    const paths = new Set(added.map((file) => file.path));
+    setFiles([...files.filter((file) => !paths.has(file.path)), ...added]);
+  }
+
+  /** A folder, or one zip: read as an archive, or why it is not an app. */
+  async function onImportFiles(given: FolderFile[] | Promise<FolderFile[]>) {
+    setError(null);
+    try {
+      const chosen = await given;
+      if (hasApp && !isWholeApp(chosen)) await addFiles(chosen);
+      else await onImportArchive(await folderArchive(chosen));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read the folder.");
+    }
+  }
+
+  /** A zip or tar.gz: its Compose file fills the form and YAML, its files the Files tab. */
   async function onImportArchive(file: File | undefined) {
     if (!token || !file) return;
     setError(null);
@@ -190,7 +256,7 @@ export function StackBuilderPage() {
     try {
       const result = await importStackArchive(token, organizationId, file);
       const parsed = composeToStack(result.compose);
-      setServices(parsed.services);
+      setServices(parsed.services, parsed.page ?? null);
       setYamlWarnings([...result.warnings, ...parsed.warnings]);
       setFiles(filesFromImport(result.files));
       setEnvFiles(result.env_files);
@@ -222,6 +288,45 @@ export function StackBuilderPage() {
     }
     setEnvFiles(envFiles.filter((_, at) => at !== index));
   }
+
+  const orgQuery = useQuery({
+    queryKey: ["organization", organizationId, token],
+    queryFn: () => getOrganization(token!, organizationId),
+    enabled: Boolean(token && organizationId),
+  });
+  const canDeploy = canManageDeployments(orgQuery.data?.current_user_role);
+
+  const containerQuery = useQuery({
+    queryKey: ["container-app", organizationId, containerId, token],
+    queryFn: async () => ({
+      artifact: await getArtifact(token!, organizationId, containerId!),
+      page: await getAppPage(token!, organizationId, containerId!),
+    }),
+    enabled: Boolean(token && organizationId && containerId),
+    // Read once per visit: a refetch would undo what was changed here.
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  useEffect(() => {
+    if (!containerQuery.data) return;
+    const { artifact } = containerQuery.data;
+    const made = containerToStack(artifact, containerQuery.data.page);
+    setName(artifact.name);
+    setDeviceTypeIds(artifact.device_type_ids ?? []);
+    setDescription(artifact.description ?? "");
+    setKept({ ...keptStackSettings(artifact.spec ?? {}), env: made.env });
+    setSecretEnv(made.secretEnv);
+    if (artifact.image_ref && artifact.image_digest)
+      setPinned({ image: artifact.image_ref, digest: artifact.image_digest });
+    const { summary, readme, icon, settings, web } = made.page;
+    // Only what is there: an empty README would win over the README.md of a folder.
+    setCarried({
+      ...(summary ? { summary } : {}),
+      ...(readme ? { readme } : {}),
+      ...(icon ? { icon } : {}),
+    });
+    setServices([made.service], { settings, web });
+  }, [containerQuery.data]);
 
   const importQuery = useQuery({
     queryKey: ["artifact-text", organizationId, importId, token],
@@ -257,7 +362,7 @@ export function StackBuilderPage() {
     if (importQuery.data === undefined) return;
     try {
       const parsed = composeToStack(importQuery.data);
-      setServices(parsed.services);
+      setServices(parsed.services, parsed.page ?? null);
       setYamlWarnings(parsed.warnings);
     } catch {
       setError(
@@ -281,30 +386,32 @@ export function StackBuilderPage() {
     parseTimer.current = setTimeout(() => applyYaml(text), 300);
   }
 
-  /** The services the text holds (also put in the form), or null when it does not parse. */
-  function applyYaml(text: string): StackService[] | null {
+  /** What the text holds (also put in the form), or null when it does not parse. */
+  function applyYaml(text: string): Stack | null {
     try {
       const parsed = composeToStack(text);
-      setServicesState(parsed.services);
+      const stack = { services: parsed.services, page: parsed.page ?? null };
+      setServicesState(stack.services);
+      setPage(stack.page);
       setYamlWarnings(parsed.warnings);
       setYamlError(null);
-      return parsed.services;
+      return stack;
     } catch (err) {
       setYamlError(err instanceof Error ? err.message : "Not a Compose file.");
       return null;
     }
   }
 
-  /** The services to send: on the YAML tab, the text as it is now (not a pending parse). */
-  function currentServices(): StackService[] | null {
-    if (tab !== "yaml") return services;
+  /** The stack to send: on the YAML tab, the text as it is now (not a pending parse). */
+  function currentStack(): Stack | null {
+    if (tab !== "yaml") return { services, page };
     if (parseTimer.current) clearTimeout(parseTimer.current);
     return applyYaml(yamlText);
   }
 
   function selectTab(next: Tab) {
     // Leaving YAML that does not parse would save the services from before the edit.
-    if (tab === "yaml" && next !== "yaml" && !currentServices()) return;
+    if (tab === "yaml" && next !== "yaml" && !currentStack()) return;
     setTab(next);
   }
 
@@ -314,6 +421,12 @@ export function StackBuilderPage() {
         ...new Set((imagesQuery.data?.items ?? []).map((item) => item.image_ref).filter(Boolean)),
       ] as string[],
     [imagesQuery.data],
+  );
+  const checksQuery = useImageChecks(
+    token,
+    organizationId,
+    services.map((service) => service.image),
+    deviceTypeIds,
   );
   const hints = useMemo(() => unknownServiceReferences(services), [services]);
   const bundle = useMemo(() => checkBundle(services, files), [services, files]);
@@ -325,12 +438,19 @@ export function StackBuilderPage() {
     setChecked(null);
   }
 
-  function payload(current: StackService[]): StackSavePayload {
+  function payload(current: Stack): StackSavePayload {
     return {
       name: name.trim(),
       version: version.trim() || undefined,
       project_name: projectName,
-      services: current,
+      services: current.services.map((service) =>
+        pinned && service.image === pinned.image
+          ? { ...service, image_digest: pinned.digest }
+          : service,
+      ),
+      ...(current.page || Object.keys(carried).length
+        ? { page: { ...carried, ...current.page } }
+        : {}),
       ...kept,
       secret_env: secretEnv,
       device_type_ids: deviceTypeIds,
@@ -341,11 +461,14 @@ export function StackBuilderPage() {
 
   // What the editor holds now; a Check whose answer comes after a change is dropped.
   const editorState = useRef("");
-  editorState.current = JSON.stringify([payload(services), tab === "yaml" ? yamlText : null]);
+  editorState.current = JSON.stringify([
+    payload({ services, page }),
+    tab === "yaml" ? yamlText : null,
+  ]);
 
   async function onCheck() {
     if (!token) return;
-    const current = currentServices();
+    const current = currentStack();
     if (!current) return;
     setError(null);
     const sent = JSON.stringify([payload(current), tab === "yaml" ? yamlText : null]);
@@ -355,33 +478,41 @@ export function StackBuilderPage() {
       setServerWarnings(result.warnings);
       setChecked(result.compose);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not check the stack.");
+      setError(err instanceof ApiError ? err.message : "Could not check the app.");
     }
   }
 
-  async function onSave() {
+  // Installed with the form of MeteorHub, which only has the versions shown there.
+  const fromHub = Boolean(newest && hubSlugOf(newest));
+  const hub = useKeepInHub(token, versionsQuery.data?.items[0]?.id);
+
+  async function onSave(deploy: boolean) {
     if (!token) return;
     if (versionProblem) {
       setError(versionProblem);
       return;
     }
-    const current = currentServices();
+    const current = currentStack();
     if (!current) return;
     setError(null);
     setSaving(true);
     try {
       const result = await saveStack(token, organizationId, payload(current));
       setServerWarnings(result.warnings);
+      const notice = await hub.keep(result.artifact.id);
       await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
       navigate(
-        artifactVersionsPath(organizationId, {
-          kind: result.artifact.kind,
-          name: result.artifact.name,
-          version: result.artifact.version,
-        }),
+        deploy && !notice
+          ? installPath(organizationId, result.artifact, searchParams.get("device_id"))
+          : artifactVersionsPath(organizationId, {
+              kind: result.artifact.kind,
+              name: result.artifact.name,
+              version: result.artifact.version,
+            }),
+        { state: { notice } },
       );
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save the stack.");
+      setError(err instanceof ApiError ? err.message : "Could not save the app.");
     } finally {
       setSaving(false);
     }
@@ -396,6 +527,7 @@ export function StackBuilderPage() {
     !saving &&
     !importing &&
     bundle.errors.length === 0 &&
+    (!containerId || containerQuery.isSuccess) &&
     // A new version of a stack waits for its files, so none is dropped.
     (!fromId || Boolean(importId) || filesQuery.isSuccess);
 
@@ -405,12 +537,11 @@ export function StackBuilderPage() {
         <div>
           <p className="text-sm text-muted-foreground">Artifacts</p>
           <h1 className="text-3xl font-semibold tracking-tight">
-            {fromId ? `New version of ${fromQuery.data?.name ?? "stack"}` : "New stack"}
+            {fromId ? `New version of ${fromQuery.data?.name ?? "app"}` : "New app"}
           </h1>
           <p className="mt-2 max-w-3xl text-muted-foreground">
-            Containers that run together on a device. Pick images, set ports and settings, or paste
-            a Compose file in the YAML tab. Services reach each other by name. Saving pins every
-            image and makes a version you deploy like any artifact.
+            One or several containers that run together on a device. Drop a folder, fill in the
+            form, or paste a Compose file. Containers reach each other by name.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -430,12 +561,18 @@ export function StackBuilderPage() {
             onChange={(event) => void onImportArchive(event.target.files?.[0])}
           />
           <Button variant="secondary" asChild>
-            <Link to={`/organizations/${organizationId}/artifacts?kind=docker_compose`}>
-              Back to stacks
-            </Link>
+            <Link to={`/organizations/${organizationId}/artifacts`}>Back to artifacts</Link>
           </Button>
         </div>
       </div>
+
+      {containerId && (
+        <p className="rounded-md border border-border px-3 py-2 text-sm">
+          {containerQuery.isError
+            ? "The app could not be loaded. Reload the page to try again."
+            : "This makes a new, multi-container app. Uninstall the single container from a device before you deploy it there: both would open the same ports. Data in its volumes does not move along."}
+        </p>
+      )}
 
       {envFiles.length > 0 && (
         <div
@@ -518,25 +655,26 @@ export function StackBuilderPage() {
       </div>
 
       <Tabs
-        label="Stack editor"
+        label="App editor"
         active={tab}
         onChange={selectTab}
         tabs={[
-          { id: "files", label: "Upload stack" },
+          { id: "files", label: "Files" },
           { id: "form", label: "Form" },
           { id: "yaml", label: "Compose YAML" },
         ]}
       />
 
-      {tab === "files" && filesLoading && <Loading size="sm" label="Loading the stack's files…" />}
+      {tab === "files" && filesLoading && <Loading size="sm" label="Loading the app's files…" />}
       {tab === "files" && !filesLoading && (
         <StackFilesEditor
           files={files}
           compose={yamlText}
           check={bundle}
           importing={importing}
+          canAdd={hasApp}
           onChange={setFiles}
-          onImport={(archive) => void onImportArchive(archive)}
+          onImport={(chosen) => void onImportFiles(chosen)}
         />
       )}
 
@@ -563,6 +701,9 @@ export function StackBuilderPage() {
                     delete dependsOn[renamed];
                     return { ...item, depends_on: dependsOn };
                   }),
+                  page?.web && page.web.service === service.name
+                    ? { ...page, web: { ...page.web, service: next.name } }
+                    : page,
                 );
               }}
               onRemove={() =>
@@ -575,6 +716,7 @@ export function StackBuilderPage() {
                       delete dependsOn[service.name];
                       return { ...item, depends_on: dependsOn };
                     }),
+                  page?.web && page.web.service === service.name ? { ...page, web: null } : page,
                 )
               }
             />
@@ -586,7 +728,7 @@ export function StackBuilderPage() {
               setServices([...services, { ...NEW_SERVICE, name: nextServiceName(services) }])
             }
           >
-            Add service
+            Add container
           </Button>
         </div>
       )}
@@ -603,7 +745,7 @@ export function StackBuilderPage() {
           />
           <p className="text-xs text-muted-foreground">
             Paste a Compose file or edit this one: the form follows. Images are pinned to digests
-            when you save.
+            when you save. Labels for the settings of the app go under <code>x-meteorcloud</code>.
           </p>
           {yamlError && (
             <p
@@ -616,6 +758,36 @@ export function StackBuilderPage() {
         </div>
       )}
 
+      <ImageChecks
+        checks={checksQuery.data}
+        images={services.map((service) => ({
+          label: service.name,
+          image: service.image,
+          mounted: [
+            ...(service.volumes ?? []),
+            ...(service.binds ?? []),
+            ...(service.files ?? []),
+          ].map((entry) => entry.split(":")[1] ?? ""),
+        }))}
+        onKeepFolder={(index, path) => {
+          // On the YAML tab, the text as it is now: a pending parse is not lost.
+          const current = currentStack();
+          if (!current?.services[index]) return;
+          const taken = current.services
+            .flatMap((service) => service.volumes ?? [])
+            .map((entry) => entry.split(":")[0]);
+          const volume = `${volumeNameFor(path, taken)}:${path}`;
+          setServices(
+            current.services.map((service, at) =>
+              at === index
+                ? { ...service, volumes: [...(service.volumes ?? []), volume] }
+                : service,
+            ),
+            current.page,
+          );
+        }}
+      />
+
       <div
         aria-label="Stack secrets"
         className="space-y-3 rounded-lg border border-border bg-card p-4 shadow-glow"
@@ -623,7 +795,7 @@ export function StackBuilderPage() {
         <div>
           <h2 className="font-medium">Secrets</h2>
           <p className="text-sm text-muted-foreground">
-            Values that are not stored in the stack. Services read them as <code>{"${NAME}"}</code>;
+            Values that are not stored in the app. Containers read them as <code>{"${NAME}"}</code>;
             each deploy asks for them and keeps them encrypted.
           </p>
         </div>
@@ -663,10 +835,10 @@ export function StackBuilderPage() {
                   variant="secondary"
                   onClick={() => {
                     // On the YAML tab, the text as it is now: a pending parse is not lost.
-                    const current = currentServices();
+                    const current = currentStack();
                     if (!current) return;
-                    const moved = moveToSecret(current, candidate);
-                    setServices(moved.services);
+                    const moved = moveToSecret(current.services, candidate);
+                    setServices(moved.services, current.page);
                     addSecret(moved.secret);
                   }}
                 >
@@ -703,7 +875,7 @@ export function StackBuilderPage() {
         </form>
       </div>
 
-      {/* The Upload stack tab lists them itself, next to the files. */}
+      {/* The Files tab lists them itself, next to the files. */}
       {bundle.errors.length > 0 && tab !== "files" && (
         <ul
           aria-label="Stack file problems"
@@ -740,7 +912,7 @@ export function StackBuilderPage() {
 
       {filesQuery.isError && (
         <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
-          The stack's files could not be loaded, so it cannot be saved yet.{" "}
+          The app's files could not be loaded, so it cannot be saved yet.{" "}
           <button type="button" className="underline" onClick={() => void filesQuery.refetch()}>
             Try again
           </button>
@@ -756,7 +928,7 @@ export function StackBuilderPage() {
       {checked && (
         <div className="space-y-2">
           <p className="text-sm font-medium">
-            The stack checks out. This is the file devices get (images pinned on save):
+            The app checks out. This is the file devices get (images pinned on save):
           </p>
           <pre className="max-h-96 overflow-auto rounded-md border border-border bg-field p-3 text-xs">
             {checked}
@@ -764,24 +936,29 @@ export function StackBuilderPage() {
         </div>
       )}
 
+      {hub.field}
+      {fromHub && (
+        <p className="text-sm text-muted-foreground">
+          This app is installed from MeteorHub, so devices get a new version once it is shown there.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button onClick={onSave} disabled={!canSave}>
-          {saving ? "Saving…" : "Save stack"}
+        <Button onClick={() => void onSave(false)} disabled={!canSave}>
+          {saving ? "Saving…" : "Save app"}
         </Button>
+        {canDeploy && !fromHub && (
+          <Button variant="secondary" onClick={() => void onSave(true)} disabled={!canSave}>
+            Save and try on a device
+          </Button>
+        )}
         <Button variant="secondary" onClick={onCheck} disabled={!name.trim() || !services.length}>
           Check
         </Button>
         <Button
           variant="ghost"
-          onClick={() => {
-            const blob = new Blob([yamlText], { type: "application/yaml" });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement("a");
-            link.href = url;
-            link.download = "compose.yaml";
-            link.click();
-            URL.revokeObjectURL(url);
-          }}
+          onClick={() =>
+            saveFile(new File([yamlText], "compose.yaml", { type: "application/yaml" }))
+          }
         >
           Download compose.yaml
         </Button>

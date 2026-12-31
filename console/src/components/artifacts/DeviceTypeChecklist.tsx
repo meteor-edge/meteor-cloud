@@ -20,7 +20,7 @@ export function DeviceTypeChecklist({
 
   return (
     <fieldset disabled={disabled}>
-      <legend className="text-sm font-medium">Device types</legend>
+      <legend className="text-sm font-medium">Which device types is it for?</legend>
       {deviceTypes.length === 0 ? (
         <p className="mt-1 text-sm text-muted-foreground">
           No device types yet. The artifact will be for any device.
@@ -41,8 +41,8 @@ export function DeviceTypeChecklist({
       )}
       <p className="mt-1 text-xs text-muted-foreground">
         {selected.length === 0
-          ? "None selected: any device (not hardware-specific)."
-          : `For ${selected.length} device type${selected.length === 1 ? "" : "s"}. One image can fit several boards.`}
+          ? "None selected: it can be deployed to any device."
+          : `Only devices of ${selected.length === 1 ? "this type" : `these ${selected.length} types`} can get it.`}
       </p>
     </fieldset>
   );

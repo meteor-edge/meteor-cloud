@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.deploy_helpers import (
-    UNIT,  # noqa: E402
     deploy,
     make_artifact,
 )
@@ -26,7 +25,7 @@ def _setup(client: TestClient, db_session: Session):
         json={"name": "Bootstrap"},
     ).json()["token"]
     artifact = make_artifact(
-        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"unit_name": "camera-agent.service"}
+        client, org.id, headers, name="camera-agent", version="1.2.0", kind="docker_compose"
     )
     return org, headers, token, artifact, artifact
 
@@ -50,7 +49,6 @@ def test_assigned_device_can_download_desired_artifact(client: TestClient, db_se
         headers=device_headers,
     )
     assert download.status_code == 200, download.text
-    assert download.content == UNIT
     assert download.headers["x-checksum-sha256"] == artifact["checksum_sha256"]
     assert hashlib.sha256(download.content).hexdigest() == artifact["checksum_sha256"]
 
@@ -60,7 +58,7 @@ def test_assigned_device_can_download_desired_artifact(client: TestClient, db_se
         headers=headers,
     )
     assert operator.status_code == 200
-    assert operator.content == UNIT
+    assert operator.content == download.content
 
 
 def test_other_device_cannot_download_same_org_artifact(client: TestClient, db_session: Session) -> None:
@@ -122,13 +120,13 @@ def test_older_agents_and_unsupported_storage_are_streamed(
     # Storage that cannot presign (filesystem, private MinIO endpoint): stream.
     streamed = client.get(url, headers={**device_headers, "X-Meteorcli-Redirect": "1"}, follow_redirects=False)
     assert streamed.status_code == 200
-    assert streamed.content == UNIT
+    assert hashlib.sha256(streamed.content).hexdigest() == artifact["checksum_sha256"]
 
     # An agent that does not say it can follow redirects: stream, even when storage could presign.
     object_storage.presign_base = "https://bucket.example.com"
     older = client.get(url, headers=device_headers, follow_redirects=False)
     assert older.status_code == 200
-    assert older.content == UNIT
+    assert older.content == streamed.content
 
 
 def test_redirect_can_be_switched_off(

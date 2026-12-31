@@ -5,11 +5,20 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.artifacts.models import Artifact, artifact_device_types
+from app.devices.models import Device
+
+
+def _fits(device_type_id: uuid.UUID | None) -> ColumnElement[bool]:
+    """A version for named device types fits only those types; one for none fits every device."""
+    typed = select(artifact_device_types.c.artifact_id).where(artifact_device_types.c.artifact_id == Artifact.id)
+    if device_type_id is None:
+        return ~typed.exists()
+    return or_(~typed.exists(), typed.where(artifact_device_types.c.device_type_id == device_type_id).exists())
 
 
 class ArtifactRepository:
@@ -149,6 +158,7 @@ class ArtifactRepository:
         organization_id: uuid.UUID,
         kind: ArtifactKind | None = None,
         device_type_id: uuid.UUID | None = None,
+        device: Device | None = None,
         search: str | None = None,
         name: str | None = None,
         page: int = 1,
@@ -159,7 +169,8 @@ class ArtifactRepository:
         The latest version is the newest upload. Packages are ordered by their latest upload,
         newest first. Filters apply to versions before grouping, so a device type filter counts
         only the versions for that device type; the last number counts every version of the
-        artifact (what deleting it removes). Name search is a case-insensitive LIKE; ``name`` is an
+        artifact (what deleting it removes). ``device`` counts
+        the versions its type can run. Name search is a case-insensitive LIKE; ``name`` is an
         exact, case-insensitive match (one artifact).
         """
         package = (Artifact.kind, func.lower(Artifact.name))
@@ -181,6 +192,8 @@ class ArtifactRepository:
                 )
                 .exists()
             )
+        if device is not None:
+            ranked = ranked.where(_fits(device.device_type_id))
         if search:
             ranked = ranked.where(func.lower(Artifact.name).like(f"%{search.lower()}%"))
         if name:
@@ -224,14 +237,8 @@ class ArtifactRepository:
             func.lower(Artifact.name) == artifact.name.lower(),
             Artifact.hub_app.is_(None),
         )
-        typed = select(artifact_device_types.c.artifact_id).where(
-            artifact_device_types.c.artifact_id == Artifact.id
-        )
-        fits = ~typed.exists()
-        if device_type_id is not None:
-            fits = or_(fits, typed.where(artifact_device_types.c.device_type_id == device_type_id).exists())
-        statement = statement.where(fits).order_by(Artifact.created_at.desc(), Artifact.id.asc()).limit(1)
-        return self.session.scalar(statement)
+        statement = statement.where(_fits(device_type_id)).order_by(Artifact.created_at.desc(), Artifact.id.asc())
+        return self.session.scalar(statement.limit(1))
 
     def others_share_content(self, artifact: Artifact) -> bool:
         """Whether another artifact (a version made with a changed spec) uses this one's stored object."""

@@ -36,6 +36,12 @@ from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.core.models import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.devices.models import DeviceType
 
+# Metadata of an artifact in MeteorHub's organization (app/hub/home.py): the hub app it is a version of.
+# It has parts only the hub's install fills in, so it is installed from there and not deployed by itself.
+HUB_SLUG = "hub_slug"
+# On an artifact MeteorCloud added there: the version of the app it holds.
+HUB_SHIPPED = "hub_shipped"
+
 
 class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "artifacts"
@@ -82,6 +88,10 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Install defaults for kinds in app.artifacts.kinds.SPEC_MODELS; None until one is given.
     # Like the content, it does not change after creation: a change is a new version.
     spec: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+    # What people read and fill in: README, icon, labelled settings (app.artifacts.app_page). Not
+    # content, so it can change. Loaded only where it is used: a list does not need every README.
+    app_page: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
 
     # source "file": the stored bytes.
     file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -12,9 +12,9 @@ from tests.test_deployments import _register_device, _setup_release
 def test_filters_by_artifact_and_device_and_shows_previous(client: TestClient, db_session: Session) -> None:
     org, headers, token, first = _setup_release(client, db_session)
     second = make_artifact(
-        client, org.id, headers, name="camera-agent", version="1.3.0", spec={"unit_name": "camera-agent.service"}
+        client, org.id, headers, name="camera-agent", version="1.3.0", spec={"container_name": "camera-agent"}
     )
-    other = make_artifact(client, org.id, headers, name="thermo", version="0.1.0", spec={"unit_name": "thermo.service"})
+    other = make_artifact(client, org.id, headers, name="thermo", version="0.1.0", spec={"container_name": "thermo"})
     kiosk = _register_device(client, token, name="kiosk", mac="aa:bb:cc:dd:20:01")
     lobby = _register_device(client, token, name="lobby", mac="aa:bb:cc:dd:20:02")
     base = f"/api/v1/organizations/{org.id}/deployments"

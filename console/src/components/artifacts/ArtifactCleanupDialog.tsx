@@ -10,6 +10,7 @@ import { Loading } from "@/components/ui/loading";
 const KEEP_REASONS: Record<string, string> = {
   deployed: "deployed (kept for history and rollbacks)",
   published: "shown in Meteor Imager",
+  in_hub: "shown in MeteorHub",
 };
 
 type Props = {

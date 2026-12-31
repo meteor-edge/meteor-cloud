@@ -11,6 +11,7 @@ from app.artifacts.repository import ArtifactRepository
 from app.core.config import get_settings
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_org_with_owner, create_user
+from tests.mender_files import mender_artifact
 from tests.storage import InMemoryObjectStorage
 
 IMAGE = b"meteor-os-image-bytes" * 100
@@ -68,7 +69,7 @@ def test_upload_list_download_and_delete_os_image(
         headers=headers,
     ).json()
     assert listed["total"] == 1
-    assert client.get(f"/api/v1/organizations/{org.id}/artifacts?kind=systemd", headers=headers).json()["total"] == 0
+    assert client.get(f"/api/v1/organizations/{org.id}/artifacts?kind=os_update", headers=headers).json()["total"] == 0
 
     type_detail = client.get(f"/api/v1/organizations/{org.id}/device-types/{device_type['id']}", headers=headers)
     assert type_detail.json()["artifact_count"] == 1
@@ -100,9 +101,9 @@ def test_duplicate_version_rejected_but_other_device_type_allowed(client: TestCl
     assert _upload(client, org.id, headers, device_type_id=rpi4["id"], version="1.2").status_code == 201
 
     # Organization-wide artifacts (no device type) are unique as well.
-    unit = b"[Service]\nExecStart=/bin/true\n"
-    assert _upload(client, org.id, headers, kind="systemd", content=unit).status_code == 201
-    assert _upload(client, org.id, headers, kind="systemd", content=unit).status_code == 409
+    spec, update = '{"artifact_name": "os-1.1"}', mender_artifact("os-1.1")
+    assert _upload(client, org.id, headers, kind="os_update", spec=spec, content=update).status_code == 201
+    assert _upload(client, org.id, headers, kind="os_update", spec=spec, content=update).status_code == 409
 
     # Name and version uniqueness ignore case (DB unique index uses lower()).
     assert _upload(client, org.id, headers, name="Case OS", version="2.0").status_code == 201

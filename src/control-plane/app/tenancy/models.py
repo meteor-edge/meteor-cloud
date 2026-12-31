@@ -5,7 +5,7 @@ from __future__ import annotations
 import enum
 import uuid
 
-from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, Index, String, Text, UniqueConstraint, false, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -31,6 +31,7 @@ class Organization(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("slug", name="organizations_slug_key"),
         Index("ix_organizations_slug", "slug"),
+        Index("uq_organizations_hub_home", "is_hub_home", unique=True, postgresql_where=text("is_hub_home")),
     )
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -41,6 +42,8 @@ class Organization(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    # The one organization whose artifacts MeteorHub offers (app/hub/home.py).
+    is_hub_home: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
 
 
 class OrganizationPreviousSlug(Base):

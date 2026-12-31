@@ -19,11 +19,9 @@ from tests.deploy_helpers import current_deployment, make_artifact
 from tests.metrics_helpers import sample
 from tests.test_mqtt_commands import RecordingPublisher
 
-UNIT = b"[Unit]\nDescription=Camera\n[Service]\nExecStart=/bin/true\n"
-
 
 def _setup_release(client: TestClient, db_session: Session):
-    """An org with a registration token and a systemd artifact version to deploy."""
+    """An org with a registration token and an artifact version to deploy."""
     owner = create_user(db_session, email="owner@example.com")
     org, _ = create_org_with_owner(db_session, owner)
     headers = auth_header(client, "owner@example.com")
@@ -33,7 +31,7 @@ def _setup_release(client: TestClient, db_session: Session):
         json={"name": "Bootstrap"},
     ).json()["token"]
     release = make_artifact(
-        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"unit_name": "camera-agent.service"}
+        client, org.id, headers, name="camera-agent", version="1.2.0", spec={"container_name": "camera-agent"}
     )
     return org, headers, token, release
 
@@ -127,7 +125,7 @@ def test_agent_report_marks_deployment_succeeded(client: TestClient, db_session:
         json={
             "software_report": [
                 {
-                    "workload_key": "camera-agent.service",
+                    "workload_key": "camera-agent",
                     "installed_deployment_id": current_deployment(client, reg["device_token"]),
                     "installed_version": release["version"],
                     "health": "healthy",
@@ -153,7 +151,7 @@ def test_agent_report_marks_deployment_succeeded(client: TestClient, db_session:
 def test_cancel_restores_previous_desired(client: TestClient, db_session: Session) -> None:
     org, headers, token, release = _setup_release(client, db_session)
     release2 = make_artifact(
-        client, org.id, headers, name="camera-agent", version="2.0.0", spec={"unit_name": "camera-agent.service"}
+        client, org.id, headers, name="camera-agent", version="2.0.0", spec={"container_name": "camera-agent"}
     )
 
     reg = _register_device(client, token, name="edge-01", mac="aa:bb:cc:dd:ee:01")
@@ -170,7 +168,7 @@ def test_cancel_restores_previous_desired(client: TestClient, db_session: Sessio
         json={
             "software_report": [
                 {
-                    "workload_key": "camera-agent.service",
+                    "workload_key": "camera-agent",
                     "installed_deployment_id": current_deployment(client, reg["device_token"]),
                     "health": "healthy",
                     "sync_status": "in_sync",
@@ -368,7 +366,7 @@ def test_deploy_records_provider_native(client: TestClient, db_session: Session)
 
 def _report(client: TestClient, reg: dict, release: dict, *, health: str, last_error: str | None = None) -> None:
     item = {
-        "workload_key": "camera-agent.service",
+        "workload_key": "camera-agent",
         "installed_deployment_id": current_deployment(client, reg["device_token"]),
         "installed_version": release["version"],
         "health": health,
@@ -402,13 +400,13 @@ def test_deploy_detail_shows_runtime_health(client: TestClient, db_session: Sess
     assert row["endpoint_availability"] is None  # this Deploy created no URL
 
     # The unit dies after a good install: install stays succeeded, health says unhealthy.
-    _report(client, reg, release, health="unhealthy", last_error="systemd unit camera-agent.service is not active")
+    _report(client, reg, release, health="unhealthy", last_error="container camera-agent is not running")
     body = client.get(detail_url, headers=headers).json()
     assert body["status"] == "completed"
     assert body["counts"]["succeeded"] == 1
     assert body["devices"][0]["status"] == "succeeded"
     assert body["devices"][0]["health"] == "unhealthy"
-    assert body["devices"][0]["last_error"] == "systemd unit camera-agent.service is not active"
+    assert body["devices"][0]["last_error"] == "container camera-agent is not running"
 
 
 def test_deploy_detail_shows_endpoint_availability(client: TestClient, db_session: Session) -> None:
@@ -595,7 +593,7 @@ def test_rollback_while_paused_only_targets_activated(client: TestClient, db_ses
         _report(client, reg, release, health="healthy")
 
     release2 = make_artifact(
-        client, org.id, headers, name="camera-agent", version="3.0.0", spec={"unit_name": "camera-agent.service"}
+        client, org.id, headers, name="camera-agent", version="3.0.0", spec={"container_name": "camera-agent"}
     )
     body = _phased(client, org, headers, release2, device_ids, failure_threshold_percent=10)
     canary = next(reg for reg in regs if reg["device_id"] == body["rollout"]["activated_device_ids"][0])
@@ -625,7 +623,7 @@ def test_retry_failed_keeps_paused_deploy_paused(client: TestClient, db_session:
         headers={"Authorization": f"Bearer {canary['device_token']}"},
         json={
             "software_report": [
-                {"workload_key": "camera-agent.service", "sync_status": "failed", "health": "unhealthy"}
+                {"workload_key": "camera-agent", "sync_status": "failed", "health": "unhealthy"}
             ]
         },
     )

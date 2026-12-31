@@ -1,7 +1,9 @@
-"""MeteorHub apps published by platform admins, next to the apps shipped in ``catalog/``.
+"""MeteorHub apps that platform admins ticked, next to the apps shipped in ``catalog/``.
 
 A published app is the same folder as a shipped one (``app.toml``, ``README.md``,
-``LICENSE.md``, ``icon.svg``, ``files/``), kept packed in PostgreSQL (``hub_published_apps``).
+``LICENSE.md``, ``icon.svg``, ``files/``), written from its artifact (from_artifact.py) and kept
+packed in PostgreSQL (``hub_published_apps``). README, summary and icon are read from the artifact's
+app page, so a correction there shows at once.
 It passes the same checks as the shipped catalog, plus a few more: it may not take a shipped
 app's broker login, may need only the shipped helper apps, and may not use images built with MeteorCloud.
 Under a shipped app's name it is a newer version of that app and replaces it, until
@@ -17,12 +19,14 @@ import re
 import shutil
 import tempfile
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
+from app.artifacts.app_page import AppPage
+from app.artifacts.models import Artifact
 from app.hub.archive import read_archive, write_files
 from app.hub.catalog import PLATFORM_PREFIX, CatalogError, HubApp, _read_app, app_folder, catalog, check_app
 from app.hub.models import HubPublishedApp
@@ -39,9 +43,16 @@ def _cache() -> Path:
     return _cache_dir
 
 
-def version_key(version: str) -> tuple[tuple[int, int | str], ...]:
-    """Order of hub versions ("2.5.13-1" < "2.5.13-2" < "2.10.0-1"): numbers as numbers."""
-    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in re.split(r"[.+_-]", version))
+def version_key(version: str) -> tuple[tuple[tuple[int, int | str], ...], ...]:
+    """Order of hub versions: numbers as numbers, the app's own version before the revision after "-",
+    and "rc1" before the release ("2.5-rc1-1" < "2.5-1" < "2.5-2" < "2.5.1-1" < "2.10-1")."""
+
+    def key(text: str) -> tuple[tuple[int, int | str], ...]:
+        parts = re.findall(r"\d+|[a-z]+", text.lower())
+        return (*((2, int(part)) if part.isdigit() else (0, part) for part in parts), (1, 0))
+
+    upstream, _, revision = version.partition("-")
+    return key(upstream), key(revision)
 
 
 def manifest_of(files: dict[str, bytes]) -> dict:
@@ -134,6 +145,21 @@ class Entry:
     folder: Path
     listed: bool
     published: bool
+    # The app page of its artifact, when that is this version.
+    page: AppPage | None = None
+
+    @property
+    def summary(self) -> str:
+        return (self.page.summary if self.page else "") or self.app.summary
+
+    @property
+    def readme(self) -> str:
+        return (self.page.readme if self.page else "") or (self.folder / "README.md").read_text(encoding="utf-8")
+
+    @property
+    def icon(self) -> bytes:
+        icon = self.page.icon if self.page else None
+        return icon.encode() if icon else (self.folder / "icon.svg").read_bytes()
 
 
 class HubCatalog:
@@ -148,6 +174,11 @@ class HubCatalog:
         )
         for row in rows:
             builtin = self.entries.get(row.slug)
+            if builtin is not None:
+                # Unticked by a platform admin. The helpers stay: other apps need them.
+                self.entries[row.slug] = replace(builtin, listed=row.listed or builtin.app.hidden)
+            if row.checksum_sha256 is None:
+                continue
             if builtin is not None and version_key(builtin.app.version) >= version_key(row.version):
                 continue  # MeteorCloud ships this version or a newer one by now
             try:
@@ -157,6 +188,18 @@ class HubCatalog:
             if builtin is not None and (builtin.app.hidden or _bus_user(builtin.app) != _bus_user(app)):
                 continue  # published before MeteorCloud took the name for another app
             self.entries[row.slug] = Entry(app, folder, row.listed, True)
+        self._read_pages(session)
+
+    def _read_pages(self, session: Session) -> None:
+        pages = session.execute(
+            select(HubPublishedApp.slug, HubPublishedApp.version, Artifact.app_page).join(
+                Artifact, Artifact.id == HubPublishedApp.artifact_id
+            )
+        )
+        for slug, version, page in pages:
+            entry = self.entries.get(slug)
+            if entry is not None and entry.app.version == version:
+                self.entries[slug] = replace(entry, page=AppPage.model_validate(page or {}))
 
     @property
     def apps(self) -> dict[str, HubApp]:
@@ -169,13 +212,14 @@ class HubCatalog:
 def _cached(row: HubPublishedApp) -> tuple[HubApp, Path]:
     """The row's app, unpacked once per process into a folder named by its checksum."""
     cache = _cache()
+    assert row.checksum_sha256 is not None
     root = cache / row.checksum_sha256
     folder = root / row.slug
     app = _parsed.get(row.checksum_sha256)
     if app is not None and folder.is_dir():
         return app, folder
     if not folder.is_dir():
-        if hashlib.sha256(row.archive).hexdigest() != row.checksum_sha256:
+        if row.archive is None or hashlib.sha256(row.archive).hexdigest() != row.checksum_sha256:
             raise CatalogError(f"{row.slug}: stored archive does not match its checksum")
         scratch = Path(tempfile.mkdtemp(dir=cache))
         try:

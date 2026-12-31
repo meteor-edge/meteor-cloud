@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.endpoints.validation import render_device_hostname
 from tests.conftest import app_address, device_public_id
-from tests.test_deployment_rollback import _deploy, _systemd_release
+from tests.test_deployment_rollback import _camera_release, _deploy
 from tests.test_deployments import _docker_web_release, _register_device, _report, _setup_release
 
 
@@ -124,7 +124,7 @@ def test_rollback_skips_earlier_deploys_that_failed(client: TestClient, db_sessi
     device = _register_device(client, token, name="rb-failed-first", mac="aa:bb:cc:dd:74:01")
     attempt = _deploy(client, org.id, headers, v1, [device["device_id"]])
     item = {
-        "workload_key": "camera-agent.service",
+        "workload_key": "camera-agent",
         "installed_deployment_id": None,
         "installed_version": None,
         "health": "unhealthy",
@@ -140,7 +140,7 @@ def test_rollback_skips_earlier_deploys_that_failed(client: TestClient, db_sessi
     shown = client.get(f"/api/v1/organizations/{org.id}/deployments/{attempt['id']}", headers=headers).json()
     assert shown["devices"][0]["status"] == "failed"
 
-    v2 = _systemd_release(client, org.id, headers, "2.0.0")
+    v2 = _camera_release(client, org.id, headers, "2.0.0")
     second = _deploy(client, org.id, headers, v2, [device["device_id"]])
     assert second["has_previous"] is False
     _report(client, device, v2, health="unhealthy", last_error="crash")
@@ -149,7 +149,7 @@ def test_rollback_skips_earlier_deploys_that_failed(client: TestClient, db_sessi
     assert "Uninstall" in rolled.json()["error"]["message"]
 
     # v2 did install, so v3 can go back to it.
-    v3 = _systemd_release(client, org.id, headers, "3.0.0")
+    v3 = _camera_release(client, org.id, headers, "3.0.0")
     third = _deploy(client, org.id, headers, v3, [device["device_id"]])
     assert third["has_previous"] is True
 

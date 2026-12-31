@@ -1,6 +1,6 @@
 # MeteorHub catalog
 
-Each folder is one app that users install from MeteorHub. The control plane loads and checks all of them at start (`app/hub/catalog.py`), so a fresh stack shows every app with no seed step, and a broken app fails CI and start-up instead of an install.
+Each folder is one app that users install from MeteorHub. The control plane loads and checks all of them at start (`app/hub/catalog.py`), so a fresh stack shows every app with no seed step (they are also added as artifacts to the organization meteor-edge, `app/hub/home.py`), and a broken app fails CI and start-up instead of an install.
 
 ```
 <slug>/

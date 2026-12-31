@@ -1,4 +1,4 @@
-"""Stage 9c: rollouts of systemd and docker compose apps, phase sizing, max_concurrent, concurrent sweeps.
+"""Stage 9c: rollouts of docker compose apps, phase sizing, max_concurrent, concurrent sweeps.
 
 Runs on the stage 9b fleet (devices 3-5).
 """
@@ -8,7 +8,6 @@ from __future__ import annotations
 import time
 
 from e2e.suite.framework import check, expect, wait_for
-from e2e.suite.s3_artifacts import upload_artifact
 from e2e.suite.s9b_rollouts import (
     FLEET,
     create_deploy,
@@ -22,21 +21,8 @@ from e2e.suite.s9b_rollouts import (
 )
 
 STAGE = "9c rollout kinds"
-UNIT = "e2e-fleet-unit.service"
-UNIT_VERSION_FILE = "/run/e2e-fleet-unit.version"
 COMPOSE_PROJECT = "e2e-fleet-compose"
 COMPOSE_PORT = 8082
-
-UNIT_TEMPLATE = """[Unit]
-Description=MeteorCloud E2E fleet unit {version}
-
-[Service]
-ExecStart=/bin/sh -c 'echo {run_id}-{version} > {version_file}; exec sleep infinity'
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-"""
 
 # A stack: the control plane writes the Compose file. $$ is a literal $ for the container's shell.
 COMPOSE_COMMAND = ["sh", "-c", 'mkdir -p /www && echo "$$RUN_ID-$$VERSION" > /www/index.html && exec httpd -f -p 8080 -h /www']
@@ -44,14 +30,6 @@ COMPOSE_COMMAND = ["sh", "-c", 'mkdir -p /www && echo "$$RUN_ID-$$VERSION" > /ww
 
 def activation_times(deployment: dict) -> list:
     return sorted(parse_time(row["activated_at"]) for row in rows(deployment).values())
-
-
-def systemd_release(ctx, version: str) -> dict:
-    unit = UNIT_TEMPLATE.format(version=version, run_id=ctx.run_id, version_file=UNIT_VERSION_FILE)
-    artifact = upload_artifact(ctx, name=f"e2e-fleet-unit-{ctx.run_id}", version=version, kind="systemd",
-                               filename=UNIT, data=unit.encode(), content_type="text/plain",
-                               spec={"unit_name": UNIT})
-    return artifact
 
 
 def compose_release(ctx, version: str) -> dict:
@@ -71,22 +49,16 @@ def compose_release(ctx, version: str) -> dict:
     return saved["artifact"]
 
 
-def unit_state(ctx, index: int) -> str:
-    result = ctx.sh(ctx.device(index), f"systemctl is-active {UNIT}; cat {UNIT_VERSION_FILE} 2>/dev/null",
-                    check=False)
-    return " ".join(result.stdout.split())
-
-
 def compose_body(ctx, index: int) -> str:
     result = ctx.sh(ctx.device(index), f"curl -fsS --max-time 5 http://127.0.0.1:{COMPOSE_PORT}/", check=False)
     return result.stdout.strip() if result.ok else ""
 
 
-@check("rollout.systemd_percent_waves", STAGE,
-       "A systemd unit rolls out in three percent phases (10% / 50% / 100% of 3 = 1, 2, 3 devices)",
+@check("rollout.compose_percent_waves", STAGE,
+       "A compose app rolls out in three percent phases (10% / 50% / 100% of 3 = 1, 2, 3 devices)",
        needs=("rollout.fleet_onboard",))
-def systemd_percent_waves(ctx):
-    release = systemd_release(ctx, "1")
+def compose_percent_waves(ctx):
+    release = compose_release(ctx, "1")
     created = create_deploy(ctx, release, {
         "strategy": "phased", "phases": [{"percent": 10}, {"percent": 50}, {"percent": 100}],
         "pending_timeout_seconds": 900,
@@ -97,27 +69,27 @@ def systemd_percent_waves(ctx):
     expect(done["rollout"]["state"]["current_phase"] == 2, f"state {done['rollout']['state']}")
     times = activation_times(done)
     expect(times[0] < times[1] < times[2], f"devices were not activated one wave at a time: {times}")
-    expected = f"active {ctx.run_id}-1"
-    units = wait_for(lambda: (s := {ctx.data["devices"][i]["name"]: unit_state(ctx, i) for i in FLEET})
-                     and all(v == expected for v in s.values()) and s,
-                     timeout=120, what=f"{UNIT} active with version 1 on every device")
-    return {"deployment_id": created["id"], "activated_at": [t.isoformat() for t in times], "units": units}
+    expected = f"{ctx.run_id}-1"
+    bodies = wait_for(lambda: (s := {ctx.data["devices"][i]["name"]: compose_body(ctx, i) for i in FLEET})
+                      and all(v == expected for v in s.values()) and s,
+                      timeout=180, what="version 1 of the compose app on every device")
+    return {"deployment_id": created["id"], "activated_at": [t.isoformat() for t in times], "responses": bodies}
 
 
-@check("rollout.systemd_update", STAGE, "Updating the systemd unit with a phased canary replaces it everywhere",
-       needs=("rollout.systemd_percent_waves",))
-def systemd_update(ctx):
-    release = systemd_release(ctx, "2")
+@check("rollout.compose_update", STAGE, "Updating the compose app with a phased canary replaces it everywhere",
+       needs=("rollout.compose_percent_waves",))
+def compose_update(ctx):
+    release = compose_release(ctx, "2")
     created = create_deploy(ctx, release, {
         "strategy": "phased", "phases": [{"count": 1}, {"percent": 100, "delay_seconds": 20}],
         "failure_threshold_percent": 0, "pending_timeout_seconds": 900,
     })
     done = wait_status(ctx, created["id"], "completed", timeout=600)
-    expected = f"active {ctx.run_id}-2"
-    units = wait_for(lambda: (s := {ctx.data["devices"][i]["name"]: unit_state(ctx, i) for i in FLEET})
-                     and all(v == expected for v in s.values()) and s,
-                     timeout=120, what=f"{UNIT} version 2 on every device")
-    return {"deployment_id": created["id"], "counts": done["counts"], "units": units}
+    expected = f"{ctx.run_id}-2"
+    bodies = wait_for(lambda: (s := {ctx.data["devices"][i]["name"]: compose_body(ctx, i) for i in FLEET})
+                      and all(v == expected for v in s.values()) and s,
+                      timeout=180, what="version 2 of the compose app on every device")
+    return {"deployment_id": created["id"], "counts": done["counts"], "responses": bodies}
 
 
 @check("rollout.max_concurrent", STAGE, "max_concurrent 1 installs one device at a time",
@@ -149,9 +121,9 @@ def max_concurrent(ctx):
 
 @check("rollout.compose_empty_phase_skipped", STAGE,
        "A compose app rolls out; a phase that adds no devices is skipped with its 30-minute delay",
-       needs=("rollout.fleet_onboard",))
+       needs=("rollout.compose_update",))
 def compose_empty_phase(ctx):
-    release = compose_release(ctx, "1")
+    release = compose_release(ctx, "3")
     started = time.monotonic()
     # 10% of 3 devices is 1, the canary's size: that phase and its 1800 s delay are skipped.
     created = create_deploy(ctx, release, {
@@ -163,7 +135,7 @@ def compose_empty_phase(ctx):
     elapsed = time.monotonic() - started
     expect(elapsed < 1800, f"took {elapsed:.0f}s: the empty phase's delay was not skipped")
     expect(done["rollout"]["state"]["current_phase"] == 2, f"state {done['rollout']['state']}")
-    expected = f"{ctx.run_id}-1"
+    expected = f"{ctx.run_id}-3"
     bodies = wait_for(lambda: (s := {ctx.data["devices"][i]["name"]: compose_body(ctx, i) for i in FLEET})
                       and all(v == expected for v in s.values()) and s,
                       timeout=180, what="the compose app on every device")

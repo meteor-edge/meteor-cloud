@@ -1,7 +1,7 @@
 # Deployments
 
 A **Deploy** sends an [artifact](artifacts.md) version to selected devices (or groups /
-types). Docker, Compose and systemd artifacts can be deployed; the artifact's install
+types). Containers, stacks and OS updates can be deployed; the artifact's install
 **spec** is the default, and a Deploy can change settings such as ports or env for this
 rollout with **overrides** (never the image or file itself: that is a new artifact
 version). MeteorCloud always records the Deploy (history + per-device progress). Who
@@ -12,12 +12,12 @@ the Deploy when it is created (`spec` in the response) and never change afterwar
 rollback goes back to the previous Deploy, with its version, settings and secrets.
 
 With the default **native** provider, MeteorCloud writes **desired** software on
-each target and agents apply it (`systemd`, `docker`, `docker_compose`, and
+each target and agents apply it (`docker`, `docker_compose`, and
 `os_update` for A/B OS updates — see [installing on devices](artifacts.md#installing-on-devices) and
 [OS updates](os-updates.md)). Optional MQTT `sync_desired` wakes them to poll sooner.
 Desired software is signed per organization and verified on the device ([Signed updates](signed-updates.md)).
 Devices that reported they lack the runtime for the kind (e.g.
-`capabilities.systemd: false`) are marked **skipped**, and so are devices that
+`capabilities.docker: false`) are marked **skipped**, and so are devices that
 [already run this version with these settings](#already-installed-devices). Rollout may be
 `immediate`, `batched` (`batch_size`, optional `delay_seconds`) or `phased`
 (canary and percentage phases with a soak time and a failure budget, see
@@ -32,8 +32,7 @@ device’s current desired software. The agent verifies `X-Checksum-SHA256`.
 
 ## Deploy software to a device
 
-1. The software must be an [artifact](artifacts.md) first: a Docker image, a stack or a systemd
-   unit, under **Software → Artifacts**.
+1. The software must be an [artifact](artifacts.md) first: an app (one or several containers), under **Software → Artifacts**.
 2. Click **Deploy** on the artifact version, or open **Deployments → Deploy** and choose it.
 3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in. Docker and Compose apps get SDK credentials automatically (`METEORCLOUD_*` and a token file). Stream limits are set [with the API](../data-plane/applications.md#permissions).
 4. **Targets**: devices or groups.
@@ -94,7 +93,7 @@ stored encrypted for this Deploy and fetched by the device when it starts the co
 stack; a stack's `secret_env` names are required (`422 secrets_missing` names the ones not
 given), and a device whose agent does not list `compose_secrets` is skipped for it;
 they are never returned (`secret_names` lists the names). `secrets_from_deployment_id` reuses
-the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them.
+the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them, and `drop_secrets` names the ones to leave out.
 
 Responses also carry `rolled_back` (a rollback was made from this Deploy, so resume and retry
 are refused) and `has_previous` (a device that received it has an earlier working Deploy, so a
@@ -120,7 +119,9 @@ Devices beyond the batch stay **queued** until the current batch is terminal.
 Phased example: see [Phased body](#phased-body).
 
 At least one of `device_ids`, `group_ids`, or `device_type_ids` is required.
-Disabled devices are skipped. Empty expansion after filters returns `422`.
+Disabled devices are skipped, and so are devices whose type the artifact is not for
+([device types](artifacts.md)); when that is all of them the answer is `422 device_type_mismatch`.
+A rollback does not check the types. Empty expansion after filters returns `422`.
 
 Responses include `provider` (e.g. `native`) and optional `provider_ref` (vendor id).
 
@@ -262,9 +263,9 @@ timed out (or failed) ends as **failed**.
   that were activated (received the new version). Queued devices are left alone.
   Once a Deploy is rolled back, **Resume** and **Retry failed** on it return
   `409 deployment_rolled_back`, so they cannot write the version again.
-- Rollback is per **workload** (systemd `unit_name`, container `container_name`,
+- Rollback is per **workload** (container `container_name`,
   Compose `project_name`): rolling back a Compose Deploy only touches that
-  Compose app, never a systemd unit or another container on the same device.
+  Compose app, never another app on the same device.
 - Each device goes back to **its own** last working Deploy before this one
   (following `previous_deployment_id` on its rows): the same artifact version,
   settings and secrets. Earlier Deploys that failed, were cancelled or timed out
@@ -286,6 +287,11 @@ timed out (or failed) ends as **failed**.
   container `web` and a Compose project `web`): `409 workload_kind_mismatch`.
   Use a different unit, container or project name (an override).
 
+- `?device_id=` on `rollback`, `rollback-preview`, `uninstall` and `uninstall-preview` acts on that one
+  device; its other devices keep the Deploy, which can still be resumed, retried or rolled back. The
+  device page uses it. **Retry failed** and a rollback of the whole Deploy leave out devices that got a
+  later Deploy of the software, or had it uninstalled (`409 deployment_replaced` when none is left).
+
 ### Uninstall
 
 **Uninstall** (`deployment.uninstall`: owners and admins; developers can deploy and roll back but
@@ -305,8 +311,8 @@ not uninstall) removes a Deploy's software from its devices for good.
 - Each device's desired software is cleared and a `workload_uninstall` action is queued in the same
   transaction, so the device never sees the workload as desired again. The device stops it and
   removes what MeteorCloud deployed: the container (label `meteorcloud.workload`) or the Compose
-  project (`compose down --remove-orphans`) and its directory with the env files, or the systemd
-  unit; then each image those containers ran that no other container uses, its application token,
+  project (`compose down --remove-orphans`) and its directory with the env files, or the
+  systemd unit of an [old service](artifacts.md#systemd-services); then each image those containers ran that no other container uses, its application token,
   and its cached download. Bind-mounted host paths are never touched.
 - An order that reaches a device after a newer Deploy of the workload was applied there leaves that
   Deploy in place and reports `done`.
@@ -399,14 +405,14 @@ Under **Desired** (and **Installed**, while the device still runs an earlier Dep
 the Deploy the version came from, where it can be rolled back, uninstalled or deployed again.
 
 The **Settings** step starts from the artifact version's install defaults and shows the
-same fields as [Run an app](../registry.md#run-an-app), by kind: a single container has
+[settings of its kind](../registry.md#settings-of-a-container): a single container has
 ports, environment and secret values, volumes, and under Advanced devices, host paths,
 privileged mode and memory/CPU limits; a stack has values (plain or secret) for its
-`${NAME}`s; a systemd service has none of these. Docker and Compose apps receive
+`${NAME}`s. Docker and Compose apps receive
 SDK environment and a token automatically. Other spec fields such as command or `health_check`
 stay as on the artifact, or as on the earlier Deploy when you **Deploy again**. Only what
 differs from the defaults is sent as `overrides`; secrets reused from an earlier Deploy
-show as rows that keep their value until you type a new one. Device access the target's device type does not
+show as rows that keep their value until you type a new one or remove the row. Device access the target's device type does not
 allow shows in the review as a skipped device. The **Review**
 step asks the server for a preview: what each device runs now and whether it installs or is
 skipped (and why), plus the settings devices get. The review
@@ -435,7 +441,7 @@ The Deploy detail page shows three things per device, and they are separate:
   once every device reports it in-sync. It stays Succeeded even if
   the process stops later.
 - **Health** — is it running now? The agent checks on every heartbeat
-  (systemd unit active; container or every compose service running and
+  (container or every compose service running and
   passing its Docker `HEALTHCHECK`). `Unknown` while a `HEALTHCHECK` is
   still starting or before the first report.
 - **URL** — only when this Deploy created an endpoint. `ready` needs install
