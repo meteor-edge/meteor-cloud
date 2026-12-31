@@ -344,7 +344,7 @@ def render(
         if not visible(service.show_if, selected(app, values)):
             continue
         item = service.model_dump(
-            exclude_none=True, exclude={"platform_image", "secret_env", "host_devices", "show_if"}
+            exclude_none=True, exclude={"platform_image", "secret_env", "optional_env", "host_devices", "show_if"}
         )
         for host_device in service.host_devices:
             path = values.get(host_device.field)
@@ -368,6 +368,9 @@ def render(
         if variant is not None:
             overrides = variant.environment.get(service.name, {})
             environment |= {name: _environment(value, values, platform) for name, value in overrides.items()}
+        for name in service.optional_env:
+            if environment.get(name) == "":
+                del environment[name]
         for name in service.secret_env:
             environment[name] = "${" + name + "}"
             secret_env.add(name)

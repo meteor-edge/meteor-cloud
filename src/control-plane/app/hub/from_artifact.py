@@ -35,6 +35,8 @@ _HUB_VERSION = re.compile(r"[0-9][0-9A-Za-z.+_-]*-[0-9]+")
 # "${NAME}", "${NAME:-default}", "${NAME-default}", "${NAME:?message}" and "$NAME" of a Compose file.
 _REFERENCE = re.compile(r"\$(?:\{([A-Za-z_]\w*)(?:(:?[-?+])([^{}]*))?\}|([A-Za-z_]\w*))")
 _NUMBER = r"^-?\d+(\.\d+)?$"
+_PLAIN_VALUE = re.compile(r"\d+[a-zA-Z]{0,2}|true|false")
+_PASSWORD_NAME = re.compile(r"PASS|PWD|SECRET|PIN|KEY")
 # The hub form's types that a setting of the app page can stand for.
 _TYPES = {
     "text": ("string", ("string",)),
@@ -101,7 +103,7 @@ def _ports(entry: str) -> tuple[str, str]:
 def artifact_parts(app: HubApp, folder: Path) -> Parts:
     services = []
     for service in app.stack.services:
-        special = {"platform_image", "secret_env", "host_devices", "show_if"}
+        special = {"platform_image", "secret_env", "optional_env", "host_devices", "show_if"}
         item = service.model_dump(exclude_none=True, exclude=special)
         item["environment"] = {**service.environment, **{name: "${" + name + "}" for name in service.secret_env}}
         services.append(item)
@@ -221,10 +223,14 @@ def app_files(
         for name, value in (service.get("environment") or {}).items()
         if name in passwords and value.strip() == "${" + name + "}"
     }
+    fields = {item["name"]: item for item in form}
     out_services = []
     for service in services:
+        _inline_defaults(service, answers, fields)
         old = before.get(service["name"])
-        out = _service(service, old, answers, passwords, given, fixed, artifact.kind, problems)
+        out = _service(service, old, answers, passwords, given, fixed, problems)
+        if artifact.kind == ArtifactKind.DOCKER:
+            _single_container(out, old, page, answers, passwords)
         if not out.get("platform_image"):
             out["image"], digest = image(out["image"], out.pop("image_digest", None))
             if digest:
@@ -245,7 +251,10 @@ def app_files(
             entry["show_if"] = old_file.show_if
         bundle.append(entry)
     document = _kept(base) if base is not None else {"maturity": "stable", "stack": {}}
-    memory = sum((service.get("resources") or {}).get("memory_mb") or 0 for service in services)
+    memory = _memory(services)
+    needs = dict(document.get("requires") or {})
+    if base is None or memory != _memory([service.model_dump() for service in base.stack.services]):
+        needs["memory_mb"] = memory or None
     document |= {
         "schema": SCHEMA,
         "slug": slug,
@@ -258,14 +267,13 @@ def app_files(
         "architectures": architectures,
         "device_types": device_types,
         "form": form,
-        "requires": document.get("requires") or ({"memory_mb": memory} if memory else {}),
+        "requires": needs,
         "stack": {**document["stack"], "services": out_services, "bundle": bundle},
     }
     document.pop("web", None)
     if web is not None:
         document["web"] = web
-    if (artifact.spec or {}).get("health_check"):
-        document["stack"]["health_check"] = artifact.spec["health_check"]
+    document["stack"]["health_check"] = (artifact.spec or {}).get("health_check")
     # Every value on one line is TOML: strings as JSON, lists as arrays, tables inline.
     manifest = "".join(f"{key} = {_toml(value)}\n" for key, value in _set_only(document).items())
     text = listing.license_text.strip() or f"License: {listing.license}. {listing.homepage}".strip()
@@ -276,6 +284,10 @@ def app_files(
         "icon.svg": (page.icon or DEFAULT_ICON).encode(),
         **{f"files/{path}": data for path, data in files.items()},
     }
+
+
+def _memory(services: list[dict[str, Any]]) -> int:
+    return sum((service.get("resources") or {}).get("memory_mb") or 0 for service in services)
 
 
 def _set_only(value: Any) -> Any:
@@ -328,7 +340,8 @@ def _services(artifact: Artifact, problems: list[str]) -> list[dict[str, Any]]:
         service["image_digest"] = artifact.image_digest or spec["image_digest"]
     if spec.get("command"):
         try:
-            service["command"] = shlex.split(spec["command"])
+            # Compose would fill a "$NAME" in, the container's own shell should.
+            service["command"] = [part.replace("$", "$$") for part in shlex.split(spec["command"])]
         except ValueError:
             problems.append("The command has an open quote.")
     if spec.get("restart") in ("no", "always", "on-failure", "unless-stopped"):
@@ -348,6 +361,8 @@ def _check_secrets(
     for warning in secret_warnings({"env": env, "services": services}):
         name = (warning.field or "").rpartition(".")[2]
         value = next((s["environment"].get(name) for s in services if s["name"] == warning.service), None)
+        if value is not None and _PLAIN_VALUE.fullmatch(value) and not _PASSWORD_NAME.search(name.upper()):
+            continue  # MAX_TOKENS=4096, TOKEN_TTL=30m
         if value is None or known.get((warning.service, name)) != value:
             problems.append(f"{name} looks like a password everyone could read. Make it a setting of type password.")
 
@@ -409,7 +424,6 @@ def _service(
     passwords: set[str],
     given: set[str],
     fixed: dict[str, str],
-    kind: ArtifactKind,
     problems: list[str],
 ) -> dict[str, Any]:
     out = {**service, "environment": {}}
@@ -439,24 +453,76 @@ def _service(
             secrets.add(name)
         else:
             out["environment"][name] = text
-    if kind == ArtifactKind.DOCKER:
-        # A setting of a single container is an environment variable of it.
-        for name, field_name in answers.items():
-            out["environment"][name] = "${" + field_name + "}"
-        for name in passwords:
-            out["environment"].pop(name, None)
-        secrets |= passwords
     if secrets:
         out["secret_env"] = sorted(secrets)
+    for name, value in out.items():
+        if name not in ("environment", "secret_env"):
+            out[name] = _outside_environment(service["name"], name, value, answers, fixed, problems)
     if old is not None:
         if old.host_devices:
             out["host_devices"] = [device.model_dump() for device in old.host_devices]
         if old.show_if:
             out["show_if"] = old.show_if
+        kept = [name for name in old.optional_env if name in out["environment"]]
+        if kept:
+            out["optional_env"] = kept
         if old.platform_image and service["image"].removesuffix(":latest") == old.image:
             out["platform_image"], out["image"] = True, old.image
             out.pop("image_digest", None)
     return out
+
+
+def _outside_environment(
+    service: str, where: str, value: Any, answers: dict[str, str], fixed: dict[str, str], problems: list[str]
+) -> Any:
+    """Commands, ports and the like, with the app's own values. MeteorHub fills in settings in variables only."""
+    if isinstance(value, dict):
+        return {k: _outside_environment(service, where, v, answers, fixed, problems) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_outside_environment(service, where, item, answers, fixed, problems) for item in value]
+    if not isinstance(value, str):
+        return value
+
+    def fill(match: re.Match[str]) -> str:
+        name = match.group(1) or match.group(4)
+        if name in fixed and name not in answers:
+            return fixed[name].replace("$", "$$")
+        if name in answers:
+            problems.append(
+                f"{service} uses the setting {name} in its {where}. MeteorHub fills in settings only in a container's "
+                "environment: use the variable there."
+            )
+        return match.group(0)  # a password, or Compose's own default
+
+    return "$$".join(_REFERENCE.sub(fill, part) for part in value.split("$$"))
+
+
+def _inline_defaults(service: dict[str, Any], answers: dict[str, str], fields: dict[str, dict[str, Any]]) -> None:
+    """"${HOST:-db}" is a setting with the default db."""
+    for value in (service.get("environment") or {}).values():
+        for part in value.split("$$"):
+            for match in _REFERENCE.finditer(part):
+                field_name = answers.get(match.group(1) or "")
+                if field_name and match.group(2) in (":-", "-") and match.group(3):
+                    asked = fields[field_name]
+                    asked.setdefault("default", _default(asked["type"], match.group(3)))
+
+
+def _single_container(
+    out: dict[str, Any], old: HubService | None, page: AppPage, answers: dict[str, str], passwords: set[str]
+) -> None:
+    """A setting of a single container is an environment variable of it."""
+    environment = out["environment"]
+    for name, field_name in answers.items():
+        environment[name] = "${" + field_name + "}"
+    for name in passwords:
+        environment.pop(name, None)
+    if passwords:
+        out["secret_env"] = sorted({*out.get("secret_env", []), *passwords})
+    # Not answered: the image's own default counts.
+    optional = [s.name for s in page.settings if s.name in answers and not s.required and s.name in environment]
+    if optional:
+        out["optional_env"] = sorted(optional)
 
 
 def _web(

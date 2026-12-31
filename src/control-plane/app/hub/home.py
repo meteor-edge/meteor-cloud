@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Iterable
 from pathlib import Path
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -27,6 +28,9 @@ from app.artifacts.stacks import COMPOSE_CONTENT_TYPE, COMPOSE_FILE_NAME, render
 from app.audit.service import AuditRecorder
 from app.authorization.models import MembershipStatus
 from app.core.config import Settings, get_settings
+from app.core.exceptions import ConflictError
+from app.devices.catalog import install_catalog
+from app.devices.models import DeviceType
 from app.hub.catalog import HubApp, app_folder, catalog
 from app.hub.from_artifact import artifact_parts
 from app.hub.models import HubPublishedApp
@@ -52,7 +56,7 @@ def hub_home(session: Session) -> Organization | None:
 
 
 def shown_in_hub(session: Session, artifact_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
-    """The artifact versions that MeteorHub offers now: they cannot be deleted."""
+    """The artifact versions that MeteorHub offers now."""
     return set(
         session.scalars(
             select(HubPublishedApp.artifact_id).where(
@@ -60,6 +64,15 @@ def shown_in_hub(session: Session, artifact_ids: Iterable[uuid.UUID]) -> set[uui
             )
         )
     )
+
+
+def kept_for_hub(session: Session, artifacts: Iterable[Artifact]) -> set[uuid.UUID]:
+    """The versions that cannot be deleted: offered now, or the way back to what MeteorCloud ships."""
+    artifacts = list(artifacts)
+    shipped = {app.version for app in catalog().values()}
+    return shown_in_hub(session, [artifact.id for artifact in artifacts]) | {
+        artifact.id for artifact in artifacts if (artifact.metadata_ or {}).get(HUB_SHIPPED) in shipped
+    }
 
 
 def ensure_home(session: Session) -> Organization | None:
@@ -133,10 +146,12 @@ def save_artifact(
     app: HubApp,
     folder: Path,
     version: str,
+    name: str | None = None,
     shipped: bool = False,
     created_by: uuid.UUID | None = None,
 ) -> Artifact:
     """The app as an artifact of the hub's organization. Flushes; the caller commits."""
+    device_types = _device_types(session, organization_id, app.device_types)
     parts = artifact_parts(app, folder)
     host = f"{settings.registry_public_host}/"
     own = {
@@ -157,8 +172,8 @@ def save_artifact(
     artifact = Artifact(
         id=artifact_id,
         organization_id=organization_id,
-        device_types=[],
-        name=app.title,
+        device_types=device_types,
+        name=name or app.title,
         version=version,
         kind=ArtifactKind.DOCKER_COMPOSE,
         source=ArtifactSource.FILE,
@@ -184,6 +199,22 @@ def save_artifact(
     return artifact
 
 
+def _device_types(session: Session, organization_id: uuid.UUID, keys: list[str]) -> list[DeviceType]:
+    """The organization's own rows of these built-in device types."""
+    if not keys:
+        return []
+    install_catalog(session, organization_id)  # also those a newer MeteorCloud added since
+    rows = session.scalars(select(DeviceType).where(DeviceType.organization_id == organization_id))
+    found = [row for row in rows if (row.metadata_ or {}).get("builtin") in keys]
+    if len(found) < len(set(keys)):
+        # Without it, the app would be for every device.
+        raise ConflictError(
+            "hub_device_type_missing",
+            f"{HOME_NAME} no longer has all of these built-in device types: {', '.join(keys)}.",
+        )
+    return found
+
+
 def sync_shipped_apps(session: Session, storage: ObjectStorage, settings: Settings) -> bool:
     """Add what is new in this version of MeteorCloud. False while there is no platform admin yet."""
     lock_hub(session)
@@ -194,17 +225,23 @@ def sync_shipped_apps(session: Session, storage: ObjectStorage, settings: Settin
     for slug, app in catalog().items():
         lock_hub(session)
         row = session.scalar(select(HubPublishedApp).where(HubPublishedApp.slug == slug))
-        # Not again after somebody deleted it, and not an older one.
+        # Not twice, and not an older one.
         if row is not None and row.shipped_version and version_key(row.shipped_version) >= version_key(app.version):
             session.commit()
             continue
-        artifact = _add(session, storage, settings, home.id, app, app_folder(slug), shipped=True)
+        try:
+            artifact = _add(session, storage, settings, home.id, app, app_folder(slug), shipped=True)
+        except ConflictError as exc:  # stops no other app; tried again at the next start
+            logger.warning("MeteorHub app %s is not added as an artifact: %s", slug, exc.message)
+            session.commit()
+            continue
         if row is None:
             row = HubPublishedApp(slug=slug, title=app.title, version=app.version, listed=True)
             session.add(row)
         if row.checksum_sha256 is None or version_key(app.version) >= version_key(row.version):
             # An unticked app stays unticked.
             row.title, row.version, row.artifact_id = app.title, app.version, artifact.id
+            row.source_artifact_id = None
             row.archive = row.checksum_sha256 = None
         row.shipped_version = app.version
         session.commit()
@@ -213,17 +250,22 @@ def sync_shipped_apps(session: Session, storage: ObjectStorage, settings: Settin
 
 
 def _add_older_apps(session: Session, storage: ObjectStorage, settings: Settings, home_id: uuid.UUID) -> None:
-    """Artifacts of the apps that were published before they came from artifacts."""
-    lock_hub(session)
+    """Artifacts of the apps that were published before they came from artifacts, unlisted ones too."""
     hub = HubCatalog(session)
-    rows = session.scalars(
-        select(HubPublishedApp).where(HubPublishedApp.artifact_id.is_(None), HubPublishedApp.listed)
-    ).all()
-    for row in rows:
-        entry = hub.entries.get(row.slug)
-        if entry is not None and entry.published:
-            row.artifact_id = _add(session, storage, settings, home_id, entry.app, entry.folder).id
-    session.commit()
+    for slug, entry in hub.entries.items():
+        if not entry.published:
+            continue
+        lock_hub(session)
+        row = session.scalar(select(HubPublishedApp).where(HubPublishedApp.slug == slug))
+        if row is not None and row.from_upload:
+            try:
+                row.artifact_id = _add(session, storage, settings, home_id, entry.app, entry.folder).id
+                row.from_upload = False  # once: somebody may delete the artifact
+            except ConflictError as exc:
+                logger.warning("MeteorHub app %s is not added as an artifact: %s", slug, exc.message)
+            except ValidationError:
+                logger.warning("MeteorHub app %s has a README or settings too large for an artifact; skipped", slug)
+        session.commit()
 
 
 def _add(
@@ -236,12 +278,21 @@ def _add(
     *,
     shipped: bool = False,
 ) -> Artifact:
+    # An organization that was there before may have its own app of this name: that one stays its own.
+    names = select(Artifact.metadata_).where(
+        Artifact.organization_id == home_id,
+        Artifact.kind == ArtifactKind.DOCKER_COMPOSE,
+        func.lower(Artifact.name) == app.title.lower(),
+        Artifact.hub_app.is_(None),
+    )
+    clash = any((metadata or {}).get(HUB_SLUG) != app.slug for metadata in session.scalars(names))
+    name = f"{app.title} (MeteorHub)" if clash else app.title
     taken = {
         version.lower()
         for version in session.scalars(
             select(Artifact.version).where(
                 Artifact.organization_id == home_id,
-                func.lower(Artifact.name) == app.title.lower(),
+                func.lower(Artifact.name) == name.lower(),
                 Artifact.hub_app.is_(None),
             )
         )
@@ -256,6 +307,7 @@ def _add(
         app=app,
         folder=folder,
         version=version,
+        name=name,
         shipped=shipped,
     )
 

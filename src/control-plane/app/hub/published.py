@@ -43,9 +43,16 @@ def _cache() -> Path:
     return _cache_dir
 
 
-def version_key(version: str) -> tuple[tuple[int, int | str], ...]:
-    """Order of hub versions ("2.5.13-1" < "2.5.13-2" < "2.10.0-1"): numbers as numbers."""
-    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in re.split(r"[.+_-]", version))
+def version_key(version: str) -> tuple[tuple[tuple[int, int | str], ...], ...]:
+    """Order of hub versions: numbers as numbers, the app's own version before the revision after "-",
+    and "rc1" before the release ("2.5-rc1-1" < "2.5-1" < "2.5-2" < "2.5.1-1" < "2.10-1")."""
+
+    def key(text: str) -> tuple[tuple[int, int | str], ...]:
+        parts = re.findall(r"\d+|[a-z]+", text.lower())
+        return (*((2, int(part)) if part.isdigit() else (0, part) for part in parts), (1, 0))
+
+    upstream, _, revision = version.partition("-")
+    return key(upstream), key(revision)
 
 
 def manifest_of(files: dict[str, bytes]) -> dict:

@@ -52,6 +52,8 @@ class HubPublishedApp(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     listed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false(), default=True)
     # The version of the app that MeteorCloud added as an artifact last (app/hub/home.py).
     shipped_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Published from an upload before apps came from artifacts, and not made an artifact yet.
+    from_upload: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false(), default=False)
     # The artifact version in the hub's organization.
     artifact_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True, index=True

@@ -39,6 +39,11 @@ def upgrade() -> None:
     op.alter_column("hub_published_apps", "checksum_sha256", existing_type=sa.String(length=64), nullable=True)
     op.drop_column("hub_published_apps", "size_bytes")
     op.add_column("hub_published_apps", sa.Column("shipped_version", sa.String(length=64), nullable=True))
+    # Published from an upload before: still to be made an artifact (app/hub/home.py).
+    op.add_column(
+        "hub_published_apps", sa.Column("from_upload", sa.Boolean(), server_default=sa.true(), nullable=False)
+    )
+    op.alter_column("hub_published_apps", "from_upload", server_default=sa.false())
     for column, table in _REFERENCES:
         op.add_column("hub_published_apps", sa.Column(column, sa.UUID(), nullable=True))
         op.create_foreign_key(
@@ -54,6 +59,7 @@ def downgrade() -> None:
         op.drop_index(f"ix_hub_published_apps_{column}", table_name="hub_published_apps")
         op.drop_constraint(f"hub_published_apps_{column}_fkey", "hub_published_apps", type_="foreignkey")
         op.drop_column("hub_published_apps", column)
+    op.drop_column("hub_published_apps", "from_upload")
     op.drop_column("hub_published_apps", "shipped_version")
     op.add_column("hub_published_apps", sa.Column("size_bytes", sa.Integer(), server_default="0", nullable=False))
     op.execute("UPDATE hub_published_apps SET size_bytes = octet_length(archive)")

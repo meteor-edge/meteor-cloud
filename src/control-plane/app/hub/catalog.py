@@ -187,6 +187,8 @@ class HubService(StackService):
 
     platform_image: bool = False
     secret_env: list[str] = Field(default_factory=list)
+    # Left out of the environment when empty, so the image's own default stays.
+    optional_env: list[str] = Field(default_factory=list)
     host_devices: list[HostDevice] = Field(default_factory=list, max_length=4)
     # Left out of the stack, with its ports, unless these selects have these values.
     show_if: dict[str, str] = Field(default_factory=dict)

@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import shutil
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -22,7 +24,7 @@ from app.audit.models import AuditEvent
 from app.core.config import get_settings
 from app.deployments.service import DeploymentService
 from app.devices.models import DeviceType
-from app.hub.archive import check_files, read_archive
+from app.hub.archive import check_files, pack, read_archive
 from app.hub.catalog import CATALOG_DIR, CatalogError, catalog
 from app.hub.home import ensure_home, hub_home, sync_shipped_apps
 from app.hub.models import HubPublishedApp
@@ -40,6 +42,7 @@ from tests.test_registry_catalog import FakeRegistry
 URL = "/api/v1/platform/hub/artifacts"
 PASSWORD = {"web_password": "correct-horse-battery"}
 DIGEST = "sha256:" + "ab" * 32
+PI = {"builtin": "raspberry-pi-4"}
 LISTING = {"category": "tools", "license": "MIT", "homepage": "https://example.com"}
 
 
@@ -233,6 +236,45 @@ def test_only_platform_admins_decide(client: TestClient, db_session: Session, or
     theirs = _save(client, organization, headers)
     assert _code(_tick(client, admin, theirs)) == (403, "hub_not_a_member")
     assert _tick(client, admin, prepared).status_code == 200
+    # Every organization reads its page now: members of meteor-edge no longer change it.
+    page = f"/api/v1/organizations/{home.id}/artifacts/{prepared}/page"
+    words = {"summary": "Something else entirely.", "readme": "# Bad"}
+    assert _code(client.put(page, headers=maker, json=words)) == (403, "platform_admin_required")
+    assert client.put(page, headers=admin, json=words).status_code == 200
+
+
+def test_apps_from_before_become_artifacts(
+    db_session: Session, object_storage: InMemoryObjectStorage, home: Organization, client: TestClient, admin
+) -> None:
+    """Uploads of the earlier publish page, unlisted ones too; one that does not fit stops no other."""
+    artifact_id = _save(client, home, admin)
+    assert _tick(client, admin, artifact_id).status_code == 200
+    row = _row(db_session, "door-counter")
+    files = read_archive(row.archive)
+    for slug, readme in (("a-big-one", b"x" * 150_000), ("z-hidden", b"# Hi")):
+        text = files["app.toml"].decode().replace('"door-counter"', f'"{slug}"').replace('"Door counter"', f'"{slug}"')
+        data = pack({**files, "app.toml": text.encode(), "README.md": readme})
+        checksum = hashlib.sha256(data).hexdigest()
+        more = {"archive": data, "checksum_sha256": checksum, "listed": False, "from_upload": True}
+        db_session.add(HubPublishedApp(slug=slug, title=slug, version=row.version, **more))
+    db_session.commit()
+    sync_shipped_apps(db_session, object_storage, get_settings())
+    assert _row(db_session, "a-big-one").artifact_id is None
+    made = _row(db_session, "z-hidden")
+    assert made.artifact_id is not None and made.listed is False
+    assert _tick(client, admin, made.artifact_id).json()["shown"] is True
+
+
+def test_an_own_app_of_the_same_name_stays_its_own(
+    client: TestClient, db_session: Session, object_storage: InMemoryObjectStorage, admin
+) -> None:
+    root = db_session.scalar(select(User).where(User.email == "root@example.com"))
+    theirs, _ = create_org_with_owner(db_session, root, slug="meteor-edge")
+    _save(client, theirs, admin, name="Telegraf")
+    sync_shipped_apps(db_session, object_storage, get_settings())
+    assert db_session.get(Artifact, _row(db_session, "telegraf").artifact_id).name == "Telegraf (MeteorHub)"
+    again = _save(client, theirs, admin, "1.1", name="Telegraf")
+    assert "hub_slug" not in db_session.get(Artifact, uuid.UUID(again)).metadata_
 
 
 def test_what_is_missing_is_listed(client: TestClient, home: Organization, admin) -> None:
@@ -300,6 +342,8 @@ def test_a_shipped_app_gets_a_version_of_ones_own_and_goes_back(
     body = {"artifact_id": own, "target": {"device_ids": [str(device.id)]}}
     direct = client.post(f"/api/v1/organizations/{home.id}/deployments", headers=admin, json=body)
     assert _code(direct) == (422, "install_from_hub")
+    # The way back cannot be deleted.
+    assert _code(client.delete(f"{base}/{shipped.id}", headers=admin)) == (409, "artifact_in_hub")
     # Back to the one that comes with MeteorCloud.
     back = _tick(client, admin, shipped.id)
     assert back.status_code == 200 and back.json()["shown"] is True, back.text
@@ -400,6 +444,7 @@ def test_an_app_of_another_organization_is_copied_with_its_images(
         platforms=[],
         metadata_={},
         app_page={"summary": "Counts people at the door.", "readme": "# Door counter"},
+        device_types=[DeviceType(organization_id=organization.id, name="Pi", slug="pi", metadata_=PI)],
     )
     db_session.add(artifact)
     db_session.commit()
@@ -413,12 +458,21 @@ def test_an_app_of_another_organization_is_copied_with_its_images(
     (service,) = copy.spec["services"]
     assert service["image"].startswith("registry.example.com/hub/door-counter/counter:1.0-")
     assert service["image_digest"] == digest and digest in registry.images["hub/door-counter/counter"].values()
+    assert [t.metadata_["builtin"] for t in copy.device_types] == ["raspberry-pi-4"]
     # Ticked again for another category: still one copy.
     assert _tick(client, admin, artifact.id, category="network").json()["category"] == "network"
     copies = select(func.count()).select_from(Artifact).where(
         Artifact.organization_id == home.id, Artifact.name == "Door counter"
     )
     assert db_session.scalar(copies) == 1
+    # A version made from the copy takes over: the first one no longer counts as shown.
+    newer = client.post(
+        f"/api/v1/organizations/{home.id}/artifacts/{copy.id}/versions", headers=admin, json={"version": "1.0.1"}
+    )
+    assert client.get(f"{URL}/{newer.json()['id']}", headers=admin).json()["problems"] == []
+    assert _tick(client, admin, newer.json()["id"]).json()["offered_version"] == "1.0.1-1"
+    assert client.get(f"{URL}/{artifact.id}", headers=admin).json()["shown"] is False
+    assert _code(client.delete(f"{URL}/{artifact.id}", headers=admin)) == (409, "hub_app_changed")
     # The name is theirs now, also in the hub's own organization.
     clash = _save(client, home, admin, "5.0", name="Door-counter")
     assert _code(_tick(client, admin, clash)) == (409, "hub_app_exists")
@@ -497,3 +551,16 @@ def test_a_stored_app_is_read_back(client: TestClient, db_session: Session, home
     assert ticked.status_code == 200, ticked.text
     files = read_archive(_row(db_session, "door-counter").archive)
     assert files["files/hello.txt"] == b"hello" and files["LICENSE.md"] == b"Do what you want.\n"
+
+
+def test_a_missing_device_type_stops_no_other_app(
+    db_session: Session, object_storage: InMemoryObjectStorage, admin, monkeypatch
+) -> None:
+    """The app is not offered to every device instead, and the other apps are still added."""
+    apps = {slug: app.model_copy() for slug, app in catalog().items()}
+    first = next(iter(apps))
+    apps[first].device_types = ["no-such-board"]
+    monkeypatch.setattr("app.hub.home.catalog", lambda: apps)
+    assert sync_shipped_apps(db_session, object_storage, get_settings())
+    slugs = set(db_session.scalars(select(HubPublishedApp.slug)))
+    assert slugs == set(apps) - {first}

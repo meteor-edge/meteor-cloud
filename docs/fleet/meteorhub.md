@@ -113,10 +113,11 @@ MeteorCloud then checks the app like its own: every image must be public or in y
 - **An app of another organization** you are a member of is copied into meteor-edge, with its images from your registry (to `hub/<app>/`). The original stays private, and the copy changes only when you show another version.
 - **New version:** the save form asks, already ticked, if MeteorHub shows the new version instead. It must be a higher version. In MeteorHub, `1.4` is `1.4-1`. Devices keep what they run and get **Update**. A corrected README, summary or icon shows at once; changed labels of settings show after **Save** on the MeteorHub card.
 - **An app that comes with MeteorCloud** changes the same way, for example `2026.12.3-4-1` after `2026.12.3-4`. Your version stays in use until a MeteorCloud upgrade brings the same or a newer one. To go back at once, tick the version that came with MeteorCloud. Its own version stays as it came, except for README, summary and icon. Parts the form has no fields for (a USB stick, builds per device type, the login on the local broker, templates) are listed under **Advanced** and stay in new versions.
+- **Settings** are filled into the variables of a container. An app that uses one elsewhere (in a command or a port) is refused, with the place named.
 - **Untick it:** no new installs. Devices that have the app keep it, and its settings, updates and rollback still work.
 - The local broker and the bridge are always there, because other apps need them.
 
-A version that MeteorHub shows cannot be deleted. Hub apps of meteor-edge with such special parts are installed from MeteorHub, not with a Deploy (`422 install_from_hub`). Changes are audited (`hub_app.publish`, `hub_app.unlist`).
+A version that MeteorHub shows cannot be deleted, nor the newest one that came with MeteorCloud, and only platform admins change its README, summary and icon. Hub apps of meteor-edge with such special parts are installed from MeteorHub, not with a Deploy (`422 install_from_hub`). Changes are audited (`hub_app.publish`, `hub_app.unlist`).
 
 | API: `/api/v1/platform/hub/artifacts/{artifact_id}` | |
 | --- | --- |

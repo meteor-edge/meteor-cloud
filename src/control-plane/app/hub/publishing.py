@@ -38,6 +38,7 @@ from app.hub.from_artifact import (
     NotReadyError,
     app_files,
     artifact_parts,
+    hub_version,
     listing_of,
     missing_parts,
     slug_of,
@@ -149,7 +150,7 @@ class HubPublishing:
             # As it comes with MeteorCloud: read from the catalog, also when a version of ours was in use.
             row.version, row.title = shipped.version, shipped.title
             row.archive = row.checksum_sha256 = None
-            row.artifact_id = artifact.id
+            row.artifact_id, row.source_artifact_id = artifact.id, None
         else:
             self._write(actor, artifact, home, slug, row, entry, Listing(**payload.model_dump()))
         row.listed = True
@@ -278,7 +279,7 @@ class HubPublishing:
                     raise CatalogError(f"the app's files are over {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB packed")
                 self._copy_images(images.copies)
                 if artifact.organization_id == home.id:
-                    row.artifact_id = artifact.id
+                    row.artifact_id, row.source_artifact_id = artifact.id, None
                 else:
                     self._copy_home(actor, artifact, home, row, app, Path(scratch) / slug, again)
         except (NotReadyError, CatalogError) as exc:
@@ -449,9 +450,9 @@ class HubPublishing:
         offered = row is not None and entry is not None and entry.listed
         same = row is not None and artifact.id in (row.artifact_id, row.source_artifact_id)
         if entry is not None and row is not None and not same:
-            newest = (artifact.metadata_ or {}).get(HUB_SHIPPED) or artifact.version
-            back = slug in catalog() and newest == catalog()[slug].version
-            if not back and version_key(newest) <= version_key(entry.app.version):
+            version = hub_version(artifact.version)
+            newer = version is None or version_key(version) > version_key(entry.app.version)
+            if not newer and not _is_built_in(artifact, slug):
                 problems.append(f"MeteorHub has {entry.app.version}. Only a newer version can replace it.")
         return HubListingResponse(
             **asdict(listing),

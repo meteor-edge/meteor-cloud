@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.artifacts.app_page import AppPage
+from app.artifacts.app_page import AppPage, AppSetting
 from app.artifacts.kinds import ArtifactKind, validate_artifact_spec
 from app.artifacts.models import Artifact
 from app.hub.archive import write_files
@@ -21,6 +21,8 @@ from app.hub.from_artifact import (
     listing_of,
     special_parts,
 )
+from app.hub.published import version_key
+from app.hub.render import render
 
 DIGEST = "sha256:" + "a" * 64
 LISTING = Listing(category="tools", license="MIT", homepage="https://example.com", web_login=True)
@@ -191,3 +193,52 @@ def test_other_kinds_are_refused() -> None:
 )
 def test_hub_versions(version: str, expected: str | None) -> None:
     assert hub_version(version) == expected
+
+
+def test_versions_are_in_order() -> None:
+    ordered = ["1.3-1", "1.4-rc1-1", "1.4-rc2-1", "1.4-1", "1.4-2", "1.4-2-1", "1.4-3", "1.4.1-1", "1.4.1-2", "1.10-1"]
+    assert sorted(reversed(ordered), key=version_key) == ordered
+    assert version_key("1.4rc1-1") < version_key("1.4-1") < version_key("1.4.1-1")
+
+
+def _stack(services: list[dict], **spec) -> Artifact:
+    given = {"project_name": "x", "services": services, **spec}
+    return _artifact(ArtifactKind.DOCKER_COMPOSE, validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, given))
+
+
+def test_settings_outside_the_environment(tmp_path: Path) -> None:
+    service = {"name": "web", "image": "nginx:1", "image_digest": DIGEST, "command": ["--zone", "${ZONE}"]}
+    page = _page(settings=[AppSetting(name="ZONE", label="Zone")])
+    with pytest.raises(NotReadyError, match="uses the setting ZONE in its command"):
+        _app(_stack([service]), page, tmp_path)
+    # A value of the app itself is filled in; "$$" stays a plain "$".
+    service["command"] = ["--zone", "${ZONE}", "$$HOME"]
+    app = _app(_stack([service], env={"ZONE": "north"}), _page(), tmp_path)
+    assert app.stack.services[0].command == ["--zone", "north", "$$HOME"]
+
+
+def test_an_optional_setting_keeps_the_default(tmp_path: Path) -> None:
+    service = {"name": "web", "image": "nginx:1", "image_digest": DIGEST, "environment": {"URL": "http://${HOST:-db}"}}
+    app = _app(_stack([service]), _page(settings=[AppSetting(name="HOST", label="Host")]), tmp_path)
+    assert next(f.default for f in app.form if f.name == "host") == "db"
+
+    spec = {"container_name": "x", "command": "sh -c 'serve $DATA_DIR'", "env": {"MAX_TOKENS": "4096"}}
+    spec = validate_artifact_spec(ArtifactKind.DOCKER, spec)
+    single = _artifact(ArtifactKind.DOCKER, spec, image_ref="nginx:1", image_digest=DIGEST)
+    app = _app(single, _page(settings=[AppSetting(name="LEVEL", label="Level")]), tmp_path / "single")
+    assert app.stack.services[0].command == ["sh", "-c", "serve $$DATA_DIR"]
+    folder = tmp_path / "single" / "door-counter"
+    quiet = {"platform": {}, "platform_image": lambda name: name}
+    assert render(app, {}, folder=folder, **quiet).spec["services"][0]["environment"] == {"MAX_TOKENS": "4096"}
+    asked = render(app, {"level": "high"}, folder=folder, **quiet).spec["services"][0]["environment"]
+    assert asked["LEVEL"] == "high"
+
+
+def test_a_new_version_drops_the_health_check_and_changes_the_memory(tmp_path: Path) -> None:
+    service = {"name": "web", "image": "nginx:1", "image_digest": DIGEST, "resources": {"memory_mb": 64}}
+    check = {"http_url": "http://127.0.0.1:8088/health"}
+    first = _app(_stack([service], health_check=check), _page(), tmp_path / "1")
+    assert first.stack.health_check is not None and first.requires.memory_mb == 64
+    service["resources"] = {"memory_mb": 128}
+    second = _app(_stack([service]), _page(), tmp_path / "2", base=first)
+    assert second.stack.health_check is None and second.requires.memory_mb == 128

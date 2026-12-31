@@ -98,6 +98,7 @@ from app.artifacts.stacks import (
 )
 from app.audit.service import AuditRecorder
 from app.authorization.models import MembershipStatus
+from app.authorization.platform import is_platform_admin
 from app.authorization.service import AuthzService
 from app.core.config import Settings, get_settings
 from app.core.exceptions import (
@@ -877,9 +878,20 @@ class ArtifactService:
         return frozenset(s.image for app in catalog().values() for s in app.stack.services if s.platform_image)
 
     def _shown_in_hub(self, artifacts: list[Artifact]) -> set[uuid.UUID]:
+        from app.hub.home import kept_for_hub
+
+        return kept_for_hub(self.session, artifacts)
+
+    def _require_hub_page_access(self, actor: User, artifact: Artifact) -> None:
+        """Every organization reads the page of an app that MeteorHub shows."""
         from app.hub.home import shown_in_hub
 
-        return shown_in_hub(self.session, [item.id for item in artifacts])
+        if shown_in_hub(self.session, [artifact.id]) and not is_platform_admin(self.session, actor.id):
+            raise ForbiddenError(
+                "platform_admin_required",
+                "MeteorHub shows this version to every organization, so only platform admins change its page. "
+                "Save a new version instead.",
+            )
 
     def _refuse_shown_in_hub(self, artifacts: list[Artifact]) -> None:
         shown = self._shown_in_hub(artifacts)
@@ -887,7 +899,8 @@ class ArtifactService:
             versions = ", ".join(item.version for item in artifacts if item.id in shown)
             raise ConflictError(
                 "artifact_in_hub",
-                f"MeteorHub offers {artifacts[0].name} {versions}. Untick Show in MeteorHub first.",
+                f"MeteorHub needs {artifacts[0].name} {versions}: it is shown there (untick Show in MeteorHub first), "
+                "or it comes with this version of MeteorCloud.",
             )
 
     def _stack_with_page(
@@ -944,6 +957,7 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.update")
         artifact = self._require_artifact(organization_id, artifact_id)
+        self._require_hub_page_access(actor, artifact)
         page = require_fit(page, artifact.kind, artifact.spec, hub=HUB_SLUG in artifact.metadata_)
         before = read_page(artifact).model_dump()
         changed = sorted(field for field, value in page.model_dump().items() if value != before[field])

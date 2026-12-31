@@ -27,7 +27,7 @@ import {
   nextFreeVersion,
   versionTaken,
 } from "@/components/artifacts/artifactTypes";
-import { installPath } from "@/components/deployments/deployLinks";
+import { hubSlugOf, installPath } from "@/components/deployments/deployLinks";
 import { useKeepInHub } from "@/components/hub/useKeepInHub";
 import { StackFilesEditor } from "@/components/stacks/StackFilesEditor";
 import { StackServiceForm } from "@/components/stacks/StackServiceForm";
@@ -482,6 +482,8 @@ export function StackBuilderPage() {
     }
   }
 
+  // Installed with the form of MeteorHub, which only has the versions shown there.
+  const fromHub = Boolean(newest && hubSlugOf(newest));
   const hub = useKeepInHub(token, versionsQuery.data?.items[0]?.id);
 
   async function onSave(deploy: boolean) {
@@ -935,11 +937,16 @@ export function StackBuilderPage() {
       )}
 
       {hub.field}
+      {fromHub && (
+        <p className="text-sm text-muted-foreground">
+          This app is installed from MeteorHub, so devices get a new version once it is shown there.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => void onSave(false)} disabled={!canSave}>
           {saving ? "Saving…" : "Save app"}
         </Button>
-        {canDeploy && (
+        {canDeploy && !fromHub && (
           <Button variant="secondary" onClick={() => void onSave(true)} disabled={!canSave}>
             Save and try on a device
           </Button>
