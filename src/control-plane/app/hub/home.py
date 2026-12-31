@@ -253,10 +253,10 @@ def _add_older_apps(session: Session, storage: ObjectStorage, settings: Settings
     """Artifacts of the apps that were published before they came from artifacts, unlisted ones too."""
     hub = HubCatalog(session)
     for slug, entry in hub.entries.items():
-        if not entry.published:
-            continue
         lock_hub(session)
         row = session.scalar(select(HubPublishedApp).where(HubPublishedApp.slug == slug))
+        if row is not None and row.archive is None:
+            row.from_upload = False  # the one that comes with MeteorCloud took over
         if row is not None and row.from_upload:
             try:
                 row.artifact_id = _add(session, storage, settings, home_id, entry.app, entry.folder).id

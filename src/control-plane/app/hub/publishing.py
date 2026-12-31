@@ -278,6 +278,7 @@ class HubPublishing:
                 if len(data) > MAX_ARCHIVE_BYTES:
                     raise CatalogError(f"the app's files are over {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB packed")
                 self._copy_images(images.copies)
+                row.from_upload = False
                 if artifact.organization_id == home.id:
                     row.artifact_id, row.source_artifact_id = artifact.id, None
                 else:

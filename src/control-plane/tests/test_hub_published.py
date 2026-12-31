@@ -257,12 +257,20 @@ def test_apps_from_before_become_artifacts(
         checksum = hashlib.sha256(data).hexdigest()
         more = {"archive": data, "checksum_sha256": checksum, "listed": False, "from_upload": True}
         db_session.add(HubPublishedApp(slug=slug, title=slug, version=row.version, **more))
+    # An older upload of an app that comes with MeteorCloud: the newer one took over.
+    _row(db_session, "telegraf").from_upload = True
     db_session.commit()
     sync_shipped_apps(db_session, object_storage, get_settings())
+    assert _row(db_session, "telegraf").from_upload is False
     assert _row(db_session, "a-big-one").artifact_id is None
     made = _row(db_session, "z-hidden")
     assert made.artifact_id is not None and made.listed is False
     assert _tick(client, admin, made.artifact_id).json()["shown"] is True
+    # Never made an artifact twice, also when somebody deletes it.
+    count = select(func.count()).select_from(Artifact)
+    before = db_session.scalar(count)
+    sync_shipped_apps(db_session, object_storage, get_settings())
+    assert db_session.scalar(count) == before
 
 
 def test_an_own_app_of_the_same_name_stays_its_own(
