@@ -96,6 +96,7 @@ def list_artifact_packages(
     device_type_id: Annotated[uuid.UUID | None, Query()] = None,
     search: Annotated[str | None, Query(max_length=120)] = None,
     name: Annotated[str | None, Query(max_length=120, description="Exact name (case-insensitive)")] = None,
+    device_id: Annotated[uuid.UUID | None, Query(description="Only versions that this device's type can run")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[ArtifactPackageResponse]:
@@ -105,6 +106,7 @@ def list_artifact_packages(
         organization_id=organization_id,
         kind=kind,
         device_type_id=device_type_id,
+        device_id=device_id,
         search=search,
         name=name,
         page=page,

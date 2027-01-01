@@ -12,18 +12,36 @@ vi.mock("@/api/fleet", async () => {
     ...actual,
     listDeviceSoftware: vi.fn(),
     listEndpoints: vi.fn(),
-    listDeployedApps: vi.fn(),
+    listArtifactPackages: vi.fn(),
+    previewRollback: vi.fn(),
+    rollbackDeployment: vi.fn(),
+    previewUninstall: vi.fn(),
+    uninstallDeployment: vi.fn(),
   };
 });
 
-import { listDeployedApps, listDeviceSoftware, listEndpoints } from "@/api/fleet";
+vi.mock("@/api/hub", async () => ({
+  ...(await vi.importActual<typeof import("@/api/hub")>("@/api/hub")),
+  listHubApps: vi.fn(),
+  listHubInstalled: vi.fn(),
+  updateHubApp: vi.fn(),
+}));
+
+import {
+  listArtifactPackages,
+  listDeviceSoftware,
+  listEndpoints,
+  previewRollback,
+  previewUninstall,
+  rollbackDeployment,
+  uninstallDeployment,
+} from "@/api/fleet";
+import { listHubApps, listHubInstalled, updateHubApp } from "@/api/hub";
 
 const listMock = vi.mocked(listDeviceSoftware);
 const endpointsMock = vi.mocked(listEndpoints);
 
-function renderPanel(
-  props: { deviceOnline?: boolean; canViewLogs?: boolean; canDeploy?: boolean } = {},
-) {
+function renderPanel(props: Partial<Parameters<typeof DeviceSoftwarePanel>[0]> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -100,8 +118,12 @@ describe("DeviceSoftwarePanel", () => {
     listMock.mockReset();
     endpointsMock.mockReset();
     endpointsMock.mockResolvedValue([]);
-    vi.mocked(listDeployedApps).mockReset();
-    vi.mocked(listDeployedApps).mockResolvedValue([]);
+    vi.mocked(listHubInstalled).mockResolvedValue([]);
+    vi.mocked(listHubApps).mockResolvedValue([
+      { slug: "nodered", title: "Node-RED", summary: "Flows", version: "5.0-2", icon: "data:," },
+      { slug: "uptime", title: "Uptime Kuma", summary: "Checks", version: "2.0-1", icon: "data:," },
+      { slug: "mosquitto", title: "Local broker", summary: "", hidden: true, version: "1-1" },
+    ] as never);
   });
 
   it("links to the app when its address is available", async () => {
@@ -145,47 +167,164 @@ describe("DeviceSoftwarePanel", () => {
   it("shows empty state when no software is assigned", async () => {
     listMock.mockResolvedValue([]);
     renderPanel();
-    expect(await screen.findByText(/no software assigned/i)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /deploy software/i })).not.toBeInTheDocument();
+    expect(await screen.findByText("No apps on this device yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Deploy app" })).not.toBeInTheDocument();
   });
 
-  it("shows deploy CTA when canDeploy is set", async () => {
+  it("lists own and MeteorHub apps under Deploy app", async () => {
     listMock.mockResolvedValue([]);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <DeviceSoftwarePanel token="t" organizationId="org-1" deviceId="dev-1" canDeploy />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByRole("link", { name: /deploy software/i })).toHaveAttribute(
+    vi.mocked(listHubInstalled).mockResolvedValue([{ app: "uptime", workload_key: "x" }] as never);
+    vi.mocked(listArtifactPackages).mockImplementation(async (_t, _o, params) => {
+      const items =
+        params?.kind === "docker"
+          ? [
+              {
+                name: "shop",
+                kind: "docker",
+                latest: { id: "art-9", version: "1.4", created_at: "2026-10-16T12:00:00Z" },
+              },
+            ]
+          : [];
+      return { items, total: items.length, page: 1, page_size: 20 } as never;
+    });
+    renderPanel({ canDeploy: true, canInstallHub: true, canCreateApp: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Deploy app" }));
+    expect(await screen.findByRole("link", { name: /shop/ })).toHaveAttribute(
       "href",
-      "/organizations/org-1/deployments?deploy=1&device_id=dev-1",
+      "/organizations/org-1/deployments?deploy=1&artifact_id=art-9&device_id=dev-1",
+    );
+    expect(await screen.findByRole("button", { name: /Node-RED/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Uptime Kuma.*Installed/ })).toBeDisabled();
+    expect(screen.queryByText("Local broker")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "New app" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/artifacts/new?device_id=dev-1",
+    );
+
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "red" } });
+    await waitFor(() =>
+      expect(listArtifactPackages).toHaveBeenCalledWith("t", "org-1", {
+        kind: "docker",
+        device_id: "dev-1",
+        search: "red",
+        page_size: 20,
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /Uptime Kuma/ })).not.toBeInTheDocument();
+  });
+
+  it("shows no MeteorHub apps to who may not install them", async () => {
+    listMock.mockResolvedValue([]);
+    vi.mocked(listArtifactPackages).mockResolvedValue({ items: [], total: 0 } as never);
+    renderPanel({ canDeploy: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Deploy app" }));
+    expect(await screen.findByText("No apps yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "New app" })).not.toBeInTheDocument();
+  });
+
+  it("changes, rolls back and uninstalls an app on this device only", async () => {
+    listMock.mockResolvedValue([inSyncRow({ has_previous: true })]);
+    vi.mocked(previewRollback).mockResolvedValue({
+      groups: [
+        {
+          previous_deployment_id: "dep-0",
+          artifact: { name: "app", version: "1.0" },
+          device_ids: ["dev-1"],
+          device_names: ["kiosk"],
+        },
+      ],
+      skipped: [],
+      blocked_code: null,
+      blocked_reason: null,
+    } as never);
+    vi.mocked(rollbackDeployment).mockResolvedValue({ deployments: [] } as never);
+    vi.mocked(previewUninstall).mockResolvedValue({
+      devices: [{ device_id: "dev-1", device_name: "kiosk" }],
+      skipped: [],
+      blocked_code: null,
+      blocked_reason: null,
+    } as never);
+    vi.mocked(uninstallDeployment).mockResolvedValue({ devices: [], skipped: [] } as never);
+    renderPanel({ canDeploy: true, canRollback: true, canUninstall: true });
+
+    const more = await screen.findByRole("button", { name: "More actions for app" });
+    fireEvent.click(more);
+    expect(screen.getByRole("menuitem", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments?deploy=1&artifact_id=art-1&device_id=dev-1&from=dep-1",
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Roll back" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Roll back 1 device" }));
+    expect(await screen.findByText("Rolling app back.")).toBeInTheDocument();
+    expect(rollbackDeployment).toHaveBeenCalledWith("t", "org-1", "dep-1", "dev-1");
+
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Uninstall" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall from 1 device" }));
+    expect(await screen.findByText("Uninstalling app.")).toBeInTheDocument();
+    expect(uninstallDeployment).toHaveBeenCalledWith(
+      "t",
+      "org-1",
+      "dep-1",
+      false,
+      ["dev-1"],
+      "dev-1",
     );
   });
 
-  it("keeps the deploy button when the device already has software", async () => {
+  it("offers only what the user may do and what the app has", async () => {
     listMock.mockResolvedValue([inSyncRow()]);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <DeviceSoftwarePanel token="t" organizationId="org-1" deviceId="dev-1" canDeploy />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByRole("link", { name: /deploy software/i })).toHaveAttribute(
-      "href",
-      "/organizations/org-1/deployments?deploy=1&device_id=dev-1",
-    );
+    renderPanel({ canDeploy: true, canRollback: true });
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for app" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Settings"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("changes a MeteorHub app through MeteorHub, and leaves its helpers alone", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({
+        workload_key: "hub-nodered",
+        newer: { artifact_id: "art-2", version: "5.0-2" },
+        has_previous: true,
+      }),
+      inSyncRow({ id: "sw-2", workload_key: "hub-mosquitto" }),
+    ]);
+    const item = {
+      app: "nodered",
+      title: "Node-RED",
+      version: "5.0-1",
+      latest_version: "5.0-2",
+      previous_version: "4.9-1",
+      device_id: "dev-1",
+      device_name: "kiosk",
+      workload_key: "hub-nodered",
+      deployment_id: "dep-1",
+    };
+    vi.mocked(listHubInstalled).mockResolvedValue([
+      item,
+      { ...item, app: "mosquitto", title: "Local broker", workload_key: "hub-mosquitto" },
+    ] as never);
+    vi.mocked(updateHubApp).mockResolvedValue({} as never);
+    renderPanel({ canDeploy: true, canInstallHub: true, canRollback: true, canUninstall: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Update Node-RED to 5.0-2" }));
+    expect(await screen.findByText("Updating Node-RED.")).toBeInTheDocument();
+    expect(updateHubApp).toHaveBeenCalledWith("t", "org-1", "dev-1", "nodered");
+    expect(screen.queryByRole("link", { name: /^Update/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^More actions/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Node-RED" }));
+    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual([
+      "Settings",
+      "Roll back",
+      "Uninstall",
+    ]);
   });
 
   it("hides the deploy button above the table without deploy permission", async () => {
     listMock.mockResolvedValue([inSyncRow()]);
     renderPanel();
     expect(await screen.findByRole("table")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /deploy software/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Deploy app" })).not.toBeInTheDocument();
   });
 
   it("lists desired vs installed software", async () => {
@@ -224,6 +363,10 @@ describe("DeviceSoftwarePanel", () => {
     expect(await screen.findByText("camera-agent.service")).toBeInTheDocument();
     expect(screen.getByText("v1.2.0")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Deploy of camera-agent.service" })).toHaveAttribute(
+      "href",
+      "/organizations/org-1/deployments/dep-1",
+    );
   });
 
   it("shows updating progress percent", async () => {
@@ -429,24 +572,6 @@ describe("DeviceSoftwarePanel", () => {
     renderPanel({ canDeploy: true });
     const update = await screen.findByRole("link", { name: "Update app to 2.0" });
     expect(update).toHaveTextContent(/^Update$/);
-  });
-
-  it("puts an app's Edit on its row, and one Update when a newer artifact exists", async () => {
-    vi.mocked(listDeployedApps).mockResolvedValue([
-      {
-        workload_key: "app",
-        spec: { image: "r/app:2.0" },
-        repository: "app",
-        tag: "2.0",
-        tag_moved: true,
-        newer_tag: null,
-      },
-    ] as never);
-    listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.1" } })]);
-    renderPanel({ canDeploy: true });
-    expect(await screen.findByRole("button", { name: "Edit app" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Update app to 2.1" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Update 2.0" })).not.toBeInTheDocument();
   });
 
   it("lists the most recently deployed software first", async () => {

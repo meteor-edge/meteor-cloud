@@ -17,6 +17,13 @@ export function NewAppPage() {
   const [searchParams] = useSearchParams();
   const artifacts = `/organizations/${organizationId}/artifacts`;
   const container = searchParams.get("from") === "image";
+  // Coming from Deploy app on a device: saving goes on to a Deploy there.
+  const deviceId = searchParams.get("device_id");
+  const start = (path: string, query: Record<string, string> = {}) => {
+    const all = new URLSearchParams({ ...query, ...(deviceId ? { device_id: deviceId } : {}) });
+    const text = all.toString();
+    return `${artifacts}/${path}${text && `?${text}`}`;
+  };
 
   return (
     <section className="mx-auto max-w-4xl space-y-6">
@@ -28,7 +35,7 @@ export function NewAppPage() {
           {container && (
             <>
               {" › "}
-              <Link to={`${artifacts}/new`} className="text-link">
+              <Link to={start("new")} className="text-link">
                 New app
               </Link>
             </>
@@ -41,11 +48,13 @@ export function NewAppPage() {
       </div>
 
       {container ? (
-        token && <ContainerAppForm token={token} organizationId={organizationId} />
+        token && (
+          <ContainerAppForm token={token} organizationId={organizationId} deviceId={deviceId} />
+        )
       ) : (
         <>
           <div className="grid gap-4 md:grid-cols-3">
-            <Link className={CARD} to={`${artifacts}/new?from=image`}>
+            <Link className={CARD} to={start("new", { from: "image" })}>
               <Box className="h-6 w-6 text-primary" aria-hidden />
               <span className="font-medium">One container image</span>
               <span className="text-sm text-muted-foreground">
@@ -53,14 +62,14 @@ export function NewAppPage() {
                 suggested.
               </span>
             </Link>
-            <Link className={CARD} to={`${artifacts}/stacks/new?start=yaml`}>
+            <Link className={CARD} to={start("stacks/new", { start: "yaml" })}>
               <FileCode2 className="h-6 w-6 text-primary" aria-hidden />
               <span className="font-medium">A Compose file</span>
               <span className="text-sm text-muted-foreground">
                 Several containers that run together. Paste the text of your compose.yaml.
               </span>
             </Link>
-            <Link className={CARD} to={`${artifacts}/stacks/new`}>
+            <Link className={CARD} to={start("stacks/new")}>
               <FolderOpen className="h-6 w-6 text-primary" aria-hidden />
               <span className="font-medium">A folder with files</span>
               <span className="text-sm text-muted-foreground">
@@ -74,6 +83,17 @@ export function NewAppPage() {
               Download an example
             </Button>
           </div>
+          <p className="text-sm text-muted-foreground">
+            Not an app but a whole operating system? Upload an{" "}
+            <Link to={`${artifacts}?kind=os_update`} className="text-link hover:underline">
+              OS update
+            </Link>{" "}
+            or an{" "}
+            <Link to={`${artifacts}?kind=os_image`} className="text-link hover:underline">
+              OS image
+            </Link>{" "}
+            on its own tab.
+          </p>
         </>
       )}
     </section>

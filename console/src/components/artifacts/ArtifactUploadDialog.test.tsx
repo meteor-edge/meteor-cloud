@@ -93,12 +93,12 @@ describe("ArtifactUploadDialog", () => {
   it("uploads one image for several device types, or for any device when none is ticked", async () => {
     vi.mocked(uploadArtifact).mockResolvedValue({ id: "a" } as Artifact);
     const { user } = setup();
-    expect(screen.getByText(/None selected: any device/)).toBeInTheDocument();
+    expect(screen.getByText(/None selected: it can be deployed to any device/)).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "Raspberry Pi 3" }));
     await user.click(screen.getByRole("checkbox", { name: "Raspberry Pi 5" }));
     await user.click(screen.getByRole("checkbox", { name: "Raspberry Pi 4" }));
     await user.click(screen.getByRole("checkbox", { name: "Raspberry Pi 3" }));
-    expect(screen.getByText(/For 2 device types/)).toBeInTheDocument();
+    expect(screen.getByText(/Only devices of these 2 types/)).toBeInTheDocument();
     await beginUpload(user);
     await waitFor(() => expect(uploadArtifact).toHaveBeenCalled());
     expect(vi.mocked(uploadArtifact).mock.calls[0][2]).toMatchObject({

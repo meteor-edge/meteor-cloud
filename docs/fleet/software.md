@@ -1,5 +1,26 @@
 # Software on a device
 
+## Apps on a device
+
+**Device → Installed** lists what the device should run and what it reports.
+
+- **Deploy app** opens a searchable list of your container [apps](artifacts.md) and the [MeteorHub](meteorhub.md)
+  apps. An app of yours goes on in the [Deploy](deployments.md) with its newest version and this device
+  filled in (the newest one for its device type); a MeteorHub app opens its install form. **New app** makes one, and its Deploy starts with
+  this device. [OS updates](os-updates.md) are not in the list: deploy them from **Artifacts → OS updates**.
+- The rocket on a row opens the Deploy the app came with.
+- **Update** is on a row when a newer version is there. The menu next to it has **Settings** (deploy the
+  same version with other settings), **Roll back** (to what this device ran before) and **Uninstall**.
+  They act on this device only, also when the app was deployed to several.
+
+| Action | Permission |
+| --- | --- |
+| Deploy app, Update, Settings | `deployment.create` (MeteorHub apps also `hub.install`) |
+| Roll back | `deployment.rollback` |
+| Uninstall | `deployment.uninstall` |
+
+## One app
+
 Open a device, then **Installed**, then a workload. The page shows one workload that MeteorCloud
 deployed to that device. Containers and services you run yourself are not shown and cannot be touched.
 
@@ -90,9 +111,3 @@ Under `/api/v1/organizations/{org}/devices/{device}/software/{software}`:
 | `GET /history?range=24h\|7d\|30d` | Health segments, events, deploys, series; `503` without the data plane |
 | `GET /actions` | The last 50 actions |
 | `POST /actions` | `{"kind": "workload_restart", "service": "web"}`; kinds `workload_restart`, `workload_stop`, `workload_start`, `workload_snapshot` (removing software is a deployment's [Uninstall](deployments.md#uninstall)) |
-
-## Run an app
-
-**Run an app** on the Software tab deploys one container image (as an artifact version) to the device right away, with
-ports, environment, secrets, volumes, limits and a public URL. **Apps** below it edits and updates them.
-See [Run an app](../registry.md#run-an-app) and, for the URL, [Endpoints](endpoints.md).

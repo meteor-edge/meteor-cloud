@@ -492,7 +492,7 @@ export function StackBuilderPage() {
       await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
       navigate(
         deploy
-          ? deployArtifactPath(organizationId, result.artifact.id)
+          ? deployArtifactPath(organizationId, result.artifact.id, searchParams.get("device_id"))
           : artifactVersionsPath(organizationId, {
               kind: result.artifact.kind,
               name: result.artifact.name,

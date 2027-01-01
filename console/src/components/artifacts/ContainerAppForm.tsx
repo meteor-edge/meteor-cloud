@@ -111,9 +111,12 @@ function freeDevicePort(container: string, ports: PortRow[]): string {
 export function ContainerAppForm({
   token,
   organizationId,
+  deviceId = null,
 }: {
   token: string;
   organizationId: string;
+  /** The device a following Deploy starts with. */
+  deviceId?: string | null;
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -186,7 +189,7 @@ export function ContainerAppForm({
       await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
       navigate(
         deploy
-          ? deployArtifactPath(organizationId, artifact.id)
+          ? deployArtifactPath(organizationId, artifact.id, deviceId)
           : artifactVersionsPath(organizationId, { kind: artifact.kind, name: artifact.name }),
       );
     } catch (err) {
@@ -353,18 +356,11 @@ export function ContainerAppForm({
           )}
         </fieldset>
         {(typesQuery.data ?? []).length > 0 && (
-          <details>
-            <summary className="cursor-pointer text-sm font-medium">
-              Only for some device types
-            </summary>
-            <div className="mt-2">
-              <DeviceTypeChecklist
-                deviceTypes={typesQuery.data ?? []}
-                selected={deviceTypeIds}
-                onChange={setDeviceTypeIds}
-              />
-            </div>
-          </details>
+          <DeviceTypeChecklist
+            deviceTypes={typesQuery.data ?? []}
+            selected={deviceTypeIds}
+            onChange={setDeviceTypeIds}
+          />
         )}
       </div>
 

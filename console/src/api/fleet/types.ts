@@ -255,6 +255,8 @@ export type DeploymentCreatePayload = {
   secrets?: Record<string, string>;
   /** Reuse the secret values stored with that Deploy; `secrets` add or replace. */
   secrets_from_deployment_id?: string | null;
+  /** Names of those that are not taken over. */
+  drop_secrets?: string[];
   name?: string | null;
   target: {
     device_ids?: string[];
@@ -378,6 +380,8 @@ export type DeploySummary = {
   kind: WorkloadKind;
   /** When that Deploy was made. */
   deployed_at?: string | null;
+  /** The MeteorHub app it is an install of. */
+  hub_app?: string | null;
 };
 
 export type DeviceSoftware = {
@@ -395,6 +399,10 @@ export type DeviceSoftware = {
   installed: DeploySummary | null;
   /** The newest version of the deployed artifact when it is not the deployed one; absent from older servers. */
   newer?: { artifact_id: string; version: string } | null;
+  /** The device had another Deploy of it before: Roll back may have something to go back to. */
+  has_previous?: boolean;
+  /** The Deploy that Uninstall acts on. */
+  uninstall_deployment_id?: string | null;
   health: string;
   sync_status: string;
   progress_percent: number;
@@ -475,6 +483,8 @@ export type ArtifactPackage = {
 export type ArtifactPackageListParams = {
   kind?: ArtifactKind;
   device_type_id?: string;
+  /** Only the versions that this device's type can run. */
+  device_id?: string;
   search?: string;
   /** Exact name (case-insensitive): one artifact per kind. */
   name?: string;

@@ -112,7 +112,7 @@ from app.core.exceptions import (
 from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.devices.models import Device, DeviceType
-from app.devices.repository import DeviceTypeRepository
+from app.devices.repository import DeviceRepository, DeviceTypeRepository
 from app.devices.schemas import Page
 from app.identity.models import User
 from app.ports.storage import ObjectStorage, StoredObject, StoredObjectNotFoundError
@@ -268,6 +268,7 @@ class ArtifactService:
         organization_id: uuid.UUID,
         kind: ArtifactKind | None = None,
         device_type_id: uuid.UUID | None = None,
+        device_id: uuid.UUID | None = None,
         search: str | None = None,
         name: str | None = None,
         page: int = 1,
@@ -276,10 +277,18 @@ class ArtifactService:
         """Artifacts grouped by kind and name, newest upload first, with version and device counts."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
+        device = None
+        if device_id is not None:
+            device = DeviceRepository(self.session).get(organization_id=organization_id, device_id=device_id)
+            if device is None or not self.authz.check(
+                membership, "device.read", device_group_id=device.device_group_id
+            ):
+                raise NotFoundError("device_not_found", "Device was not found.")
         rows, total = self.artifacts.list_packages(
             organization_id=organization_id,
             kind=kind,
             device_type_id=device_type_id,
+            device=device,
             search=search,
             name=name,
             page=page,

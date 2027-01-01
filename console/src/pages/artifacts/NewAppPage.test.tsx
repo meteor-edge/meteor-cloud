@@ -4,7 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { checkImages, createImageArtifact, listArtifacts, type ImageCheck } from "@/api/fleet";
+import {
+  checkImages,
+  createImageArtifact,
+  listArtifacts,
+  listDeviceTypes,
+  type DeviceType,
+  type ImageCheck,
+} from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import { splitImage } from "@/components/artifacts/ContainerAppForm";
@@ -128,6 +135,22 @@ describe("New app", () => {
     expect(payload.page?.settings).toEqual([
       expect.objectContaining({ name: "POSTGRES_PASSWORD", type: "password", required: true }),
     ]);
+  });
+
+  it("saves the device types the app is for", async () => {
+    vi.mocked(listDeviceTypes).mockResolvedValueOnce([
+      { id: "pi", name: "Raspberry Pi 5" } as DeviceType,
+      { id: "jetson", name: "Jetson" } as DeviceType,
+    ]);
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByLabelText("Image"), "postgres:17");
+    expect(await screen.findByText(/can be deployed to any device/)).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Raspberry Pi 5" }));
+    await screen.findByText(/runs on amd64, arm64/);
+    await user.click(screen.getByRole("button", { name: "Save app" }));
+    await waitFor(() => expect(createImageArtifact).toHaveBeenCalled());
+    expect(vi.mocked(createImageArtifact).mock.lastCall![2].device_type_ids).toEqual(["pi"]);
   });
 
   it("warns of a password in plain text, which may be none", async () => {

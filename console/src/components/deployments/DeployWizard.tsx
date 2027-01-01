@@ -225,8 +225,8 @@ export function DeployWizard({
     queryFn: () => listDeviceGroups(token, organizationId),
   });
 
-  // "Deploy again" of a version older than the first 100: load it by its id.
-  const sourceArtifactId = fromQuery.data?.artifact_id ?? null;
+  // A version older than the first 100: load it by its id.
+  const sourceArtifactId = initialArtifactId ?? fromQuery.data?.artifact_id ?? null;
   const sourceMissing = Boolean(
     sourceArtifactId &&
     artifactsQuery.data &&
@@ -595,6 +595,11 @@ export function DeployWizard({
     return { strategy: "immediate" };
   }
 
+  // Secrets of the earlier Deploy whose row was removed.
+  const droppedSecrets = (secretsFrom?.names ?? []).filter(
+    (secret) => !settings.workload.env.some((row) => row.key === secret),
+  );
+
   function buildPayload(): DeploymentCreatePayload {
     const rollout = buildRollout();
     const port = endpointPort.trim() ? Number(endpointPort) : null;
@@ -605,7 +610,10 @@ export function DeployWizard({
         : {}),
       ...(Object.keys(settingsResult.secrets).length ? { secrets: settingsResult.secrets } : {}),
       ...(secretsFrom && selected && supportsSecrets(selected.kind)
-        ? { secrets_from_deployment_id: secretsFrom.id }
+        ? {
+            secrets_from_deployment_id: secretsFrom.id,
+            ...(droppedSecrets.length ? { drop_secrets: droppedSecrets } : {}),
+          }
         : {}),
       name: name.trim() || null,
       target: {
@@ -729,6 +737,7 @@ export function DeployWizard({
         ...(raw.secrets_from_deployment_id
           ? { secrets_from_deployment_id: String(raw.secrets_from_deployment_id) }
           : {}),
+        ...(Array.isArray(raw.drop_secrets) ? { drop_secrets: raw.drop_secrets.map(String) } : {}),
         name: raw.name == null ? null : String(raw.name),
         target: {
           device_ids: Array.isArray(target.device_ids) ? target.device_ids.map(String) : [],
@@ -1001,7 +1010,7 @@ export function DeployWizard({
                 {secretsFrom && supportsSecrets(selected.kind) && (
                   <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     Secrets {secretsFrom.names.join(", ")} are reused from {copiedFrom}. Type a
-                    value to replace one.
+                    value to replace one, or remove its row.
                   </p>
                 )}
                 {selected.kind === "systemd" && (

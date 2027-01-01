@@ -1,5 +1,7 @@
-import type { AppResources, WorkloadKind } from "@/api/fleet";
+import type { WorkloadKind } from "@/api/fleet";
 import { bindProblem, deviceProblem, lines } from "@/components/apps/hostAccess";
+
+type AppResources = { memory_mb: number | null; cpu_millis: number | null };
 
 /**
  * The settings of a workload as one form edits them, for Run an app and for the Deploy of an

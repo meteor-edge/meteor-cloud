@@ -20,6 +20,8 @@ Open **Software → Artifacts**. **New app** asks what you have:
   configs, `README.md` and `icon.svg`; no zip is needed. Both open the [app editor](#stacks).
 - **Download an example** gives a small app that shows how the parts fit together.
 
+OS updates and OS images are uploaded on their own tabs, which the page links to.
+
 An image you push to your organization's registry becomes an app by itself, every push a version
 (**Containers → Registry images** has the address and login, [Container registry](../registry.md)).
 
@@ -53,7 +55,8 @@ already running an A/B image ([OS updates](os-updates.md)).
 
 Artifacts are organization-scoped. An artifact is for one or several
 [device types](device-types.md) (`device_type_ids`), for example one OS image for
-Raspberry Pi 3, 4 and 5. An empty list means it applies to any device type. The
+Raspberry Pi 3, 4 and 5. An empty list means it applies to any device type. A Deploy
+skips devices of other types, and devices without a type. The
 types can be changed after upload (**Device types** in the artifact's row).
 `device_type_id` is still returned (the only type, or null) for older clients.
 

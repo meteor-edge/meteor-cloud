@@ -24,12 +24,14 @@ from app.deployments.software_schemas import (
     DesiredSoftwareItem,
     DeviceSoftwareDetailResponse,
     DeviceSoftwareResponse,
+    GroupApp,
     NewerVersion,
     SoftwareReportItem,
 )
+from app.deployments.uninstall import uninstall_owners
 from app.device_actions.models import KIND_WORKLOAD_UNINSTALL, DeviceAction
 from app.devices.models import Device
-from app.devices.repository import DeviceRepository
+from app.devices.repository import DeviceGroupRepository, DeviceRepository
 from app.identity.models import User
 from app.signing.service import SigningService
 
@@ -99,6 +101,7 @@ class DeviceSoftwareService:
             version=artifact.version,
             kind=deployment.kind,
             deployed_at=deployment.created_at,
+            hub_app=artifact.hub_app,
         )
 
     def _newer(self, row: DeviceSoftware) -> NewerVersion | None:
@@ -112,6 +115,18 @@ class DeviceSoftwareService:
         if newest is None or newest.id == current.id or newest.created_at <= current.created_at:
             return None
         return NewerVersion(artifact_id=newest.id, version=newest.version)
+
+    def _has_previous(self, row: DeviceSoftware) -> bool:
+        return (
+            self.session.scalar(
+                select(DeploymentDevice.id).where(
+                    DeploymentDevice.deployment_id == row.desired_deployment_id,
+                    DeploymentDevice.device_id == row.device_id,
+                    DeploymentDevice.previous_deployment_id.is_not(None),
+                )
+            )
+            is not None
+        )
 
     def _to_response(self, row: DeviceSoftware) -> DeviceSoftwareResponse:
         return DeviceSoftwareResponse(
@@ -128,6 +143,12 @@ class DeviceSoftwareService:
             installed_version=row.installed_version,
             installed=self._summary(row.organization_id, row.installed_deployment_id),
             newer=self._newer(row),
+            has_previous=self._has_previous(row),
+            uninstall_deployment_id=(
+                row.desired_deployment_id
+                or uninstall_owners(self.session, [row]).get(row.device_id)
+                or row.installed_deployment_id
+            ),
             health=row.health,
             sync_status=row.sync_status,
             progress_percent=row.progress_percent,
@@ -153,6 +174,26 @@ class DeviceSoftwareService:
             raise NotFoundError("device_not_found", "Device was not found.")
         self.authz.require(membership, "device.read", device_group_id=device.device_group_id)
         return [self._to_response(row) for row in self.software.list_for_device(device_id=device_id)]
+
+    def apps_in_group(self, *, actor: User, organization_id: uuid.UUID, group_id: uuid.UUID) -> list[GroupApp]:
+        """The apps on a group's devices, whichever Deploy they came with, by name."""
+        membership = self.authz.require_membership(user_id=actor.id, organization_id=organization_id)
+        self.authz.require(membership, "device.read", device_group_id=group_id)
+        if DeviceGroupRepository(self.session).get(organization_id=organization_id, group_id=group_id) is None:
+            raise NotFoundError("device_group_not_found", "Device group was not found.")
+        apps: dict[str, GroupApp] = {}
+        for row in self.software.apps_in_group(organization_id=organization_id, group_id=group_id):
+            app = apps.get(row.workload_key)
+            if app is None:
+                apps[row.workload_key] = GroupApp(**row._mapping, other_versions=0)
+                continue
+            app.devices += row.devices
+            app.other_versions += row.devices
+            app.pending += row.pending
+            app.problems += row.problems
+            app.stopped += row.stopped
+            app.healthy += row.healthy
+        return list(apps.values())
 
     def readable(
         self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, software_id: uuid.UUID

@@ -429,17 +429,31 @@ def test_roll_back_to_the_version_before(
     assert gateway["running_version"] == gateway["previous_version"] == shipped
     assert gateway["last_error"].startswith("Rolled back to")
 
-    # The same Deploy also reached another device: only its deployment page rolls it back.
+    # The same Deploy also reached another device, which keeps it.
     other = _device(db_session, organization, "pi-2")
-    shared = DeploymentDevice(
-        deployment_id=failed_deployment, device_id=other.id, status="succeeded", activated_at=datetime.now(UTC)
+    now = datetime.now(UTC)
+    for deployment_id, previous in ((first_deployment, None), (failed_deployment, first_deployment)):
+        db_session.add(
+            DeploymentDevice(
+                deployment_id=deployment_id,
+                device_id=other.id,
+                status="succeeded",
+                activated_at=now,
+                previous_deployment_id=previous,
+            )
+        )
+    db_session.add(
+        DeviceSoftware(
+            organization_id=organization.id,
+            device_id=other.id,
+            workload_key=row.workload_key,
+            kind=row.kind,
+            desired_spec=row.desired_spec,
+            desired_deployment_id=failed_deployment,
+            installed_deployment_id=failed_deployment,
+            sync_status="in_sync",
+        )
     )
-    db_session.add(shared)
-    db_session.commit()
-    refused = client.post(rollback_url, headers=headers)
-    assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_rollback_shared")
-    # A device the Deploy skipped is not moved by a rollback, so it does not count.
-    shared.status = "skipped"
     db_session.commit()
 
     done = client.post(rollback_url, headers=headers)
@@ -448,6 +462,8 @@ def test_roll_back_to_the_version_before(
     row = _software(db_session, device)
     assert str(row.desired_deployment_id) == done.json()["deployment_id"] != str(failed_deployment)
     restored = db_session.get(Deployment, row.desired_deployment_id)
+    assert restored.target["device_ids"] == [str(device.id)]
+    assert _software(db_session, other).desired_deployment_id == failed_deployment
     assert db_session.get(Artifact, restored.artifact_id).hub_version == shipped
     # The passwords the old version had come back with it.
     assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"

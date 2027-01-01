@@ -94,7 +94,7 @@ stored encrypted for this Deploy and fetched by the device when it starts the co
 stack; a stack's `secret_env` names are required (`422 secrets_missing` names the ones not
 given), and a device whose agent does not list `compose_secrets` is skipped for it;
 they are never returned (`secret_names` lists the names). `secrets_from_deployment_id` reuses
-the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them.
+the values stored with an earlier Deploy (for "deploy again"); `secrets` add to or replace them, and `drop_secrets` names the ones to leave out.
 
 Responses also carry `rolled_back` (a rollback was made from this Deploy, so resume and retry
 are refused) and `has_previous` (a device that received it has an earlier working Deploy, so a
@@ -120,7 +120,9 @@ Devices beyond the batch stay **queued** until the current batch is terminal.
 Phased example: see [Phased body](#phased-body).
 
 At least one of `device_ids`, `group_ids`, or `device_type_ids` is required.
-Disabled devices are skipped. Empty expansion after filters returns `422`.
+Disabled devices are skipped, and so are devices whose type the artifact is not for
+([device types](artifacts.md)); when that is all of them the answer is `422 device_type_mismatch`.
+A rollback does not check the types. Empty expansion after filters returns `422`.
 
 Responses include `provider` (e.g. `native`) and optional `provider_ref` (vendor id).
 
@@ -286,6 +288,11 @@ timed out (or failed) ends as **failed**.
   container `web` and a Compose project `web`): `409 workload_kind_mismatch`.
   Use a different unit, container or project name (an override).
 
+- `?device_id=` on `rollback`, `rollback-preview`, `uninstall` and `uninstall-preview` acts on that one
+  device; its other devices keep the Deploy, which can still be resumed, retried or rolled back. The
+  device page uses it. **Retry failed** and a rollback of the whole Deploy leave out devices that got a
+  later Deploy of the software, or had it uninstalled (`409 deployment_replaced` when none is left).
+
 ### Uninstall
 
 **Uninstall** (`deployment.uninstall`: owners and admins; developers can deploy and roll back but
@@ -399,14 +406,14 @@ Under **Desired** (and **Installed**, while the device still runs an earlier Dep
 the Deploy the version came from, where it can be rolled back, uninstalled or deployed again.
 
 The **Settings** step starts from the artifact version's install defaults and shows the
-same fields as [Run an app](../registry.md#run-an-app), by kind: a single container has
+[settings of its kind](../registry.md#settings-of-a-container): a single container has
 ports, environment and secret values, volumes, and under Advanced devices, host paths,
 privileged mode and memory/CPU limits; a stack has values (plain or secret) for its
 `${NAME}`s; a systemd service has none of these. Docker and Compose apps receive
 SDK environment and a token automatically. Other spec fields such as command or `health_check`
 stay as on the artifact, or as on the earlier Deploy when you **Deploy again**. Only what
 differs from the defaults is sent as `overrides`; secrets reused from an earlier Deploy
-show as rows that keep their value until you type a new one. Device access the target's device type does not
+show as rows that keep their value until you type a new one or remove the row. Device access the target's device type does not
 allow shows in the review as a skipped device. The **Review**
 step asks the server for a preview: what each device runs now and whether it installs or is
 skipped (and why), plus the settings devices get. The review

@@ -193,8 +193,17 @@ def test_version_that_fits_the_device_type(fleet: Fleet, db_session: Session) ->
     db_session.commit()
     arguments = {"artifact": "camera-agent", "devices": ["edge-a"]}
     assert "camera-agent 2.0.0 " in fleet.chat.propose("create_deployment", arguments)["title"]
-    card = fleet.chat.propose("create_deployment", {**arguments, "version": "2.0.0-x86"})
-    assert "edge-a" in fields_of(card)["Caution"] and card["danger"] is True
+    refused = fleet.chat.tool("create_deployment", {**arguments, "version": "2.0.0-x86"})
+    assert refused == {
+        "error": "device_type_mismatch",
+        "message": "edge-a is a Pi; camera-agent 2.0.0-x86 is for Intel.",
+    }
+    # With a device it does fit, the other one is left out, also when their settings differ.
+    db_session.scalar(select(Device).where(Device.name == "edge-b")).device_type_id = intel.id
+    db_session.commit()
+    both = {**arguments, "devices": ["edge-a", "edge-b"], "version": "2.0.0-x86"}
+    card = fields_of(fleet.chat.propose("create_deployment", both))
+    assert "edge-a is a Pi" in str(card["Left out"]) and "edge-b" in str(card["Installs on, and replaces"])
 
 
 def test_a_tag_that_was_pushed_again(fleet: Fleet, db_session: Session) -> None:

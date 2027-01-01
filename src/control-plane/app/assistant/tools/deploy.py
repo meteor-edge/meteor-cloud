@@ -175,12 +175,10 @@ def _prepare(ctx: ToolContext, request: dict[str, Any], devices: list[Any]) -> _
     """The Deploy for ``request``, with the settings its devices already have, and what it would do."""
     service = ctx.services.deployments
     artifact = ctx.services.artifacts.get_artifact(**ctx.who, artifact_id=uuid.UUID(request["artifact_id"]))
-    names = {device.id: device.name for device in _able(ctx, artifact.kind, devices)}
-    in_use = [
-        item
-        for item in service.settings_in_use(**ctx.who, artifact_id=artifact.id, devices=devices)
-        if item.device_id in names
-    ]
+    # The others are skipped, whatever their settings.
+    able = [device for device in _able(ctx, artifact.kind, devices) if _made_for(artifact, device)]
+    names = {device.id: device.name for device in able}
+    in_use = service.settings_in_use(**ctx.who, artifact_id=artifact.id, devices=able)
     twice = sorted(names[id_] for id_, count in Counter(item.device_id for item in in_use).items() if count > 1)
     if twice:
         raise ConflictError(
@@ -297,8 +295,6 @@ def create_deployment(ctx: ToolContext, args: CreateDeploymentArgs) -> Proposal:
         for item in prepared.in_use
         if (current := planned[item.device_id]) and current.deployment_id != item.deployment.id
     ]
-    other = {device.id for device in targets if not _made_for(artifact, device)}
-    unfit = [item.device_name for item in installs if item.device_id in other]
     chosen = [f"group {item.name}" for item in groups] + [f"type {item.name}" for item in types]
     reboots = preview.kind == "os_update"
     fields: list[tuple[str, str | list[str]]] = [("Software", _software(artifact))]
@@ -309,8 +305,6 @@ def create_deployment(ctx: ToolContext, args: CreateDeploymentArgs) -> Proposal:
     fields += [("Installs on, and replaces", _grouped(replaces)), ("Rollout", _rollout_text(args))]
     if behind:
         fields.append(("Last update failed, still runs", _grouped(behind)))
-    if unfit:
-        fields.append(("Caution", f"This version is made for other device types than the one of {some(unfit)}."))
     if skipped:
         fields.append(("Left out", _grouped(skipped)))
     if payload.overrides or preview.spec.get("secret_env"):
@@ -324,7 +318,7 @@ def create_deployment(ctx: ToolContext, args: CreateDeploymentArgs) -> Proposal:
         f"{len(installs)} device{'' if len(installs) == 1 else 's'}",
         fields=fields,
         arguments={"request": request, "fingerprint": _fingerprint(prepared)},
-        danger=reboots or bool(unfit) or _first(payload.rollout, len(installs)) >= _MANY,
+        danger=reboots or _first(payload.rollout, len(installs)) >= _MANY,
     )
 
 
