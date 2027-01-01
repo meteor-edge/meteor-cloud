@@ -36,6 +36,12 @@ from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.core.models import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.devices.models import DeviceType
 
+# Metadata of an artifact in MeteorHub's organization (app/hub/home.py): the hub app it is a version of.
+# It has parts only the hub's install fills in, so it is installed from there and not deployed by itself.
+HUB_SLUG = "hub_slug"
+# On an artifact MeteorCloud added there: the version of the app it holds.
+HUB_SHIPPED = "hub_shipped"
+
 
 class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "artifacts"

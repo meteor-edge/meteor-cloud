@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings, get_settings
-from app.deployments.apps import AppRedeployRequest, AppResponse, AppRunRequest, AppRunResponse, AppService
 from app.deployments.dependencies import DeploymentSvc
 from app.deployments.schemas import (
     DeploymentCreate,
@@ -31,8 +30,6 @@ router = APIRouter(
     tags=["deployments"],
 )
 
-apps_router = APIRouter(prefix="/api/v1/organizations/{organization_id}/devices/{device_id}/apps", tags=["apps"])
-
 agent_secrets_router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
 
 
@@ -44,46 +41,6 @@ class AgentSecretsRequest(BaseModel):
 class AgentSecretsResponse(BaseModel):
     # Secret values.
     env: dict[str, str]
-
-
-@apps_router.post("/run", response_model=AppRunResponse, status_code=201)
-def run_app(
-    organization_id: uuid.UUID,
-    device_id: uuid.UUID,
-    current_user: CurrentUser,
-    service: DeploymentSvc,
-    payload: AppRunRequest,
-) -> AppRunResponse:
-    """Make an artifact version from an image and deploy it to this device, with a public URL if asked."""
-    return AppService(service).run(
-        actor=current_user, organization_id=organization_id, device_id=device_id, payload=payload
-    )
-
-
-@apps_router.get("/deployed", response_model=list[AppResponse])
-def list_apps(
-    organization_id: uuid.UUID, device_id: uuid.UUID, current_user: CurrentUser, service: DeploymentSvc
-) -> list[AppResponse]:
-    """Single-container apps of the device, and whether a newer image is in the registry."""
-    return AppService(service).list_apps(actor=current_user, organization_id=organization_id, device_id=device_id)
-
-
-@apps_router.post("/{workload_key}/redeploy", response_model=AppRunResponse, status_code=201)
-def redeploy_app(
-    organization_id: uuid.UUID,
-    device_id: uuid.UUID,
-    workload_key: str,
-    current_user: CurrentUser,
-    service: DeploymentSvc,
-    payload: AppRedeployRequest,
-) -> AppRunResponse:
-    return AppService(service).redeploy(
-        actor=current_user,
-        organization_id=organization_id,
-        device_id=device_id,
-        workload_key=workload_key,
-        payload=payload,
-    )
 
 
 @agent_secrets_router.post("/software/secrets", response_model=AgentSecretsResponse)

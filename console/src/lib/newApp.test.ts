@@ -172,6 +172,21 @@ describe("one container as the first of several", () => {
     expect(composeToStack(stackToCompose([made.service])).services).toEqual([made.service]);
   });
 
+  it("keeps secrets apart whose names differ only in a sign", () => {
+    const artifact = {
+      name: "app",
+      image_ref: "nginx:1.29",
+      spec: { secret_env: ["db.key", "db-key", "db_key_2"] },
+    } as unknown as Artifact;
+    const made = containerToStack(artifact, { ...PAGE, web: null, settings: [] } as AppPage);
+    expect(made.service.environment).toEqual({
+      "db.key": "${db_key}",
+      "db-key": "${db_key_3}",
+      db_key_2: "${db_key_2}",
+    });
+    expect(made.secretEnv).toEqual(["db_key", "db_key_3", "db_key_2"]);
+  });
+
   it("reads its command as the device does", () => {
     expect(shellWords(String.raw`sh -c "echo \"hello world\" \n"`)).toEqual([
       "sh",

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -207,6 +207,64 @@ describe("DeployWizard with labelled settings", () => {
       env: { INTERNAL: "1", TZ: "Europe/Berlin", DEBUG: "true", MODE: "a" },
     });
     expect(payload.secrets).toEqual({ DB_PASSWORD: "s3cret" });
+  });
+});
+
+describe("DeployWizard when the app page is loaded again", () => {
+  it("keeps what was typed, and sends a value that is not the page's default", async () => {
+    const question = {
+      name: "TZ",
+      label: "Time zone",
+      type: "text" as const,
+      help: "",
+      required: false,
+      default: "Europe/Berlin",
+      options: [],
+    };
+    const page = { summary: "", readme: "", icon: null, web: null, settings: [question] };
+    setArtifacts([
+      {
+        id: "rel-1",
+        name: "camera-agent",
+        version: "1.2.0",
+        kind: "docker",
+        spec: { env: { TZ: "UTC" } },
+      },
+    ]);
+    vi.mocked(getAppPage).mockResolvedValue(page);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard token="t" organizationId="org-1" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.selectOptions(screen.getByLabelText("Artifact version"), "rel-1");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    const input = screen.getByLabelText("Time zone");
+    await user.clear(input);
+    await user.type(input, "UTC");
+    vi.mocked(getAppPage).mockResolvedValue({
+      ...page,
+      settings: [
+        { ...question, help: "For the logs" },
+        { ...question, name: "LOG_LEVEL", label: "Log level", default: "info" },
+      ],
+    });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText("For the logs")).toBeInTheDocument();
+    expect(screen.getByLabelText("Time zone")).toHaveValue("UTC");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("option", { name: "edge-01" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+    await waitFor(() => expect(createDeployment).toHaveBeenCalled());
+    // The artifact's own value, but without it the server would take the page's.
+    expect(vi.mocked(createDeployment).mock.calls[0][2].overrides).toEqual({
+      env: { TZ: "UTC", LOG_LEVEL: "info" },
+    });
   });
 });
 
@@ -719,6 +777,11 @@ describe("DeployWizard", () => {
     expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute("placeholder", "unchanged");
     expect(screen.getByLabelText("Variable 1 is secret")).toBeDisabled();
     await user.click(screen.getByLabelText("Remove variable 1"));
+    // Also when a plain value takes its place.
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    await user.type(screen.getByLabelText("Variable 1 name"), "TOKEN");
+    await user.type(screen.getByLabelText("Variable 1 value"), "plain");
+    await user.click(screen.getByLabelText("Variable 1 is secret"));
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("option", { name: "edge-01" })).toHaveAttribute(
       "aria-selected",
@@ -728,7 +791,7 @@ describe("DeployWizard", () => {
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
       artifact_id: "rel-1",
-      overrides: { ports: ["9090:80"], command: "serve" },
+      overrides: { ports: ["9090:80"], command: "serve", env: { TOKEN: "plain" } },
       secrets_from_deployment_id: "dep-0",
       drop_secrets: ["TOKEN"],
       target: { device_ids: ["dev-1"] },

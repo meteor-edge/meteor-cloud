@@ -11,6 +11,8 @@ import {
 } from "@/api/hub";
 import { HubInstallSheet } from "@/components/hub/HubInstallSheet";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
+import { Sheet } from "@/components/ui/sheet";
 
 /** The server's words, or ``fallback`` when it gave none. */
 export function message(error: unknown, fallback: string): string {
@@ -53,23 +55,15 @@ export function HubSettingsSheet({
     );
   }
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Settings"
-        className="h-full w-full max-w-3xl border-l border-border bg-card p-6"
-      >
-        <p className="text-sm text-muted-foreground">
-          {app.isError || installed.isError
-            ? "Could not load the settings."
-            : "Loading settings..."}
+    <Sheet title={`${item.title} on ${item.device_name}`} onClose={onClose}>
+      {app.isError || installed.isError ? (
+        <p role="alert" className="text-sm text-muted-foreground">
+          Could not load the settings.
         </p>
-        <Button className="mt-4" variant="secondary" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-    </div>
+      ) : (
+        <Loading size="sm" label="Loading settings…" />
+      )}
+    </Sheet>
   );
 }
 
@@ -202,17 +196,24 @@ export function HubRollbackDialog({ token, organizationId, item, onDone, onClose
       onDone(`Putting ${item.title} ${result.version} back on ${item.device_name}.`),
     onError: (error) => onDone(message(error, "The rollback failed.")),
   });
+  // The last change was one of settings only.
+  const settingsOnly = item.previous_version === item.version;
   return (
     <ConfirmDialog
       label="Roll back"
-      title={`Put ${item.title} ${item.previous_version} back on ${item.device_name}?`}
+      title={
+        settingsOnly
+          ? `Put the earlier settings of ${item.title} back on ${item.device_name}?`
+          : `Put ${item.title} ${item.previous_version} back on ${item.device_name}?`
+      }
       busy={rollback.isPending}
       onConfirm={() => rollback.mutate()}
       onClose={onClose}
     >
       <p className="mt-1 text-muted-foreground">
-        The device installs the earlier version again, with the settings and passwords it had then.
-        Its data stays. An app that changed its data for the newer version may not read it any more.
+        {settingsOnly
+          ? `The version stays ${item.version}. The app gets the settings and passwords it had before the last change. Its data stays.`
+          : "The device installs the earlier version again, with the settings and passwords it had then. Its data stays. An app that changed its data for the newer version may not read it any more."}
       </p>
     </ConfirmDialog>
   );

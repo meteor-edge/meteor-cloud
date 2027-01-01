@@ -1,4 +1,4 @@
-"""Run an app (a single container) that uses the device itself: the same host access rules as stacks."""
+"""An app of a single container that uses the device itself: the same host access rules as stacks."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.artifacts.kinds import ArtifactKind, docker_host_needs, host_needs, validate_artifact_spec
-from app.artifacts.models import Artifact
 from app.core.exceptions import ValidationAppError
 from app.deployments.models import Deployment
 from app.devices.models import Device
@@ -21,9 +20,7 @@ from tests.test_stack_host_access import _device_type
 
 # The Pi camera meter reader: what it needs of the device, and its own settings.
 METER_READER = {
-    "image": "meter-reader:arm64",
-    "registry": None,
-    "name": "meter-reader",
+    "container_name": "meter-reader",
     "ports": ["8090:8080"],
     "env": {"CAMERA_SOURCE": "/dev/video0", "CAMERA_BACKEND": "picamera2"},
     "volumes": ["data:/var/lib/app"],
@@ -34,12 +31,21 @@ METER_READER = {
 PI_CAMERA = {"devices": ["/dev/video*"], "host_paths": ["/run/udev"], "privileged": True}
 
 
-def _run(client: TestClient, org, headers, device_id: str, **body):
-    return client.post(
-        f"/api/v1/organizations/{org.id}/devices/{device_id}/apps/run",
-        headers=headers,
-        json={**METER_READER, **body},
-    )
+def _run(client: TestClient, org, headers, device_id: str, **overrides):
+    """Deploy the app to the device; its artifact is made the first time."""
+    base = f"/api/v1/organizations/{org.id}"
+    found = client.get(f"{base}/artifacts", headers=headers).json()["items"]
+    if not found:
+        image = {"image": "meter-reader:arm64", "image_digest": "sha256:" + "a" * 64}
+        made = client.post(f"{base}/artifacts/images", headers=headers, json=image)
+        assert made.status_code == 201, made.text
+        found = [made.json()]
+    body = {
+        "artifact_id": found[0]["id"],
+        "target": {"device_ids": [device_id]},
+        "overrides": {**METER_READER, **overrides},
+    }
+    return client.post(f"{base}/deployments", headers=headers, json=body)
 
 
 def _typed_device(client: TestClient, db: Session, org, headers, stack: dict | None, name: str = "pi-cam"):
@@ -110,7 +116,7 @@ def test_invalid_host_access_is_refused(fields: dict, message: str) -> None:
     assert message in raised.value.message
 
 
-# ------------------------------------------------------------- run an app
+# ------------------------------------------------------------- deploy an app
 def test_the_meter_reader_runs_on_a_pi_that_allows_the_camera(
     registry: TestClient,  # noqa: F811
     db_session: Session,
@@ -132,9 +138,6 @@ def test_the_meter_reader_runs_on_a_pi_that_allows_the_camera(
     # Volumes stay named volumes; the camera is not one of them.
     assert spec["volumes"] == ["data:/var/lib/app"]
 
-    (app,) = registry.get(f"/api/v1/organizations/{org.id}/devices/{device_id}/apps/deployed", headers=headers).json()
-    assert app["spec"]["devices"] == ["/dev/video0", "/dev/video1"]
-
 
 def test_a_device_type_that_only_allows_serial_ports_refuses_the_camera(
     registry: TestClient,  # noqa: F811
@@ -147,9 +150,7 @@ def test_a_device_type_that_only_allows_serial_ports_refuses_the_camera(
     status, code, message = _error(refused)
     assert (status, code) == (422, "host_access_not_allowed")
     assert "does not allow /dev/video0" in message and "host access settings" in message
-    # A refused run leaves no artifact or Deploy behind.
     assert db_session.scalars(select(Deployment)).all() == []
-    assert db_session.scalars(select(Artifact)).all() == []
 
 
 @pytest.mark.parametrize(
@@ -218,7 +219,7 @@ def test_an_agent_that_cannot_pass_them_on_is_refused(
     assert (status, code) == (422, "agent_update_needed")
 
 
-def test_redeploy_keeps_or_changes_the_host_access(
+def test_deploying_again_changes_the_host_access(
     registry: TestClient,  # noqa: F811
     db_session: Session,
     fake: FakeRegistry,  # noqa: F811
@@ -226,17 +227,9 @@ def test_redeploy_keeps_or_changes_the_host_access(
     org, headers = _setup(registry, db_session)
     device_id, device_headers = _typed_device(registry, db_session, org, headers, PI_CAMERA)
     assert _run(registry, org, headers, device_id).status_code == 201
-    url = f"/api/v1/organizations/{org.id}/devices/{device_id}/apps/meter-reader/redeploy"
-
-    kept = registry.post(url, headers=headers, json={"env": {"CAMERA_SOURCE": "/dev/video1"}})
-    assert kept.status_code == 201, kept.text
-    (item,) = registry.get("/api/v1/agent/software", headers=device_headers).json()
-    assert item["spec"]["devices"] == ["/dev/video0", "/dev/video1"] and item["spec"]["privileged"] is True
-
-    changed = registry.post(url, headers=headers, json={"privileged": False, "devices": ["/dev/video0"]})
+    changed = _run(registry, org, headers, device_id, privileged=False, devices=["/dev/video0"])
     assert changed.status_code == 201, changed.text
     (item,) = registry.get("/api/v1/agent/software", headers=device_headers).json()
     assert item["spec"]["devices"] == ["/dev/video0"] and "privileged" not in item["spec"]
-
-    refused = registry.post(url, headers=headers, json={"devices": ["/dev/i2c-1"]})
+    refused = _run(registry, org, headers, device_id, devices=["/dev/i2c-1"])
     assert _error(refused)[:2] == (422, "host_access_not_allowed")

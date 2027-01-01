@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.adapters.distribution_registry import DistributionRegistry
 from app.core.config import get_settings
-from app.registry.catalog import PIN_PREFIX, CatalogService
+from app.registry.catalog import PIN_PREFIX, CatalogService, registry_client
 from app.registry.keys import RegistryKeys
 from tests.test_registry import _login, _setup, _token, registry, registry_settings  # noqa: F401
 
@@ -123,3 +123,27 @@ def test_catalog_reads_the_registry(registry: TestClient, db_session: Session, d
     # Reconciling again does not bring it back, and an empty repository is not an error.
     catalog.reconcile()
     assert registry.get(base, headers=headers).json()["total"] == 0
+
+
+def test_an_image_is_copied_for_the_hub(registry: TestClient, db_session: Session, distribution: str) -> None:  # noqa: F811
+    org, headers = _setup(registry, db_session)
+    secret = _token(registry, org, headers)["token"]
+    token = _login(registry, secret, "repository:acme/web:pull,push").json()["token"]
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert _push(distribution, "acme/web", bearer) == 201
+    client = registry_client(db_session, registry_settings(registry_internal_url=distribution))
+    assert client is not None
+    build = client.manifest("acme/web", "1")
+    assert build is not None
+    # One image for several CPUs: a list of builds.
+    media = "application/vnd.oci.image.index.v1+json"
+    entry = {"mediaType": build.media_type, "digest": build.digest, "size": 300}
+    index = json.dumps({"schemaVersion": 2, "mediaType": media, "manifests": [entry]})
+    url = f"{distribution}/v2/acme/web/manifests/all"
+    put = httpx.put(url, headers={**bearer, "Content-Type": media}, content=index)
+    assert put.status_code == 201, put.text
+    digest = client.digest("acme/web", "all")
+    client.copy("acme/web", digest, "hub/counter/web", "1-abc")
+    client.copy("acme/web", digest, "hub/counter/web", "1-abc")  # again: nothing changes
+    assert client.digest("hub/counter/web", "1-abc") == digest
+    assert client.digest("hub/counter/web", build.digest) == build.digest

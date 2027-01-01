@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 
-import { getMyAccess } from "@/api/access";
 import { getHubApp, listHubApps } from "@/api/hub";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
@@ -37,11 +36,6 @@ export function HubAppPage() {
     queryFn: () => listHubApps(token!, organizationId),
     enabled,
   });
-  const access = useQuery({
-    queryKey: ["my-access", token],
-    queryFn: () => getMyAccess(token!),
-    enabled: Boolean(token),
-  });
   const titles = Object.fromEntries((apps.data ?? []).map((item) => [item.slug, item.title]));
   const detail = app.data;
   const canInstall = canInstallHubApps(org.data?.current_user_role) && detail && !detail.hidden;
@@ -68,14 +62,6 @@ export function HubAppPage() {
               <h1 className="text-3xl font-semibold tracking-tight">{detail.title}</h1>
               <p className="mt-1 text-muted-foreground">{detail.summary}</p>
             </div>
-            {access.data?.platform_admin && !detail.hidden && (
-              <Link
-                to={`/organizations/${organizationId}/hub/${slug}/edit`}
-                className="inline-flex h-10 items-center rounded-md border border-border px-4 text-sm font-medium"
-              >
-                Edit files
-              </Link>
-            )}
             {canInstall && <Button onClick={() => setInstalling(page)}>Install</Button>}
           </div>
 
@@ -155,14 +141,16 @@ export function HubAppPage() {
 
           <div className="rounded-lg border border-border bg-card p-5">
             <Markdown text={detail.readme} />
-            <a
-              href={detail.homepage}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-4 inline-block text-sm underline"
-            >
-              Project website
-            </a>
+            {detail.homepage && (
+              <a
+                href={detail.homepage}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-4 inline-block text-sm underline"
+              >
+                Project website
+              </a>
+            )}
           </div>
 
           {installing === page && token && (

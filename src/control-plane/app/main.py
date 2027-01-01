@@ -34,7 +34,7 @@ from app.core.metrics import BUILD_INFO, MetricsMiddleware, configure_metrics, m
 from app.core.request_id import RequestIdMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.dashboards.router import router as dashboards_router
-from app.deployments.router import agent_secrets_router, apps_router
+from app.deployments.router import agent_secrets_router
 from app.deployments.router import router as deployments_router
 from app.deployments.sweeper import run_sweeper
 from app.device_actions.router import router as device_actions_router
@@ -49,6 +49,7 @@ from app.exports.router import router as exports_router
 from app.history import recorder as history_recorder
 from app.history.relay import run_relay
 from app.hub.catalog import catalog as hub_catalog
+from app.hub.home import run_shipped_apps_sync
 from app.hub.router import platform_router as hub_platform_router
 from app.hub.router import router as hub_router
 from app.identity.router import router as identity_router
@@ -94,8 +95,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         certificates = asyncio.create_task(run_certificate_checks())
     assistant_retention = asyncio.create_task(run_assistant_retention())
     service_monitor = asyncio.create_task(run_service_monitor(settings.service_monitor_interval_seconds))
+    hub_apps = asyncio.create_task(run_shipped_apps_sync())
     yield
-    for task in (sweeper, relay, reconciler, certificates, assistant_retention, service_monitor):
+    for task in (sweeper, relay, reconciler, certificates, assistant_retention, service_monitor, hub_apps):
         if task is not None:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -150,7 +152,6 @@ def create_app() -> FastAPI:
     application.include_router(registry_router)
     application.include_router(registry_agent_router)
     application.include_router(deployments_router)
-    application.include_router(apps_router)
     application.include_router(agent_secrets_router)
     application.include_router(endpoints_router)
     application.include_router(connectivity_router)

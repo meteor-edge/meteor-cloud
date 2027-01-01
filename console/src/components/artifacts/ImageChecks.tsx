@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { checkImages, type ImageCheck } from "@/api/fleet";
 import { Button } from "@/components/ui/button";
+import { shortImage } from "@/lib/shortImage";
 
 /** An image of the app being made, with what is already mounted and opened. */
 export type CheckedImage = {
@@ -78,9 +79,24 @@ export function ImageChecks({
     if (!check) return [];
     const who = label ? `${label}: ` : "";
     const key = `${index}-${image}`;
+    const line = (id: string, className: string, start: string, rest: string) => (
+      <li
+        key={`${key}-${id}`}
+        className={`truncate ${className}`}
+        title={`${start}${image}${rest}`}
+      >
+        {start}
+        {shortImage(image)}
+        {rest}
+      </li>
+    );
     if (check.status !== "ok") {
       return [
-        <li key={key} className={check.status === "missing" ? "text-destructive" : undefined}>
+        <li
+          key={key}
+          className={check.status === "missing" ? "truncate text-destructive" : "truncate"}
+          title={`${who}${check.message ?? ""}`}
+        >
           {who}
           {check.message ?? "The image could not be checked."}
         </li>,
@@ -88,22 +104,25 @@ export function ImageChecks({
     }
     const lost = check.volumes.filter((path) => !covered(path, mounted));
     return [
-      check.missing_architectures.length > 0 ? (
-        <li key={`${key}-cpu`} className="text-destructive">
-          {who}
-          {image} has no build for {check.missing_architectures.join(", ")}, which your devices
-          have. It runs on {check.architectures.join(", ")} only.
-        </li>
-      ) : (
-        <li key={`${key}-ok`} className="text-muted-foreground">
-          ✓ {who}
-          {image} found
-          {check.architectures.length ? `, runs on ${check.architectures.join(", ")}` : ""}
-        </li>
-      ),
+      check.missing_architectures.length > 0
+        ? line(
+            "cpu",
+            "text-destructive",
+            who,
+            ` has no build for ${check.missing_architectures.join(", ")}, which your devices have. It runs on ${check.architectures.join(", ")} only.`,
+          )
+        : line(
+            "ok",
+            "text-muted-foreground",
+            `✓ ${who}`,
+            ` found${check.architectures.length ? `, runs on ${check.architectures.join(", ")}` : ""}`,
+          ),
       ...lost.map((path) => (
-        <li key={`${key}-${path}`} className="flex flex-wrap items-center gap-2">
-          <span>
+        <li key={`${key}-${path}`} className="flex items-center gap-2">
+          <span
+            className="min-w-0 truncate"
+            title={`${label ? `${label}: the` : "The"} image keeps data in ${path}. Without a volume it is lost with every update.`}
+          >
             {label ? `${label}: the` : "The"} image keeps data in <code>{path}</code>. Without a
             volume it is lost with every update.
           </span>

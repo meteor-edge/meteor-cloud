@@ -123,7 +123,9 @@ export function WorkloadSettingsFields({
             </p>
           )}
           {value.env.map((row, index) => {
-            if (askedElsewhere.includes(row.key) && renaming !== index) return null;
+            // One set twice stays in view, to remove the second.
+            const once = value.env.filter((other) => other.key === row.key).length === 1;
+            if (askedElsewhere.includes(row.key) && once && renaming !== index) return null;
             const locked = lockStoredSecrets && row.stored === true;
             return (
               <div key={index} className="flex items-center gap-2">

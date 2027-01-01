@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,12 +12,16 @@ from sqlalchemy.orm import Session
 
 from app.deployments.models import Deployment, DeploymentDevice
 from app.device_actions.service import DeviceActionService
+from app.devices.models import Device
 from tests.test_deployment_rollback import _camera_release, _deploy
 from tests.test_deployments import _register_device, _report, _setup_release
 
+# Client, base URL, headers, the failed Deploy of v2, both artifacts, both device IDs.
+type Fleet = tuple[TestClient, str, dict[str, str], dict[str, Any], dict[str, Any], dict[str, Any], str, str]
+
 
 @pytest.fixture
-def fleet(client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch):
+def fleet(client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch) -> Fleet:
     """Two devices that ran v1 and both failed on v2."""
     monkeypatch.setattr("app.deployments.uninstall._agent_can_uninstall", lambda device: True)
     monkeypatch.setattr(DeviceActionService, "_wake", lambda self, device_id: None)
@@ -45,7 +50,7 @@ def _software(client: TestClient, base: str, headers: dict, device_id: str) -> d
     return row
 
 
-def test_rollback_of_one_device_leaves_the_others(fleet) -> None:
+def test_rollback_of_one_device_leaves_the_others(fleet: Fleet) -> None:
     client, base, headers, bad, v1, v2, a, b = fleet
     url = f"{base}/deployments/{bad['id']}"
     assert _software(client, base, headers, a)["has_previous"] is True
@@ -68,7 +73,7 @@ def test_rollback_of_one_device_leaves_the_others(fleet) -> None:
     assert _software(client, base, headers, b)["sync_status"] == "pending"
 
 
-def test_uninstall_from_one_device_leaves_the_others(fleet) -> None:
+def test_uninstall_from_one_device_leaves_the_others(fleet: Fleet) -> None:
     client, base, headers, bad, _, v2, a, b = fleet
     url = f"{base}/deployments/{bad['id']}"
     preview = client.get(f"{url}/uninstall-preview?device_id={a}", headers=headers).json()
@@ -92,7 +97,7 @@ def test_uninstall_from_one_device_leaves_the_others(fleet) -> None:
     assert _software(client, base, headers, a)["desired"] is None
 
 
-def test_a_retry_does_not_bring_back_what_was_uninstalled_after_a_rollback(fleet, db_session: Session) -> None:
+def test_a_retry_does_not_bring_back_what_was_uninstalled_after_a_rollback(fleet: Fleet, db_session: Session) -> None:
     client, base, headers, bad, _, _, a, _ = fleet
     url = f"{base}/deployments/{bad['id']}"
     (back,) = client.post(f"{url}/rollback?device_id={a}", headers=headers).json()["deployments"]
@@ -104,7 +109,36 @@ def test_a_retry_does_not_bring_back_what_was_uninstalled_after_a_rollback(fleet
     assert _software(client, base, headers, a)["desired"] is None
 
 
-def test_a_rollback_on_one_device_does_not_hold_up_the_next_wave(fleet, db_session: Session) -> None:
+def test_a_retry_says_when_every_failed_device_got_something_else(fleet: Fleet) -> None:
+    client, base, headers, bad, _, _, a, b = fleet
+    url = f"{base}/deployments/{bad['id']}"
+    for device_id in (a, b):
+        assert client.post(f"{url}/rollback?device_id={device_id}", headers=headers).status_code == 201
+    retried = client.post(f"{url}/retry-failed", headers=headers)
+    assert (retried.status_code, retried.json()["error"]["code"]) == (409, "deployment_replaced")
+
+
+def test_a_device_that_cannot_install_it_any_more_is_not_rolled_back(fleet: Fleet, db_session: Session) -> None:
+    client, base, headers, bad, _, v2, a, _ = fleet
+    bad_id = uuid.UUID(bad["id"])
+    row = db_session.scalar(
+        select(DeploymentDevice).where(
+            DeploymentDevice.deployment_id == bad_id, DeploymentDevice.device_id == uuid.UUID(a)
+        )
+    )
+    device = db_session.get(Device, uuid.UUID(a))
+    row.status, device.metadata_ = "updating", {"capabilities": {"docker": False}}
+    db_session.commit()
+    url = f"{base}/deployments/{bad['id']}"
+    refused = client.post(f"{url}/rollback?device_id={a}", headers=headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (422, "device_not_supported")
+    assert client.get(f"{url}/rollback-preview?device_id={a}", headers=headers).json()["blocked_reason"]
+    db_session.refresh(row)
+    assert row.status == "updating"
+    assert _software(client, base, headers, a)["desired"]["artifact_id"] == v2["id"]
+
+
+def test_a_rollback_on_one_device_does_not_hold_up_the_next_wave(fleet: Fleet, db_session: Session) -> None:
     client, base, headers, bad, _, _, a, b = fleet
     row = db_session.scalar(
         select(DeploymentDevice).where(
@@ -121,7 +155,7 @@ def test_a_rollback_on_one_device_does_not_hold_up_the_next_wave(fleet, db_sessi
     assert detail["has_previous"] is True
 
 
-def test_apps_for_a_device_are_versions_its_type_can_run(fleet) -> None:
+def test_apps_for_a_device_are_versions_its_type_can_run(fleet: Fleet) -> None:
     client, base, headers, _, _, v2, a, _ = fleet
     other = client.post(f"{base}/device-types", headers=headers, json={"name": "Other", "slug": "other-type"})
     assert other.status_code == 201, other.text

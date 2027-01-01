@@ -11,7 +11,7 @@ import logging
 import re
 import urllib.parse
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -35,10 +35,13 @@ _ARCHITECTURES = {
 }
 # For all images of one request; what is not known by then is answered as unknown.
 _CHECK_SECONDS = 25.0
+_LATE = "The registry took too long to answer."
 # Facts by repository and digest, which never change. Docker Hub counts the reads they take as
 # pulls of this server's address, but not the question for a tag's digest.
 _known: dict[tuple[str, str], ImageFacts] = {}
 _KNOWN_MAX = 1000
+# What is being read now: a second question about the same build waits for that answer.
+_reading: dict[tuple[str, str], Future[ImageFacts]] = {}
 
 
 @dataclass
@@ -73,14 +76,24 @@ def runs_on(device: str, architectures: Iterable[str]) -> bool:
     )
 
 
+def _for_linux(platform: dict[str, Any]) -> bool:
+    return (platform.get("os") or "linux") == "linux"
+
+
 def platform_architectures(platforms: Iterable[dict[str, Any]]) -> list[str]:
-    """The CPUs of a platform list, without the attestation entries ("unknown")."""
+    """The CPUs of a platform list: Linux builds only, without the attestation entries ("unknown")."""
     found = {
         architecture(str(item.get("architecture") or ""), str(item.get("variant") or "") or None)
         for item in platforms
-        if item.get("os") != "unknown"
+        if _for_linux(item)
     }
     return sorted(name for name in found if name and name != "unknown")
+
+
+def no_linux_build(name: str, platforms: Iterable[dict[str, Any]]) -> str | None:
+    """Why no device can run this, when all its builds are for another system."""
+    systems = {item.get("os") for item in platforms} - {None, "", "unknown"}
+    return f"{name} has no Linux build, and devices run Linux." if systems and "linux" not in systems else None
 
 
 class _Registry:
@@ -90,6 +103,8 @@ class _Registry:
         self.base = f"https://{reference.registry}/v2/{reference.repository}"
         self.scope = f"repository:{reference.repository}:pull"
         self.token: str | None = None
+        # False once a part could not be read.
+        self.complete = True
 
     def digest(self, tag: str) -> str | None:
         """The digest a tag points to now, or None when the registry does not say."""
@@ -124,8 +139,11 @@ class _Registry:
         try:
             data = json.loads(body) if status == 200 else {}
         except ValueError:
-            data = {}
-        return data if isinstance(data, dict) else {}
+            data = None
+        if status != 200 or not isinstance(data, dict):
+            self.complete = False
+            return {}
+        return data
 
 
 def check_image(image: str) -> ImageFacts:
@@ -138,24 +156,29 @@ def check_image(image: str) -> ImageFacts:
     name = f"{reference.name}:{reference.tag}"
     try:
         digest = reference.digest or registry.digest(reference.tag)
-        if digest and (known := _known.get((registry.base, digest))):
-            return known
-        status, body = registry.get(f"manifests/{urllib.parse.quote(digest or reference.tag, safe=":")}")
-        # Docker Hub answers 401 for a repository that does not exist.
-        if status in (401, 403):
-            return ImageFacts("unknown", f"{name} does not exist, or it is private: devices pull without a login.")
-        if status == 404:
-            return ImageFacts("missing", f"{name} was not found in the registry.")
-        if status != 200:
-            return ImageFacts("unknown", f"The registry answered HTTP {status} for {name}.")
-        manifest = json.loads(body)
-        facts = _facts(registry, manifest)
-        # Without architectures a part could not be read: ask again next time.
-        if digest and facts.architectures:
-            if len(_known) >= _KNOWN_MAX:
-                _known.clear()
-            _known[(registry.base, digest)] = facts
-        return facts
+        if digest is None:
+            return _read(registry, name, reference.tag)
+        key = (registry.base, digest)
+        mine: Future[ImageFacts] = Future()
+        answer = _reading.setdefault(key, mine)
+        if answer is not mine:
+            return answer.result(timeout=_CHECK_SECONDS)
+        try:
+            facts = _known.get(key) or _read(registry, name, digest)
+            # Half an answer is asked for again next time.
+            if facts.architectures and registry.complete:
+                if len(_known) >= _KNOWN_MAX:
+                    _known.clear()
+                _known[key] = facts
+            mine.set_result(facts)
+            return facts
+        except BaseException as exc:
+            mine.set_exception(exc)
+            raise
+        finally:
+            _reading.pop(key, None)
+    except TimeoutError:
+        return ImageFacts("unknown", _LATE)
     except DigestResolutionError as exc:
         return ImageFacts("unknown", str(exc).replace("; keeping the tag", ""))
     except (ValueError, TypeError, AttributeError, KeyError) as exc:
@@ -163,17 +186,31 @@ def check_image(image: str) -> ImageFacts:
         return ImageFacts("unknown", f"The registry's answer about {name} could not be read.")
 
 
-def _facts(registry: _Registry, manifest: dict[str, Any]) -> ImageFacts:
+def _read(registry: _Registry, name: str, version: str) -> ImageFacts:
+    status, body = registry.get(f"manifests/{urllib.parse.quote(version, safe=":")}")
+    # Docker Hub answers 401 for a repository that does not exist.
+    if status in (401, 403):
+        return ImageFacts("unknown", f"{name} does not exist, or it is private: devices pull without a login.")
+    if status == 404:
+        return ImageFacts("missing", f"{name} was not found in the registry.")
+    if status != 200:
+        return ImageFacts("unknown", f"The registry answered HTTP {status} for {name}.")
+    return _facts(registry, name, json.loads(body))
+
+
+def _facts(registry: _Registry, name: str, manifest: dict[str, Any]) -> ImageFacts:
     entries = [item for item in manifest.get("manifests") or [] if item.get("platform")]
     architectures = platform_architectures(item["platform"] for item in entries)
     if entries:
         # Ports and folders are the same for every CPU in practice: read one of them.
-        real = [item for item in entries if item["platform"].get("os") != "unknown"] or entries
+        real = [item for item in entries if _for_linux(item["platform"])] or entries
         manifest = registry.json(f"manifests/{real[0]['digest']}")
     config_digest = (manifest.get("config") or {}).get("digest")
     config = registry.json(f"blobs/{config_digest}") if config_digest else {}
     if not entries:
         architectures = platform_architectures([config])
+    if problem := no_linux_build(name, [item["platform"] for item in entries] or [config]):
+        return ImageFacts("missing", problem)
     settings = config.get("config") or {}
     return ImageFacts(
         "ok",
@@ -192,5 +229,5 @@ def check_images(images: list[str]) -> dict[str, ImageFacts]:
     done, _ = wait(lookups.values(), timeout=_CHECK_SECONDS)
     # Not waited for: a lookup under way ends by itself, each of its requests has a time limit.
     pool.shutdown(wait=False, cancel_futures=True)
-    late = ImageFacts("unknown", "The registry took too long to answer.")
+    late = ImageFacts("unknown", _LATE)
     return {image: lookup.result() if lookup in done else late for image, lookup in lookups.items()}

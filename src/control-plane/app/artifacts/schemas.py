@@ -321,7 +321,8 @@ class PrunedVersion(BaseModel):
 
 
 class KeptVersion(PrunedVersion):
-    # deployed: a Deploy installed it (history and rollbacks need it); published: shown in Meteor Imager.
+    # deployed: a Deploy installed it (history and rollbacks need it); published: shown in Meteor Imager;
+    # in_hub: MeteorHub offers it.
     reason: str
 
 
