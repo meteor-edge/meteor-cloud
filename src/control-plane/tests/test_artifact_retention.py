@@ -185,8 +185,10 @@ def test_delete_all_versions_deletes_nothing_when_one_was_deployed(client: TestC
 def test_delete_all_versions_maps_a_deploy_that_started_meanwhile_to_in_use(
     client: TestClient, db_session: Session, object_storage: InMemoryObjectStorage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    org, headers, _, v1 = _setup_release(client, db_session)
+    org, headers, _, _ = _setup_release(client, db_session)
+    v1 = _stack(client, org.id, headers, "1.0")
     before = set(object_storage.objects)
+    assert db_session.get(Artifact, uuid.UUID(v1["id"])).storage_key in before
 
     def deployed_meanwhile(self, artifact) -> None:
         # The flush of the delete meets a deployment row committed after the check.
@@ -197,5 +199,4 @@ def test_delete_all_versions_maps_a_deploy_that_started_meanwhile_to_in_use(
     assert response.status_code == 409, response.text
     assert response.json()["error"]["code"] == "artifact_in_use"
     assert set(object_storage.objects) == before
-    db_session.expire_all()
-    assert _versions(db_session) != []
+    assert _versions(db_session, "camera-stack") == ["1.0"]

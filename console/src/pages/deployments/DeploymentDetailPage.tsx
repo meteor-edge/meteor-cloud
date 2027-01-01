@@ -293,7 +293,9 @@ export function DeploymentDetailPage() {
             {canUninstall
               ? LIVE_STATUSES.has(deployment.status)
                 ? "To remove it, cancel the deployment, then use Uninstall."
-                : "Uninstall removes it from the devices; then fix it and deploy again."
+                : deployment.kind === "systemd"
+                  ? "Uninstall removes it from the devices for good: systemd services can no longer be deployed. Move the program into a container to deploy it again."
+                  : "Uninstall removes it from the devices; then fix it and deploy again."
               : "An administrator can uninstall it from the devices."}
           </p>
         </div>
