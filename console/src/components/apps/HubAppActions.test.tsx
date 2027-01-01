@@ -149,6 +149,14 @@ describe("HubAppActions", () => {
     );
   });
 
+  it("says when going back only changes the settings", async () => {
+    renderActions({ version: "3.8.6-1", previous_version: "3.8.6-1", deployment_id: "dep2" });
+    pick("Roll back");
+    const dialog = await screen.findByRole("dialog", { name: "Roll back" });
+    expect(dialog).toHaveTextContent("Put the earlier settings of ThingsBoard IoT Gateway back");
+    expect(dialog).toHaveTextContent("The version stays 3.8.6-1.");
+  });
+
   it("changes settings, keeping a password left empty", async () => {
     const form = [
       ...DETAIL.form,
