@@ -154,7 +154,7 @@ class DeviceActionService:
                 row.last_error = "The device did not finish this agent update in time."
                 row.reported_at = now
                 dirty = True
-            elif row.state == STATE_SENT and row.kind in WORKLOAD_KINDS:
+            elif row.state == STATE_SENT and row.kind in WORKLOAD_KINDS | {KIND_FREE_SPACE}:
                 row.state = STATE_FAILED
                 row.last_error = "The device did not report what happened."
                 row.reported_at = now

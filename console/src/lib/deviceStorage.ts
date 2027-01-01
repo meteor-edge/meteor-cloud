@@ -7,7 +7,6 @@ type Metrics = Record<string, unknown>;
 
 const SYSTEM_ROWS = {
   storage_system_logs_bytes: "System logs",
-  storage_agent_bytes: "MeteorCloud files",
 };
 
 const DOCKER_ROWS = {
@@ -27,7 +26,7 @@ function bytes(metrics: Metrics, key: string): number | null {
 function disk(
   name: string,
   total: number,
-  free: number,
+  used: number,
   labels: Record<string, string>,
   metrics: Metrics,
 ): StorageDisk {
@@ -35,11 +34,11 @@ function disk(
     .map(([key, label]) => ({ label, bytes: bytes(metrics, key) ?? 0 }))
     .filter((row) => row.bytes > 0)
     .sort((a, b) => b.bytes - a.bytes);
-  const other = total - free - rows.reduce((sum, row) => sum + row.bytes, 0);
+  const other = used - rows.reduce((sum, row) => sum + row.bytes, 0);
   if (other > 0) {
     rows.push({ label: "Everything else", bytes: other });
   }
-  return { name, total, free, rows };
+  return { name, total, free: total - used, rows };
 }
 
 /** The device's disks; none when its agent does not measure them. */
@@ -51,12 +50,12 @@ export function deviceStorage(metrics: Metrics | null): StorageDisk[] {
     return [];
   }
   const dockerTotal = bytes(metrics, "docker_disk_total_bytes");
-  const dockerFree = bytes(metrics, "docker_disk_free_bytes");
-  if (dockerTotal && dockerFree != null) {
+  const dockerUsed = bytes(metrics, "docker_disk_used_bytes");
+  if (dockerTotal && dockerUsed != null) {
     return [
-      disk("System disk", total, total - used, SYSTEM_ROWS, metrics),
-      disk("Docker disk", dockerTotal, dockerFree, DOCKER_ROWS, metrics),
+      disk("System disk", total, used, SYSTEM_ROWS, metrics),
+      disk("Docker disk", dockerTotal, dockerUsed, DOCKER_ROWS, metrics),
     ];
   }
-  return [disk("Disk", total, total - used, { ...SYSTEM_ROWS, ...DOCKER_ROWS }, metrics)];
+  return [disk("Disk", total, used, { ...SYSTEM_ROWS, ...DOCKER_ROWS }, metrics)];
 }

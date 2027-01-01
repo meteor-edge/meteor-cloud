@@ -37,7 +37,7 @@
     "disk_total_bytes": {
       "type": "integer"
     },
-    "docker_disk_free_bytes": {
+    "docker_disk_used_bytes": {
       "type": "integer"
     },
     "docker_disk_total_bytes": {
@@ -59,9 +59,6 @@
       "type": "integer"
     },
     "storage_system_logs_bytes": {
-      "type": "integer"
-    },
-    "storage_agent_bytes": {
       "type": "integer"
     },
     "load_1m": {

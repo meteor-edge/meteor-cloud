@@ -330,7 +330,7 @@ always. Only these topics; anything else is denied by the broker policy.
   `GET /actions`. Unknown types and unparsable messages are ignored.
 - **metrics:** best-effort readings (`cpu_percent`, `memory_percent`, `disk_percent`, `temperature_c`,
   load, network rates, `wifi_signal_dbm`, `agent_errors`) plus flat app keys `app.<name>.<field>`. What uses the disk (`storage_*_bytes`, and
-  `docker_disk_free_bytes` / `docker_disk_total_bytes` when Docker's data is on a disk of its own; new in
+  `docker_disk_used_bytes` / `docker_disk_total_bytes` when Docker's data is on a disk of its own; new in
   v1, additive) is measured every 30 minutes and repeated in between.
 - **events:** `{"type", "timestamp", ...}`: app lifecycle (`app.started`, `app.exited`,
   `app.restarted`, `app.oom_killed`, `app.healthy`, `app.unhealthy`, `app.crash_loop`,

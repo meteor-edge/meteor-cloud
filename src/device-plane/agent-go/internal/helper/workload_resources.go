@@ -153,6 +153,8 @@ func (h Host) dockerDisk(ctx context.Context, _ localrpc.Peer, raw json.RawMessa
 	if len(r.Volumes) == 0 {
 		return out, nil
 	}
+	dockerDF.Lock()
+	defer dockerDF.Unlock()
 	// Names and sizes only; what was not asked for is dropped here.
 	lines, err := h.dockerLines(ctx, "system", "df", "-v", "--format", `{{range .Volumes}}{{.Name}} {{.Size}}{{println}}{{end}}`)
 	if err != nil {
@@ -168,6 +170,8 @@ func (h Host) dockerDisk(ctx context.Context, _ localrpc.Peer, raw json.RawMessa
 
 // dockerDiskUse reads the totals of docker system df.
 func (h Host) dockerDiskUse(ctx context.Context) ([]DiskUse, error) {
+	dockerDF.Lock()
+	defer dockerDF.Unlock()
 	lines, err := h.dockerLines(ctx, "system", "df", "--format", "{{json .}}")
 	if err != nil {
 		return nil, err

@@ -55,6 +55,7 @@ func capsFor(total uint64) logCaps {
 type StorageDisk struct {
 	Path  string `json:"path"`
 	Free  uint64 `json:"free"`
+	Used  uint64 `json:"used"`
 	Total uint64 `json:"total"`
 }
 
@@ -92,7 +93,7 @@ func diskOf(path string) (StorageDisk, error) {
 	}
 	size := uint64(s.Bsize)
 	// Bavail, not Bfree: the agent cannot write into root's reserve.
-	return StorageDisk{Path: path, Free: s.Bavail * size, Total: s.Blocks * size}, nil
+	return StorageDisk{Path: path, Free: s.Bavail * size, Used: (s.Blocks - s.Bfree) * size, Total: s.Blocks * size}, nil
 }
 
 // containerLogCaps returns the log limits for a new container. ok is false
@@ -256,8 +257,14 @@ func (h Host) removeImage(ctx context.Context, id string) (why string) {
 
 // StorageCleanRequest is the params of storage.clean.
 type StorageCleanRequest struct {
-	// Images also removes every image no container uses (asked for by a user).
+	// Images also removes every image no container uses, and then all of the
+	// build cache (asked for by a user).
 	Images bool `json:"images"`
+}
+
+// StorageCleanReply says how many bytes storage.clean freed.
+type StorageCleanReply struct {
+	Freed uint64 `json:"freed"`
 }
 
 func auditStorageClean(raw json.RawMessage) []any {
@@ -273,11 +280,34 @@ func (h Host) storageClean(ctx context.Context, _ localrpc.Peer, raw json.RawMes
 	if err := decode(raw, &r); err != nil {
 		return nil, err
 	}
-	_, derr := h.engineRun(ctx, "builder", "prune", "-f")
-	_, jerr := h.Run(ctx, "journalctl", "--rotate", "--vacuum-size=50M")
-	var ierr error
-	if r.Images {
-		_, ierr = h.engineRun(ctx, "image", "prune", "-a", "-f")
+	driver, docker := h.dockerInfo(ctx)
+	before := freeOn("/", docker)
+	_, err := h.Run(ctx, "journalctl", "--rotate", "--vacuum-size=50M")
+	if driver != "" { // Docker runs here
+		prune := []string{"builder", "prune", "-f"}
+		if r.Images {
+			// Before the build cache: the cache of an image that exists stays.
+			_, ierr := h.engineRun(ctx, "image", "prune", "-a", "-f")
+			err = errors.Join(err, ierr)
+			prune = append(prune, "-a")
+		}
+		_, derr := h.engineRun(ctx, prune...)
+		err = errors.Join(err, derr)
 	}
-	return nil, errors.Join(derr, jerr, ierr)
+	if err != nil {
+		return nil, err
+	}
+	after := freeOn("/", docker)
+	return StorageCleanReply{Freed: max(after, before) - before}, nil
+}
+
+// freeOn adds up the free space of the disks a and b are on.
+func freeOn(a, b string) uint64 {
+	disk, _ := diskOf(a)
+	free := disk.Free
+	if !sameDisk(a, b) {
+		disk, _ = diskOf(b)
+		free += disk.Free
+	}
+	return free
 }

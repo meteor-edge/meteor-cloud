@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,13 +141,27 @@ func TestStorageDisk(t *testing.T) {
 }
 
 func TestStorageCleanRemovesImagesOnlyWhenAsked(t *testing.T) {
-	h, calls, _ := manageHost(t)
-	for images, want := range map[bool]string{false: "journalctl --rotate --vacuum-size=50M", true: "docker image prune -a -f"} {
-		if _, err := call(t, h, "storage.clean", StorageCleanRequest{Images: images}); err != nil {
+	h, calls, answers := manageHost(t)
+	const info, journal = "docker info --format {{.LoggingDriver}} {{.DockerRootDir}}", "journalctl --rotate --vacuum-size=50M"
+	for _, c := range []struct {
+		docker string
+		images bool
+		want   []string
+	}{
+		{"", true, []string{info, journal}},
+		{"local /var/lib/docker", false, []string{info, journal, "docker builder prune -f"}},
+		{"local /var/lib/docker", true, []string{info, journal, "docker image prune -a -f", "docker builder prune -f -a"}},
+	} {
+		answers["docker info"], *calls = c.docker, nil
+		if _, err := call(t, h, "storage.clean", StorageCleanRequest{Images: c.images}); err != nil {
 			t.Fatal(err)
 		}
-		if got := last(calls); got != want {
-			t.Errorf("images %v: last ran %s", images, got)
+		var ran []string
+		for _, line := range *calls {
+			ran = append(ran, strings.Join(line, " "))
+		}
+		if !slices.Equal(ran, c.want) {
+			t.Errorf("%+v: ran %q", c, ran)
 		}
 	}
 }

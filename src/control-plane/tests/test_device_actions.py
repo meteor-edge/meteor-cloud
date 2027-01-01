@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.audit.models import AuditEvent
@@ -306,6 +306,13 @@ def test_free_space_says_how_much_it_freed(client: TestClient, db_session: Sessi
     _report(client, agent, results=[{"id": action["id"], "state": "done", "output": "Freed 2500 MB."}])
     [done] = client.get(url, headers=headers).json()["actions"]
     assert (done["state"], done["output"]) == ("done", "Freed 2500 MB.")
+
+    # A device that never reports must not block the next order forever.
+    client.post(f"{url}/free-space", headers=headers)
+    _collect(client, agent)
+    db_session.execute(update(DeviceAction).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
+    db_session.commit()
+    assert client.get(url, headers=headers).json()["actions"][0]["state"] == "failed"
 
 
 def test_actions_the_agent_does_not_advertise_are_refused(client: TestClient, db_session: Session) -> None:

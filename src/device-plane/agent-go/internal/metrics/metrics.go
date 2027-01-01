@@ -43,9 +43,6 @@ const maxPending = 500
 // collectTimeout bounds one round of readings (helper calls included).
 const collectTimeout = 45 * time.Second
 
-// storageEvery is how old the storage readings may be: they read many files.
-const storageEvery = 30 * time.Minute
-
 // caller is the part of the helper client this module uses.
 type caller interface {
 	Call(ctx context.Context, op string, params, out any) error
@@ -75,6 +72,9 @@ func (m *Module) Run(ctx context.Context, d agent.Deps) error {
 		o.helper, o.apps = m.helper, newApps(m.helper)
 		o.apps.composeDir = composeDir(d)
 	}
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go o.storage.run(sctx, d, o.helper)
 	every := m.interval()
 	for {
 		select {
@@ -116,9 +116,8 @@ type observer struct {
 	netRx, netTx   uint64
 	cursor         string
 	warningsFailed bool
-	// storage is what uses the disk, measured at storageAt.
-	storage   map[string]int64
-	storageAt time.Time
+	// storage is what uses the disk.
+	storage *storage
 	// pending are events collected but not published yet (the session was
 	// down), sent first in the next round.
 	pending []map[string]any
@@ -134,7 +133,7 @@ func newObserver(d agent.Deps) *observer {
 	if d.Helper == nil {
 		h = noHelper{}
 	}
-	o := &observer{d: d, helper: h, tools: &telemetry.Tools{Host: d.Host}, apps: newApps(h), now: time.Now}
+	o := &observer{d: d, helper: h, tools: &telemetry.Tools{Host: d.Host}, apps: newApps(h), storage: &storage{}, now: time.Now}
 	o.apps.composeDir = composeDir(d)
 	return o
 }
@@ -236,8 +235,7 @@ func (o *observer) collect(ctx context.Context) (map[string]any, []map[string]an
 		events = append(events, appEvents...)
 	}
 	events = append(events, o.warnings(ctx)...)
-	// Last: on a slow disk it may take the rest of the time.
-	for k, v := range o.storageUsage(ctx) {
+	for k, v := range o.storage.get() {
 		body[k] = v
 	}
 	if o.d.Errors != nil {
@@ -247,22 +245,6 @@ func (o *observer) collect(ctx context.Context) (map[string]any, []map[string]an
 	}
 	body["timestamp"] = bus.Timestamp(o.now())
 	return body, events
-}
-
-// storageUsage returns what uses the disk. A failure keeps the last answer and
-// waits its turn too.
-func (o *observer) storageUsage(ctx context.Context) map[string]int64 {
-	if !o.storageAt.IsZero() && o.now().Sub(o.storageAt) < storageEvery {
-		return o.storage
-	}
-	o.storageAt = o.now()
-	var usage map[string]int64
-	if err := o.helper.Call(ctx, "storage.usage", nil, &usage); err != nil {
-		o.d.Log.Debug("could not measure what uses the disk", "err", err)
-		return o.storage
-	}
-	o.storage = usage
-	return usage
 }
 
 // networkRates returns bytes per second since the last look.

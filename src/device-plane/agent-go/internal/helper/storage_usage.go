@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -14,7 +15,11 @@ import (
 // What uses the disk, for the console's Storage card. This only reads.
 
 // dockerDFTimeout bounds `docker system df`, which walks every volume.
-const dockerDFTimeout = 30 * time.Second
+const dockerDFTimeout = time.Minute
+
+// dockerDF is held while Docker measures itself: older versions refuse a
+// second measurement at the same time.
+var dockerDF sync.Mutex
 
 // diskUseMetrics maps Docker's own types to metric names.
 var diskUseMetrics = map[string]string{
@@ -25,7 +30,7 @@ var diskUseMetrics = map[string]string{
 }
 
 // storageUsage answers with device metrics, name to bytes. What this device
-// does not have, or could not be measured in time, is left out.
+// does not have, or could not be measured now, is left out.
 func (h Host) storageUsage(ctx context.Context, _ localrpc.Peer, raw json.RawMessage) (any, error) {
 	if err := decode(raw, &struct{}{}); err != nil {
 		return nil, err
@@ -35,7 +40,6 @@ func (h Host) storageUsage(ctx context.Context, _ localrpc.Peer, raw json.RawMes
 	for name, dir := range map[string]string{
 		"storage_system_logs_bytes":    "/var/log",
 		"storage_container_logs_bytes": filepath.Join(docker, "containers"),
-		"storage_agent_bytes":          filepath.Dir(h.ArtifactsDir),
 	} {
 		if n, ok := dirSize(ctx, dir); ok {
 			usage[name] = n
@@ -44,7 +48,7 @@ func (h Host) storageUsage(ctx context.Context, _ localrpc.Peer, raw json.RawMes
 	// Docker's data on a disk of its own, such as an NVMe drive.
 	if !sameDisk("/", docker) {
 		if disk, err := diskOf(docker); err == nil {
-			usage["docker_disk_free_bytes"] = int64(disk.Free)
+			usage["docker_disk_used_bytes"] = int64(disk.Used)
 			usage["docker_disk_total_bytes"] = int64(disk.Total)
 		}
 	}
@@ -62,8 +66,9 @@ func (h Host) storageUsage(ctx context.Context, _ localrpc.Peer, raw json.RawMes
 	return usage, nil
 }
 
-// dirSize adds up what the files below dir take on the disk. ok is false when
-// there is no such directory or time ran out.
+// dirSize adds up what the files below dir take on its disk, without what is
+// mounted below it (a container's /dev/shm is memory). ok is false when there
+// is no such directory or time ran out.
 func dirSize(ctx context.Context, dir string) (total int64, ok bool) {
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -74,6 +79,9 @@ func dirSize(ctx context.Context, dir string) (total int64, ok bool) {
 				return err
 			}
 			return nil // a file that just went away
+		}
+		if d.IsDir() && !sameDisk(dir, path) {
+			return filepath.SkipDir
 		}
 		if info, err := d.Info(); err == nil {
 			if st, ok := info.Sys().(*syscall.Stat_t); ok {

@@ -85,7 +85,7 @@ describe("DeviceStorageCard", () => {
   });
 
   it("shows Docker's own disk apart, and says when it is nearly full", () => {
-    setup({ ...pi, docker_disk_total_bytes: 100 * GB, docker_disk_free_bytes: 5 * GB });
+    setup({ ...pi, docker_disk_total_bytes: 100 * GB, docker_disk_used_bytes: 95 * GB });
     expect(rows("System disk")).toEqual(["System logs1.0 GB", "Everything else9.0 GB"]);
     expect(rows("Docker disk")).toEqual(["Docker images4.0 GB", "Everything else91.0 GB"]);
     expect(screen.getByText(/Nearly full/)).toHaveTextContent("5.0 GB free of 100.0 GB");

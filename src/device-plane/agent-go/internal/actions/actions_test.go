@@ -30,8 +30,8 @@ type fakeHelper struct {
 	ops   []string
 	parms []string
 	fail  map[string]error
-	// free is what each storage.disk call finds.
-	free []uint64
+	// freed is the answer of storage.clean.
+	freed uint64
 	// onCall runs before answering (to look at what was reported meanwhile).
 	onCall func(op string)
 }
@@ -45,8 +45,8 @@ func (f *fakeHelper) Call(_ context.Context, op string, params, out any) error {
 	b, _ := json.Marshal(params)
 	f.ops = append(f.ops, op)
 	f.parms = append(f.parms, string(b))
-	if disk, ok := out.(*helper.StorageDisk); ok && len(f.free) > 0 {
-		disk.Free, f.free = f.free[0], f.free[1:]
+	if reply, ok := out.(*helper.StorageCleanReply); ok {
+		reply.Freed = f.freed
 	}
 	return f.fail[op]
 }
@@ -258,7 +258,7 @@ func TestFreeSpaceSaysHowMuch(t *testing.T) {
 	cp := fakecp.New(t)
 	cp.On("GET", listRoute, fakecp.OK(map[string]any{"actions": []map[string]any{{"id": "f1", "kind": "free_space"}}}))
 	cp.On("POST", reportRoute, fakecp.OK(map[string]any{"accepted": 1}))
-	h := &fakeHelper{free: []uint64{1e9, 3.5e9}}
+	h := &fakeHelper{freed: 2.5e9}
 	r := &runner{d: agenttest.Deps(t, cp, nil, nil), helper: h, backoff: api.NewBackoff()}
 	r.collect(context.Background())
 	r.flush(context.Background())
@@ -266,8 +266,8 @@ func TestFreeSpaceSaysHowMuch(t *testing.T) {
 	if len(got) != 1 || got[0].State != "done" || got[0].Output != "Freed 2500 MB." {
 		t.Errorf("results = %+v", got)
 	}
-	if h.parms[1] != `{"images":true}` {
-		t.Errorf("storage.clean params = %s", h.parms[1])
+	if h.parms[0] != `{"images":true}` {
+		t.Errorf("storage.clean params = %s", h.parms[0])
 	}
 }
 
