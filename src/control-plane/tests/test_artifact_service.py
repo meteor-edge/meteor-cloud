@@ -247,9 +247,10 @@ def test_signed_but_invalid_tickets_never_open_storage(service, download_args, m
     service.storage.get.assert_not_called()
 
 
-def test_previously_issued_ticket_is_revoked_when_membership_is_removed(service, download_args):
+@pytest.mark.parametrize("found", [None, (Mock(), Mock(role=OrganizationRole.OWNER, status="disabled"))])
+def test_previously_issued_ticket_ends_with_the_membership(service, download_args, found):
     link = service.create_download_link(**download_args)
-    service.organizations.get_for_user.return_value = None
+    service.organizations.get_for_user.return_value = found
     service.storage.get = Mock()
     with pytest.raises(UnauthorizedError):
         service.open_download_with_ticket(

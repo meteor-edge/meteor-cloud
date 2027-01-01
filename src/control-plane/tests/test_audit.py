@@ -54,3 +54,17 @@ def test_member_cannot_list_audit_events(client: TestClient, db_session: Session
         headers=auth_header(client, "member@example.com"),
     )
     assert response.status_code == 403
+
+
+def test_disabled_admin_cannot_list_audit_events(client: TestClient, db_session: Session) -> None:
+    owner = create_user(db_session, email="owner@example.com")
+    admin = create_user(db_session, email="admin@example.com")
+    org, _ = create_org_with_owner(db_session, owner)
+    add_member(db_session, org, admin, OrganizationRole.ADMIN).status = "disabled"
+    db_session.commit()
+
+    response = client.get(
+        f"/api/v1/organizations/{org.id}/audit-events",
+        headers=auth_header(client, "admin@example.com"),
+    )
+    assert response.status_code == 404
