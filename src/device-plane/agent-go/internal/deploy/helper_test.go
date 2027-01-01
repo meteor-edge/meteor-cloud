@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -35,12 +36,18 @@ type fakeHost struct {
 	starting   bool              // HEALTHCHECK still starting
 	block      chan struct{}     // when set, docker.run waits for it (a hung pull)
 	fail       map[string]error
+	images     map[string]bool // ids on the disk
+	free       uint64          // of 16 GiB, 8 GiB when 0
 }
+
+// imageID is the id of an image on the fake host.
+func imageID(image string) string { return "sha256:" + sha([]byte(image)) }
 
 func newFakeHost() *fakeHost {
 	return &fakeHost{
 		params: map[string][]json.RawMessage{}, containers: map[string]string{}, projects: map[string]bool{},
 		units: map[string]string{}, broken: map[string]bool{}, fail: map[string]error{},
+		images: map[string]bool{},
 	}
 }
 
@@ -95,6 +102,7 @@ func (f *fakeHost) Call(ctx context.Context, op string, params, out any) error {
 		var r helper.DockerRunRequest
 		_ = json.Unmarshal(raw, &r)
 		f.containers[r.Name] = r.Image
+		f.images[imageID(r.Image)] = true
 		result = helper.DockerOutput{OK: true, Output: "0123\n"}
 	case "docker.health":
 		var r helper.DockerNameRequest
@@ -148,6 +156,20 @@ func (f *fakeHost) Call(ctx context.Context, op string, params, out any) error {
 		_ = json.Unmarshal(raw, &r)
 		image, ok := f.containers[r.Name]
 		result = helper.WorkloadState{Managed: ok, Containers: []helper.WorkloadContainer{{Name: r.Name, Running: ok && !f.broken[image]}}}
+		if ok {
+			result = helper.WorkloadState{Managed: true, Containers: []helper.WorkloadContainer{
+				{Name: r.Name, Running: !f.broken[image], ImageID: imageID(image)}}}
+		}
+	case "image.remove":
+		var r helper.ImageRemoveRequest
+		_ = json.Unmarshal(raw, &r)
+		for _, id := range r.Images {
+			delete(f.images, id)
+		}
+		result = helper.ImageRemoveReply{}
+	case "storage.disk":
+		result = helper.StorageDisk{Path: "/var/lib/docker", Free: cmp.Or(f.free, 8<<30), Total: 16 << 30}
+	case "storage.clean", "storage.cap_journal":
 	case "workload.control":
 	case "workload.uninstall":
 		var r helper.WorkloadUninstallRequest

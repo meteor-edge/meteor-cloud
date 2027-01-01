@@ -189,6 +189,8 @@ from the agent, which follows at most 8 logs at once.
 | `update.start` | `action_id` (optional, letters, digits and `-`) | `systemd-run --unit=meteorcli-update --collect --no-block` with a sandbox (`ProtectSystem=strict`, writable only `/usr/local/bin` and `/var/lib/meteorcli`, `NoNewPrivileges`, `RuntimeMaxSec=30min`) running `/usr/local/bin/meteorcli updater [--action ID]`. One fixed unit name, so a second update is refused while one runs. Answers at once |
 | `ssh.authorized_keys` | `gateway_key`, `gateway_key_retired`, `ca_key`, `principal` | Keeps the managed lines in the `ssh_user`'s `~/.ssh/authorized_keys` (the gateway key, `cert-authority,principals="…" <ca> meteorcloud-ca`); the user comes from `config.json`, never the request, and is never root or a system account. Answers the CA the user trusts. An empty request changes nothing |
 | `compose.services`, `compose.up`, `compose.ps`, `compose.down` | `project` (`^[a-z0-9][a-z0-9_-]{0,62}$`), `file`, `env_file`, `override_file` (each directly in `/var/lib/meteorcli/compose/<project>/`), `force_recreate` | `docker compose -p <project> -f <file> [--env-file] config --services` / `[-f override] up -d --remove-orphans [--force-recreate]` (15 min) / `ps -a --format json` / `down --remove-orphans`; `services` and `ps` answer stdout only (warnings stay out of the parsed output) |
+| `storage.disk`, `storage.cap_journal`, `storage.clean` | none | Size and free space of the disk with Docker's data / write the journald drop-in and restart journald when it changed / `docker builder prune -f` and `journalctl --rotate --vacuum-size=50M` |
+| `image.remove` | `images` (ids, `sha256:…`) | `docker image rm -f` of each image no container uses; returns the ones it kept |
 
 **Trust boundary.** `systemd.install_unit` and `systemd.install_bundle` check the unit's name and
 shape, not what `ExecStart` runs (a bundle's files are checked against the list the agent sends,
@@ -477,6 +479,29 @@ starting is checked again every 3 seconds, for up to 3 minutes, instead of at th
 `deploy.failed` or `deploy.rolled_back` (with `workload_key`, `artifact_version`, `health`,
 `error`), once per change. A runtime is a package under `internal/deploy/runtime/` plus one line in
 `internal/deploy/runtimes.go`.
+
+### Disk space
+
+- **Old images.** After an update works, the images of the running version and of the one before it
+  stay (so a rollback needs no download); images of older and of failed versions are removed. The
+  agent records them in `state/workload-images.json` and removes nothing else. An image that any
+  container uses stays.
+- **Logs rotate.** At the limit the oldest lines go; new ones are always written.
+
+  | Disk | Each container | System journal |
+  | --- | --- | --- |
+  | under 16 GB | 3 files of 10 MB | 100 MB |
+  | 16 to 64 GB | 5 files of 20 MB | 200 MB |
+  | larger | 5 files of 50 MB | 500 MB |
+
+  The journal also keeps at most 14 days (`/etc/systemd/journald.conf.d/50-meteorcli.conf`). An app
+  gets its limit when it is next deployed. Your own settings win: `logging:` of a Compose service, log
+  settings in `/etc/docker/daemon.json`, and `SystemMaxUse=` or `MaxRetentionSec=` for journald.
+  Containers the agent does not run are not changed.
+- **Nearly full disk.** Below 5% free (at least 500 MB, at most 2 GB) on the disk with Docker's data,
+  the agent removes Docker's build cache and old journal files, then the images kept for a rollback,
+  at most every 30 minutes. While it stays that full, a new version is not installed and its Deploy
+  says "Not enough disk space". Volumes and app data are never removed.
 
 ### Workloads
 

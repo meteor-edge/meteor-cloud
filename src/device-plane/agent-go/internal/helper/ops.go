@@ -70,6 +70,10 @@ type Host struct {
 	// SystemdDir and DockerSocket say whether the journal and Docker exist
 	// ("" for /run/systemd/system and /var/run/docker.sock).
 	SystemdDir, DockerSocket string
+	// DockerConf is the operator's daemon.json.
+	DockerConf string
+	// JournalConfDir is where storage.cap_journal writes its journald drop-in.
+	JournalConfDir string
 	// StateDir is the helper's own state (root 0700): the Wi-Fi change waiting
 	// for confirm and the WireGuard config.
 	StateDir string
@@ -96,6 +100,7 @@ func SystemHost() Host {
 	return Host{
 		Run: runTool, Stream: streamTool, StreamAll: streamToolAll, RunInput: runToolInput, LookupUser: lookupUser,
 		UnitDir: "/etc/systemd/system", AppsDir: DefaultAppsDir, SudoersDir: "/etc/sudoers.d",
+		DockerConf: "/etc/docker/daemon.json", JournalConfDir: "/etc/systemd/journald.conf.d",
 		StateDir: "/var/lib/meteorcli-helper", NMConnectionsDir: "/etc/NetworkManager/system-connections",
 		ArtifactsDir: p.ArtifactsDir, ComposeDir: p.ComposeDir(), AppCredentialsDir: p.AppCredentialsDir(),
 	}
@@ -233,6 +238,11 @@ func Ops(h Host) map[string]localrpc.Handler {
 		"docker.disk":        {Timeout: 2 * time.Minute, Run: h.dockerDisk},
 		"workload.control":   {Timeout: 2 * time.Minute, Run: h.workloadControl, Audit: auditWorkloadControl},
 		"workload.uninstall": {Timeout: 10 * time.Minute, Run: h.workloadUninstall, Audit: auditWorkloadUninstall},
+		// Keeping the disk from filling up (storage.go).
+		"storage.disk":        {Timeout: 30 * time.Second, Run: h.storageDisk},
+		"storage.cap_journal": {Timeout: time.Minute, Run: h.storageCapJournal},
+		"storage.clean":       {Timeout: 5 * time.Minute, Run: h.storageClean},
+		"image.remove":        {Timeout: 5 * time.Minute, Run: h.imageRemove, Audit: auditImageRemove},
 		// Logs for `meteorcli logs` and the console (internal/helper/logsources.go).
 		"logs.list": {Timeout: time.Minute, Run: h.logsList},
 		"logs.show": {Timeout: maxFollow, Stream: h.logsShow, Audit: auditShow},

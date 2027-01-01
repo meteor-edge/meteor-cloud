@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -150,6 +151,14 @@ func (h Host) composeUp(ctx context.Context, _ localrpc.Peer, raw json.RawMessag
 		if err := h.ensureLocalBus(ctx); err != nil {
 			return DockerOutput{Output: err.Error(), OK: false}, nil
 		}
+	}
+	logs, err := h.composeLogCaps(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	if logs != "" {
+		defer os.Remove(logs)
+		args = append(args, "-f", logs)
 	}
 	args = append(args, "up", "-d", "--remove-orphans")
 	if r.ForceRecreate {

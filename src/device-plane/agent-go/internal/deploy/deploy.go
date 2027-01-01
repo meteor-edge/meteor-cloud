@@ -54,6 +54,7 @@ type Module struct {
 	runtimes map[string]runtime.Runtime
 	kinds    map[string]kind
 	applied  appliedState
+	images   images
 	helper   runtime.Caller
 	stops    wl.Stops
 	probe    func(ctx context.Context, url string) string
@@ -71,6 +72,8 @@ type Module struct {
 	// starting holds, per workload installed while still starting, when
 	// checking it every startingPoll ends.
 	starting map[string]time.Time
+	// cleanedAt is when free space was last made on a nearly full disk.
+	cleanedAt time.Time
 }
 
 // Name implements agent.Module.
@@ -84,6 +87,9 @@ func (m *Module) Run(ctx context.Context, d agent.Deps) error {
 	waiting := d.Signals.Subscribe(agent.Is(agent.WorkWaiting{Kind: "software"}))
 	defer waiting.Close()
 	m.setup(d)
+	if err := m.helper.Call(ctx, "storage.cap_journal", nil, nil); err != nil {
+		d.Log.Warn("could not cap the size of the system journal", "err", err)
+	}
 	d.Health.Set(name, agent.StateRunning, nil)
 	for {
 		d.Health.Tick(name)
@@ -126,6 +132,7 @@ func (m *Module) setup(d agent.Deps) {
 		m.runtimes[k] = spec.make(h, d.Paths)
 	}
 	m.applied = appliedState{store: d.State}
+	m.images = images{store: d.State, helper: h, log: d.Log}
 	if m.probe == nil {
 		m.probe = httpProbe
 	}
@@ -177,6 +184,7 @@ func (m *Module) reconcile(ctx context.Context) {
 		// capabilities.os comes from what the engine said in this boot.
 		c.osManager(nil).RefreshIfStale(ctx)
 	}
+	m.keepRoom(ctx)
 	reports, attempts := c.run(ctx)
 	m.record(ctx, token, attempts, reports...)
 	for _, r := range reports {

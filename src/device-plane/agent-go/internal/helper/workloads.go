@@ -209,6 +209,9 @@ func (h Host) dockerRunContainer(ctx context.Context, _ localrpc.Peer, raw json.
 		args = append(args, "-p", p)
 	}
 	args = append(args, r.optionArgs()...)
+	if caps, ok := h.containerLogCaps(ctx); ok {
+		args = append(args, "--log-driver", "local", "--log-opt", "max-size="+caps.fileSize, "--log-opt", "max-file="+caps.files)
+	}
 	// Everything that can fail is ready before the running container goes.
 	if len(r.Env) > 0 {
 		envFile, err := writeEnvFile(h.TempDir, r.Env)

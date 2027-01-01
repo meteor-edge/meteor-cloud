@@ -10,6 +10,7 @@ import (
 
 	"meteorcloud/meteorcli/internal/config"
 	"meteorcloud/meteorcli/internal/credstore"
+	"meteorcloud/meteorcli/internal/deploy/runtime"
 	"meteorcloud/meteorcli/internal/helper"
 	"meteorcloud/meteorcli/internal/state"
 	wl "meteorcloud/meteorcli/internal/workload"
@@ -87,9 +88,7 @@ func (u uninstalled) record(key string, revision int) error {
 type Uninstaller struct {
 	State  *state.Store
 	Paths  config.Paths
-	Helper interface {
-		Call(ctx context.Context, op string, params, out any) error
-	}
+	Helper runtime.Caller
 }
 
 // Uninstall removes the workload key: what the helper can prove MeteorCloud
@@ -127,6 +126,7 @@ func (u Uninstaller) Uninstall(ctx context.Context, key string, revision int, de
 			return reply, err
 		}
 	}
+	images{store: u.State, helper: u.Helper}.forget(ctx, key)
 	if had {
 		if all, err = applied.remove(key); err != nil {
 			return reply, err
