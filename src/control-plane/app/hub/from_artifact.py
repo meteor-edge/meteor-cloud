@@ -573,11 +573,10 @@ def _inline_defaults(
                     "Give it a default on the page, or use two settings."
                 )
     for name in sorted(plain & found.keys()):
-        if not fields[answers[name]]["required"]:
-            problems.append(
-                f"{name} is used with the fallback {found[name]} and without one, and a setting has one default. "
-                "Give it a default on the page, or use two settings."
-            )
+        problems.append(
+            f"{name} is used with the fallback {found[name]} and without one, and a setting has one default. "
+            "Give it a default on the page, or use two settings."
+        )
 
 
 def _single_container(

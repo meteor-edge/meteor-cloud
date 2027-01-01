@@ -265,6 +265,7 @@ def test_only_limits_are_no_secrets(tmp_path: Path, name: str, value: str, secre
         ("${HOST:-db}", "${HOST:-cache}", "HOST has different fallbacks"),
         ("${HOST}", "${HOST:-db}", "with the fallback db and without one"),
         ("$HOST", "${HOST:-db}", "with the fallback db and without one"),
+        ("${HOST:?needed}", "${HOST:-db}", "with the fallback db and without one"),
         ("${HOST}", "${HOST:+enabled}", "MeteorHub cannot fill in"),
         ("x ${DB_PASSWORD:-changeme}", "", "fallback for the password DB_PASSWORD"),
     ],
