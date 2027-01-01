@@ -22,6 +22,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.artifacts import mender
+from app.artifacts.app_page import (
+    ICON_FILE,
+    README_FILE,
+    AppPage,
+    carried_page,
+    fit_page,
+    page_from_files,
+    previous_page,
+    read_page,
+    require_fit,
+)
+from app.artifacts.image_check import ImageFacts, architecture, check_images, platform_architectures, runs_on
 from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
 from app.artifacts.kinds import (
     ArtifactKind,
@@ -30,6 +42,7 @@ from app.artifacts.kinds import (
     host_access_problem,
     stack_host_access,
     stack_host_needs,
+    unmounted_files,
     validate_artifact_spec,
 )
 from app.artifacts.models import Artifact
@@ -43,6 +56,8 @@ from app.artifacts.schemas import (
     ArtifactUpdate,
     ArtifactVersionCreate,
     ExternalImageCreate,
+    ImageCheck,
+    ImageCheckRequest,
     KeptVersion,
     PrunedVersion,
     PublicOsImage,
@@ -192,6 +207,7 @@ class ArtifactService:
         self.authz = AuthzService(session)
         # Contacts public registries only; replaced in tests.
         self.resolve_digest = resolve_image_digest
+        self.look_up_images = check_images
         # This platform's registry client for stacks; None builds the configured one (tests replace it).
         self.container_registry: Any = None
 
@@ -467,6 +483,7 @@ class ArtifactService:
         )
         try:
             self.artifacts.lock_names(organization_id=organization_id)
+            artifact.app_page = carried_page(self.session, organization_id, payload.kind, payload.name, spec)
             self._refuse_duplicate(
                 organization_id, payload.device_type_ids, payload.kind, payload.name, payload.version
             )
@@ -561,6 +578,12 @@ class ArtifactService:
         )
         self.artifacts.lock_names(organization_id=organization_id)
         self._refuse_duplicate(organization_id, payload.device_type_ids, ArtifactKind.DOCKER, name, version)
+        if payload.page is None:
+            artifact.app_page = carried_page(self.session, organization_id, ArtifactKind.DOCKER, name, spec)
+        else:
+            before = previous_page(self.session, organization_id, ArtifactKind.DOCKER, name).model_dump()
+            page = AppPage.model_validate({**before, **payload.page.model_dump(exclude_unset=True)})
+            artifact.app_page = require_fit(page, ArtifactKind.DOCKER, spec).stored()
         self.artifacts.create(artifact)
         self.audit.record(
             actor=actor,
@@ -573,6 +596,64 @@ class ArtifactService:
         self.session.commit()
         self.session.refresh(artifact)
         return self._to_responses([artifact])[0]
+
+    def check_images(
+        self, *, actor: User, organization_id: uuid.UUID, payload: ImageCheckRequest
+    ) -> list[ImageCheck]:
+        """What the registries say about the images of an app being made. Nothing is saved."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.create")
+        types = self._require_device_types(organization_id, payload.device_type_ids)
+        reported = (
+            [device_type.architecture for device_type in types]
+            if types
+            else self.session.scalars(
+                select(Device.architecture).where(Device.organization_id == organization_id).distinct()
+            ).all()
+        )
+        wanted = {name for name in map(architecture, reported) if name}
+        images = list(dict.fromkeys(image.strip() for image in payload.images))
+        own = [image for image in images if self._is_registry_image(image)]
+        public = [image for image in images if image not in own and "$" not in image]
+        # The lookups take seconds: no transaction stays open meanwhile.
+        found = {image: self._own_image_facts(membership, image) for image in own}
+        self.session.rollback()
+        if self.settings.release_resolve_image_digests:
+            found.update(self.look_up_images(public))
+        else:
+            off = "This installation does not ask registries (RELEASE_RESOLVE_IMAGE_DIGESTS is off)."
+            found.update({image: ImageFacts("unknown", off) for image in public})
+        checks = []
+        for image in images:
+            facts = found.get(image) or ImageFacts("unknown", "The image is only known when the app is deployed.")
+            built = facts.architectures
+            missing = sorted(name for name in wanted if built and not runs_on(name, built))
+            checks.append(ImageCheck(image=image, missing_architectures=missing, **vars(facts)))
+        return checks
+
+    def _own_image_facts(self, membership: OrganizationMembership, image: str) -> ImageFacts:
+        """The same for an image of this platform's registry, from the copy of its tags."""
+        from app.registry.models import ContainerImage
+        from app.registry.service import namespace_for
+        from app.tenancy.models import Organization
+
+        self.authz.require(membership, "image.read")
+        organization_id = membership.organization_id
+        namespace = namespace_for(self.session, self.session.get(Organization, organization_id))
+        name, _, tag = image.removeprefix(f"{self.settings.registry_public_host}/").partition(":")
+        own, _, repository = name.partition("/")
+        if own != namespace or "@" in image:
+            return ImageFacts("unknown", "This image belongs to another namespace of the registry.")
+        platforms = self.session.scalar(
+            select(ContainerImage.platforms).where(
+                ContainerImage.organization_id == organization_id,
+                ContainerImage.repository == repository,
+                ContainerImage.tag == (tag or "latest"),
+            )
+        )
+        if platforms is None:
+            return ImageFacts("missing", f"{repository}:{tag or 'latest'} is not in your registry. Push it first.")
+        return ImageFacts("ok", architectures=platform_architectures(platforms))
 
     def create_version(
         self,
@@ -638,6 +719,7 @@ class ArtifactService:
             image_ref=source.image_ref,
             image_digest=source.image_digest,
             platforms=list(source.platforms),
+            app_page=fit_page(read_page(source), kind, spec)[0].stored(),
             # A copy is the user's choice of content, not a registry tag's history: registry pushes of
             # a tag with this version leave it alone (sync_registry_artifact).
             metadata_={**source.metadata_, "copied_from": str(source.id)},
@@ -837,6 +919,75 @@ class ArtifactService:
         check_files(files, self._bundle_limits())
         return files
 
+    def _stack_with_page(
+        self, organization_id: uuid.UUID, payload: StackSave
+    ) -> tuple[dict[str, Any], dict[str, bytes], AppPage, list[StackWarning]]:
+        """The spec, files and app page of a stack being saved, and warnings about the page.
+
+        README.md and icon.svg next to the Compose file become the page, not files of the devices.
+        What neither the save nor its files give comes from the stack's newest version.
+        """
+        files = self._stack_files(organization_id, payload)
+        spec = self._stack_spec(payload, files)
+        services = spec["services"]
+        # A kept file is no news: a README changed on the page since then stays.
+        sent = {item.path for item in payload.files if not item.keep}
+        fields, problems = page_from_files({path: data for path, data in files.items() if path in sent})
+        given = payload.page.model_dump(exclude_unset=True) if payload.page else {}
+        before = previous_page(self.session, organization_id, ArtifactKind.DOCKER_COMPOSE, payload.name)
+        page = AppPage.model_validate({**before.model_dump(), **fields, **given})
+        if "settings" in given:
+            # A setting made a password: the value everyone could read goes.
+            passwords = {setting.name for setting in page.settings if setting.type == "password"}
+            spec["env"] = {name: value for name, value in (spec.get("env") or {}).items() if name not in passwords}
+        page, unfit = fit_page(page, ArtifactKind.DOCKER_COMPOSE, spec)
+        if unfit and given.keys() & {"settings", "web"}:
+            raise ValidationAppError("invalid_app_page", " ".join(unfit))
+        only_page = {path for field, path in (("readme", README_FILE), ("icon", ICON_FILE)) if field in fields}
+        only_page &= set(unmounted_files(services, set(files)))
+        files = {path: data for path, data in files.items() if path not in only_page}
+        # Every Deploy of the stack must give them, through the API too.
+        secrets = {setting.name for setting in page.settings if setting.type == "password" and setting.required}
+        spec = validate_artifact_spec(
+            ArtifactKind.DOCKER_COMPOSE,
+            {
+                **spec,
+                "secret_env": sorted(secrets | set(spec.get("secret_env") or [])),
+                "files": manifest(files),
+            },
+        )
+        assert spec is not None
+        return spec, files, page, [StackWarning(code="app_page", message=text) for text in problems + unfit]
+
+    def get_page(self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID) -> AppPage:
+        """The app page of a version (empty when nobody wrote one)."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.read")
+        return read_page(self._require_artifact(organization_id, artifact_id))
+
+    def set_page(
+        self, *, actor: User, organization_id: uuid.UUID, artifact_id: uuid.UUID, page: AppPage
+    ) -> AppPage:
+        """Replace the app page of a version. Its content and its Deploys stay as they are."""
+        membership = self._require_membership(organization_id, actor.id)
+        self.authz.require(membership, "artifact.update")
+        artifact = self._require_artifact(organization_id, artifact_id)
+        page = require_fit(page, artifact.kind, artifact.spec)
+        before = read_page(artifact).model_dump()
+        changed = sorted(field for field, value in page.model_dump().items() if value != before[field])
+        if changed:
+            artifact.app_page = page.stored()
+            self.audit.record(
+                actor=actor,
+                organization_id=organization_id,
+                action="artifact.update",
+                resource_type="artifact",
+                resource_id=artifact.id,
+                metadata={"name": artifact.name, "version": artifact.version, "app_page": changed},
+            )
+            self.session.commit()
+        return page
+
     def _stack_spec(self, payload: StackSave, files: dict[str, bytes] | None = None) -> dict[str, Any]:
         """The validated, normalized spec of a stack (images not pinned yet)."""
         from app.deployments.install import default_workload_name
@@ -996,12 +1147,12 @@ class ArtifactService:
         """Validate a stack and render its Compose file without saving or contacting a registry."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.read")
-        spec = self._stack_spec(payload, self._stack_files(organization_id, payload))
+        spec, _, _, page_warnings = self._stack_with_page(organization_id, payload)
         return StackPreviewResponse(
             spec=spec,
             compose=render_compose(spec),
             warnings=self._warning_responses(
-                secret_warnings(spec) + host_network_warnings(spec) + unmounted_file_warnings(spec)
+                secret_warnings(spec) + host_network_warnings(spec) + unmounted_file_warnings(spec) + page_warnings
             ),
         )
 
@@ -1121,14 +1272,19 @@ class ArtifactService:
         reaches: Callable[[str], bool] | None = None,
         via_token: uuid.UUID | None = None,
     ) -> StackSaveResponse:
-        files = self._stack_files(organization_id, payload)
-        spec = self._stack_spec(payload, files)
+        spec, files, page, page_warnings = self._stack_with_page(organization_id, payload)
         device_types = self._require_device_types(organization_id, payload.device_type_ids)
         self._check_host_access(spec, device_types)
         spec, warnings = self._pin_stack_images(require_image_read, organization_id, spec, reaches)
         # Again with the pinned images: a deploy validates the same spec.
         spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, spec) or spec
-        warnings = secret_warnings(spec) + host_network_warnings(spec) + unmounted_file_warnings(spec) + warnings
+        warnings = (
+            secret_warnings(spec)
+            + host_network_warnings(spec)
+            + unmounted_file_warnings(spec)
+            + page_warnings
+            + warnings
+        )
         compose = render_compose(spec)
         # A stack with files is a zip bundle (compose.yaml and the files); devices unpack it.
         if files:
@@ -1168,6 +1324,7 @@ class ArtifactService:
             checksum_sha256=hashlib.sha256(data).hexdigest(),
             platforms=[],
             metadata_={"stack": True, **({"bundle": True} if files else {})},
+            app_page=page.stored(),
             created_by_user_id=created_by,
         )
         try:

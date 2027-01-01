@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from app.artifacts.app_page import is_plain_svg
 from app.artifacts.kinds import HealthCheck, StackService, docker_host_ports
 
 CATALOG_DIR = Path(__file__).parent / "catalog"
@@ -37,7 +38,6 @@ PLATFORM_PREFIX = "hub_"
 # The values render.platform_values gives.
 PLATFORM_VALUES = {"hub_passwd", "hub_acl", "hub_bridge_profiles"}
 ARCHITECTURES = ("amd64", "arm64", "armv7")
-MAX_ICON_BYTES = 50 * 1024
 
 
 class CatalogError(ValueError):
@@ -290,7 +290,7 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
     icon = folder / "icon.svg"
     if icon.is_file():
         data = icon.read_bytes()
-        if len(data) > MAX_ICON_BYTES or b"<svg" not in data[:2048] or b"<script" in data.lower():
+        if not is_plain_svg(data):
             problem("icon.svg must be an SVG under 50 KB without scripts")
     names = [field.name for field in app.form]
     if len(set(names)) != len(names):

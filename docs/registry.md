@@ -123,7 +123,7 @@ meteorcli stack push                           # builds both, pushes one multi-p
   one platform of an image locally.
 ## Images page
 
-Console → **Software → Artifacts → Docker images → Registry images** lists the organization's images with tags, digest, platforms, size,
+Console → **Software → Artifacts → Containers → Registry images** lists the organization's images with tags, digest, platforms, size,
 who pushed them, and the pull command. Owners and admins can delete a tag or a whole image. The same
 is in the API under `/api/v1/organizations/{id}/registry/images`.
 

@@ -12,6 +12,7 @@ import {
 } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
+import { AppPageCard } from "@/components/artifacts/AppPageCard";
 import { ArtifactAccess } from "@/components/artifacts/ArtifactAccess";
 import { ArtifactCleanupDialog } from "@/components/artifacts/ArtifactCleanupDialog";
 import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDeviceTypesDialog";
@@ -24,7 +25,10 @@ import {
   suggestNextVersion,
 } from "@/components/artifacts/artifactTypes";
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
-import { deployArtifactPath } from "@/components/deployments/deployLinks";
+import {
+  deployArtifactPath,
+  workloadKindForArtifactKind,
+} from "@/components/deployments/deployLinks";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
 import { StackUpdateOffers } from "@/components/stacks/StackUpdateOffers";
 import { Button } from "@/components/ui/button";
@@ -39,6 +43,8 @@ import {
 } from "@/lib/permissions";
 
 const PAGE_SIZE = 50;
+/** Kinds with a README and settings of their own. */
+const APP_KINDS: readonly ArtifactKind[] = ["docker", "docker_compose", "systemd"];
 
 /** Every version of one artifact (kind + name), newest first, with where each one runs. */
 export function ArtifactVersionsPage() {
@@ -111,6 +117,7 @@ export function ArtifactVersionsPage() {
 
   const versions = versionsQuery.data?.items ?? [];
   const latest = latestQuery.data?.items[0];
+  const shown = version ? versions[0] : latest;
   const totalVersions = latestQuery.data?.total ?? 0;
   const runningOn = packageQuery.data?.items[0]?.device_count ?? 0;
   const total = versionsQuery.data?.total ?? 0;
@@ -170,11 +177,11 @@ export function ArtifactVersionsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canDeploy && latest && kind === "os_update" && (
+          {canDeploy && latest && workloadKindForArtifactKind(kind) && (
             <Button asChild>
               <Link to={deployArtifactPath(organizationId, latest.id)}>
                 <Rocket className="mr-1.5 h-4 w-4" aria-hidden />
-                Deploy OS update {latest.version}
+                {kind === "os_update" ? "Deploy OS update" : "Deploy"} {latest.version}
               </Link>
             </Button>
           )}
@@ -190,7 +197,7 @@ export function ArtifactVersionsPage() {
                   <Link
                     to={`/organizations/${organizationId}/artifacts/stacks/new?from=${latest.id}`}
                   >
-                    Edit stack (new version)
+                    Edit app (new version)
                   </Link>
                 </Button>
               ) : latest.kind === "docker_compose" ? (
@@ -199,13 +206,24 @@ export function ArtifactVersionsPage() {
                   <Link
                     to={`/organizations/${organizationId}/artifacts/stacks/new?import=${latest.id}`}
                   >
-                    Open in stack builder
+                    Open in app editor
                   </Link>
                 </Button>
               ) : isImage ? (
-                <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
-                  New version with changed settings
-                </Button>
+                <>
+                  <Button variant="secondary" onClick={() => setNewVersionFrom(latest)}>
+                    New version with changed settings
+                  </Button>
+                  {latest.kind === "docker" && (
+                    <Button variant="secondary" asChild>
+                      <Link
+                        to={`/organizations/${organizationId}/artifacts/stacks/new?container=${latest.id}`}
+                      >
+                        Add a container or file
+                      </Link>
+                    </Button>
+                  )}
+                </>
               ) : (
                 <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
               )}
@@ -223,6 +241,17 @@ export function ArtifactVersionsPage() {
             Show all versions
           </Button>
         </div>
+      )}
+
+      {shown && token && APP_KINDS.includes(kind) && (
+        <AppPageCard
+          // Another version has its own page: an open editor does not move to it.
+          key={shown.id}
+          token={token}
+          organizationId={organizationId}
+          artifact={shown}
+          canManage={canManage}
+        />
       )}
 
       {isStack && latest && token && !version && (

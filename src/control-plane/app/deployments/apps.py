@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from app.artifacts.app_page import carried_page
 from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
 from app.artifacts.kinds import ArtifactKind, ArtifactSource, check_binds, check_devices
 from app.artifacts.models import Artifact
@@ -433,6 +434,7 @@ class AppService:
             size_bytes=0,
             platforms=[],
             metadata_={},
+            app_page=carried_page(self.session, organization_id, ArtifactKind.DOCKER, name, None),
             created_by_user_id=actor.id,
         )
         self.session.add(artifact)

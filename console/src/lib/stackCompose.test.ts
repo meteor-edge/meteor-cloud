@@ -310,3 +310,61 @@ describe("stack secrets", () => {
     expect(dotted.services[0].environment?.["app.token"]).toBe("${app_token}");
   });
 });
+
+describe("x-meteorcloud", () => {
+  const FILE = `
+services:
+  web:
+    image: nginx:1.27
+    environment:
+      TZ: \${TZ}
+      MODE: \${MODE}
+x-meteorcloud:
+  web: {service: web, port: 80}
+  settings:
+    TZ: Time zone
+    MODE:
+      label: Mode
+      type: choice
+      required: true
+      default: fast
+      options: {fast: Fast, slow: Slow}
+`;
+
+  it("reads labelled settings and writes them back", () => {
+    const parsed = composeToStack(FILE);
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.page?.web).toEqual({ port: 80, service: "web" });
+    expect(parsed.page?.settings).toMatchObject([
+      { name: "TZ", label: "Time zone", type: "text", required: false, default: null },
+      {
+        name: "MODE",
+        type: "choice",
+        required: true,
+        default: "fast",
+        options: [
+          { value: "fast", label: "Fast" },
+          { value: "slow", label: "Slow" },
+        ],
+      },
+    ]);
+    const again = composeToStack(stackToCompose(parsed.services, parsed.page));
+    expect(again.page).toEqual(parsed.page);
+  });
+
+  it("tells a file without it from one that clears it, and names what it cannot read", () => {
+    const services = "services: {web: {image: nginx}}\n";
+    expect(composeToStack(services).page).toBeUndefined();
+    expect(composeToStack(`${services}x-meteorcloud: {}\n`).page).toEqual({
+      settings: [],
+      web: null,
+    });
+    const bad = composeToStack(
+      `${services}x-meteorcloud: {web: 0, settings: {A: {type: colour}}}\n`,
+    );
+    expect(bad.page).toEqual({ settings: [], web: null });
+    expect(bad.warnings).toHaveLength(2);
+    const list = composeToStack(`${services}x-meteorcloud: {settings: [{name: TZ}]}\n`);
+    expect(list.warnings).toEqual([expect.stringContaining("not as a list")]);
+  });
+});

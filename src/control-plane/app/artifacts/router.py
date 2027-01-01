@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
+from app.artifacts.app_page import AppPage
 from app.artifacts.dependencies import ArtifactSvc
 from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.artifacts.models import Artifact
@@ -25,6 +26,8 @@ from app.artifacts.schemas import (
     ArtifactUpdate,
     ArtifactVersionCreate,
     ExternalImageCreate,
+    ImageCheck,
+    ImageCheckRequest,
     RunningDevice,
     StackFilesResponse,
     StackImportResponse,
@@ -193,6 +196,17 @@ def create_external_image_artifact(
     return service.create_external_image(actor=current_user, organization_id=organization_id, payload=payload)
 
 
+@router.post("/images/check", response_model=list[ImageCheck])
+def check_images(
+    organization_id: uuid.UUID,
+    payload: ImageCheckRequest,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> list[ImageCheck]:
+    """Whether images exist, fit the devices' CPUs, and which ports and data folders they declare."""
+    return service.check_images(actor=current_user, organization_id=organization_id, payload=payload)
+
+
 @router.post("/stacks", response_model=StackSaveResponse, status_code=201)
 def save_stack(
     organization_id: uuid.UUID,
@@ -279,6 +293,31 @@ def stack_files(
 ) -> StackFilesResponse:
     """The files a stack version ships next to compose.yaml (text for small UTF-8 files)."""
     return service.stack_files(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+
+
+@router.get("/{artifact_id}/page", response_model=AppPage)
+def get_app_page(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> AppPage:
+    """The app page of a version: README, icon, summary, labelled settings and web page port."""
+    return service.get_page(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+
+
+@router.put("/{artifact_id}/page", response_model=AppPage)
+def set_app_page(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    payload: AppPage,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> AppPage:
+    """Replace the app page. It is not content: no new version is needed, and later versions copy it."""
+    return service.set_page(
+        actor=current_user, organization_id=organization_id, artifact_id=artifact_id, page=payload
+    )
 
 
 @router.get("/{artifact_id}/stack-updates", response_model=list[StackUpdateOffer])

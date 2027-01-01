@@ -1,3 +1,4 @@
+import type { AppWeb } from "@/api/fleet";
 import type { ApplicationEndpoint, WorkloadKind } from "@/api/fleet/types";
 
 /** What is deployed: a workload kind and its settings. */
@@ -78,9 +79,23 @@ export function publishablePorts(workload: Workload | undefined): PublishablePor
   return null;
 }
 
-/** Port to prefill for "Publish on the internet": the first reachable TCP port the app maps on the device. */
-export function suggestedEndpointPort(workload: Workload | undefined): string {
-  const match = (publishablePorts(workload) ?? []).find((p) => !p.loopbackOnly);
+/**
+ * Port to prefill for "Publish on the internet": the one of the app's web page, else the first
+ * reachable TCP port the app maps on the device.
+ */
+export function suggestedEndpointPort(
+  workload: Workload | undefined,
+  web: AppWeb | null = null,
+): string {
+  const ports = (publishablePorts(workload) ?? []).filter((p) => !p.loopbackOnly);
+  // Without a port that leads to the web page, any other would publish something else.
+  const match = !web
+    ? ports[0]
+    : ports.find(
+        (p) =>
+          p.containerPort === String(web.port) &&
+          (!web.service || !p.service || p.service === web.service),
+      );
   return match ? String(match.port) : "";
 }
 
