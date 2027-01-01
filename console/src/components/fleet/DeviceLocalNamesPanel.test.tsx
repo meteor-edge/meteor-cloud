@@ -15,7 +15,10 @@ describe("DeviceLocalNamesPanel", () => {
       />,
     );
     expect(screen.getByText("meteor-k7m2x.local")).toBeInTheDocument();
-    expect(screen.getByText("k7m2x.lan.example.com")).toBeInTheDocument();
+    expect(screen.getByText("k7m2x.lan.example.com")).toHaveAttribute(
+      "title",
+      "k7m2x.lan.example.com",
+    );
     expect(screen.getByText("192.168.1.40")).toBeInTheDocument();
   });
 

@@ -128,7 +128,13 @@ def object_storage() -> InMemoryObjectStorage:
 
 
 @pytest.fixture
-def client(db_session: Session, object_storage: InMemoryObjectStorage) -> Generator[TestClient]:
+def client(
+    db_session: Session, object_storage: InMemoryObjectStorage, monkeypatch: pytest.MonkeyPatch
+) -> Generator[TestClient]:
+    async def no_sync() -> None:
+        """The MeteorHub apps of the background sync would appear in the middle of a test."""
+
+    monkeypatch.setattr("app.main.run_shipped_apps_sync", no_sync)
     application = create_app()
 
     def override_get_db() -> Generator[Session]:

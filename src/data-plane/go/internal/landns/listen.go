@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -14,6 +15,10 @@ import (
 
 // tcpIdle bounds how long a TCP client may keep a connection without asking.
 const tcpIdle = 10 * time.Second
+
+// maxUDP is the largest UDP answer: every client takes 512 bytes (RFC 1035),
+// and only an unusually long zone name needs more.
+const maxUDP = 512
 
 // ServeUDP answers on pc until ctx ends.
 func (s *Server) ServeUDP(ctx context.Context, pc net.PacketConn, log *slog.Logger) error {
@@ -34,41 +39,49 @@ func (s *Server) ServeUDP(ctx context.Context, pc net.PacketConn, log *slog.Logg
 		if !s.Limit.Allow(from) {
 			continue
 		}
-		if out := truncate(s.Answer(buf[:n])); out != nil {
+		if out := s.Answer(buf[:n]); out != nil {
+			if len(out) > maxUDP {
+				out = truncated(out)
+			}
 			_, _ = pc.WriteTo(out, from)
 		}
 	}
 }
 
-// maxUDP is what every client takes in one UDP message (RFC 1035).
-const maxUDP = 512
-
-// truncate empties a reply too long for UDP and says so, which makes the client ask over TCP.
-func truncate(out []byte) []byte {
-	if len(out) <= maxUDP {
-		return out
-	}
-	var m dnsmessage.Message
-	if m.Unpack(out) != nil {
-		return nil
-	}
-	m.Truncated = true
-	m.Answers, m.Authorities, m.Additionals = nil, nil, nil
-	short, err := m.Pack()
+// truncated is the answer with only its question and the TC bit, which tells
+// the client to ask again over TCP.
+func truncated(answer []byte) []byte {
+	var p dnsmessage.Parser
+	h, err := p.Start(answer)
 	if err != nil {
 		return nil
 	}
-	return short
+	q, err := p.Question()
+	if err != nil {
+		return nil
+	}
+	h.Truncated = true
+	b := dnsmessage.NewBuilder(nil, h)
+	_ = b.StartQuestions()
+	_ = b.Question(q)
+	out, err := b.Finish()
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
-// ServeTCP answers on l until ctx ends (RFC 7766: length-prefixed messages).
+// ServeTCP answers on l until ctx ends, then closes the open connections (RFC 7766: length-prefixed messages).
 func (s *Server) ServeTCP(ctx context.Context, l net.Listener, log *slog.Logger) error {
+	ctx, cancel := context.WithCancel(ctx)
 	go func() { <-ctx.Done(); _ = l.Close() }()
 	limit := s.MaxTCP
 	if limit <= 0 {
 		limit = 256
 	}
 	slots := make(chan struct{}, limit)
+	var open sync.WaitGroup
+	defer func() { cancel(); open.Wait() }()
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -88,10 +101,11 @@ func (s *Server) ServeTCP(ctx context.Context, l net.Listener, log *slog.Logger)
 			_ = c.Close() // full: clients retry over UDP or later
 			continue
 		}
-		go func() {
+		open.Go(func() {
 			defer func() { <-slots }()
+			defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 			s.serveConn(c)
-		}()
+		})
 	}
 }
 
