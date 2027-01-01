@@ -48,6 +48,7 @@ def _render(slug: str, values: dict | None = None):
 
 def test_initial_apps_are_in_the_catalog() -> None:
     shipped = {"mosquitto", "meteor-bridge", "thingsboard-gateway", "zigbee2mqtt", "zwave-js-ui", "chirpstack"}
+    shipped |= {"node-red"}
     assert shipped <= set(APPS)
 
 
@@ -279,3 +280,12 @@ def test_chirpstack_gets_only_its_regions_file_and_topics() -> None:
         assert b"lora-pass-1" not in content and b"chirpstack-password" not in content
     assert services["postgres"]["environment"]["POSTGRES_PASSWORD"] == "${CHIRPSTACK_MQTT_PASSWORD}"
     assert services["chirpstack"]["entrypoint"] == ["sh"]
+
+
+def test_node_red_gets_its_login_from_the_environment_only() -> None:
+    rendered = _render("node-red")
+    (service,) = rendered.spec["services"]
+    assert service["command"] == ["--settings", "/meteor/settings.js"]
+    assert rendered.secrets["WEB_PASSWORD"] == "flows-pass-123"
+    assert b"flows-pass-123" not in rendered.files["settings.js"]
+    assert "process.env.WEB_PASSWORD" in rendered.files["settings.js"].decode()

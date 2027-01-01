@@ -30,6 +30,10 @@ Each Zigbee device becomes the thing `zigbee:<IEEE address>` and each Z-Wave nod
 
 **ChirpStack** runs a LoRaWAN network server on the device, with its database (PostgreSQL) and cache (Valkey). Point your gateways' packet forwarders (Semtech UDP) at the device's port **1700/udp**, pick the region in the install form, and add gateways and sensors on ChirpStack's web page (user `admin`, the password from the form). Each sensor becomes the thing `lorawan:<DevEUI>`; its values are what the device profile's decoder returns.
 
+## Node-RED
+
+**Node-RED** gets a login for the user `admin` with the password from the install form, and its own login on the local broker: in an MQTT node use server `mosquitto`, user `${LOCAL_MQTT_USER}` and password `${LOCAL_MQTT_PASSWORD}`. Flows can read every app's topics and write under `nodered/`.
+
 ## What an install does
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.
