@@ -43,7 +43,7 @@ AI-64, BeaglePlay and BeagleY-AI; a generic x86-64 PC and the ASUS NUC 16 Pro. T
 ### Host access
 
 `capabilities.stack` says what [stacks](artifacts.md#stacks) and single containers
-([Run an app](../registry.md#run-an-app), or any `docker` Deploy with `devices`, `binds` or
+([settings of a container](../registry.md#settings-of-a-container): any `docker` Deploy with `devices`, `binds` or
 `privileged`) may use of a device of this type. Nothing is allowed until it is set (on the device
 type's **Overview** tab, **Host access**):
 
@@ -94,6 +94,9 @@ A device belongs to at most one group; groups are flat (no nesting). A group has
 `name`, `slug`, `description`, `labels`, `metadata`, and a computed
 `device_count`. The routes mirror device types under `/device-groups`. A group
 that is still in use cannot be deleted (`device_group_in_use`).
+`GET /device-groups/{id}/apps` lists the apps on the group's devices, whichever Deploy they
+came with: the version most of them have with its newest Deploy, how many devices have the app,
+and how many are installing, stopped, healthy or have a problem.
 
 ## Assigning devices
 
@@ -108,7 +111,8 @@ Devices are assigned a type/group in three ways:
 
 Manage both from **Devices → Device Types** and **Devices → Device Groups** in
 the organization menu. Each has a detail page: device types show Overview,
-Devices, and Artifacts tabs; device groups show Overview and Devices. The
+Devices, and Artifacts tabs; device groups show Overview, Devices, and Apps (the
+apps on the group's devices, each linked to its Deploy). The
 create/edit/delete controls are only shown to owners and admins.
 
 Device types are grouped by family, and each shows the board maker's logo (a neutral icon for x86 and Other) with the badge on its bottom edge. The same icon

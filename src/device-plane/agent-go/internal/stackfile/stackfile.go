@@ -40,10 +40,10 @@ type Build struct {
 
 // The fields of a Compose service the stack builder holds, or reads and ignores.
 var handled = map[string]bool{
-	"image": true, "build": true, "command": true, "environment": true, "ports": true,
+	"image": true, "build": true, "entrypoint": true, "command": true, "environment": true, "ports": true,
 	"expose": true, "volumes": true, "depends_on": true, "restart": true, "healthcheck": true,
 	"deploy": true, "mem_limit": true, "cpus": true, "networks": true, "devices": true,
-	"network_mode": true, "privileged": true,
+	"network_mode": true, "privileged": true, "shm_size": true,
 	"pull_policy": true,
 }
 
@@ -168,9 +168,14 @@ func (p *Project) service(name string, raw map[string]any, dir string, lookup Lo
 	}
 	out["image"] = image
 
+	if entry, err := words(raw["entrypoint"]); err != nil {
+		return nil, fmt.Errorf("entrypoint: %w", err)
+	} else if entry != nil { // an empty one turns the image's own off
+		out["entrypoint"] = entry
+	}
 	if cmd, err := words(raw["command"]); err != nil {
 		return nil, fmt.Errorf("command: %w", err)
-	} else if len(cmd) > 0 {
+	} else if cmd != nil {
 		out["command"] = cmd
 	}
 	env, err := environment(raw["environment"])
@@ -259,6 +264,15 @@ func (p *Project) service(name string, raw map[string]any, dir string, lookup Lo
 	}
 	if priv, _ := raw["privileged"].(bool); priv {
 		out["privileged"] = true
+	}
+	if raw["shm_size"] != nil {
+		bytes, err := memory(raw["shm_size"])
+		if err != nil {
+			return nil, fmt.Errorf("shm_size: %w", err)
+		}
+		if bytes > 0 {
+			out["shm_size_mb"] = max(1, bytes/(1<<20))
+		}
 	}
 	return out, nil
 }

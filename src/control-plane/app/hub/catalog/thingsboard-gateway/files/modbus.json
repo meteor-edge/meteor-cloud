@@ -1,0 +1,29 @@
+{
+  "master": {
+    "slaves": [
+      {
+        "host": ${modbus_host},
+        "port": ${modbus_port},
+        "type": "tcp",
+        "method": "socket",
+        "unitId": ${unit_id},
+        "deviceName": ${device_name},
+        "deviceType": "default",
+        "timeout": 35,
+        "byteOrder": "BIG",
+        "wordOrder": "LITTLE",
+        "retries": 3,
+        "retryOnEmpty": true,
+        "retryOnInvalid": true,
+        "pollPeriod": ${poll_ms},
+        "connectAttemptTimeMs": 5000,
+        "connectAttemptCount": 5,
+        "waitAfterFailedAttemptsMs": 30000,
+        "attributes": [],
+        "timeseries": ${registers},
+        "attributeUpdates": [],
+        "rpc": []
+      }
+    ]
+  }
+}

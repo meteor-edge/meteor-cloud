@@ -52,13 +52,16 @@ Create body: `{ "device_id", "hostname", "port", "protocol": "http" }`.
 
 Availability (`unknown` / `ready` / `unhealthy` / `offline`) is separate from
 Deploy status. Traefik only sends traffic to **enabled** + **ready** endpoints; any other
-endpoint keeps its hostname with a "This app is not running" page (HTTP 503), not the console. Manual
+endpoint keeps its hostname with a "This app is not running" page (HTTP 503), not the console. While an
+app is installed or updated the page says so and reloads until the app answers; during an update the
+address stays on the version that runs. Manual
 endpoints (no workload or Deploy) are `ready` when the device’s WireGuard
 session is active, otherwise `offline`.
 
-Optional on Deploy create, for `docker` or `docker_compose` artifacts (a `systemd` unit returns
-`422 endpoint_requires_container` because it declares no port. Publish a systemd app by hand
-from the device's endpoints panel if it serves HTTP). Every device that installs the app, or
+MeteorHub apps with a web page get theirs at install ([MeteorHub](meteorhub.md)).
+
+Optional on Deploy create, for `docker` or `docker_compose` artifacts (an OS update returns
+`422 endpoint_requires_container`). Every device that installs the app, or
 already runs it, gets its own address:
 
 ```json
@@ -75,7 +78,8 @@ The console's Deploy wizard asks for the name, filled in with the app's. Left as
 already publish the app keep their address. It shows each device's address in the review, and lists
 the ports the app maps on the device (and, for a container that maps none, offers to map one).
 
-The URL is not marked `ready` until that workload is in-sync and healthy. If
+The URL is marked `ready` when the device reports that workload healthy. That can be while it still
+watches the app, before the Deploy finishes. If
 the process stops after install, the Deploy stays Succeeded but the URL is no
 longer `ready` (Traefik stops routing it) until the agent reports it healthy again.
 
@@ -95,7 +99,7 @@ device**. For a docker container that is the host side of `host:container`
 The same workload never conflicts with itself: redeploying replaces it. If
 the app already has a public address on the device, the Deploy keeps that
 address and points it at the new Deploy instead of creating a second one.
-Compose and systemd apps only declare a port through their endpoint, so a port
+Compose apps only declare a port through their endpoint, so a port
 they bind without one is not checked; the agent reports the bind error.
 
 ## Reverse proxy
@@ -107,7 +111,8 @@ next poll stops sending traffic to it.
 An address that is not ready, turned off, or on an offline device routes to a service with no
 servers (503). With `ROUTING_ERROR_PAGE_URL` set (Compose: `http://console:80`, the default), a
 502, 503 or 504 at an app address shows the console's `/app-unavailable.html` ("This app is not
-running"), so a device that refuses or times out does too. A subdomain of `PLATFORM_DOMAIN` with
+running"), so a device that refuses or times out does too; `/app-installing.html` while a Deploy of the
+app is not finished on a connected device. A subdomain of `PLATFORM_DOMAIN` with
 no app address shows the same page (`apps-unknown` in `deploy/compose/traefik/dynamic.yml`) instead
 of the console. Helm leaves `ROUTING_ERROR_PAGE_URL` empty: Traefik's own 503 text.
 

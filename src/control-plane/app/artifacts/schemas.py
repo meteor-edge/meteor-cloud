@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.artifacts.app_page import AppPage
 from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
 
 # Versions are free-form (semver, dates, build ids) but must be URL/file safe.
@@ -46,7 +47,7 @@ class ArtifactCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     version: str = Field(min_length=1, max_length=64)
     kind: ArtifactKind = ArtifactKind.OS_IMAGE
-    # Install defaults, checked against the kind (docker, docker_compose and systemd only).
+    # Install defaults, checked against the kind (docker and docker_compose only).
     spec: dict[str, Any] | None = None
     # Device types the artifact is for; none means not hardware-specific.
     device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
@@ -103,6 +104,8 @@ class ExternalImageCreate(BaseModel):
     spec: dict[str, Any] | None = None
     device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
     description: str | None = Field(default=None, max_length=2000)
+    # README, icon, labelled settings; fields left out come from the newest version of this name.
+    page: AppPage | None = None
 
     @field_validator("image")
     @classmethod
@@ -128,6 +131,26 @@ class ExternalImageCreate(BaseModel):
     @classmethod
     def _distinct_device_types(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
         return list(dict.fromkeys(value))
+
+
+class ImageCheckRequest(BaseModel):
+    """Images of an app being made, and the device types it is for (none: any device)."""
+
+    images: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(min_length=1, max_length=30)
+    device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
+
+
+class ImageCheck(BaseModel):
+    image: str
+    # missing: devices cannot pull it. unknown: the registry could not be asked (message says why).
+    status: Literal["ok", "missing", "unknown"]
+    message: str | None = None
+    architectures: list[str] = Field(default_factory=list)
+    # CPUs of the device types, or of the organization's devices, that the image has no build for.
+    missing_architectures: list[str] = Field(default_factory=list)
+    # What the image declares: ports it listens on ("80/tcp") and folders it keeps data in.
+    ports: list[str] = Field(default_factory=list)
+    volumes: list[str] = Field(default_factory=list)
 
 
 class ArtifactVersionCreate(BaseModel):
@@ -174,7 +197,7 @@ class ArtifactResponse(BaseModel):
     version: str
     kind: ArtifactKind
     source: ArtifactSource = ArtifactSource.FILE
-    # Install defaults (docker, docker_compose, systemd); null when none were given.
+    # Install defaults (docker, docker_compose); null when none were given.
     spec: dict[str, Any] | None = None
     description: str | None
     # source "file" only; null for images.
@@ -298,7 +321,8 @@ class PrunedVersion(BaseModel):
 
 
 class KeptVersion(PrunedVersion):
-    # deployed: a Deploy installed it (history and rollbacks need it); published: shown in Meteor Imager.
+    # deployed: a Deploy installed it (history and rollbacks need it); published: shown in Meteor Imager;
+    # in_hub: MeteorHub offers it.
     reason: str
 
 
@@ -350,6 +374,9 @@ class StackSave(BaseModel):
     files: list[StackFileIn] = Field(default_factory=list, max_length=1000)
     # A version of this stack to copy ``keep`` files from.
     files_from: uuid.UUID | None = None
+    # README, icon, labelled settings. Fields left out come from README.md and icon.svg in
+    # ``files``, then from the stack's newest version.
+    page: AppPage | None = None
 
     @field_validator("name")
     @classmethod
@@ -440,36 +467,3 @@ class StackUpdateOffer(BaseModel):
     pushed_at: datetime
     # The service's own tag now points to another image.
     tag_moved: bool = False
-
-
-class SystemdUnitLine(BaseModel):
-    """A line of the unit the device installs: ``rewritten`` (``was`` is the uploaded line) or ``added``."""
-
-    text: str
-    change: Literal["rewritten", "added"] | None = None
-    was: str | None = None
-
-
-class SystemdFileOut(BaseModel):
-    path: str
-    size_bytes: int
-    executable: bool = False
-
-
-class SystemdInspectResponse(BaseModel):
-    """An uploaded systemd file, read as an upload would read it; nothing is saved.
-
-    ``problems`` would refuse the upload; ``warnings`` would not.
-    """
-
-    kind: Literal["unit", "bundle"]
-    file_name: str
-    unit_path: str | None = None
-    unit_name: str | None = None
-    app_dir: str | None = None
-    data_dir: str | None = None
-    unit: str | None = None
-    lines: list[SystemdUnitLine] = Field(default_factory=list)
-    files: list[SystemdFileOut] = Field(default_factory=list)
-    problems: list[str] = Field(default_factory=list)
-    warnings: list[str] = Field(default_factory=list)

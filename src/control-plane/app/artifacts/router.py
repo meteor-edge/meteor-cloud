@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
+from app.artifacts.app_page import AppPage
 from app.artifacts.dependencies import ArtifactSvc
 from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.artifacts.models import Artifact
@@ -25,6 +26,8 @@ from app.artifacts.schemas import (
     ArtifactUpdate,
     ArtifactVersionCreate,
     ExternalImageCreate,
+    ImageCheck,
+    ImageCheckRequest,
     RunningDevice,
     StackFilesResponse,
     StackImportResponse,
@@ -32,9 +35,6 @@ from app.artifacts.schemas import (
     StackSave,
     StackSaveResponse,
     StackUpdateOffer,
-    SystemdFileOut,
-    SystemdInspectResponse,
-    SystemdUnitLine,
 )
 from app.devices.schemas import Page
 from app.identity.dependencies import CurrentUser
@@ -93,6 +93,7 @@ def list_artifact_packages(
     device_type_id: Annotated[uuid.UUID | None, Query()] = None,
     search: Annotated[str | None, Query(max_length=120)] = None,
     name: Annotated[str | None, Query(max_length=120, description="Exact name (case-insensitive)")] = None,
+    device_id: Annotated[uuid.UUID | None, Query(description="Only versions that this device's type can run")] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[ArtifactPackageResponse]:
@@ -102,6 +103,7 @@ def list_artifact_packages(
         organization_id=organization_id,
         kind=kind,
         device_type_id=device_type_id,
+        device_id=device_id,
         search=search,
         name=name,
         page=page,
@@ -120,7 +122,7 @@ def upload_artifact(
     kind: Annotated[str, Form()] = ArtifactKind.OS_IMAGE.value,
     spec: Annotated[
         str | None,
-        Form(description="JSON object: install defaults for docker, docker_compose and systemd artifacts"),
+        Form(description="JSON object: settings that fit the kind"),
     ] = None,
     device_type_ids: Annotated[
         list[str] | None,
@@ -130,9 +132,6 @@ def upload_artifact(
     description: Annotated[str | None, Form()] = None,
     metadata: Annotated[str | None, Form(description="JSON object")] = None,
     published: Annotated[bool, Form(description="OS images only: list it in Meteor Imager")] = False,
-    keep_logs: Annotated[
-        bool, Form(description="systemd bundles: keep what the program prints as logs (errors are always kept)")
-    ] = True,
     type: Annotated[str | None, Form(description="Removed: use kind", include_in_schema=False)] = None,
 ) -> ArtifactResponse:
     """Validate multipart metadata and upload the file for an owner or admin.
@@ -178,7 +177,6 @@ def upload_artifact(
         file_name=file.filename,
         content_type=file.content_type,
         declared_size=file.size,
-        keep_logs=keep_logs,
     )
 
 
@@ -191,6 +189,17 @@ def create_external_image_artifact(
 ) -> ArtifactResponse:
     """Artifact for an image in another registry (e.g. ``nginx:1.27``), pinned by digest when possible."""
     return service.create_external_image(actor=current_user, organization_id=organization_id, payload=payload)
+
+
+@router.post("/images/check", response_model=list[ImageCheck])
+def check_images(
+    organization_id: uuid.UUID,
+    payload: ImageCheckRequest,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> list[ImageCheck]:
+    """Whether images exist, fit the devices' CPUs, and which ports and data folders they declare."""
+    return service.check_images(actor=current_user, organization_id=organization_id, payload=payload)
 
 
 @router.post("/stacks", response_model=StackSaveResponse, status_code=201)
@@ -232,44 +241,6 @@ def import_stack_archive(
     )
 
 
-@router.post("/systemd/inspect", response_model=SystemdInspectResponse)
-def inspect_systemd_file(
-    organization_id: uuid.UUID,
-    current_user: CurrentUser,
-    service: ArtifactSvc,
-    file: Annotated[UploadFile, File(description="A .service file, or a .zip or .tar.gz with the unit and its files")],
-    unit_name: Annotated[str | None, Form(description="The spec's unit_name, if it has one")] = None,
-    keep_logs: Annotated[bool, Form(description="As for an upload")] = True,
-    name: Annotated[str | None, Form(description="The artifact's name: names a unit file's unit")] = None,
-) -> SystemdInspectResponse:
-    """Read a systemd file as an upload would: its files, the unit the device installs, and its problems.
-
-    Nothing is saved; an upload of the same file is refused when ``problems`` is not empty.
-    """
-    found = service.inspect_systemd_file(
-        actor=current_user,
-        organization_id=organization_id,
-        data=file.file,
-        file_name=file.filename,
-        unit_name=unit_name,
-        keep_logs=keep_logs,
-        artifact_name=name,
-    )
-    return SystemdInspectResponse(
-        kind=found.kind,  # type: ignore[arg-type]  # "unit" or "bundle"
-        file_name=found.file_name,
-        unit_path=found.unit_path,
-        unit_name=found.unit_name,
-        app_dir=found.app_dir,
-        data_dir=found.data_dir,
-        unit=found.unit,
-        lines=[SystemdUnitLine.model_validate(vars(line)) for line in found.lines],
-        files=[SystemdFileOut.model_validate(item) for item in found.files],
-        problems=found.problems,
-        warnings=found.warnings,
-    )
-
-
 @router.get("/{artifact_id}/stack-files", response_model=StackFilesResponse)
 def stack_files(
     organization_id: uuid.UUID,
@@ -279,6 +250,31 @@ def stack_files(
 ) -> StackFilesResponse:
     """The files a stack version ships next to compose.yaml (text for small UTF-8 files)."""
     return service.stack_files(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+
+
+@router.get("/{artifact_id}/page", response_model=AppPage)
+def get_app_page(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> AppPage:
+    """The app page of a version: README, icon, summary, labelled settings and web page port."""
+    return service.get_page(actor=current_user, organization_id=organization_id, artifact_id=artifact_id)
+
+
+@router.put("/{artifact_id}/page", response_model=AppPage)
+def set_app_page(
+    organization_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    payload: AppPage,
+    current_user: CurrentUser,
+    service: ArtifactSvc,
+) -> AppPage:
+    """Replace the app page. It is not content: no new version is needed, and later versions copy it."""
+    return service.set_page(
+        actor=current_user, organization_id=organization_id, artifact_id=artifact_id, page=payload
+    )
 
 
 @router.get("/{artifact_id}/stack-updates", response_model=list[StackUpdateOffer])

@@ -71,7 +71,7 @@ only), unless `config.json` has `"local_name": "off"`. Older servers leave it ou
   "systemd": true, "docker": true, "docker_compose": false, "wireguard": true, "ssh": true,
   "actions": ["reboot", "shutdown", "set_password", "add_user", "update_agent"],
   "deploy_kinds": ["systemd", "docker", "docker_compose"],
-  "deploy_features": ["registry", "run_options", "compose_registry", "compose_secrets", "host_access", "systemd_bundle"],
+  "deploy_features": ["registry", "run_options", "compose_registry", "compose_secrets", "host_access", "systemd_bundle", "local_bus"],
   "modules": {"heartbeat": {"state": "running", "restarts": 0}, "deploy": {"state": "parked", "restarts": 5, "last_error": "..."}},
   "board": "raspberry-pi", "unsupported": {}
 }
@@ -87,7 +87,7 @@ only), unless `config.json` has `"local_name": "off"`. Older servers leave it ou
   (`spec.registry`), `run_options` (`volumes`, `resources`, `secret_env`), `compose_registry`
   (`registry_images`), `compose_secrets` (`secret_env` on a `docker_compose` item), `host_access`
   (`devices`, `binds`, `privileged` on a `docker` item), `systemd_bundle` (`files` on a `systemd`
-  item). The server does not deploy
+  item), `local_bus` (`local_bus` on a `docker_compose` item). The server does not deploy
   settings that need a feature an agent with `deploy_kinds` did not list.
 - `modules` (new in v1, additive, optional): module name to health (`running`, `starting`,
   `waiting`, `failed`, `parked`, `stopped`). The Go agent sends it; older agents may omit it.
@@ -161,7 +161,9 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
    `X-Checksum-SHA256`, or `302` with `Location` and `X-Checksum-SHA256`. The agent follows the redirect
    **without** the Authorization header, refuses `http` after `https`, and checks the SHA-256 (and the
    signed `artifact_sha256`).
-4. Progress and results go in `software_report`: `sync_status` `updating` (with `progress_percent`),
+4. Progress and results go in `software_report`: `sync_status` `updating` (with `progress_percent`, and
+   `phase` `downloading`, `installing` or `verifying`; `verifying` with `health` `healthy` means the
+   workload answers and its app address may open while the agent goes on watching it),
    `in_sync`, `failed` (with `last_error`), `rolled_back`; `health` `unknown` / `healthy` / `unhealthy`.
    `revision` (new in v1, additive) is the item's revision: a result for an older one than desired does
    not change the status of the newer deploy. The agent refuses an item older than the revision it applied
@@ -233,7 +235,18 @@ password stops working) and reconnects. `enabled: false` stops the MQTT session.
     `workload_uninstall`) removes `/opt/meteor/apps/<name>`; a plain unit installed in its place removes it
     too. Agents without the feature would install the zip as the unit file, so the server skips them.
 
-Deploy kinds today: `systemd`, `docker`, `docker_compose`, `os_update`.
+12. A `docker_compose` item with `spec.local_bus: true` (additive, feature `local_bus`) joins the device's
+    shared local network: before `compose up` the root helper creates the Docker network `meteor-local`
+    (`--internal`, label `io.meteorcloud.local-bus=1`) when it does not exist, and refuses the deploy when a network of that name exists that is not internal or lacks the label. The compose file declares it
+    as an external network (`networks: {meteor-local: {external: true}}`) and attaches the services that
+    use it. The network is internal: nothing on it is reachable from outside the device and it gives no
+    way out, so a broker on it publishes no host port. Only that one name is created, and it is never
+    removed (other stacks may still use it). MeteorHub apps use it to reach the local Mosquitto by the
+    name `mosquitto`. Agents without the feature would fail `compose up` on the missing network, so the
+    server skips them.
+
+Deploy kinds today: `systemd`, `docker`, `docker_compose`, `os_update`. The cloud no longer creates
+`systemd` items: it only sends the ones from before that (current, or after a rollback).
 
 A workload the user stopped from the console is reported `in_sync` with `health` `unknown` and
 `stopped_by_user: true` (new in v1, additive). The agent neither health-checks nor re-applies it, and

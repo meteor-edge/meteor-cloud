@@ -84,7 +84,7 @@ def build_ansible_extra_vars(
 
 def _registry_extra_vars(config: InstallationConfig) -> dict[str, str]:
     registry = config.services.registry
-    if not registry.enabled:
+    if not config.registry_enabled():
         return {"registry_enabled": "false"}
     extra = {
         "registry_enabled": "true",

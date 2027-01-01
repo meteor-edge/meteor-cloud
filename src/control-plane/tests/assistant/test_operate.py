@@ -15,7 +15,7 @@ from app.rules.models import Rule
 from app.tenancy.models import Organization, OrganizationRole, Team
 from tests.assistant.fakes import Chat, fields_of
 from tests.conftest import add_member, auth_header, create_user
-from tests.test_deployment_rollback import _deploy, _systemd_release
+from tests.test_deployment_rollback import _camera_release, _deploy
 from tests.test_deployments import _phased, _register_device, _report, _setup_release
 from tests.test_rules import _device, _rule
 
@@ -80,7 +80,7 @@ def test_update_agent(db_session: Session, org, chat: Chat) -> None:
 
 def test_control_software(db_session: Session, fleet: Fleet) -> None:
     fleet.deploy(fleet.v1)
-    wanted = {"device": "edge-a", "software": "camera-agent.service"}
+    wanted = {"device": "edge-a", "software": "camera-agent"}
     refused = fleet.chat.tool("control_software", {**wanted, "action": "stop", "service": "web"})
     assert refused["error"] == "service_not_allowed"
     odd = fleet.chat.tool("restart_agent_module", {"device": "edge-a", "module": "Heart beat"})
@@ -132,7 +132,7 @@ def test_pause_resume_and_cancel(db_session: Session, fleet: Fleet) -> None:
 def test_retry_and_roll_back(db_session: Session, fleet: Fleet) -> None:
     chat, client = fleet.chat, fleet.client
     _deploy(client, fleet.org.id, fleet.headers, fleet.v1, [fleet.a["device_id"]])
-    v2 = _systemd_release(client, fleet.org.id, fleet.headers, "2.0.0")
+    v2 = _camera_release(client, fleet.org.id, fleet.headers, "2.0.0")
     bad = fleet.deploy(v2)
     assert chat.tool("rollback_deployment", {"deployment_id": bad["id"]})["error"] == "deployment_still_in_progress"
     for registered in (fleet.a, fleet.b):
@@ -157,7 +157,7 @@ def test_retry_and_roll_back(db_session: Session, fleet: Fleet) -> None:
 
 def test_rollback_says_who_was_left_out(db_session: Session, fleet: Fleet) -> None:
     fleet.deploy(fleet.v1)
-    v2 = _systemd_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
+    v2 = _camera_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
     bad = fleet.deploy(v2)
     for registered in (fleet.a, fleet.b):
         _report(fleet.client, registered, v2, health="unhealthy", last_error="crash")
@@ -171,7 +171,7 @@ def test_resume_that_pauses_again_says_so(fleet: Fleet) -> None:
     ids = [fleet.a["device_id"], fleet.b["device_id"]]
     body = _phased(fleet.client, fleet.org, fleet.headers, fleet.v1, ids, failure_threshold_percent=10)
     canary = fleet.a if fleet.a["device_id"] in body["rollout"]["activated_device_ids"] else fleet.b
-    report = {"workload_key": "camera-agent.service", "sync_status": "failed", "health": "unhealthy"}
+    report = {"workload_key": "camera-agent", "sync_status": "failed", "health": "unhealthy"}
     fleet.client.post(
         "/api/v1/agent/heartbeat",
         headers={"Authorization": f"Bearer {canary['device_token']}"},
@@ -183,7 +183,7 @@ def test_resume_that_pauses_again_says_so(fleet: Fleet) -> None:
 
 def test_rollback_that_would_do_something_else_is_refused(db_session: Session, fleet: Fleet) -> None:
     fleet.deploy(fleet.v1)
-    v2 = _systemd_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
+    v2 = _camera_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
     bad = fleet.deploy(v2)
     for registered in (fleet.a, fleet.b):
         _report(fleet.client, registered, v2, health="unhealthy", last_error="crash")

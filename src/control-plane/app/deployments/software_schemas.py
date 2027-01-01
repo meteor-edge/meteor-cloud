@@ -24,6 +24,8 @@ class DeploySummary(BaseModel):
     kind: WorkloadKind
     # When that Deploy was made: the device page lists its software newest Deploy first.
     deployed_at: datetime | None = None
+    # The MeteorHub app it is an install of.
+    hub_app: str | None = None
 
 
 class NewerVersion(BaseModel):
@@ -50,6 +52,10 @@ class DeviceSoftwareResponse(BaseModel):
     installed: DeploySummary | None = None
     # The newest version of the desired artifact when it is not the one deployed; None otherwise.
     newer: NewerVersion | None = None
+    # The device had another Deploy of this software before: a rollback may have something to go back to.
+    has_previous: bool = False
+    # The Deploy that an uninstall acts on: the desired one, or the one whose uninstall failed.
+    uninstall_deployment_id: uuid.UUID | None = None
     health: str
     sync_status: str
     progress_percent: int
@@ -69,6 +75,28 @@ class DeviceSoftwareDetailResponse(DeviceSoftwareResponse):
     # Workload actions this device's agent runs (empty: an agent without them).
     supported_actions: list[str]
     can_manage: bool
+
+
+class GroupApp(BaseModel):
+    """One app on the devices of a group, in the version that most of them have."""
+
+    workload_key: str
+    kind: WorkloadKind
+    # That version, and the newest Deploy of it.
+    deployment_id: uuid.UUID
+    artifact_id: uuid.UUID
+    name: str
+    version: str
+    deployed_at: datetime
+    # The group's devices that have the app, in any version and from any Deploy.
+    devices: int
+    # Of these: in another version.
+    other_versions: int
+    # Of these: installing, failed or unhealthy, stopped by a user, and running well. The rest reported nothing.
+    pending: int
+    problems: int
+    stopped: int
+    healthy: int
 
 
 class DesiredSoftwareItem(BaseModel):
@@ -106,7 +134,7 @@ class SoftwareReportItem(BaseModel):
     stopped_by_user: bool = False
     # Added in v1 (additive): the desired revision this report is about.
     revision: int | None = Field(default=None, ge=0)
-    # Added in v1 (additive): OS updates, the A/B update phase (absent when none runs).
+    # Added in v1 (additive): where an install or an A/B OS update is (absent when none runs).
     phase: Literal["downloading", "installing", "rebooting", "verifying", "rolling_back"] | None = None
     # Added in v1 (additive): with a refusal of an older revision, the revision the device has
     # applied (it was enrolled again, or the server's database was restored).

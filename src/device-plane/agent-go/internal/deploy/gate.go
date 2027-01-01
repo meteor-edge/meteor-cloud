@@ -72,8 +72,10 @@ func (realClock) Sleep(ctx context.Context, d time.Duration) bool {
 
 // wait returns "" once the workload stayed healthy for g.Stable, otherwise the
 // last problem. A workload that turns unhealthy again starts the stable
-// window over; one still starting (Unknown) is neither.
-func (g gate) wait(ctx context.Context, check func(context.Context) runtime.Health, probe func(context.Context, string) string, clk clock) string {
+// window over; one still starting (Unknown) is neither. changed (may be nil)
+// hears when it becomes healthy and when it stops being so; the time changed
+// takes does not count.
+func (g gate) wait(ctx context.Context, check func(context.Context) runtime.Health, probe func(context.Context, string) string, changed func(healthy bool), clk clock) string {
 	started := clk.Now()
 	deadline := started.Add(g.Timeout + g.Stable)
 	var healthySince time.Time
@@ -90,6 +92,12 @@ func (g gate) wait(ctx context.Context, check func(context.Context) runtime.Heal
 		if healthy && g.URL != "" {
 			why = probe(ctx, g.URL)
 			healthy = why == ""
+		}
+		if changed != nil && healthy == healthySince.IsZero() {
+			before := clk.Now()
+			changed(healthy)
+			spent := clk.Now().Sub(before)
+			started, deadline = started.Add(spent), deadline.Add(spent)
 		}
 		// The observation is from when the check finished: a slow check must
 		// not count its own duration as time spent healthy.

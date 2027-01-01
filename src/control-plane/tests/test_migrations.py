@@ -66,7 +66,7 @@ def test_migrations_match_models(migrations_url: str) -> None:
 
 def test_migration_downgrades_and_upgrades(migrations_url: str) -> None:
     _alembic(migrations_url, "upgrade", "head")
-    _alembic(migrations_url, "downgrade", "-1")
+    _alembic(migrations_url, "downgrade", "0003_assistant_connected")
     _alembic(migrations_url, "upgrade", "head")
 
 

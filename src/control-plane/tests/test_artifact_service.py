@@ -32,6 +32,8 @@ def service():
         update={"artifact_max_upload_bytes": 10, "jwt_secret_key": "unit-test-signing-key", "jwt_algorithm": "HS256"}
     )
     service = ArtifactService(Mock(spec=Session), InMemoryObjectStorage(), settings)
+    service.session.scalar.return_value = None  # no earlier version, so no app page to keep
+    service.session.scalars.return_value = []  # MeteorHub offers none of them
     service.organizations = Mock(spec=OrganizationRepository)
     service.organizations.get_for_user.return_value = (Mock(), Mock(role=OrganizationRole.OWNER, status="active"))
     service.artifacts = Mock(spec=ArtifactRepository)

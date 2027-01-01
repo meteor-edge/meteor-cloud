@@ -20,8 +20,8 @@ from app.applications.service import (
     application_unavailable,
     default_application_slug,
 )
-from app.artifacts.kinds import host_access_problem, host_needs, stack_host_access
-from app.artifacts.models import Artifact
+from app.artifacts.kinds import host_access_problem, host_needs, refuse_removed_kind, stack_host_access
+from app.artifacts.models import HUB_SLUG, Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -35,7 +35,14 @@ from app.core.metrics import (
     inc_after_commit,
 )
 from app.deployments import uninstall
-from app.deployments.install import Install, effective_spec, install_of, own_settings, workload_kind
+from app.deployments.install import (
+    Install,
+    effective_spec,
+    install_of,
+    own_settings,
+    with_new_variables,
+    workload_kind,
+)
 from app.deployments.kinds import WorkloadKind, docker_host_ports, version_tuple
 from app.deployments.models import (
     Deployment,
@@ -94,6 +101,8 @@ _NO_PREVIOUS_REASON = (
     "No earlier working version: this Deploy was its first install (or the ones before it failed), "
     "so it was left as is. Uninstall removes it."
 )
+_OPEN_RESULTS = frozenset({DeploymentDeviceStatus.PENDING.value, DeploymentDeviceStatus.UPDATING.value})
+_MOVED_ON_REASON = "It got another deployment of this software since, or this one was uninstalled from it."
 # How many earlier Deploys of one device a rollback looks through for one that worked.
 _ROLLBACK_HISTORY_DEPTH = 20
 # Results of an earlier Deploy on a device that mean it is not a version to go back to.
@@ -282,9 +291,11 @@ class DeploymentService:
         )
 
     def _has_previous(self, deployment: Deployment) -> bool:
-        """Whether a device that received this Deploy has an earlier, working Deploy to go back to."""
-        groups, _ = self._rollback_groups(deployment)
-        return bool(groups)
+        """Whether a device that received this Deploy had an earlier, working Deploy.
+
+        Also when it got a later one since: false means that the first install is all there was.
+        """
+        return any(target is not None for target in self._rollback_targets(deployment).values())
 
     def _require_not_rolled_back(self, deployment: Deployment) -> None:
         """Resume/retry would write this Deploy again onto devices a rollback restored."""
@@ -332,6 +343,15 @@ class DeploymentService:
         problem = host_access_problem(needs, stack_host_access(device_type.capabilities), device_type.name)
         return f"{problem} Allow it in the device type's host access settings." if problem else None
 
+    def _device_type_mismatch(self, device: Device, artifact: Artifact) -> str | None:
+        """Why the artifact is not for this device's type, or None. Without types it is for any device."""
+        if not artifact.device_types or device.device_type_id in artifact.device_type_ids:
+            return None
+        meant_for = ", ".join(sorted(item.name for item in artifact.device_types))
+        own = self.session.get(DeviceType, device.device_type_id) if device.device_type_id else None
+        actual = f"is a {own.name}" if own is not None else "has no device type"
+        return f"{device.name} {actual}; {artifact.name} {artifact.version} is for {meant_for}."
+
     @staticmethod
     def os_mismatch(device: Device, spec: dict[str, Any]) -> str | None:
         """Why the device cannot take this OS update, or None.
@@ -366,15 +386,21 @@ class DeploymentService:
         """
         caps = (device.metadata_ or {}).get("capabilities")
         bundle = bool(spec.get("unit_name") and spec.get("files"))
+        local_bus = bool(spec.get("project_name") and spec.get("local_bus"))
         if not isinstance(caps, dict) or not isinstance(caps.get("deploy_kinds"), list):
             # Nothing reported: assume it can, except a systemd bundle, which an agent that does
-            # not say so would install as the unit file.
-            return (
-                f"The agent on {device.name} has not reported what it supports, so it may be too old for a "
-                "systemd bundle. Update meteorcli on the device."
-                if bundle
-                else None
-            )
+            # not say so would install as the unit file, and the local network, which it lacks.
+            if bundle:
+                return (
+                    f"The agent on {device.name} has not reported what it supports, so it may be too old for a "
+                    "systemd bundle. Update meteorcli on the device."
+                )
+            if local_bus:
+                return (
+                    f"The agent on {device.name} has not reported what it supports, so it may be too old for "
+                    "MeteorHub apps (the local network). Update meteorcli on the device."
+                )
+            return None
         needed = set()
         if spec.get("registry"):
             needed.add("registry")
@@ -387,6 +413,9 @@ class DeploymentService:
         if bundle:
             # An older agent would install the bundle's zip as the unit file.
             needed.add("systemd_bundle")
+        if local_bus:
+            # An older agent would run compose up without the network, which fails.
+            needed.add("local_bus")
         if not spec.get("project_name") and any(spec.get(key) for key in ("devices", "binds", "privileged")):
             # An older agent would start the container without them.
             needed.add("host_access")
@@ -502,7 +531,8 @@ class DeploymentService:
                 if workload_key is not None
                 else {}
             )
-            uninstalls = uninstall_states(self.session, deployment.id) if deployment.uninstalled_at else {}
+            # Also without uninstalled_at: it may be uninstalled from some of its devices only.
+            uninstalls = uninstall_states(self.session, deployment.id)
             devices_payload = []
             for row in rows:
                 software_row = software_rows.get(row.device_id)
@@ -580,6 +610,12 @@ class DeploymentService:
         """
         artifact = self._require_artifact(organization_id, payload.artifact_id)
         kind = workload_kind(artifact)
+        if restore is None:
+            refuse_removed_kind(artifact.kind)
+            if HUB_SLUG in (artifact.metadata_ or {}):
+                raise ValidationAppError(
+                    "install_from_hub", f"{artifact.name} is a MeteorHub app. Install it from MeteorHub."
+                )
         if restore is not None:
             secrets = DeploymentSecrets(self.session, _settings()).values(restore.id)
             spec = dict(restore.spec)
@@ -589,7 +625,8 @@ class DeploymentService:
                 secrets = dict(secret_values)
             elif payload.secrets_from_deployment_id is not None:
                 source = self._require_deployment(organization_id, payload.secrets_from_deployment_id)
-                secrets = DeploymentSecrets(self.session, _settings()).values(source.id)
+                stored = DeploymentSecrets(self.session, _settings()).values(source.id)
+                secrets = {name: value for name, value in stored.items() if name not in payload.drop_secrets}
                 secrets.update({name: value.get_secret_value() for name, value in payload.secrets.items()})
             else:
                 secrets = {name: value.get_secret_value() for name, value in payload.secrets.items()}
@@ -610,12 +647,6 @@ class DeploymentService:
         )
         if payload.endpoint is not None and kind == WorkloadKind.OS_UPDATE:
             raise ValidationAppError("endpoint_requires_container", "An OS update cannot be published on the internet.")
-        if payload.endpoint is not None and kind == WorkloadKind.SYSTEMD:
-            # A systemd service declares no port to check or route to; publish containers only.
-            raise ValidationAppError(
-                "endpoint_requires_container",
-                "Only Single container and Compose apps can be published on the internet.",
-            )
         # Devices without the workload's runtime (or whose agent cannot install
         # the kind) are skipped: they change no workload and bind nothing.
         mismatches: dict[uuid.UUID, str] = {}
@@ -625,6 +656,12 @@ class DeploymentService:
         # A stack's services are in the artifact; a container's settings are the Deploy's own.
         uses_device = host_needs(kind.value, artifact.spec if kind == WorkloadKind.DOCKER_COMPOSE else spec)
         for device in devices:
+            # A rollback goes back to what the device ran, also when the types changed since.
+            mismatch = self._device_type_mismatch(device, artifact) if restore is None else None
+            if mismatch is not None:
+                code = "device_type_mismatch"
+                mismatches[device.id] = mismatch
+                continue
             if kind == WorkloadKind.OS_UPDATE:
                 code = "os_update_mismatch"
                 mismatch = self.os_mismatch(device, spec)
@@ -836,7 +873,8 @@ class DeploymentService:
         for _, deployment, was in rows:
             if deployment.id not in settings:
                 secrets = DeploymentSecrets(self.session, _settings()).values(deployment.id)
-                settings[deployment.id] = (own_settings(was, deployment.overrides or {}), secrets)
+                own = own_settings(was, deployment.overrides or {})
+                settings[deployment.id] = (with_new_variables(own, was, artifact, secrets), secrets)
         return [
             SettingsInUse(device_id, deployment, f"{was.name} {was.version}", *settings[deployment.id])
             for device_id, deployment, was in rows
@@ -990,9 +1028,8 @@ class DeploymentService:
         elif not deploy_ids:
             deployment.status = DeploymentStatus.COMPLETED.value
             deployment.provider_ref = None
-        self.session.commit()
-        self.session.refresh(deployment)
 
+        # In the same commit: an ordered Deploy always has its audit row, and never fails after it.
         self.audit.record(
             actor=actor,
             organization_id=organization_id,
@@ -1017,6 +1054,7 @@ class DeploymentService:
             },
         )
         self.session.commit()
+        self.session.refresh(deployment)
         DEPLOYMENTS_CREATED.labels(strategy=str(rollout.get("strategy") or "immediate")).inc()
         if deployment.status == DeploymentStatus.COMPLETED.value:
             DEPLOYMENTS_FINISHED.labels(status=DeploymentStatus.COMPLETED.value).inc()
@@ -1119,6 +1157,8 @@ class DeploymentService:
             return
         # The tunnel connects to <device WireGuard IP>:<port>, so the port is the host side.
         match = next((b for b in bindings if b.port == port), None)
+        if match is None and any(s.get("network_mode") == "host" for s in artifact_spec.get("services") or []):
+            return  # a service on the device's own network may serve it; only the app knows
         if match is None:
             listed = ", ".join(str(b.port) for b in bindings)
             raise ValidationAppError(
@@ -1220,8 +1260,7 @@ class DeploymentService:
         spec: EndpointSpec,
         hostname: str,
     ) -> None:
-        membership = self._require_membership(organization_id, actor.id)
-        self.authz.require(membership, "endpoint.create")
+        # The endpoint service checks the permission, for the device's group.
         from app.endpoints.schemas import EndpointCreate
         from app.endpoints.service import EndpointService
 
@@ -1310,7 +1349,9 @@ class DeploymentService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "deployment.cancel")
         provider = self._provider_or_404()
-        deployment = self._require_deployment(organization_id, deployment_id)
+        self._require_deployment(organization_id, deployment_id)
+        deployment = self._lock_deployment(deployment_id)
+        assert deployment is not None
         if deployment.status not in _CANCELLABLE_STATUSES:
             raise ConflictError(
                 "deployment_not_cancellable",
@@ -1447,12 +1488,21 @@ class DeploymentService:
             for row in self.deployments.list_devices(deployment_id=deployment.id)
             if row.status == DeploymentDeviceStatus.FAILED.value
         ]
-        if not failed:
+        if failed:
+            moved_on = self._moved_on(deployment, [row.device_id for row in failed])
+            failed = [row for row in failed if row.device_id not in moved_on]
+            if not failed:
+                raise ConflictError("deployment_replaced", _MOVED_ON_REASON)
+        else:
             raise ValidationAppError(
                 "no_failed_devices",
                 "This deployment has no failed devices to retry.",
             )
-        provider.retry_failed(organization_id=organization_id, deployment_id=deployment_id)
+        provider.retry_failed(
+            organization_id=organization_id,
+            deployment_id=deployment_id,
+            device_ids=[row.device_id for row in failed],
+        )
         self.session.refresh(deployment)
         if deployment.status in {
             DeploymentStatus.COMPLETED.value,
@@ -1477,13 +1527,16 @@ class DeploymentService:
         actor: User,
         organization_id: uuid.UUID,
         deployment_id: uuid.UUID,
+        device_id: uuid.UUID | None = None,
     ) -> RollbackResponse:
         """Return every device that got this Deploy to the Deploy it ran before it.
 
         Devices are grouped by their own previous Deploy (one rollback Deploy per group), which is
         installed again with its artifact version, settings and secrets, so a fleet with mixed
         history never lands on something a device did not have. Devices with no previous Deploy
-        (this one was a first install) are skipped: there is nothing to go back to.
+        (this one was a first install) are skipped: there is nothing to go back to. So are devices
+        that run another Deploy of the software by now. ``device_id`` rolls back that device only,
+        and the Deploy goes on for its other devices.
         """
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "deployment.rollback")
@@ -1492,15 +1545,16 @@ class DeploymentService:
         # Lock first: a concurrent resume or tick must not activate devices after targets are read.
         original = self._lock_deployment(deployment_id)
         assert original is not None
-        blocked = self._rollback_blocked(original)
+        blocked = self._rollback_blocked(original, device_id)
         if blocked is not None:
             raise blocked
-        groups, no_previous = self._rollback_groups(original)
+        groups, left_alone = self._rollback_groups(original, device_id)
+        whole = device_id is None or self._only_device(original, device_id)
 
         # Validate every group before creating any Deploy, so a refusal leaves nothing half done.
         previous = {key: self._require_deployment(organization_id, key) for key in groups}
         artifacts = {key: self._require_artifact(organization_id, item.artifact_id) for key, item in previous.items()}
-        all_ids = [device_id for ids in groups.values() for device_id in ids] + no_previous
+        all_ids = [device_id for ids in groups.values() for device_id in ids] + list(left_alone)
         devices_by_id = {
             device.id: device
             for device in self.session.scalars(
@@ -1513,7 +1567,17 @@ class DeploymentService:
             self._reject_kind_change(install=install, devices=targets)
             self._reject_port_conflicts(install=install, devices=targets, endpoint_port=None)
 
+        if not whole:
+            # The device reports on the rollback from now on. Left open, its row would hold up the
+            # next wave of the Deploy for ever.
+            for row in self.deployments.list_devices(deployment_id=original.id):
+                if row.device_id == device_id and row.status in _OPEN_RESULTS:
+                    row.status = DeploymentDeviceStatus.CANCELLED.value
+                    row.last_error = "Rolled back on this device before it finished."
+
         base_name = f"Rollback of {original.name or str(original.id)[:8]}"
+        if not whole:
+            base_name += "".join(f" on {device.name}" for device in devices_by_id.values())
         # Largest group first: the console opens that one when there are several.
         ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), str(item[0])))
         created: list[DeploymentResponse] = []
@@ -1531,8 +1595,12 @@ class DeploymentService:
                             name=name[:255],
                             target=DeployTarget(device_ids=device_ids),
                             rollout=DeployRollout(strategy="immediate"),
+                            # The earlier one may differ in its passwords only, which the check
+                            # for an app that is already installed does not see.
+                            force=True,
                         ),
-                        rollback_of_deployment_id=original.id,
+                        # On a Deploy to several devices this would mark all of it as rolled back.
+                        rollback_of_deployment_id=original.id if whole else None,
                         restore=previous[key],
                     )
                 )
@@ -1563,7 +1631,8 @@ class DeploymentService:
                 metadata={
                     "created_deployment_ids": [str(item.id) for item in created],
                     "failed_previous_deployment_ids": [str(item.previous_deployment_id) for item in failed],
-                    "skipped_devices": len(no_previous),
+                    "skipped_devices": len(left_alone),
+                    **({"device_id": str(device_id)} if device_id is not None else {}),
                 },
             )
             self.session.commit()
@@ -1572,11 +1641,11 @@ class DeploymentService:
             logger.exception("audit write for deployment.rollback failed")
         skipped = [
             RollbackSkippedDevice(
-                device_id=device_id,
-                device_name=devices_by_id[device_id].name if device_id in devices_by_id else str(device_id),
-                reason=_no_previous_reason(original),
+                device_id=key,
+                device_name=devices_by_id[key].name if key in devices_by_id else str(key),
+                reason=reason,
             )
-            for device_id in no_previous
+            for key, reason in left_alone.items()
         ]
         return RollbackResponse(deployments=created, skipped=skipped, failed=failed)
 
@@ -1616,6 +1685,8 @@ class DeploymentService:
         deployment_id: uuid.UUID,
         delete_data: bool,
         device_ids: list[uuid.UUID] | None = None,
+        device_id: uuid.UUID | None = None,
+        commit: bool = True,
     ) -> UninstallResponse:
         """Remove this Deploy's software from the devices where it is current (see uninstall.py)."""
         return uninstall.uninstall_deployment(
@@ -1625,61 +1696,132 @@ class DeploymentService:
             deployment_id=deployment_id,
             delete_data=delete_data,
             device_ids=device_ids,
+            device_id=device_id,
+            commit=commit,
         )
 
     def preview_uninstall(
-        self, *, actor: User, organization_id: uuid.UUID, deployment_id: uuid.UUID
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        deployment_id: uuid.UUID,
+        device_id: uuid.UUID | None = None,
     ) -> UninstallPreview:
         return uninstall.preview_uninstall(
-            self, actor=actor, organization_id=organization_id, deployment_id=deployment_id
+            self, actor=actor, organization_id=organization_id, deployment_id=deployment_id, device_id=device_id
         )
 
-    def _rollback_groups(self, original: Deployment) -> tuple[dict[uuid.UUID, list[uuid.UUID]], list[uuid.UUID]]:
-        """Devices that received this Deploy, by the Deploy each goes back to; and those with none."""
-        # Only devices that received this Deploy; queued devices never changed.
-        activated_rows = [
-            row
-            for row in self.deployments.list_devices(deployment_id=original.id)
-            if row.activated_at is not None and row.status != DeploymentDeviceStatus.SKIPPED.value
-        ]
+    def _only_device(self, deployment: Deployment, device_id: uuid.UUID) -> bool:
+        return all(row.device_id == device_id for row in self.deployments.list_devices(deployment_id=deployment.id))
+
+    def _moved_on(self, deployment: Deployment, device_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Those that got a later Deploy of the software, or had this one uninstalled.
+
+        Cancelling a Deploy points its devices back at an earlier one: those still count as its own.
+        """
+        software = self.software_rows.by_device_for_workload(
+            device_ids=device_ids, workload_key=deployment.workload_key
+        )
+        now_on = {key: row.desired_deployment_id for key, row in software.items() if row.desired_deployment_id}
+        others = set(now_on.values()) - {deployment.id}
+        later = (
+            set(
+                self.session.scalars(
+                    select(Deployment.id).where(
+                        Deployment.id.in_(others), Deployment.created_at > deployment.created_at
+                    )
+                )
+            )
+            if others
+            else set()
+        )
+        moved = {key for key, deployment_id in now_on.items() if deployment_id in later}
+        without = [device_id for device_id in device_ids if device_id not in now_on]
+        return moved | uninstall.uninstalled_since(self.session, deployment, without)
+
+    def _rollback_groups(
+        self, original: Deployment, device_id: uuid.UUID | None = None
+    ) -> tuple[dict[uuid.UUID, list[uuid.UUID]], dict[uuid.UUID, str]]:
+        """Devices that received this Deploy, by the Deploy each goes back to; and why the others stay."""
+        targets = self._rollback_targets(original, device_id)
+        with_target = [key for key, target in targets.items() if target is not None]
+        moved_on = self._moved_on(original, with_target) if with_target else set()
         groups: dict[uuid.UUID, list[uuid.UUID]] = {}
-        no_previous: list[uuid.UUID] = []
-        for row in activated_rows:
-            target = self._rollback_target(original, row)
+        left_alone: dict[uuid.UUID, str] = {}
+        for key, target in targets.items():
             if target is None:
-                no_previous.append(row.device_id)
+                left_alone[key] = _no_previous_reason(original)
+            elif key in moved_on:
+                left_alone[key] = _MOVED_ON_REASON
             else:
-                groups.setdefault(target, []).append(row.device_id)
-        return groups, no_previous
+                groups.setdefault(target, []).append(key)
+        return groups, left_alone
+
+    def _rollback_targets(
+        self, original: Deployment, device_id: uuid.UUID | None = None
+    ) -> dict[uuid.UUID, uuid.UUID | None]:
+        """The Deploy before this one, per device that received it; queued devices never changed."""
+        return {
+            row.device_id: self._rollback_target(original, row)
+            for row in self.deployments.list_devices(deployment_id=original.id)
+            if row.activated_at is not None
+            and row.status != DeploymentDeviceStatus.SKIPPED.value
+            and device_id in (None, row.device_id)
+        }
 
     def _rollback_target(self, original: Deployment, row: DeploymentDevice) -> uuid.UUID | None:
         """The last earlier Deploy that worked on this device and installed something else.
 
-        A first install has none. Earlier attempts that failed on the device, were cancelled or timed
-        out there, or installed the very same version with the same settings are passed over: going back to them
-        restores nothing. An Uninstall ends the history: the device had no app after it.
+        A first install has none. Earlier attempts that failed on the device, were cancelled or timed out
+        there, or installed the very same version with the same settings and passwords are passed over: going
+        back to them restores nothing. One without a result (replaced before the device reported on it) is
+        taken only when it is what the device has, or when the device reported none as installed.
+        An Uninstall ends the history: the device had no app after it.
         """
         candidate = row.previous_deployment_id
+        any_worked = False
+        unreported: uuid.UUID | None = None
         seen: set[uuid.UUID] = {original.id}
         while candidate is not None and candidate not in seen and len(seen) <= _ROLLBACK_HISTORY_DEPTH:
             seen.add(candidate)
             previous = self.session.get(Deployment, candidate)
             if previous is None or previous.uninstalled_at is not None:
-                return None
+                break
             on_device = self.session.scalar(
                 select(DeploymentDevice).where(
                     DeploymentDevice.deployment_id == candidate, DeploymentDevice.device_id == row.device_id
                 )
             )
             # Older Deploys may have no row for the device (it was set some other way): trust them.
-            worked = on_device is None or on_device.status not in _NOT_INSTALLED_RESULTS
-            same = previous.artifact_id == original.artifact_id and (previous.spec or {}) == (original.spec or {})
-            if worked and not same:
-                return candidate
+            status = on_device.status if on_device is not None else DeploymentDeviceStatus.SUCCEEDED.value
+            failed = status in _NOT_INSTALLED_RESULTS
+            worked = status == DeploymentDeviceStatus.SUCCEEDED.value
+            if not worked and not failed:
+                software = self.software_rows.get_by_workload(
+                    device_id=row.device_id, workload_key=original.workload_key
+                )
+                worked = software is not None and software.installed_deployment_id == candidate
+            any_worked = any_worked or worked
+            if not failed and not self._installs_the_same(previous, original):
+                if worked:
+                    return candidate
+                unreported = unreported or candidate
             candidate = on_device.previous_deployment_id if on_device is not None else None
-        return None
+        return None if any_worked else unreported
 
-    def _rollback_blocked(self, original: Deployment) -> AppError | None:
+    def _installs_the_same(self, one: Deployment, other: Deployment) -> bool:
+        if one.artifact_id != other.artifact_id or (one.spec or {}) != (other.spec or {}):
+            return False
+        if not (one.spec or {}).get("secret_env"):
+            return True
+        secrets = DeploymentSecrets(self.session, _settings())
+        try:
+            return secrets.values(one.id) == secrets.values(other.id)
+        except AppError:  # Not readable any more, so not a Deploy to go back to either.
+            return True
+
+    def _rollback_blocked(self, original: Deployment, device_id: uuid.UUID | None = None) -> AppError | None:
         """Why this Deploy cannot be rolled back now, or None."""
         if original.uninstalled_at is not None:
             return ConflictError(
@@ -1692,7 +1834,9 @@ class DeploymentService:
                 "deployment_still_in_progress",
                 "Cancel, pause, or wait for the deployment to finish before rolling back.",
             )
-        groups, _ = self._rollback_groups(original)
+        groups, left_alone = self._rollback_groups(original, device_id)
+        if not groups and left_alone and all(reason == _MOVED_ON_REASON for reason in left_alone.values()):
+            return ConflictError("deployment_replaced", _MOVED_ON_REASON)
         if not groups:
             return ValidationAppError(
                 "no_previous_deployment",
@@ -1703,15 +1847,28 @@ class DeploymentService:
                 else "No device of this deployment had another working version before it, so there is nothing "
                 "to roll back to. To remove the app from the devices, use Uninstall.",
             )
+        if device_id is not None:
+            # Its rollback would be a Deploy that skips its only device.
+            device = self.session.get(Device, device_id)
+            reason = self.unsupported_reason(device, original.kind) if device is not None else None
+            if reason is not None:
+                return ValidationAppError("device_not_supported", reason)
         return None
 
-    def preview_rollback(self, *, actor: User, organization_id: uuid.UUID, deployment_id: uuid.UUID) -> RollbackPreview:
+    def preview_rollback(
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        deployment_id: uuid.UUID,
+        device_id: uuid.UUID | None = None,
+    ) -> RollbackPreview:
         """Where a rollback would send each device; ``blocked_*`` says why it cannot run now."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "deployment.read")
         original = self._require_deployment(organization_id, deployment_id)
-        groups, no_previous = self._rollback_groups(original)
-        devices = self._device_map([device_id for ids in groups.values() for device_id in ids] + no_previous)
+        groups, left_alone = self._rollback_groups(original, device_id)
+        devices = self._device_map([key for ids in groups.values() for key in ids] + list(left_alone))
         previous = {
             item.id: item
             for item in self.session.scalars(select(Deployment).where(Deployment.id.in_(list(groups))))
@@ -1724,7 +1881,7 @@ class DeploymentService:
             )
         }
         ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), str(item[0])))
-        blocked = self._rollback_blocked(original)
+        blocked = self._rollback_blocked(original, device_id)
         return RollbackPreview(
             groups=[
                 RollbackPreviewGroup(
@@ -1741,22 +1898,23 @@ class DeploymentService:
             ],
             skipped=[
                 RollbackSkippedDevice(
-                    device_id=device_id,
-                    device_name=devices[device_id].name if device_id in devices else str(device_id),
-                    reason=_no_previous_reason(original),
+                    device_id=key,
+                    device_name=devices[key].name if key in devices else str(key),
+                    reason=reason,
                 )
-                for device_id in no_previous
+                for key, reason in left_alone.items()
             ],
             blocked_code=blocked.code if blocked is not None else None,
             blocked_reason=blocked.message if blocked is not None else None,
         )
 
     def _lock_deployment(self, deployment_id: uuid.UUID) -> Deployment | None:
-        """Re-load the row with SELECT ... FOR UPDATE so concurrent ticks serialize."""
+        """Re-load the row locked, so concurrent ticks serialize. FOR NO KEY UPDATE: another
+        workload row may still come to point at this Deploy, or the two could deadlock."""
         return self.session.scalar(
             select(Deployment)
             .where(Deployment.id == deployment_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
 

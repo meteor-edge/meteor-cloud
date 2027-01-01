@@ -54,6 +54,10 @@ class ContainerRegistry(Protocol):
         """Point a tag at an image of the same repository."""
         ...
 
+    def copy(self, source: str, digest: str, target: str, tag: str) -> None:
+        """Give another repository of the registry the same image, under ``tag``."""
+        ...
+
     def delete_tag(self, repository: str, tag: str) -> None:
         """A tag that is already gone is not an error."""
         ...

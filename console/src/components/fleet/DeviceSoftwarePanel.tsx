@@ -1,11 +1,16 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpCircle, Clock, ExternalLink, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowUpCircle, Clock, ExternalLink, RefreshCw, Rocket } from "lucide-react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
 import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fleet";
-import { AppActions } from "@/components/apps/AppActions";
-import { useDeployedApps } from "@/components/apps/useDeployedApps";
+import { listHubApps, listHubInstalled } from "@/api/hub";
+import { installState, isInstalling } from "@/components/hub/installState";
+import { DeployAppSheet } from "@/components/apps/DeployAppSheet";
+import { DeployedAppActions } from "@/components/apps/DeployedAppActions";
+import { HubAppActions } from "@/components/apps/HubAppActions";
+import { deploymentPath, deployPath, isRemovedKind } from "@/components/deployments/deployLinks";
 import { osPhaseLabel } from "@/lib/osUpdate";
 import { httpsMessage, httpsPending } from "@/components/fleet/httpsStatus";
 import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
@@ -14,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
 import { deviceLogsHref } from "@/lib/logSources";
 import { cn, formatRelativeTime } from "@/lib/utils";
+import { shortVersion, versionLabel } from "@/lib/versions";
 
 const SYNC_LABELS: Record<string, string> = {
   in_sync: "In sync",
@@ -41,21 +47,13 @@ function RefreshSoftwareButton({ fetching, onClick }: { fetching: boolean; onCli
   );
 }
 
+/** MeteorHub apps run under this name; what is still unknown about them is not guessed. */
+/** Installed from MeteorHub; a name that starts with "hub-" says nothing. */
+const isHubApp = (row: DeviceSoftware) => Boolean((row.desired ?? row.installed)?.hub_app);
+
 /** When the workload was last deployed (ISO, sorts as text); the newest Deploy is listed first. */
 function deployedAt(row: DeviceSoftware): string {
   return row.desired?.deployed_at ?? row.installed?.deployed_at ?? row.created_at;
-}
-
-/** ``2.5.13-1+62fac28a43`` → ``2.5.13-1``: the build part after ``+`` is noise in a list. */
-function shortVersion(version: string): string {
-  const plus = version.indexOf("+");
-  return plus > 0 ? version.slice(0, plus) : version;
-}
-
-/** ``2.0`` → ``v2.0``, without doubling a ``v`` the version already has. */
-function versionLabel(version: string): string {
-  const short = shortVersion(version);
-  return /^v\d/.test(short) ? short : `v${short}`;
 }
 
 /**
@@ -67,13 +65,17 @@ function RowStatus({
   row,
   deviceOnline,
   detailHref,
+  install,
 }: {
   row: DeviceSoftware;
+  /** How far the install of a MeteorHub app is, in words. */
+  install?: { label: string; detail?: string };
   deviceOnline: boolean;
   detailHref: string;
 }) {
-  const phase = osPhaseLabel(row.phase);
+  const phase = row.kind === "os_update" ? osPhaseLabel(row.phase) : null;
   const details = [
+    install?.detail,
     row.last_error,
     row.reported_at ? `Reported ${formatRelativeTime(row.reported_at)}` : null,
   ]
@@ -95,8 +97,8 @@ function RowStatus({
             failed ? "bg-ember text-midnight" : "bg-muted text-muted-foreground",
           )}
         >
-          {SYNC_LABELS[row.sync_status] ?? row.sync_status}
-          {row.sync_status === "updating" ? ` (${row.progress_percent}%)` : ""}
+          {install?.label ?? SYNC_LABELS[row.sync_status] ?? row.sync_status}
+          {row.sync_status === "updating" && !install ? ` (${row.progress_percent}%)` : ""}
         </span>
         {(row.stopped_by_user || row.health === "unhealthy") && health}
       </>
@@ -126,14 +128,18 @@ type DeviceSoftwarePanelProps = {
   organizationId: string;
   deviceId: string;
   canDeploy?: boolean;
+  canRollback?: boolean;
+  canUninstall?: boolean;
+  /** hub.install: MeteorHub apps are offered, and changed on their row. */
+  canInstallHub?: boolean;
+  /** artifact.create: Deploy app also offers New app. */
+  canCreateApp?: boolean;
   /** When false, health is shown as stale: the last report may no longer be true. */
   deviceOnline?: boolean;
   /** Unhealthy rows get a "View logs" link to this workload's logs on the Access tab. */
   canViewLogs?: boolean;
   /** Title and description, shown on the left of the toolbar. */
   header?: ReactNode;
-  /** More toolbar buttons, next to Refresh. */
-  actions?: ReactNode;
 };
 
 export function DeviceSoftwarePanel({
@@ -141,10 +147,13 @@ export function DeviceSoftwarePanel({
   organizationId,
   deviceId,
   canDeploy = false,
+  canRollback = false,
+  canUninstall = false,
+  canInstallHub = false,
+  canCreateApp = false,
   deviceOnline = true,
   canViewLogs = false,
   header,
-  actions,
 }: DeviceSoftwarePanelProps) {
   const queryClient = useQueryClient();
   const softwareQuery = useQuery({
@@ -162,10 +171,23 @@ export function DeviceSoftwarePanel({
     refetchInterval: 15_000,
   });
 
-  // Run an app containers get Edit and image updates on their row.
-  const apps = useDeployedApps(token, organizationId, deviceId, canDeploy);
-  const appsRefetch = () =>
-    queryClient.invalidateQueries({ queryKey: ["deployed-apps", organizationId] });
+  const [picking, setPicking] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A failure of either only means that MeteorHub apps get no actions here.
+  const hubInstalledQuery = useQuery({
+    queryKey: ["hub-installed", organizationId, deviceId, token],
+    queryFn: () => listHubInstalled(token, organizationId, deviceId),
+    enabled: Boolean(token && organizationId && deviceId && canDeploy),
+    refetchInterval: (query) => (query.state.data?.some(isInstalling) ? 5_000 : 15_000),
+  });
+  const hubApps = useQuery({
+    queryKey: ["hub-apps", organizationId, token],
+    queryFn: () => listHubApps(token, organizationId),
+    enabled: Boolean(hubInstalledQuery.data?.length),
+  });
+  const hubTitles = Object.fromEntries((hubApps.data ?? []).map((app) => [app.slug, app.title]));
+  const helpers = new Set((hubApps.data ?? []).filter((app) => app.hidden).map((app) => app.slug));
+  const hubByKey = new Map((hubInstalledQuery.data ?? []).map((item) => [item.workload_key, item]));
 
   const items = [...(softwareQuery.data ?? [])].sort(
     (a, b) =>
@@ -174,34 +196,55 @@ export function DeviceSoftwarePanel({
   const availableEndpoints = (endpointsQuery.data ?? []).filter(
     (endpoint) => endpoint.enabled && endpoint.availability === "ready",
   );
-  const deployHref = `/organizations/${organizationId}/deployments?${new URLSearchParams({
-    deploy: "1",
-    device_id: deviceId,
-  }).toString()}`;
-
   /** The Deploy wizard with the newer version, this device, and the settings of the current Deploy. */
   const updateHref = (row: DeviceSoftware) =>
-    `/organizations/${organizationId}/deployments?${new URLSearchParams({
-      deploy: "1",
-      artifact_id: row.newer!.artifact_id,
-      device_id: deviceId,
-      ...(row.desired_deployment_id ? { from: row.desired_deployment_id } : {}),
-    }).toString()}`;
+    deployPath(organizationId, {
+      artifactId: row.newer!.artifact_id,
+      deviceId,
+      from: row.desired_deployment_id,
+    });
 
   const refresh = () =>
-    void Promise.all([softwareQuery.refetch(), endpointsQuery.refetch(), appsRefetch()]);
+    void Promise.all([
+      softwareQuery.refetch(),
+      endpointsQuery.refetch(),
+      queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] }),
+    ]);
+  const changed = (text?: string) => {
+    setNotice(text ?? null);
+    refresh();
+  };
+
+  const deployButton = (
+    <Button type="button" size="sm" onClick={() => setPicking(true)}>
+      Deploy app
+    </Button>
+  );
+  const sheet =
+    picking &&
+    // On the page itself: inside the blurred card it would cover only the card.
+    createPortal(
+      <DeployAppSheet
+        token={token}
+        organizationId={organizationId}
+        deviceId={deviceId}
+        canInstallHub={canInstallHub}
+        canCreate={canCreateApp}
+        installedHubApps={(hubInstalledQuery.data ?? []).map((item) => item.app)}
+        onClose={() => {
+          setPicking(false);
+          refresh();
+        }}
+      />,
+      document.body,
+    );
 
   const toolbar = (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">{header}</div>
       <div className="flex flex-wrap items-center gap-2">
         <RefreshSoftwareButton fetching={softwareQuery.isFetching} onClick={refresh} />
-        {actions}
-        {canDeploy && items.length > 0 && (
-          <Button type="button" size="sm" asChild>
-            <Link to={deployHref}>Deploy software</Link>
-          </Button>
-        )}
+        {canDeploy && items.length > 0 && deployButton}
       </div>
     </div>
   );
@@ -228,35 +271,34 @@ export function DeviceSoftwarePanel({
     return (
       <div className="space-y-4">
         {header}
-        {actions && <div className="flex justify-end gap-2">{actions}</div>}
         <div className="rounded-lg border border-dashed border-border bg-card/50 p-6 text-center">
-          <p className="text-sm font-medium">No software assigned</p>
+          <p className="text-sm font-medium">No apps on this device yet</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Deploy an artifact to this device to set desired software.
+            Deploy one of your apps or one from MeteorHub.
           </p>
-          {canDeploy && (
-            <Button type="button" className="mt-4" asChild>
-              <Link to={deployHref}>Deploy software</Link>
-            </Button>
-          )}
+          {canDeploy && <div className="mt-4">{deployButton}</div>}
         </div>
+        {sheet}
       </div>
     );
   }
 
-  const showActions = canDeploy;
-
   return (
     <div className="space-y-4">
       {toolbar}
+      {notice && (
+        <p role="status" className="rounded-md border border-border bg-card px-3 py-2 text-sm">
+          {notice}
+        </p>
+      )}
       <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full min-w-[640px] table-fixed text-left text-sm">
+        <table className="w-full min-w-[720px] table-fixed text-left text-sm">
           <thead className="border-b border-border bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
               <th className="w-[30%] px-4 py-2.5 font-medium">App</th>
               <th className="w-[18%] px-4 py-2.5 font-medium">Version</th>
               <th className="px-4 py-2.5 font-medium">Status</th>
-              <th className="w-[15rem] px-4 py-2.5 text-right font-medium">
+              <th className="w-[17rem] px-4 py-2.5 text-right font-medium">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>
@@ -268,8 +310,13 @@ export function DeviceSoftwarePanel({
                   endpoint.device_software_id === row.id ||
                   endpoint.workload_key === row.workload_key,
               );
-              const app = apps.get(row.workload_key);
-              const canUpdate = canDeploy && row.newer && row.sync_status !== "uninstalling";
+              const hubApp = hubByKey.get(row.workload_key);
+              const canUpdate =
+                canDeploy &&
+                !hubApp &&
+                !isRemovedKind(row.kind) &&
+                row.newer &&
+                row.sync_status !== "uninstalling";
               const running = row.installed ? row.installed.version : row.installed_version;
               // The device runs another Deploy or build: show it, with the build when that is all that differs.
               const runsOther = Boolean(
@@ -295,7 +342,7 @@ export function DeviceSoftwarePanel({
                         className="truncate font-medium text-link hover:underline"
                         title={row.workload_key}
                       >
-                        {row.workload_key}
+                        {hubApp?.title ?? row.workload_key}
                       </Link>
                       {endpoints.map((endpoint) =>
                         httpsPending(endpoint) ? (
@@ -342,7 +389,20 @@ export function DeviceSoftwarePanel({
                     )}
                   </td>
                   <td className="max-w-0 px-4 py-2.5">
-                    <RowStatus row={row} deviceOnline={deviceOnline} detailHref={detailHref} />
+                    <RowStatus
+                      row={row}
+                      deviceOnline={deviceOnline}
+                      detailHref={detailHref}
+                      install={
+                        hubApp &&
+                        isInstalling(hubApp) &&
+                        // The two lists load apart: only when both speak of the same install.
+                        (row.sync_status === "pending" || row.sync_status === "updating") &&
+                        hubApp.deployment_id === row.desired_deployment_id
+                          ? installState(hubApp, hubInstalledQuery.dataUpdatedAt)
+                          : undefined
+                      }
+                    />
                   </td>
                   <td className="px-4 py-2.5">
                     <div className="flex flex-wrap items-center justify-end gap-2">
@@ -355,6 +415,19 @@ export function DeviceSoftwarePanel({
                           className="text-xs text-link hover:underline"
                         >
                           View logs
+                        </Link>
+                      )}
+                      {(row.desired ?? row.installed) && (
+                        <Link
+                          to={deploymentPath(
+                            organizationId,
+                            (row.desired ?? row.installed)!.deployment_id,
+                          )}
+                          aria-label={`Deploy of ${hubApp?.title ?? row.workload_key}`}
+                          title="Open the Deploy it came with"
+                          className="rounded p-1 text-muted-foreground hover:text-link"
+                        >
+                          <Rocket aria-hidden className="h-4 w-4" />
                         </Link>
                       )}
                       {canUpdate && (
@@ -375,13 +448,30 @@ export function DeviceSoftwarePanel({
                           </Link>
                         </Button>
                       )}
-                      {showActions && app && (
-                        <AppActions
+                      {hubApp ? (
+                        hubApps.data &&
+                        !helpers.has(hubApp.app) && (
+                          <HubAppActions
+                            token={token}
+                            organizationId={organizationId}
+                            item={hubApp}
+                            titles={hubTitles}
+                            canInstall={canInstallHub}
+                            canRollback={canInstallHub && canRollback}
+                            canUninstall={canInstallHub && canUninstall}
+                            onDone={changed}
+                          />
+                        )
+                      ) : isHubApp(row) && !hubInstalledQuery.isSuccess ? null : (
+                        <DeployedAppActions
                           token={token}
                           organizationId={organizationId}
-                          deviceId={deviceId}
-                          app={app}
-                          offerImageUpdates={!canUpdate}
+                          row={row}
+                          // A cancelled MeteorHub install: its settings are asked by the hub form.
+                          canDeploy={canDeploy && !isHubApp(row)}
+                          canRollback={canRollback}
+                          canUninstall={canUninstall}
+                          onDone={changed}
                         />
                       )}
                     </div>
@@ -392,6 +482,7 @@ export function DeviceSoftwarePanel({
           </tbody>
         </table>
       </div>
+      {sheet}
     </div>
   );
 }

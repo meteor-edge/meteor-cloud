@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -611,25 +612,25 @@ func TestSetPublicIDIgnoresTheAnswerOfAReplacedIdentity(t *testing.T) {
 	if err := src.SetPublicID("dev_1", "k7m2x"); err != nil || src.PublicID() != "k7m2x" {
 		t.Errorf("public id %q, %v", src.PublicID(), err)
 	}
-	// Enrolled again as the same device it keeps its name, as another one it does not.
-	for id, want := range map[string]string{"d-1": "k7m2x", "d-2": ""} {
-		if err := src.files.commit(registeredEnrollment("d-1", "dev_1")); err != nil {
+	// Another device in its place does not take over the name.
+	r.cp.On("POST", routeRegister, fakecp.Created(registered("d-2", "dev_2", nil)))
+	if _, err := r.svc.Register(context.Background(), "reg", ""); err != nil {
+		t.Fatal(err)
+	}
+	if src.PublicID() != "" {
+		t.Errorf("the new device kept %q", src.PublicID())
+	}
+	// Removed by meteorcli config, before the agent noticed: device.json does not come back.
+	for _, f := range []string{r.p.DeviceTokenFile(), r.p.DeviceFile()} {
+		if err := os.Remove(f); err != nil {
 			t.Fatal(err)
 		}
-		dev, err := src.files.loadDevice()
-		if err != nil {
-			t.Fatal(err)
-		}
-		dev.PublicID = "k7m2x"
-		if err := dev.Save(r.p.DeviceFile(), config.Owner{}); err != nil {
-			t.Fatal(err)
-		}
-		if err := src.files.commit(registeredEnrollment(id, "dev_2")); err != nil {
-			t.Fatal(err)
-		}
-		if dev, err = src.files.loadDevice(); err != nil || dev.PublicID != want {
-			t.Errorf("enrolled as %s: public id %q, %v", id, dev.PublicID, err)
-		}
+	}
+	if err := src.SetPublicID("dev_2", "z9y8x"); err != nil || src.PublicID() != "" {
+		t.Errorf("stored for a removed identity: %q, %v", src.PublicID(), err)
+	}
+	if _, err := os.Stat(r.p.DeviceFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("device.json came back: %v", err)
 	}
 }
 

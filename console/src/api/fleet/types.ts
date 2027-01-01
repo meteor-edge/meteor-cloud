@@ -39,7 +39,7 @@ export type DeviceGroup = {
   updated_at: string;
 };
 
-/** How a device applies an artifact. docker, docker_compose and systemd take an install spec. */
+/** How a device applies an artifact. systemd: only from before it was removed. */
 export type ArtifactKind = "os_image" | "os_update" | "docker" | "docker_compose" | "systemd";
 
 /** Where an artifact's content is: an uploaded file, or a container image pinned by digest. */
@@ -255,6 +255,8 @@ export type DeploymentCreatePayload = {
   secrets?: Record<string, string>;
   /** Reuse the secret values stored with that Deploy; `secrets` add or replace. */
   secrets_from_deployment_id?: string | null;
+  /** Names of those that are not taken over. */
+  drop_secrets?: string[];
   name?: string | null;
   target: {
     device_ids?: string[];
@@ -378,6 +380,8 @@ export type DeploySummary = {
   kind: WorkloadKind;
   /** When that Deploy was made. */
   deployed_at?: string | null;
+  /** The MeteorHub app it is an install of. */
+  hub_app?: string | null;
 };
 
 export type DeviceSoftware = {
@@ -395,6 +399,10 @@ export type DeviceSoftware = {
   installed: DeploySummary | null;
   /** The newest version of the deployed artifact when it is not the deployed one; absent from older servers. */
   newer?: { artifact_id: string; version: string } | null;
+  /** The device had another Deploy of it before: Roll back may have something to go back to. */
+  has_previous?: boolean;
+  /** The Deploy that Uninstall acts on. */
+  uninstall_deployment_id?: string | null;
   health: string;
   sync_status: string;
   progress_percent: number;
@@ -420,7 +428,7 @@ export type Artifact = {
   version: string;
   kind: ArtifactKind;
   source?: ArtifactSource;
-  /** Install defaults (docker, docker_compose, systemd); null when none were given. */
+  /** Install defaults (docker, docker_compose); null when none were given. */
   spec?: Record<string, unknown> | null;
   description: string | null;
   /** Null for image artifacts, which have no file. */
@@ -475,6 +483,8 @@ export type ArtifactPackage = {
 export type ArtifactPackageListParams = {
   kind?: ArtifactKind;
   device_type_id?: string;
+  /** Only the versions that this device's type can run. */
+  device_id?: string;
   search?: string;
   /** Exact name (case-insensitive): one artifact per kind. */
   name?: string;

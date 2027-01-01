@@ -5,7 +5,7 @@ import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 
-/** What stacks and Run an app containers may use of a device of this type (capabilities.stack). */
+/** What containers and stacks may use of a device of this type (capabilities.stack). */
 export type StackHostAccess = {
   devices: string[];
   host_paths: string[];
@@ -90,8 +90,8 @@ export function StackHostAccessCard({
       <div>
         <h2 className="text-lg font-semibold">Host access</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          What stacks and apps (Run an app) may use of the device itself. Nothing is allowed until
-          you allow it here, and a stack or app that needs more is refused for this device type.
+          What apps may use of the device itself. Nothing is allowed until you allow it here, and an
+          app that needs more is refused for this device type.
         </p>
       </div>
       {error && (

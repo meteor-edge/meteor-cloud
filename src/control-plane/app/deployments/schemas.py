@@ -143,6 +143,8 @@ class DeploymentCreate(BaseModel):
     secrets: dict[str, SecretStr] = Field(default_factory=dict, max_length=100)
     # Reuse the secret values stored with that Deploy ("Deploy again"); ``secrets`` add or replace.
     secrets_from_deployment_id: uuid.UUID | None = None
+    # Names of those that are not taken over.
+    drop_secrets: list[str] = Field(default_factory=list, max_length=100)
     endpoint: EndpointSpec | None = None
     # Reinstall on devices that already run this artifact with these settings, instead of skipping them.
     force: bool = False

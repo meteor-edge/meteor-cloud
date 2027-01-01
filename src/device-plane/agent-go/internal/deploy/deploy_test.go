@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -110,6 +111,37 @@ func TestOutcomesAreSentAtOnceAndKeptUntilAccepted(t *testing.T) {
 	e.cycle()
 	if r := e.pending()["demo-app"]; r["installed_deployment_id"] != rel2 {
 		t.Fatalf("outcome lost when the send failed: %v", e.pending())
+	}
+}
+
+func TestProgressSaysWhereAnInstallIs(t *testing.T) {
+	e := newEnv(t)
+	gate := map[string]any{"timeout_seconds": 6, "stable_seconds": 2}
+	e.desire(dockerItem(rel1, "1", 1, map[string]any{"image": "nginx", "health_check": gate}))
+	e.cycle()
+	want := []string{"1 installing/unknown", "1 verifying/unknown", "1 verifying/healthy"}
+	if got := e.phases(); !slices.Equal(got, want) {
+		t.Fatalf("phases %v, want %v", got, want)
+	}
+}
+
+func TestAnOutcomeDoesNotWaitForTheNextInstall(t *testing.T) {
+	e := newEnv(t)
+	second := dockerItem(rel2, "1", 1, map[string]any{"image": "nginx"})
+	second["workload_key"] = "second-app"
+	e.desire(dockerItem(rel1, "1", 1, map[string]any{"image": "nginx"}), second)
+	e.cycle()
+	var order []string
+	for _, c := range e.cp.Calls("POST", "/api/v1/agent/heartbeat") {
+		list, _ := c.Body["software_report"].([]any)
+		for _, r := range list {
+			m := r.(map[string]any)
+			order = append(order, fmt.Sprintf("%v %v", m["workload_key"], m["sync_status"]))
+		}
+	}
+	want := []string{"demo-app updating", "demo-app in_sync", "second-app updating", "second-app in_sync"}
+	if !slices.Equal(order, want) {
+		t.Fatalf("sent %v, want %v", order, want)
 	}
 }
 
@@ -327,6 +359,25 @@ func TestHealthGateFailsAfterApplyAndRollbackFails(t *testing.T) {
 		"container demo-app is not running (exited, exit 1) after apply."
 	if got.status() != statusFailed || got.lastError() != want {
 		t.Fatalf("report %v\nwant last_error %q", got, want)
+	}
+}
+
+func TestARefusedTokenIsNotUsedDuringTheHealthGate(t *testing.T) {
+	e := newEnv(t)
+	e.cp.On("POST", "/api/v1/agent/heartbeat", fakecp.OK(map[string]any{"device_id": agenttest.DeviceID, "status": "online",
+		"heartbeat_interval_seconds": 60}), fakecp.Fail(401, "invalid_token"))
+	gate := map[string]any{"timeout_seconds": 6, "stable_seconds": 2}
+	e.desire(dockerItem(rel1, "1.0", 1, map[string]any{"image": "demo:1", "health_check": gate}))
+	if got := e.cycle(); len(got) != 0 {
+		t.Fatalf("reports %v", got)
+	}
+	// Refused when it said that it verifies: it does not also say that the app is healthy.
+	if got, want := e.phases(), []string{"1 installing/unknown", "1 verifying/unknown"}; !slices.Equal(got, want) {
+		t.Errorf("phases %v, want %v", got, want)
+	}
+	// The app runs: the device has to know it, to uninstall it later.
+	if known, err := e.m.applied.load(); err != nil || known["demo-app"].ReleaseID != rel1 {
+		t.Errorf("recorded %v %v", known, err)
 	}
 }
 

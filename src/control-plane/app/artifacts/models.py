@@ -36,6 +36,12 @@ from app.artifacts.kinds import ArtifactKind, ArtifactSource
 from app.core.models import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.devices.models import DeviceType
 
+# Metadata of an artifact in MeteorHub's organization (app/hub/home.py): the hub app it is a version of.
+# It has parts only the hub's install fills in, so it is installed from there and not deployed by itself.
+HUB_SLUG = "hub_slug"
+# On an artifact MeteorCloud added there: the version of the app it holds.
+HUB_SHIPPED = "hub_shipped"
+
 
 class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "artifacts"
@@ -83,6 +89,10 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Like the content, it does not change after creation: a change is a new version.
     spec: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
+    # What people read and fill in: README, icon, labelled settings (app.artifacts.app_page). Not
+    # content, so it can change. Loaded only where it is used: a list does not need every README.
+    app_page: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+
     # source "file": the stored bytes.
     file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -117,6 +127,10 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # MeteorHub: the catalog app and its catalog version this stack was rendered from
+    # (app/hub/). Such artifacts are hidden from the Artifacts list; the hub manages them.
+    hub_app: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    hub_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # OS images only: listed and downloadable without login (GET /api/v1/os-images), for Meteor Imager.
     published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
 
@@ -161,6 +175,12 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         Index("ix_artifacts_storage_key", "storage_key"),
         Index("ix_artifacts_organization_id", "organization_id"),
         Index("ix_artifacts_org_kind", "organization_id", "kind"),
+        Index(
+            "ix_artifacts_org_hub_app",
+            "organization_id",
+            "hub_app",
+            postgresql_where=text("hub_app IS NOT NULL"),
+        ),
     )
 
     @property

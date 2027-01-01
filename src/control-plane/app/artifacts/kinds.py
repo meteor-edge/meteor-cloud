@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import enum
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -29,7 +28,17 @@ class ArtifactKind(enum.StrEnum):
     OS_UPDATE = "os_update"
     DOCKER = "docker"
     DOCKER_COMPOSE = "docker_compose"
+    # Removed: no new artifacts, versions or Deploys (refuse_removed_kind). Kept so that a device
+    # which has such a service still shows it, and can go back to an earlier version or uninstall it.
     SYSTEMD = "systemd"
+
+
+def refuse_removed_kind(kind: ArtifactKind) -> None:
+    if kind == ArtifactKind.SYSTEMD:
+        raise ValidationAppError(
+            "artifact_kind_removed",
+            "systemd services can no longer be added or deployed. Put the program in a container.",
+        )
 
 
 class ArtifactSource(enum.StrEnum):
@@ -281,8 +290,6 @@ def unmounted_files(services: list[dict[str, Any]], paths: set[str]) -> list[str
 
 # Unit names the device's helper accepts (agent-go internal/helper/systemd.go).
 UNIT_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,54}\.service")
-# Where a device unpacks a systemd bundle; the unit refers to its files under <dir>/<name>/current/.
-SYSTEMD_APPS_DIR = "/opt/meteor/apps"
 
 
 def unit_name_problem(name: str) -> str | None:
@@ -297,39 +304,12 @@ def unit_name_problem(name: str) -> str | None:
     return None
 
 
-def default_unit_name(file_name: str | None, artifact_name: str) -> str:
-    """The unit name of a systemd artifact that does not give one.
-
-    The uploaded file's name when it is a unit name (``camera.service``), else one made from the
-    artifact's name (``My Camera`` → ``my-camera.service``).
-    """
-    base = (file_name or "").rsplit("/", 1)[-1]
-    if base.endswith(".service") and not unit_name_problem(base):
-        return base
-    # Stripped as the artifact's name is when it is saved, so review and upload agree.
-    plain = (
-        unicodedata.normalize("NFKD", artifact_name.strip().rsplit("/", 1)[-1].strip())
-        .encode("ascii", "ignore")
-        .decode()
-    )
-    slug = re.sub(r"[^a-z0-9._-]+", "-", plain.lower())
-    slug = re.sub(r"^[^a-z0-9]+", "", slug.removesuffix(".service"))[:54].rstrip("-._")
-    if not slug or slug.startswith("meteorcli"):
-        slug = f"app-{slug}".rstrip("-")[:54].rstrip("-._")
-    return f"{slug}.service"
-
-
-def systemd_app_dir(unit_name: str) -> str:
-    """The stable directory a bundle's unit runs its files from: /opt/meteor/apps/<name>/current."""
-    return f"{SYSTEMD_APPS_DIR}/{unit_name.removesuffix('.service')}/current"
-
-
 class SystemdSpec(BaseModel):
     unit_name: str = Field(min_length=1, max_length=255)
     start: bool = True
     health_check: HealthCheck | None = None
     # A systemd bundle: the files the unit runs, shipped with it in the artifact's zip
-    # (app/artifacts/systemd_bundles.py). Written by the control plane from the upload.
+    # (the unit points at them under /opt/meteor/apps/<name>/current).
     files: list[SystemdFile] = Field(default_factory=list, max_length=2000)
 
     @field_validator("unit_name")
@@ -480,6 +460,8 @@ class StackService(BaseModel):
     image: str = Field(min_length=1, max_length=512, pattern=r"^[^\s]+$")
     # sha256 manifest digest; set when the stack is saved.
     image_digest: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
+    # Replaces the image's entrypoint ("sh" for an image whose entrypoint is its program).
+    entrypoint: list[str] | None = Field(default=None, max_length=64)
     command: list[str] | None = Field(default=None, max_length=64)
     environment: dict[str, str] = Field(default_factory=dict, max_length=200)
     # Published on the device ("8080:80"). Other services in the stack need no published port.
@@ -492,6 +474,8 @@ class StackService(BaseModel):
     restart: Literal["no", "always", "on-failure", "unless-stopped"] = "unless-stopped"
     healthcheck: StackHealthcheck | None = None
     resources: DockerResources | None = None
+    # Size of /dev/shm (Docker's default is 64 MB; video apps such as Frigate need more).
+    shm_size_mb: int | None = Field(default=None, ge=1, le=8192)
     # Named networks of the stack; none means the stack's default network.
     networks: list[str] = Field(default_factory=list, max_length=10)
     # Host access: only on device types that allow it (StackHostAccess).
@@ -635,6 +619,9 @@ class DockerComposeSpec(BaseModel):
     secret_env: list[str] = Field(default_factory=list, max_length=100)
     # A stack bundle: files shipped next to compose.yaml in the artifact's zip (app/artifacts/stack_bundles.py).
     files: list[BundleFile] = Field(default_factory=list, max_length=1000)
+    # The compose file uses the device's shared local network "meteor-local" (external), which the
+    # agent creates before up (deploy feature local_bus; MeteorHub apps, app/hub).
+    local_bus: bool = False
 
     @field_validator("files")
     @classmethod
@@ -772,6 +759,8 @@ def normalize_spec(model: type[BaseModel], spec: dict[str, Any]) -> dict[str, An
     ):
         if not validated.get(optional):
             validated.pop(optional, None)
+    if validated.get("local_bus") is False:
+        validated.pop("local_bus", None)
     if validated.get("privileged") is False:
         validated.pop("privileged")
     if "services" in validated:
@@ -795,8 +784,8 @@ def _compact(value: dict[str, Any]) -> dict[str, Any]:
     for key, item in value.items():
         if isinstance(item, dict):
             item = _compact(item) if key != "environment" and key != "depends_on" else item
-        # command: [] is kept: it turns the image's default command off.
-        if item is None or item is False or (item == [] and key != "command") or item == {}:
+        # command: [] and entrypoint: [] are kept: they turn the image's default off.
+        if item is None or item is False or (item == [] and key not in ("command", "entrypoint")) or item == {}:
             continue
         out[key] = item
     return out

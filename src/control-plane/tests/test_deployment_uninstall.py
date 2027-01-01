@@ -13,7 +13,7 @@ from app.deployments.models import Deployment
 from app.deployments.software_models import DeviceSoftware
 from app.device_actions.models import DeviceAction
 from app.tenancy.models import OrganizationRole
-from tests.test_deployment_rollback import _deploy, _systemd_release
+from tests.test_deployment_rollback import _camera_release, _deploy
 from tests.test_software_detail import KEY, KINDS, _Device
 
 UNINSTALL_KINDS = [*KINDS, "workload_uninstall"]
@@ -104,7 +104,7 @@ def test_only_owners_and_admins_uninstall_but_developers_roll_back(client: TestC
 
 def test_developers_may_roll_back(client: TestClient, db_session: Session) -> None:
     d = _device(client, db_session)
-    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    v2 = _camera_release(client, d.org.id, d.headers, "2.0.0")
     bad = _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
     d.deployment = bad
     d.report(health="unhealthy", last_error="crash")
@@ -115,7 +115,7 @@ def test_developers_may_roll_back(client: TestClient, db_session: Session) -> No
 
 def test_devices_that_moved_on_are_skipped(client: TestClient, db_session: Session) -> None:
     d = _device(client, db_session)
-    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    v2 = _camera_release(client, d.org.id, d.headers, "2.0.0")
     _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
 
     preview = client.get(f"{_url(d)}/uninstall-preview", headers=d.headers).json()
@@ -135,7 +135,7 @@ def test_an_agent_that_cannot_uninstall_is_skipped(client: TestClient, db_sessio
 
 def test_an_uninstalled_deployment_cannot_be_rolled_back_or_retried(client: TestClient, db_session: Session) -> None:
     d = _device(client, db_session)
-    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    v2 = _camera_release(client, d.org.id, d.headers, "2.0.0")
     second = _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
     d.deployment = second
     d.report()
@@ -150,7 +150,7 @@ def test_a_new_deploy_after_the_order_keeps_its_row(client: TestClient, db_sessi
     d = _device(client, db_session)
     assert _uninstall(d).status_code == 202
     (action,) = d.collect()
-    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    v2 = _camera_release(client, d.org.id, d.headers, "2.0.0")
     _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
     d.done(action["id"])
     software = _software(d)
@@ -170,7 +170,7 @@ def test_a_deploy_after_a_done_uninstall_gets_a_newer_revision_than_it_ended(
     d.done(action["id"])
     assert _software(d) is None
 
-    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    v2 = _camera_release(client, d.org.id, d.headers, "2.0.0")
     _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
     (item,) = client.get("/api/v1/agent/software", headers=d.agent).json()
     assert item["revision"] > ended
@@ -193,7 +193,7 @@ def test_a_waiting_uninstall_does_not_expire_like_other_actions(client: TestClie
 
 def test_an_in_progress_deployment_must_be_cancelled_first(client: TestClient, db_session: Session) -> None:
     d = _device(client, db_session)
-    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    v2 = _camera_release(client, d.org.id, d.headers, "2.0.0")
     running = _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
     refused = _uninstall(d, deployment_id=running["id"])
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "deployment_still_in_progress"
@@ -214,7 +214,7 @@ def test_an_os_update_cannot_be_uninstalled(client: TestClient, db_session: Sess
 def test_another_deployments_uninstall_keeps_its_order(client: TestClient, db_session: Session) -> None:
     d = _device(client, db_session)
     first = d.deployment
-    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    v2 = _camera_release(client, d.org.id, d.headers, "2.0.0")
     second = _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
     d.deployment = second
     d.report()
@@ -234,7 +234,7 @@ def test_a_failed_uninstall_of_a_deploy_that_never_installed_can_run_again(
 ) -> None:
     d = _device(client, db_session)
     first = d.deployment
-    v2 = _systemd_release(client, d.org.id, d.headers, "2.0.0")
+    v2 = _camera_release(client, d.org.id, d.headers, "2.0.0")
     second = _deploy(client, d.org.id, d.headers, v2, [d.reg["device_id"]])
     # The device keeps the first Deploy: the second one failed to install.
     d.heartbeat(

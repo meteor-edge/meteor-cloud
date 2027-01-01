@@ -114,6 +114,8 @@ def compose_document(spec: dict[str, Any]) -> dict[str, Any]:
     networks: set[str] = set()
     for service in spec.get("services") or []:
         out: dict[str, Any] = {"image": _compose_image(service, registry_names)}
+        if service.get("entrypoint") is not None:
+            out["entrypoint"] = list(service["entrypoint"])
         if service.get("command") is not None:
             out["command"] = list(service["command"])
         if service.get("environment"):
@@ -134,6 +136,8 @@ def compose_document(spec: dict[str, Any]) -> dict[str, Any]:
             out["network_mode"] = service["network_mode"]
         if service.get("privileged"):
             out["privileged"] = True
+        if service.get("shm_size_mb"):
+            out["shm_size"] = f"{int(service['shm_size_mb'])}m"
         if service.get("depends_on"):
             out["depends_on"] = {
                 name: {"condition": condition} for name, condition in sorted(service["depends_on"].items())

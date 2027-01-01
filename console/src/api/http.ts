@@ -66,6 +66,28 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return (await readJson(response)) as T;
 }
 
+/** POST a multipart form (a file upload) and read the JSON answer like apiRequest. */
+export async function apiUpload<T>(path: string, token: string, form: FormData): Promise<T> {
+  const response = await fetch(`${resolveApiBaseUrl()}${path}`, {
+    method: "POST",
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  return (await readJson(response)) as T;
+}
+
+/** GET a file and hand it to the browser as a download. */
+export async function apiDownload(path: string, token: string, name: string): Promise<void> {
+  const response = await send(path, "*/*", { token });
+  if (!response.ok) await readJson(response); // throws the API's error
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 /** The server-sent events of a response, in order. EventSource can neither POST nor send the token. */
 export async function* apiEvents(
   path: string,

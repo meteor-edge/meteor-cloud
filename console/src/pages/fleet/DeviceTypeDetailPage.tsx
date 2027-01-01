@@ -130,7 +130,8 @@ export function DeviceTypeDetailPage() {
   }
 
   // OS images are always listed (the primary upload path); other types only once they exist.
-  const artifactSections = ARTIFACT_KINDS.filter(
+  // A systemd one from before that kind was removed is listed so that it can be deleted.
+  const artifactSections = [...ARTIFACT_KINDS, "systemd" as const].filter(
     (type) => type === "os_image" || artifactsByType.has(type),
   );
 
@@ -225,10 +226,7 @@ export function DeviceTypeDetailPage() {
           {canManage && (
             <div className="flex justify-end">
               <Button variant="secondary" asChild>
-                <Link to={`/organizations/${organizationId}/artifacts/stacks/new`}>New stack</Link>
-              </Button>
-              <Button variant="secondary" onClick={() => setUploadType("systemd")}>
-                Upload other artifact
+                <Link to={`/organizations/${organizationId}/artifacts/new`}>New app</Link>
               </Button>
             </div>
           )}

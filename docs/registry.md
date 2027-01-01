@@ -4,7 +4,7 @@ An organization can push its container images to MeteorCloud with plain `docker 
 registry is [CNCF Distribution](https://distribution.github.io/distribution/) v3 (`registry:3.1.2`,
 Apache 2.0). It stores images; the control plane decides who may push and pull.
 
-It is **off by default**. You can push, pull and browse images, and deploy them to devices. More is
+It is **on by default** wherever the platform has HTTPS and a name for it (below). You can push, pull and browse images, and deploy them to devices. More is
 planned ([#143](https://github.com/meteor-edge/meteor-cloud/issues/143)).
 
 ## Push an image
@@ -123,7 +123,7 @@ meteorcli stack push                           # builds both, pushes one multi-p
   one platform of an image locally.
 ## Images page
 
-Console → **Software → Artifacts → Docker images → Registry images** lists the organization's images with tags, digest, platforms, size,
+Console → **Software → Artifacts → Containers → Registry images** lists the organization's images with tags, digest, platforms, size,
 who pushed them, and the pull command. Owners and admins can delete a tag or a whole image. The same
 is in the API under `/api/v1/organizations/{id}/registry/images`.
 
@@ -141,21 +141,14 @@ Tags that cannot be a version (longer than 64 characters or starting with `_`) g
 Images pushed before this existed get their artifacts from the next comparison. Deleting an artifact
 version does not delete the tag, and the version does not come back until the tag is pushed again.
 
-## Run an app
+## Deploy an image
 
-**Images → Run**, or **device → Software → Run an app**: choose an image and tag (or a public image),
-ports (default `8080 → 8080`), environment, and **Public URL**. The sheet follows it from "Waiting for
-the device" over "Pulling and starting" to "Healthy" or "Failed", then offers **Open URL**.
+**Images → Deploy** on a tag opens the [Deploy](fleet/deployments.md) of that image's artifact version.
+On a device, **Installed → Deploy app** lists it with your other apps
+([Apps on a device](fleet/software.md#apps-on-a-device)). For a public image, make an app of it first
+with [New app](fleet/artifacts.md).
 
-It deploys the image's artifact version (a pushed image already is one; a public image gets an
-`external_image` artifact named after the repository, version from the tag, made once) with an
-immediate Deploy to that one device, plus the public address. The app's settings are the Deploy's
-overrides. Needs `deployment.create`, and `endpoint.create` for the URL; operators can run apps
-without being able to manage artifacts. A device has one app per name
-(`app_exists`).
-
-The settings form is shared with the **Settings** step of a [Deploy](fleet/deployments.md)
-of a single-container artifact, so the same options are there.
+### Settings of a container
 
 | Setting | Meaning |
 | --- | --- |
@@ -169,35 +162,12 @@ of a single-container artifact, so the same options are there.
 Devices, host paths and privileged mode follow the same rules as a [stack's](fleet/artifacts.md#stacks):
 the device's type must allow each of them in its **Host access** settings
 ([`capabilities.stack`](fleet/device-types.md#host-access)). A device without a type allows none of it.
-Otherwise the run is refused (`422 host_access_not_allowed`) and the message names what is missing; the
-sheet says it before **Run**. This applies to every Deploy of a `docker` artifact with these settings.
+A Deploy skips the devices that do not allow it. It is refused (`422 host_access_not_allowed`) when none of
+its devices does. Both name what is missing.
+This applies to every Deploy of a `docker` artifact with these settings.
 
 An agent too old for the registry or for these settings is refused (`agent_update_needed`; devices,
 host paths and privileged mode need the agent feature `host_access`).
-
-A Raspberry Pi camera app, on a device type that allows `/dev/video*`, the host path `/run/udev` and
-privileged containers:
-
-```bash
-curl -X POST "$API/api/v1/organizations/$ORG/devices/$DEVICE/apps/run" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"image": "meter-reader:arm64", "registry": null, "ports": ["8090:8080"],
-       "env": {"CAMERA_SOURCE": "/dev/video0", "CAMERA_BACKEND": "picamera2"},
-       "volumes": ["data:/var/lib/app"], "devices": ["/dev/video0", "/dev/video1"],
-       "binds": ["/run/udev:/run/udev:ro"], "privileged": true}'
-```
-
-**device → Software → Apps** lists running apps. **Edit** changes settings and deploys again;
-**Update** appears when the tag points to a newer image or a newer tag was pushed. Each makes a new
-Deploy. A failed update rolls back to the Deploy before; an app with secrets needs the server for
-that.
-
-```bash
-curl -X POST "$API/api/v1/organizations/$ORG/devices/$DEVICE/apps/run" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"image": "my-app:1.0", "ports": ["8080:8080"], "endpoint": {}}'
-# change: POST …/apps/my-app/redeploy {"image": "my-app:2.0"}     list: GET …/apps/deployed
-```
 
 ## Deploy to devices
 
@@ -248,17 +218,26 @@ echo "$REGISTRY_TOKEN" | docker login registry.example.com -u robot --password-s
 Permissions: `image.read` (every role), `image.push` (owner, admin, developer), `image.delete`
 (owner, admin). See [RBAC](authorization/rbac.md).
 
-## Enable it
+## Turn it on or off
 
-You need a host name for the registry, normally `registry.<domain>` ([DNS](dns.md)).
+It needs a host name, normally `registry.<domain>` ([DNS](dns.md); the `*` record covers it), and HTTPS.
 
-**AWS (`make aws-up`)**: set `services.registry.enabled: true` in `installation.yaml`.
-The installer passes that to Ansible. Needs `platform.domain` (HTTPS) or an `https://` `platform.public_url`.
+**AWS (`make aws-up`)**: on with `cloud_app` when the platform has HTTPS and the registry a host name:
+`platform.domain` gives both (unless `network.allow_https` is false). With only an `https://`
+`platform.public_url`, set `services.registry.public_host` too.
+`services.registry.enabled: false` in `installation.yaml` turns it off.
 
-**Ansible / `make up`**: set `registry_enabled: true` (needs an `https://` `platform_public_url` and `platform_domain`; or
-`registry_public_host` instead of the domain when your own proxy ends TLS), then run the install again.
+**Ansible / `make up`**: on when `platform_domain` is set and `platform_public_url` is `https://` (what
+`make up PLATFORM_DOMAIN=…` does). `registry_enabled: false` turns it off. When your own proxy ends TLS
+and `platform_domain` is empty, set `registry_enabled: true`, `registry_public_host` and an `https://`
+`platform_public_url`. Run the install again after a change.
 
-**Compose**: add `registry` to `COMPOSE_PROFILES` and set:
+**Helm**: on once `registry.host` is set (with `ingress.enabled` and `config.publicUrl`). Serve both over
+HTTPS (`registry.ingress.tls`, or TLS at the ingress controller): logins go over them.
+`registry.enabled: false` turns it off.
+
+**Compose** (`make dev`): `.env.example` has `registry` in `COMPOSE_PROFILES` and the laptop values below
+(`localhost:5001`). To turn it off, run `make stop`, remove both and start again. The variables:
 
 | Variable | Example | Meaning |
 | --- | --- | --- |
@@ -273,7 +252,7 @@ The installer passes that to Ansible. Needs `platform.domain` (HTTPS) or an `htt
 | `REGISTRY_TOKEN_TTL_SECONDS` | `300` | Lifetime of access tokens |
 | `REGISTRY_TOKEN_RATE_LIMIT_REQUESTS` | `600` | Token requests per source IP per minute |
 
-On a laptop use `REGISTRY_PUBLIC_HOST=localhost:5000` and
+On a laptop use `REGISTRY_PUBLIC_HOST=localhost:5001`, `REGISTRY_PORT=5001` and
 `REGISTRY_TOKEN_REALM=http://localhost:8000/api/v1/registry/token`; Docker accepts plain HTTP on
 `localhost` only. A registry on a private address (such as `192.168.1.20:5000`) needs that address
 in Docker's `insecure-registries`. `meteorcli stack push` builds in BuildKit, which does not read
@@ -281,7 +260,7 @@ that setting: for a localhost or private-address registry it makes a builder of 
 `meteorcli-<host>` (such as `meteorcli-192-168-1-20-5000`), on the host's network and with plain HTTP
 for that host only (`~/.config/meteorcli/buildkitd-<host>.toml`). With `--builder NAME` configure
 that builder yourself. `meteorcli login` uses plain HTTP for localhost and for a private
-address, and `meteorcli login localhost:5000` follows a private sign-in URL and saves the host the
+address, and `meteorcli login localhost:5001` follows a private sign-in URL and saves the host the
 server reports. The token is not sent to any other HTTP address. Traefik gets a certificate for the
 registry host when `PLATFORM_DOMAIN` is set.
 
@@ -345,6 +324,8 @@ MeteorHub apps.
 - **Pull:** every valid token of every organization. A deploy may name a hub image by its full
   name (`registry.example.com/hub/my-gateway:1.0`); devices then get a pull password for it, like
   for the organization's own images.
+- **Show in MeteorHub** copies an app's images from its organization to `hub/<app>/…`, so every
+  organization can pull them ([MeteorHub](fleet/meteorhub.md#show-an-app-in-meteorhub-platform-admins)).
 - The Images page and quotas count only an organization's own namespace.
 - No organization is given the namespace `hub`. On an installation where one already had it before
   this, that organization keeps it and the hub namespace stays off.

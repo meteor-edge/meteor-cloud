@@ -1,0 +1,4 @@
+{
+  "serial_port": "/dev/serial/by-id/usb-Example_ZWave_Stick_0001-if00",
+  "web_password": "include-me-123"
+}

@@ -52,8 +52,9 @@ services:
       - 0.0.0.0/0
 
   # Container registry at registry.<domain>. Same host as cloud_app (TCP 443 via Traefik).
+  # On by default once the platform has HTTPS (platform.domain set); enabled: false turns it off.
   registry:
-    enabled: false
+    public_host: ""
 
 components:
   postgres:

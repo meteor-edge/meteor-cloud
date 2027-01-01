@@ -157,7 +157,7 @@ func (m *Module) reconcile(ctx context.Context) {
 		d.Log.Error("read applied software; trying again next cycle", "err", err)
 		return
 	}
-	c := &cycle{r: m, token: token, applied: applied, tools: m.tools(ctx),
+	c := &cycle{r: m, token: token, applied: applied, tools: m.tools(ctx), recorded: map[string]bool{},
 		creds: creds{store: credstore.Store{Root: d.Paths.AppCredentialsDir()}}}
 	if id := d.Identity.DeviceID(); id != "" {
 		c.verifier = &signing.Verifier{
@@ -175,16 +175,37 @@ func (m *Module) reconcile(ctx context.Context) {
 	}
 	if m.osImage {
 		// capabilities.os comes from what the engine said in this boot.
-		c.osManager().RefreshIfStale(ctx)
+		c.osManager(nil).RefreshIfStale(ctx)
 	}
 	reports, attempts := c.run(ctx)
+	m.record(ctx, token, attempts, reports...)
+	for _, r := range reports {
+		key, _ := r["workload_key"].(string)
+		c.recorded[key] = true
+	}
+	for key := range m.starting {
+		if !c.recorded[key] {
+			delete(m.starting, key)
+		}
+	}
+	if c.reboot {
+		// The OS update installed the new slot (or rolled back): boot it.
+		d.Log.Info("rebooting for the OS update")
+		if err := m.helper.Call(ctx, "power.reboot", struct{}{}, nil); err != nil {
+			d.Log.Error("reboot for the OS update failed; asking again later", "err", err)
+		}
+	}
+}
+
+// record keeps reports in the outbox, and sends the outcomes of install
+// attempts and health changes at once.
+func (m *Module) record(ctx context.Context, token string, attempts map[string]bool, reports ...report) {
+	d := m.d
 	var now []report
 	var ids []string
 	changed := false
-	reported := map[string]bool{}
 	for _, r := range reports {
 		key, _ := r["workload_key"].(string)
-		reported[key] = true
 		kept, err := d.Outbox.Put(state.KindSoftwareReport, key, r)
 		if err != nil {
 			d.Log.Error("keep software report", "workload", key, "err", err)
@@ -202,21 +223,9 @@ func (m *Module) reconcile(ctx context.Context) {
 		m.health[key] = r.health()
 		m.watchStarting(key, r, attempts[key])
 	}
-	for key := range m.starting {
-		if !reported[key] {
-			delete(m.starting, key)
-		}
-	}
 	m.sendNow(ctx, token, now, ids)
 	if changed {
 		d.Signals.Publish(agent.WorkloadsChanged{})
-	}
-	if c.reboot {
-		// The OS update installed the new slot (or rolled back): boot it.
-		d.Log.Info("rebooting for the OS update")
-		if err := m.helper.Call(ctx, "power.reboot", struct{}{}, nil); err != nil {
-			d.Log.Error("reboot for the OS update failed; asking again later", "err", err)
-		}
 	}
 }
 

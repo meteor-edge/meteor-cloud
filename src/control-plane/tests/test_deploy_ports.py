@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.deployments.kinds import HostPortBinding, docker_host_ports
+from app.core.exceptions import ValidationAppError
+from app.deployments.install import Install
+from app.deployments.kinds import HostPortBinding, WorkloadKind, docker_host_ports
+from app.deployments.service import DeploymentService
 from tests.deploy_helpers import make_artifact
 from tests.test_deployments import _docker_web_release, _register_device, _setup_release
 
@@ -130,16 +134,6 @@ def test_redeploy_with_publish_keeps_the_existing_address(client: TestClient, db
     assert listed[0]["deployment_id"] == second.json()["id"]
 
 
-def test_systemd_service_cannot_be_published(client: TestClient, db_session: Session) -> None:
-    org, headers, token, systemd_release = _setup_release(client, db_session)
-    device = _register_device(client, token, name="edge-unit", mac="aa:bb:cc:dd:30:06")
-    response = _deploy(client, org.id, headers, systemd_release["id"], device["device_id"], {"port": 8080})
-    assert response.status_code == 422, response.text
-    assert response.json()["error"]["code"] == "endpoint_requires_container"
-    listed = client.get(f"/api/v1/organizations/{org.id}/deployments", headers=headers).json()
-    assert listed["total"] == 0  # refused before anything was recorded
-
-
 def test_endpoint_needs_a_fixed_tcp_host_port(client: TestClient, db_session: Session) -> None:
     org, headers, token, _ = _setup_release(client, db_session)
     device = _register_device(client, token, name="edge-noport", mac="aa:bb:cc:dd:30:07")
@@ -182,3 +176,16 @@ def test_a_host_port_range_too_wide_to_check_is_refused(client: TestClient, db_s
     )
     assert ok.status_code == 201, ok.text
     assert len(docker_host_ports(ok.json()["spec"])) == 1023
+
+
+def test_endpoint_port_of_a_stack_with_a_service_on_the_devices_network() -> None:
+    install = Install(kind=WorkloadKind.DOCKER_COMPOSE, spec={}, workload_key="s", label="s 1", app_name="s")
+    spec = {"services": [{"name": "agent", "network_mode": "host"}, {"name": "web", "ports": ["127.0.0.1:8080:80"]}]}
+    # The host service may serve any port; what another service binds is still checked.
+    DeploymentService._check_endpoint_port(install=install, artifact_spec=spec, port=8123)
+    with pytest.raises(ValidationAppError, match="bound to 127.0.0.1 only"):
+        DeploymentService._check_endpoint_port(install=install, artifact_spec=spec, port=8080)
+    with pytest.raises(ValidationAppError, match="not 8123"):
+        DeploymentService._check_endpoint_port(
+            install=install, artifact_spec={"services": [{"name": "web", "ports": ["8080:80"]}]}, port=8123
+        )

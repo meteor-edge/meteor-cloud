@@ -83,10 +83,10 @@ def test_other_settings_are_installed(client: TestClient, db_session: Session) -
     org, headers, token, release = _setup_release(client, db_session)
     device = _installed_device(client, org, headers, token, release, mac="aa:bb:cc:dd:40:05")
 
-    body = _deploy(client, org, headers, release, [device["device_id"]], overrides={"start": False})
+    body = _deploy(client, org, headers, release, [device["device_id"]], overrides={"env": {"LOG": "debug"}})
 
     assert body["devices"][0]["status"] == "pending"
-    assert _software(client, org, headers, device["device_id"])["desired_spec"]["start"] is False
+    assert _software(client, org, headers, device["device_id"])["desired_spec"]["env"] == {"LOG": "debug"}
 
 
 def test_a_new_version_with_the_same_content_is_installed(client: TestClient, db_session: Session) -> None:

@@ -143,15 +143,18 @@ class NativeDeploymentProvider:
         deployment.status = DeploymentStatus.CANCELLED.value
         self.session.flush()
 
-    def retry_failed(self, *, organization_id: uuid.UUID, deployment_id: uuid.UUID) -> None:
+    def retry_failed(
+        self, *, organization_id: uuid.UUID, deployment_id: uuid.UUID, device_ids: list[uuid.UUID] | None = None
+    ) -> None:
         deployment = self.deployments.get(organization_id=organization_id, deployment_id=deployment_id)
         if deployment is None:
             raise NotFoundError("deployment_not_found", "Deployment was not found.")
 
+        chosen = None if device_ids is None else set(device_ids)
         failed_rows = [
             row
             for row in self.deployments.list_devices(deployment_id=deployment.id)
-            if row.status == DeploymentDeviceStatus.FAILED.value
+            if row.status == DeploymentDeviceStatus.FAILED.value and (chosen is None or row.device_id in chosen)
         ]
         if not failed_rows:
             raise AppError(

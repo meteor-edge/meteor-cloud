@@ -333,7 +333,7 @@ use the `.local` name or a fixed IP.
   up again on each reconnect, so a new IP needs no change.
 - **Shelly (Gen2 and later):** *Settings → MQTT → Server*: `<public id>.<LAN_DNS_ZONE>:<port>`.
   MQTT for LAN sensors needs a broker port the sensors can reach on the gateway;
-  MeteorCloud does not set one up.
+  MeteorHub's Zigbee2MQTT app can open one ([MeteorHub](meteorhub.md)).
 - **Web apps on the gateway** (Node-RED, Home Assistant): `http://meteor-<public id>.local:<port>`.
 
 ## SSH certificates instead of the shared key

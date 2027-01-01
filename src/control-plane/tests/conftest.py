@@ -64,6 +64,7 @@ from app.devices.rate_limit import InMemoryRateLimiter
 from app.endpoints import models as _endpoint_models  # noqa: F401
 from app.exports import models as _export_models  # noqa: F401
 from app.history import models as _history_models  # noqa: F401
+from app.hub import models as _hub_models  # noqa: F401
 from app.identity import models as _identity_models  # noqa: F401
 from app.identity.dependencies import get_login_email_rate_limiter, get_login_ip_rate_limiter
 from app.identity.models import User
@@ -127,7 +128,13 @@ def object_storage() -> InMemoryObjectStorage:
 
 
 @pytest.fixture
-def client(db_session: Session, object_storage: InMemoryObjectStorage) -> Generator[TestClient]:
+def client(
+    db_session: Session, object_storage: InMemoryObjectStorage, monkeypatch: pytest.MonkeyPatch
+) -> Generator[TestClient]:
+    async def no_sync() -> None:
+        """The MeteorHub apps of the background sync would appear in the middle of a test."""
+
+    monkeypatch.setattr("app.main.run_shipped_apps_sync", no_sync)
     application = create_app()
 
     def override_get_db() -> Generator[Session]:

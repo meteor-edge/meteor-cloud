@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.audit.models import AuditEvent
 from app.signing.service import DESIRED_CONTEXT, canonical_json, endorsement_payload
 from tests.conftest import auth_header, create_org_with_owner, create_user
-from tests.deploy_helpers import UNIT, deploy, make_artifact
+from tests.deploy_helpers import deploy, make_artifact
 
 
 def _b64(value: str) -> bytes:
@@ -56,15 +56,16 @@ def _setup(client: TestClient, db_session: Session):
         headers,
         name="camera-agent",
         version="1.2.0",
-        spec={"unit_name": "camera-agent.service", "note": "Grüße"},
+        kind="docker_compose",
     )
-    deploy(client, org.id, headers, release, [registration["device_id"]])
+    overrides = {"env": {"NOTE": "Grüße"}}
+    deploy(client, org.id, headers, release, [registration["device_id"]], overrides=overrides)
     device_headers = {"Authorization": f"Bearer {registration['device_token']}"}
-    return org, headers, registration, device_headers
+    return org, headers, registration, device_headers, release
 
 
 def test_desired_software_is_signed_with_the_organization_key(client: TestClient, db_session: Session) -> None:
-    _, _, registration, device_headers = _setup(client, db_session)
+    _, _, registration, device_headers, release = _setup(client, db_session)
 
     keys = client.get("/api/v1/agent/signing-keys", headers=device_headers)
     assert keys.status_code == 200, keys.text
@@ -75,7 +76,8 @@ def test_desired_software_is_signed_with_the_organization_key(client: TestClient
 
     [item] = client.get("/api/v1/agent/software", headers=device_headers).json()
     assert item["key_id"] == key["key_id"]
-    assert item["artifact_sha256"] == hashlib.sha256(UNIT).hexdigest()
+    assert item["artifact_sha256"] == release["checksum_sha256"]
+    assert item["spec"]["env"] == {"NOTE": "Grüße"}
     message = DESIRED_CONTEXT + canonical_json(_payload(registration["device_id"], item))
     _verify(key["public_key"], item["signature"], message)
 
@@ -91,7 +93,7 @@ def test_desired_software_is_signed_with_the_organization_key(client: TestClient
 
 
 def test_rotation_endorses_the_new_key_with_the_old_one(client: TestClient, db_session: Session) -> None:
-    org, headers, registration, device_headers = _setup(client, db_session)
+    org, headers, registration, device_headers, _ = _setup(client, db_session)
     [old] = client.get(f"/api/v1/organizations/{org.id}/signing-keys", headers=headers).json()
 
     rotated = client.post(f"/api/v1/organizations/{org.id}/signing-keys/rotate", headers=headers)
@@ -115,7 +117,7 @@ def test_rotation_endorses_the_new_key_with_the_old_one(client: TestClient, db_s
 
 
 def test_rotation_needs_organization_update(client: TestClient, db_session: Session) -> None:
-    org, _, _, _ = _setup(client, db_session)
+    org, *_ = _setup(client, db_session)
     create_user(db_session, email="outsider@example.com")
     outsider = auth_header(client, "outsider@example.com")
     response = client.post(f"/api/v1/organizations/{org.id}/signing-keys/rotate", headers=outsider)

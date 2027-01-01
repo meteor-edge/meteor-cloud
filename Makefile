@@ -1,4 +1,4 @@
-.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test sdk-test sdk-go-test sdk-ts-test sdk-cpp-test sdk-versions sdk-conformance console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
+.PHONY: help join-help dev stop up down plan status-aws logs test lint format typecheck install install-backend install-console install-website install-installer clean migrate seed backend-test data-api-test bridge-test hub-e2e sdk-test sdk-go-test sdk-ts-test sdk-cpp-test sdk-versions sdk-conformance console-test agent-test agent-go-test agent-go-build agent-go-dist agent-go-systemd-test agent-go-install-test agent-contract-test installer-test terraform-check ansible-check ansible-lint compose-config compose-smoke backup restore helm-lint images smoke observability observability-check mqtt-certs test-mqtt test-cloud-e2e dev-control-plane dev-data-plane dev-console dev-website stop-control-plane stop-data-plane stop-console stop-website k8s-up k8s-deploy k8s-status k8s-test k8s-down e2e-check e2e-up e2e-test e2e-down install-selfhost aws-up aws-down check-plane-imports agent-dist
 
 COMPOSE_DIR := deploy/compose
 # Bundled broker service the dev targets restart: mosquitto (default), emqx, or vernemq.
@@ -231,6 +231,14 @@ backend-test: ## Run control-plane tests (dedicated *_test database, never the a
 data-api-test: ## Run data plane (Go) tests; DATAPLANE_TEST_DATABASE_URL, DATAPLANE_TEST_CLICKHOUSE_URL and RULES_TEST_DATABASE_URL add the PostgreSQL, ClickHouse and rule engine store suites
 	cd $(DATA_API_DIR) && go vet ./... && go test -race ./...
 
+bridge-test: ## Run MeteorHub Bridge (Go) tests; BRIDGE_TEST_MQTT_URL (e.g. mqtt://127.0.0.1:1883) adds the real-broker test; on 32-bit ARM: GO_RACE=
+	cd src/device-plane/bridge && test -z "$$(gofmt -l .)" && go vet ./... && go test $(GO_RACE) ./...
+
+hub-e2e: ## MeteorHub end to end on Docker: install the ThingsBoard gateway, ChirpStack and Telegraf, see simulated Modbus, LoRaWAN and OPC UA devices' values arrive (tests/hub-e2e)
+	docker build -t meteorcloud-test/meteor-bridge:e2e src/device-plane/bridge
+	docker build -t meteorcloud-test/hub-tb-gateway:e2e src/device-plane/hub-images/tb-gateway
+	cd $(BACKEND_DIR) && HUB_E2E=1 python -m pytest -q tests/test_hub_e2e.py
+
 sdk-test: ## Run Python SDK tests against the real data plane binary (needs Go)
 	cd $(SDK_DIR) && python -m pytest -q
 
@@ -429,13 +437,20 @@ helm-lint: ## Lint the Helm chart and render it with every values file
 	@# Bundled PostgreSQL backup CronJob.
 	helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml --set postgresql.bundled.backup.enabled=true \
 		| grep -q 'kind: CronJob'
-	@# Container registry: filesystem, S3, and fail-closed without a host.
+	@# Container registry: on once a host is set (filesystem, S3), none without a host or when turned off,
+	@# and fail-closed without ingress.
 	helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml \
-		--set registry.enabled=true,registry.host=registry.example.com,config.publicUrl=https://example.com,ingress.enabled=true \
+		--set registry.host=registry.example.com,config.publicUrl=https://example.com,ingress.enabled=true \
 		| grep -q 'name: meteorcloud-registry'
 	helm template meteorcloud $(CHART) -f $(CHART)/values-production.yaml \
-		--set registry.enabled=true,registry.host=registry.example.com,registry.replicaCount=2 > /dev/null
-	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml --set registry.enabled=true > /dev/null 2>&1
+		--set registry.host=registry.example.com,registry.replicaCount=2 > /dev/null
+	out=$$(helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml) \
+		&& ! echo "$$out" | grep -q 'name: meteorcloud-registry'
+	out=$$(helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml \
+		--set registry.enabled=false,registry.host=registry.example.com,config.publicUrl=https://example.com,ingress.enabled=true) \
+		&& ! echo "$$out" | grep -q 'name: meteorcloud-registry'
+	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml \
+		--set registry.host=registry.example.com,ingress.enabled=false > /dev/null 2>&1
 	@# Application data API: off (defaults), MQTT bus with EMQX direct MQTT, and fail-closed cases.
 	helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml --set dataApi.enabled=false > /dev/null
 	helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml \

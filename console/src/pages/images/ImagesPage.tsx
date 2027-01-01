@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
+import { listArtifacts, type Artifact } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import {
@@ -13,11 +14,11 @@ import {
   type ImageTag,
 } from "@/api/registry";
 import { useAuth } from "@/auth/AuthContext";
-import { RunAppSheet } from "@/components/apps/RunAppSheet";
+import { deployArtifactPath } from "@/components/deployments/deployLinks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loading, LoadingRow } from "@/components/ui/loading";
-import { canDeleteImages, canManageDeployments, canManageEndpoints } from "@/lib/permissions";
+import { canDeleteImages, canManageDeployments } from "@/lib/permissions";
 import { formatBytes, formatDateTime } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
@@ -40,7 +41,12 @@ function Pager({
   if (pages <= 1 && page <= 1) return null;
   return (
     <div className="flex items-center gap-3 text-sm text-muted-foreground">
-      <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onChange(Math.max(1, Math.min(page - 1, pages)))}>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={page <= 1}
+        onClick={() => onChange(Math.max(1, Math.min(page - 1, pages)))}
+      >
         Previous
       </Button>
       Page {page} of {Math.max(1, pages)}
@@ -84,7 +90,7 @@ function Tags({
   pullName,
   canDelete,
   onDelete,
-  onRun,
+  onDeploy,
 }: {
   organizationId: string;
   repository: string;
@@ -92,7 +98,7 @@ function Tags({
   canDelete: boolean;
   onDelete: (repository: string, tag: string) => void;
   /** Absent when the user may not deploy. */
-  onRun?: (image: string) => void;
+  onDeploy?: (image: ImageTag) => void;
 }) {
   const { token } = useAuth();
   const [page, setPage] = useState(1);
@@ -141,14 +147,14 @@ function Tags({
                   />
                 </td>
                 <td className="px-3 py-2">
-                  {onRun && (
+                  {onDeploy && (
                     <Button
                       variant="secondary"
                       size="sm"
-                      aria-label={`Run ${repository}:${image.tag}`}
-                      onClick={() => onRun(`${repository}:${image.tag}`)}
+                      aria-label={`Deploy ${repository}:${image.tag}`}
+                      onClick={() => onDeploy(image)}
                     >
-                      Run
+                      Deploy
                     </Button>
                   )}
                   {canDelete && (
@@ -176,9 +182,9 @@ export function ImagesPage() {
   const { organizationId = "" } = useParams();
   const { token } = useAuth();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
-  const [running, setRunning] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -207,6 +213,35 @@ export function ImagesPage() {
   const canDeploy = canManageDeployments(role);
   const base = `${registry?.host}/${registry?.namespace}`;
   const images: ImageRepository[] = imagesQuery.data?.items ?? [];
+
+  /** Every pushed tag has an artifact version: that one is deployed. */
+  async function onDeploy(image: ImageTag) {
+    setError(null);
+    try {
+      // A tag pushed again has one version for each content, the newest first.
+      let artifact: Artifact | undefined;
+      for (let at = 1, more = true; more && !artifact; at += 1) {
+        const found = await listArtifacts(token!, organizationId, {
+          kind: "docker",
+          source: "registry_image",
+          name: image.repository,
+          version: image.tag,
+          version_exact: true,
+          page: at,
+          page_size: 100,
+        });
+        artifact = found.items.find((item) => item.image_digest === image.digest);
+        more = found.items.length > 0 && at * 100 < found.total;
+      }
+      if (artifact) navigate(deployArtifactPath(organizationId, artifact.id));
+      else
+        setError(
+          `There is no artifact for ${image.repository}:${image.tag}: it was deleted, or the tag cannot be a version (longer than 64 characters, or starting with "_"). Push the image again, with another tag in that case.`,
+        );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not open the Deploy.");
+    }
+  }
 
   async function onDelete(repository: string, tag?: string) {
     const label = tag ? `${repository}:${tag}` : `${repository} and all its tags`;
@@ -321,7 +356,7 @@ export function ImagesPage() {
                     pullName={`${base}/${image.repository}`}
                     canDelete={canDelete}
                     onDelete={onDelete}
-                    onRun={canDeploy ? setRunning : undefined}
+                    onDeploy={canDeploy ? (image) => void onDeploy(image) : undefined}
                   />
                 )}
               </li>
@@ -329,15 +364,6 @@ export function ImagesPage() {
           </ul>
           <Pager total={imagesQuery.data?.total ?? 0} page={page} onChange={setPage} />
         </>
-      )}
-      {running && token && (
-        <RunAppSheet
-          token={token}
-          organizationId={organizationId}
-          image={running}
-          canPublish={canManageEndpoints(role)}
-          onClose={() => setRunning(null)}
-        />
       )}
     </section>
   );

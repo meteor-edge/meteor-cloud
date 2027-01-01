@@ -497,6 +497,23 @@ describe("DeploymentDetailPage", () => {
       expect(screen.queryByRole("button", { name: "Rollback" })).not.toBeInTheDocument();
     });
 
+    it("says that a failed systemd service cannot be deployed again", async () => {
+      vi.mocked(getOrganization).mockResolvedValue({
+        id: "org-1",
+        name: "Acme",
+        current_user_role: "admin",
+      } as never);
+      vi.mocked(getDeployment).mockResolvedValue({
+        ...docker([device({ status: "failed" })]),
+        kind: "systemd",
+        status: "failed",
+        has_previous: false,
+      });
+      renderPage();
+      expect(await screen.findByText(/Move the program into a container/)).toBeInTheDocument();
+      expect(screen.queryByText(/then fix it and deploy again/)).not.toBeInTheDocument();
+    });
+
     it("is not offered to operators or developers", async () => {
       for (const role of ["operator", "developer"]) {
         vi.mocked(getOrganization).mockResolvedValue({

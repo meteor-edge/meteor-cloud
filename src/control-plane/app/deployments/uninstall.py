@@ -74,7 +74,7 @@ def _current(deployment: Deployment, software: DeviceSoftware | None, owner: uui
     return software.installed_deployment_id == deployment.id
 
 
-def _uninstall_owners(session: Session, software: list[DeviceSoftware]) -> dict[uuid.UUID, uuid.UUID]:
+def uninstall_owners(session: Session, software: list[DeviceSoftware]) -> dict[uuid.UUID, uuid.UUID]:
     """Per device, the Deploy whose uninstall order is at the row's desired revision."""
     ended = {row.device_id: row.desired_revision for row in software if row.desired_deployment_id is None}
     if not ended:
@@ -95,6 +95,22 @@ def _uninstall_owners(session: Session, software: list[DeviceSoftware]) -> dict[
         if action.revision == ended.get(action.device_id) and action.deployment_id is not None:
             owners[action.device_id] = action.deployment_id
     return owners
+
+
+def uninstalled_since(session: Session, deployment: Deployment, device_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """The devices among ``device_ids`` told to uninstall the software after this Deploy, whichever Deploy it was."""
+    if not device_ids:
+        return set()
+    return set(
+        session.scalars(
+            select(DeviceAction.device_id).where(
+                DeviceAction.kind == KIND_WORKLOAD_UNINSTALL,
+                DeviceAction.workload_key == deployment.workload_key,
+                DeviceAction.device_id.in_(device_ids),
+                DeviceAction.created_at > deployment.created_at,
+            )
+        )
+    )
 
 
 def _skip_reason(
@@ -119,15 +135,19 @@ def _blocked(deployment: Deployment) -> tuple[str, str] | None:
 
 
 def _plan(
-    service: DeploymentService, deployment: Deployment
+    service: DeploymentService, deployment: Deployment, device_id: uuid.UUID | None = None
 ) -> tuple[list[tuple[DeploymentDevice, DeviceSoftware]], list[UninstallDevice], dict[uuid.UUID, Device]]:
     """Devices to uninstall from (with their software row), and the skipped ones with why."""
-    rows = service.deployments.list_devices(deployment_id=deployment.id)
+    rows = [
+        row
+        for row in service.deployments.list_devices(deployment_id=deployment.id)
+        if device_id in (None, row.device_id)
+    ]
     devices = service._device_map([row.device_id for row in rows])
     software = service.software_rows.by_device_for_workload(
         device_ids=[row.device_id for row in rows], workload_key=deployment.workload_key
     )
-    owners = _uninstall_owners(service.session, list(software.values()))
+    owners = uninstall_owners(service.session, list(software.values()))
     targets: list[tuple[DeploymentDevice, DeviceSoftware]] = []
     skipped: list[UninstallDevice] = []
     for row in rows:
@@ -145,12 +165,17 @@ def _plan(
 
 
 def preview_uninstall(
-    service: DeploymentService, *, actor: User, organization_id: uuid.UUID, deployment_id: uuid.UUID
+    service: DeploymentService,
+    *,
+    actor: User,
+    organization_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    device_id: uuid.UUID | None = None,
 ) -> UninstallPreview:
     membership = service._require_membership(organization_id, actor.id)
     service.authz.require(membership, "deployment.read")
     deployment = service._require_deployment(organization_id, deployment_id)
-    targets, skipped, devices = _plan(service, deployment)
+    targets, skipped, devices = _plan(service, deployment, device_id)
     blocked = _blocked(deployment)
     return UninstallPreview(
         devices=[
@@ -170,7 +195,13 @@ def uninstall_deployment(
     deployment_id: uuid.UUID,
     delete_data: bool,
     device_ids: list[uuid.UUID] | None = None,
+    device_id: uuid.UUID | None = None,
+    commit: bool = True,
 ) -> UninstallResponse:
+    """``commit=False`` leaves the commit (and waking the devices) to a caller that orders several.
+
+    ``device_id`` uninstalls from that device only, and leaves the Deploy as it is for the others.
+    """
     membership = service._require_membership(organization_id, actor.id)
     service.authz.require(membership, "deployment.uninstall")
     service._require_deployment(organization_id, deployment_id)
@@ -180,7 +211,7 @@ def uninstall_deployment(
     blocked = _blocked(deployment)
     if blocked is not None:
         raise ConflictError(*blocked)
-    targets, skipped, devices = _plan(service, deployment)
+    targets, skipped, devices = _plan(service, deployment, device_id)
     if not targets:
         raise _nothing_to_uninstall(skipped)
     if device_ids is not None:
@@ -202,7 +233,7 @@ def uninstall_deployment(
         software = service.software_rows.get_by_workload(
             device_id=device.id, workload_key=deployment.workload_key, for_update=True
         )
-        owner = _uninstall_owners(service.session, [software]).get(device.id) if software else None
+        owner = uninstall_owners(service.session, [software]).get(device.id) if software else None
         reason = _skip_reason(deployment, device, software, owner)
         if reason is not None or software is None:
             skipped.append(UninstallDevice(device_id=device.id, device_name=device.name, reason=reason))
@@ -238,12 +269,15 @@ def uninstall_deployment(
                 deployment_id=deployment.id,
                 expires_at=now + _UNINSTALL_TTL,
                 requested_by_user_id=actor.id,
+                # Not the transaction's time: devices run several orders of one request in this order.
+                created_at=datetime.now(UTC),
             )
         )
         ordered.append(UninstallDevice(device_id=device.id, device_name=device.name))
     if not ordered:
         raise _nothing_to_uninstall(skipped)
-    deployment.uninstalled_at = now
+    if device_id is None or service._only_device(deployment, device_id):
+        deployment.uninstalled_at = now
     service.session.flush()
     for item in ordered:
         _sync_endpoints(service.session, organization_id, item.device_id, deployment.workload_key)
@@ -260,6 +294,9 @@ def uninstall_deployment(
             "skipped_devices": len(skipped),
         },
     )
+    if not commit:
+        service.session.flush()
+        return UninstallResponse(devices=ordered, skipped=skipped)
     service.session.commit()
     from app.device_actions.service import DeviceActionService
 

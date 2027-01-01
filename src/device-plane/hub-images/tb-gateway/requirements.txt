@@ -1,0 +1,5 @@
+# Libraries the gateway would otherwise pip install at its first start, from the
+# internet and unpinned (connectors/modbus/modbus_connector.py wants pymodbus 3.9.2).
+pymodbus==3.9.2 --hash=sha256:292dcf859d6f232c30abc9753c1f0b7804771fd9c749641b32831de01b360b30
+pyserial==3.5 --hash=sha256:c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0
+pyserial-asyncio==0.6 --hash=sha256:de9337922619421b62b9b1a84048634b3ac520e1d690a674ed246a2af7ce1fc5

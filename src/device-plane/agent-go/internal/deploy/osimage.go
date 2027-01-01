@@ -28,13 +28,14 @@ const statusPending = "pending"
 const waitingForOS = "Waiting for the OS update to finish."
 
 // osManager builds the OS update state machine for this cycle.
-func (c *cycle) osManager() *osupdate.Manager {
+// it is the OS item to install, nil when nothing is downloaded.
+func (c *cycle) osManager(it item) *osupdate.Manager {
 	d := c.r.d
 	root := d.Paths.Root
 	return &osupdate.Manager{Deps: osupdate.Deps{
 		Helper: c.r.helper, Store: d.State, Log: d.Log.With("os", "update"),
 		Download: func(ctx context.Context, id, sum string) error {
-			return c.ensureOSImage(ctx, osupdate.WorkloadKey, id, sum)
+			return c.ensureOSImage(ctx, it, id, sum)
 		},
 		RemoveArtifact: c.removeArtifact,
 		PullCredential: func(ctx context.Context) (string, string, error) {
@@ -67,7 +68,7 @@ func (c *cycle) handleOS(ctx context.Context, it item) (report, bool) {
 		s := osupdate.SpecFrom(map[string]any(rec.Item.spec()))
 		previous = &s
 	}
-	res := c.osManager().Handle(ctx, osupdate.Target{
+	res := c.osManager(it).Handle(ctx, osupdate.Target{
 		ReleaseID: release, Version: it.version(), Revision: revision,
 		ArtifactID: it.artifactID(), SHA256: it.artifactSHA256(),
 		Spec: osupdate.SpecFrom(map[string]any(it.spec())), Previous: previous,
@@ -179,7 +180,7 @@ func (c *cycle) restoreAfterSwap(ctx context.Context, it item) bool {
 
 // ensureOSImage downloads an OS image, resuming a partial download, after
 // checking the space for it. Errors retrying cannot fix wrap osupdate.ErrPermanent.
-func (c *cycle) ensureOSImage(ctx context.Context, key, id, expected string) error {
+func (c *cycle) ensureOSImage(ctx context.Context, it item, id, expected string) error {
 	if !api.ValidArtifactID(id) {
 		return fmt.Errorf("invalid artifact id %q: %w", id, osupdate.ErrPermanent)
 	}
@@ -217,7 +218,7 @@ func (c *cycle) ensureOSImage(ctx context.Context, key, id, expected string) err
 		percent := int(min(99, received*100/total)) / 2
 		if percent/5 != bucket {
 			bucket = percent / 5
-			c.progress(ctx, key, percent)
+			c.progress(ctx, updating(it, percent, phaseDownloading, runtime.Unknown))
 		}
 	}
 	sum, err := c.r.d.API.DownloadResume(ctx, c.token, id, expected, f, need, onProgress)

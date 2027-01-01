@@ -122,5 +122,7 @@ def test_inventory_and_dns_records_use_wg_name_with_a_domain(tmp_path: Path) -> 
     assert dns_records(config, outputs) == [
         ("meteor-edge.com", "1.2.3.4", "console, API (/api), MQTT (TCP 8883)"),
         ("*.meteor-edge.com", "1.2.3.4", "public app URLs"),
+        # The registry is on by default once there is a domain.
+        ("registry.meteor-edge.com", "1.2.3.4", "container registry (TCP 443)"),
         ("wg.meteor-edge.com", "5.6.7.8", "WireGuard: devices connect here (UDP 51820)"),
     ]

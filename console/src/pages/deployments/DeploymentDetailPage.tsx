@@ -17,7 +17,11 @@ import { Button } from "@/components/ui/button";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useRefreshAction } from "@/components/ui/use-refresh-action";
 import { LIVE_POLL_MS, LIVE_STATUSES } from "@/components/deployments/liveStatus";
-import { deployedArtifactLabel, deployedArtifactPath } from "@/components/deployments/deployLinks";
+import {
+  deployedArtifactLabel,
+  deployedArtifactPath,
+  isRemovedKind,
+} from "@/components/deployments/deployLinks";
 import { LoadingRow } from "@/components/ui/loading";
 import {
   canManageDeployments,
@@ -256,7 +260,7 @@ export function DeploymentDetailPage() {
             />
             {deployment && token && (
               <>
-                {canManage && (
+                {canManage && !isRemovedKind(deployment.kind) && (
                   <Button variant="outline" asChild>
                     <Link
                       to={`/organizations/${organizationId}/deployments?deploy=1&from=${deployment.id}`}
@@ -289,7 +293,9 @@ export function DeploymentDetailPage() {
             {canUninstall
               ? LIVE_STATUSES.has(deployment.status)
                 ? "To remove it, cancel the deployment, then use Uninstall."
-                : "Uninstall removes it from the devices; then fix it and deploy again."
+                : deployment.kind === "systemd"
+                  ? "Uninstall removes it from the devices for good: systemd services can no longer be deployed. Move the program into a container to deploy it again."
+                  : "Uninstall removes it from the devices; then fix it and deploy again."
               : "An administrator can uninstall it from the devices."}
           </p>
         </div>

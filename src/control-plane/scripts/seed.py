@@ -48,7 +48,7 @@ from app.adapters import object_storage as build_object_storage
 from app.artifacts.kinds import ArtifactKind, validate_artifact_spec
 from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
-from app.artifacts.schemas import ArtifactCreate, ExternalImageCreate, StackSave
+from app.artifacts.schemas import ExternalImageCreate, StackSave
 from app.artifacts.service import ArtifactService
 from app.artifacts.stacks import COMPOSE_CONTENT_TYPE, COMPOSE_FILE_NAME, render_compose
 from app.authorization.seed import seed_authorization_catalog
@@ -120,29 +120,8 @@ SEED_DEVICE_GROUPS = (
 )
 
 # Same workload key per kind so good/fail Deploys replace each other on a device.
-_SYSTEMD_UNIT = "seed-systemd.service"
 _DOCKER_CONTAINER = "seed-nginx"
 _COMPOSE_PROJECT = "seed-compose"
-
-_SYSTEMD_OK_UNIT = b"""[Unit]
-Description=MeteorCloud seed demo (ok)
-[Service]
-Type=simple
-ExecStart=/bin/sleep infinity
-Restart=no
-[Install]
-WantedBy=multi-user.target
-"""
-
-_SYSTEMD_FAIL_UNIT = b"""[Unit]
-Description=MeteorCloud seed demo (fail)
-[Service]
-Type=oneshot
-ExecStart=/bin/false
-RemainAfterExit=no
-[Install]
-WantedBy=multi-user.target
-"""
 
 # Stacks: the control plane writes their Compose files (app/artifacts/stacks.py).
 _COMPOSE_OK_SERVICES = [{"name": "web", "image": "nginx:alpine", "ports": ["8080:80"]}]
@@ -151,42 +130,19 @@ _COMPOSE_FAIL_SERVICES = [{"name": "web", "image": "busybox:1.36", "command": ["
 
 @dataclass(frozen=True)
 class _SeedArtifact:
-    """A demo artifact version with its install defaults; image ones have no file."""
+    """A demo artifact version with its install defaults: a public image, or a stack."""
 
     name: str
     version: str
     artifact_kind: ArtifactKind
     description: str
     spec: dict[str, Any]
-    file_name: str | None = None
-    content_type: str | None = None
-    content: bytes | None = None
     # A stack: saved with the stack builder, which writes the Compose file.
     services: list[dict[str, Any]] | None = None
 
 
 def _demo_artifacts() -> tuple[_SeedArtifact, ...]:
     return (
-        _SeedArtifact(
-            name="seed-systemd",
-            version="1.0.0-ok",
-            description="Stays active. Use to test a successful systemd Deploy.",
-            spec={"unit_name": _SYSTEMD_UNIT, "start": True},
-            artifact_kind=ArtifactKind.SYSTEMD,
-            file_name=_SYSTEMD_UNIT,
-            content_type="text/plain",
-            content=_SYSTEMD_OK_UNIT,
-        ),
-        _SeedArtifact(
-            name="seed-systemd",
-            version="1.0.0-fail",
-            description="Exits immediately. Use to test a failing systemd Deploy.",
-            spec={"unit_name": _SYSTEMD_UNIT, "start": True},
-            artifact_kind=ArtifactKind.SYSTEMD,
-            file_name=_SYSTEMD_UNIT,
-            content_type="text/plain",
-            content=_SYSTEMD_FAIL_UNIT,
-        ),
         _SeedArtifact(
             name="seed-docker",
             version="1.0.0-ok",
@@ -378,7 +334,7 @@ def _seed_demo_software(
     organization: Organization,
     storage: ObjectStorage | None,
 ) -> None:
-    """Upload good/fail demo artifacts for each workload kind. Idempotent; storage is optional."""
+    """Create good/fail demo artifacts for each app kind. Idempotent; storage is optional."""
     resolved = storage
     if resolved is None:
         try:
@@ -402,83 +358,8 @@ def _seed_demo_software(
             ):
                 seeded.append(f"{item.name} {item.version}")
             continue
-        if item.content is None:
-            if _seed_image_artifact(session, actor=actor, organization=organization, item=item):
-                seeded.append(f"{item.name} {item.version}")
-            continue
-        if artifact_svc is None:
-            logger.warning(
-                "Skipping %s %s: needs an artifact and object storage is unavailable",
-                item.name,
-                item.version,
-            )
-            continue
-        existing_artifact = artifact_repo.find_duplicate(
-            organization_id=organization.id,
-            device_type_ids=[],
-            kind=item.artifact_kind,
-            name=item.name,
-            version=item.version,
-        )
-        if existing_artifact is None:
-            try:
-                artifact_svc.upload_artifact(
-                    actor=actor,
-                    organization_id=organization.id,
-                    payload=ArtifactCreate(
-                        name=item.name,
-                        version=item.version,
-                        kind=item.artifact_kind,
-                        spec=item.spec,
-                        description=item.description,
-                        metadata={"seeded": True},
-                    ),
-                    data=BytesIO(item.content),
-                    file_name=item.file_name,
-                    content_type=item.content_type,
-                )
-                logger.info("Created artifact %s %s", item.name, item.version)
-            except ConflictError:
-                existing_artifact = artifact_repo.find_duplicate(
-                    organization_id=organization.id,
-                    device_type_ids=[],
-                    kind=item.artifact_kind,
-                    name=item.name,
-                    version=item.version,
-                )
-                if existing_artifact is not None and not _sync_seed_artifact_bytes(
-                    session,
-                    resolved,
-                    existing_artifact,
-                    content=item.content,
-                    content_type=item.content_type,
-                ):
-                    logger.warning("Skipping artifact %s %s", item.name, item.version)
-                    continue
-            except AppError as exc:
-                if exc.status_code == 503 or exc.code in {"storage_unavailable", "artifact_empty"}:
-                    logger.warning(
-                        "Skipping remaining file artifacts (%s %s): %s",
-                        item.name,
-                        item.version,
-                        exc.message,
-                    )
-                    artifact_svc = None
-                    continue
-                raise
-        else:
-            if not _sync_seed_artifact_bytes(
-                session,
-                resolved,
-                existing_artifact,
-                content=item.content,
-                content_type=item.content_type,
-            ):
-                logger.warning("Skipping artifact %s %s", item.name, item.version)
-                continue
-            logger.info("Artifact already exists: %s %s", item.name, item.version)
-
-        seeded.append(f"{item.name} {item.version}")
+        if _seed_image_artifact(session, actor=actor, organization=organization, item=item):
+            seeded.append(f"{item.name} {item.version}")
 
     if seeded:
         logger.info("Demo artifacts: %s", ", ".join(seeded))

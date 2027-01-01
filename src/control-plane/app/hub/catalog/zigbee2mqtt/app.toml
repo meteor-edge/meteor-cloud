@@ -1,0 +1,116 @@
+schema = 1
+slug = "zigbee2mqtt"
+title = "Zigbee2MQTT"
+summary = "Pair Zigbee sensors, plugs and lights with a USB Zigbee stick and send their readings to MeteorCloud."
+categories = ["connectivity", "wireless", "home"]
+version = "2.14.4-4"
+maturity = "beta"
+license = { spdx = "GPL-3.0", file = "LICENSE.md", notes = "Runs the official image unmodified, in its own container. Source: https://github.com/Koenkk/zigbee2mqtt" }
+homepage = "https://www.zigbee2mqtt.io/"
+architectures = ["amd64", "arm64", "armv7"]
+requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 352, disk_mb = 320 }
+local_bus = { user = "z2m", password_env = "ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD", acl = ["topic readwrite zigbee2mqtt/#", "topic readwrite homeassistant/#"] }
+data = { profile = "zigbee2mqtt" }
+web = { service = "zigbee2mqtt", port = 8080, label = "Open Zigbee2MQTT", login = "app" }
+upstream = { registry = "docker.io", repository = "koenkk/zigbee2mqtt", tag_pattern = '^\d+\.\d+\.\d+$', track = "minor", notes = "https://github.com/Koenkk/zigbee2mqtt/releases" }
+
+[[form]]
+name = "serial_port"
+label = "Zigbee stick"
+help = "The stick's path on the device. Use /dev/serial/by-id/… (run ls /dev/serial/by-id on the device) so it stays the same after a restart."
+type = "string"
+required = true
+default = "/dev/ttyUSB0"
+max_length = 200
+pattern = '^/dev/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'
+
+[[form]]
+name = "adapter"
+label = "Kind of stick"
+help = "Texas Instruments sticks (CC2652, CC2531) are zstack, Silicon Labs (EFR32) are ember, ConBee and RaspBee are deconz."
+type = "select"
+default = "zstack"
+options = [
+  { value = "zstack", label = "zstack (Texas Instruments)" },
+  { value = "ember", label = "ember (Silicon Labs)" },
+  { value = "deconz", label = "deconz (ConBee, RaspBee)" },
+  { value = "zigate", label = "zigate" },
+  { value = "zboss", label = "zboss (Nordic)" },
+]
+
+[[form]]
+name = "web_password"
+label = "Web page password"
+help = "Zigbee2MQTT asks for it when you open its web page, where you pair devices."
+type = "password"
+required = true
+max_length = 128
+
+[[form]]
+name = "open_mqtt"
+label = "MQTT on the local network"
+help = "Open: other devices and tools use this device's address, port 1883 (MQTT) or 9001 (WebSocket), without a login. Anyone who can reach the device, and any web page opened on that network, can then read the sensors and send the devices any command, also locks."
+type = "select"
+default = "off"
+options = [
+  { value = "off", label = "Closed" },
+  { value = "on", label = "Open, without a login" },
+]
+
+[stack]
+local_bus = true
+health_check = { timeout_seconds = 180, stable_seconds = 30, rollback = true }
+
+# The official image, unmodified (GPL-3.0). It is configured only by environment, so
+# no configuration file of ours goes into its data folder.
+[[stack.services]]
+name = "zigbee2mqtt"
+image = "koenkk/zigbee2mqtt:2.14.4"
+image_digest = "sha256:c8148d9f81561af71078b4d74515911748366c32ca6e8a722923b6d2e53ec76a"
+networks = ["meteor-local", "default"]
+ports = ["8080:8080"]
+volumes = ["zigbee2mqtt-data:/app/data"]
+host_devices = [{ field = "serial_port", target = "/dev/zigbee" }]
+secret_env = ["ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD", "WEB_PASSWORD"]
+resources = { memory_mb = 256 }
+
+[stack.services.environment]
+TZ = "UTC"
+Z2M_ONBOARD_NO_SERVER = "1"
+ZIGBEE2MQTT_CONFIG_MQTT_SERVER = "mqtt://mosquitto:1883"
+ZIGBEE2MQTT_CONFIG_MQTT_USER = "z2m"
+ZIGBEE2MQTT_CONFIG_MQTT_CLIENT_ID = "z2m"
+ZIGBEE2MQTT_CONFIG_MQTT_BASE_TOPIC = "zigbee2mqtt"
+ZIGBEE2MQTT_CONFIG_SERIAL_PORT = "/dev/zigbee"
+ZIGBEE2MQTT_CONFIG_SERIAL_ADAPTER = "${adapter}"
+ZIGBEE2MQTT_CONFIG_FRONTEND_ENABLED = "true"
+ZIGBEE2MQTT_CONFIG_FRONTEND_PORT = "8080"
+ZIGBEE2MQTT_CONFIG_FRONTEND_AUTH_TOKEN = "${WEB_PASSWORD}"
+ZIGBEE2MQTT_CONFIG_ADVANCED_OUTPUT = "json"
+ZIGBEE2MQTT_CONFIG_AVAILABILITY_ENABLED = "true"
+ZIGBEE2MQTT_CONFIG_HOMEASSISTANT_ENABLED = "true"
+
+# MQTT for the local network without a login, when the form says so (files/open-mqtt.sh). A broker of
+# its own, so the device's broker keeps asking every app for its login.
+[[stack.services]]
+name = "open-mqtt"
+show_if = { open_mqtt = "on" }
+image = "eclipse-mosquitto:2.1.4-alpine"
+image_digest = "sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4"
+entrypoint = ["sh"]
+command = ["/meteor/open-mqtt.sh"]
+networks = ["meteor-local", "default"]
+ports = ["1883:1883", "9001:9001"]
+files = ["./open-mqtt.sh:/meteor/open-mqtt.sh:ro", "./open-mqtt.acl:/meteor/open-mqtt.acl:ro"]
+secret_env = ["ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD"]
+resources = { memory_mb = 96 }
+
+[[stack.bundle]]
+path = "open-mqtt.sh"
+source = "files/open-mqtt.sh"
+show_if = { open_mqtt = "on" }
+
+[[stack.bundle]]
+path = "open-mqtt.acl"
+source = "files/open-mqtt.acl"
+show_if = { open_mqtt = "on" }

@@ -1,0 +1,3 @@
+[{"filter": "sensors/+/state", "protocol": "wifi", "source": "esp32", "thing_id": "topic:1",
+  "values": "data", "time": "ts", "time_format": "unix_s", "name": "name"},
+ {"filter": "buttons/+", "protocol": "wifi", "source": "esp32", "thing_id": "id", "values": ".", "kind": "event", "type": "button.pressed"}]
