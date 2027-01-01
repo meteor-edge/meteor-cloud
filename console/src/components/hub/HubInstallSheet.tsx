@@ -17,6 +17,7 @@ import { formPayload, initialValues, type FormValues } from "@/components/hub/hu
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Sheet } from "@/components/ui/sheet";
 
 type Props = {
   token: string;
@@ -276,220 +277,208 @@ export function HubInstallSheet({
   const deviceTitle = installed?.device_name ?? (single ? nameOfDevice(single) : "");
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="hub-install-title"
-        className="h-full w-full max-w-3xl overflow-y-auto border-l border-border bg-card p-6 shadow-lg"
-      >
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <h2 id="hub-install-title" className="text-xl font-semibold">
-            {installed ? `${app.title} on ${installed.device_name}` : `Install ${app.title}`}
-          </h2>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
-            ✕
-          </Button>
-        </div>
-
-        {mutation.data ? (
-          <Result
-            organizationId={organizationId}
-            outcomes={mutation.data}
-            titles={titles}
-            onRetry={(devices) => {
-              setTargets(devices);
-              mutation.reset();
-              void queryClient.invalidateQueries({ queryKey: ["hub-preview", organizationId] });
-            }}
-            onClose={onClose}
-          />
-        ) : (
-          <form className="space-y-5" onSubmit={onSubmit}>
-            {!fixedDevice && (
-              <HubDevicePicker
-                token={token}
-                organizationId={organizationId}
-                selected={targets}
-                onChange={setTargets}
-              />
-            )}
-            {installed?.sync_status === "rolled_back" && (
-              <p
-                role="alert"
-                className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
-              >
-                These settings did not start, so {installed.device_name} still runs the app with the
-                earlier ones.
-              </p>
-            )}
-            {fit.isError && (
-              <div
-                role="alert"
-                className="flex items-center justify-between gap-2 rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
-              >
-                <span>
-                  {fit.error instanceof ApiError
-                    ? fit.error.message
-                    : "The devices could not be checked."}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void fit.refetch()}
-                >
-                  Try again
-                </Button>
-              </div>
-            )}
-            {unfit.length > 0 && (
-              <div
-                role="alert"
-                className="space-y-1 rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
-              >
-                {unfit.length < fits.length && (
-                  <p>
-                    {unfit.length === 1 ? "1 device is" : `${unfit.length} devices are`} left out:
-                  </p>
-                )}
-                {unfit.map((device) => (
-                  <p key={device.device_id}>{device.reason}</p>
-                ))}
-              </div>
-            )}
-            {app.variants.length > 1 &&
-              ready
-                .filter((device) => device.variant)
-                .map((device) => (
-                  <p key={device.device_id} className="text-sm text-muted-foreground">
-                    {device.device_name} gets the{" "}
-                    <span className="font-medium">{device.variant}</span> build.
-                  </p>
-                ))}
-            {!installed &&
-              reinstalled.map((device) => (
-                <p key={device.device_id} className="text-sm text-muted-foreground">
-                  {device.device_name} already has version {device.installed_version}. Installing
-                  again replaces its settings.
-                </p>
-              ))}
-            {needed.length > 0 && !installed && (
-              <p className="text-sm text-muted-foreground">
-                Also installs {needed.join(" and ")} on each device, when it does not have them.
-              </p>
-            )}
-
-            <HubFormFields form={app.form} values={values} onChange={setValues} kept={kept} />
-
-            {app.web && (
-              <div className="space-y-2 rounded-md border border-border p-3">
-                <label className="flex items-center gap-2 text-sm font-medium">
-                  <input
-                    type="checkbox"
-                    checked={web}
-                    onChange={(event) => {
-                      setWeb(event.target.checked);
-                      setWebChosen(true);
-                    }}
-                  />
-                  Give it a web address
-                </label>
-                <p className="text-xs text-muted-foreground">
-                  {app.web.label} from anywhere, over the device's secure tunnel.{" "}
-                  {app.web.login === "app"
-                    ? "The app asks for its own login."
-                    : "The page has no login of its own: anyone with the address can open it."}
-                  {installed?.url && !web
-                    ? " The current address stays; remove it on the Endpoints page."
-                    : ""}
-                </p>
-                {web && staysOff.length > 0 && (
-                  <p
-                    className="text-xs"
-                    title={staysOff.map((device) => device.device_name).join(", ")}
-                  >
-                    No address now on{" "}
-                    {staysOff.length > 3
-                      ? `${staysOff.length} devices`
-                      : staysOff.map((device) => device.device_name).join(", ")}
-                    , and it stays that way.{" "}
-                    <button
-                      type="button"
-                      className="text-primary underline"
-                      onClick={() => setTurnedOn(off.map((device) => device.device_id))}
-                    >
-                      Turn it on
-                    </button>
-                  </p>
-                )}
-                {web && (
-                  <div className="space-y-1">
-                    <Label htmlFor="hub-web-name">Address</Label>
-                    <div className="flex items-center gap-1 text-sm">
-                      <span className="text-muted-foreground">https://</span>
-                      <Input
-                        id="hub-web-name"
-                        className="max-w-56"
-                        value={shownName}
-                        placeholder={keeping ? (single ? "Unchanged" : "Automatic") : undefined}
-                        onChange={(event) => setName(event.target.value)}
-                      />
-                      <span className="break-all text-muted-foreground">{suffix}</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Type only the name.{" "}
-                      {keeping && single
-                        ? `Left empty, it keeps ${installed?.url ?? "its current address"}. `
-                        : ""}
-                      {keeping && !single
-                        ? `Left empty, a device keeps the address it has, and a new one starts with ${app.slug}. `
-                        : ""}
-                      {targets.length > 1 ? "Each device adds its own ID. " : ""}
-                      The address forwards to port {app.web.port} on the device, through its tunnel:
-                      no port forwarding on your router is needed.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {error && (
-              <p
-                role="alert"
-                className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
-              >
-                {error}
-              </p>
-            )}
-            <div className="flex gap-2">
+    <Sheet
+      title={installed ? `${app.title} on ${installed.device_name}` : `Install ${app.title}`}
+      busy={mutation.isPending}
+      onClose={onClose}
+    >
+      {mutation.data ? (
+        <Result
+          organizationId={organizationId}
+          outcomes={mutation.data}
+          titles={titles}
+          onRetry={(devices) => {
+            setTargets(devices);
+            mutation.reset();
+            void queryClient.invalidateQueries({ queryKey: ["hub-preview", organizationId] });
+          }}
+          onClose={onClose}
+        />
+      ) : (
+        <form className="space-y-5" onSubmit={onSubmit}>
+          {!fixedDevice && (
+            <HubDevicePicker
+              token={token}
+              organizationId={organizationId}
+              selected={targets}
+              onChange={setTargets}
+            />
+          )}
+          {installed?.sync_status === "rolled_back" && (
+            <p
+              role="alert"
+              className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+            >
+              These settings did not start, so {installed.device_name} still runs the app with the
+              earlier ones.
+            </p>
+          )}
+          {fit.isError && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-2 rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+            >
+              <span>
+                {fit.error instanceof ApiError
+                  ? fit.error.message
+                  : "The devices could not be checked."}
+              </span>
               <Button
-                type="submit"
-                disabled={ready.length === 0 || fit.isFetching || mutation.isPending}
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => void fit.refetch()}
               >
-                {mutation.isPending
-                  ? "Installing..."
-                  : installed
-                    ? "Save and install"
-                    : ready.length > 1
-                      ? `Install on ${ready.length} devices`
-                      : "Install"}
-              </Button>
-              <Button type="button" variant="secondary" onClick={onClose}>
-                Cancel
+                Try again
               </Button>
             </div>
-            {deviceTitle && !installed && ready.length === 1 && (
-              <p className="text-xs text-muted-foreground">Installs on {deviceTitle}.</p>
-            )}
-            {mutation.isPending && ready.length > 1 && (
-              <p className="text-xs text-muted-foreground">
-                One device after another. Closing this stops before the next one.
+          )}
+          {unfit.length > 0 && (
+            <div
+              role="alert"
+              className="space-y-1 rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+            >
+              {unfit.length < fits.length && (
+                <p>
+                  {unfit.length === 1 ? "1 device is" : `${unfit.length} devices are`} left out:
+                </p>
+              )}
+              {unfit.map((device) => (
+                <p key={device.device_id}>{device.reason}</p>
+              ))}
+            </div>
+          )}
+          {app.variants.length > 1 &&
+            ready
+              .filter((device) => device.variant)
+              .map((device) => (
+                <p key={device.device_id} className="text-sm text-muted-foreground">
+                  {device.device_name} gets the{" "}
+                  <span className="font-medium">{device.variant}</span> build.
+                </p>
+              ))}
+          {!installed &&
+            reinstalled.map((device) => (
+              <p key={device.device_id} className="text-sm text-muted-foreground">
+                {device.device_name} already has version {device.installed_version}. Installing
+                again replaces its settings.
               </p>
-            )}
-          </form>
-        )}
-      </div>
-    </div>
+            ))}
+          {needed.length > 0 && !installed && (
+            <p className="text-sm text-muted-foreground">
+              Also installs {needed.join(" and ")} on each device, when it does not have them.
+            </p>
+          )}
+
+          <HubFormFields form={app.form} values={values} onChange={setValues} kept={kept} />
+
+          {app.web && (
+            <div className="space-y-2 rounded-md border border-border p-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={web}
+                  onChange={(event) => {
+                    setWeb(event.target.checked);
+                    setWebChosen(true);
+                  }}
+                />
+                Give it a web address
+              </label>
+              <p className="text-xs text-muted-foreground">
+                {app.web.label} from anywhere, over the device's secure tunnel.{" "}
+                {app.web.login === "app"
+                  ? "The app asks for its own login."
+                  : "The page has no login of its own: anyone with the address can open it."}
+                {installed?.url && !web
+                  ? " The current address stays; remove it on the Endpoints page."
+                  : ""}
+              </p>
+              {web && staysOff.length > 0 && (
+                <p
+                  className="text-xs"
+                  title={staysOff.map((device) => device.device_name).join(", ")}
+                >
+                  No address now on{" "}
+                  {staysOff.length > 3
+                    ? `${staysOff.length} devices`
+                    : staysOff.map((device) => device.device_name).join(", ")}
+                  , and it stays that way.{" "}
+                  <button
+                    type="button"
+                    className="text-primary underline"
+                    onClick={() => setTurnedOn(off.map((device) => device.device_id))}
+                  >
+                    Turn it on
+                  </button>
+                </p>
+              )}
+              {web && (
+                <div className="space-y-1">
+                  <Label htmlFor="hub-web-name">Address</Label>
+                  <div className="flex items-center gap-1 text-sm">
+                    <span className="text-muted-foreground">https://</span>
+                    <Input
+                      id="hub-web-name"
+                      className="max-w-56"
+                      value={shownName}
+                      placeholder={keeping ? (single ? "Unchanged" : "Automatic") : undefined}
+                      onChange={(event) => setName(event.target.value)}
+                    />
+                    <span className="break-all text-muted-foreground">{suffix}</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Type only the name.{" "}
+                    {keeping && single
+                      ? `Left empty, it keeps ${installed?.url ?? "its current address"}. `
+                      : ""}
+                    {keeping && !single
+                      ? `Left empty, a device keeps the address it has, and a new one starts with ${app.slug}. `
+                      : ""}
+                    {targets.length > 1 ? "Each device adds its own ID. " : ""}
+                    The address forwards to port {app.web.port} on the device, through its tunnel:
+                    no port forwarding on your router is needed.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {error && (
+            <p
+              role="alert"
+              className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+            >
+              {error}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button
+              type="submit"
+              disabled={ready.length === 0 || fit.isFetching || mutation.isPending}
+            >
+              {mutation.isPending
+                ? "Installing..."
+                : installed
+                  ? "Save and install"
+                  : ready.length > 1
+                    ? `Install on ${ready.length} devices`
+                    : "Install"}
+            </Button>
+            <Button type="button" variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+          </div>
+          {deviceTitle && !installed && ready.length === 1 && (
+            <p className="text-xs text-muted-foreground">Installs on {deviceTitle}.</p>
+          )}
+          {mutation.isPending && ready.length > 1 && (
+            <p className="text-xs text-muted-foreground">
+              One device after another. Closing this stops before the next one.
+            </p>
+          )}
+        </form>
+      )}
+    </Sheet>
   );
 }

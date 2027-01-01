@@ -63,6 +63,8 @@ export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
       return;
     }
     if (event.key === "Tab") {
+      // Tab goes on from the row: the menu itself is at the end of the page.
+      trigger.current?.focus();
       setAt(null);
       return;
     }

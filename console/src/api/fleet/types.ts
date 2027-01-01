@@ -380,6 +380,8 @@ export type DeploySummary = {
   kind: WorkloadKind;
   /** When that Deploy was made. */
   deployed_at?: string | null;
+  /** The MeteorHub app it is an install of. */
+  hub_app?: string | null;
 };
 
 export type DeviceSoftware = {

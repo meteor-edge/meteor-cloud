@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 
@@ -23,17 +23,40 @@ const app: fleetApi.GroupApp = {
   healthy: 3,
 };
 
-function renderApps() {
+function renderApps(deviceCount = 5, canDeploy = true) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
       <MemoryRouter>
-        <DeviceGroupApps token="t" organizationId="org-1" groupId="g-1" deviceCount={5} />
+        <DeviceGroupApps
+          token="t"
+          organizationId="org-1"
+          groupId="g-1"
+          deviceCount={deviceCount}
+          canDeploy={canDeploy}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
+
+it("says what to do in a group without apps", async () => {
+  vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([]);
+  renderApps();
+  expect(await screen.findByRole("link", { name: "Deploy an app" })).toHaveAttribute(
+    "href",
+    "/organizations/org-1/deployments?deploy=1",
+  );
+  cleanup();
+  renderApps(5, false);
+  expect(await screen.findByText(/No apps on the devices/)).toBeInTheDocument();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  cleanup();
+  renderApps(0);
+  expect(await screen.findByText(/No devices in this group yet/)).toBeInTheDocument();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
+});
 
 it("lists the group's apps with a link to each Deploy", async () => {
   vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([

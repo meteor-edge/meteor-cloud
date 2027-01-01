@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.artifacts.models import Artifact
 from app.deployments.software_models import DeviceSoftware
+from app.devices.models import DeviceType
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.deploy_helpers import deploy, make_artifact
 from tests.test_deployments import _register_device
@@ -74,6 +77,31 @@ def test_group_lists_the_apps_on_its_devices(client: TestClient, db_session: Ses
     camera, other = client.get(url, headers=headers).json()
     assert counts(camera) == (3, 0, 1, 1, 1)
     assert counts(other) == (1, 0, 1, 0, 0)
+
+
+def test_one_version_for_two_device_types_counts_as_one(client: TestClient, db_session: Session) -> None:
+    org, headers, base, ids = _setup(client, db_session, 5)
+    group = client.post(f"{base}/device-groups", headers=headers, json={"name": "Plant A"}).json()
+    for device_id in ids:
+        client.patch(f"{base}/devices/{device_id}", headers=headers, json={"device_group_id": group["id"]})
+    old, pi = (_image(client, org, headers, "camera", version) for version in ("1.0", "2.0"))
+    jetson = _image(client, org, headers, "camera", "2.0-jetson")
+    deploy(client, org.id, headers, old, ids[:1])
+    deploy(client, org.id, headers, pi, ids[1:3])
+    last = deploy(client, org.id, headers, jetson, ids[3:])
+    db_session.get(Artifact, uuid.UUID(jetson["id"])).version = "2.0"
+    db_session.get(Artifact, uuid.UUID(jetson["id"])).device_types = [
+        DeviceType(organization_id=org.id, name="Jetson", slug="jetson")
+    ]
+    db_session.commit()
+    (app,) = client.get(f"{base}/device-groups/{group['id']}/apps", headers=headers).json()
+    assert (app["version"], app["devices"], app["other_versions"]) == ("2.0", 5, 1)
+    assert (app["deployment_id"], app["artifact_id"]) == (last["id"], jetson["id"])
+    # The earlier content of a tag that was pushed again is not up to date.
+    db_session.get(Artifact, uuid.UUID(pi["id"])).tag_moved_at = datetime.now(UTC)
+    db_session.commit()
+    (app,) = client.get(f"{base}/device-groups/{group['id']}/apps", headers=headers).json()
+    assert (app["artifact_id"], app["devices"], app["other_versions"]) == (jetson["id"], 5, 3)
 
 
 def test_group_apps_stay_in_the_organization(client: TestClient, db_session: Session) -> None:

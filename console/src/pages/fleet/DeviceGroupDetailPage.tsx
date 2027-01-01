@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loading } from "@/components/ui/loading";
 import { Tabs } from "@/components/ui/tabs";
-import { canManageDeviceGroups } from "@/lib/permissions";
+import { canManageDeployments, canManageDeviceGroups } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
 
 const TABS = ["overview", "devices", "apps"] as const;
@@ -147,6 +147,7 @@ export function DeviceGroupDetailPage() {
           organizationId={organizationId}
           groupId={groupId}
           deviceCount={group.device_count}
+          canDeploy={canManageDeployments(orgQuery.data?.current_user_role)}
         />
       )}
     </section>

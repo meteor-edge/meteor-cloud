@@ -94,15 +94,17 @@ class DeviceSoftwareRepository:
             )
             .subquery()
         )
-        newest = aggregate_order_by(rows.c.deployment_id, rows.c.created_at.desc())
+        by_age = rows.c.created_at.desc()
+        # One version can be several artifacts, one for each device type. The earlier content of a tag
+        # that was pushed again is another version.
         devices, deployed_at = func.count(), func.max(rows.c.created_at)
         statement = (
             select(
                 rows.c.workload_key,
                 rows.c.kind,
-                func.array_agg(newest)[1].label("deployment_id"),
+                func.array_agg(aggregate_order_by(rows.c.deployment_id, by_age))[1].label("deployment_id"),
                 deployed_at.label("deployed_at"),
-                Artifact.id.label("artifact_id"),
+                func.array_agg(aggregate_order_by(rows.c.artifact_id, by_age))[1].label("artifact_id"),
                 Artifact.name,
                 Artifact.version,
                 devices.label("devices"),
@@ -112,7 +114,9 @@ class DeviceSoftwareRepository:
                 func.count().filter(rows.c.state == "healthy").label("healthy"),
             )
             .join(Artifact, Artifact.id == rows.c.artifact_id)
-            .group_by(rows.c.workload_key, rows.c.kind, Artifact.id)
+            .group_by(
+                rows.c.workload_key, rows.c.kind, Artifact.name, Artifact.version, Artifact.tag_moved_at.is_(None)
+            )
             .order_by(rows.c.workload_key, devices.desc(), deployed_at.desc())
         )
         return list(self.session.execute(statement).all())
