@@ -31,6 +31,8 @@ export type SnapshotContainer = {
   nano_cpus: number;
   /** Written in its own filesystem; null until measured. */
   size_rw?: number | null;
+  /** What its logs take; null until measured. */
+  log_size?: number | null;
   /** Null when stopped, or from an older agent. */
   stats: {
     cpu_percent: number;

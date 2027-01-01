@@ -21,6 +21,7 @@ type fakeHelper struct {
 	cursors  []string
 	journal  []helper.Warning
 	noDocker bool
+	usages   int
 }
 
 func (f *fakeHelper) Call(_ context.Context, op string, params, out any) error {
@@ -42,6 +43,12 @@ func (f *fakeHelper) Call(_ context.Context, op string, params, out any) error {
 		return reply(helper.DockerOutput{Output: "/demo-app|running|true|0|false|0|2026-01-01T00:00:00Z|\n", OK: true})
 	case "docker.stats":
 		return reply(helper.DockerOutput{Output: "demo-app|1.50%|10MiB / 100MiB\n", OK: true})
+	case "storage.usage":
+		f.usages++
+		if f.usages > 1 {
+			return errors.New("too slow")
+		}
+		return reply(map[string]int64{"storage_images_bytes": 7})
 	case "logs.warnings":
 		f.cursors = append(f.cursors, params.(helper.WarningsRequest).AfterCursor)
 		entries := f.journal
@@ -102,6 +109,22 @@ func TestObserverRounds(t *testing.T) {
 	}
 	if len(f.cursors) != 2 || f.cursors[0] != "" || f.cursors[1] != "c1" {
 		t.Errorf("journal cursors = %q", f.cursors)
+	}
+}
+
+func TestStorageIsMeasuredEveryHalfHour(t *testing.T) {
+	f := &fakeHelper{}
+	o := newObserver(agenttest.Deps(t, fakecp.New(t), nil, nil))
+	o.helper, o.apps = f, newApps(f)
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	o.now = func() time.Time { return clock }
+	// The last round measures again and fails: the last answer stays.
+	for _, want := range []int{1, 1, 2} {
+		body, _ := o.collect(context.Background())
+		if body["storage_images_bytes"] != int64(7) || f.usages != want {
+			t.Errorf("body = %v after %d measurements, want %d", body["storage_images_bytes"], f.usages, want)
+		}
+		clock = clock.Add(20 * time.Minute)
 	}
 }
 

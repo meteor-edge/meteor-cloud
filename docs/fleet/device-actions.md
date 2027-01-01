@@ -64,13 +64,26 @@ Both go through the same queue as the other actions. The new module state shows 
 the next heartbeat. An agent without module health (the Python agent) shows a note
 instead of the list.
 
+## Storage
+
+The **Storage** card on the **Overview** tab shows what uses the disk: Docker images, app data, logs and
+the rest, and the same for each app. The device measures it every 30 minutes. Docker's data on a disk of
+its own (an NVMe drive, for example) gets its own bar.
+
+**Free up space** (`free_space`) removes Docker's build cache, old system logs and every image no
+container uses, also images someone built or pulled on the device by hand. Apps, containers and volumes
+stay. A rollback downloads its image again afterwards.
+
+The same readings are metrics (`storage_*_bytes`) for dashboards and rules. What the agent cleans by itself:
+[Disk space](../meteorcli-go.md#disk-space).
+
 ## Permissions
 
 | Action | Permission | Default roles |
 |--------|------------|---------------|
 | Restart, shut down | `device.reboot` | owner, admin |
 | Update meteorcli to the latest release | `device.update_agent` | owner, admin |
-| Restart an agent module, run diagnostics | `device.update_agent` | owner, admin |
+| Restart an agent module, run diagnostics, free up space | `device.update_agent` | owner, admin |
 | Change password, add SSH user | `device.users` | owner, admin |
 
 Passwords never appear in API responses, logs or the audit trail. The audit log
@@ -105,5 +118,6 @@ Needs meteorcli **0.3.3** or newer (`ActionSync` in `meteorcli run` plus the
 | `POST` | `…/actions/update-agent` | |
 | `POST` | `…/actions/restart-module` | body: `{module}`; `422 module_unknown` when the agent reported modules without it |
 | `POST` | `…/actions/run-diagnostics` | the report comes back as the action's `output` |
+| `POST` | `…/actions/free-space` | how much it freed comes back as `output` |
 | `GET` | `/api/v1/agent/actions` | device credential; passwords included once; `module` for `restart_module` |
 | `POST` | `/api/v1/agent/actions/report` | body: `{results:[{id, state, error?, output?}]}` (`output`: diagnostics, at most 16000 characters) |

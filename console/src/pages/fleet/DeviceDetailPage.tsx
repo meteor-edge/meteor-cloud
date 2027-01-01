@@ -26,6 +26,7 @@ import { DeviceLocalNamesPanel } from "@/components/fleet/DeviceLocalNamesPanel"
 import { DeviceNetworkPanel } from "@/components/fleet/DeviceNetworkPanel";
 import { DeviceUplinkPanel } from "@/components/fleet/DeviceUplinkPanel";
 import { DeviceResourceMeters } from "@/components/fleet/DeviceResourceMeters";
+import { DeviceStorageCard } from "@/components/fleet/DeviceStorageCard";
 import { DeviceSoftwarePanel } from "@/components/fleet/DeviceSoftwarePanel";
 import { AppTelemetryCharts } from "@/components/fleet/AppTelemetryCharts";
 import { DeviceTelemetryCharts } from "@/components/fleet/DeviceTelemetryCharts";
@@ -600,6 +601,17 @@ export function DeviceDetailPage() {
             refreshing={refreshing}
             onRefresh={() => void refresh()}
           />
+          {token ? (
+            <DeviceStorageCard
+              token={token}
+              organizationId={organizationId}
+              deviceId={deviceId}
+              metrics={device.mqtt_metrics}
+              canFreeSpace={
+                canUpdateAgent && supportsAction(agentCapabilities(device), "free_space")
+              }
+            />
+          ) : null}
           {token ? (
             <DeviceTelemetryCharts
               token={token}

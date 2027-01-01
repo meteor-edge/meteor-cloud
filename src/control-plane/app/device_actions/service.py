@@ -26,6 +26,7 @@ from app.deployments.software_models import DeviceSoftware
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.device_actions.models import (
     KIND_ADD_USER,
+    KIND_FREE_SPACE,
     KIND_REBOOT,
     KIND_RESTART_MODULE,
     KIND_RUN_DIAGNOSTICS,
@@ -387,6 +388,16 @@ class DeviceActionService:
             metadata={"name": device.name},
         )
 
+    def free_space(self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID) -> DeviceActionsResponse:
+        device = self._require_device(actor, organization_id, device_id, REPAIR_PERMISSION)
+        return self._enqueue(
+            actor=actor,
+            device=device,
+            kind=KIND_FREE_SPACE,
+            audit_action="device.action.free_space",
+            metadata={"name": device.name},
+        )
+
     def set_password(
         self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, payload: SetPasswordRequest
     ) -> DeviceActionsResponse:
@@ -660,7 +671,7 @@ class DeviceActionService:
                     from app.deployments.uninstall import uninstall_reported
 
                     uninstall_reported(self.session, device, row)
-                if row.kind == KIND_RUN_DIAGNOSTICS:
+                if row.kind in (KIND_RUN_DIAGNOSTICS, KIND_FREE_SPACE):
                     row.output = result.output
             self.session.commit()
         return AgentActionReportResponse(accepted=accepted)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -54,6 +55,8 @@ type DockerDisk struct {
 	Items      []DiskUse        `json:"items"`
 	Volumes    map[string]int64 `json:"volumes"`
 	Containers map[string]int64 `json:"containers"`
+	// Logs is the size of each container's log files.
+	Logs map[string]int64 `json:"logs"`
 }
 
 const maxDiskVolumes = 256
@@ -121,20 +124,10 @@ func (h Host) dockerDisk(ctx context.Context, _ localrpc.Peer, raw json.RawMessa
 			return nil, badRequest("%q is not a container id", id)
 		}
 	}
-	out := DockerDisk{Items: []DiskUse{}, Volumes: map[string]int64{}, Containers: map[string]int64{}}
-	lines, err := h.dockerLines(ctx, "system", "df", "--format", "{{json .}}")
-	if err != nil {
+	out := DockerDisk{Volumes: map[string]int64{}, Containers: map[string]int64{}, Logs: map[string]int64{}}
+	var err error
+	if out.Items, err = h.dockerDiskUse(ctx); err != nil {
 		return nil, err
-	}
-	for _, l := range lines {
-		var d struct{ Type, TotalCount, Active, Size, Reclaimable string }
-		if json.Unmarshal([]byte(l), &d) != nil || d.Type == "" {
-			continue
-		}
-		u := DiskUse{Type: d.Type, Size: size(d.Size), Reclaimable: size(d.Reclaimable)}
-		u.Total, _ = strconv.Atoi(d.TotalCount)
-		u.Active, _ = strconv.Atoi(d.Active)
-		out.Items = append(out.Items, u)
 	}
 	if len(r.Containers) > 0 {
 		args := []string{"ps", "-a", "--no-trunc", "--size", "--format", "{{.ID}} {{.Size}}"}
@@ -148,12 +141,20 @@ func (h Host) dockerDisk(ctx context.Context, _ localrpc.Peer, raw json.RawMessa
 				out.Containers[id] = size(v)
 			}
 		}
+		// Docker keeps a container's logs in a directory of its own, next to a
+		// few KB of settings.
+		_, root := h.dockerInfo(ctx)
+		for _, id := range r.Containers {
+			if n, ok := dirSize(ctx, filepath.Join(root, "containers", id)); ok {
+				out.Logs[id] = n
+			}
+		}
 	}
 	if len(r.Volumes) == 0 {
 		return out, nil
 	}
 	// Names and sizes only; what was not asked for is dropped here.
-	lines, err = h.dockerLines(ctx, "system", "df", "-v", "--format", `{{range .Volumes}}{{.Name}} {{.Size}}{{println}}{{end}}`)
+	lines, err := h.dockerLines(ctx, "system", "df", "-v", "--format", `{{range .Volumes}}{{.Name}} {{.Size}}{{println}}{{end}}`)
 	if err != nil {
 		return out, nil // the totals are still good
 	}
@@ -163,6 +164,26 @@ func (h Host) dockerDisk(ctx context.Context, _ localrpc.Peer, raw json.RawMessa
 		}
 	}
 	return out, nil
+}
+
+// dockerDiskUse reads the totals of docker system df.
+func (h Host) dockerDiskUse(ctx context.Context) ([]DiskUse, error) {
+	lines, err := h.dockerLines(ctx, "system", "df", "--format", "{{json .}}")
+	if err != nil {
+		return nil, err
+	}
+	items := []DiskUse{}
+	for _, l := range lines {
+		var d struct{ Type, TotalCount, Active, Size, Reclaimable string }
+		if json.Unmarshal([]byte(l), &d) != nil || d.Type == "" {
+			continue
+		}
+		u := DiskUse{Type: d.Type, Size: size(d.Size), Reclaimable: size(d.Reclaimable)}
+		u.Total, _ = strconv.Atoi(d.TotalCount)
+		u.Active, _ = strconv.Atoi(d.Active)
+		items = append(items, u)
+	}
+	return items, nil
 }
 
 func percent(v string) float64 {

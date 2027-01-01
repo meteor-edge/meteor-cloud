@@ -293,6 +293,21 @@ def test_restart_module_and_diagnostics_round_trip(client: TestClient, db_sessio
     assert [event.metadata_["module"] for event in events] == ["deploy"]
 
 
+def test_free_space_says_how_much_it_freed(client: TestClient, db_session: Session) -> None:
+    org, headers, agent, url = _device(client, db_session)
+    add_member(db_session, org, create_user(db_session, email="operator@example.com"), OrganizationRole.OPERATOR)
+    operator = auth_header(client, "operator@example.com")
+    assert client.post(f"{url}/free-space", headers=operator).status_code == 403
+    ordered = client.post(f"{url}/free-space", headers=headers)
+    assert ordered.status_code == 200, ordered.text
+
+    [action] = _collect(client, agent)
+    assert action["kind"] == "free_space"
+    _report(client, agent, results=[{"id": action["id"], "state": "done", "output": "Freed 2500 MB."}])
+    [done] = client.get(url, headers=headers).json()["actions"]
+    assert (done["state"], done["output"]) == ("done", "Freed 2500 MB.")
+
+
 def test_actions_the_agent_does_not_advertise_are_refused(client: TestClient, db_session: Session) -> None:
     _org, headers, agent, url = _device(client, db_session)
     # An agent from before the repair actions.

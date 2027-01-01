@@ -254,13 +254,30 @@ func (h Host) removeImage(ctx context.Context, id string) (why string) {
 	return ""
 }
 
+// StorageCleanRequest is the params of storage.clean.
+type StorageCleanRequest struct {
+	// Images also removes every image no container uses (asked for by a user).
+	Images bool `json:"images"`
+}
+
+func auditStorageClean(raw json.RawMessage) []any {
+	var r StorageCleanRequest
+	_ = json.Unmarshal(raw, &r)
+	return []any{"images", r.Images}
+}
+
 // storageClean frees what is safe to remove on any device: Docker's build
 // cache and all but the newest 50 MB of the journal.
 func (h Host) storageClean(ctx context.Context, _ localrpc.Peer, raw json.RawMessage) (any, error) {
-	if err := decode(raw, &struct{}{}); err != nil {
+	var r StorageCleanRequest
+	if err := decode(raw, &r); err != nil {
 		return nil, err
 	}
 	_, derr := h.engineRun(ctx, "builder", "prune", "-f")
 	_, jerr := h.Run(ctx, "journalctl", "--rotate", "--vacuum-size=50M")
-	return nil, errors.Join(derr, jerr)
+	var ierr error
+	if r.Images {
+		_, ierr = h.engineRun(ctx, "image", "prune", "-a", "-f")
+	}
+	return nil, errors.Join(derr, jerr, ierr)
 }

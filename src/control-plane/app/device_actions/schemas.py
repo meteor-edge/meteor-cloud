@@ -149,7 +149,7 @@ class DeviceActionResponse(BaseModel):
     from_version: str | None = None
     module: str | None = None
     last_error: str | None
-    # run_diagnostics: the device's doctor report.
+    # run_diagnostics: the device's doctor report. free_space: how much it freed.
     output: str | None = None
     created_at: datetime
     sent_at: datetime | None
@@ -177,6 +177,7 @@ class AgentDeviceAction(BaseModel):
         "workload_start",
         "workload_snapshot",
         "workload_uninstall",
+        "free_space",
     ]
     username: str | None = None
     password: str | None = None
@@ -202,7 +203,7 @@ class AgentActionResult(BaseModel):
     id: uuid.UUID
     state: Literal["done", "failed"]
     error: str | None = Field(default=None, max_length=500)
-    # run_diagnostics: the doctor report. Added in v1 (additive); other kinds leave it out.
+    # run_diagnostics: the doctor report; free_space: how much it freed. Other kinds leave it out.
     output: str | None = Field(default=None, max_length=MAX_ACTION_OUTPUT)
 
 

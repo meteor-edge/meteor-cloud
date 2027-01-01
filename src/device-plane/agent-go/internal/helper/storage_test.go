@@ -138,3 +138,48 @@ func TestStorageDisk(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageCleanRemovesImagesOnlyWhenAsked(t *testing.T) {
+	h, calls, _ := manageHost(t)
+	for images, want := range map[bool]string{false: "journalctl --rotate --vacuum-size=50M", true: "docker image prune -a -f"} {
+		if _, err := call(t, h, "storage.clean", StorageCleanRequest{Images: images}); err != nil {
+			t.Fatal(err)
+		}
+		if got := last(calls); got != want {
+			t.Errorf("images %v: last ran %s", images, got)
+		}
+	}
+}
+
+func TestStorageUsageAndContainerLogs(t *testing.T) {
+	h, _, answers := manageHost(t)
+	docker := t.TempDir()
+	id := strings.Repeat("a", 64)
+	log := filepath.Join(docker, "containers", id, "local-logs", "container.log")
+	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, make([]byte, 64<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answers["docker info"] = "json-file " + docker
+	answers["system df --format"] = `{"Type":"Images","Size":"2GB"}` + "\n" + `{"Type":"Local Volumes","Size":"1MB"}`
+
+	raw, err := call(t, h, "storage.usage", nil)
+	var usage map[string]int64
+	if err != nil || json.Unmarshal(raw, &usage) != nil {
+		t.Fatalf("%s, %v", raw, err)
+	}
+	if usage["storage_images_bytes"] != 2e9 || usage["storage_volumes_bytes"] != 1e6 || usage["storage_container_logs_bytes"] < 64<<10 {
+		t.Errorf("usage = %v", usage)
+	}
+	if _, ok := usage["storage_build_cache_bytes"]; ok {
+		t.Error("reported a build cache Docker did not mention")
+	}
+
+	raw, err = call(t, h, "docker.disk", DockerDiskRequest{Containers: []string{id}})
+	var d DockerDisk
+	if err != nil || json.Unmarshal(raw, &d) != nil || d.Logs[id] < 64<<10 {
+		t.Errorf("docker.disk = %s, %v", raw, err)
+	}
+}

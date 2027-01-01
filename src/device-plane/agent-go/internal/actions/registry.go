@@ -42,9 +42,11 @@ type kind struct {
 	// later kinds report when they have finished, not when run returns
 	// (update_agent: the updater restarts the agent and writes an outcome).
 	later bool
-	run   func(ctx context.Context, e env, a api.Action) error
+	// timeout replaces actionTimeout for a slow kind.
+	timeout time.Duration
+	run     func(ctx context.Context, e env, a api.Action) error
 	// output, when set, runs instead of run and its text goes into the
-	// result's output (run_diagnostics).
+	// result's output (run_diagnostics, free_space).
 	output func(ctx context.Context, e env, a api.Action) (string, error)
 }
 
@@ -58,6 +60,8 @@ var registry = map[string]kind{
 	// Remote repair from the console's module health panel.
 	"restart_module":  {advertised: true, run: restartModule},
 	"run_diagnostics": {advertised: true, output: runDiagnostics},
+	// From the console's Storage card (storage.go).
+	"free_space": {advertised: true, timeout: 6 * time.Minute, output: freeSpace},
 	// One deployed workload, from the console's software page (workload.go).
 	"workload_restart":  {advertised: true, run: controlWorkload("restart")},
 	"workload_stop":     {advertised: true, run: controlWorkload("stop")},
@@ -70,7 +74,7 @@ var registry = map[string]kind{
 // order is the order of Kinds (the Python agent's capabilities order, then
 // the kinds only this agent has).
 var order = []string{"reboot", "shutdown", "set_password", "add_user", "update_agent", "restart_module", "run_diagnostics",
-	"workload_restart", "workload_stop", "workload_start", "workload_snapshot", "workload_uninstall"}
+	"workload_restart", "workload_stop", "workload_start", "workload_snapshot", "workload_uninstall", "free_space"}
 
 // Kinds returns the action kinds this agent can run, for capabilities.actions.
 func Kinds() []string {

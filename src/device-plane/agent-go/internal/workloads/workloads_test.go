@@ -109,7 +109,7 @@ func TestMeasure(t *testing.T) {
 		state: helper.WorkloadState{Managed: true, Containers: []helper.WorkloadContainer{{Name: "web", ID: "w"}, {Name: "db", ID: "d"}},
 			Volumes: []helper.WorkloadVolume{{Name: "data"}}},
 		stats: []helper.WorkloadStats{{Name: "web", CPUPercent: 2.5, MemoryBytes: 10}},
-		disk:  helper.DockerDisk{Items: []helper.DiskUse{{Type: "Images", Reclaimable: 7}}, Volumes: map[string]int64{"data": 42}, Containers: map[string]int64{"w": 9}},
+		disk:  helper.DockerDisk{Items: []helper.DiskUse{{Type: "Images", Reclaimable: 7}}, Volumes: map[string]int64{"data": 42}, Containers: map[string]int64{"w": 9}, Logs: map[string]int64{"w": 3}},
 	}
 	in := deploy.Installed{Key: "shop", Kind: "docker_compose", Name: "shop"}
 	now := time.Unix(1_700_000_000, 0)
@@ -128,7 +128,7 @@ func TestMeasure(t *testing.T) {
 	}
 	s := take(diskEvery)
 	if s.Containers[0].Stats == nil || s.Containers[0].Stats.CPUPercent != 2.5 || s.Containers[1].Stats != nil ||
-		s.Containers[0].SizeRW == nil || *s.Containers[0].SizeRW != 9 || s.Containers[1].SizeRW != nil ||
+		s.Containers[0].SizeRW == nil || *s.Containers[0].SizeRW != 9 || *s.Containers[0].LogSize != 3 || s.Containers[1].SizeRW != nil ||
 		s.Disk.Items[0].Reclaimable != 7 || *s.Volumes[0].Size != 42 {
 		t.Errorf("%+v", s)
 	}

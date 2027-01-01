@@ -111,6 +111,9 @@ func (s *Snapshot) measure(ctx context.Context, h caller, in deploy.Installed, c
 		if n, ok := use.Containers[s.Containers[i].ID]; ok {
 			s.Containers[i].SizeRW = &n
 		}
+		if n, ok := use.Logs[s.Containers[i].ID]; ok {
+			s.Containers[i].LogSize = &n
+		}
 	}
 	for i := range s.Volumes {
 		if n, ok := use.Volumes[s.Volumes[i].Name]; ok {

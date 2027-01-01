@@ -8,6 +8,7 @@ export type DeviceActionKind =
   | "update_agent"
   | "restart_module"
   | "run_diagnostics"
+  | "free_space"
   | "workload_restart"
   | "workload_stop"
   | "workload_start"
@@ -24,7 +25,7 @@ export type DeviceAction = {
   /** restart_module: the agent module. */
   module?: string | null;
   last_error: string | null;
-  /** run_diagnostics: the device's doctor report. */
+  /** run_diagnostics: the device's doctor report. free_space: how much it freed. */
   output?: string | null;
   created_at: string;
   sent_at: string | null;
@@ -120,6 +121,17 @@ export function runDeviceDiagnostics(
   deviceId: string,
 ): Promise<DeviceActions> {
   return apiRequest<DeviceActions>(path(organizationId, deviceId, "/run-diagnostics"), {
+    token,
+    method: "POST",
+  });
+}
+
+export function freeDeviceSpace(
+  token: string,
+  organizationId: string,
+  deviceId: string,
+): Promise<DeviceActions> {
+  return apiRequest<DeviceActions>(path(organizationId, deviceId, "/free-space"), {
     token,
     method: "POST",
   });

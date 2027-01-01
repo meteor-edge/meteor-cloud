@@ -24,6 +24,7 @@ KIND_ADD_USER = "add_user"
 KIND_UPDATE_AGENT = "update_agent"
 KIND_RESTART_MODULE = "restart_module"
 KIND_RUN_DIAGNOSTICS = "run_diagnostics"
+KIND_FREE_SPACE = "free_space"
 KIND_WORKLOAD_RESTART = "workload_restart"
 KIND_WORKLOAD_STOP = "workload_stop"
 KIND_WORKLOAD_START = "workload_start"
@@ -33,8 +34,8 @@ KIND_WORKLOAD_UNINSTALL = "workload_uninstall"
 POWER_KINDS = frozenset({KIND_REBOOT, KIND_SHUTDOWN})
 USER_KINDS = frozenset({KIND_SET_PASSWORD, KIND_ADD_USER})
 UPDATE_AGENT_KINDS = frozenset({KIND_UPDATE_AGENT})
-# Agent maintenance: restart (unpark) one agent module, or collect the agent's doctor report.
-REPAIR_KINDS = frozenset({KIND_RESTART_MODULE, KIND_RUN_DIAGNOSTICS})
+# Maintenance: restart (unpark) one agent module, collect the agent's doctor report, clean the disk.
+REPAIR_KINDS = frozenset({KIND_RESTART_MODULE, KIND_RUN_DIAGNOSTICS, KIND_FREE_SPACE})
 # One deployed workload: change it, or just look at it again.
 WORKLOAD_MANAGE_KINDS = frozenset({KIND_WORKLOAD_RESTART, KIND_WORKLOAD_STOP, KIND_WORKLOAD_START})
 WORKLOAD_KINDS = WORKLOAD_MANAGE_KINDS | {KIND_WORKLOAD_SNAPSHOT, KIND_WORKLOAD_UNINSTALL}
@@ -83,7 +84,7 @@ class DeviceAction(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # run_diagnostics: the agent's doctor report (plain text, no secrets).
+    # run_diagnostics: the agent's doctor report (plain text, no secrets). free_space: how much it freed.
     output: Mapped[str | None] = mapped_column(Text, nullable=True)
     requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True

@@ -9,6 +9,7 @@
 package actions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -159,7 +160,7 @@ func (r *runner) collect(ctx context.Context) {
 			}
 			r.flush(ctx)
 		}
-		actx, cancel := context.WithTimeout(ctx, actionTimeout)
+		actx, cancel := context.WithTimeout(ctx, cmp.Or(k.timeout, actionTimeout))
 		var output string
 		var err error
 		if k.output != nil {
@@ -189,7 +190,7 @@ func (r *runner) put(ctx context.Context, a api.Action, err error) error {
 	return r.keep(ctx, a, resultOf(a.ID, err))
 }
 
-// putOutput keeps a "done" result that carries text (run_diagnostics),
+// putOutput keeps a "done" result that carries text (run_diagnostics, free_space),
 // redacted and cut to the contract's length.
 func (r *runner) putOutput(ctx context.Context, a api.Action, output string) error {
 	res := resultOf(a.ID, nil)
