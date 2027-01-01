@@ -41,6 +41,8 @@ _LIMIT_NAME = re.compile(
     r"|(?:^|_)TOKENS?_(?:TTL|LIMIT|LIFETIME|TIMEOUT|EXPIRY|EXPIRATION|EXPIRES?|DURATION|LENGTH|COUNT)"
     r"(?:_(?:IN|MS|SECONDS|MINUTES|HOURS|DAYS))?$"
 )
+# Names of switches, whose true or false is none either: USE_TOKEN, TOKEN_AUTH_ENABLED.
+_SWITCH_NAME = re.compile(r"(?:^|_)(?:USE|ENABLED?|DISABLED?|REQUIRED?|ALLOW|SKIP|VERIFY|CHECK)(?:_|$)")
 _LIMIT_VALUE = re.compile(r"\d+[a-zA-Z]{0,2}")
 # The hub form's types that a setting of the app page can stand for.
 _TYPES = {
@@ -365,7 +367,7 @@ def _check_secrets(
     for warning in secret_warnings({"env": env, "services": services}):
         name = (warning.field or "").rpartition(".")[2]
         value = next((s["environment"].get(name) for s in services if s["name"] == warning.service), None)
-        if value in ("true", "false"):
+        if value in ("true", "false") and _SWITCH_NAME.search(name.upper()):
             continue
         if value is not None and _LIMIT_VALUE.fullmatch(value) and _LIMIT_NAME.search(name.upper()):
             continue
@@ -542,12 +544,20 @@ def _filled(match: re.Match[str], value: str) -> str:
 def _inline_defaults(
     services: list[dict[str, Any]], answers: dict[str, str], fields: dict[str, dict[str, Any]], problems: list[str]
 ) -> None:
-    """A setting used as "${HOST:-db}" has the default db, if the page gives none."""
+    """A setting used as "${HOST:-db}" has the default db, if the page gives none.
+
+    One default is filled in everywhere, so uses that would differ while it is empty are refused.
+    """
     found: dict[str, str] = {}
+    plain: set[str] = set()
     for value in (value for service in services for value in (service.get("environment") or {}).values()):
         for match in (match for part in value.split("$$") for match in _REFERENCE.finditer(part)):
             name, text = match.group(1) or "", match.group(3)
-            if name not in answers or match.group(2) not in (":-", "-") or not text:
+            name = name or match.group(4)
+            if name not in answers:
+                continue
+            if match.group(2) not in (":-", "-") or not text:
+                plain.add(name)
                 continue
             asked = fields[answers[name]]
             if "default" not in asked:
@@ -555,8 +565,14 @@ def _inline_defaults(
             elif found.get(name, text) != text:
                 problems.append(
                     f"{name} has different fallbacks ({found[name]} and {text}), and a setting has one default. "
-                    "Use one fallback, or two settings."
+                    "Give it a default on the page, or use two settings."
                 )
+    for name in sorted(plain & found.keys()):
+        if not fields[answers[name]]["required"]:
+            problems.append(
+                f"{name} is used with the fallback {found[name]} and without one, and a setting has one default. "
+                "Give it a default on the page, or use two settings."
+            )
 
 
 def _single_container(

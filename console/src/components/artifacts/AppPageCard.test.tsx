@@ -166,6 +166,7 @@ describe("AppPageCard", () => {
     const options = [
       { value: "a = b", label: "" },
       { value: "a", label: "b" },
+      { value: "", label: "" },
     ];
     vi.mocked(getAppPage).mockResolvedValue({
       ...PAGE,

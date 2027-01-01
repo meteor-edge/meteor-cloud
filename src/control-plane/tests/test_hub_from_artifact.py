@@ -246,6 +246,8 @@ def test_an_optional_setting_keeps_the_default(tmp_path: Path) -> None:
         ("ACCESS_TOKEN_EXPIRE_MINUTES", "60", False),
         ("MAX_TOKENS", "ghp_abcdef", True),
         ("USE_TOKEN", "true", False),
+        ("API_TOKEN", "false", True),
+        ("PASSWORD", "true", True),
     ],
 )
 def test_only_limits_are_no_secrets(tmp_path: Path, name: str, value: str, secret: bool) -> None:
@@ -261,6 +263,8 @@ def test_only_limits_are_no_secrets(tmp_path: Path, name: str, value: str, secre
     ("first", "second", "problem"),
     [
         ("${HOST:-db}", "${HOST:-cache}", "HOST has different fallbacks"),
+        ("${HOST}", "${HOST:-db}", "with the fallback db and without one"),
+        ("$HOST", "${HOST:-db}", "with the fallback db and without one"),
         ("${HOST}", "${HOST:+enabled}", "MeteorHub cannot fill in"),
         ("x ${DB_PASSWORD:-changeme}", "", "fallback for the password DB_PASSWORD"),
     ],
@@ -273,6 +277,14 @@ def test_what_a_setting_cannot_say_is_refused(tmp_path: Path, first: str, second
     ]
     with pytest.raises(NotReadyError, match=problem):
         _app(_stack(services), _page(settings=settings), tmp_path)
+
+
+def test_a_default_of_the_page_settles_the_fallbacks(tmp_path: Path) -> None:
+    environment = {"A": "${HOST}", "B": "${HOST:-db}", "C": "${HOST:-cache}"}
+    service = {"name": "web", "image": "nginx:1", "image_digest": DIGEST, "environment": environment}
+    app = _app(_stack([service]), _page(settings=[AppSetting(name="HOST", label="Host", default="here")]), tmp_path)
+    assert set(app.stack.services[0].environment.values()) == {"${host}"}
+    assert app.form[0].default == "here"
 
 
 def test_known_values_are_read_as_compose_does(tmp_path: Path) -> None:

@@ -38,6 +38,8 @@ function optionsText(options: AppSetting["options"]): string {
  * Two options can read the same: each one stands for one line, in order.
  */
 function readOptions(text: string, before: AppSetting["options"]): AppSetting["options"] {
+  // Also an option with nothing in it, which has an empty line.
+  if (text === optionsText(before)) return before;
   const left = [...before];
   return text
     .split("\n")
