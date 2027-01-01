@@ -15,7 +15,7 @@ from app.artifacts.models import Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.authorization.service import AuthzService
 from app.core.exceptions import NotFoundError
-from app.deployments.models import Deployment, DeploymentDevice
+from app.deployments.models import Deployment, DeploymentDevice, DeploymentStatus
 from app.deployments.snapshot_schemas import WorkloadSnapshot
 from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
@@ -350,6 +350,19 @@ class DeviceSoftwareService:
         commit: bool = True,
     ) -> None:
         """Apply agent reports. Unknown workloads are ignored."""
+        # Before the workload rows, as cancel and the rollout do, so they cannot deadlock.
+        self.session.execute(
+            select(Deployment.id)
+            .where(
+                Deployment.organization_id == organization_id,
+                Deployment.status.in_((DeploymentStatus.IN_PROGRESS.value, DeploymentStatus.PAUSED.value)),
+                Deployment.id.in_(
+                    select(DeploymentDevice.deployment_id).where(DeploymentDevice.device_id == device_id)
+                ),
+            )
+            .order_by(Deployment.id)
+            .with_for_update(key_share=True)
+        )
         now = datetime.now(UTC)
         for report in reports:
             refusal = stale_refusal(report)

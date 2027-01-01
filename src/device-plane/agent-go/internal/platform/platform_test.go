@@ -322,3 +322,28 @@ func TestNetworkBytesAndWifiSignal(t *testing.T) {
 		t.Error("no /proc/net/dev must give no reading")
 	}
 }
+
+func TestLocalIPv4IsALANAddress(t *testing.T) {
+	addrs := map[string]string{"eth0": "", "wwan0": "10.64.3.7", "tailscale0": "100.100.1.2", "br-1a2b3c4d5e6f": "172.18.0.1"}
+	files := map[string]string{}
+	host := func() *Host {
+		for name := range addrs {
+			files["/sys/class/net/"+name+"/address"] = "d8:3a:dd:00:00:01\n"
+		}
+		h := fakeHost(t, files)
+		h.IPv4 = func(iface string) []net.IP {
+			if a := addrs[iface]; a != "" {
+				return []net.IP{net.ParseIP(a).To4()}
+			}
+			return nil
+		}
+		return h
+	}
+	if got := host().LocalIPv4(); got != "" {
+		t.Errorf("without a LAN address: %q", got)
+	}
+	addrs["br-lan"] = "192.168.1.40" // eth0 is one of its ports
+	if got := host().LocalIPv4(); got != "192.168.1.40" {
+		t.Errorf("LAN on a bridge: %q", got)
+	}
+}

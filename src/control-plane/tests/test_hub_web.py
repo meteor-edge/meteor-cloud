@@ -143,6 +143,10 @@ def test_web_address_by_name_on_several_devices(
     both = install(first, web_name="plant", web_hostname=f"plant-{first.public_id}.meteor-edge.com")
     assert (both.status_code, both.json()["error"]["code"]) == (422, "invalid_hostname")
     assert install(first, web_name="no spaces").status_code == 422
+    assert install(first, web_name="xn--plant").status_code == 422
+    # The name stays as typed, and the answer says the whole address.
+    renamed = install(first, web_name="plant--room")
+    assert renamed.json()["url"] == f"https://plant--room-{first.public_id}.meteor-edge.com"
 
 
 def test_web_address_needs_a_web_page(client: TestClient, db_session: Session, org) -> None:

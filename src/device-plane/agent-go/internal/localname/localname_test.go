@@ -41,7 +41,8 @@ func TestModuleAnswersOnTheNetwork(t *testing.T) {
 	defer avahi.Close()
 
 	d := agenttest.Deps(t, fakecp.New(t), nil, nil)
-	if err := d.Identity.SetPublicID("k7m2x"); err != nil {
+	token, _ := d.Identity.Token()
+	if err := d.Identity.SetPublicID(token, "k7m2x"); err != nil {
 		t.Fatal(err)
 	}
 	agenttest.Start(t, &Module{}, d)
@@ -98,7 +99,8 @@ func TestModuleWaitsWithoutPublicIDAndWhenOff(t *testing.T) {
 	if h, _ := wanted(d); h != "" {
 		t.Fatalf("no public ID: wanted %q", h)
 	}
-	if err := d.Identity.SetPublicID("k7m2x"); err != nil {
+	token, _ := d.Identity.Token()
+	if err := d.Identity.SetPublicID(token, "k7m2x"); err != nil {
 		t.Fatal(err)
 	}
 	if h, _ := wanted(d); h != "meteor-k7m2x.local" {

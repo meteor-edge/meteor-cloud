@@ -3,7 +3,7 @@ slug = "uptime-kuma"
 title = "Uptime Kuma"
 summary = "Watches websites, services and machines on the device's network and alerts when one goes down."
 categories = ["monitoring"]
-version = "2.5.13-1"
+version = "2.5.13-2"
 maturity = "beta"
 license = { spdx = "MIT", file = "LICENSE.md" }
 homepage = "https://github.com/louislam/uptime-kuma"
@@ -15,7 +15,7 @@ upstream = { registry = "docker.io", repository = "louislam/uptime-kuma", tag_pa
 [[form]]
 name = "web_password"
 label = "Admin password"
-help = "For the user admin on Uptime Kuma's web page. Changing it here changes it there and signs everyone out; a password changed on Uptime Kuma's own page is kept until you change this one. 8 to 72 characters."
+help = "For the user admin on Uptime Kuma's web page. Changing it here changes it there and signs everyone out; a password changed on Uptime Kuma's own page is kept until you change this one. 8 to 72 characters (accents and emoji count for more)."
 type = "password"
 required = true
 pattern = "^.{8,}$"

@@ -236,7 +236,8 @@ class HubService:
         if any(service.platform_image and not self._platform_image(service.image) for service in app.stack.services):
             return (
                 f"{app.title} uses an image built with MeteorCloud, and this server does not have it yet. "
-                "Run make up on the server again: it builds the image. Or set HUB_PLATFORM_IMAGE_TAG to a release."
+                "Run make up on the server again: it builds the image. Or set HUB_PLATFORM_IMAGE_TAG to a release "
+                f"(in this server's own registry its images must be under {HUB_NAMESPACE}/)."
             )
         architecture = hub_architecture(device.architecture)
         if architecture is not None and architecture not in app.architectures:
@@ -304,9 +305,6 @@ class HubService:
         if app.web is None and (web or web_hostname or web_name):
             raise ValidationAppError("hub_app_has_no_web", f"{app.title} has no web page to give an address.")
         device = self._device(membership, device_id)
-        if not self.hub.entries[app.slug].listed and self._installed(device, app) is None:
-            # Unlisted by a platform admin: devices that run it keep it (settings, updates), no new ones.
-            raise ValidationAppError("hub_app_unlisted", f"{app.title} is no longer offered for new installs.")
         return self._install(
             actor,
             membership,
@@ -387,12 +385,19 @@ class HubService:
         )
 
     def rollback(
-        self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID, slug: str
+        self,
+        *,
+        actor: User,
+        organization_id: uuid.UUID,
+        device_id: uuid.UUID,
+        slug: str,
+        deployment_id: uuid.UUID | None = None,
     ) -> HubRollbackResponse:
         """Go back to the earlier version that worked on the device, with the settings it had then.
 
         Only the app itself: the broker and the bridge stay as they are. The device's own rollback
         after a failed health check already runs that version; this makes it the desired one too.
+        ``deployment_id`` is the one the user saw: refused when another one took its place since.
         """
         membership = self._membership(actor, organization_id, "hub.install")
         app = self._app(slug)
@@ -403,10 +408,21 @@ class HubService:
         self._lock_device(device)
         if self._installed(device, app) is None:
             raise NotFoundError("hub_app_not_installed", f"{device.name} does not run {app.title}.")
+        desired = self._desired_deployment(device, app)
+        # The Deploy before the device's row, as an uninstall or a cancel locks them: the other way round,
+        # the two could wait for each other. Then look again: the lock may have waited for one of them.
+        deployment = self.deployments._lock_deployment(desired) if desired is not None else None
         row = self._lock(device, app)
-        assert row is not None and row.desired_deployment_id is not None
-        deployment = self.session.get(Deployment, row.desired_deployment_id)
-        assert deployment is not None
+        if (
+            deployment is None
+            or row is None
+            or row.desired_deployment_id != deployment.id
+            or deployment_id not in (None, deployment.id)
+        ):
+            raise ConflictError(
+                "hub_app_changed",
+                f"{app.title} on {device.name} was changed meanwhile. Look at the list again, then roll back.",
+            )
         previous = self._previous(deployment, device.id)
         if previous is None:
             raise ValidationAppError(
@@ -437,13 +453,7 @@ class HubService:
                 f"{app.title} on {device.name} came with a deployment to several devices. Roll that deployment "
                 "back on its page.",
             )
-        if self.hub.entries[app.slug].published:
-            # Held until the rollback commits, as for an install: a platform admin's remove waits.
-            locked = self.session.scalar(
-                select(HubPublishedApp.id).where(HubPublishedApp.slug == app.slug).with_for_update(read=True)
-            )
-            if locked is None:
-                raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
+        self._hold_published(device, app)
         version = previous.hub_version or ""
         result = self.deployments.rollback_deployment(
             actor=actor, organization_id=organization_id, deployment_id=deployment.id
@@ -572,13 +582,7 @@ class HubService:
         web_name: str | None = None,
     ) -> HubInstallResponse:
         organization_id = membership.organization_id
-        if self.hub.entries[app.slug].published:
-            # Held until the install commits, so a platform admin's remove waits and then sees it.
-            locked = self.session.scalar(
-                select(HubPublishedApp.id).where(HubPublishedApp.slug == app.slug).with_for_update(read=True)
-            )
-            if locked is None:
-                raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
+        self._hold_published(device, app)
         had_address = self._current_endpoint(device, app) is not None
         endpoint = self._web_endpoint(membership, app, device, web, web_hostname, web_name)
         self.authz.require(membership, "deployment.create", device_group_id=device.device_group_id)
@@ -643,6 +647,7 @@ class HubService:
             # Each Deploy below commits, which lets go of the device: an uninstall may have come between.
             self._lock_device(device)
             if item is app:
+                self._hold_published(device, app)
                 there = {other.hub_app for other in self._hub_apps_on(device)}
                 if self._desired_deployment(device, app) != before or any(
                     helper.slug not in there for helper in order[:-1]
@@ -703,7 +708,10 @@ class HubService:
             },
         )
         self.session.commit()
-        return HubInstallResponse(app=app.slug, device_id=device.id, steps=steps, warnings=warnings)
+        url = None
+        if self.authz.check(membership, "endpoint.read", device_group_id=device.device_group_id):
+            url = self._url(device, app)
+        return HubInstallResponse(app=app.slug, device_id=device.id, steps=steps, url=url, warnings=warnings)
 
     def list_installed(
         self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID | None = None
@@ -743,7 +751,9 @@ class HubService:
             address = addresses.get((device.id, row.workload_key))
             running = None
             went_back = row.sync_status in {SoftwareSyncStatus.FAILED.value, SoftwareSyncStatus.ROLLED_BACK.value}
-            if went_back and row.installed_deployment_id not in (None, deployment.id):
+            # Only what the device said it put back: after another failure it may run neither.
+            restored = row.sync_status == SoftwareSyncStatus.ROLLED_BACK.value
+            if restored and row.installed_deployment_id not in (None, deployment.id):
                 installed = self._artifact_of(self.session.get(Deployment, row.installed_deployment_id))
                 if installed is not None and installed.hub_app == artifact.hub_app:
                     running = installed.hub_version
@@ -809,9 +819,12 @@ class HubService:
             image = f"{settings.hub_platform_image_prefix}{name}:{settings.hub_platform_image_tag}"
         else:
             image = f"{settings.registry_public_host}/{HUB_NAMESPACE}/{name}:{_platform_image_versions()[name]}"
-        prefix = f"{settings.registry_public_host}/{HUB_NAMESPACE}/"
-        if settings.hub_platform_image_tag and not (settings.registry_public_host and image.startswith(prefix)):
+        own = f"{settings.registry_public_host}/"
+        if settings.hub_platform_image_tag and not (settings.registry_public_host and image.startswith(own)):
             return image
+        prefix = f"{own}{HUB_NAMESPACE}/"
+        if not image.startswith(prefix):
+            return ""  # an organization's part of this registry: other organizations' devices can't pull from it
         if name not in self._own_images:
             repository, _, tag = image.removeprefix(prefix).partition(":")
             try:
@@ -924,6 +937,20 @@ class HubService:
         """One install, rollback or uninstall of hub apps on a device at a time, until the next commit."""
         key = f"hub-install:{device.id}"
         self.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+    def _hold_published(self, device: Device, app: HubApp) -> None:
+        """Keep a published app in the catalog until the next commit: a platform admin's unlist or
+        remove waits, and a remove then sees this device."""
+        if not self.hub.entries[app.slug].published:
+            return
+        listed = self.session.scalar(
+            select(HubPublishedApp.listed).where(HubPublishedApp.slug == app.slug).with_for_update(read=True)
+        )
+        if listed is None:
+            raise NotFoundError("hub_app_not_found", "MeteorHub has no such app.")
+        if not listed and self._installed(device, app) is None:
+            # Unlisted by a platform admin: devices that run it keep it (settings, updates), no new ones.
+            raise ValidationAppError("hub_app_unlisted", f"{app.title} is no longer offered for new installs.")
 
     def _lock(self, device: Device, app: HubApp) -> DeviceSoftware | None:
         """Hold the device until this request commits, and read the app's desired state fresh."""

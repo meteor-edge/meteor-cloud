@@ -85,7 +85,7 @@ def platform_admin(action: str, email: str | None) -> int:
             return 0
         user.is_superuser = wanted
         # Sign them out everywhere so the change applies to every session at once.
-        user.token_version = (user.token_version or 0) + 1
+        user.token_version = type(user).token_version + 1
         AuditRecorder(session).record(
             action="platform_admin.granted" if wanted else "platform_admin.revoked",
             resource_type="user",

@@ -7,4 +7,5 @@
 {"topic": "telegraf/cpu", "payload": {"fields": {"usage_idle": 91.34253450445482, "usage_iowait": 0.37641154328728677, "usage_system": 3.011292346298294, "usage_user": 4.893350062732945}, "name": "cpu", "tags": {"cpu": "cpu-total", "meteor_protocol": "system", "meteor_thing": "device"}, "timestamp": 1798043586000}, "received": "2026-12-23T16:33:05Z"}
 {"topic": "telegraf/opcua", "payload": {"fields": {"Quality": "The value is bad. StatusBadNodeIDUnknown (0x80340000)", "step_up": 0}, "name": "opcua", "tags": {"id": "ns=3;s=Missing", "meteor_protocol": "opcua", "meteor_thing": "Press 7"}, "timestamp": 1798043590000}, "received": "2026-12-23T16:33:10Z"}
 {"topic": "telegraf/disk", "payload": {"fields": {"used_percent": 41.5}, "name": "disk", "tags": {"path": "/"}, "timestamp": 1798043590000}, "received": "2026-12-23T16:33:10Z"}
+{"topic": "telegraf/air", "payload": {"fields": {"Quality": "high", "value": 1}, "name": "air", "tags": {}, "timestamp": 1798043590000}, "received": "2026-12-23T16:33:10Z"}
 {"topic": "telegraf/opcua", "payload_text": "not json", "received": "2026-12-23T16:33:10Z"}

@@ -54,7 +54,12 @@ type Server struct {
 	Limit *Limiter
 	// MaxTCP caps open TCP connections (0: 256).
 	MaxTCP int
-	cur    atomic.Pointer[zone]
+	// MaxStale is how long the snapshot is served without word from the control
+	// plane: an address withdrawn meanwhile may be another machine's. 0: forever.
+	MaxStale time.Duration
+	cur      atomic.Pointer[zone]
+	// confirmed is when the control plane last said the snapshot is current (Unix nanoseconds).
+	confirmed atomic.Int64
 }
 
 // Load replaces the snapshot. Records with an unusable ID or address are dropped.
@@ -69,6 +74,13 @@ func (s *Server) Load(snap *Snapshot) {
 		z.hosts[id] = addr.As4()
 	}
 	s.cur.Store(z)
+	s.confirm()
+}
+
+func (s *Server) confirm() { s.confirmed.Store(time.Now().UnixNano()) }
+
+func (s *Server) stale() bool {
+	return s.MaxStale > 0 && time.Since(time.Unix(0, s.confirmed.Load())) > s.MaxStale
 }
 
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
@@ -81,10 +93,13 @@ func (s *Server) Version() string {
 	return ""
 }
 
-// Ready reports whether a snapshot is loaded.
+// Ready reports whether a snapshot is loaded and not too old to serve.
 func (s *Server) Ready() error {
 	if s.cur.Load() == nil {
 		return errors.New("no LAN names loaded yet")
+	}
+	if s.stale() {
+		return fmt.Errorf("no answer from the control plane for %s; not serving old addresses", s.MaxStale)
 	}
 	return nil
 }
@@ -116,6 +131,9 @@ func (s *Server) Answer(packet []byte) []byte {
 	asked := normal(q.Name.String())
 	if z == nil || z.name == "" || q.Class != dnsmessage.ClassINET {
 		return reply(h, &q, dnsmessage.RCodeRefused, false)
+	}
+	if s.stale() {
+		return reply(h, &q, dnsmessage.RCodeServerFailure, false)
 	}
 	b := builder(h, &q, dnsmessage.RCodeSuccess, true)
 	switch {
@@ -273,7 +291,7 @@ func (h *HTTPSource) Fetch(ctx context.Context, knownVersion string) (*Snapshot,
 }
 
 // Sync refreshes srv from src every interval until ctx ends, keeping the last
-// snapshot when a refresh fails.
+// snapshot when a refresh fails (for Server.MaxStale).
 func Sync(ctx context.Context, srv *Server, src Source, interval time.Duration, log *slog.Logger) {
 	for {
 		wait := interval
@@ -287,6 +305,8 @@ func Sync(ctx context.Context, srv *Server, src Source, interval time.Duration, 
 		case snap != nil:
 			srv.Load(snap)
 			log.Info("lan names loaded", "zone", snap.Zone, "names", srv.Len())
+		default:
+			srv.confirm()
 		}
 		select {
 		case <-ctx.Done():

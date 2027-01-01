@@ -194,26 +194,30 @@ export function OrganizationSettingsPage() {
         </p>
       )}
 
-      <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
-        <h2 className="text-lg font-semibold">Danger zone</h2>
-        <Button variant="outline" onClick={onLeave}>
-          Leave organization
-        </Button>
-        {canDelete && (
-          <div>
-            <Button
-              variant="ghost"
-              className="bg-ember text-midnight hover:bg-ember hover:text-midnight"
-              onClick={onDelete}
-            >
-              Delete organization
-            </Button>
-          </div>
-        )}
-        {error && (
-          <p className="text-sm font-medium text-midnight bg-ember rounded-md px-2 py-1">{error}</p>
-        )}
-      </div>
+      {error && (
+        <p className="text-sm font-medium text-midnight bg-ember rounded-md px-2 py-1">{error}</p>
+      )}
+
+      {/* A platform admin who is no member can neither leave nor delete it. */}
+      {orgQuery.data.access !== "platform_admin" && (
+        <div className="space-y-3 rounded-lg border border-border bg-card p-6 shadow-glow">
+          <h2 className="text-lg font-semibold">Danger zone</h2>
+          <Button variant="outline" onClick={onLeave}>
+            Leave organization
+          </Button>
+          {canDelete && (
+            <div>
+              <Button
+                variant="ghost"
+                className="bg-ember text-midnight hover:bg-ember hover:text-midnight"
+                onClick={onDelete}
+              >
+                Delete organization
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

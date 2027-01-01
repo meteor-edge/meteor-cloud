@@ -225,7 +225,8 @@ class HubApp(_Strict):
     title: str = Field(min_length=2, max_length=80)
     summary: str = Field(min_length=10, max_length=200)
     categories: list[str] = Field(min_length=1)
-    version: str = Field(pattern=r"^[0-9][0-9A-Za-z.+_-]*-[0-9]+$")
+    # An install stores it with "+" and a 10 character hash, in 64 characters.
+    version: str = Field(pattern=r"^[0-9][0-9A-Za-z.+_-]*-[0-9]+$", max_length=50)
     maturity: Literal["stable", "beta"] = "beta"
     # Shown in the hub but installed only with another app (the broker, the bridge).
     hidden: bool = False
@@ -304,6 +305,8 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
         problem("show_if goes in a circle")
 
     def check_placeholders(where: str, text: str, *, environment: bool = True) -> None:
+        if environment:
+            text = text.replace("$$", "")  # Compose's own way to write a plain "$"
         for name in _PLACEHOLDER.findall(text):
             if name.startswith(PLATFORM_PREFIX):
                 if name not in PLATFORM_VALUES:

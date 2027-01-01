@@ -127,7 +127,7 @@ func (p *zigbee2MQTT) mapOne(in Input) ([]thing.Message, error) {
 	}
 	var body map[string]any
 	if err := json.Unmarshal(in.Payload, &body); err != nil {
-		if last == "action" {
+		if strings.HasSuffix(rest, "/action") {
 			// A button press again as plain text, for Home Assistant; it was in the reading too.
 			return nil, ErrIgnored
 		}

@@ -36,12 +36,12 @@ async function setLogin(password) {
   try {
     const user = await R.findOne("user", " username = ? ", [USERNAME]);
     if (user) {
-      if (!passwordHash.verify(password, user.password)) {
-        const hash = await passwordHash.generate(password);
-        await R.exec("UPDATE `user` SET password = ? WHERE id = ? ", [hash, user.id]);
-        await initJWTSecret(); // signs out every session
-        console.log("meteorhub: admin password changed, sessions signed out");
-      }
+      const hash = await passwordHash.generate(password);
+      await R.exec("UPDATE `user` SET password = ? WHERE id = ? ", [hash, user.id]);
+      // Signs out every session, also when the account had this password already: it was changed on
+      // the page first, or an earlier run stopped here.
+      await initJWTSecret();
+      console.log("meteorhub: admin password set, sessions signed out");
     } else if ((await R.knex("user").count("id as count").first()).count === 0) {
       const bean = R.dispense("user");
       bean.username = USERNAME;
@@ -55,7 +55,9 @@ async function setLogin(password) {
   } finally {
     await Database.close();
   }
-  fs.writeFileSync(MARKER, bcrypt.hashSync(password, 10), { mode: 0o600 });
+  // All or nothing: a stop in the middle leaves no half marker.
+  fs.writeFileSync(`${MARKER}.new`, bcrypt.hashSync(password, 10), { mode: 0o600, flush: true });
+  fs.renameSync(`${MARKER}.new`, MARKER);
 }
 
 async function main() {

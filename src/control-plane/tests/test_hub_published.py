@@ -10,6 +10,7 @@ import tarfile
 import tomllib
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,9 +20,10 @@ from sqlalchemy.orm import Session
 from app.artifacts.image_digest import DigestResolutionError
 from app.audit.models import AuditEvent
 from app.core.config import get_settings
+from app.deployments.service import DeploymentService
 from app.hub.catalog import CATALOG_DIR, CatalogError
 from app.hub.drafts import slug_of
-from app.hub.models import HubPublishedApp
+from app.hub.models import HubLocalLogin, HubPublishedApp
 from app.hub.publishing import HubPublishing, pin_images
 from app.identity.models import User
 from tests.conftest import auth_header, create_user
@@ -49,7 +51,7 @@ def _admin(client: TestClient, db: Session, email: str = "root@example.com") -> 
     return auth_header(client, email)
 
 
-def _app_folder(tmp_path: Path, slug: str = "my-monitor", version: str = "2.5.13-1") -> Path:
+def _app_folder(tmp_path: Path, slug: str = "my-monitor", version: str = "2.5.13-2") -> Path:
     """A copy of a shipped app under another name."""
     folder = tmp_path / slug
     shutil.copytree(CATALOG_DIR / "uptime-kuma", folder)
@@ -58,7 +60,17 @@ def _app_folder(tmp_path: Path, slug: str = "my-monitor", version: str = "2.5.13
     text = text.replace('slug = "uptime-kuma"', f'slug = "{slug}"').replace(
         'title = "Uptime Kuma"', 'title = "My Monitor"'
     )
-    manifest.write_text(text.replace('version = "2.5.13-1"', f'version = "{version}"'))
+    manifest.write_text(text.replace('version = "2.5.13-2"', f'version = "{version}"'))
+    return folder
+
+
+def _bus_app(tmp_path: Path) -> Path:
+    """An app of one's own that needs the local broker, installed first."""
+    folder = tmp_path / "my-flows"
+    shutil.copytree(CATALOG_DIR / "node-red", folder)
+    manifest = folder / "app.toml"
+    text = manifest.read_text().replace('slug = "node-red"', 'slug = "my-flows"')
+    manifest.write_text(text.replace('user = "nodered"', 'user = "myflows"'))
     return folder
 
 
@@ -130,6 +142,38 @@ def test_new_version_and_remove(client: TestClient, db_session: Session, tmp_pat
     assert client.delete(f"{URL}/uptime-kuma", headers=admin).status_code == 404  # comes with MeteorCloud
 
 
+def test_unlist_and_remove_during_an_install(
+    client: TestClient, db_session: Session, org, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deploying the broker first commits: what a platform admin did by then counts."""
+    organization, headers = org
+    admin = _admin(client, db_session)
+    assert _publish(client, admin, _tar(_bus_app(tmp_path))).status_code == 201
+    row = db_session.scalar(select(HubPublishedApp))
+    device = _device(db_session, organization)
+    deploy = DeploymentService.create_deployment
+
+    def install():
+        return _install(client, organization, headers, device, PASSWORD, slug="my-flows")
+
+    def unlisted_meanwhile(self, **kwargs):
+        result = deploy(self, **kwargs)
+        row.listed = False
+        db_session.commit()
+        return result
+
+    monkeypatch.setattr(DeploymentService, "create_deployment", unlisted_meanwhile)
+    refused = install()
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "hub_app_unlisted", refused.text
+    assert client.get(URL, headers=admin).json()[0]["installed_on"] == 0
+
+    # Removed: a later app with the same broker login gets a new password.
+    login = select(HubLocalLogin.username).where(HubLocalLogin.username.in_(["myflows", "nodered"]))
+    assert set(db_session.scalars(login)) == {"myflows", "nodered"}
+    assert client.delete(f"{URL}/my-flows", headers=admin).status_code == 204
+    assert set(db_session.scalars(login)) == {"nodered"}
+
+
 def _refused(client: TestClient, headers, data: bytes) -> str:
     response = _publish(client, headers, data)
     assert response.status_code == 422, response.text
@@ -161,6 +205,9 @@ def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: 
     link = tarfile.TarInfo("my-monitor/files/link")
     link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
     assert "no links" in _refused(client, admin, _tar(good, extra=[link]))
+    junk = tarfile.TarInfo("my-monitor/__MACOSX/large")
+    junk.size = 20 * 1024 * 1024
+    assert "MB unpacked" in _refused(client, admin, _tar(good, extra=[junk]))
     # Images built with MeteorCloud are for shipped apps only; so is being hidden.
     bridge = tmp_path / "f" / "my-bridge"
     shutil.copytree(CATALOG_DIR / "meteor-bridge", bridge)
@@ -168,6 +215,28 @@ def test_uploads_are_checked(client: TestClient, db_session: Session, tmp_path: 
     manifest.write_text(manifest.read_text().replace('slug = "meteor-bridge"', 'slug = "my-bridge"'))
     message = _refused(client, admin, _tar(bridge))
     assert "built with MeteorCloud" in message and "hidden" in message
+    assert "bridge's identity" in message and "platform values" in message
+    # The broker's password file is not for an uploaded template.
+    logins = _bus_app(tmp_path / "l")
+    (logins / "files" / "settings.js").write_text("// ${hub_passwd}")
+    with (logins / "app.toml").open("a") as manifest_file:
+        manifest_file.write("\ntemplate = true\n")
+    assert "platform values" in _refused(client, admin, _tar(logins))
+    manifest = logins / "app.toml"
+    manifest.write_text(manifest.read_text().replace('"files/settings.js"', '"./files//settings.js"'))
+    assert "platform values" in _refused(client, admin, _tar(logins))
+    # "$$" is a plain "$": no platform value is read.
+    plain = _app_folder(tmp_path / "p")
+    manifest = plain / "app.toml"
+    text = manifest.read_text()
+    service = '[[stack.services]]\nenvironment = { A = "${hub_x}" }\n'
+    manifest.write_text("hidden = true\n" + text.replace("[[stack.services]]\n", service, 1))
+    assert "platform values" in _refused(client, admin, _tar(plain))
+    manifest.write_text(manifest.read_text().replace("${hub_x}", "$${hub_x}"))
+    message = _refused(client, admin, _tar(plain))
+    assert "hidden" in message and "platform values" not in message
+    # An install could not store a longer version.
+    assert "at most 50" in _refused(client, admin, _tar(_app_folder(tmp_path / "v", version="1." * 24 + "1-1")))
     assert "not a .zip or .tar.gz" in _refused(client, admin, b"plain text")
     # The license must be a file of the app, and the texts users read UTF-8.
     leak = _app_folder(tmp_path / "g")
@@ -238,14 +307,14 @@ def test_a_shipped_app_gets_a_new_version_and_goes_back(
     admin = _admin(client, db_session)
     monkeypatch.setattr("app.hub.publishing.resolve_image_digest", lambda image: NEW_DIGEST)
     source = client.get(f"{URL}/uptime-kuma/files", headers=admin).json()
-    assert source["builtin"] is True and source["version"] == "2.5.13-1"
+    assert source["builtin"] is True and source["version"] == "2.5.13-2"
     assert client.get(f"{URL}/uptime-kuma/files", headers=headers).status_code == 403
 
     # The same version again is refused; a new image tag gets its own digest.
     same = client.post(f"{URL}/files", headers=admin, json={"files": source["files"]})
     assert same.status_code == 409
     image = "louislam/uptime-kuma:2.5."
-    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-1": "2.5.14-1", f"{image}13": f"{image}14"})
+    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-2": "2.5.14-1", f"{image}13": f"{image}14"})
     published = client.post(f"{URL}/files", headers=admin, json={"files": files})
     assert published.status_code == 201, published.text
     assert published.json()["builtin"] is True
@@ -258,20 +327,23 @@ def test_a_shipped_app_gets_a_new_version_and_goes_back(
     device = _device(db_session, organization)
     assert _install(client, organization, headers, device, PASSWORD, slug="uptime-kuma").status_code == 201
 
+    # Not a version the admin has not seen.
+    stale = client.delete(f"{URL}/uptime-kuma", headers=admin, params={"version": "2.5.13-9"})
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "hub_app_changed"
     # Removing it goes back to the version that comes with MeteorCloud, also while it is installed.
     assert client.delete(f"{URL}/uptime-kuma", headers=admin).status_code == 204
-    assert client.get(_url(organization, "/apps/uptime-kuma"), headers=headers).json()["version"] == "2.5.13-1"
+    assert client.get(_url(organization, "/apps/uptime-kuma"), headers=headers).json()["version"] == "2.5.13-2"
 
 
 def test_a_shipped_version_that_caught_up_wins(client: TestClient, db_session: Session) -> None:
     admin = _admin(client, db_session)
-    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-1": "2.5.13-2"})
+    files = _edited(client, admin, "uptime-kuma", **{"2.5.13-2": "2.5.13-3"})
     assert client.post(f"{URL}/files", headers=admin, json={"files": files}).status_code == 201
-    assert client.get(f"{URL}/uptime-kuma/files", headers=admin).json()["version"] == "2.5.13-2"
+    assert client.get(f"{URL}/uptime-kuma/files", headers=admin).json()["version"] == "2.5.13-3"
     db_session.scalar(select(HubPublishedApp)).version = "2.5.12-9"  # as if MeteorCloud shipped a newer one since
     db_session.commit()
     source = client.get(f"{URL}/uptime-kuma/files", headers=admin).json()
-    assert source["version"] == "2.5.13-1" and source["builtin"] is True
+    assert source["version"] == "2.5.13-2" and source["builtin"] is True
 
 
 def test_a_new_app_from_the_form(
@@ -289,7 +361,7 @@ def test_a_new_app_from_the_form(
         "device_port": 8088,
         "web_login": False,
         "data_folders": ["/data", "/var/cache/nginx"],
-        "environment": [{"name": "GREETING", "value": 'say "hi" \\ $bye'}],
+        "environment": [{"name": "GREETING", "value": 'say "hi" \\ $bye ${user}'}],
         "memory_mb": 64,
     }
     assert client.post(f"{URL}/draft", headers=headers, json=form).status_code == 403
@@ -321,6 +393,13 @@ def test_digests_belong_to_their_image(monkeypatch: pytest.MonkeyPatch, db_sessi
     assert pinned(text, _unreachable) == text  # a registry only the devices can read
     with pytest.raises(CatalogError, match="not the one of web:2"):
         pinned(text, lambda image: "sha256:" + "cd" * 32)
+    # Written in a way no line can be added to: refused, never published with another image's digest.
+    before = tomllib.loads(text)["stack"]["services"][0]["image_digest"]
+    for same in (text.replace("stack.services", 'stack."services"'), text.replace('"web:2"', '"""\nweb:2"""')):
+        old = SimpleNamespace(stack=SimpleNamespace(services=[SimpleNamespace(image="web:1", image_digest=before)]))
+        with pytest.raises(CatalogError, match="write image_digest"):
+            pin_images(same, tomllib.loads(same), old, lambda image: "sha256:" + "cd" * 32)
+        assert pinned(same, lambda image: NEW_DIGEST) == same
     for wrong in ("[[stack]]\nservices = 1\n", '[stack]\n[[stack.services]]\nimage = "a"\nimage_digest = ["x"]\n'):
         assert pinned(wrong, _unreachable) == wrong  # left to the full check
 
@@ -344,10 +423,10 @@ def test_a_version_of_a_shipped_app_cannot_break_the_hub(client: TestClient, db_
         files = _edited(client, admin, "uptime-kuma", **changes)
         return client.post(f"{URL}/files", headers=admin, json={"files": files})
 
-    circle = publish(**{"2.5.13-1": "2.5.13-1-1", "requires = { ": 'requires = { apps = ["uptime-kuma"], '})
+    circle = publish(**{"2.5.13-2": "2.5.13-2-1", "requires = { ": 'requires = { apps = ["uptime-kuma"], '})
     assert circle.status_code == 422 and "can only require" in circle.json()["error"]["message"]
 
-    assert publish(**{"2.5.13-1": "2.5.13-1-1"}).status_code == 201
+    assert publish(**{"2.5.13-2": "2.5.13-2-1"}).status_code == 201
     device = _device(db_session, organization)
     assert _install(client, organization, headers, device, PASSWORD, slug="uptime-kuma").status_code == 201
     assert client.patch(f"{URL}/uptime-kuma", headers=admin, json={"listed": False}).status_code == 200
@@ -357,9 +436,9 @@ def test_a_version_of_a_shipped_app_cannot_break_the_hub(client: TestClient, db_
     row.version = "2.5.12-9"
     db_session.commit()
     item = client.get(_url(organization, "/installed"), headers=headers).json()[0]
-    assert item["version"] == item["latest_version"] == "2.5.13-1-1"
+    assert item["version"] == item["latest_version"] == "2.5.13-2-1"
     # The next version of one's own is in the hub again, whatever the old one was.
-    assert publish(**{"2.5.13-1": "2.5.13-1-2"}).json()["listed"] is True
+    assert publish(**{"2.5.13-2": "2.5.13-2-2"}).json()["listed"] is True
 
     # A name MeteorCloud took for a helper app since is MeteorCloud's.
     row = db_session.scalar(select(HubPublishedApp))

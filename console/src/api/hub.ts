@@ -91,6 +91,8 @@ export type HubInstall = {
   app: string;
   device_id: string;
   steps: HubInstallStep[];
+  /** The app's web address, when it has one. */
+  url?: string | null;
   warnings: string[];
 };
 
@@ -242,10 +244,12 @@ export function rollbackHubApp(
   organizationId: string,
   deviceId: string,
   slug: string,
+  /** The deployment the user saw: refused when the app got another one since. */
+  deploymentId: string,
 ): Promise<HubRollback> {
   return apiRequest<HubRollback>(`${deviceApp(organizationId, deviceId, slug)}/rollback`, {
-    method: "POST",
     token,
+    body: { deployment_id: deploymentId },
   });
 }
 
@@ -300,8 +304,10 @@ export function setPublishedHubAppListed(
   });
 }
 
-export function removePublishedHubApp(token: string, slug: string): Promise<void> {
-  return apiRequest<void>(`${platformBase}/${encodeURIComponent(slug)}`, {
+/** Removes the version the admin saw, not one that was published since. */
+export function removePublishedHubApp(token: string, slug: string, version: string): Promise<void> {
+  const query = new URLSearchParams({ version });
+  return apiRequest<void>(`${platformBase}/${encodeURIComponent(slug)}?${query}`, {
     token,
     method: "DELETE",
   });

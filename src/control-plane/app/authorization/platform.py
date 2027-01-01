@@ -17,13 +17,14 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.authorization.catalog import SYSTEM_ROLE_BY_KEY
 from app.authorization.models import MembershipStatus, Role
 from app.core.audit_context import current_request_context
+from app.core.database import own_transaction_engine
 from app.identity.models import User
 from app.tenancy.models import Organization, OrganizationMembership
 
@@ -95,19 +96,23 @@ def _record_access(session: Session, *, user_id: uuid.UUID, organization_id: uui
     from app.audit.models import AuditEvent
     from app.audit.service import AuditRecorder
 
-    with Session(bind=session.get_bind()) as own:
-        since = datetime.now(UTC) - ACCESS_AUDIT_EVERY
-        recent = own.scalar(
-            select(AuditEvent.id)
-            .where(
-                AuditEvent.organization_id == organization_id,
-                AuditEvent.actor_user_id == user_id,
-                AuditEvent.action == ACCESS_ACTION,
-                AuditEvent.created_at >= since,
-            )
-            .limit(1)
+    recent = (
+        select(AuditEvent.id)
+        .where(
+            AuditEvent.organization_id == organization_id,
+            AuditEvent.actor_user_id == user_id,
+            AuditEvent.action == ACCESS_ACTION,
+            AuditEvent.created_at >= datetime.now(UTC) - ACCESS_AUDIT_EVERY,
         )
-        if recent is not None:
+        .limit(1)
+    )
+    if session.scalar(recent) is not None:
+        return
+    with Session(bind=own_transaction_engine) as own:
+        # One of several requests at the same time writes the row.
+        lock = func.hashtextextended(f"{ACCESS_ACTION}:{organization_id}:{user_id}", 0)
+        own.execute(select(func.pg_advisory_xact_lock(lock)))
+        if own.scalar(recent) is not None:
             return
         AuditRecorder(own).record(
             actor=own.get(User, user_id),
