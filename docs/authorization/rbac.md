@@ -130,6 +130,8 @@ Stored as `resource` + `action` columns; id is derived.
 | `device_type.update` | Update device types | Edit device types. |
 | `device_type.delete` | Delete device types | Delete device types. |
 | `device_type.host_access` | Set stack host access | Choose what stacks may use of a device type's devices: device files, host paths, host network, privileged. Changing `capabilities.stack` needs it. |
+| `hub.read` | View MeteorHub | Browse the ready-made apps of MeteorHub and where they run. See [MeteorHub](../fleet/meteorhub.md). |
+| `hub.install` | Install MeteorHub apps | Install ready-made apps from MeteorHub on devices. Also needs the right to create deployments. |
 | `artifact.read` | View artifacts | List and download artifacts. |
 | `artifact.create` | Upload artifacts | Upload new artifact versions. |
 | `artifact.update` | Update artifacts | Edit artifact metadata. |
@@ -205,6 +207,8 @@ System roles: `organization_id IS NULL`, `is_system = true`, immutable via API.
 | device_type.update | ✓ | ✓ | | ✓ | |
 | device_type.delete | ✓ | ✓ | | ✓ | |
 | device_type.host_access | ✓ | ✓ | | | |
+| hub.read | ✓ | ✓ | ✓ | ✓ | ✓ |
+| hub.install | ✓ | ✓ | ✓ | ✓ | |
 | artifact.read | ✓ | ✓ | ✓ | ✓ | ✓ |
 | artifact.create | ✓ | ✓ | | ✓ | |
 | artifact.update | ✓ | ✓ | | ✓ | |

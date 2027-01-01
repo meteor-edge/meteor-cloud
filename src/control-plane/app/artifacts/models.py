@@ -117,6 +117,10 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # MeteorHub: the catalog app and its catalog version this stack was rendered from
+    # (app/hub/). Such artifacts are hidden from the Artifacts list; the hub manages them.
+    hub_app: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    hub_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # OS images only: listed and downloadable without login (GET /api/v1/os-images), for Meteor Imager.
     published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa_false())
 
@@ -161,6 +165,12 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         Index("ix_artifacts_storage_key", "storage_key"),
         Index("ix_artifacts_organization_id", "organization_id"),
         Index("ix_artifacts_org_kind", "organization_id", "kind"),
+        Index(
+            "ix_artifacts_org_hub_app",
+            "organization_id",
+            "hub_app",
+            postgresql_where=text("hub_app IS NOT NULL"),
+        ),
     )
 
     @property

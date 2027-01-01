@@ -1080,6 +1080,7 @@ class ArtifactService:
                 Artifact.kind == ArtifactKind.DOCKER_COMPOSE,
                 func.lower(Artifact.name) == name.lower(),
                 Artifact.spec["services"].isnot(None),
+                Artifact.hub_app.is_(None),
             )
             .order_by(Artifact.created_at.desc())
             .limit(1)
@@ -1096,6 +1097,7 @@ class ArtifactService:
                 Artifact.organization_id == pusher.organization_id,
                 Artifact.kind == ArtifactKind.DOCKER_COMPOSE,
                 Artifact.spec["services"].isnot(None),
+                Artifact.hub_app.is_(None),
             )
             .order_by(func.lower(Artifact.name), Artifact.created_at.desc())
         ).all()
