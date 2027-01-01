@@ -24,6 +24,8 @@ class DeploySummary(BaseModel):
     kind: WorkloadKind
     # When that Deploy was made: the device page lists its software newest Deploy first.
     deployed_at: datetime | None = None
+    # The MeteorHub app it is an install of.
+    hub_app: str | None = None
 
 
 class NewerVersion(BaseModel):

@@ -178,11 +178,7 @@ def _prepare(ctx: ToolContext, request: dict[str, Any], devices: list[Any]) -> _
     # The others are skipped, whatever their settings.
     able = [device for device in _able(ctx, artifact.kind, devices) if _made_for(artifact, device)]
     names = {device.id: device.name for device in able}
-    in_use = [
-        item
-        for item in service.settings_in_use(**ctx.who, artifact_id=artifact.id, devices=devices)
-        if item.device_id in names
-    ]
+    in_use = service.settings_in_use(**ctx.who, artifact_id=artifact.id, devices=able)
     twice = sorted(names[id_] for id_, count in Counter(item.device_id for item in in_use).items() if count > 1)
     if twice:
         raise ConflictError(

@@ -150,10 +150,11 @@ class NativeDeploymentProvider:
         if deployment is None:
             raise NotFoundError("deployment_not_found", "Deployment was not found.")
 
+        chosen = None if device_ids is None else set(device_ids)
         failed_rows = [
             row
             for row in self.deployments.list_devices(deployment_id=deployment.id)
-            if row.status == DeploymentDeviceStatus.FAILED.value and (device_ids is None or row.device_id in device_ids)
+            if row.status == DeploymentDeviceStatus.FAILED.value and (chosen is None or row.device_id in chosen)
         ]
         if not failed_rows:
             raise AppError(

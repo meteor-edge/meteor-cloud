@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 
 import { listDeviceGroupApps, type GroupApp } from "@/api/fleet";
 import { listHubApps } from "@/api/hub";
-import { deploymentPath } from "@/components/deployments/deployLinks";
+import { deploymentPath, deployPath } from "@/components/deployments/deployLinks";
 import { HealthBadge } from "@/components/fleet/StatusBadge";
 import { LoadingRow } from "@/components/ui/loading";
 import { RefreshButton } from "@/components/ui/refresh-button";
@@ -44,11 +44,13 @@ export function DeviceGroupApps({
   organizationId,
   groupId,
   deviceCount,
+  canDeploy,
 }: {
   token: string;
   organizationId: string;
   groupId: string;
   deviceCount: number;
+  canDeploy: boolean;
 }) {
   const appsQuery = useQuery({
     queryKey: ["device-group-apps", organizationId, groupId, token],
@@ -85,19 +87,37 @@ export function DeviceGroupApps({
             {!appsQuery.isLoading && apps.length === 0 && (
               <tr>
                 <td className="px-4 py-6 text-center text-muted-foreground" colSpan={5}>
-                  {appsQuery.isError
-                    ? "Could not load the apps."
-                    : "No apps on the devices of this group yet."}
+                  {appsQuery.isError ? (
+                    "Could not load the apps."
+                  ) : deviceCount === 0 ? (
+                    "No devices in this group yet. Add some, then deploy apps to the group."
+                  ) : (
+                    <>
+                      No apps on the devices of this group yet.
+                      {canDeploy && (
+                        <>
+                          {" "}
+                          <Link
+                            to={deployPath(organizationId, {})}
+                            className="text-link hover:underline"
+                          >
+                            Deploy an app
+                          </Link>{" "}
+                          and choose this group as its target.
+                        </>
+                      )}
+                    </>
+                  )}
                 </td>
               </tr>
             )}
             {apps.map((app) => (
               <tr key={app.workload_key} className="border-b border-border last:border-0">
-                <td className="px-4 py-3 font-medium">
+                <td className="max-w-[18rem] px-4 py-3 font-medium">
                   <Link
                     to={deploymentPath(organizationId, app.deployment_id)}
-                    className="text-link hover:underline"
-                    title="Open its Deploy"
+                    className="block truncate text-link hover:underline"
+                    title={titles.get(app.workload_key) ?? app.workload_key}
                   >
                     {titles.get(app.workload_key) ?? app.workload_key}
                   </Link>
