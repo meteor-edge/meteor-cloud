@@ -162,6 +162,62 @@ jobs:
       - name: Check images
         run: python3 scripts/hub/check-images.py
 
+  hub-e2e:
+    name: MeteorHub end to end (Docker, simulated Modbus device)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/control-plane
+    env:
+      DATABASE_URL: postgresql+psycopg://edge:edge@localhost:5432/edge_platform_test
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: edge
+          POSTGRES_PASSWORD: edge
+          POSTGRES_DB: edge_platform_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U edge -d edge_platform_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: src/control-plane/pyproject.toml
+      - uses: docker/setup-buildx-action@v4
+      - name: Build MeteorHub Bridge
+        uses: docker/build-push-action@v7
+        with:
+          context: src/device-plane/bridge
+          tags: meteorcloud-test/meteor-bridge:e2e
+          load: true
+          push: false
+          cache-from: type=gha,scope=meteor-bridge
+      - name: Build ThingsBoard gateway (MeteorHub)
+        uses: docker/build-push-action@v7
+        with:
+          context: src/device-plane/hub-images/tb-gateway
+          tags: meteorcloud-test/hub-tb-gateway:e2e
+          load: true
+          push: false
+          cache-from: type=gha,scope=hub-tb-gateway
+      - name: Install dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Install the app, run the device's stacks, check the data
+        env:
+          HUB_E2E: "1"
+          HUB_E2E_LOGS: "1"
+        run: python -m pytest -q -s tests/test_hub_e2e.py
+
   sdk:
     name: Python SDK (pytest against the data API)
     runs-on: ubuntu-latest

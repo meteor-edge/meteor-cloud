@@ -35,6 +35,10 @@ All under `/api/v1/organizations/{org}/hub`:
 
 Reading needs `hub.read`. Installing needs `hub.install` and `deployment.create` ([permissions](../authorization/rbac.md)). Each install is in the audit log as `hub.install`.
 
+## Testing without hardware
+
+`make hub-e2e` (CI job `hub-e2e`) installs the ThingsBoard gateway through the API and runs the three stacks the device gets on Docker, next to a simulated Modbus device and a stand-in data API. It passes when the machine's values arrive on `things.modbus.<machine>` ([details](../../tests/hub-e2e/README.md)).
+
 ## Images built with MeteorCloud
 
 The bridge and our ThingsBoard gateway image (`hub-tb-gateway`) come with each platform release, not from the catalog. Set `HUB_PLATFORM_IMAGE_TAG` to the release your devices pull; while it is empty, apps that use these images cannot be installed, and `HUB_PLATFORM_IMAGE_PREFIX` when you mirror them ([variables](../development.md)).
