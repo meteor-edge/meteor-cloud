@@ -99,6 +99,18 @@ func TestTheOperatorsJournalLimitsStay(t *testing.T) {
 	if _, err := call(t, h, "storage.cap_journal", nil); err != nil || len(*calls) != 0 {
 		t.Errorf("ran %v, %v", *calls, err)
 	}
+
+	// Limits that came after ours replace them.
+	if err := os.Mkdir(h.JournalConfDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ours := touch(t, filepath.Join(h.JournalConfDir, journalConf))
+	if _, err := call(t, h, "storage.cap_journal", nil); err != nil || len(*calls) != 1 {
+		t.Errorf("ran %v, %v", *calls, err)
+	}
+	if _, err := os.Stat(ours); !os.IsNotExist(err) {
+		t.Errorf("our drop-in is still there: %v", err)
+	}
 }
 
 func TestImageRemoveKeepsWhatIsInUse(t *testing.T) {
