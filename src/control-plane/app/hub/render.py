@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.artifacts.kinds import DockerComposeSpec
+from app.artifacts.kinds import DockerComposeSpec, check_devices
 from app.artifacts.stack_bundles import manifest
 from app.artifacts.stacks import compose_document, to_yaml
 from app.hub.catalog import LOCAL_BUS_NETWORK, PLATFORM_PREFIX, FormField, HubApp, Variant, app_folder
@@ -267,7 +267,17 @@ def render(
     services: list[dict[str, Any]] = []
     secret_env: set[str] = set()
     for service in app.stack.services:
-        item = service.model_dump(exclude_none=True, exclude={"platform_image", "secret_env"})
+        item = service.model_dump(exclude_none=True, exclude={"platform_image", "secret_env", "host_devices"})
+        for host_device in service.host_devices:
+            path = values.get(host_device.field)
+            if path:
+                # The app finds the stick at its own name (/dev/zigbee), whatever its path on the device.
+                entry = f"{path}:{host_device.target}"
+                try:
+                    check_devices([entry])
+                except ValueError as exc:
+                    raise FormError(host_device.field, "is not a device path such as /dev/ttyUSB0") from exc
+                item["devices"] = [*item.get("devices", []), entry]
         if service.platform_image:
             item["image"] = platform_image(service.image)
             item.pop("image_digest", None)

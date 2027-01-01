@@ -21,7 +21,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.applications.models import Application
-from app.artifacts.kinds import ArtifactKind, ArtifactSource, validate_artifact_spec
+from app.artifacts.kinds import ArtifactKind, ArtifactSource, stack_host_needs, validate_artifact_spec
 from app.artifacts.models import Artifact
 from app.artifacts.service import build_storage_key
 from app.artifacts.stack_bundles import BUNDLE_CONTENT_TYPE, BUNDLE_FILE_NAME, build_bundle
@@ -437,8 +437,14 @@ class HubService:
             except FormError as exc:
                 raise ValidationAppError("hub_form_invalid", str(exc)) from exc
             rendered.append((item, stack))
-        for item, _ in rendered:
+        for item, stack in rendered:
             self._check_workload_free(device, item)
+            needs = stack_host_needs(stack.spec)
+            if needs:
+                # A USB stick: the device type must allow it, checked before anything is ordered.
+                mismatch = self.deployments._host_access_mismatch(device, needs)
+                if mismatch is not None:
+                    raise ValidationAppError("hub_host_access", mismatch)
 
         if any(item.stack.meteorcloud for item in order):
             self._ensure_bridge_application(actor, organization_id)

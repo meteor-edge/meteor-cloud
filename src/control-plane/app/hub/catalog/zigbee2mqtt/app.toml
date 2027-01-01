@@ -1,0 +1,80 @@
+schema = 1
+slug = "zigbee2mqtt"
+title = "Zigbee2MQTT"
+summary = "Pair Zigbee sensors, plugs and lights with a USB Zigbee stick and send their readings to MeteorCloud."
+categories = ["connectivity", "wireless", "home"]
+version = "2.14.4-1"
+maturity = "beta"
+license = { spdx = "GPL-3.0", file = "LICENSE.md", notes = "Runs the official image unmodified, in its own container. Source: https://github.com/Koenkk/zigbee2mqtt" }
+homepage = "https://www.zigbee2mqtt.io/"
+architectures = ["amd64", "arm64", "armv7"]
+requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 256, disk_mb = 300 }
+local_bus = { user = "z2m", password_env = "ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD", acl = ["topic readwrite zigbee2mqtt/#"] }
+data = { profile = "zigbee2mqtt" }
+web = { service = "zigbee2mqtt", port = 8080, label = "Open Zigbee2MQTT", login = "app" }
+upstream = { registry = "docker.io", repository = "koenkk/zigbee2mqtt", tag_pattern = '^\d+\.\d+\.\d+$', track = "minor", notes = "https://github.com/Koenkk/zigbee2mqtt/releases" }
+
+[[form]]
+name = "serial_port"
+label = "Zigbee stick"
+help = "The stick's path on the device. Use /dev/serial/by-id/… (run ls /dev/serial/by-id on the device) so it stays the same after a restart."
+type = "string"
+required = true
+default = "/dev/ttyUSB0"
+max_length = 200
+pattern = '^/dev/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'
+
+[[form]]
+name = "adapter"
+label = "Kind of stick"
+help = "Texas Instruments sticks (CC2652, CC2531) are zstack, Silicon Labs (EFR32) are ember, ConBee and RaspBee are deconz."
+type = "select"
+default = "zstack"
+options = [
+  { value = "zstack", label = "zstack (Texas Instruments)" },
+  { value = "ember", label = "ember (Silicon Labs)" },
+  { value = "deconz", label = "deconz (ConBee, RaspBee)" },
+  { value = "zigate", label = "zigate" },
+  { value = "zboss", label = "zboss (Nordic)" },
+]
+
+[[form]]
+name = "web_password"
+label = "Web page password"
+help = "Zigbee2MQTT asks for it when you open its web page, where you pair devices."
+type = "password"
+required = true
+max_length = 128
+
+[stack]
+local_bus = true
+health_check = { timeout_seconds = 180, stable_seconds = 30, rollback = true }
+
+# The official image, unmodified (GPL-3.0). It is configured only by environment, so
+# no configuration file of ours goes into its data folder.
+[[stack.services]]
+name = "zigbee2mqtt"
+image = "koenkk/zigbee2mqtt:2.14.4"
+image_digest = "sha256:c8148d9f81561af71078b4d74515911748366c32ca6e8a722923b6d2e53ec76a"
+networks = ["meteor-local", "default"]
+ports = ["8080:8080"]
+volumes = ["zigbee2mqtt-data:/app/data"]
+host_devices = [{ field = "serial_port", target = "/dev/zigbee" }]
+secret_env = ["ZIGBEE2MQTT_CONFIG_MQTT_PASSWORD", "WEB_PASSWORD"]
+resources = { memory_mb = 256 }
+
+[stack.services.environment]
+TZ = "UTC"
+Z2M_ONBOARD_NO_SERVER = "1"
+ZIGBEE2MQTT_CONFIG_MQTT_SERVER = "mqtt://mosquitto:1883"
+ZIGBEE2MQTT_CONFIG_MQTT_USER = "z2m"
+ZIGBEE2MQTT_CONFIG_MQTT_CLIENT_ID = "z2m"
+ZIGBEE2MQTT_CONFIG_MQTT_BASE_TOPIC = "zigbee2mqtt"
+ZIGBEE2MQTT_CONFIG_SERIAL_PORT = "/dev/zigbee"
+ZIGBEE2MQTT_CONFIG_SERIAL_ADAPTER = "${adapter}"
+ZIGBEE2MQTT_CONFIG_FRONTEND_ENABLED = "true"
+ZIGBEE2MQTT_CONFIG_FRONTEND_PORT = "8080"
+ZIGBEE2MQTT_CONFIG_FRONTEND_AUTH_TOKEN = "${WEB_PASSWORD}"
+ZIGBEE2MQTT_CONFIG_ADVANCED_OUTPUT = "json"
+ZIGBEE2MQTT_CONFIG_AVAILABILITY_ENABLED = "true"
+ZIGBEE2MQTT_CONFIG_HOMEASSISTANT_ENABLED = "false"

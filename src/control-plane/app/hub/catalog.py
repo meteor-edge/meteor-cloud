@@ -159,12 +159,21 @@ class BundleEntry(_Strict):
     show_if: dict[str, str] = Field(default_factory=dict)
 
 
+class HostDevice(_Strict):
+    """A host device (a USB stick) whose path the user gives in a form field."""
+
+    field: str
+    # Where the app finds it in its container, e.g. /dev/zigbee.
+    target: str = Field(pattern=r"^/dev/[A-Za-z0-9._/-]+$")
+
+
 class HubService(StackService):
     """A stack builder service plus ``platform_image``: an image built with MeteorCloud
     itself (the bridge), whose tag and digest come from the platform, not the catalog."""
 
     platform_image: bool = False
     secret_env: list[str] = Field(default_factory=list)
+    host_devices: list[HostDevice] = Field(default_factory=list, max_length=4)
 
 
 class Stack(_Strict):
@@ -291,6 +300,12 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
             problem(f"{service.name}: Redis must be 7.2 (or use Valkey)")
         if LOCAL_BUS_NETWORK in service.networks and not app.stack.local_bus:
             problem(f"{service.name}: joins {LOCAL_BUS_NETWORK} but stack.local_bus is off")
+        for host_device in service.host_devices:
+            field = fields.get(host_device.field)
+            if field is None or field.type != "string" or not (field.pattern or "").startswith("^/dev/"):
+                problem(
+                    f"{service.name}: host device field {host_device.field} needs a string field with a ^/dev/ pattern"
+                )
         for env in service.secret_env:
             secret_envs.add(env)
             if env in service.environment:

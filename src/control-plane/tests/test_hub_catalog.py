@@ -24,7 +24,7 @@ from app.hub.render import (
 )
 
 APPS = catalog()
-PASSWORDS = {user: f"{user}-password" for user in ("bridge", "tbgw")}
+PASSWORDS = {app.local_bus.user: f"{app.local_bus.user}-password" for app in APPS.values() if app.local_bus}
 
 
 def _image(name: str) -> str:
@@ -47,7 +47,7 @@ def _render(slug: str, values: dict | None = None):
 
 
 def test_initial_apps_are_in_the_catalog() -> None:
-    assert {"mosquitto", "meteor-bridge", "thingsboard-gateway"} <= set(APPS)
+    assert {"mosquitto", "meteor-bridge", "thingsboard-gateway", "zigbee2mqtt", "zwave-js-ui"} <= set(APPS)
 
 
 @pytest.mark.parametrize("slug", sorted(APPS))
@@ -117,7 +117,7 @@ def test_broker_gets_every_apps_login_and_acl() -> None:
     assert "user tbgw\ntopic readwrite v1/#" in acl
     assert "user bridge\ntopic read #" in acl
     passwd = rendered.files["passwd"].decode().splitlines()
-    assert sorted(line.split(":")[0] for line in passwd) == ["bridge", "tbgw"]
+    assert sorted(line.split(":")[0] for line in passwd) == sorted(PASSWORDS)
     for line in passwd:
         assert "-password" not in line
 
@@ -134,7 +134,7 @@ def test_mosquitto_password_hash_format() -> None:
 def test_bridge_is_bound_and_reads_every_profile() -> None:
     rendered = _render("meteor-bridge")
     assert rendered.spec["meteorcloud"] == {"application": "hub-bridge"}
-    assert 'BRIDGE_PROFILES: "thingsboard-gateway"' in rendered.compose
+    assert 'BRIDGE_PROFILES: "thingsboard-gateway,zigbee2mqtt,zwave-js-ui"' in rendered.compose
     with pytest.raises(ValueError):
         render(APPS["meteor-bridge"], {}, platform=platform_values(APPS, PASSWORDS), platform_image=_image,
                local_bus_password="x")
@@ -193,6 +193,13 @@ def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
             ),
             "Redis",
         ),
+        # A stick path must come from a form field that only takes /dev paths.
+        ("zigbee2mqtt", lambda t: t.replace('field = "serial_port"', 'field = "adapter"'), "host device field"),
+        (
+            "zigbee2mqtt",
+            lambda t: t.replace("pattern = '^/dev/", "pattern = '^/"),
+            "host device field",
+        ),
     ],
 )
 def test_catalog_check_refuses_broken_apps(tmp_path: Path, slug: str, edit, problem: str) -> None:
@@ -232,3 +239,27 @@ def test_local_bus_is_content_and_left_out_when_off() -> None:
     assert "local_bus" in CONTENT_FIELDS  # a Deploy cannot turn it on or off
     assert "local_bus" not in validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, {"project_name": "x"})
     assert validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, {"project_name": "x", "local_bus": True})["local_bus"]
+
+
+@pytest.mark.parametrize(("slug", "target"), [("zigbee2mqtt", "/dev/zigbee"), ("zwave-js-ui", "/dev/zwave")])
+def test_stick_path_from_the_form_becomes_a_device(slug: str, target: str) -> None:
+    rendered = _render(slug, {"serial_port": "/dev/ttyACM1", "web_password": "secret-1"})
+    (service,) = rendered.spec["services"]
+    assert service["devices"] == [f"/dev/ttyACM1:{target}"]
+    assert "host_devices" not in service
+    # Passwords go to Deploy secrets only: the compose file names them, never holds them.
+    assert rendered.secrets["WEB_PASSWORD"] == "secret-1" and "secret-1" not in rendered.compose
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "/dev/../etc/shadow", "/dev/tty:/dev/mem", "/dev/a b", "dev/ttyUSB0"])
+def test_stick_path_must_be_a_device(path: str) -> None:
+    with pytest.raises(FormError) as caught:
+        _render("zigbee2mqtt", {"serial_port": path, "web_password": "secret-1"})
+    assert caught.value.field == "serial_port"
+
+
+def test_web_password_is_required_for_stick_apps() -> None:
+    for slug in ("zigbee2mqtt", "zwave-js-ui"):
+        with pytest.raises(FormError) as caught:
+            _render(slug, {"serial_port": "/dev/ttyACM0"})
+        assert caught.value.field == "web_password"
