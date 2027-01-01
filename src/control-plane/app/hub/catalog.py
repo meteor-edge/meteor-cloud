@@ -19,7 +19,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from app.artifacts.kinds import HealthCheck, StackService
+from app.artifacts.kinds import HealthCheck, StackService, docker_host_ports
 
 CATALOG_DIR = Path(__file__).parent / "catalog"
 SCHEMA = 1
@@ -308,6 +308,12 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
             problem(f"web.service {app.web.service} is not a service")
         if app.web.login == "none" and not app.web.default_off:
             problem("a web address without a login must be off by default")
+        web_service = services.get(app.web.service)
+        if web_service is not None and not any(
+            binding.port == app.web.port and binding.protocol == "tcp" and not binding.loopback_only
+            for binding in docker_host_ports({"ports": web_service.ports})
+        ):
+            problem(f"web.port {app.web.port} is not a device port that {app.web.service} publishes")
     if app.data is not None and "meteor-bridge" not in app.requires.apps:
         problem("data needs the meteor-bridge app in requires.apps")
     for entry in app.stack.bundle:

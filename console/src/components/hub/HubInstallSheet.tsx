@@ -98,6 +98,13 @@ export function HubInstallSheet({
   );
   const [problem, setProblem] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  // A web address for the app's page: on by default for apps with their own login.
+  const [web, setWeb] = useState(() =>
+    installed ? Boolean(installed.url) : Boolean(app.web && !app.web.default_off),
+  );
+  const [hostname, setHostname] = useState(() =>
+    installed?.url ? installed.url.replace(/^https?:\/\//, "") : "",
+  );
 
   const devices = useQuery({
     queryKey: ["devices", organizationId, "hub-install", search, token],
@@ -118,7 +125,14 @@ export function HubInstallSheet({
   const device = fit.data?.devices[0];
   const mutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) =>
-      installHubApp(token, organizationId, app.slug, deviceId, payload),
+      installHubApp(
+        token,
+        organizationId,
+        app.slug,
+        deviceId,
+        payload,
+        app.web ? { enabled: web, hostname: web ? hostname : undefined } : undefined,
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
     },
@@ -208,6 +222,12 @@ export function HubInstallSheet({
                 {device.reason}
               </p>
             )}
+            {device?.can_install && device.variant && app.variants.length > 1 && (
+              <p className="text-sm text-muted-foreground">
+                {device.device_name} gets the <span className="font-medium">{device.variant}</span>{" "}
+                build.
+              </p>
+            )}
             {device?.installed_version && !installed && (
               <p className="text-sm text-muted-foreground">
                 {device.device_name} runs version {device.installed_version}. Installing again
@@ -221,6 +241,39 @@ export function HubInstallSheet({
             )}
 
             <HubFormFields form={app.form} values={values} onChange={setValues} kept={kept} />
+
+            {app.web && (
+              <div className="space-y-2 rounded-md border border-border p-3">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={web}
+                    onChange={(event) => setWeb(event.target.checked)}
+                  />
+                  Give it a web address
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  {app.web.label} from anywhere, over the device's secure tunnel.{" "}
+                  {app.web.login === "app"
+                    ? "The app asks for its own login."
+                    : "The page has no login of its own: anyone with the address can open it."}
+                  {installed?.url && !web
+                    ? " The current address stays; remove it on the Endpoints page."
+                    : ""}
+                </p>
+                {web && (
+                  <div className="space-y-1">
+                    <Label htmlFor="hub-web-hostname">Address (optional)</Label>
+                    <Input
+                      id="hub-web-hostname"
+                      value={hostname}
+                      placeholder="Suggested: the app's name and the device's public ID"
+                      onChange={(event) => setHostname(event.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             {error && (
               <p

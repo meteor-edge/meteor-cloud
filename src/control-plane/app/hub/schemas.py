@@ -76,6 +76,11 @@ class HubInstallRequest(BaseModel):
     device_id: uuid.UUID
     # The install form (HubAppDetail.form): field name -> value.
     values: dict[str, Any] = Field(default_factory=dict)
+    # A web address for the app's page (apps with ``web``). None: on unless the app has it off by
+    # default, or as it is when the app already has one. False never removes an existing address.
+    web: bool | None = None
+    # The address to use, e.g. "home-k7m2x.example.com"; empty: the current one, else the suggested one.
+    web_hostname: str | None = Field(default=None, max_length=255)
 
 
 class HubInstallStep(BaseModel):
@@ -107,6 +112,8 @@ class HubInstalledApp(BaseModel):
     deployment_id: uuid.UUID
     sync_status: str
     variant: str | None = None
+    # The app's web address (https://...), when it has one.
+    url: str | None = None
 
 
 class HubInstalledDetail(BaseModel):
@@ -121,6 +128,8 @@ class HubInstalledDetail(BaseModel):
     values: dict[str, Any]
     # Password fields with a value on the device; left empty in a new install, they keep it.
     passwords_set: list[str]
+    # The app's web address (https://...), when it has one.
+    url: str | None = None
 
 
 class HubUninstallRequest(BaseModel):

@@ -54,6 +54,8 @@ def install(
         slug=slug,
         device_id=payload.device_id,
         values=payload.values,
+        web=payload.web,
+        web_hostname=payload.web_hostname,
     )
 
 

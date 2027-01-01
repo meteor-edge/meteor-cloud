@@ -97,6 +97,23 @@ export function HubAppPage() {
               </dd>
             </div>
             <div>
+              <dt className="text-muted-foreground">Web page</dt>
+              <dd>
+                {detail.web
+                  ? `${detail.web.label}, with a web address${detail.web.default_off ? " if you ask for one" : ""}`
+                  : "None"}
+              </dd>
+            </div>
+            {detail.variants.length > 1 && (
+              <div>
+                <dt className="text-muted-foreground">Builds</dt>
+                <dd>
+                  One per device type ({detail.variants.join(", ")}). Each device gets the build
+                  that fits it.
+                </dd>
+              </div>
+            )}
+            <div>
               <dt className="text-muted-foreground">License</dt>
               <dd>
                 <button

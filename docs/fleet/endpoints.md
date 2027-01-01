@@ -56,6 +56,8 @@ endpoint keeps its hostname with a "This app is not running" page (HTTP 503), no
 endpoints (no workload or Deploy) are `ready` when the device’s WireGuard
 session is active, otherwise `offline`.
 
+MeteorHub apps with a web page get theirs at install ([MeteorHub](meteorhub.md)).
+
 Optional on Deploy create, for `docker` or `docker_compose` artifacts (a `systemd` unit returns
 `422 endpoint_requires_container` because it declares no port. Publish a systemd app by hand
 from the device's endpoints panel if it serves HTTP). Every device that installs the app, or
