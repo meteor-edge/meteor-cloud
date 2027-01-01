@@ -11,6 +11,8 @@ import json
 import os
 import subprocess
 import time
+import urllib.error
+import urllib.request
 import uuid
 import zipfile
 from pathlib import Path
@@ -25,7 +27,7 @@ from app.core.config import get_settings
 from app.deployments.models import Deployment
 from app.deployments.secrets import DeploymentSecrets
 from app.devices.models import Device
-from app.hub.catalog import CATALOG_DIR
+from app.hub.catalog import CATALOG_DIR, catalog
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.storage import InMemoryObjectStorage
 
@@ -33,6 +35,8 @@ pytestmark = pytest.mark.skipif(os.environ.get("HUB_E2E") != "1", reason="needs 
 
 ASSETS = Path(__file__).resolve().parents[3] / "tests" / "hub-e2e"
 PYTHON = "python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e"
+# The OPC UA PLC simulator (MIT, test only).
+OPC_PLC = "mcr.microsoft.com/iotedge/opc-plc@sha256:a06cd75498679c8b9d7e3ecfdabe9f62c7f142c848027adbdd5123439b45d495"
 NETWORK = "meteor-local"
 TOKEN_PATH = "/run/secrets/meteorcloud-token"  # the agent's runtime.TokenMountPath
 CAPS = {
@@ -97,12 +101,16 @@ def device_host(tmp_path: Path):
         clean()
         raise
     yield projects, out / "messages.jsonl", start
+    if os.environ.get("HUB_E2E_LOGS"):
+        # Both streams: Telegraf and others log to stderr.
+        for container in extra:
+            logs = docker("logs", "--tail", "40", container, check=False)
+            print(f"--- {container}\n{logs.stdout}{logs.stderr}")
+        for name, folder in projects:
+            state = docker("compose", "-p", name, "ps", "-a", cwd=folder, check=False)
+            logs = docker("compose", "-p", name, "logs", "--no-color", "--tail", "80", cwd=folder, check=False)
+            print(f"--- {name}\n{state.stdout}{state.stderr}{logs.stdout}{logs.stderr}")
     for name, folder in reversed(projects):
-        if os.environ.get("HUB_E2E_LOGS"):
-            for container in extra:
-                print(docker("logs", "--tail", "40", container, check=False).stdout)
-        if os.environ.get("HUB_E2E_LOGS"):
-            print(docker("compose", "-p", name, "logs", "--no-color", "--tail", "80", cwd=folder, check=False).stdout)
         docker("compose", "-p", name, "down", "-v", "--remove-orphans", cwd=folder, check=False)
     clean()
 
@@ -128,7 +136,8 @@ def _install_and_run(client, db_session, object_storage, projects, tmp_path, mon
     )
     assert response.status_code == 201, response.text
     steps = response.json()["steps"]
-    assert [step["app"] for step in steps] == ["mosquitto", "meteor-bridge", slug]
+    required = ["mosquitto", "meteor-bridge"] if catalog()[slug].requires.apps else []
+    assert [step["app"] for step in steps] == [*required, slug]
 
     secrets = DeploymentSecrets(db_session, settings)
     token = tmp_path / "token"
@@ -246,3 +255,65 @@ def test_lorawan_sensor_values_reach_meteorcloud(
         ).stdout.strip()
         time.sleep(2)
     assert health == "healthy"
+
+
+def test_opcua_values_reach_meteorcloud(
+    client: TestClient,
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    device_host,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Telegraf from MeteorHub reading a simulated OPC UA PLC."""
+    projects, messages_file, start = device_host
+    start("opcplc", "--network-alias", "opcplc", OPC_PLC, "--pn=50000", "--autoaccept", "--unsecuretransport")
+    sample = json.loads((CATALOG_DIR / "telegraf" / "test" / "sample-config.json").read_text())
+    sample |= {"system": "off", "history": "off"}
+    _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, "telegraf", sample)
+
+    # The machine's stream: things.opcua.<name>, one value per node of the form.
+    telemetry = _telemetry(messages_file, "things.opcua.press-7-d62b4951")
+    assert telemetry, "no OPC UA readings arrived at the data API"
+    names: set[str] = set()
+    for message in telemetry:
+        assert message["data"]["thing"]["key"] == "opcua:Press 7"
+        names |= set(message["data"]["values"])
+    assert {"step_up", "alternating", "random"} <= names
+
+
+def test_frigate_signs_in_with_the_install_forms_password(
+    client: TestClient,
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    device_host,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Frigate from MeteorHub (no camera reachable): its admin login is the form's password."""
+    projects, _, _ = device_host
+    sample = json.loads((CATALOG_DIR / "frigate" / "test" / "sample-config.json").read_text())
+    _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, "frigate", sample)
+
+    def login(password: str) -> int:
+        request = urllib.request.Request(
+            "http://127.0.0.1:8971/api/login",
+            data=json.dumps({"user": "admin", "password": password}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status
+        except urllib.error.HTTPError as err:
+            return err.code
+        except OSError:
+            return 0
+
+    # Frigate starts with a random password; files/meteor_owner.py sets the form's.
+    deadline = time.monotonic() + 420
+    status = 0
+    while time.monotonic() < deadline and status != 200:
+        status = login(sample["web_password"])
+        time.sleep(5)
+    assert status == 200, "admin could not sign in with the install form's password"
+    assert login("not-the-password-1") in (400, 401)

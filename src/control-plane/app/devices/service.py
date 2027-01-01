@@ -31,6 +31,7 @@ from app.devices.device_config import (
     render_device_config,
 )
 from app.devices.identity import DeviceIdentity
+from app.devices.lan_names import lan_dns_name
 from app.devices.models import (
     Device,
     DeviceEnrollmentRequest,
@@ -1658,6 +1659,8 @@ class FleetService:
             cpu_cores=device.cpu_cores,
             memory_mb=device.memory_mb,
             local_ip=device.local_ip,
+            local_name=f"meteor-{device.public_id}.local",
+            lan_dns_name=lan_dns_name(device.public_id, self.settings.lan_dns_zone),
             agent_version=device.agent_version,
             labels=device.labels,
             metadata=device.metadata_,

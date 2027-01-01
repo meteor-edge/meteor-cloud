@@ -41,6 +41,9 @@ type Config struct {
 	// ReleaseURL is where `meteorcli updater` reads releases (the folder of
 	// meteorcli-release.json and the binaries); "" means DefaultReleaseURL.
 	ReleaseURL string `json:"release_url"`
+	// LocalName "off" stops answering for meteor-<public id>.local on the
+	// local network (mDNS). Empty or anything else: on.
+	LocalName string `json:"local_name,omitempty"`
 
 	extra Object
 }
@@ -142,6 +145,9 @@ type Device struct {
 	OrganizationID           string `json:"organization_id"`
 	Name                     string `json:"name"`
 	HeartbeatIntervalSeconds int    `json:"heartbeat_interval_seconds"`
+	// PublicID is the device's short public ID (k7m2x) from the heartbeat
+	// answer: its local name is meteor-<public id>.local.
+	PublicID string `json:"public_id,omitempty"`
 
 	extra Object
 }

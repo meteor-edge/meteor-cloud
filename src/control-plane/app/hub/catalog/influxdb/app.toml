@@ -1,0 +1,46 @@
+schema = 1
+slug = "influxdb"
+title = "InfluxDB 3 Core"
+summary = "A time series database on the device: keeps the site's history close by, also while it is offline."
+categories = ["storage"]
+version = "3.12.4-1"
+maturity = "beta"
+license = { spdx = "MIT OR Apache-2.0", file = "LICENSE.md" }
+homepage = "https://docs.influxdata.com/influxdb3/core/"
+architectures = ["amd64", "arm64"]
+requires = { memory_mb = 768, disk_mb = 2000 }
+web = { service = "influxdb", port = 8181, label = "InfluxDB API address", login = "app", default_off = true }
+upstream = { registry = "docker.io", repository = "library/influxdb", tag_pattern = '^\d+\.\d+\.\d+-core$', track = "major", notes = "https://docs.influxdata.com/influxdb3/core/release-notes/" }
+
+[[form]]
+name = "influxdb_token"
+label = "Admin token"
+help = "Clients send it as Authorization: Bearer <token>. It must start with apiv3_ followed by 20 to 100 letters, digits, - or _. Changing it here makes the new one work and deletes the old one."
+type = "password"
+required = true
+pattern = '^apiv3_[A-Za-z0-9_-]{20,100}$'
+max_length = 106
+
+[stack]
+local_bus = true  # Telegraf and Node-RED from MeteorHub reach it as http://influxdb:8181
+health_check = { timeout_seconds = 180, stable_seconds = 30, rollback = true }
+
+# The official image, unmodified. start.sh hands InfluxDB the admin token from the
+# install form (its --admin-token-file) and deletes MeteorHub's older tokens.
+[[stack.services]]
+name = "influxdb"
+image = "influxdb:3.12.4-core"
+image_digest = "sha256:99894fb21b9e988f24194a33801e375d94cd1c2fd9611ec248e76493eaed028f"
+entrypoint = ["sh"]
+command = ["/meteor/start.sh"]
+ports = ["8181:8181"]
+networks = ["meteor-local", "default"]
+volumes = ["influxdb-data:/var/lib/influxdb3"]
+files = ["./start.sh:/meteor/start.sh:ro"]
+secret_env = ["INFLUXDB_TOKEN"]
+healthcheck = { test = ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8181/health"], interval_seconds = 15, timeout_seconds = 5, retries = 5, start_period_seconds = 60 }
+resources = { memory_mb = 768 }
+
+[[stack.bundle]]
+path = "start.sh"
+source = "files/start.sh"

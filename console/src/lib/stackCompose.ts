@@ -23,6 +23,8 @@ export type StackService = {
   name: string;
   image: string;
   image_digest?: string;
+  /** Replaces the image's entrypoint (["sh"] for an image whose entrypoint is its program). */
+  entrypoint?: string[];
   command?: string[];
   environment?: Record<string, string>;
   ports?: string[];
@@ -39,6 +41,8 @@ export type StackService = {
   files?: string[];
   network_mode?: "host";
   privileged?: boolean;
+  /** Size of /dev/shm in MB (Docker's default is 64). */
+  shm_size_mb?: number;
 };
 
 export type StackParseResult = {
@@ -55,6 +59,7 @@ const CONDITIONS: DependsOnCondition[] = [
 const RESTARTS: RestartPolicy[] = ["no", "always", "on-failure", "unless-stopped"];
 const SERVICE_KEYS = new Set([
   "image",
+  "entrypoint",
   "command",
   "environment",
   "ports",
@@ -68,6 +73,7 @@ const SERVICE_KEYS = new Set([
   "devices",
   "network_mode",
   "privileged",
+  "shm_size",
 ]);
 const TOP_LEVEL_KEYS = new Set(["services", "volumes", "networks", "name", "version"]);
 
@@ -111,6 +117,7 @@ export function composeDocument(services: StackService[]): Record<string, unknow
     for (const name of service.networks ?? []) networks.add(name);
     out[service.name || "service"] = prune({
       image: service.image,
+      entrypoint: service.entrypoint,
       command: service.command,
       environment:
         service.environment && Object.keys(service.environment).length
@@ -124,6 +131,7 @@ export function composeDocument(services: StackService[]): Record<string, unknow
       devices: service.devices,
       network_mode: service.network_mode,
       privileged: service.privileged ? true : undefined,
+      shm_size: service.shm_size_mb ? `${service.shm_size_mb}m` : undefined,
       depends_on: service.depends_on
         ? Object.fromEntries(
             Object.entries(service.depends_on)
@@ -353,6 +361,11 @@ function readService(name: string, raw: unknown, warnings: string[]): StackServi
     }
   }
   service.image = text(raw.image);
+  if (raw.entrypoint !== undefined && raw.entrypoint !== null) {
+    service.entrypoint = Array.isArray(raw.entrypoint)
+      ? raw.entrypoint.map(text)
+      : splitCommand(text(raw.entrypoint));
+  }
   if (raw.command !== undefined && raw.command !== null) {
     service.command = Array.isArray(raw.command)
       ? raw.command.map(text)
@@ -425,6 +438,11 @@ function readService(name: string, raw: unknown, warnings: string[]): StackServi
       );
   }
   if (raw.privileged === true) service.privileged = true;
+  if (raw.shm_size !== undefined && raw.shm_size !== null) {
+    const mb = parseMemory(raw.shm_size);
+    if (mb !== undefined) service.shm_size_mb = mb;
+    else warnings.push(`${name}: shm_size ${text(raw.shm_size)} is not a size and was left out.`);
+  }
   return service;
 }
 

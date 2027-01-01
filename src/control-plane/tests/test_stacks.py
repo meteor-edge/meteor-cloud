@@ -311,6 +311,18 @@ def test_an_entrypoint_is_rendered_before_the_command() -> None:
     assert rendered["entrypoint"] == ["sh"] and rendered["command"] == ["/s.sh"]
 
 
+def test_shared_memory_size_is_rendered() -> None:
+    spec = validate_artifact_spec(
+        ArtifactKind.DOCKER_COMPOSE,
+        {
+            "project_name": "p",
+            "services": [{"name": "a", "image": "x", "shm_size_mb": 256}, {"name": "b", "image": "y"}],
+        },
+    )
+    services = compose_document(spec)["services"]
+    assert services["a"]["shm_size"] == "256m" and "shm_size" not in services["b"]
+
+
 def test_plain_text_secrets_are_flagged_but_references_are_not() -> None:
     spec = {
         "env": {"DB_PASSWORD": "hunter2"},

@@ -494,6 +494,8 @@ class StackService(BaseModel):
     restart: Literal["no", "always", "on-failure", "unless-stopped"] = "unless-stopped"
     healthcheck: StackHealthcheck | None = None
     resources: DockerResources | None = None
+    # Size of /dev/shm (Docker's default is 64 MB; video apps such as Frigate need more).
+    shm_size_mb: int | None = Field(default=None, ge=1, le=8192)
     # Named networks of the stack; none means the stack's default network.
     networks: list[str] = Field(default_factory=list, max_length=10)
     # Host access: only on device types that allow it (StackHostAccess).

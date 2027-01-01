@@ -184,6 +184,8 @@ type HeartbeatResponse struct {
 	DesiredSoftware          []json.RawMessage `json:"desired_software"`
 	WifiPending              bool              `json:"wifi_pending"`
 	ActionsPending           bool              `json:"actions_pending"`
+	// PublicID is the device's short public ID; empty from older servers.
+	PublicID string `json:"public_id"`
 }
 
 // MQTTStatus is the answer of GET /mqtt.

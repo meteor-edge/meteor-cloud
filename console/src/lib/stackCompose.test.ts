@@ -69,6 +69,20 @@ describe("stackToCompose", () => {
     expect(parsed.services).toEqual(CAMERA);
   });
 
+  it("keeps an entrypoint and the shared memory size", () => {
+    const video = [
+      { name: "nvr", image: "nvr:1", entrypoint: ["sh"], command: ["/start.sh"], shm_size_mb: 256 },
+    ];
+    const compose = stackToCompose(video);
+    expect(compose).toContain("shm_size: 256m");
+    const parsed = composeToStack(compose);
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.services).toEqual([{ ...video[0], restart: "unless-stopped" }]);
+    expect(
+      composeToStack("services:\n  a:\n    image: a\n    shm_size: 1g\n").services[0].shm_size_mb,
+    ).toBe(1024);
+  });
+
   it("writes an empty stack as an empty services map", () => {
     expect(stackToCompose([])).toBe("services: {}\n");
   });

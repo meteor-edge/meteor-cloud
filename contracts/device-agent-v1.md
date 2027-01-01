@@ -59,6 +59,11 @@ The answer says that work waits: `wifi_pending` (collect from `GET /network/wifi
 and `actions_pending` (collect from `GET /actions`). Desired software is listed by
 `GET /software` on each cycle. Heartbeats never wait for deploy work.
 
+The answer also carries `public_id`, the device's short public ID (`k7m2x`, lower-case
+letters and digits, at most 16). The agent keeps it in `device.json` and answers mDNS
+questions for `meteor-<public_id>.local` on its physical interfaces (UDP 5353, A records
+only), unless `config.json` has `"local_name": "off"`. Older servers leave it out.
+
 ### Capabilities
 
 ```json

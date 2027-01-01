@@ -1,0 +1,101 @@
+schema = 1
+slug = "frigate"
+title = "Frigate"
+summary = "Video recorder for IP cameras with object detection (people, cars, animals) on the device."
+categories = ["video", "ai"]
+version = "0.18.4-1"
+maturity = "beta"
+license = { spdx = "MIT", file = "LICENSE.md" }
+homepage = "https://frigate.video/"
+architectures = ["amd64", "arm64"]
+requires = { memory_mb = 1024, disk_mb = 4000 }
+web = { service = "frigate", port = 8971, label = "Open Frigate", login = "app" }
+upstream = { registry = "ghcr.io", repository = "blakeblackshear/frigate", tag_pattern = '^\d+\.\d+\.\d+$', track = "patch", notes = "https://github.com/blakeblackshear/frigate/releases" }
+
+[[form]]
+name = "web_password"
+label = "Admin password"
+help = "For the user admin on Frigate's web page, at least 12 characters. Changing it here changes it there and signs everyone out; a password changed on Frigate's own page is kept until you change this one."
+type = "password"
+required = true
+pattern = '^.{12,}$'
+max_length = 128
+
+[[form]]
+name = "camera_name"
+label = "Camera name"
+help = "Letters, digits, - and _."
+type = "string"
+required = true
+default = "front_door"
+max_length = 40
+pattern = '^[A-Za-z0-9_-]+$'
+
+[[form]]
+name = "frigate_camera_url"
+label = "Camera stream address"
+help = "The camera's RTSP address, with its login if it has one: rtsp://user:password@192.168.1.30:554/stream1. Stored as a secret."
+type = "password"
+required = true
+pattern = '^rtsps?://[^\s{}]+$'
+max_length = 512
+
+[[form]]
+name = "detect_width"
+label = "Detection width (pixels)"
+help = "The stream's width, or a smaller one: detection runs on the CPU, so 1280 or less."
+type = "integer"
+default = 1280
+min = 320
+max = 3840
+
+[[form]]
+name = "detect_height"
+label = "Detection height (pixels)"
+type = "integer"
+default = 720
+min = 240
+max = 2160
+
+[[form]]
+name = "record"
+label = "Record around detections"
+help = "Keeps the video of alerts and detections for 10 days. Off: detection and snapshots only."
+type = "boolean"
+default = true
+
+[stack]
+health_check = { timeout_seconds = 420, stable_seconds = 60, rollback = true }
+
+# The official image, unmodified. Updates stay on 0.18.x: files/config.yml says
+# version 0.18-0, and Frigate cannot migrate a read-only config to a new minor version. start.sh sets the admin login from the install form
+# through Frigate's internal API (files/meteor_owner.py) once it runs.
+[[stack.services]]
+name = "frigate"
+image = "ghcr.io/blakeblackshear/frigate:0.18.4"
+image_digest = "sha256:8fb6d291e58e6ace8bf597a88090b54a4227f01f52573f3c7aec421e3de9821b"
+entrypoint = ["sh"]
+command = ["/meteor/start.sh"]
+# Only the login-protected page; Frigate's port 5000 has no login and stays inside.
+ports = ["8971:8971"]
+volumes = ["frigate-config:/config", "frigate-media:/media/frigate"]
+files = ["./start.sh:/meteor/start.sh:ro", "./meteor_owner.py:/meteor/meteor_owner.py:ro", "./config.yml:/meteor/config.yml:ro"]
+environment = { CONFIG_FILE = "/meteor/config.yml", TZ = "UTC" }
+secret_env = ["WEB_PASSWORD", "FRIGATE_CAMERA_URL"]
+shm_size_mb = 256
+# Healthy only once the admin password from the form is set (files/meteor_owner.py).
+healthcheck = { test = ["CMD-SHELL", "test -f /tmp/meteorhub-ready && curl -fsS -o /dev/null http://127.0.0.1:5000/api/version"], interval_seconds = 15, timeout_seconds = 5, retries = 3, start_period_seconds = 300 }
+resources = { memory_mb = 2048 }
+
+[[stack.bundle]]
+path = "start.sh"
+source = "files/start.sh"
+
+[[stack.bundle]]
+path = "meteor_owner.py"
+source = "files/meteor_owner.py"
+
+[[stack.bundle]]
+path = "config.yml"
+source = "files/config.yml"
+template = true

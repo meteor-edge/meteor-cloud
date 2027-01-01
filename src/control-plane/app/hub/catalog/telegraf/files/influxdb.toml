@@ -1,0 +1,8 @@
+# MeteorHub: a copy of everything in InfluxDB 3 Core on this device (its v2 write API).
+[[outputs.influxdb_v2]]
+  urls = ["http://influxdb:8181"]
+  token = "$INFLUXDB_TOKEN"
+  organization = ""
+  bucket = ${influxdb_database}
+  namedrop = ["internal*"]
+  tagexclude = ["meteor_protocol"]

@@ -283,6 +283,56 @@ Let’s Encrypt **HTTP-01** stays on `PLATFORM_DOMAIN`. App hostnames use Traefi
 from `aws.region`; the instance role writes the challenge records. Off AWS, put
 a scoped key in the host env, never in git. See [Endpoints](endpoints.md).
 
+## Local names on the device's network
+
+Sensors on the same network as a gateway (ESP modules, Shelly, phones) should
+never store its IP: the router may hand out another one. Each device has two
+names that always point at its current LAN address. Both are on the device's
+**Network** tab under *Local network*.
+
+| Name | Who answers | Works when |
+| --- | --- | --- |
+| `meteor-<public id>.local` | The agent itself, over mDNS (UDP 5353) | The sensor is on the same network segment and supports `.local` names (ESPHome, most ESP-IDF and Arduino code, phones, laptops). Blocked by guest Wi-Fi, client isolation, VLANs and some managed or mesh Wi-Fi. |
+| `<public id>.<LAN_DNS_ZONE>` | `lan-dns`, through the site's normal DNS | The sensor can use any host name and has internet for the lookup (Shelly and other firmware that cannot do `.local`). Off until the operator sets `LAN_DNS_ZONE`. |
+
+The agent answers only for its own name, only questions from the local subnet,
+on physical interfaces (not Docker, VPN, bridge, PPP or cellular interfaces). It
+runs next to avahi: it listens on the mDNS group address only, so avahi keeps
+its unicast traffic. Turn it off on one device
+with `"local_name": "off"` in `/etc/meteorcli/config.json`.
+
+### Turn on the lookup names (operator)
+
+1. Pick a zone under a domain you control, e.g. `lan.meteorcloud.example`.
+2. Start `lan-dns` (Compose profile `lan-dns`, UDP and TCP port 53 open) and set
+   `LAN_DNS_ZONE` on the backend and `LAN_DNS_NAMESERVERS` on `lan-dns` (its own
+   host name, e.g. `ns-lan.meteorcloud.example`).
+3. At your DNS provider, add an A record for `ns-lan.meteorcloud.example` to the
+   host's public IP, and an NS record `lan.meteorcloud.example` → `ns-lan.meteorcloud.example`.
+4. Check: `dig k7m2x.lan.meteorcloud.example` returns the device's LAN address.
+
+What `lan-dns` publishes: only private IPv4 addresses (10/8, 172.16/12, 192.168/16,
+100.64/10) of enrolled, enabled devices seen in the last 7 days
+(`LAN_DNS_MAX_AGE_SECONDS`), and forgets an address when the agent reports none.
+It answers only its zone (no open resolver), at most `LAN_DNS_RATE_PER_SOURCE`
+questions per second per /24 (default 50) and `LAN_DNS_MAX_TCP` open TCP
+connections (default 256). Public IDs are short, so the zone can be walked
+slowly: anyone may learn which IDs exist and their private addresses. That gives
+no access to a device, but treat those addresses as visible.
+
+Some routers, Pi-hole and OpenWrt can refuse public names that point to private
+addresses ("DNS rebind protection"). There, allow the zone in that setting, or
+use the `.local` name or a fixed IP.
+
+### Point a sensor at the gateway
+
+- **ESPHome / ESP code:** use `meteor-<public id>.local` as the host. It is looked
+  up again on each reconnect, so a new IP needs no change.
+- **Shelly (Gen2 and later):** *Settings → MQTT → Server*: `<public id>.<LAN_DNS_ZONE>:<port>`.
+  MQTT for LAN sensors needs a broker port the sensors can reach on the gateway;
+  the hub's local broker has none yet (it is only on the apps' internal network).
+- **Web apps on the gateway** (Node-RED, Home Assistant): `http://meteor-<public id>.local:<port>`.
+
 ## SSH certificates instead of the shared key
 
 Every browser terminal and `meteorcloud-ssh` session logs in with a key that
