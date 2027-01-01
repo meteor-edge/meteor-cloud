@@ -33,7 +33,7 @@ export default function DocsPage() {
   const article = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (page) document.title = `${page.title} · MeteorCloud docs`;
+    if (page) document.title = `${page.title} · MeteorEdge docs`;
   }, [page]);
 
   // A new page starts at its top, or at the heading its link names.
@@ -75,7 +75,7 @@ export default function DocsPage() {
             Back to console
           </button>
           <Link to={`/docs/${START_PAGE}`} className="font-semibold">
-            MeteorCloud docs
+            MeteorEdge docs
           </Link>
           <ThemeToggle />
         </div>
