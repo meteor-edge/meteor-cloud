@@ -333,3 +333,27 @@ func TestWaitTokenStopsAtTheCaseDeadline(t *testing.T) {
 		t.Fatalf("waitToken ran %s past a 300ms case deadline", d)
 	}
 }
+
+func TestLaunchTakesNewPortsOnlyWhenOneWasTaken(t *testing.T) {
+	for message, want := range map[string]int{"bind: address already in use": 3, "bad configuration": 1} {
+		dir := t.TempDir()
+		starts := filepath.Join(dir, "starts")
+		binary := filepath.Join(dir, "dataplane")
+		script := "#!/bin/sh\necho \"$DATAPLANE_HTTP_ADDR\" >> " + starts + "\necho '" + message + "'\nexit 1\n"
+		if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		s := &realServer{logf: filepath.Join(dir, "log")}
+		begin := time.Now()
+		if _, err := s.launch(context.Background(), binary); err == nil || !strings.Contains(err.Error(), message) {
+			t.Fatalf("want an error with the log, got %v", err)
+		}
+		if d := time.Since(begin); d > 5*time.Second {
+			t.Errorf("%q: waited %s for a data plane that had stopped", message, d)
+		}
+		raw, _ := os.ReadFile(starts)
+		if got := strings.Count(string(raw), "\n"); got != want {
+			t.Errorf("%q: started %d times, want %d", message, got, want)
+		}
+	}
+}
