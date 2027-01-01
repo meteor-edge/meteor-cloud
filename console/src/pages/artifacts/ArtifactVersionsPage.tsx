@@ -48,7 +48,9 @@ const APP_KINDS: readonly ArtifactKind[] = ["docker", "docker_compose"];
 /** Every version of one artifact (kind + name), newest first, with where each one runs. */
 export function ArtifactVersionsPage() {
   const { organizationId = "", kind: kindParam = "", name = "" } = useParams();
-  const kind = kindParam in ARTIFACT_KIND_LABELS ? (kindParam as ArtifactKind) : undefined;
+  const kind = Object.hasOwn(ARTIFACT_KIND_LABELS, kindParam)
+    ? (kindParam as ArtifactKind)
+    : undefined;
   const { token } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const version = searchParams.get("version") ?? "";
