@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.artifacts.models import Artifact
 from app.deployments.models import Deployment
 from app.devices.models import DeviceType
-from tests.test_hub_api import _device, _install, org, platform_tag  # noqa: F401
+from tests.test_hub_api import _device, _install, devices_finish, org, platform_tag  # noqa: F401
 
 STICK = "/dev/serial/by-id/usb-Example_Zigbee_Stick_0001-if00-port0"
 VALUES = {"serial_port": STICK, "adapter": "zstack", "web_password": "pair-me-123"}

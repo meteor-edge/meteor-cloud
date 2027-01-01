@@ -47,6 +47,7 @@ packages = ["app"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["deploys_running: hub tests whose Deploys stay running (tests/test_hub_api.py devices_finish)"]
 
 [tool.ruff]
 line-length = 120

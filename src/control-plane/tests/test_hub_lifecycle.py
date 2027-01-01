@@ -25,7 +25,7 @@ from app.device_actions.models import DeviceAction
 from app.devices.models import Device
 from app.tenancy.models import OrganizationRole
 from tests.conftest import add_member, auth_header, create_user
-from tests.test_hub_api import SAMPLE, _device, _install, _url, org, platform_tag  # noqa: F401
+from tests.test_hub_api import SAMPLE, _device, _install, _url, devices_finish, org, platform_tag  # noqa: F401
 
 GATEWAY = "thingsboard-gateway"
 
@@ -136,6 +136,7 @@ def test_update_installs_the_new_version_with_the_same_settings(
     assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_settings_needed")
 
 
+@pytest.mark.deploys_running
 def test_uninstall_removes_the_broker_and_bridge_only_when_unused(
     client: TestClient,
     db_session: Session,
@@ -298,6 +299,7 @@ def _software(db_session: Session, device, workload: str = "hub-thingsboard-gate
     )
 
 
+@pytest.mark.deploys_running
 def test_roll_back_to_the_version_before(
     client: TestClient,
     db_session: Session,
@@ -378,3 +380,30 @@ def test_roll_back_needs_install_rights(client: TestClient, db_session: Session,
     assert refused.status_code == 403
     hidden = client.post(_url(organization, f"/devices/{device.id}/apps/mosquitto/rollback"), headers=headers)
     assert (hidden.status_code, hidden.json()["error"]["code"]) == (422, "hub_app_not_installable")
+
+
+@pytest.mark.deploys_running
+def test_one_install_at_a_time(client: TestClient, db_session: Session, org, test_catalog) -> None:
+    """Clicking Install again while the first install runs starts no second one."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    again = _install(client, organization, headers, device)
+    assert (again.status_code, again.json()["error"]["code"]) == (409, "hub_install_in_progress")
+    update = client.post(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update"), headers=headers)
+    assert update.status_code == 409
+    app_deploys = [
+        d for d in db_session.scalars(select(Deployment)) if db_session.get(Artifact, d.artifact_id).hub_app == GATEWAY
+    ]
+    assert len(app_deploys) == 1
+    # Only this device's progress counts: once it is done here, the Deploy may still run elsewhere.
+    (row,) = db_session.scalars(select(DeploymentDevice).where(DeploymentDevice.deployment_id == app_deploys[0].id))
+    row.status = "succeeded"
+    db_session.commit()
+    repaired = _install(client, organization, headers, device)
+    assert repaired.status_code == 201, repaired.text
+    # Once the device is done (or the deployment cancelled), installing again works: a repair or new settings.
+    _finish(db_session)
+    assert _install(client, organization, headers, device).status_code == 201
+    # Another app on the same device is not held up by it.
+    assert _install(client, organization, headers, device, {}, slug="node-red").status_code != 409
