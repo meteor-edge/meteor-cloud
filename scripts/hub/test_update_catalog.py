@@ -132,7 +132,7 @@ class UpdateCatalogTest(unittest.TestCase):
         images_dir = self.tmp / "hub-images"
         (images_dir / "broker").mkdir(parents=True)
         dockerfile = images_dir / "broker" / "Dockerfile"
-        dockerfile.write_text(f"# comment\nFROM eclipse-mosquitto:2.1.4-alpine@{OLD_DIGEST}\nUSER 1000\n")
+        dockerfile.write_text(f"# comment\nARG UPSTREAM=eclipse-mosquitto:2.1.4-alpine@{OLD_DIGEST}\nFROM ${{UPSTREAM}}\nUSER 1000\n")
         original = update_catalog.HUB_IMAGES
         update_catalog.HUB_IMAGES = images_dir
         self.addCleanup(setattr, update_catalog, "HUB_IMAGES", original)
@@ -140,7 +140,7 @@ class UpdateCatalogTest(unittest.TestCase):
         item, problems = update_catalog.update(folder, write=True)
         self.assertEqual(problems, [])
         self.assertEqual(item["files"], ["broker/app.toml", "hub-images/broker/Dockerfile"])
-        self.assertIn(f"FROM eclipse-mosquitto:2.1.6-alpine@{NEW_DIGEST}\nUSER 1000", dockerfile.read_text())
+        self.assertIn(f"ARG UPSTREAM=eclipse-mosquitto:2.1.6-alpine@{NEW_DIGEST}\nFROM ${{UPSTREAM}}\n", dockerfile.read_text())
         self.assertIn('version = "2.1.6-1"', (folder / "app.toml").read_text())
 
     def test_variant_on_the_same_tag_moves_with_it(self) -> None:

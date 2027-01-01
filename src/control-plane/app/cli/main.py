@@ -350,6 +350,29 @@ def registry_config(directory: str, *, rotate: bool = False) -> int:
     return 0
 
 
+def platform_images_grant(key_sha256: str) -> int:
+    """Print what lets the holder of a key push the images built with MeteorCloud for an hour. It is
+    no secret: without the key, which never comes here, it opens nothing."""
+    from app.registry.access import sign_platform_push_grant
+    from app.registry.service import hub_namespace_free
+
+    settings = get_settings()
+    if settings.registry_provider == "none":
+        logger.error("The container registry is not enabled.")
+        return 1
+    session = SessionLocal()
+    try:
+        if not hub_namespace_free(session):
+            logger.error("An organization owns the registry namespace hub, so MeteorHub cannot use it.")
+            return 1
+        grant = sign_platform_push_grant(session, settings, key_sha256=key_sha256)
+        session.commit()
+        print(grant)
+        return 0
+    finally:
+        session.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -359,6 +382,10 @@ def main(argv: list[str] | None = None) -> int:
     subparsers.add_parser("create-admin", help="Create the initial administrator if missing.")
     subparsers.add_parser("create-demo", help="Create Demo Organization for the administrator.")
     subparsers.add_parser("registry-reconcile", help="Compare the image list with the registry now.")
+    grant_parser = subparsers.add_parser(
+        "platform-images-grant", help="Let the holder of a key push the images built with MeteorCloud for an hour."
+    )
+    grant_parser.add_argument("key_sha256", help="SHA-256 of the key, in hex")
     subparsers.add_parser("sync-device-types", help="Add built-in device types that organizations were never offered.")
     target_parser = subparsers.add_parser("shell-target", help="Resolve a device for meteorcloud-ssh.")
     target_parser.add_argument("target", help="Device ID or WireGuard address")
@@ -389,6 +416,8 @@ def main(argv: list[str] | None = None) -> int:
         return create_admin()
     if args.command == "create-demo":
         return create_demo()
+    if args.command == "platform-images-grant":
+        return platform_images_grant(args.key_sha256)
     if args.command == "sync-device-types":
         return sync_device_types()
     if args.command == "shell-target":

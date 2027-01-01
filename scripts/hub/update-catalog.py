@@ -8,7 +8,7 @@ For every app with an ``upstream`` block in src/control-plane/app/hub/catalog/*/
   major, "major": any) and that is newer than the pinned tag;
 - check that its index has every architecture the app lists (as check-images.py does);
 - with ``--write``, pin it: the image tag and digest in app.toml (or, for an image built
-  with MeteorCloud, the ``FROM`` line of its Dockerfile under src/device-plane/hub-images/),
+  with MeteorCloud, the ``FROM`` or ``ARG UPSTREAM=`` line of its Dockerfile under src/device-plane/hub-images/),
   and ``version = "<new>-1"``.
 
 A newer major version that ``track`` does not allow is only reported.
@@ -123,7 +123,7 @@ def pinned(app_dir: Path, app: dict) -> tuple[str, str, Path, str | None] | None
             return name, tag, app_dir / "app.toml", service["name"]
     # Built with MeteorCloud on top of the upstream image: its Dockerfile pins it.
     for dockerfile in sorted(HUB_IMAGES.glob("*/Dockerfile")):
-        found = re.search(r"^FROM\s+(\S+):([^@\s]+)@sha256:[0-9a-f]{64}", dockerfile.read_text(), re.MULTILINE)
+        found = re.search(r"^(?:FROM\s+|ARG UPSTREAM=)(\S+):([^@\s]+)@sha256:[0-9a-f]{64}", dockerfile.read_text(), re.MULTILINE)
         if found and found.group(1) in names:
             return found.group(1), found.group(2), dockerfile, None
     return None
@@ -141,7 +141,7 @@ def pin(
     text = where.read_text()
     if where.name == "Dockerfile":
         text, count = re.subn(
-            rf"^(FROM\s+{re.escape(name)}):{re.escape(old)}@sha256:[0-9a-f]{{64}}",
+            rf"^((?:FROM\s+|ARG UPSTREAM=){re.escape(name)}):{re.escape(old)}@sha256:[0-9a-f]{{64}}",
             rf"\g<1>:{new}@{digest}",
             text,
             count=1,

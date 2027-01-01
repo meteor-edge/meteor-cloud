@@ -272,6 +272,7 @@ def render(
     *,
     platform: dict[str, str],
     platform_image: Callable[[str], str],
+    registry_host: str = "",
     local_bus_password: str | None = None,
     variant: Variant | None = None,
     application: str | None = None,
@@ -316,8 +317,10 @@ def render(
                     raise FormError(host_device.field, "is not a device path such as /dev/ttyUSB0") from exc
                 item["devices"] = [*item.get("devices", []), entry]
         if service.platform_image:
-            item["image"] = platform_image(service.image)
+            item["image"], _, digest = platform_image(service.image).partition("@")
             item.pop("image_digest", None)
+            if digest:
+                item["image_digest"] = digest
         if variant is not None and variant.image is not None and variant.image.service == service.name:
             item["image"] = f"{service.image.rsplit(':', 1)[0]}:{variant.image.tag}"
             item["image_digest"] = variant.image.digest
@@ -343,6 +346,11 @@ def render(
         "files": manifest(files),
         "local_bus": app.stack.local_bus,
     }
+    # The device signs in to this installation's registry for these.
+    if registry_host:
+        own = {f"{s['image']}@{s['image_digest']}" for s in services if s["image"].startswith(f"{registry_host}/")}
+        if own:
+            spec["registry_images"] = sorted(own)
     if app.stack.meteorcloud:
         spec["meteorcloud"] = {"application": application}
     # Every hub app is watched after an install or update, and goes back to the version before if

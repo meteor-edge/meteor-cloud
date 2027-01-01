@@ -5,14 +5,15 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.exceptions import ValidationAppError
+from app.hub.archive import MAX_ARCHIVE_BYTES
 from app.hub.dependencies import HubSvc
-from app.hub.published import MAX_ARCHIVE_BYTES
-from app.hub.publishing import HubPublishing, PublishedAppResponse, PublishedAppUpdate
+from app.hub.drafts import HubAppDraft
+from app.hub.publishing import AppFiles, AppSource, HubPublishing, PublishedAppResponse, PublishedAppUpdate
 from app.hub.schemas import (
     HubAppDetail,
     HubAppSummary,
@@ -133,13 +134,41 @@ def list_published(current_user: CurrentUser, publishing: Publishing):
 def publish(
     current_user: CurrentUser,
     publishing: Publishing,
-    file: Annotated[UploadFile, File(description="The app folder as a .tar.gz (app.toml, README.md, ...)")],
+    file: Annotated[UploadFile, File(description="The app folder as a .zip or .tar.gz (app.toml, README.md, ...)")],
 ):
     """Publish an app, or a new version of one, for every organization of this installation."""
     data = file.file.read(MAX_ARCHIVE_BYTES + 1)
     if len(data) > MAX_ARCHIVE_BYTES:
         raise ValidationAppError("hub_app_invalid", f"The archive is over {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB.")
-    return publishing.publish(current_user, data)
+    return publishing.publish_archive(current_user, data)
+
+
+@platform_router.post("/files", response_model=PublishedAppResponse, status_code=201)
+def publish_files(payload: AppFiles, current_user: CurrentUser, publishing: Publishing):
+    """Publish from the console's editor: every file of the app."""
+    return publishing.publish(current_user, {file.path: file.data() for file in payload.files})
+
+
+@platform_router.post("/draft", response_model=AppSource)
+def draft_app(payload: HubAppDraft, current_user: CurrentUser, publishing: Publishing):
+    """The files of a new app, written from a short form. Stores nothing."""
+    return publishing.draft(current_user, payload)
+
+
+@platform_router.get("/{slug}/files", response_model=AppSource)
+def app_files(slug: str, current_user: CurrentUser, publishing: Publishing):
+    """The files of an app, also of one that comes with MeteorCloud, to read or edit."""
+    return publishing.source(current_user, slug)
+
+
+@platform_router.get("/{slug}/archive")
+def app_archive(slug: str, current_user: CurrentUser, publishing: Publishing):
+    """The same files as a .zip."""
+    return Response(
+        publishing.archive(current_user, slug),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{slug}.zip"'},
+    )
 
 
 @platform_router.patch("/{slug}", response_model=PublishedAppResponse)
