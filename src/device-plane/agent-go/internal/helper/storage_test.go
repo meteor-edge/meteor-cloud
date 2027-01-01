@@ -163,7 +163,13 @@ func TestStorageCleanRemovesImagesOnlyWhenAsked(t *testing.T) {
 		{"", true, []string{info, journal}},
 		{"local /var/lib/docker", false, []string{info, journal, "docker builder prune -f"}},
 		{"local /var/lib/docker", true, []string{info, journal, "docker image prune -a -f", "docker builder prune -f -a"}},
+		{"down", false, []string{info, journal, "docker builder prune -f"}},
 	} {
+		h.DockerSocket = filepath.Join(t.TempDir(), "docker.sock")
+		if c.docker == "down" {
+			touch(t, h.DockerSocket)
+			c.docker = ""
+		}
 		answers["docker info"], *calls = c.docker, nil
 		if _, err := call(t, h, "storage.clean", StorageCleanRequest{Images: c.images}); err != nil {
 			t.Fatal(err)

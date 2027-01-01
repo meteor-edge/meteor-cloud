@@ -174,6 +174,11 @@ def test_disk_use_of_a_workload(client: TestClient, db_session: Session) -> None
         return client.get(d.base, headers=d.headers).json()[0]["disk"]
 
     assert disk() is None
+    unmeasured = _snapshot(
+        kind="docker", unit=None, containers=[{"name": "web", "state": "running"}], volumes=[{"name": "data"}]
+    )
+    client.post("/api/v1/agent/software/snapshots", headers=d.agent, json=unmeasured)
+    assert disk() is None
     sent = _snapshot(
         kind="docker_compose",
         unit=None,

@@ -72,10 +72,12 @@ def signed_desired_payload(device_id: uuid.UUID, item: DesiredSoftwareItem) -> d
 def _disk(snapshot: dict[str, Any] | None) -> SoftwareDisk | None:
     if not snapshot or snapshot["kind"] == "systemd":
         return None
-    containers = snapshot["containers"]
+    containers, volumes = snapshot["containers"], snapshot["volumes"]
+    if all(c.get("size_rw") is None for c in containers) and all(v["size"] is None for v in volumes):
+        return None  # not measured yet
     return SoftwareDisk(
         images=sum(image["size"] for image in snapshot["images"]),
-        data=sum(volume["size"] or 0 for volume in snapshot["volumes"])
+        data=sum(volume["size"] or 0 for volume in volumes)
         + sum(container.get("size_rw") or 0 for container in containers),
         logs=sum(container.get("log_size") or 0 for container in containers),
     )

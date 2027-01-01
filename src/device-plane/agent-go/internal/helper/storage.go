@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -286,9 +287,9 @@ func (h Host) storageClean(ctx context.Context, _ localrpc.Peer, raw json.RawMes
 		return nil, err
 	}
 	driver, docker := h.dockerInfo(ctx)
-	before := freeOn("/", docker)
+	before := freeOn("/", "/var/log", docker)
 	_, err := h.Run(ctx, "journalctl", "--rotate", "--vacuum-size=50M")
-	if driver != "" { // Docker runs here
+	if driver != "" || h.hasDocker() { // when Docker is only down, this fails and says so
 		prune := []string{"builder", "prune", "-f"}
 		if r.Images {
 			// Before the build cache: the cache of an image that exists stays.
@@ -302,16 +303,17 @@ func (h Host) storageClean(ctx context.Context, _ localrpc.Peer, raw json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	after := freeOn("/", docker)
+	after := freeOn("/", "/var/log", docker)
 	return StorageCleanReply{Freed: max(after, before) - before}, nil
 }
 
-// freeOn adds up the free space of the disks a and b are on.
-func freeOn(a, b string) uint64 {
-	disk, _ := diskOf(a)
-	free := disk.Free
-	if !sameDisk(a, b) {
-		disk, _ = diskOf(b)
+// freeOn adds up the free space of the disks the paths are on, each disk once.
+func freeOn(paths ...string) (free uint64) {
+	for i, path := range paths {
+		if slices.ContainsFunc(paths[:i], func(p string) bool { return sameDisk(p, path) }) {
+			continue
+		}
+		disk, _ := diskOf(path)
 		free += disk.Free
 	}
 	return free

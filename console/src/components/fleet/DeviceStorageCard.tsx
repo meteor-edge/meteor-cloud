@@ -48,7 +48,10 @@ function Disk({ disk }: { disk: StorageDisk }) {
       <ul className="mt-2 space-y-1.5">
         {disk.rows.map((row) => (
           <li key={row.label} className="flex items-center gap-3 text-sm">
-            <span className="w-32 shrink-0 truncate text-muted-foreground sm:w-48">
+            <span
+              className="w-32 shrink-0 truncate text-muted-foreground sm:w-48"
+              title={row.label}
+            >
               {row.label}
             </span>
             <span aria-hidden className="h-1.5 min-w-0 flex-1 overflow-hidden rounded bg-muted">
@@ -137,6 +140,7 @@ export function DeviceStorageCard({
     queryKey: ["device-software", organizationId, deviceId, token],
     queryFn: () => listDeviceSoftware(token, organizationId, deviceId),
     enabled: shown,
+    refetchInterval: 60_000,
   });
   const actionsKey = ["device-actions", organizationId, deviceId];
   const actionsQuery = useQuery({
@@ -147,7 +151,10 @@ export function DeviceStorageCard({
   });
   const cleanup = useMutation({
     mutationFn: () => freeDeviceSpace(token, organizationId, deviceId),
-    onSuccess: (data) => queryClient.setQueryData(actionsKey, data),
+    onSuccess: async (data) => {
+      await queryClient.cancelQueries({ queryKey: actionsKey });
+      queryClient.setQueryData(actionsKey, data);
+    },
   });
   // An agent that does not measure its disk shows no card.
   if (!shown) {

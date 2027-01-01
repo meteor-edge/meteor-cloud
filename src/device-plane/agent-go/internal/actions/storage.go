@@ -18,10 +18,11 @@ func freeSpace(ctx context.Context, e env, _ api.Action) (string, error) {
 		return "", err
 	}
 	defer release()
+	// Also after an error: a part of it may have worked.
+	defer e.d.Signals.Publish(agent.StorageFreed{})
 	var reply helper.StorageCleanReply
 	if err := e.helper.Call(ctx, "storage.clean", helper.StorageCleanRequest{Images: true}, &reply); err != nil {
 		return "", err
 	}
-	e.d.Signals.Publish(agent.StorageFreed{})
 	return fmt.Sprintf("Freed %d MB.", reply.Freed/1e6), nil
 }
