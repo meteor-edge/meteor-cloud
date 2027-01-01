@@ -94,9 +94,32 @@ A device belongs to at most one group; groups are flat (no nesting). A group has
 `name`, `slug`, `description`, `labels`, `metadata`, and a computed
 `device_count`. The routes mirror device types under `/device-groups`. A group
 that is still in use cannot be deleted (`device_group_in_use`).
-`GET /device-groups/{id}/apps` lists the apps on the group's devices, whichever Deploy they
-came with: the version most of them have with its newest Deploy, how many devices have the app,
-and how many are installing, stopped, healthy or have a problem.
+
+### Apps of a group
+
+A group has a list of apps: what its devices should have, each in one version with the settings of a
+Deploy. **The list installs nothing.** A device that joins the group later shows the apps it does not
+have, and a person installs them.
+
+- A [Deploy](deployments.md) to the group puts its app on the list, or moves it to the new version
+  (`save_to_groups: false` leaves the list alone). Cancelling or rolling back that Deploy puts the
+  earlier version back (one that was not called off itself); uninstalling it takes the app off. OS updates
+  are never on the list.
+- An app that the devices already have can be added by hand, and any app removed. Removing it
+  uninstalls nothing.
+- A device that leaves the group keeps its apps.
+- The list starts empty after an update to this version: Deploys made before are not added by themselves.
+
+| Method | Path | What |
+| --- | --- | --- |
+| `GET` | `/device-groups/{id}/apps` | The list (`saved`, with how many devices miss the app), then other apps on the group's devices. Each with how many devices have it, and how many are on another version, installing, stopped, healthy or have a problem |
+| `POST` | `/device-groups/{id}/apps` | Add the app of a Deploy that a device of the group got: `{"deployment_id": "…"}` |
+| `DELETE` | `/device-groups/{id}/apps/{workload_key}` | Take it off the list |
+| `GET` | `/device-groups/{id}/apps/{workload_key}/missing` | The devices without it, and why one cannot get it |
+| `POST` | `/device-groups/{id}/apps/{workload_key}/install` | Deploy the group's version and settings to `device_ids` of the group. One Deploy for each build when device types need different ones. Public addresses are not copied. MeteorHub apps are installed from MeteorHub |
+| `GET` | `/devices/{id}/group-apps` | The group's apps for one device: `installed`, `other_version`, `missing`, `failed` (the install was tried) or `queued` (a phased Deploy brings it) |
+
+Reading needs `device.read`, changing and installing `deployment.create`, both for that group.
 
 ## Assigning devices
 

@@ -34,6 +34,7 @@ from app.core.metrics import BUILD_INFO, MetricsMiddleware, configure_metrics, m
 from app.core.request_id import RequestIdMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.dashboards.router import router as dashboards_router
+from app.deployments.group_app_router import router as group_apps_router
 from app.deployments.router import agent_secrets_router
 from app.deployments.router import router as deployments_router
 from app.deployments.sweeper import run_sweeper
@@ -152,6 +153,7 @@ def create_app() -> FastAPI:
     application.include_router(registry_router)
     application.include_router(registry_agent_router)
     application.include_router(deployments_router)
+    application.include_router(group_apps_router)
     application.include_router(agent_secrets_router)
     application.include_router(endpoints_router)
     application.include_router(connectivity_router)

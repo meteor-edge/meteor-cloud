@@ -23,6 +23,9 @@ function AppStatus({ app }: { app: GroupApp }) {
         : app.stopped > 0
           ? `${app.stopped} stopped`
           : null;
+  if (app.devices === 0) {
+    return <span className="text-xs text-muted-foreground">Not installed</span>;
+  }
   if (text === null) {
     return <HealthBadge status={app.healthy === app.devices ? "healthy" : "unknown"} />;
   }
