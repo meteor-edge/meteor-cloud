@@ -60,6 +60,51 @@ def create_admin() -> int:
         session.close()
 
 
+def platform_admin(action: str, email: str | None) -> int:
+    """Make a user a platform admin, take it away, or list them. Server-side only, never an API."""
+    from app.audit.service import AuditRecorder
+
+    session = SessionLocal()
+    try:
+        users = UserRepository(session)
+        if action == "list":
+            from sqlalchemy import select
+
+            from app.identity.models import User
+
+            for user in session.scalars(select(User).where(User.is_superuser.is_(True)).order_by(User.email)):
+                print(f"{user.email}{'' if user.is_active else ' (inactive)'}")
+            return 0
+        user = users.get_by_email((email or "").strip())
+        if user is None:
+            logger.error("No user with that email; they must sign up or be invited first.")
+            return 1
+        wanted = action == "add"
+        if user.is_superuser == wanted:
+            logger.info("Nothing to change for %s", user.email)
+            return 0
+        user.is_superuser = wanted
+        # Sign them out everywhere so the change applies to every session at once.
+        user.token_version = (user.token_version or 0) + 1
+        AuditRecorder(session).record(
+            action="platform_admin.granted" if wanted else "platform_admin.revoked",
+            resource_type="user",
+            resource_id=user.id,
+            actor_type="system",
+            actor_id="cli",
+            metadata={"email": user.email},
+        )
+        session.commit()
+        logger.info("%s is %s a platform admin", user.email, "now" if wanted else "no longer")
+        return 0
+    except Exception:
+        session.rollback()
+        logger.exception("platform-admin failed")
+        return 1
+    finally:
+        session.close()
+
+
 DEMO_ORG_NAME = "Demo Organization"
 DEMO_ORG_SLUG = "demo-organization"
 
@@ -314,9 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers.add_parser("create-admin", help="Create the initial administrator if missing.")
     subparsers.add_parser("create-demo", help="Create Demo Organization for the administrator.")
     subparsers.add_parser("registry-reconcile", help="Compare the image list with the registry now.")
-    subparsers.add_parser(
-        "sync-device-types", help="Add built-in device types that organizations were never offered."
-    )
+    subparsers.add_parser("sync-device-types", help="Add built-in device types that organizations were never offered.")
     target_parser = subparsers.add_parser("shell-target", help="Resolve a device for meteorcloud-ssh.")
     target_parser.add_argument("target", help="Device ID or WireGuard address")
     sign_parser = subparsers.add_parser(
@@ -331,7 +374,17 @@ def main(argv: list[str] | None = None) -> int:
         "--rotate-key", action="store_true", help="Create a new token signing key first; restart the registry after."
     )
 
+    admin_parser = subparsers.add_parser(
+        "platform-admin", help="Add, remove or list platform admins (they can open every organization)."
+    )
+    admin_parser.add_argument("action", choices=["add", "remove", "list"])
+    admin_parser.add_argument("email", nargs="?")
+
     args = parser.parse_args(argv)
+    if args.command == "platform-admin":
+        if args.action != "list" and not args.email:
+            parser.error("platform-admin add|remove needs an email")
+        return platform_admin(args.action, args.email)
     if args.command == "create-admin":
         return create_admin()
     if args.command == "create-demo":
