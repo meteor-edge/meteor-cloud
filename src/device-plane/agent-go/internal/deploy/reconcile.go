@@ -290,6 +290,14 @@ func (c *cycle) install(ctx context.Context, it item, rec workload, had, wasAppl
 				"Set it, or set METEORCLOUD_ENDPOINT in the deploy env."), nil
 		}
 	}
+	if !wasApplied {
+		if had && rec.Item != nil {
+			c.r.images.remember(ctx, rec.Item)
+		}
+		if why := c.r.noRoom(ctx); why != "" {
+			return failed(key, why), nil
+		}
+	}
 	rep, err := c.apply(ctx, it, app, wasApplied)
 	if err != nil {
 		return nil, err
@@ -332,6 +340,7 @@ func (c *cycle) install(ctx context.Context, it item, rec workload, had, wasAppl
 			d.Log.Error("record the applied release", "workload", key, "err", err)
 		}
 		c.applied[key] = workload{ReleaseID: release, Revision: revision, Item: it}
+		c.r.images.settle(ctx, it)
 	}
 	return rep, nil
 }
@@ -391,6 +400,7 @@ func (c *cycle) apply(ctx context.Context, it item, app *runtime.App, wasApplied
 	actx, cancel := context.WithTimeout(ctx, applyTimeout)
 	defer cancel()
 	res, err := c.r.runtimes[kind].Apply(actx, w)
+	c.r.images.tried(ctx, it)
 	for _, e := range []error{pullErr, secretErr} {
 		if e != nil && api.IsAuth(e) {
 			return nil, c.check(e)
@@ -549,5 +559,6 @@ func (c *cycle) rollBack(ctx context.Context, it item, failure report, rec workl
 		d.Log.Error("record the rollback", "workload", it.key(), "err", err)
 	}
 	c.applied[it.key()] = workload{ReleaseID: prevRelease, Revision: prevRevision, Item: previous, RolledBackFrom: back}
+	c.r.images.settle(ctx, previous)
 	return rolledBack(it, previous, restored.health(), reason), nil
 }

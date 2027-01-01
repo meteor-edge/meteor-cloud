@@ -1,0 +1,140 @@
+package helper
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"meteorcloud/meteorcli/internal/localrpc"
+)
+
+func TestLogCapsGrowWithTheDisk(t *testing.T) {
+	for total, want := range map[uint64]string{14 * gib: "100M", 32 * gib: "200M", 512 * gib: "500M"} {
+		if got := capsFor(total).journal; got != want {
+			t.Errorf("journal on %d GiB = %s, want %s", total/gib, got, want)
+		}
+	}
+}
+
+func TestContainersRunWithCappedLogs(t *testing.T) {
+	h, calls, answers := manageHost(t)
+	jsonFile := "json-file " + t.TempDir()
+	answers["docker info"] = jsonFile
+	if _, err := call(t, h, "docker.run", DockerRunRequest{Name: "web", Image: "nginx:1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(calls); !strings.Contains(got, "--log-driver local --log-opt max-size=") || !strings.HasSuffix(got, "nginx:1") {
+		t.Errorf("ran %s", got)
+	}
+
+	// The operator's own choice stays.
+	h.DockerConf = filepath.Join(t.TempDir(), "daemon.json")
+	for info, conf := range map[string]string{"journald /var/lib/docker": `{}`, jsonFile: `{"log-opts": {"max-size": "1m"}}`} {
+		answers["docker info"] = info
+		if err := os.WriteFile(h.DockerConf, []byte(conf), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := call(t, h, "docker.run", DockerRunRequest{Name: "web", Image: "nginx:1"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := last(calls); strings.Contains(got, "--log-driver") {
+			t.Errorf("%s, %s: ran %s", info, conf, got)
+		}
+	}
+}
+
+func TestComposeCapsOnlyServicesWithoutLogging(t *testing.T) {
+	h, _, answers := manageHost(t)
+	answers["docker info"] = "json-file " + t.TempDir()
+	answers["config --format json"] = `{"services":{"web":{"image":"nginx"},"db":{"image":"pg","logging":{"driver":"none"}}}}`
+	var written map[string]any
+	run := h.Run
+	h.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if data, err := os.ReadFile(args[len(args)-4]); err == nil { // -f FILE up -d --remove-orphans
+			_ = json.Unmarshal(data, &written)
+		}
+		return run(ctx, name, args...)
+	}
+	file := touch(t, filepath.Join(h.ComposeDir, "shop", "compose.yaml"))
+	if _, err := call(t, h, "compose.up", ComposeRequest{Project: "shop", File: file}); err != nil {
+		t.Fatal(err)
+	}
+	services, _ := written["services"].(map[string]any)
+	if _, ok := services["web"]; !ok || len(services) != 1 {
+		t.Errorf("capped services = %v, want only web", services)
+	}
+	if left, _ := os.ReadDir(h.TempDir); len(left) != 0 {
+		t.Errorf("left %v behind", left)
+	}
+}
+
+func TestCapJournalRestartsItOnlyOnce(t *testing.T) {
+	h, calls, _ := manageHost(t)
+	h.JournalConfDir = filepath.Join(t.TempDir(), "journald.conf.d")
+	for range 2 {
+		if _, err := call(t, h, "storage.cap_journal", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conf, err := os.ReadFile(filepath.Join(h.JournalConfDir, journalConf))
+	if err != nil || !strings.Contains(string(conf), "SystemMaxUse=") || !strings.Contains(string(conf), "MaxRetentionSec=14day") {
+		t.Errorf("drop-in %q, %v", conf, err)
+	}
+	if len(*calls) != 1 || last(calls) != "systemctl try-restart systemd-journald.service" {
+		t.Errorf("ran %v", *calls)
+	}
+}
+
+func TestTheOperatorsJournalLimitsStay(t *testing.T) {
+	h, calls, _ := manageHost(t)
+	h.JournalConfDir = filepath.Join(t.TempDir(), "journald.conf.d")
+	main := strings.TrimSuffix(h.JournalConfDir, ".d")
+	if err := os.WriteFile(main, []byte("[Journal]\n#MaxRetentionSec=0\nSystemMaxUse=2G\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(t, h, "storage.cap_journal", nil); err != nil || len(*calls) != 0 {
+		t.Errorf("ran %v, %v", *calls, err)
+	}
+}
+
+func TestImageRemoveKeepsWhatIsInUse(t *testing.T) {
+	h, _, answers := manageHost(t)
+	used, unused := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	answers["ancestor="+used] = "0123\n"
+	raw, err := call(t, h, "image.remove", ImageRemoveRequest{Images: []string{used, unused}})
+	if err != nil || string(raw) != `{"kept":["`+used+`"]}` {
+		t.Errorf("reply %s, %v", raw, err)
+	}
+	for _, bad := range []string{"nginx", "--all", "sha256:abc"} {
+		if _, err := call(t, h, "image.remove", ImageRemoveRequest{Images: []string{bad}}); localrpc.CodeOf(err) != localrpc.CodeBadRequest {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+func TestAnImageThatIsGoneIsNotKept(t *testing.T) {
+	h, _, _ := manageHost(t)
+	h.Run = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("Error response from daemon: No such image: sha256:bb"), errors.New("exit status 1")
+	}
+	if why := h.removeImage(context.Background(), "sha256:bb"); why != "" {
+		t.Errorf("kept: %s", why)
+	}
+}
+
+func TestStorageDisk(t *testing.T) {
+	h, _, answers := manageHost(t)
+	dir := t.TempDir()
+	for info, want := range map[string]string{"json-file " + dir: dir, "json-file /nowhere/docker": "/"} {
+		answers["docker info"] = info
+		raw, err := call(t, h, "storage.disk", nil)
+		var got StorageDisk
+		if err != nil || json.Unmarshal(raw, &got) != nil || got.Path != want || got.Total == 0 {
+			t.Errorf("%s: %s, %v", info, raw, err)
+		}
+	}
+}

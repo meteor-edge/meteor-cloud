@@ -157,12 +157,8 @@ func (h Host) uninstallContainers(ctx context.Context, r WorkloadUninstallReques
 	// Images and volumes go only when nothing else uses them: another
 	// workload, or a container the customer runs by hand.
 	for _, image := range images.sorted() {
-		if why := h.inUse(ctx, "ancestor="+image, "another container uses it"); why != "" {
+		if why := h.removeImage(ctx, image); why != "" {
 			reply.Kept = append(reply.Kept, "image "+shortID(image)+": "+why)
-			continue
-		}
-		if out, err := h.engineRun(ctx, "image", "rm", "-f", image); err != nil {
-			reply.Kept = append(reply.Kept, "image "+shortID(image)+": "+firstLine(string(out)+" "+err.Error()))
 			continue
 		}
 		reply.Images = append(reply.Images, image)

@@ -226,6 +226,9 @@ expect 1 "already exists" "the helper refuses to add an existing user" -- \
 expect 0 '"entries"' "meteor reads journal warnings through the helper" -- as meteor helper call logs.warnings
 expect 0 "" "no user password in any journal" -- ctr sh -c '! journalctl --no-pager | grep -qE "Fakepass|Otherpass"'
 
+expect 0 "" "the helper's sandbox lets it cap the journal" -- as meteor helper call storage.cap_journal
+expect 0 "SystemMaxUse=" "the journal is capped" -- ctr cat /etc/systemd/journald.conf.d/50-meteorcli.conf
+
 # Audit lines in the journal, without secrets.
 expect 0 "method=module.restart uid=$(ctr id -u alice)" "agent journal names who restarted a module" -- ctr journalctl -u meteorcli.service --no-pager
 expect 0 "outcome=permission_denied" "helper journal records refused callers" -- ctr journalctl -u meteorcli-helper.service --no-pager

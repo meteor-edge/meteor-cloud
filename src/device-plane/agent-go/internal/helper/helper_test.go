@@ -31,6 +31,9 @@ func (f *fakeHost) host(unitDir string) Host {
 	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if len(args) > 0 && args[0] == "info" {
+			return []byte("none /"), nil // an operator's own log driver: no log caps (storage_test.go tests them)
+		}
 		f.calls = append(f.calls, append([]string{name}, args...))
 		if name == f.fail || (len(args) > 0 && args[0] == f.fail) {
 			return nil, errors.New(name + " failed")
