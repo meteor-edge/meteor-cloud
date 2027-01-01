@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"meteorcloud/meteorcli/internal/api"
+	"meteorcloud/meteorcli/internal/deploy/runtime"
 )
 
 // progressTimeout bounds one progress-only heartbeat.
@@ -24,7 +25,8 @@ func (c *cycle) artifactPath(id string) string { return filepath.Join(c.r.d.Path
 // ensureArtifact downloads an artifact, or reuses the cached copy when its
 // checksum file matches. expected is the signed manifest's artifact_sha256
 // ("" when unsigned). Progress goes to the server while it downloads.
-func (c *cycle) ensureArtifact(ctx context.Context, key, id, expected string) (string, error) {
+func (c *cycle) ensureArtifact(ctx context.Context, it item, id, expected string) (string, error) {
+	key := it.key()
 	if !api.ValidArtifactID(id) {
 		return "", fmt.Errorf("invalid artifact id %q", id)
 	}
@@ -33,7 +35,7 @@ func (c *cycle) ensureArtifact(ctx context.Context, key, id, expected string) (s
 	if cached(dest, expected) {
 		return dest, nil
 	}
-	c.progress(ctx, key, 0)
+	c.progress(ctx, updating(it, 0, phaseDownloading, runtime.Unknown))
 	if c.refused {
 		return "", errAuth
 	}
@@ -50,7 +52,7 @@ func (c *cycle) ensureArtifact(ctx context.Context, key, id, expected string) (s
 			return
 		}
 		bucket = percent / 10
-		c.progress(ctx, key, percent)
+		c.progress(ctx, updating(it, percent, phaseDownloading, runtime.Unknown))
 		if c.refused {
 			cancel()
 		}
@@ -121,18 +123,18 @@ func cached(path, expected string) bool {
 	return hex.EncodeToString(h.Sum(nil)) == expected
 }
 
-// progress sends a heartbeat that carries only an "updating" report, as the
-// Python agent did, so the console shows a download moving. It is best
+// progress sends a heartbeat that carries only an "updating" report, so the
+// console shows where an install is. It is best
 // effort: the final result goes through the outbox.
-func (c *cycle) progress(ctx context.Context, key string, percent int) {
+func (c *cycle) progress(ctx context.Context, rep report) {
 	ctx, cancel := context.WithTimeout(ctx, progressTimeout)
 	defer cancel()
-	body, _ := jsonRaw(updating(key, percent))
+	body, _ := jsonRaw(rep)
 	_, err := c.r.d.API.Heartbeat(ctx, c.token, api.HeartbeatRequest{SoftwareReport: body})
 	switch {
 	case api.IsAuth(err):
 		c.authFailed()
 	case err != nil:
-		c.r.d.Log.Warn("could not report progress", "workload", key, "err", err)
+		c.r.d.Log.Warn("could not report progress", "workload", rep["workload_key"], "err", err)
 	}
 }

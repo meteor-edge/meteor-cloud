@@ -463,3 +463,47 @@ def test_shell_ticket_concurrent_redemption(
         results = list(pool.map(lambda _: redeem(), range(2)))
     assert results.count("ok") == 1
     assert results.count("denied") == 1
+
+
+def test_an_app_address_stays_open_during_an_update_and_opens_as_soon_as_the_app_answers(
+    client: TestClient, db_session: Session
+) -> None:
+    from app.deployments.software_models import DeviceSoftware
+    from app.endpoints.models import ApplicationEndpoint
+    from app.endpoints.service import EndpointService
+
+    org, headers, token, _release = _setup_release(client, db_session)
+    reg = _register_device(client, token, name="pi-update", mac="aa:bb:cc:dd:00:11")
+    device_id = uuid.UUID(reg["device_id"])
+    client.post(
+        "/api/v1/agent/connectivity/wireguard",
+        headers=_device_headers(reg["device_token"]),
+        json={"public_key": WG_KEY_B},
+    )
+    created = client.post(
+        f"/api/v1/organizations/{org.id}/endpoints",
+        headers=headers,
+        json={"device_id": reg["device_id"], "hostname": app_address(db_session, "app", reg), "port": 80},
+    )
+    assert created.status_code == 201, created.text
+    row = db_session.get(ApplicationEndpoint, uuid.UUID(created.json()["id"]))
+    row.workload_key = "app"
+    row.availability = "unknown"
+    software = DeviceSoftware(organization_id=org.id, device_id=device_id, workload_key="app", kind="docker")
+    db_session.add(software)
+
+    def after(sync_status: str, health: str) -> str:
+        software.sync_status, software.health = sync_status, health
+        db_session.flush()
+        EndpointService(db_session).sync_from_software(
+            organization_id=org.id, device_id=device_id, workload_key="app"
+        )
+        return row.availability
+
+    assert after("updating", "unknown") == "unknown"  # the first install: nothing answers yet
+    assert after("updating", "healthy") == "ready"  # it answers; the device still watches it
+    assert after("updating", "unhealthy") == "unknown"  # it stopped answering while watched
+    assert after("in_sync", "healthy") == "ready"
+    assert after("pending", "unknown") == "ready"  # an update: the running version keeps the address
+    assert after("updating", "unknown") == "ready"
+    assert after("failed", "unhealthy") == "unhealthy"

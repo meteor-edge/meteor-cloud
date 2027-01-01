@@ -24,10 +24,13 @@ from sqlalchemy.orm import Session
 
 from app.artifacts.models import Artifact
 from app.core.config import get_settings
+from app.core.secretbox import unseal
 from app.deployments.models import Deployment
 from app.deployments.secrets import DeploymentSecrets
-from app.devices.models import Device
+from app.devices.models import Device, DeviceType
 from app.hub.catalog import CATALOG_DIR, catalog
+from app.hub.models import HubLocalLogin
+from app.hub.service import HubService
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.storage import InMemoryObjectStorage
 
@@ -125,7 +128,19 @@ def _install_and_run(client, db_session, object_storage, projects, tmp_path, mon
     owner = create_user(db_session, email="owner@example.com")
     org, _ = create_org_with_owner(db_session, owner, slug="acme")
     headers = auth_header(client, "owner@example.com")
-    device = Device(organization_id=org.id, name="gateway-1", architecture="x86_64", metadata_={"capabilities": CAPS})
+    # Home Assistant runs on the device's own network, which a device type must allow.
+    kind = DeviceType(
+        organization_id=org.id, name="Gateway", slug="gateway", capabilities={"stack": {"host_network": True}}
+    )
+    db_session.add(kind)
+    db_session.flush()
+    device = Device(
+        organization_id=org.id,
+        name="gateway-1",
+        architecture="x86_64",
+        device_type_id=kind.id,
+        metadata_={"capabilities": CAPS},
+    )
     db_session.add(device)
     db_session.commit()
 
@@ -136,7 +151,9 @@ def _install_and_run(client, db_session, object_storage, projects, tmp_path, mon
     )
     assert response.status_code == 201, response.text
     steps = response.json()["steps"]
-    required = ["mosquitto", "meteor-bridge"] if catalog()[slug].requires.apps else []
+    # meteor-bridge needs the broker, so the broker always comes first.
+    needs = set(catalog()[slug].requires.apps)
+    required = [app for app in ("mosquitto", "meteor-bridge") if app in needs or (needs and app == "mosquitto")]
     assert [step["app"] for step in steps] == [*required, slug]
 
     secrets = DeploymentSecrets(db_session, settings)
@@ -174,6 +191,26 @@ def _install_and_run(client, db_session, object_storage, projects, tmp_path, mon
             path.chmod(0o755 if path.is_dir() else 0o644)
         (folder / ".env").chmod(0o600)
         docker("compose", "-p", artifact.name, *files, "up", "-d", "--quiet-pull", cwd=folder)
+        _wait_healthy(artifact.name, folder)
+
+
+def _wait_healthy(project: str, folder: Path, seconds: int = 420) -> None:
+    """Wait until every container runs and passes its own check, as the agent does before a Deploy counts."""
+    deadline = time.monotonic() + seconds
+    waiting = ["no container"]
+    while time.monotonic() < deadline:
+        lines = docker("compose", "-p", project, "ps", "-a", "--format", "json", cwd=folder).stdout.splitlines()
+        rows = [json.loads(line) for line in lines]
+        waiting = [
+            f"{row['Service']}: {row['State']} {row['Health']}".strip()
+            for row in rows
+            if row["State"] != "running" or row["Health"] not in ("", "healthy")
+        ]
+        if rows and not waiting:
+            return
+        time.sleep(3)
+    logs = docker("compose", "-p", project, "logs", "--no-color", "--tail", "60", cwd=folder, check=False)
+    raise AssertionError(f"{project} did not become healthy ({', '.join(waiting)}):\n{logs.stdout}{logs.stderr}")
 
 
 def _telemetry(messages_file: Path, stream: str, seconds: int = 240) -> list[dict]:
@@ -190,6 +227,70 @@ def _telemetry(messages_file: Path, stream: str, seconds: int = 240) -> list[dic
                 return found
         time.sleep(3)
     return found
+
+
+@pytest.mark.parametrize("slug", ["home-assistant", "influxdb", "node-red", "uptime-kuma"])
+def test_app_installs_and_runs(
+    slug: str,
+    client: TestClient,
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    device_host,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The apps without a test of their own below: healthy, and the web page answers."""
+    projects, _, _ = device_host
+    sample = json.loads((CATALOG_DIR / slug / "test" / "sample-config.json").read_text())
+    _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, slug, sample)
+    web = catalog()[slug].web
+    if web is None:
+        return
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{web.port}/", timeout=20) as response:
+            status = response.status
+    except urllib.error.HTTPError as err:
+        status = err.code
+    assert status in (200, 401), f"the web page answered {status}"
+
+
+def test_home_assistant_finds_zigbee_devices(
+    client: TestClient,
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    device_host,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What Zigbee2MQTT announces on the local broker becomes a device in Home Assistant by itself."""
+    projects, _, _ = device_host
+    sample = json.loads((CATALOG_DIR / "home-assistant" / "test" / "sample-config.json").read_text())
+    _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, "home-assistant", sample)
+
+    # The announcement as Zigbee2MQTT sends it, with Zigbee2MQTT's own login: its ACL is tested too.
+    login = db_session.scalar(select(HubLocalLogin).where(HubLocalLogin.username == "z2m"))
+    password = unseal(
+        get_settings(), login.sealed_password, context=HubService._login_context(login.organization_id, "z2m")
+    )
+    announcement = {
+        "name": "Temperature",
+        "unique_id": "0x00158d0001_temperature_zigbee2mqtt",
+        "state_topic": "zigbee2mqtt/Kitchen sensor",
+        "value_template": "{{ value_json.temperature }}",
+        "device": {"identifiers": ["zigbee2mqtt_0x00158d0001"], "name": "Kitchen sensor"},
+    }
+    docker(
+        "exec", "hub-mosquitto-mosquitto-1", "mosquitto_pub", "-u", "z2m", "-P", password, "-r", "-q", "1",
+        "-t", "homeassistant/sensor/0x00158d0001/temperature/config", "-m", json.dumps(announcement),
+    )
+    registry = ""
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and "Kitchen sensor" not in registry:
+        registry = docker(
+            "exec", "hub-home-assistant-home-assistant-1", "cat", "/config/.storage/core.device_registry", check=False
+        ).stdout
+        time.sleep(3)
+    assert "Kitchen sensor" in registry, "Home Assistant did not add the announced Zigbee device"
 
 
 def test_modbus_values_reach_meteorcloud(

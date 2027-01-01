@@ -102,6 +102,13 @@ export type HubInstalledApp = {
   workload_key: string;
   deployment_id: string;
   sync_status: string;
+  /** Where an install is: downloading, installing or verifying. Older agents send none. */
+  phase?: string | null;
+  health: string;
+  ordered_at: string;
+  device_online: boolean;
+  /** Stopped from the device page. */
+  stopped_by_user?: boolean;
   variant: string | null;
   /** The app's web address, when it has one. */
   url: string | null;

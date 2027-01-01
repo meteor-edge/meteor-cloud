@@ -58,3 +58,26 @@ def test_stick_app_installs_where_the_device_type_allows_the_stick(
     assert service["devices"] == [f"{STICK}:/dev/zigbee"]
     # The settings kept for updates hold no password.
     assert app.metadata_["hub_values"] == {"serial_port": STICK, "adapter": "zstack"}
+
+
+def test_home_assistant_needs_a_device_type_that_allows_the_devices_network(
+    client: TestClient, db_session: Session, org
+) -> None:
+    organization, headers = org
+    device = _typed_device(db_session, organization, [])
+    values = {"web_password": "home-pass-123"}
+    preview = f"/api/v1/organizations/{organization.id}/hub/apps/home-assistant/preview"
+    fit = client.post(preview, headers=headers, json={"device_ids": [str(device.id)]}).json()["devices"][0]
+    assert fit["can_install"] is False and "device's network" in fit["reason"]
+    refused = _install(client, organization, headers, device, values, slug="home-assistant")
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "hub_device_unfit"
+    assert "device's network" in refused.json()["error"]["message"]
+    assert db_session.scalars(select(Deployment)).all() == []
+
+    kind = db_session.get(DeviceType, device.device_type_id)
+    kind.capabilities = {"stack": {"host_network": True}}
+    db_session.commit()
+    installed = _install(client, organization, headers, device, values, slug="home-assistant")
+    assert installed.status_code == 201, installed.text
+    assert [step["app"] for step in installed.json()["steps"]] == ["mosquitto", "home-assistant"]

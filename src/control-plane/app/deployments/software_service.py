@@ -244,6 +244,7 @@ class DeviceSoftwareService:
         row.desired_spec = dict(deployment.spec)
         row.sync_status = SoftwareSyncStatus.PENDING.value
         row.progress_percent = 0
+        row.phase = None
         row.last_error = None
         if commit:
             self.session.commit()
@@ -380,7 +381,7 @@ class DeviceSoftwareService:
                     row.progress_percent = report.progress_percent
                 if "last_error" in report.model_fields_set:
                     row.last_error = report.last_error
-                # Progress-only reports carry no phase; a finished update clears it.
+                # Progress reports of older agents carry no phase; a finished update clears it.
                 if "phase" in report.model_fields_set:
                     row.phase = report.phase
                 elif report.sync_status not in (None, SoftwareSyncStatus.UPDATING, SoftwareSyncStatus.PENDING):

@@ -43,7 +43,7 @@ Both normally let their first visitor create the owner account. MeteorHub makes 
 
 Home Assistant refuses requests that come through a proxy (400 Bad Request) unless its web settings trust it, and the web address always comes through one. Since 2026.12 Home Assistant keeps those settings in `.storage/http` and reads an `http:` block in `configuration.yaml` only once, as a trial it drops unless someone confirms it on its page within 5 minutes. So at each start MeteorHub adds `use_x_forwarded_for: true` and `trusted_proxies` (private ranges) to the confirmed web settings when they are missing, and takes out the `http:` block its earlier versions added to `configuration.yaml`. Settings you set yourself are kept. The app log says what it did (`meteorhub: ...`). If you set your own `trusted_proxies`, include `10.0.0.0/8` and `172.16.0.0/12`. An install that still answers 400 is fixed by **Update** to 2026.12.3-3.
 
-- **Home Assistant**: sign in, then finish its own setup (location, units). MeteorHub makes its web settings trust the web address proxy. It runs on the stack's network, so integrations that discover devices by broadcast need the device's address instead.
+- **Home Assistant**: sign in, then finish its own setup (location, units). MeteorHub makes its web settings trust the web address proxy. It runs on the device's own network, so it finds the devices in the home by itself (mDNS, UPnP), and it finds what is paired in Zigbee2MQTT on the same device through the local broker. The device type must allow the **device's network** in its **Host access** settings under Devices ([device types](device-types.md#host-access)); otherwise the install form says so and the install or update is refused. Port 8123 of the device must be free.
 - **Uptime Kuma**: uses its own SQLite database. A password change signs everyone out.
 
 ## Telegraf and InfluxDB 3 Core
@@ -68,6 +68,8 @@ The first install in an organization also:
 - makes the application `meteorhub-bridge`, which may publish `things.**` and `bridge.status`. The bridge sends its data as this application.
 
 An app runs once per device: its stack is always the Compose project `hub-<app>`, so installing again replaces it and never starts a second copy. While an install of an app on a device is still running, another install, update or settings change of that app on that device is refused (`409 hub_install_in_progress`), also when two arrive at once; wait for it to finish, or cancel its deployment. The same app with the same settings is the same stack. Installing an app again deploys it again (a repair, or new passwords); the broker and the bridge are deployed again only when they are broken or another version. If an app's Deploy is refused (a port taken), the broker and bridge ordered before it stay.
+
+Installed apps show where an install is: **Queued** (a device installs one app at a time), **Downloading and starting**, **Starting** (the device waits for the app to answer), then **Running**. The first install of a large app, such as Home Assistant, takes several minutes, almost all of it the image download. **Waiting for the device** means the device is offline.
 
 ## API
 
