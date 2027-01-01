@@ -4,6 +4,8 @@
 
 The second test installs ChirpStack the same way. A simulated LoRaWAN gateway and sensor (`lorawan_sim.py`) sign in to ChirpStack with the install form's password, add a gateway, a device profile with a JavaScript decoder and an ABP sensor, then send real LoRaWAN 1.0.3 frames (encrypted, with MIC) to the gateway bridge over UDP. It passes when the decoded readings arrive on `things.lorawan.<DevEUI>`.
 
+The third installs Telegraf with its OPC UA input against a simulated PLC (the OPC PLC image, MIT, test only). It passes when the nodes of the install form arrive on `things.opcua.<machine name>`.
+
 ```bash
 make hub-e2e    # builds the bridge and gateway images, needs Docker and the control-plane test database
 ```

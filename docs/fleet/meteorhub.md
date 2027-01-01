@@ -41,6 +41,12 @@ Both normally let their first visitor create the owner account. MeteorHub makes 
 - **Home Assistant**: sign in, then finish its own setup (location, units). MeteorHub adds an `http:` block trusting the web address proxy to `configuration.yaml` unless it has one. It runs on the stack's network, so integrations that discover devices by broadcast need the device's address instead.
 - **Uptime Kuma**: uses its own SQLite database. A password change signs everyone out.
 
+## Telegraf and InfluxDB 3 Core
+
+- **Telegraf** reads an OPC UA server (nodes listed in the install form) and, if you like, the device's CPU, memory and load. Values arrive on `things.opcua.<machine name>` and `things.system.device`. It has no web page.
+- **InfluxDB 3 Core** keeps history on the device. Its admin token comes from the install form (`apiv3_` and 20 to 100 letters, digits, `-` or `_`); changing it there makes the new one work and deletes the old one. Its API (port 8181) can get a web address, off by default.
+- To keep a copy of Telegraf's values on the device, install InfluxDB 3 Core first, then choose **Keep a copy on the device** in Telegraf's form with the same token. Other apps on the device reach it as `http://influxdb:8181`.
+
 ## What an install does
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.
@@ -79,7 +85,7 @@ To set it up, turn on **Settings → Actions → Allow GitHub Actions to create 
 
 ## Testing without hardware
 
-`make hub-e2e` (CI job `hub-e2e`) installs apps through the API and runs the stacks the device gets on Docker, next to a stand-in data API: the ThingsBoard gateway with a simulated Modbus device, and ChirpStack with a simulated LoRaWAN gateway and sensor. It passes when their values arrive on `things.modbus.<machine>` and `things.lorawan.<DevEUI>` ([details](../../tests/hub-e2e/README.md)).
+`make hub-e2e` (CI job `hub-e2e`) installs apps through the API and runs the stacks the device gets on Docker, next to a stand-in data API: the ThingsBoard gateway with a simulated Modbus device, ChirpStack with a simulated LoRaWAN gateway and sensor, and Telegraf with a simulated OPC UA PLC. It passes when their values arrive on `things.modbus.<machine>`, `things.lorawan.<DevEUI>` and `things.opcua.<machine>` ([details](../../tests/hub-e2e/README.md)).
 
 ## Images built with MeteorCloud
 
