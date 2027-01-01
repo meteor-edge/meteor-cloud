@@ -54,6 +54,8 @@ class UserRegisterRequest(BaseModel):
 class UserLoginRequest(BaseModel):
     email: EmailStr
     password: str
+    # Keep the sign-in for JWT_REMEMBER_ME_EXPIRE_DAYS instead of JWT_ACCESS_TOKEN_EXPIRE_MINUTES.
+    remember_me: bool = False
 
     @field_validator("email")
     @classmethod

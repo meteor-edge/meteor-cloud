@@ -68,8 +68,10 @@ class AuthenticationService:
             )
         return user
 
-    def issue_access_token(self, user: User) -> TokenResponse:
+    def issue_access_token(self, user: User, *, remember_me: bool = False) -> TokenResponse:
         expires = timedelta(minutes=self.settings.jwt_access_token_expire_minutes)
+        if remember_me and self.settings.jwt_remember_me_expire_days > 0:
+            expires = max(expires, timedelta(days=self.settings.jwt_remember_me_expire_days))
         token = create_access_token(
             str(user.id),
             settings=self.settings,
@@ -89,7 +91,7 @@ class AuthenticationService:
             AUTH_LOGINS.labels(result="failure").inc()
             self._record_failed_login(payload)
             raise
-        token = self.issue_access_token(user)
+        token = self.issue_access_token(user, remember_me=payload.remember_me)
         audit = AuditRecorder(self.session)
         organization_ids = [
             organization.id for organization, _membership in OrganizationRepository(self.session).list_for_user(user.id)

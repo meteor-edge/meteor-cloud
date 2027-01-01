@@ -55,7 +55,10 @@ function rowsOf(wifi: DeviceWifi): Row[] {
     };
     rows.set(connected, { ...row, connected: true });
   }
-  return [...rows.values()].sort((a, b) => a.ssid.localeCompare(b.ssid));
+  // The network in use first: every one after it is a backup.
+  return [...rows.values()].sort(
+    (a, b) => Number(b.connected) - Number(a.connected) || a.ssid.localeCompare(b.ssid),
+  );
 }
 
 function changeNote(change: DeviceWifiNetwork): { text: string; tone: string } | null {
@@ -144,7 +147,8 @@ export function DeviceWifiPanel({ token, organizationId, deviceId }: Props) {
     setPassword("");
     setOpen(false);
     setHidden(false);
-    setConnectNow(true);
+    // A new backup network waits until it is needed; the first one is joined and checked.
+    setConnectNow(name !== "" || !inUse);
     setError(null);
   };
 
@@ -166,7 +170,10 @@ export function DeviceWifiPanel({ token, organizationId, deviceId }: Props) {
   const wifi = wifiQuery.data;
   const status = wifi?.status ?? null;
   const rows = wifi ? rowsOf(wifi) : [];
+  // Backups only next to a network in use: a device on a cable has no main Wi-Fi.
+  const inUse = rows.some((row) => row.connected);
   const usable = status?.supported === true;
+  const addingBackup = editing === "" && inUse;
 
   return (
     <div className="space-y-4 rounded-lg border border-border bg-card p-6 shadow-glow">
@@ -250,6 +257,14 @@ export function DeviceWifiPanel({ token, organizationId, deviceId }: Props) {
                         In use
                       </span>
                     )}
+                    {inUse && !row.connected && (
+                      <span
+                        className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+                        title="The device stays on the network in use and can join this one when it loses it."
+                      >
+                        Backup
+                      </span>
+                    )}
                   </p>
                   {note && <p className={`mt-1 text-xs ${note.tone}`}>{note.text}</p>}
                 </div>
@@ -274,15 +289,25 @@ export function DeviceWifiPanel({ token, organizationId, deviceId }: Props) {
 
       {wifi && editing === null && (
         <Button variant="outline" onClick={() => startEditing("")}>
-          Add a network
+          {inUse ? "Add a backup network" : "Add a network"}
         </Button>
       )}
 
       {editing !== null && (
         <form onSubmit={onSubmit} className="space-y-3 rounded-md border border-border p-4">
           <h3 className="text-sm font-semibold">
-            {editing ? `Change the password of "${editing}"` : "Add a network"}
+            {editing
+              ? `Change the password of "${editing}"`
+              : addingBackup
+                ? "Add a backup network"
+                : "Add a network"}
           </h3>
+          {addingBackup && (
+            <p className="text-xs text-muted-foreground">
+              The device keeps its current network and joins this one when that one is out of
+              reach.
+            </p>
+          )}
           <div className="grid gap-3 md:grid-cols-2">
             <div>
               <Label htmlFor="wifi-ssid">Network name (SSID)</Label>

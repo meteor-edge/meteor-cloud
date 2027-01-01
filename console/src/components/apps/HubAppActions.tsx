@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
-import { ArrowUpCircle } from "lucide-react";
 
 import { updateHubApp, type HubInstalledApp } from "@/api/hub";
 import {
@@ -10,7 +9,6 @@ import {
   HubUninstallDialog,
   message,
 } from "@/components/hub/HubAppDialogs";
-import { Button } from "@/components/ui/button";
 import { Menu, type MenuItem } from "@/components/ui/menu";
 
 type Props = {
@@ -22,10 +20,12 @@ type Props = {
   canInstall: boolean;
   canRollback: boolean;
   canUninstall: boolean;
+  /** Shown after Update, before Settings. */
+  extraItems?: MenuItem[];
   onDone: (notice?: string) => void;
 };
 
-/** Update, Settings, Roll back and Uninstall of a MeteorHub app on its device. */
+/** The "..." menu of a MeteorHub app on its device: Update, ``extraItems``, Settings, Roll back, Uninstall. */
 export function HubAppActions({
   token,
   organizationId,
@@ -34,6 +34,7 @@ export function HubAppActions({
   canInstall,
   canRollback,
   canUninstall,
+  extraItems = [],
   onDone,
 }: Props) {
   const [open, setOpen] = useState<"settings" | "rollback" | "uninstall" | null>(null);
@@ -48,6 +49,10 @@ export function HubAppActions({
   };
 
   const items: MenuItem[] = [];
+  if (canInstall && item.latest_version !== item.version && !update.isPending) {
+    items.push({ label: `Update to ${item.latest_version}`, onSelect: () => update.mutate() });
+  }
+  items.push(...extraItems);
   if (canInstall) items.push({ label: "Settings", onSelect: () => setOpen("settings") });
   if (canRollback && item.previous_version)
     items.push({ label: "Roll back", onSelect: () => setOpen("rollback") });
@@ -57,17 +62,6 @@ export function HubAppActions({
 
   return (
     <>
-      {canInstall && item.latest_version !== item.version && (
-        <Button
-          size="sm"
-          disabled={update.isPending}
-          aria-label={`Update ${item.title} to ${item.latest_version}`}
-          onClick={() => update.mutate()}
-        >
-          <ArrowUpCircle className="mr-1 h-3.5 w-3.5" />
-          Update to {item.latest_version}
-        </Button>
-      )}
       <Menu label={`More actions for ${item.title}`} items={items} />
       {/* On the page itself: inside the blurred card they would cover only the card. */}
       {createPortal(

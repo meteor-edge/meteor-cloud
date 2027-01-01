@@ -27,7 +27,10 @@ POST /api/v1/auth/logout-all
 ```
 
 Access tokens are HS256 JWTs (PyJWT) signed with `JWT_SECRET_KEY`, valid for
-`JWT_ACCESS_TOKEN_EXPIRE_MINUTES` (30). Each carries the user's `token_version` as `ver`.
+`JWT_ACCESS_TOKEN_EXPIRE_MINUTES` (720, 12 hours). A login with `"remember_me": true`
+(the console's **Remember me** box) gets a token valid for `JWT_REMEMBER_ME_EXPIRE_DAYS`
+(30; `0` turns it off). **Sign out** in the console only forgets the token in that
+browser; to end a token that may have been copied, use `logout-all`. Each carries the user's `token_version` as `ver`.
 `POST /api/v1/auth/logout-all` raises that version, so every token issued to the user
 so far, including the one used for the call, stops working (`401`). Deactivating a user
 or removing a membership already takes effect on the next request, because both are

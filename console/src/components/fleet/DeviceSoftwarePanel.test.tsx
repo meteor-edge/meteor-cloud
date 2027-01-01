@@ -351,13 +351,15 @@ describe("DeviceSoftwarePanel", () => {
     ] as never);
     vi.mocked(updateHubApp).mockResolvedValue({} as never);
     renderPanel({ canDeploy: true, canInstallHub: true, canRollback: true, canUninstall: true });
-    fireEvent.click(await screen.findByRole("button", { name: "Update Node-RED to 5.0-2" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for Node-RED" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Update to 5.0-2" }));
     expect(await screen.findByText("Updating Node-RED.")).toBeInTheDocument();
     expect(updateHubApp).toHaveBeenCalledWith("t", "org-1", "dev-1", "nodered");
     expect(screen.queryByRole("link", { name: /^Update/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^More actions/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "More actions for Node-RED" }));
     expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual([
+      "Update to 5.0-2",
       "Settings",
       "Roll back",
       "Uninstall",
@@ -447,9 +449,9 @@ describe("DeviceSoftwarePanel", () => {
     ]);
     renderPanel();
     expect(await screen.findByText("camera-agent.service")).toBeInTheDocument();
-    expect(screen.getByText("v1.2.0")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Deploy of camera-agent.service" })).toHaveAttribute(
+    // The version opens the Deploy it came with (no separate Deploy button).
+    expect(screen.getByRole("link", { name: "v1.2.0" })).toHaveAttribute(
       "href",
       "/organizations/org-1/deployments/dep-1",
     );
@@ -551,7 +553,8 @@ describe("DeviceSoftwarePanel", () => {
     ]);
     renderPanel({ canViewLogs: true });
 
-    const link = await screen.findByRole("link", { name: "View logs" });
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for app" }));
+    const link = screen.getByRole("menuitem", { name: "View logs" });
     expect(link).toHaveAttribute(
       "href",
       "/organizations/org-1/devices/dev-1?tab=logs&kind=docker&workload=app#device-logs",
@@ -572,14 +575,16 @@ describe("DeviceSoftwarePanel", () => {
     listMock.mockResolvedValue([inSyncRow({ health: "unhealthy", last_error: "down" })]);
     renderPanel();
     expect(await screen.findByText("Unhealthy")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "View logs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "More actions for app" })).not.toBeInTheDocument();
   });
 
   it("shows the version and offers an update to a newer one", async () => {
     listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.1" } })]);
     renderPanel({ canDeploy: true });
     expect(await screen.findByText("v2.0")).toBeInTheDocument();
-    const update = screen.getByRole("link", { name: "Update app to 2.1" });
+    // Every row action is in the "..." menu.
+    fireEvent.click(screen.getByRole("button", { name: "More actions for app" }));
+    const update = screen.getByRole("menuitem", { name: "Update to 2.1" });
     const href = new URL(update.getAttribute("href")!, "http://x");
     expect(href.pathname).toBe("/organizations/org-1/deployments");
     expect(Object.fromEntries(href.searchParams)).toEqual({
@@ -594,7 +599,7 @@ describe("DeviceSoftwarePanel", () => {
     listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.1" } })]);
     renderPanel();
     expect(await screen.findByText("v2.0")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /Update app/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Update/ })).not.toBeInTheDocument();
   });
 
   it("shows the version it wants and the one it runs on one line", async () => {
@@ -656,8 +661,8 @@ describe("DeviceSoftwarePanel", () => {
   it("labels an update to a re-pushed version of the same name without repeating it", async () => {
     listMock.mockResolvedValue([inSyncRow({ newer: { artifact_id: "art-2", version: "2.0" } })]);
     renderPanel({ canDeploy: true });
-    const update = await screen.findByRole("link", { name: "Update app to 2.0" });
-    expect(update).toHaveTextContent(/^Update$/);
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for app" }));
+    expect(screen.getByRole("menuitem", { name: "Update to the newer build" })).toBeInTheDocument();
   });
 
   it("lists the most recently deployed software first", async () => {
@@ -735,7 +740,8 @@ describe("DeviceSoftwarePanel", () => {
     renderPanel({ canDeploy: true });
     expect(await screen.findByTitle("The group Plant A should have v3.0")).toBeInTheDocument();
     expect(screen.queryByText(/not on this device yet/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Use the group's v3.0" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions for app" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Use the group's v3.0" }));
     await waitFor(() => expect(installDeviceGroupApp).toHaveBeenCalled());
   });
 

@@ -33,6 +33,11 @@ const reported: DeviceWifi = {
   networks: [],
 };
 
+const noWifi: DeviceWifi = {
+  ...reported,
+  status: { ...reported.status!, connected_ssid: null, signal_percent: null, saved_networks: [] },
+};
+
 function network(
   overrides: Partial<DeviceWifi["networks"][number]>,
 ): DeviceWifi["networks"][number] {
@@ -77,9 +82,9 @@ describe("DeviceWifiPanel", () => {
     expect(screen.getByText("Not connected")).toBeInTheDocument();
   });
 
-  it("sends a new network to connect now, and shows it waiting", async () => {
-    vi.mocked(setDeviceWifiNetwork).mockResolvedValue({ ...reported, networks: [network({})] });
-    const user = setup(reported);
+  it("sends a first network to connect now, and shows it waiting", async () => {
+    vi.mocked(setDeviceWifiNetwork).mockResolvedValue({ ...noWifi, networks: [network({})] });
+    const user = setup(noWifi);
     await user.click(await screen.findByRole("button", { name: "Add a network" }));
     await user.type(screen.getByLabelText("Network name (SSID)"), "Office");
     await user.type(screen.getByLabelText("Wi-Fi password"), "office-secret");
@@ -99,6 +104,31 @@ describe("DeviceWifiPanel", () => {
     ).toBeInTheDocument();
     // The form is gone, and with it the typed password.
     expect(screen.queryByLabelText("Wi-Fi password")).not.toBeInTheDocument();
+    // The only network is not a backup.
+    expect(screen.queryByText("Backup")).not.toBeInTheDocument();
+  });
+
+  it("adds a second network as a backup, saved for later", async () => {
+    vi.mocked(setDeviceWifiNetwork).mockResolvedValue({ ...reported, networks: [network({})] });
+    const user = setup(reported);
+    await user.click(await screen.findByRole("button", { name: "Add a backup network" }));
+    expect(screen.getByRole("heading", { name: "Add a backup network" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Save for later/ })).toBeChecked();
+    await user.type(screen.getByLabelText("Network name (SSID)"), "Office");
+    await user.type(screen.getByLabelText("Wi-Fi password"), "office-secret");
+    await user.click(screen.getByRole("button", { name: "Send to device" }));
+    await waitFor(() =>
+      expect(setDeviceWifiNetwork).toHaveBeenCalledWith(
+        "token",
+        "org-1",
+        "dev-1",
+        expect.objectContaining({ ssid: "Office", connect_now: false }),
+      ),
+    );
+    // The network in use stays first; the new one is marked as its backup.
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Home");
+    expect(rows[1]).toHaveTextContent("OfficeBackup");
   });
 
   it("changes a password for later without switching networks", async () => {
@@ -119,9 +149,26 @@ describe("DeviceWifiPanel", () => {
     );
   });
 
+  it("marks no backup when the device uses a cable and no Wi-Fi", async () => {
+    setup({
+      ...noWifi,
+      status: {
+        ...noWifi.status!,
+        wired_connected: true,
+        saved_networks: [
+          { ssid: "A", managed: true },
+          { ssid: "B", managed: true },
+        ],
+      },
+    });
+    expect(await screen.findByText("B")).toBeInTheDocument();
+    expect(screen.queryByText("Backup")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add a network" })).toBeInTheDocument();
+  });
+
   it("refuses a short password before sending anything", async () => {
     const user = setup(reported);
-    await user.click(await screen.findByRole("button", { name: "Add a network" }));
+    await user.click(await screen.findByRole("button", { name: "Add a backup network" }));
     await user.type(screen.getByLabelText("Network name (SSID)"), "Office");
     await user.type(screen.getByLabelText("Wi-Fi password"), "short");
     await user.click(screen.getByRole("button", { name: "Send to device" }));
