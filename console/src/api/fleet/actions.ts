@@ -32,7 +32,11 @@ export type DeviceAction = {
   reported_at: string | null;
 };
 
-export type DeviceActions = { actions: DeviceAction[] };
+export type DeviceActions = {
+  actions: DeviceAction[];
+  /** The newest published meteorcli; null when the server does not know it. */
+  latest_agent_version?: string | null;
+};
 
 function path(organizationId: string, deviceId: string, suffix = ""): string {
   return `/api/v1/organizations/${organizationId}/devices/${deviceId}/actions${suffix}`;

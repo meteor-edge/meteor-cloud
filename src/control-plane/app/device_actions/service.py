@@ -24,6 +24,7 @@ from app.core.exceptions import AppError, ConflictError, NotFoundError, Validati
 from app.core.secretbox import SecretBoxError, seal, unseal
 from app.deployments.software_models import DeviceSoftware
 from app.deployments.software_repository import DeviceSoftwareRepository
+from app.device_actions.latest_release import latest_agent_version
 from app.device_actions.models import (
     KIND_ADD_USER,
     KIND_FREE_SPACE,
@@ -202,7 +203,8 @@ class DeviceActionService:
             or (row.kind in REPAIR_KINDS and can_repair)
             or (row.kind in WORKLOAD_MANAGE_KINDS and can_software)
         ]
-        return DeviceActionsResponse(actions=actions)
+        latest = latest_agent_version(self.settings) if can_update else None
+        return DeviceActionsResponse(actions=actions, latest_agent_version=latest)
 
     def _in_flight_update(self, device_id: uuid.UUID) -> DeviceAction | None:
         return self.session.scalar(

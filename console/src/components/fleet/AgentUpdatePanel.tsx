@@ -7,6 +7,7 @@ import { ApiError } from "@/api/http";
 import { Button } from "@/components/ui/button";
 import { explainUpdateError } from "@/lib/agentUpdateErrors";
 import { cn, formatDateTime } from "@/lib/utils";
+import { isAtLeast } from "@/lib/versions";
 
 type Props = {
   token: string;
@@ -107,6 +108,9 @@ export function AgentUpdatePanel({
   const busy = mutation.isPending || inFlight;
   const refreshing = actionsQuery.isFetching && !mutation.isPending;
   const note = update ? statusNote(update) : null;
+  const latest = actionsQuery.data?.latest_agent_version ?? null;
+  // Nothing newer to install. When the latest is not known, the button stays on.
+  const upToDate = Boolean(latest && agentVersion && isAtLeast(agentVersion, latest));
 
   return (
     <div className="space-y-4 rounded-lg border border-border bg-card p-6 shadow-glow">
@@ -137,6 +141,12 @@ export function AgentUpdatePanel({
 
       <p className="text-sm">
         Installed version: <span className="font-medium">{agentVersion ?? "Not reported yet"}</span>
+        {latest && (
+          <span className="text-muted-foreground">
+            {" "}
+            · Latest release: <span className="font-medium">{latest}</span>
+          </span>
+        )}
       </p>
 
       {!supported && (
@@ -146,7 +156,8 @@ export function AgentUpdatePanel({
       )}
       <Button
         variant="outline"
-        disabled={busy || !supported}
+        disabled={busy || !supported || upToDate}
+        title={upToDate ? "This device already runs the latest meteorcli." : undefined}
         onClick={() => {
           if (
             window.confirm(
@@ -157,7 +168,13 @@ export function AgentUpdatePanel({
           }
         }}
       >
-        {inFlight ? "Updating…" : "Update to latest"}
+        {inFlight
+          ? "Updating…"
+          : upToDate
+            ? "Up to date"
+            : latest
+              ? `Update to ${latest}`
+              : "Update to latest"}
       </Button>
 
       {error && (
