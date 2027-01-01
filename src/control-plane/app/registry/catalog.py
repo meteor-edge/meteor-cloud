@@ -25,7 +25,7 @@ from app.devices.schemas import Page
 from app.identity.models import User
 from app.ports.registry import ContainerRegistry, RegistryUnavailableError
 from app.registry.access import sign_access_token
-from app.registry.models import ContainerImage, RegistryNamespace, RegistryToken
+from app.registry.models import HUB_NAMESPACE, ContainerImage, RegistryNamespace, RegistryToken
 from app.registry.schemas import ImageRepositoryResponse, ImageTagResponse
 
 logger = logging.getLogger(__name__)
@@ -74,6 +74,10 @@ class CatalogService:
             if not isinstance(target, dict):
                 continue
             repository, tag = str(target.get("repository") or ""), str(target.get("tag") or "")
+            hub_free = self.session.get(RegistryNamespace, HUB_NAMESPACE) is None
+            if repository.startswith(f"{HUB_NAMESPACE}/") and hub_free:
+                self._audit_hub(event, repository, tag)
+                continue
             owner = self._owner(repository)
             if owner is None:
                 continue
@@ -94,6 +98,35 @@ class CatalogService:
             elif event.get("action") == "delete":
                 self._sync_repository(organization_id, repository, path)
             self.session.commit()
+
+    def _audit_hub(self, event: dict[str, Any], repository: str, tag: str) -> None:
+        """MeteorHub images belong to no organization: record who changed one in the audit log of
+        the organization whose token did it (a platform admin's)."""
+        action = event.get("action")
+        if action not in {"push", "delete"} or tag.startswith(PIN_PREFIX):
+            return
+        actor = event.get("actor")
+        subject = actor.get("name") if isinstance(actor, dict) else ""
+        try:
+            token = self.session.get(RegistryToken, uuid.UUID(str(subject)))
+        except ValueError:
+            token = None
+        digest = (event.get("target") or {}).get("digest")
+        self.audit.record(
+            organization_id=token.organization_id if token is not None else None,
+            action=f"hub_image.{action}",
+            resource_type="image",
+            resource_id=None,
+            actor_type="registry_token" if token is not None else "system",
+            actor_id=token.id if token is not None else "registry",
+            metadata={
+                "repository": repository[:256],
+                "tag": tag[:128],
+                "digest": digest if isinstance(digest, str) else None,
+                "user_id": str(token.user_id) if token is not None and token.user_id else None,
+            },
+        )
+        self.session.commit()
 
     def _wait_for(self, repository: str, tag: str, digest: Any) -> None:
         """The registry announces a push before it writes the tag."""
