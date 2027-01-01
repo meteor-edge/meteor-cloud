@@ -547,6 +547,7 @@ def _inline_defaults(
     """A setting used as "${HOST:-db}" has the default db, if the page gives none.
 
     One default is filled in everywhere, so uses that would differ while it is empty are refused.
+    One used as "${HOST:?message}" must be answered.
     """
     found: dict[str, str] = {}
     plain: set[str] = set()
@@ -554,6 +555,10 @@ def _inline_defaults(
         for match in (match for part in value.split("$$") for match in _REFERENCE.finditer(part)):
             name, text = match.group(1) or "", match.group(3)
             name = name or match.group(4)
+            if "?" in (match.group(2) or ""):
+                asked = fields.get(answers.get(name, name.lower()))
+                if asked is not None and (name in answers or asked["type"] == "password"):
+                    asked["required"] = True
             if name not in answers:
                 continue
             if match.group(2) not in (":-", "-") or not text:

@@ -279,6 +279,18 @@ def test_what_a_setting_cannot_say_is_refused(tmp_path: Path, first: str, second
         _app(_stack(services), _page(settings=settings), tmp_path)
 
 
+def test_a_setting_compose_insists_on_is_required(tmp_path: Path) -> None:
+    environment = {"URL": "http://${HOST:?needed}/", "DB_PASSWORD": "${DB_PASSWORD:?needed}", "ZONE": "${ZONE}"}
+    service = {"name": "web", "image": "nginx:1", "image_digest": DIGEST, "environment": environment}
+    settings = [
+        AppSetting(name="HOST", label="Host"),
+        AppSetting(name="DB_PASSWORD", label="Password", type="password"),
+        AppSetting(name="ZONE", label="Zone"),
+    ]
+    app = _app(_stack([service]), _page(settings=settings), tmp_path)
+    assert {f.name: f.required for f in app.form} == {"host": True, "db_password": True, "zone": False}
+
+
 def test_a_default_of_the_page_settles_the_fallbacks(tmp_path: Path) -> None:
     environment = {"A": "${HOST}", "B": "${HOST:-db}", "C": "${HOST:-cache}"}
     service = {"name": "web", "image": "nginx:1", "image_digest": DIGEST, "environment": environment}
