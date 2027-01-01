@@ -210,8 +210,11 @@ def test_an_artifact_is_offered_installed_and_taken_back(
     assert _code(_tick(client, admin, artifact_id)) == (422, "hub_app_invalid")  # older
 
     # Unticked: no new installs, but the device that has the app keeps its settings.
-    assert _code(client.delete(f"{URL}/{artifact_id}", headers=admin)) == (409, "hub_app_changed")
-    assert client.delete(f"{URL}/{second}", headers=admin).json()["shown"] is False
+    # Also from the page of another version of the app.
+    gone = client.delete(f"{URL}/{artifact_id}", headers=admin).json()
+    assert (gone["shown"], gone["offered_version"]) == (False, None)
+    again = client.get(f"{URL}/{second}", headers=admin).json()
+    assert (again["shown"], again["category"], again["problems"]) == (False, "tools", [])
     assert "door-counter" not in _hub(client, organization, headers)
     other = _device(db_session, organization, "pi-2")
     assert _code(_install(client, organization, headers, other, {}, slug="door-counter")) == (422, "hub_app_unlisted")
@@ -480,7 +483,6 @@ def test_an_app_of_another_organization_is_copied_with_its_images(
     assert client.get(f"{URL}/{newer.json()['id']}", headers=admin).json()["problems"] == []
     assert _tick(client, admin, newer.json()["id"]).json()["offered_version"] == "1.0.1-1"
     assert client.get(f"{URL}/{artifact.id}", headers=admin).json()["shown"] is False
-    assert _code(client.delete(f"{URL}/{artifact.id}", headers=admin)) == (409, "hub_app_changed")
     # The name is theirs now, also in the hub's own organization.
     clash = _save(client, home, admin, "5.0", name="Door-counter")
     assert _code(_tick(client, admin, clash)) == (409, "hub_app_exists")

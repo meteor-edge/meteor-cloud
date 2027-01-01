@@ -162,14 +162,14 @@ class HubPublishing:
         return self._response(artifact)
 
     def unpublish(self, actor: User, artifact_id: uuid.UUID) -> HubListingResponse:
-        """No new installs. Devices that have the app keep it, with its settings and rollback."""
+        """Take the app out, from any of its versions. Devices that have it keep it, with its settings and rollback."""
         artifact = self._artifact(actor, artifact_id)
         # Waits for installs that hold the row (HubService._hold_published).
         row = self.session.scalar(
             select(HubPublishedApp).where(HubPublishedApp.slug == self._slug(artifact, self._home())).with_for_update()
         )
-        if row is None or artifact.id not in (row.artifact_id, row.source_artifact_id):
-            raise ConflictError("hub_app_changed", "MeteorHub does not offer this version. Look at the page again.")
+        if row is None:
+            raise NotFoundError("hub_app_not_found", "MeteorHub does not show this app.")
         shipped = catalog().get(row.slug)
         if shipped is not None and shipped.hidden:
             raise ValidationAppError("hub_app_helper", f"{shipped.title} is always in MeteorHub: other apps need it.")
