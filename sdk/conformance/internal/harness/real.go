@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -69,43 +71,9 @@ func newRealServer(ctx context.Context, binary, dir string, c *Case, tok *tokens
 	if err := s.writePolicy(); err != nil {
 		return nil, err
 	}
-	port, err := freePort()
+	target, err := s.launch(ctx, binary)
 	if err != nil {
 		return nil, err
-	}
-	opsPort, err := freePort()
-	if err != nil {
-		return nil, err
-	}
-	logFile, err := os.Create(s.logf)
-	if err != nil {
-		return nil, err
-	}
-	s.proc = exec.Command(binary)
-	s.proc.Env = []string{
-		"PATH=" + os.Getenv("PATH"),
-		fmt.Sprintf("DATAPLANE_HTTP_ADDR=127.0.0.1:%d", port),
-		fmt.Sprintf("DATAPLANE_OPS_ADDR=127.0.0.1:%d", opsPort),
-		"DATAPLANE_STORAGE=memory",
-		"DATAPLANE_BUS=memory",
-		"DATAPLANE_POLICY_FILE=" + s.policy,
-		"DATAPLANE_POLICY_INTERVAL=" + policyPoll.String(),
-		"DATAPLANE_COMMAND_ACK_TIMEOUT=400ms",
-		"DATAPLANE_LIFECYCLE_EVENTS=false",
-		"LOG_LEVEL=warn",
-	}
-	s.proc.Stdout, s.proc.Stderr = logFile, logFile
-	if err := s.proc.Start(); err != nil {
-		logFile.Close()
-		return nil, fmt.Errorf("start data plane: %w", err)
-	}
-	s.exited = make(chan struct{})
-	go func() { _ = s.proc.Wait(); logFile.Close(); close(s.exited) }()
-	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
-	s.direct = target.String()
-	if err := waitHealthy(ctx, s.direct+"/healthz", 15*time.Second); err != nil {
-		s.Close()
-		return nil, fmt.Errorf("%w; log: %s", err, tail(s.logf, 2000))
 	}
 	for name := range c.Clients { // first policy load
 		if err := s.waitToken(tok.currentToken(name), true); err != nil {
@@ -120,6 +88,61 @@ func newRealServer(ctx context.Context, binary, dir string, c *Case, tok *tokens
 		rp.ServeHTTP(w, r)
 	}))
 	return s, nil
+}
+
+// launch starts the data plane and waits until it is healthy. Another process can
+// take a free port before the data plane binds it, so that case gets new ports.
+func (s *realServer) launch(ctx context.Context, binary string) (*url.URL, error) {
+	for attempt := 1; ; attempt++ {
+		target, err := s.start(ctx, binary)
+		if err == nil {
+			return target, nil
+		}
+		log := tail(s.logf, 2000)
+		s.Close()
+		if attempt == 3 || !strings.Contains(log, "address already in use") {
+			return nil, fmt.Errorf("%w; log: %s", err, log)
+		}
+	}
+}
+
+func (s *realServer) start(ctx context.Context, binary string) (*url.URL, error) {
+	port, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	opsPort, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	logFile, err := os.Create(s.logf)
+	if err != nil {
+		return nil, err
+	}
+	proc := exec.Command(binary)
+	proc.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		fmt.Sprintf("DATAPLANE_HTTP_ADDR=127.0.0.1:%d", port),
+		fmt.Sprintf("DATAPLANE_OPS_ADDR=127.0.0.1:%d", opsPort),
+		"DATAPLANE_STORAGE=memory",
+		"DATAPLANE_BUS=memory",
+		"DATAPLANE_POLICY_FILE=" + s.policy,
+		"DATAPLANE_POLICY_INTERVAL=" + policyPoll.String(),
+		"DATAPLANE_COMMAND_ACK_TIMEOUT=400ms",
+		"DATAPLANE_LIFECYCLE_EVENTS=false",
+		"LOG_LEVEL=warn",
+	}
+	proc.Stdout, proc.Stderr = logFile, logFile
+	if err := proc.Start(); err != nil {
+		logFile.Close()
+		return nil, fmt.Errorf("start data plane: %w", err)
+	}
+	exited := make(chan struct{})
+	s.proc, s.exited = proc, exited
+	go func() { _ = proc.Wait(); logFile.Close(); close(exited) }()
+	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
+	s.direct = target.String()
+	return target, waitHealthy(ctx, s.direct+"/healthz", 15*time.Second, exited)
 }
 
 func orEmpty(v []string) []string {
@@ -292,10 +315,15 @@ func freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-func waitHealthy(ctx context.Context, u string, limit time.Duration) error {
+func waitHealthy(ctx context.Context, u string, limit time.Duration, exited <-chan struct{}) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	for ctx.Err() == nil {
+		select {
+		case <-exited:
+			return errors.New("data plane stopped while starting")
+		default:
+		}
 		attempt, stop := context.WithTimeout(ctx, 2*time.Second)
 		req, _ := http.NewRequestWithContext(attempt, http.MethodGet, u, nil)
 		resp, err := http.DefaultClient.Do(req)
