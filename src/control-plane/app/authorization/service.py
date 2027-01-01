@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.authorization.catalog import DEVICE_SCOPED_RESOURCES, PERMISSION_BY_ID, PERMISSIONS
 from app.authorization.models import AccessBinding, MembershipStatus, Permission, Role, RolePermission, ScopeType
+from app.authorization.platform import PLATFORM_ADMIN_PERMISSIONS, PLATFORM_ADMIN_ROLE_ID, virtual_membership
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.tenancy.models import OrganizationMembership
 
@@ -83,7 +84,11 @@ class AuthzService:
             )
         )
         membership = self.session.scalar(statement)
-        if membership is None or membership.status != MembershipStatus.ACTIVE.value:
+        if membership is None:
+            # Platform admins open every organization (app.authorization.platform). A disabled
+            # membership is the organization's decision and stays disabled.
+            return virtual_membership(self.session, user_id=user_id, organization_id=organization_id)
+        if membership.status != MembershipStatus.ACTIVE.value:
             return None
         return membership
 
@@ -94,6 +99,8 @@ class AuthzService:
         return membership
 
     def permission_ids_for_role(self, role_id: uuid.UUID) -> frozenset[str]:
+        if role_id == PLATFORM_ADMIN_ROLE_ID:
+            return PLATFORM_ADMIN_PERMISSIONS
         statement = (
             select(Permission.resource, Permission.action)
             .join(RolePermission, RolePermission.permission_id == Permission.id)

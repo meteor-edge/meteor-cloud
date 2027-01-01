@@ -51,6 +51,8 @@ class OrganizationAccessResponse(BaseModel):
 
 class MeAccessResponse(BaseModel):
     organizations: list[OrganizationAccessResponse]
+    # A platform admin of this installation: organizations they are not a member of are listed too.
+    platform_admin: bool = False
 
 
 class MemberAccessResponse(OrganizationAccessResponse):

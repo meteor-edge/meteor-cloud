@@ -24,6 +24,17 @@ engine = create_engine(
     pool_recycle=settings.db_pool_recycle_seconds,
 )
 
+# One more connection for rows a request must write in a transaction of its own while it holds one
+# of the pool above (app.authorization.platform). Waiting here is short; waiting there could hang.
+own_transaction_engine = create_engine(
+    settings.database_url,
+    pool_pre_ping=True,
+    pool_size=1,
+    max_overflow=0,
+    pool_timeout=settings.db_pool_timeout_seconds,
+    pool_recycle=settings.db_pool_recycle_seconds,
+)
+
 SessionLocal = sessionmaker(
     bind=engine,
     autoflush=False,
