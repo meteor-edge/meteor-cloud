@@ -221,3 +221,23 @@ func TestCheckFindsAServiceWithoutContainer(t *testing.T) {
 		t.Fatalf("Check = %+v", got)
 	}
 }
+
+func TestApplyAsksForTheLocalBus(t *testing.T) {
+	root := t.TempDir()
+	h := &scripted{out: map[string]helper.DockerOutput{
+		"compose.up": {OK: true}, "compose.ps": {OK: true, Output: `{"Service":"web","State":"running"}`},
+	}}
+	art := filepath.Join(t.TempDir(), "a")
+	_ = os.WriteFile(art, []byte("services: {}\n"), 0o600)
+	r := Runtime{Helper: h, Dir: root}
+	for _, want := range []bool{true, false} {
+		if _, err := r.Apply(context.Background(), runtime.Workload{Key: "shop", Spec: runtime.Spec{"local_bus": want}, Artifact: art}); err != nil {
+			t.Fatal(err)
+		}
+		var req helper.ComposeRequest
+		_ = json.Unmarshal(h.params["compose.up"], &req)
+		if req.LocalBus != want {
+			t.Fatalf("local_bus %v: compose.up %+v", want, req)
+		}
+	}
+}
