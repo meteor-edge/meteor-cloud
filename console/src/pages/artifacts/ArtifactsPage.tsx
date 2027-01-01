@@ -19,7 +19,6 @@ import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialo
 import { KairosOsUpdateDialog } from "@/components/artifacts/KairosOsUpdateDialog";
 import {
   ARTIFACT_KIND_SECTION_LABELS,
-  UPLOAD_KINDS,
   ARTIFACT_KINDS,
   artifactVersionsPath,
 } from "@/components/artifacts/artifactTypes";
@@ -131,9 +130,9 @@ export function ArtifactsPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Artifacts</h1>
           <p className="mt-2 text-muted-foreground">
-            What you install on devices: apps (one or several containers), systemd units, OS updates
-            and OS images. Each artifact keeps all its versions; all but OS images can be deployed
-            (OS images are flashed).
+            What you install on devices: apps (one or several containers), OS updates and OS images.
+            Each artifact keeps all its versions; all but OS images can be deployed (OS images are
+            flashed).
           </p>
         </div>
         {/* Apps start from New app; the other kinds are uploaded on their own tab. */}
@@ -148,10 +147,8 @@ export function ArtifactsPage() {
               <Link to={`/organizations/${organizationId}/artifacts/new`}>New app</Link>
             </Button>
           )}
-          {canManage && (type === "systemd" || type === "os_image") && (
-            <Button onClick={() => setUpload("new")}>
-              {type === "os_image" ? "Upload OS image" : "Upload systemd unit"}
-            </Button>
+          {canManage && type === "os_image" && (
+            <Button onClick={() => setUpload("new")}>Upload OS image</Button>
           )}
           {canManage && type === "os_update" && (
             <>
@@ -279,7 +276,7 @@ export function ArtifactsPage() {
           token={token}
           organizationId={organizationId}
           deviceTypes={typesQuery.data ?? []}
-          defaultType={type && UPLOAD_KINDS.includes(type) ? type : "systemd"}
+          defaultType={type}
           canPublish={canPublish}
           basedOn={upload === "new" ? undefined : upload}
           onClose={() => setUpload(null)}

@@ -47,7 +47,7 @@ class ArtifactCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     version: str = Field(min_length=1, max_length=64)
     kind: ArtifactKind = ArtifactKind.OS_IMAGE
-    # Install defaults, checked against the kind (docker, docker_compose and systemd only).
+    # Install defaults, checked against the kind (docker and docker_compose only).
     spec: dict[str, Any] | None = None
     # Device types the artifact is for; none means not hardware-specific.
     device_type_ids: list[uuid.UUID] = Field(default_factory=list, max_length=_MAX_DEVICE_TYPES)
@@ -197,7 +197,7 @@ class ArtifactResponse(BaseModel):
     version: str
     kind: ArtifactKind
     source: ArtifactSource = ArtifactSource.FILE
-    # Install defaults (docker, docker_compose, systemd); null when none were given.
+    # Install defaults (docker, docker_compose); null when none were given.
     spec: dict[str, Any] | None = None
     description: str | None
     # source "file" only; null for images.
@@ -321,7 +321,8 @@ class PrunedVersion(BaseModel):
 
 
 class KeptVersion(PrunedVersion):
-    # deployed: a Deploy installed it (history and rollbacks need it); published: shown in Meteor Imager.
+    # deployed: a Deploy installed it (history and rollbacks need it); published: shown in Meteor Imager;
+    # in_hub: MeteorHub offers it.
     reason: str
 
 
@@ -466,36 +467,3 @@ class StackUpdateOffer(BaseModel):
     pushed_at: datetime
     # The service's own tag now points to another image.
     tag_moved: bool = False
-
-
-class SystemdUnitLine(BaseModel):
-    """A line of the unit the device installs: ``rewritten`` (``was`` is the uploaded line) or ``added``."""
-
-    text: str
-    change: Literal["rewritten", "added"] | None = None
-    was: str | None = None
-
-
-class SystemdFileOut(BaseModel):
-    path: str
-    size_bytes: int
-    executable: bool = False
-
-
-class SystemdInspectResponse(BaseModel):
-    """An uploaded systemd file, read as an upload would read it; nothing is saved.
-
-    ``problems`` would refuse the upload; ``warnings`` would not.
-    """
-
-    kind: Literal["unit", "bundle"]
-    file_name: str
-    unit_path: str | None = None
-    unit_name: str | None = None
-    app_dir: str | None = None
-    data_dir: str | None = None
-    unit: str | None = None
-    lines: list[SystemdUnitLine] = Field(default_factory=list)
-    files: list[SystemdFileOut] = Field(default_factory=list)
-    problems: list[str] = Field(default_factory=list)
-    warnings: list[str] = Field(default_factory=list)

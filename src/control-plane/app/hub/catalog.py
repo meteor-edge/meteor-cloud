@@ -187,6 +187,8 @@ class HubService(StackService):
 
     platform_image: bool = False
     secret_env: list[str] = Field(default_factory=list)
+    # Left out of the environment when empty, so the image's own default stays.
+    optional_env: list[str] = Field(default_factory=list)
     host_devices: list[HostDevice] = Field(default_factory=list, max_length=4)
     # Left out of the stack, with its ports, unless these selects have these values.
     show_if: dict[str, str] = Field(default_factory=dict)
@@ -233,8 +235,10 @@ class HubApp(_Strict):
     # Shown in the hub but installed only with another app (the broker, the bridge).
     hidden: bool = False
     license: License
-    homepage: str = Field(pattern=r"^https://")
+    homepage: str = Field(default="", pattern=r"^(https://\S+)?$")
     architectures: list[Literal["amd64", "arm64", "armv7"]] = Field(min_length=1)
+    # Keys of built-in device types (app/devices/catalog.py) the app is for; empty: any.
+    device_types: list[str] = Field(default_factory=list)
     requires: Requires = Field(default_factory=Requires)
     local_bus: LocalBus | None = None
     data: Data | None = None

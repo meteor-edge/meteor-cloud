@@ -1,5 +1,4 @@
 import hashlib
-import time
 
 from sqlalchemy import select
 
@@ -8,7 +7,7 @@ from app.artifacts.models import Artifact
 from app.devices.catalog import CATALOG
 from app.devices.models import Device, DeviceGroup, DeviceType
 from app.tenancy.models import Organization
-from scripts.seed import ORG_SLUG, _demo_artifacts, seed
+from scripts.seed import ORG_SLUG, seed
 
 
 def test_seed_creates_a_repeatable_demo_fleet(db_session, object_storage):
@@ -46,31 +45,21 @@ def test_seed_creates_a_repeatable_demo_fleet(db_session, object_storage):
         (ArtifactKind.DOCKER, "seed-docker", "1.0.0-ok"),
         (ArtifactKind.DOCKER_COMPOSE, "seed-compose", "1.0.0-fail"),
         (ArtifactKind.DOCKER_COMPOSE, "seed-compose", "1.0.0-ok"),
-        (ArtifactKind.SYSTEMD, "seed-systemd", "1.0.0-fail"),
-        (ArtifactKind.SYSTEMD, "seed-systemd", "1.0.0-ok"),
     ]
-    assert {row.spec["unit_name"] for row in artifacts if row.kind == ArtifactKind.SYSTEMD} == {"seed-systemd.service"}
     assert {row.spec["container_name"] for row in artifacts if row.kind == ArtifactKind.DOCKER} == {"seed-nginx"}
     assert {row.spec["project_name"] for row in artifacts if row.kind == ArtifactKind.DOCKER_COMPOSE} == {
         "seed-compose"
     }
     images = [row for row in artifacts if row.source == ArtifactSource.EXTERNAL_IMAGE]
     assert sorted(row.image_ref for row in images) == ["busybox:1.36", "nginx:alpine"]
-    assert len(object_storage.objects) == 4
+    assert len(object_storage.objects) == 2
 
 
 def test_seed_restores_missing_artifact_bytes(db_session, object_storage):
     seed(db_session, storage=object_storage)
     object_storage.objects.clear()
     seed(db_session, storage=object_storage)
-    assert len(object_storage.objects) == 4
-
-
-def test_seed_artifact_bytes_are_deterministic():
-    first = [item.content for item in _demo_artifacts()]
-    time.sleep(2.1)  # zip timestamps have 2-second resolution
-    second = [item.content for item in _demo_artifacts()]
-    assert first == second
+    assert len(object_storage.objects) == 2
 
 
 def test_seed_repairs_artifact_checksum_drift(db_session, object_storage):

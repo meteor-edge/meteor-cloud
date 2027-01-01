@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.deployments.models import Deployment
-from tests.test_deployment_rollback import _deploy, _deploy_with, _systemd_release
+from tests.test_deployment_rollback import _camera_release, _deploy, _deploy_with
 from tests.test_deployments import _docker_web_release, _register_device, _report, _setup_release
 
 
@@ -21,7 +21,7 @@ def _deployments(db_session: Session) -> int:
 
 
 def test_preview_shows_settings_and_what_each_device_does(client: TestClient, db_session: Session) -> None:
-    org, headers, token, v1 = _setup_release(client, db_session)  # camera-agent 1.2.0, systemd
+    org, headers, token, v1 = _setup_release(client, db_session)  # camera-agent 1.2.0
     fresh = _register_device(client, token, name="pv-fresh", mac="aa:bb:cc:dd:60:01")
     current = _register_device(client, token, name="pv-current", mac="aa:bb:cc:dd:60:02")
     _deploy(client, org.id, headers, v1, [current["device_id"]])
@@ -32,8 +32,8 @@ def test_preview_shows_settings_and_what_each_device_does(client: TestClient, db
     response = _preview(client, org.id, headers, body)
     assert response.status_code == 200, response.text
     preview = response.json()
-    assert preview["workload_key"] == "camera-agent.service" and preview["kind"] == "systemd"
-    assert preview["spec"]["unit_name"] == "camera-agent.service"
+    assert preview["workload_key"] == "camera-agent" and preview["kind"] == "docker"
+    assert preview["spec"]["container_name"] == "camera-agent"
     rows = {row["device_name"]: row for row in preview["devices"]}
     assert rows["pv-fresh"]["action"] == "install" and rows["pv-fresh"]["current"] is None
     assert rows["pv-current"]["action"] == "skip" and "Already installed" in rows["pv-current"]["reason"]
@@ -45,7 +45,7 @@ def test_preview_shows_settings_and_what_each_device_does(client: TestClient, db
     assert _deployments(db_session) == before
 
     # A newer version shows where each device comes from; force reinstalls the current one.
-    v2 = _systemd_release(client, org.id, headers, "2.0.0")
+    v2 = _camera_release(client, org.id, headers, "2.0.0")
     upgrade = _preview(client, org.id, headers, {**body, "artifact_id": v2["id"]}).json()
     assert upgrade["counts"]["install"] == 2
     forced = _preview(client, org.id, headers, {**body, "force": True}).json()
@@ -94,7 +94,7 @@ def test_rollback_preview_groups_devices_and_says_when_it_is_blocked(client: Tes
         _register_device(client, token, name=f"rp-{name}", mac=f"aa:bb:cc:dd:61:0{index}")
         for index, name in enumerate("ab")
     )
-    v2 = _systemd_release(client, org.id, headers, "2.0.0")
+    v2 = _camera_release(client, org.id, headers, "2.0.0")
     first = _deploy(client, org.id, headers, v1, [a["device_id"]])
     bad = _deploy(client, org.id, headers, v2, [a["device_id"], b["device_id"]])
     url = f"/api/v1/organizations/{org.id}/deployments/{bad['id']}/rollback-preview"

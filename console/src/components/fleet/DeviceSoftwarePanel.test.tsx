@@ -281,6 +281,44 @@ describe("DeviceSoftwarePanel", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
+  it("only rolls back or uninstalls a systemd service from before they were removed", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({
+        kind: "systemd",
+        has_previous: true,
+        newer: { artifact_id: "art-2", version: "2.0" },
+      }),
+    ]);
+    vi.mocked(previewUninstall).mockResolvedValue({
+      devices: [{ device_id: "dev-1", device_name: "kiosk" }],
+      skipped: [],
+      blocked_code: null,
+      blocked_reason: null,
+    } as never);
+    renderPanel({ canDeploy: true, canRollback: true, canUninstall: true });
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for app" }));
+    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual([
+      "Roll back",
+      "Uninstall",
+    ]);
+    expect(screen.queryByRole("link", { name: /^Update/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Uninstall" }));
+    expect(await screen.findByText(/this cannot be undone/)).toBeInTheDocument();
+    expect(screen.queryByText(/Deploy again to reinstall/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the actions of an own app whose name starts with hub-", async () => {
+    listMock.mockResolvedValue([inSyncRow({ workload_key: "hub-worker" })]);
+    vi.mocked(listHubInstalled).mockResolvedValue([]);
+    renderPanel({ canDeploy: true, canInstallHub: true, canUninstall: true });
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for hub-worker" }));
+    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toContain("Settings");
+    // Tab leaves the menu from the row, not from the end of the page.
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More actions for hub-worker" })).toHaveFocus();
+  });
+
   it("changes a MeteorHub app through MeteorHub, and leaves its helpers alone", async () => {
     listMock.mockResolvedValue([
       inSyncRow({
@@ -318,6 +356,48 @@ describe("DeviceSoftwarePanel", () => {
       "Roll back",
       "Uninstall",
     ]);
+  });
+
+  it("says how far the install of a MeteorHub app is", async () => {
+    listMock.mockResolvedValue([
+      inSyncRow({
+        workload_key: "hub-nodered",
+        sync_status: "updating",
+        health: "unknown",
+        desired_deployment_id: "dep-9",
+      }),
+      // Its hub state is older than the row: this install failed meanwhile.
+      inSyncRow({ id: "sw-2", workload_key: "hub-grafana", sync_status: "failed" }),
+    ]);
+    vi.mocked(listHubInstalled).mockResolvedValue([
+      {
+        app: "nodered",
+        title: "Node-RED",
+        workload_key: "hub-nodered",
+        deployment_id: "dep-9",
+        sync_status: "updating",
+        phase: "verifying",
+        health: "unknown",
+        device_online: true,
+      },
+      {
+        app: "grafana",
+        title: "Grafana",
+        workload_key: "hub-grafana",
+        deployment_id: "dep-8",
+        sync_status: "updating",
+        phase: "downloading",
+        health: "unknown",
+        device_online: true,
+      },
+    ] as never);
+    renderPanel({ canDeploy: true, canInstallHub: true });
+    const state = await screen.findByText("Starting");
+    expect(state.parentElement).toHaveAttribute(
+      "title",
+      expect.stringContaining("waits for the app to answer"),
+    );
+    expect(screen.queryByText("Downloading and starting")).not.toBeInTheDocument();
   });
 
   it("hides the deploy button above the table without deploy permission", async () => {

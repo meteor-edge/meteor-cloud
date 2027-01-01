@@ -1,7 +1,7 @@
 # Deployments
 
 A **Deploy** sends an [artifact](artifacts.md) version to selected devices (or groups /
-types). Docker, Compose and systemd artifacts can be deployed; the artifact's install
+types). Containers, stacks and OS updates can be deployed; the artifact's install
 **spec** is the default, and a Deploy can change settings such as ports or env for this
 rollout with **overrides** (never the image or file itself: that is a new artifact
 version). MeteorCloud always records the Deploy (history + per-device progress). Who
@@ -12,12 +12,12 @@ the Deploy when it is created (`spec` in the response) and never change afterwar
 rollback goes back to the previous Deploy, with its version, settings and secrets.
 
 With the default **native** provider, MeteorCloud writes **desired** software on
-each target and agents apply it (`systemd`, `docker`, `docker_compose`, and
+each target and agents apply it (`docker`, `docker_compose`, and
 `os_update` for A/B OS updates — see [installing on devices](artifacts.md#installing-on-devices) and
 [OS updates](os-updates.md)). Optional MQTT `sync_desired` wakes them to poll sooner.
 Desired software is signed per organization and verified on the device ([Signed updates](signed-updates.md)).
 Devices that reported they lack the runtime for the kind (e.g.
-`capabilities.systemd: false`) are marked **skipped**, and so are devices that
+`capabilities.docker: false`) are marked **skipped**, and so are devices that
 [already run this version with these settings](#already-installed-devices). Rollout may be
 `immediate`, `batched` (`batch_size`, optional `delay_seconds`) or `phased`
 (canary and percentage phases with a soak time and a failure budget, see
@@ -32,8 +32,7 @@ device’s current desired software. The agent verifies `X-Checksum-SHA256`.
 
 ## Deploy software to a device
 
-1. The software must be an [artifact](artifacts.md) first: an app (one or several containers) or a systemd
-   unit, under **Software → Artifacts**.
+1. The software must be an [artifact](artifacts.md) first: an app (one or several containers), under **Software → Artifacts**.
 2. Click **Deploy** on the artifact version, or open **Deployments → Deploy** and choose it.
 3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in. Docker and Compose apps get SDK credentials automatically (`METEORCLOUD_*` and a token file). Stream limits are set [with the API](../data-plane/applications.md#permissions).
 4. **Targets**: devices or groups.
@@ -264,9 +263,9 @@ timed out (or failed) ends as **failed**.
   that were activated (received the new version). Queued devices are left alone.
   Once a Deploy is rolled back, **Resume** and **Retry failed** on it return
   `409 deployment_rolled_back`, so they cannot write the version again.
-- Rollback is per **workload** (systemd `unit_name`, container `container_name`,
+- Rollback is per **workload** (container `container_name`,
   Compose `project_name`): rolling back a Compose Deploy only touches that
-  Compose app, never a systemd unit or another container on the same device.
+  Compose app, never another app on the same device.
 - Each device goes back to **its own** last working Deploy before this one
   (following `previous_deployment_id` on its rows): the same artifact version,
   settings and secrets. Earlier Deploys that failed, were cancelled or timed out
@@ -312,8 +311,8 @@ not uninstall) removes a Deploy's software from its devices for good.
 - Each device's desired software is cleared and a `workload_uninstall` action is queued in the same
   transaction, so the device never sees the workload as desired again. The device stops it and
   removes what MeteorCloud deployed: the container (label `meteorcloud.workload`) or the Compose
-  project (`compose down --remove-orphans`) and its directory with the env files, or the systemd
-  unit; then each image those containers ran that no other container uses, its application token,
+  project (`compose down --remove-orphans`) and its directory with the env files, or the
+  systemd unit of an [old service](artifacts.md#systemd-services); then each image those containers ran that no other container uses, its application token,
   and its cached download. Bind-mounted host paths are never touched.
 - An order that reaches a device after a newer Deploy of the workload was applied there leaves that
   Deploy in place and reports `done`.
@@ -328,7 +327,9 @@ not uninstall) removes a Deploy's software from its devices for good.
   `failed`, with `uninstall_error`). On `done` the device's software row is deleted; on `failed` it
   shows the error and **Uninstall** can be run again.
 - After an Uninstall (`uninstalled_at` on the Deploy), **Rollback**, **Resume** and
-  **Retry failed** return `409 deployment_uninstalled`. Deploy again (a new Deploy) to reinstall.
+  **Retry failed** return `409 deployment_uninstalled`. Deploy again (a new Deploy) to reinstall an
+  app. An [old systemd service](artifacts.md#systemd-services) cannot be installed again: move the
+  program into a container first.
 
 ### Compared with Balena and Mender
 
@@ -409,7 +410,7 @@ The **Settings** step starts from the artifact version's install defaults and sh
 [settings of its kind](../registry.md#settings-of-a-container): a single container has
 ports, environment and secret values, volumes, and under Advanced devices, host paths,
 privileged mode and memory/CPU limits; a stack has values (plain or secret) for its
-`${NAME}`s; a systemd service has none of these. Docker and Compose apps receive
+`${NAME}`s. Docker and Compose apps receive
 SDK environment and a token automatically. Other spec fields such as command or `health_check`
 stay as on the artifact, or as on the earlier Deploy when you **Deploy again**. Only what
 differs from the defaults is sent as `overrides`; secrets reused from an earlier Deploy
@@ -442,7 +443,7 @@ The Deploy detail page shows three things per device, and they are separate:
   once every device reports it in-sync. It stays Succeeded even if
   the process stops later.
 - **Health** — is it running now? The agent checks on every heartbeat
-  (systemd unit active; container or every compose service running and
+  (container or every compose service running and
   passing its Docker `HEALTHCHECK`). `Unknown` while a `HEALTHCHECK` is
   still starting or before the first report.
 - **URL** — only when this Deploy created an endpoint. `ready` needs install

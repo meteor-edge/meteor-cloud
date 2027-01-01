@@ -25,18 +25,29 @@ const TYPES: { value: AppSettingType; label: string }[] = [
 const selectClass = "h-10 w-full rounded-md border border-border bg-background px-3 text-sm";
 
 /** "value" or "value = Label", one per line; a value may have "=" itself (--log=debug). */
-function optionsText(options: AppSetting["options"]): string {
-  return options
-    .map((option) => (option.label ? `${option.value} = ${option.label}` : option.value))
-    .join("\n");
+function optionText(option: AppSetting["options"][number]): string {
+  return option.label ? `${option.value} = ${option.label}` : option.value;
 }
 
-function readOptions(text: string): AppSetting["options"] {
+function optionsText(options: AppSetting["options"]): string {
+  return options.map(optionText).join("\n");
+}
+
+/**
+ * The options as typed; a line that did not change stays the option it was ("a = b" can be a value).
+ * Two options can read the same: each one stands for one line, in order.
+ */
+function readOptions(text: string, before: AppSetting["options"]): AppSetting["options"] {
+  // Also an option with nothing in it, which has an empty line.
+  if (text === optionsText(before)) return before;
+  const left = [...before];
   return text
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
+      const same = left.findIndex((option) => optionText(option).trim() === line);
+      if (same >= 0) return left.splice(same, 1)[0];
       const at = line.indexOf(" = ");
       return at < 0
         ? { value: line, label: "" }
@@ -52,14 +63,13 @@ function toDraft(setting: AppSetting): Draft {
 }
 
 function fromDraft({ optionsText: text, ...setting }: Draft): AppSetting {
-  const untouched = text === optionsText(setting.options);
   const noDefault = setting.type === "password" || !setting.default;
   return {
     ...setting,
     name: setting.name.trim(),
     label: setting.label.trim() || setting.name.trim(),
     default: noDefault ? null : setting.default,
-    options: setting.type !== "choice" ? [] : untouched ? setting.options : readOptions(text),
+    options: setting.type === "choice" ? readOptions(text, setting.options) : [],
   };
 }
 

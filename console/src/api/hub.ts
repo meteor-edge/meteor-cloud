@@ -1,4 +1,4 @@
-import { apiDownload, apiRequest, apiUpload } from "@/api/http";
+import { apiRequest } from "@/api/http";
 
 export type HubWeb = {
   service: string;
@@ -266,90 +266,58 @@ export function uninstallHubApp(
   });
 }
 
-/** A hub app a platform admin published (the whole installation, not one organization). */
-export type PublishedHubApp = {
-  slug: string;
-  title: string;
-  version: string;
-  listed: boolean;
-  /** A newer version of an app that comes with MeteorCloud: Remove goes back to that one. */
-  builtin: boolean;
-  size_bytes: number;
-  checksum_sha256: string;
-  installed_on: number;
-  updated_at: string;
-};
-
-const platformBase = "/api/v1/platform/hub/apps";
-
-export function listPublishedHubApps(token: string): Promise<PublishedHubApp[]> {
-  return apiRequest<PublishedHubApp[]>(platformBase, { token });
-}
-
-export function publishHubApp(token: string, file: File): Promise<PublishedHubApp> {
-  const form = new FormData();
-  form.set("file", file, file.name);
-  return apiUpload<PublishedHubApp>(platformBase, token, form);
-}
-
-export function setPublishedHubAppListed(
-  token: string,
-  slug: string,
-  listed: boolean,
-): Promise<PublishedHubApp> {
-  return apiRequest<PublishedHubApp>(`${platformBase}/${encodeURIComponent(slug)}`, {
-    token,
-    method: "PATCH",
-    body: { listed },
-  });
-}
-
-/** Removes the version the admin saw, not one that was published since. */
-export function removePublishedHubApp(token: string, slug: string, version: string): Promise<void> {
-  const query = new URLSearchParams({ version });
-  return apiRequest<void>(`${platformBase}/${encodeURIComponent(slug)}?${query}`, {
-    token,
-    method: "DELETE",
-  });
-}
-
-/** One file of an app: text, or base64 when it is no text file. */
-export type HubAppFile = { path: string; text?: string | null; base64?: string | null };
-export type HubAppSource = {
-  slug: string;
-  version: string;
-  builtin: boolean;
-  files: HubAppFile[];
-};
-/** The form for a new app; MeteorCloud writes its files from it. */
-export type HubAppDraft = {
-  title: string;
-  summary: string;
-  homepage: string;
+/** What MeteorHub shows about an app and its artifact does not have. */
+export type HubListingFields = {
+  category: string;
   license: string;
-  image: string;
-  architectures: string[];
-  memory_mb: number;
-  web_port: number | null;
-  device_port: number | null;
+  license_text: string;
+  homepage: string;
+  /** The app's web page asks for a login itself. */
   web_login: boolean;
-  data_folders: string[];
-  environment: { name: string; value: string }[];
 };
 
-export function getHubAppFiles(token: string, slug: string): Promise<HubAppSource> {
-  return apiRequest<HubAppSource>(`${platformBase}/${encodeURIComponent(slug)}/files`, { token });
+/** An artifact version and MeteorHub, for platform admins. */
+export type HubListing = HubListingFields & {
+  /** MeteorHub offers this version now. */
+  shown: boolean;
+  /** The version of this app MeteorHub offers now; null when it offers none. */
+  offered_version: string | null;
+  offered_artifact_id: string | null;
+  /** Comes with MeteorCloud and other apps need it: always there. */
+  helper: boolean;
+  /** As it comes with MeteorCloud: only a new version of it can be changed. */
+  built_in: boolean;
+  /** What is missing before it can be shown. */
+  problems: string[];
+  /** Parts of the app that its form cannot show or change. */
+  special_parts: string[];
+  /** Ticking copies the app into the hub's organization. */
+  copies: boolean;
+  has_web: boolean;
+  categories: string[];
+};
+
+const listing = (artifactId: string) => `/api/v1/platform/hub/artifacts/${artifactId}`;
+
+export function getHubListing(token: string, artifactId: string): Promise<HubListing> {
+  return apiRequest<HubListing>(listing(artifactId), { token });
 }
 
-export function downloadHubApp(token: string, slug: string): Promise<void> {
-  const path = `${platformBase}/${encodeURIComponent(slug)}/archive`;
-  return apiDownload(path, token, `${slug}.zip`);
+/** Offers this version to every organization, or changes what MeteorHub says about it. */
+export function showInHub(
+  token: string,
+  artifactId: string,
+  fields: HubListingFields,
+): Promise<HubListing> {
+  const { category, license, license_text, homepage, web_login } = fields;
+  return apiRequest<HubListing>(listing(artifactId), {
+    token,
+    method: "PUT",
+    body: { category, license, license_text, homepage, web_login },
+  });
 }
 
-export function draftHubApp(token: string, draft: HubAppDraft): Promise<HubAppSource> {
-  return apiRequest<HubAppSource>(`${platformBase}/draft`, { token, body: draft });
-}
-
-export function publishHubAppFiles(token: string, files: HubAppFile[]): Promise<PublishedHubApp> {
-  return apiRequest<PublishedHubApp>(`${platformBase}/files`, { token, body: { files } });
+/** No new installs. Devices that have the app keep it. */
+export function hideFromHub(token: string, artifactId: string): Promise<HubListing> {
+  return apiRequest<HubListing>(listing(artifactId), { token, method: "DELETE" });
 }

@@ -1,16 +1,16 @@
 import type { ArtifactKind, DeploymentArtifactBrief, WorkloadKind } from "@/api/fleet";
 import { artifactVersionsPath } from "@/components/artifacts/artifactTypes";
 
-const WORKLOAD_KINDS: readonly WorkloadKind[] = [
-  "systemd",
-  "docker",
-  "docker_compose",
-  "os_update",
-];
+const WORKLOAD_KINDS: readonly WorkloadKind[] = ["docker", "docker_compose", "os_update"];
 
 /** The workload kind a device installs this artifact kind as; null when it is not deployable. */
 export function workloadKindForArtifactKind(kind: ArtifactKind): WorkloadKind | null {
   return (WORKLOAD_KINDS as readonly string[]).includes(kind) ? (kind as WorkloadKind) : null;
+}
+
+/** systemd services from before they were removed: only rolled back and uninstalled. */
+export function isRemovedKind(kind: string): boolean {
+  return kind === "systemd";
 }
 
 /** One Deploy: its devices, progress, rollback and uninstall. */
@@ -47,6 +47,26 @@ export function deployArtifactPath(
   deviceId?: string | null,
 ): string {
   return deployPath(organizationId, { artifactId, deviceId });
+}
+
+type Deployed = { id: string; metadata?: Record<string, unknown> };
+
+/** The MeteorHub app this artifact is a version of: it is installed from there, with its form. */
+export function hubSlugOf(artifact: Deployed): string | null {
+  const slug = artifact.metadata?.hub_slug;
+  return typeof slug === "string" ? slug : null;
+}
+
+/** Where this version gets onto devices: the Deploy wizard, or the app's page in MeteorHub. */
+export function installPath(
+  organizationId: string,
+  artifact: Deployed,
+  deviceId?: string | null,
+): string {
+  const slug = hubSlugOf(artifact);
+  return slug
+    ? `/organizations/${organizationId}/hub/${slug}`
+    : deployArtifactPath(organizationId, artifact.id, deviceId);
 }
 
 /** An artifact version as the Deploy wizard shows it: what devices install and with which settings. */

@@ -15,15 +15,13 @@ export type ArtifactUploadPayload = {
   name: string;
   version: string;
   kind: ArtifactKind;
-  /** Install defaults, checked by the server against the kind (docker, docker_compose, systemd). */
+  /** Install defaults, checked by the server against the kind (docker, docker_compose, os_update). */
   spec?: Record<string, unknown> | null;
   /** Device types the artifact is for; none means not hardware-specific. */
   device_type_ids?: string[];
   description?: string | null;
   /** OS images only: list it in Meteor Imager (public, no login). */
   published?: boolean;
-  /** systemd bundles: false drops what the program prints (errors are kept). Default true. */
-  keep_logs?: boolean;
 };
 
 /** Encode filters, omitting null, undefined, and empty strings; include '?' only when needed. */
@@ -187,9 +185,6 @@ export function uploadArtifact(
   }
   if (payload.description) {
     form.set("description", payload.description);
-  }
-  if (payload.keep_logs === false) {
-    form.set("keep_logs", "false");
   }
   if (payload.published) {
     form.set("published", "true");
@@ -576,67 +571,4 @@ export async function downloadArtifactText(
     );
   }
   return response.text();
-}
-
-/** A line of the unit the device installs: rewritten from the uploaded ``was``, or added. */
-export type SystemdUnitLine = {
-  text: string;
-  change: "rewritten" | "added" | null;
-  was: string | null;
-};
-
-/** An uploaded systemd file, read as an upload would read it; nothing is saved. */
-export type SystemdInspection = {
-  kind: "unit" | "bundle";
-  file_name: string;
-  /** The unit's path in the archive. */
-  unit_path: string | null;
-  unit_name: string | null;
-  /** Where the files are on the device, and the data folder kept between versions. */
-  app_dir: string | null;
-  data_dir: string | null;
-  /** The unit as uploaded. */
-  unit: string | null;
-  lines: SystemdUnitLine[];
-  files: { path: string; size_bytes: number; executable: boolean }[];
-  /** Would refuse the upload. */
-  problems: string[];
-  warnings: string[];
-};
-
-/** Read a .service file or a systemd bundle for the upload dialog's review step. */
-export async function inspectSystemdFile(
-  token: string,
-  organizationId: string,
-  file: File,
-  unitName?: string | null,
-  keepLogs = true,
-  artifactName?: string,
-): Promise<SystemdInspection> {
-  const form = new FormData();
-  form.set("file", file, file.name);
-  if (artifactName) {
-    form.set("name", artifactName);
-  }
-  if (!keepLogs) {
-    form.set("keep_logs", "false");
-  }
-  if (unitName) {
-    form.set("unit_name", unitName);
-  }
-  const response = await fetch(
-    `${resolveApiBaseUrl()}/api/v1/organizations/${organizationId}/artifacts/systemd/inspect`,
-    { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form },
-  );
-  const text = await response.text();
-  const data = text ? (JSON.parse(text) as unknown) : null;
-  if (!response.ok) {
-    const body = data as { error?: { code?: string; message?: string } } | null;
-    throw new ApiError(
-      response.status,
-      body?.error?.code ?? "inspect_failed",
-      body?.error?.message ?? `Checking the file failed with status ${response.status}`,
-    );
-  }
-  return data as SystemdInspection;
 }

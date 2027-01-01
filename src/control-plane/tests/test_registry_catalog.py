@@ -58,6 +58,11 @@ class FakeRegistry:
         self._check()
         self.images[repository][tag] = digest
 
+    def copy(self, source: str, digest: str, target: str, tag: str) -> None:
+        self._check()
+        assert digest in self.images[source].values()
+        self.images.setdefault(target, {})[tag] = digest
+
     def delete_tag(self, repository: str, tag: str) -> None:
         self._check()
         self.images[repository].pop(tag, None)
@@ -387,3 +392,14 @@ def test_a_connection_that_closes_early_is_an_error() -> None:
 def test_the_events_token_is_not_logged() -> None:
     config = json.loads(DistributionRegistry(registry_settings()).config_files({"keys": []})["config.yml"])
     assert config["log"]["level"] == "warn"
+
+
+def test_a_manifest_that_is_not_stored_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = DistributionRegistry(registry_settings(registry_internal_url="http://registry"), lambda access: "t")
+    answers = {"GET": (200, {}, b"{}"), "PUT": (404, {}, b"")}
+    monkeypatch.setattr(client, "_request", lambda method, *args, **more: answers[method])
+    digest = "sha256:" + "a" * 64
+    with pytest.raises(RegistryUnavailableError):
+        client.copy("acme/web", digest, "hub/counter/web", "1")
+    with pytest.raises(RegistryUnavailableError):
+        client.tag("acme/web", digest, "1")

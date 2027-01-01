@@ -1,13 +1,15 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AppSetting } from "@/api/fleet";
 import { suggestedEndpointPort } from "@/components/deployments/ports";
+import { AppSettingsFields } from "@/components/workloads/AppSettingsFields";
 import {
   setSettingValue,
   settingsProblem,
+  withPageDefaults,
   withSettingDefaults,
 } from "@/components/workloads/appSettings";
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
@@ -55,6 +57,51 @@ describe("labelled settings", () => {
     const typed = setSettingValue(workloadSettingsFrom({}), port, "8o");
     expect(settingsProblem(typed, [port])).toBe("PORT: enter a number.");
     expect(setSettingValue(typed, port, "").env).toEqual([]);
+  });
+
+  it("give the spec their defaults, without passwords that are optional", () => {
+    const spec = { env: { TZ: "UTC", A: "1" }, secret_env: ["PIN", "KEY", "OTHER"] };
+    const questions = [
+      setting("TZ", { default: "Europe/Berlin" }),
+      setting("PIN", { type: "password" }),
+      setting("KEY", { type: "password", required: true }),
+    ];
+    expect(withPageDefaults(spec, questions)).toEqual({
+      env: { TZ: "Europe/Berlin", A: "1" },
+      secret_env: ["KEY", "OTHER"],
+    });
+  });
+
+  it("let an optional stored password be removed", async () => {
+    const changed = vi.fn();
+    const value = workloadSettingsFrom({}, ["PIN", "KEY"]);
+    render(
+      <AppSettingsFields
+        settings={[
+          setting("PIN", { type: "password" }),
+          setting("KEY", { type: "password", required: true }),
+        ]}
+        idPrefix="t"
+        value={value}
+        onChange={changed}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^Remove the stored value/ }));
+    expect(changed.mock.calls[0][0].env.map((row: { key: string }) => row.key)).toEqual(["KEY"]);
+  });
+
+  it("keep a variable that is set twice in view", () => {
+    const value = workloadSettingsFrom({ env: { DB: "x" } });
+    render(
+      <WorkloadSettingsFields
+        kind="docker"
+        idPrefix="t"
+        value={{ ...value, env: [...value.env, { ...value.env[0], value: "y" }] }}
+        onChange={() => {}}
+        askedElsewhere={["DB"]}
+      />,
+    );
+    expect(screen.getAllByDisplayValue("DB")).toHaveLength(2);
   });
 
   it("do not take away a variable whose name is still being typed", async () => {

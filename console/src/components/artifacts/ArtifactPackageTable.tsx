@@ -124,6 +124,7 @@ export function ArtifactPackageTable({
                         </Button>
                       ) : (
                         /* Image artifacts get new versions from registry pushes, not uploads. */
+                        pkg.kind !== "systemd" &&
                         (pkg.latest.source ?? "file") === "file" && (
                           <Button
                             variant="outline"

@@ -26,7 +26,7 @@ deployed to that device. Containers and services you run yourself are not shown 
 
 | Tab | What you see |
 | --- | --- |
-| Overview | Containers or Compose services, or the systemd unit: state, restarts, image, ports, mount paths, networks, volumes. Never environment variables or commands |
+| Overview | Containers or Compose services, or the unit of an [old systemd service](artifacts.md#systemd-services): state, restarts, image, ports, mount paths, networks, volumes. Never environment variables or commands |
 | Health | Healthy, unhealthy, stopped or unknown over 24 hours, 7 or 30 days, with deploys, lifecycle events and CPU/memory per container (the first 8). Needs the [data plane](../data-plane/platform-history.md) |
 | Logs | The [device logs](logs.md) of this workload only |
 | Activity | Who ordered what, and how it ended |

@@ -20,8 +20,8 @@ from app.applications.service import (
     application_unavailable,
     default_application_slug,
 )
-from app.artifacts.kinds import host_access_problem, host_needs, stack_host_access
-from app.artifacts.models import Artifact
+from app.artifacts.kinds import host_access_problem, host_needs, refuse_removed_kind, stack_host_access
+from app.artifacts.models import HUB_SLUG, Artifact
 from app.artifacts.repository import ArtifactRepository
 from app.audit.service import AuditRecorder
 from app.authorization.service import AuthzService
@@ -35,7 +35,14 @@ from app.core.metrics import (
     inc_after_commit,
 )
 from app.deployments import uninstall
-from app.deployments.install import Install, effective_spec, install_of, own_settings, workload_kind
+from app.deployments.install import (
+    Install,
+    effective_spec,
+    install_of,
+    own_settings,
+    with_new_variables,
+    workload_kind,
+)
 from app.deployments.kinds import WorkloadKind, docker_host_ports, version_tuple
 from app.deployments.models import (
     Deployment,
@@ -603,6 +610,12 @@ class DeploymentService:
         """
         artifact = self._require_artifact(organization_id, payload.artifact_id)
         kind = workload_kind(artifact)
+        if restore is None:
+            refuse_removed_kind(artifact.kind)
+            if HUB_SLUG in (artifact.metadata_ or {}):
+                raise ValidationAppError(
+                    "install_from_hub", f"{artifact.name} is a MeteorHub app. Install it from MeteorHub."
+                )
         if restore is not None:
             secrets = DeploymentSecrets(self.session, _settings()).values(restore.id)
             spec = dict(restore.spec)
@@ -634,12 +647,6 @@ class DeploymentService:
         )
         if payload.endpoint is not None and kind == WorkloadKind.OS_UPDATE:
             raise ValidationAppError("endpoint_requires_container", "An OS update cannot be published on the internet.")
-        if payload.endpoint is not None and kind == WorkloadKind.SYSTEMD:
-            # A systemd service declares no port to check or route to; publish containers only.
-            raise ValidationAppError(
-                "endpoint_requires_container",
-                "Only Single container and Compose apps can be published on the internet.",
-            )
         # Devices without the workload's runtime (or whose agent cannot install
         # the kind) are skipped: they change no workload and bind nothing.
         mismatches: dict[uuid.UUID, str] = {}
@@ -866,7 +873,8 @@ class DeploymentService:
         for _, deployment, was in rows:
             if deployment.id not in settings:
                 secrets = DeploymentSecrets(self.session, _settings()).values(deployment.id)
-                settings[deployment.id] = (own_settings(was, deployment.overrides or {}), secrets)
+                own = own_settings(was, deployment.overrides or {})
+                settings[deployment.id] = (with_new_variables(own, was, artifact, secrets), secrets)
         return [
             SettingsInUse(device_id, deployment, f"{was.name} {was.version}", *settings[deployment.id])
             for device_id, deployment, was in rows
@@ -1480,9 +1488,12 @@ class DeploymentService:
             for row in self.deployments.list_devices(deployment_id=deployment.id)
             if row.status == DeploymentDeviceStatus.FAILED.value
         ]
-        moved_on = self._moved_on(deployment, [row.device_id for row in failed])
-        failed = [row for row in failed if row.device_id not in moved_on]
-        if not failed:
+        if failed:
+            moved_on = self._moved_on(deployment, [row.device_id for row in failed])
+            failed = [row for row in failed if row.device_id not in moved_on]
+            if not failed:
+                raise ConflictError("deployment_replaced", _MOVED_ON_REASON)
+        else:
             raise ValidationAppError(
                 "no_failed_devices",
                 "This deployment has no failed devices to retry.",
@@ -1836,6 +1847,12 @@ class DeploymentService:
                 else "No device of this deployment had another working version before it, so there is nothing "
                 "to roll back to. To remove the app from the devices, use Uninstall.",
             )
+        if device_id is not None:
+            # Its rollback would be a Deploy that skips its only device.
+            device = self.session.get(Device, device_id)
+            reason = self.unsupported_reason(device, original.kind) if device is not None else None
+            if reason is not None:
+                return ValidationAppError("device_not_supported", reason)
         return None
 
     def preview_rollback(

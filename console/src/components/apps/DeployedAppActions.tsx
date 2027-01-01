@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 
 import { rollbackDeployment, uninstallDeployment, type DeviceSoftware } from "@/api/fleet";
 import { ApiError } from "@/api/http";
-import { deployPath } from "@/components/deployments/deployLinks";
+import { deployPath, isRemovedKind } from "@/components/deployments/deployLinks";
 import { RollbackDialog, UninstallDialog } from "@/components/deployments/DeploymentDialogs";
 import { Menu, type MenuItem } from "@/components/ui/menu";
 
@@ -67,7 +67,7 @@ export function DeployedAppActions({
     value ? (value instanceof ApiError ? value.message : fallback) : null;
 
   const items: MenuItem[] = [];
-  if (canDeploy && row.desired && row.kind !== "os_update") {
+  if (canDeploy && row.desired && row.kind !== "os_update" && !isRemovedKind(row.kind)) {
     items.push({
       label: "Settings",
       to: deployPath(organizationId, {

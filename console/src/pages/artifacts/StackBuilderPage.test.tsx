@@ -82,6 +82,13 @@ beforeEach(() => {
   setStackVersions([]);
   vi.mocked(saveStack).mockReset();
   vi.mocked(getStackFiles).mockResolvedValue([]);
+  vi.mocked(getAppPage).mockResolvedValue({
+    summary: "",
+    readme: "",
+    icon: null,
+    web: null,
+    settings: [],
+  });
   vi.mocked(previewStack).mockReset();
 });
 
@@ -671,6 +678,46 @@ describe("StackBuilderPage", () => {
       "data:/var/lib/postgresql/data",
     );
     vi.mocked(checkImages).mockResolvedValue([]);
+  });
+
+  it("moves the web page along when its container gets another name", async () => {
+    vi.mocked(getArtifact).mockResolvedValue({
+      id: "a1",
+      name: "shop",
+      device_type_ids: [],
+      spec: {
+        services: [
+          { name: "web", image: "nginx:1.27" },
+          { name: "db", image: "postgres:17" },
+        ],
+      },
+    } as never);
+    vi.mocked(getAppPage).mockResolvedValue({
+      summary: "Our shop",
+      readme: "",
+      icon: null,
+      web: { port: 80, service: "web" },
+      settings: [],
+    });
+    vi.mocked(saveStack).mockResolvedValue({
+      artifact: { kind: "docker_compose", name: "shop", version: "2" },
+      warnings: [],
+    } as never);
+    setStackVersions(["1"]);
+    const user = userEvent.setup();
+    renderPage("/organizations/org-1/artifacts/stacks/new?from=a1");
+    await screen.findByDisplayValue("nginx:1.27");
+    await waitFor(() => expect(screen.getByLabelText("Version")).toHaveValue("2"));
+    const [web, db] = screen.getAllByLabelText("Container name");
+    await user.type(web, "site");
+    // On its way to its new name, the other one is called the same for a moment.
+    await user.clear(db);
+    await user.type(db, "website-db");
+    await user.click(screen.getByRole("button", { name: "Save app" }));
+    await waitFor(() => expect(saveStack).toHaveBeenCalled());
+    expect(vi.mocked(saveStack).mock.calls[0][2].page).toEqual({
+      web: { port: 80, service: "website" },
+    });
   });
 
   it("turns an app of one container into one with several, page included", async () => {

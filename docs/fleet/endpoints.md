@@ -60,9 +60,8 @@ session is active, otherwise `offline`.
 
 MeteorHub apps with a web page get theirs at install ([MeteorHub](meteorhub.md)).
 
-Optional on Deploy create, for `docker` or `docker_compose` artifacts (a `systemd` unit returns
-`422 endpoint_requires_container` because it declares no port. Publish a systemd app by hand
-from the device's endpoints panel if it serves HTTP). Every device that installs the app, or
+Optional on Deploy create, for `docker` or `docker_compose` artifacts (an OS update returns
+`422 endpoint_requires_container`). Every device that installs the app, or
 already runs it, gets its own address:
 
 ```json
@@ -100,7 +99,7 @@ device**. For a docker container that is the host side of `host:container`
 The same workload never conflicts with itself: redeploying replaces it. If
 the app already has a public address on the device, the Deploy keeps that
 address and points it at the new Deploy instead of creating a second one.
-Compose and systemd apps only declare a port through their endpoint, so a port
+Compose apps only declare a port through their endpoint, so a port
 they bind without one is not checked; the agent reports the bind error.
 
 ## Reverse proxy

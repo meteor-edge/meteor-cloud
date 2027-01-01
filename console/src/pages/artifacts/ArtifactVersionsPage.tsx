@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Rocket } from "lucide-react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import {
   listArtifactPackages,
@@ -12,6 +12,7 @@ import {
 } from "@/api/fleet";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
+import { isPlatformAdmin } from "@/auth/usePlatformAdmin";
 import { AppPageCard } from "@/components/artifacts/AppPageCard";
 import { ArtifactAccess } from "@/components/artifacts/ArtifactAccess";
 import { ArtifactCleanupDialog } from "@/components/artifacts/ArtifactCleanupDialog";
@@ -19,17 +20,15 @@ import { ArtifactDeviceTypesDialog } from "@/components/artifacts/ArtifactDevice
 import { ArtifactNewVersionDialog } from "@/components/artifacts/ArtifactNewVersionDialog";
 import { ArtifactTable } from "@/components/artifacts/ArtifactTable";
 import { ArtifactUploadDialog } from "@/components/artifacts/ArtifactUploadDialog";
-import {
-  ARTIFACT_KIND_LABELS,
-  ARTIFACT_KINDS,
-  suggestNextVersion,
-} from "@/components/artifacts/artifactTypes";
+import { ARTIFACT_KIND_LABELS, suggestNextVersion } from "@/components/artifacts/artifactTypes";
 import { useArtifactActions } from "@/components/artifacts/useArtifactActions";
 import {
-  deployArtifactPath,
+  hubSlugOf,
+  installPath,
   workloadKindForArtifactKind,
 } from "@/components/deployments/deployLinks";
 import { DeviceSetupDialog } from "@/components/fleet/DeviceSetupDialog";
+import { ShowInHubCard } from "@/components/hub/ShowInHubCard";
 import { StackUpdateOffers } from "@/components/stacks/StackUpdateOffers";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
@@ -44,12 +43,14 @@ import {
 
 const PAGE_SIZE = 50;
 /** Kinds with a README and settings of their own. */
-const APP_KINDS: readonly ArtifactKind[] = ["docker", "docker_compose", "systemd"];
+const APP_KINDS: readonly ArtifactKind[] = ["docker", "docker_compose"];
 
 /** Every version of one artifact (kind + name), newest first, with where each one runs. */
 export function ArtifactVersionsPage() {
   const { organizationId = "", kind: kindParam = "", name = "" } = useParams();
-  const kind = ARTIFACT_KINDS.find((item) => item === kindParam) as ArtifactKind | undefined;
+  const kind = Object.hasOwn(ARTIFACT_KIND_LABELS, kindParam)
+    ? (kindParam as ArtifactKind)
+    : undefined;
   const { token } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const version = searchParams.get("version") ?? "";
@@ -60,7 +61,8 @@ export function ArtifactVersionsPage() {
   const [setupImage, setSetupImage] = useState<Artifact | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cleanup, setCleanup] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  // The form that saved a version may have something to say about it.
+  const [notice, setNotice] = useState<string | null>(useLocation().state?.notice ?? null);
 
   const orgQuery = useQuery({
     queryKey: ["organization", organizationId, token],
@@ -179,9 +181,11 @@ export function ArtifactVersionsPage() {
         <div className="flex flex-wrap gap-2">
           {canDeploy && latest && workloadKindForArtifactKind(kind) && (
             <Button asChild>
-              <Link to={deployArtifactPath(organizationId, latest.id)}>
+              <Link to={installPath(organizationId, latest)}>
                 <Rocket className="mr-1.5 h-4 w-4" aria-hidden />
-                {kind === "os_update" ? "Deploy OS update" : "Deploy"} {latest.version}
+                {hubSlugOf(latest)
+                  ? "Open in MeteorHub"
+                  : `${kind === "os_update" ? "Deploy OS update" : "Deploy"} ${latest.version}`}
               </Link>
             </Button>
           )}
@@ -225,7 +229,9 @@ export function ArtifactVersionsPage() {
                   )}
                 </>
               ) : (
-                <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
+                kind !== "systemd" && (
+                  <Button onClick={() => setShowUpload(true)}>Upload new version</Button>
+                )
               )}
             </>
           )}
@@ -252,6 +258,10 @@ export function ArtifactVersionsPage() {
           artifact={shown}
           canManage={canManage}
         />
+      )}
+
+      {shown && token && APP_KINDS.includes(kind) && isPlatformAdmin(token) && (
+        <ShowInHubCard key={`hub-${shown.id}`} token={token} artifact={shown} />
       )}
 
       {isStack && latest && token && !version && (
@@ -361,8 +371,9 @@ export function ArtifactVersionsPage() {
           // Suggest a number after the newest version, not after an old one being copied.
           suggestedVersion={suggestNextVersion(latest?.version ?? newVersionFrom.version)}
           onClose={() => setNewVersionFrom(null)}
-          onCreated={async () => {
+          onCreated={async (_, hubNotice) => {
             setNewVersionFrom(null);
+            setNotice(hubNotice);
             setSearchParams({});
             await refresh();
           }}

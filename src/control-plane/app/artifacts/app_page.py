@@ -64,6 +64,12 @@ class AppSetting(BaseModel):
     default: Text | None = Field(default=None, max_length=2000)
     options: list[AppSettingOption] = Field(default_factory=list, max_length=50)
 
+    @field_validator("default")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        # As in the Deploy form, where an emptied setting is left out.
+        return value or None
+
     @model_validator(mode="after")
     def _type_fits(self) -> AppSetting:
         if (self.type == "choice") != bool(self.options):
@@ -140,7 +146,17 @@ def read_page(artifact: Artifact) -> AppPage:
 def setting_defaults(artifact: Artifact) -> dict[str, str]:
     """The values a Deploy starts with, by variable."""
     settings = (artifact.app_page or {}).get("settings") or []
-    return {setting["name"]: setting["default"] for setting in settings if setting.get("default") is not None}
+    return {setting["name"]: setting["default"] for setting in settings if setting.get("default")}
+
+
+def required_secrets(artifact: Artifact) -> list[str]:
+    """The secrets a Deploy must give: those a stack names, and the page's word on its passwords."""
+    settings = (artifact.app_page or {}).get("settings") or []
+    passwords = {item["name"]: bool(item.get("required")) for item in settings if item.get("type") == "password"}
+    # A container only lists its secrets: one without a value is left out.
+    named = (artifact.spec or {}).get("secret_env") or [] if artifact.kind == ArtifactKind.DOCKER_COMPOSE else []
+    names = {*named, *passwords}
+    return sorted(name for name in names if passwords.get(name, True))
 
 
 def previous_page(session: Session, organization_id: uuid.UUID, kind: ArtifactKind, name: str) -> AppPage:
@@ -177,8 +193,13 @@ def _setting_problem(setting: AppSetting, spec: dict[str, Any], services: str | 
     return None
 
 
-def fit_page(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None) -> tuple[AppPage, list[str]]:
-    """The page without what does not fit this kind and spec, and why each part was left out."""
+def fit_page(
+    page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None, *, hub: bool = False
+) -> tuple[AppPage, list[str]]:
+    """The page without what does not fit this kind and spec, and why each part was left out.
+
+    ``hub``: a version of a MeteorHub app, whose install also writes settings into files.
+    """
     if not page.settings and page.web is None:
         return page, []
     if kind not in (ArtifactKind.DOCKER, ArtifactKind.DOCKER_COMPOSE):
@@ -188,7 +209,7 @@ def fit_page(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None) -> 
     spec = spec or {}
     # An uploaded Compose file has no services here: its ${NAME}s are not known.
     declared = spec.get("services") if kind == ArtifactKind.DOCKER_COMPOSE else None
-    services = json.dumps(declared) if declared else None
+    services = json.dumps(declared) if declared and not hub else None
     problems: list[str] = []
     settings = []
     for setting in page.settings:
@@ -210,9 +231,9 @@ def fit_page(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None) -> 
     return page.model_copy(update={"settings": settings, "web": web}), problems
 
 
-def require_fit(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None) -> AppPage:
+def require_fit(page: AppPage, kind: ArtifactKind, spec: dict[str, Any] | None, *, hub: bool = False) -> AppPage:
     """The page for this kind and spec; ValidationAppError (422) when a part of it does not fit."""
-    fitted, problems = fit_page(page, kind, spec)
+    fitted, problems = fit_page(page, kind, spec, hub=hub)
     if problems:
         raise ValidationAppError("invalid_app_page", " ".join(problems))
     return fitted

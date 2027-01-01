@@ -1,6 +1,7 @@
 import type { DeviceSoftwareDetail, SnapshotContainer, SoftwareActionKind } from "@/api/fleet";
 import { Button } from "@/components/ui/button";
 import { cn, formatBytes, formatDateTime, formatDuration } from "@/lib/utils";
+import { shortImage } from "@/lib/shortImage";
 
 export type ServiceOrder = (kind: SoftwareActionKind, service: string) => void;
 
@@ -38,12 +39,6 @@ function Fact({
       </dd>
     </div>
   );
-}
-
-/** ``repo/app:1.2@sha256:…`` → ``repo/app:1.2``: the digest is shown on hover. */
-function shortImage(image: string): string {
-  const at = image.indexOf("@sha256:");
-  return at > 0 ? image.slice(0, at) : image;
 }
 
 /** Text cut to one line with …, whole on hover. */

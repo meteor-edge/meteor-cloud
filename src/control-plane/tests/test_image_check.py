@@ -248,3 +248,34 @@ def test_a_container_app_is_saved_with_its_settings(client: TestClient, db_sessi
         f"{base}/images", headers=headers, json={"image": "nginx:1.28", "page": page, "spec": readable}
     )
     assert refused.status_code == 422 and refused.json()["error"]["code"] == "invalid_app_page"
+
+
+def test_a_build_is_read_once_and_half_an_answer_again(registry: dict[str, Any]) -> None:
+    registry[f"{HUB}/manifests/latest"] = registry[f"{HUB}/manifests/17"]
+    config = registry["https://cdn.example.com/cfg"]
+    registry["https://cdn.example.com/cfg"] = (500, {}, {})
+    assert check_image("postgres:17").ports == []
+    registry["https://cdn.example.com/cfg"] = config
+    registry["asked"].clear()
+    # Two tags of one build, at the same time.
+    facts = check_images(["postgres:17", "postgres:latest"])
+    assert [item.ports for item in facts.values()] == [["5432/tcp"], ["5432/tcp"]]
+    assert registry["asked"].count(f"GET {HUB}/manifests/{DIGEST}") == 1
+
+
+def test_only_linux_builds_count(registry: dict[str, Any]) -> None:
+    windows = {"digest": "sha256:win", "platform": {"os": "windows", "architecture": "amd64"}}
+    arm = {"digest": "sha256:amd", "platform": {"os": "linux", "architecture": "arm64"}}
+    registry[f"{HUB}/manifests/{DIGEST}"] = (200, {}, {"manifests": [windows, arm]})
+    facts = check_image("postgres:17")
+    assert (facts.architectures, facts.ports) == (["arm64"], ["5432/tcp"])
+    image_check._known.clear()
+    registry[f"{HUB}/manifests/{DIGEST}"] = (200, {}, {"manifests": [windows]})
+    facts = check_image("postgres:17")
+    assert facts.status == "missing" and "no Linux build" in (facts.message or "")
+    # An image of one build says it in its config.
+    registry[f"{HUB}/manifests/{DIGEST}"] = (200, {}, {"config": {"digest": "sha256:cfg"}})
+    registry["https://cdn.example.com/cfg"] = (200, {}, {**CONFIG, "os": "windows"})
+    assert check_image("postgres:17").status == "missing"
+    assert image_check.no_linux_build("a", []) is None
+    assert image_check.no_linux_build("a", [{"os": "unknown"}, {"os": "linux"}]) is None

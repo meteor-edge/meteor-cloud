@@ -88,7 +88,10 @@ export function UninstallDialog({
           {containers
             ? "Each device stops the software and removes its containers, the images no other container uses, and its files."
             : "Each device stops the service and removes its systemd unit."}{" "}
-          Devices that are offline do it when they come back. Deploy again to reinstall.
+          Devices that are offline do it when they come back.{" "}
+          {containers
+            ? "Deploy again to reinstall."
+            : "systemd services can no longer be deployed, so this cannot be undone."}
         </p>
         {previewQuery.isLoading && <Loading size="sm" label="Checking…" />}
         {previewQuery.isError && (

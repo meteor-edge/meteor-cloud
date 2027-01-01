@@ -2,16 +2,10 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 
-import { getMyAccess } from "@/api/access";
-import { listHubApps, listHubInstalled } from "@/api/hub";
-import { getOrganization } from "@/api/organizations";
+import { listHubApps } from "@/api/hub";
 import { useAuth } from "@/auth/AuthContext";
 import { HubIcon } from "@/components/hub/HubIcon";
-import { InstalledHubApps } from "@/components/hub/InstalledHubApps";
-import { isInstalling } from "@/components/hub/installState";
-import { PublishedHubApps } from "@/components/hub/PublishedHubApps";
 import { Input } from "@/components/ui/input";
-import { canInstallHubApps, canRollbackDeployments, canUninstallHubApps } from "@/lib/permissions";
 
 /** MeteorHub: the ready-made apps, apart from the organization's own artifacts. */
 export function HubPage() {
@@ -21,30 +15,11 @@ export function HubPage() {
   const [category, setCategory] = useState("");
   const enabled = Boolean(token && organizationId);
 
-  const org = useQuery({
-    queryKey: ["organization", organizationId, token],
-    queryFn: () => getOrganization(token!, organizationId),
-    enabled,
-  });
-  const role = org.data?.current_user_role;
   const apps = useQuery({
     queryKey: ["hub-apps", organizationId, token],
     queryFn: () => listHubApps(token!, organizationId),
     enabled,
   });
-  const installed = useQuery({
-    queryKey: ["hub-installed", organizationId, token],
-    queryFn: () => listHubInstalled(token!, organizationId),
-    enabled,
-    refetchInterval: (query) => (query.state.data?.some(isInstalling) ? 5_000 : 15_000),
-  });
-
-  const access = useQuery({
-    queryKey: ["my-access", token],
-    queryFn: () => getMyAccess(token!),
-    enabled: Boolean(token),
-  });
-
   const listed = useMemo(() => (apps.data ?? []).filter((app) => !app.hidden), [apps.data]);
   const categories = useMemo(
     () => [...new Set(listed.flatMap((app) => app.categories))].sort(),
@@ -63,11 +38,12 @@ export function HubPage() {
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">MeteorHub</h1>
         <p className="mt-2 text-muted-foreground">
-          Ready-made apps for your devices. Your own uploads are under Artifacts.
+          Ready-made apps for your devices. What a device has is on its own page; your own apps are
+          under Artifacts.
         </p>
       </div>
 
-      {(apps.isError || installed.isError) && (
+      {apps.isError && (
         <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
           Could not load MeteorHub.
         </p>
@@ -137,26 +113,6 @@ export function HubPage() {
           ))}
         </ul>
       )}
-
-      {access.data?.platform_admin && token && (
-        <PublishedHubApps token={token} organizationId={organizationId} apps={listed} />
-      )}
-
-      <div className="space-y-3">
-        <h2 className="text-xl font-semibold">On your devices</h2>
-        {installed.data && token && (
-          <InstalledHubApps
-            token={token}
-            organizationId={organizationId}
-            items={installed.data}
-            now={installed.dataUpdatedAt}
-            apps={apps.data ?? []}
-            canInstall={canInstallHubApps(role)}
-            canUninstall={canUninstallHubApps(role)}
-            canRollback={canInstallHubApps(role) && canRollbackDeployments(role)}
-          />
-        )}
-      </div>
     </section>
   );
 }

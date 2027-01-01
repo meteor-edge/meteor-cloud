@@ -82,12 +82,15 @@ function sameJson(a: unknown, b: unknown): boolean {
 
 /**
  * The overrides and secrets a Deploy sends: only what differs from the artifact's defaults.
+ * With pageEnv, what the server adds from the app's page is known to differ from the artifact's own
+ * values: the whole env is sent, so a page changed in the meantime changes nothing.
  * Throws an Error with a message for the user when the form is not valid.
  */
 export function buildSettings(
   kind: WorkloadKind,
   defaults: Record<string, unknown>,
   form: SettingsForm,
+  pageEnv = false,
 ): { overrides: Record<string, unknown>; secrets: Record<string, string> } {
   const options = workloadOptions(kind);
   const fieldKeys = editedFields(options);
@@ -123,7 +126,8 @@ export function buildSettings(
   // A secret row left empty sets nothing (an artifact's secret names are listed to be filled).
   const secrets = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== ""));
   for (const key of fieldKeys as (keyof WorkloadFields)[]) {
-    if (!sameJson(fields[key], defaultOf(key, defaults))) overrides[key] = fields[key];
+    if ((pageEnv && key === "env") || !sameJson(fields[key], defaultOf(key, defaults)))
+      overrides[key] = fields[key];
   }
   if (!options.secrets) return { overrides, secrets: {} };
   const missing = requiredSecrets(kind, defaults).filter(

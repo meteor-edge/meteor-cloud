@@ -190,6 +190,8 @@ class OrganizationService:
     def delete_organization(self, *, actor: User, organization_id: uuid.UUID) -> None:
         organization, membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "organization.delete")
+        if organization.is_hub_home:
+            raise ConflictError("organization_is_hub_home", "MeteorHub's apps live in this organization.")
         # The row outlives the organization (organization_id becomes NULL on delete), so the
         # id is kept in metadata too.
         self.audit.record(

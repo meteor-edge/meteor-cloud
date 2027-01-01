@@ -27,7 +27,8 @@ import {
   nextFreeVersion,
   versionTaken,
 } from "@/components/artifacts/artifactTypes";
-import { deployArtifactPath } from "@/components/deployments/deployLinks";
+import { hubSlugOf, installPath } from "@/components/deployments/deployLinks";
+import { useKeepInHub } from "@/components/hub/useKeepInHub";
 import { StackFilesEditor } from "@/components/stacks/StackFilesEditor";
 import { StackServiceForm } from "@/components/stacks/StackServiceForm";
 import { Button } from "@/components/ui/button";
@@ -36,7 +37,7 @@ import { Label } from "@/components/ui/label";
 import { Loading } from "@/components/ui/loading";
 import { Tabs } from "@/components/ui/tabs";
 import { containerToStack } from "@/lib/containerToStack";
-import { folderArchive, isWholeApp, type FolderFile } from "@/lib/folderUpload";
+import { folderArchive, isWholeApp, sizeProblem, type FolderFile } from "@/lib/folderUpload";
 import { canManageDeployments } from "@/lib/permissions";
 import { saveFile } from "@/lib/saveFile";
 import {
@@ -120,6 +121,9 @@ export function StackBuilderPage() {
   const [page, setPage] = useState<StackPage | null>(null);
   // README, icon and summary of the app of one container this one is made from.
   const [carried, setCarried] = useState<Partial<AppPage>>({});
+  // The container with the saved stack's web page, once one was renamed. Its place counts while
+  // another one has the same name, as happens while a name is typed.
+  const [webAt, setWebAt] = useState<{ name: string; index: number } | null>(null);
   // The image of that app stays the build it is, until another image is typed.
   const [pinned, setPinned] = useState<{ image: string; digest: string } | null>(null);
   const [yamlError, setYamlError] = useState<string | null>(null);
@@ -129,6 +133,9 @@ export function StackBuilderPage() {
   const [saving, setSaving] = useState(false);
   const [checked, setChecked] = useState<string | null>(null);
   const [files, setFilesState] = useState<BundleFile[]>([]);
+  // The files as they are now, for what was started earlier and reads for a while.
+  const latestFiles = useRef(files);
+  latestFiles.current = files;
   // .env files of an imported archive, offered as stack variables or secrets.
   const [envFiles, setEnvFiles] = useState<StackImportResult["env_files"]>([]);
   const [importing, setImporting] = useState(false);
@@ -162,7 +169,12 @@ export function StackBuilderPage() {
     () => (versionsQuery.data?.items ?? []).map((item) => item.version),
     [versionsQuery.data],
   );
-  const version = typedVersion ?? (stackName ? nextFreeVersion(existingVersions) : "");
+  // After "4-2" that comes with MeteorCloud, "4-2-1": "4-3" is the next one it brings.
+  const newest = versionsQuery.data?.items[0];
+  const suggestedVersion = newest?.metadata?.hub_shipped
+    ? `${newest.version}-1`
+    : nextFreeVersion(existingVersions);
+  const version = typedVersion ?? (stackName ? suggestedVersion : "");
   const versionProblem = !version.trim()
     ? stackName
       ? "Enter a version."
@@ -189,6 +201,12 @@ export function StackBuilderPage() {
   const filesQuery = useQuery({
     queryKey: ["stack-files", organizationId, fromId, token],
     queryFn: () => getStackFiles(token!, organizationId, fromId!),
+    enabled: Boolean(token && organizationId && fromId && !importId),
+  });
+
+  const savedPageQuery = useQuery({
+    queryKey: ["app-page", organizationId, fromId, token],
+    queryFn: () => getAppPage(token!, organizationId, fromId!),
     enabled: Boolean(token && organizationId && fromId && !importId),
   });
 
@@ -224,21 +242,29 @@ export function StackBuilderPage() {
         "A .env file is not added: devices would hold its values in plain text. Put them under Secrets or in a container's Environment.",
       );
     const problem = chosen.map((item) => bundlePathProblem(item.path)).find(Boolean);
-    if (problem) throw new Error(problem);
+    const size = [
+      ...latestFiles.current,
+      ...chosen.map((item) => ({ size_bytes: item.file.size })),
+    ].reduce((sum, item) => sum + item.size_bytes, 0);
+    const refused = problem ?? sizeProblem(latestFiles.current.length + chosen.length, size);
+    if (refused) throw new Error(refused);
     const added = await Promise.all(chosen.map((item) => readLocalFile(item.file, item.path)));
     const paths = new Set(added.map((file) => file.path));
-    setFiles([...files.filter((file) => !paths.has(file.path)), ...added]);
+    setFiles([...latestFiles.current.filter((file) => !paths.has(file.path)), ...added]);
   }
 
   /** A folder, or one zip: read as an archive, or why it is not an app. */
   async function onImportFiles(given: FolderFile[] | Promise<FolderFile[]>) {
     setError(null);
+    setImporting(true);
     try {
       const chosen = await given;
       if (hasApp && !isWholeApp(chosen)) await addFiles(chosen);
       else await onImportArchive(await folderArchive(chosen));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not read the folder.");
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -251,6 +277,7 @@ export function StackBuilderPage() {
       const result = await importStackArchive(token, organizationId, file);
       const parsed = composeToStack(result.compose);
       setServices(parsed.services, parsed.page ?? null);
+      setWebAt(null);
       setYamlWarnings([...result.warnings, ...parsed.warnings]);
       setFiles(filesFromImport(result.files));
       setEnvFiles(result.env_files);
@@ -433,6 +460,19 @@ export function StackBuilderPage() {
   }
 
   function payload(current: Stack): StackSavePayload {
+    // Without its own settings in the file, a stack keeps its page; the server cannot know that
+    // the container with the web page has another name now.
+    const web = savedPageQuery.data?.web;
+    const service = webAt?.name;
+    const moved =
+      !current.page &&
+      web &&
+      service &&
+      service !== web.service &&
+      current.services.some((item) => item.name === service)
+        ? { web: { ...web, service } }
+        : {};
+    const given = { ...carried, ...moved, ...current.page };
     return {
       name: name.trim(),
       version: version.trim() || undefined,
@@ -442,9 +482,7 @@ export function StackBuilderPage() {
           ? { ...service, image_digest: pinned.digest }
           : service,
       ),
-      ...(current.page || Object.keys(carried).length
-        ? { page: { ...carried, ...current.page } }
-        : {}),
+      ...(current.page || Object.keys(given).length ? { page: given } : {}),
       ...kept,
       secret_env: secretEnv,
       device_type_ids: deviceTypeIds,
@@ -476,6 +514,10 @@ export function StackBuilderPage() {
     }
   }
 
+  // Installed with the form of MeteorHub, which only has the versions shown there.
+  const fromHub = Boolean(newest && hubSlugOf(newest));
+  const hub = useKeepInHub(token, versionsQuery.data?.items[0]?.id);
+
   async function onSave(deploy: boolean) {
     if (!token) return;
     if (versionProblem) {
@@ -489,15 +531,17 @@ export function StackBuilderPage() {
     try {
       const result = await saveStack(token, organizationId, payload(current));
       setServerWarnings(result.warnings);
+      const notice = await hub.keep(result.artifact.id);
       await queryClient.invalidateQueries({ queryKey: ["artifacts", organizationId] });
       navigate(
-        deploy
-          ? deployArtifactPath(organizationId, result.artifact.id, searchParams.get("device_id"))
+        deploy && !notice
+          ? installPath(organizationId, result.artifact, searchParams.get("device_id"))
           : artifactVersionsPath(organizationId, {
               kind: result.artifact.kind,
               name: result.artifact.name,
               version: result.artifact.version,
             }),
+        { state: { notice } },
       );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save the app.");
@@ -515,9 +559,22 @@ export function StackBuilderPage() {
     !saving &&
     !importing &&
     bundle.errors.length === 0 &&
-    (!containerId || containerQuery.isSuccess) &&
     // A new version of a stack waits for its files, so none is dropped.
-    (!fromId || Boolean(importId) || filesQuery.isSuccess);
+    (!fromId || Boolean(importId) || (filesQuery.isSuccess && savedPageQuery.isSuccess));
+
+  // Nothing to edit before the container is there: it would replace what was typed.
+  if (containerId && !containerQuery.data)
+    return (
+      <section className="mx-auto max-w-6xl space-y-6">
+        {containerQuery.isError ? (
+          <p role="alert" className="rounded-md border border-border px-3 py-2 text-sm">
+            The app could not be loaded. Reload the page to try again.
+          </p>
+        ) : (
+          <Loading label="Loading the app…" />
+        )}
+      </section>
+    );
 
   return (
     <section className="mx-auto max-w-6xl space-y-6">
@@ -556,9 +613,9 @@ export function StackBuilderPage() {
 
       {containerId && (
         <p className="rounded-md border border-border px-3 py-2 text-sm">
-          {containerQuery.isError
-            ? "The app could not be loaded. Reload the page to try again."
-            : "This makes a new, multi-container app. Uninstall the single container from a device before you deploy it there: both would open the same ports. Data in its volumes does not move along."}
+          This makes a new, multi-container app. Uninstall the single container from a device before
+          you deploy it there: both would open the same ports. Data in its volumes does not move
+          along.
         </p>
       )}
 
@@ -679,19 +736,25 @@ export function StackBuilderPage() {
               imageOptions={imageOptions}
               fileChoices={choices}
               onChange={(next) => {
-                const renamed = service.name && next.name !== service.name ? service.name : null;
+                const oldName = service.name && next.name !== service.name ? service.name : null;
+                const webName = page?.web
+                  ? page.web.service
+                  : (webAt?.name ?? savedPageQuery.data?.web?.service);
+                const named = services.flatMap((item, at) => (item.name === webName ? [at] : []));
+                const webIndex = named.length === 1 ? named[0] : webAt?.index;
+                const isWeb = webName != null && webIndex === index;
+                if (webName != null && next.name !== service.name)
+                  setWebAt({ name: isWeb ? next.name : webName, index: webIndex ?? -1 });
                 setServices(
                   services.map((item, at) => {
                     if (at === index) return next;
-                    if (!renamed || !item.depends_on?.[renamed]) return item;
+                    if (!oldName || !item.depends_on?.[oldName]) return item;
                     // Keep "starts after" pointing at the renamed service.
-                    const dependsOn = { ...item.depends_on, [next.name]: item.depends_on[renamed] };
-                    delete dependsOn[renamed];
+                    const dependsOn = { ...item.depends_on, [next.name]: item.depends_on[oldName] };
+                    delete dependsOn[oldName];
                     return { ...item, depends_on: dependsOn };
                   }),
-                  page?.web && page.web.service === service.name
-                    ? { ...page, web: { ...page.web, service: next.name } }
-                    : page,
+                  page?.web && isWeb ? { ...page, web: { ...page.web, service: next.name } } : page,
                 );
               }}
               onRemove={() =>
@@ -760,14 +823,19 @@ export function StackBuilderPage() {
         onKeepFolder={(index, path) => {
           // On the YAML tab, the text as it is now: a pending parse is not lost.
           const current = currentStack();
-          if (!current?.services[index]) return;
+          // By name: that text can have another container at this position.
+          const { name: shown, image } = services[index];
+          const found = current?.services.findIndex(
+            (service) => service.name === shown && service.image === image,
+          );
+          if (!current || found === undefined || found < 0) return;
           const taken = current.services
             .flatMap((service) => service.volumes ?? [])
             .map((entry) => entry.split(":")[0]);
           const volume = `${volumeNameFor(path, taken)}:${path}`;
           setServices(
             current.services.map((service, at) =>
-              at === index
+              at === found
                 ? { ...service, volumes: [...(service.volumes ?? []), volume] }
                 : service,
             ),
@@ -898,10 +966,17 @@ export function StackBuilderPage() {
         </ul>
       )}
 
-      {filesQuery.isError && (
+      {(filesQuery.isError || savedPageQuery.isError) && (
         <p role="alert" className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">
-          The app's files could not be loaded, so it cannot be saved yet.{" "}
-          <button type="button" className="underline" onClick={() => void filesQuery.refetch()}>
+          The saved app could not be loaded completely, so it cannot be saved yet.{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => {
+              if (filesQuery.isError) void filesQuery.refetch();
+              if (savedPageQuery.isError) void savedPageQuery.refetch();
+            }}
+          >
             Try again
           </button>
         </p>
@@ -924,11 +999,17 @@ export function StackBuilderPage() {
         </div>
       )}
 
+      {hub.field}
+      {fromHub && (
+        <p className="text-sm text-muted-foreground">
+          This app is installed from MeteorHub, so devices get a new version once it is shown there.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => void onSave(false)} disabled={!canSave}>
           {saving ? "Saving…" : "Save app"}
         </Button>
-        {canDeploy && (
+        {canDeploy && !fromHub && (
           <Button variant="secondary" onClick={() => void onSave(true)} disabled={!canSave}>
             Save and try on a device
           </Button>

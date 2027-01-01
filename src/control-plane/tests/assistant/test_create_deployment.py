@@ -22,7 +22,7 @@ from tests.assistant.fakes import Chat, fields_of
 from tests.assistant.test_operate import Fleet
 from tests.conftest import add_member, auth_header, create_user
 from tests.deploy_helpers import make_artifact
-from tests.test_deployment_rollback import _systemd_release
+from tests.test_deployment_rollback import _camera_release
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def _deploy(fleet: Fleet, release: dict, devices: list[dict], **body) -> dict:
 
 def test_update_to_the_newest_version(fleet: Fleet, db_session: Session) -> None:
     _deploy(fleet, fleet.v1, [fleet.a])
-    v2 = _systemd_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
+    v2 = _camera_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
     card = fleet.chat.propose("create_deployment", {"artifact": "Camera-Agent", "devices": ["edge-a", "edge-b"]})
     assert card["title"] == "Deploy camera-agent 2.0.0 to 2 devices" and card["danger"] is False
     fields = fields_of(card)
@@ -75,7 +75,7 @@ def test_update_to_the_newest_version(fleet: Fleet, db_session: Session) -> None
 
 
 def test_older_version_and_devices_left_out(fleet: Fleet, db_session: Session) -> None:
-    _systemd_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
+    _camera_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
     chat = fleet.chat
     assert "2.0.0, 1.2.0" in chat.tool(
         "create_deployment", {"artifact": "camera-agent", "version": "9", "devices": ["edge-a"]}
@@ -188,7 +188,7 @@ def test_version_that_fits_the_device_type(fleet: Fleet, db_session: Session) ->
     db_session.flush()
     db_session.scalar(select(Device).where(Device.name == "edge-a")).device_type_id = pi.id
     for version, device_type in (("2.0.0", pi), ("2.0.0-x86", intel)):
-        release = _systemd_release(fleet.client, fleet.org.id, fleet.headers, version)
+        release = _camera_release(fleet.client, fleet.org.id, fleet.headers, version)
         db_session.get(Artifact, uuid.UUID(release["id"])).device_types = [device_type]
     db_session.commit()
     arguments = {"artifact": "camera-agent", "devices": ["edge-a"]}
@@ -221,7 +221,7 @@ def test_two_artifacts_with_one_name(fleet: Fleet) -> None:
     _web(fleet, "1.0")
     web = _web(fleet, "2.0")
     make_artifact(
-        fleet.client, fleet.org.id, fleet.headers, name="web", kind="systemd", spec={"unit_name": "web.service"}
+        fleet.client, fleet.org.id, fleet.headers, name="web", kind="docker_compose"
     )
     arguments = {"devices": ["edge-a"], "version": "1.0"}
     assert "kind docker" in fleet.chat.tool("create_deployment", {"artifact": "web", **arguments})["message"]
@@ -240,7 +240,7 @@ def test_red_card_when_many_start_at_once(fleet: Fleet, monkeypatch, rollout, da
 
 
 def test_refused_when_a_device_changed_since(fleet: Fleet, db_session: Session) -> None:
-    v2 = _systemd_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
+    v2 = _camera_release(fleet.client, fleet.org.id, fleet.headers, "2.0.0")
     group = DeviceGroup(organization_id=fleet.org.id, name="Berlin", slug="berlin")
     db_session.add(group)
     db_session.flush()

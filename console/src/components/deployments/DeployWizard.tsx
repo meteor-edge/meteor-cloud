@@ -32,7 +32,11 @@ import {
   type SettingsForm,
 } from "@/components/deployments/deploySettings";
 import { AppSettingsFields } from "@/components/workloads/AppSettingsFields";
-import { settingsProblem, withSettingDefaults } from "@/components/workloads/appSettings";
+import {
+  settingsProblem,
+  withPageDefaults,
+  withSettingDefaults,
+} from "@/components/workloads/appSettings";
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
 import {
   hasVersionNumber,
@@ -206,7 +210,7 @@ export function DeployWizard({
     // Only kinds a device installs as a workload can be deployed.
     queryFn: async () => {
       const pages = await Promise.all(
-        (["docker", "docker_compose", "systemd", "os_update"] as const).map((kind) =>
+        (["docker", "docker_compose", "os_update"] as const).map((kind) =>
           listArtifacts(token, organizationId, { kind, page_size: 100 }),
         ),
       );
@@ -290,7 +294,30 @@ export function DeployWizard({
   // Going on without them would leave out required values.
   const pageMissing = pageQuery.isError && !pageQuery.data;
   const appSettings = pageQuery.data?.settings ?? NO_SETTINGS;
+  // What the form was last filled for, until the user changes something in it.
+  const filledFor = useRef<unknown[]>([]);
+  const edited = useRef(false);
+  const asked = useRef<AppSetting[]>([]);
+  function editSettings(next: SettingsForm) {
+    edited.current = true;
+    setSettings(next);
+  }
   useEffect(() => {
+    const source = [selectedId, baseOverrides, secretsFrom];
+    const before = asked.current;
+    asked.current = appSettings;
+    if (edited.current && source.every((part, at) => part === filledFor.current[at])) {
+      // The app page was loaded again and has other settings: what was typed stays, and only the
+      // new ones start with their defaults.
+      setSettings((current) => {
+        const names = [...current.workload.env.map((row) => row.key), ...before.map((s) => s.name)];
+        const known = Object.fromEntries(names.map((name) => [name, true]));
+        return { ...current, workload: withSettingDefaults(current.workload, appSettings, known) };
+      });
+      return;
+    }
+    edited.current = false;
+    filledFor.current = source;
     if (selected) {
       const form = settingsForm(
         selected.kind,
@@ -458,7 +485,15 @@ export function DeployWizard({
     try {
       const problem = settingsProblem(settings.workload, appSettings);
       if (problem) throw new Error(problem);
-      return { ...buildSettings(selected.kind, selected.spec, settings), error: null };
+      return {
+        ...buildSettings(
+          selected.kind,
+          withPageDefaults(selected.spec, appSettings),
+          settings,
+          appSettings.some((setting) => setting.default),
+        ),
+        error: null,
+      };
     } catch (err) {
       return {
         overrides: {},
@@ -479,7 +514,7 @@ export function DeployWizard({
       kind={selected.kind}
       idPrefix="deploy"
       value={settings.workload}
-      onChange={(workload) => setSettings({ ...settings, workload })}
+      onChange={(workload) => editSettings({ ...settings, workload })}
       knownPorts={Array.isArray(selected.spec.ports) ? selected.spec.ports.map(String) : []}
       lockStoredSecrets
       requiredSecrets={unlabelledSecrets}
@@ -532,7 +567,7 @@ export function DeployWizard({
   }, [selected, deviceIds, devices]);
 
   const singleDevice = deviceIds.length === 1 && groupIds.length === 0;
-  // Only containers declare a port to route to: systemd units and OS updates are never published.
+  // Only containers declare a port to route to: OS updates are never published.
   const publishableKind = selected?.kind === "docker" || selected?.kind === "docker_compose";
   const hasTargets = deviceIds.length + groupIds.length + deviceTypeIds.length > 0;
   // One device: pick its address. Several (or a group): one name, and each device adds its public ID.
@@ -562,7 +597,7 @@ export function DeployWizard({
 
   /** Add "device port:container port" to the container's settings, and publish that device port. */
   function mapPort(hostPort: string, containerPort: string) {
-    setSettings({
+    editSettings({
       ...settings,
       workload: {
         ...settings.workload,
@@ -595,9 +630,9 @@ export function DeployWizard({
     return { strategy: "immediate" };
   }
 
-  // Secrets of the earlier Deploy whose row was removed.
+  // Secrets of the earlier Deploy whose row was removed, or is a plain value now.
   const droppedSecrets = (secretsFrom?.names ?? []).filter(
-    (secret) => !settings.workload.env.some((row) => row.key === secret),
+    (secret) => !settings.workload.env.some((row) => row.secret && row.key === secret),
   );
 
   function buildPayload(): DeploymentCreatePayload {
@@ -1013,18 +1048,13 @@ export function DeployWizard({
                     value to replace one, or remove its row.
                   </p>
                 )}
-                {selected.kind === "systemd" && (
-                  <p className="text-sm text-muted-foreground">
-                    A systemd service takes its settings from its unit file.
-                  </p>
-                )}
                 {appSettings.length > 0 ? (
                   <>
                     <AppSettingsFields
                       settings={appSettings}
                       idPrefix="deploy"
                       value={settings.workload}
-                      onChange={(workload) => setSettings({ ...settings, workload })}
+                      onChange={(workload) => editSettings({ ...settings, workload })}
                     />
                     <details
                       key={selected.id}

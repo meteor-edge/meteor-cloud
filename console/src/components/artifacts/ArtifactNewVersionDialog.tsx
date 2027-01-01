@@ -8,6 +8,7 @@ import {
   specText as toSpecText,
   suggestNextVersion,
 } from "@/components/artifacts/artifactTypes";
+import { useKeepInHub } from "@/components/hub/useKeepInHub";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,7 +21,8 @@ type ArtifactNewVersionDialogProps = {
   /** Suggested version number; defaults to the next number after the source version. */
   suggestedVersion?: string;
   onClose: () => void;
-  onCreated: (artifact: Artifact) => void;
+  /** notice: the version is saved, but MeteorHub could not show it. */
+  onCreated: (artifact: Artifact, notice: string | null) => void;
 };
 
 /**
@@ -41,6 +43,7 @@ export function ArtifactNewVersionDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const takesSpec = Boolean(SPEC_EXAMPLES[source.kind]);
+  const hub = useKeepInHub(token, source.id);
   const title = `New version of ${source.name}`;
 
   async function onSubmit(event: FormEvent) {
@@ -58,7 +61,7 @@ export function ArtifactNewVersionDialog({
         ...(takesSpec ? { spec: parsed.spec } : {}),
         description: description || null,
       });
-      onCreated(created);
+      onCreated(created, await hub.keep(created.id));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create the version.");
       setSaving(false);
@@ -133,6 +136,8 @@ export function ArtifactNewVersionDialog({
             disabled={saving}
           />
         </div>
+
+        {hub.field}
 
         {error && (
           <p className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight">{error}</p>
