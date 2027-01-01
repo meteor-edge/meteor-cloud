@@ -25,6 +25,12 @@ To change a router's password without losing devices: send the new password with
 **Save for later**, wait until every device shows it as changed, then change the router.
 The old password stays wrong on the device afterwards, but the new profile wins.
 
+The network in use is listed first. Every other network is marked **Backup**: the
+device stays on the network in use and can join a backup when it loses it. After a
+restart it may join any saved network in range, a console-added one first.
+**Add a backup network** starts on **Save for later**, so the device does not leave
+its current network.
+
 **Remove** is refused by the device when the network is the one it is connected
 through and no cable is plugged in, because that would cut it off.
 

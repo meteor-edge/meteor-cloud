@@ -75,10 +75,14 @@ class Settings(BaseSettings):
 
     jwt_secret_key: str = Field(default="change-me-jwt", alias="JWT_SECRET_KEY")
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
+    # Console sign-in without "Remember me" (12 hours: a working day).
     jwt_access_token_expire_minutes: int = Field(
-        default=30,
+        default=720,
+        ge=1,
         alias="JWT_ACCESS_TOKEN_EXPIRE_MINUTES",
     )
+    # Console sign-in with "Remember me" ticked. 0 turns the option off (short sign-in only).
+    jwt_remember_me_expire_days: int = Field(default=30, ge=0, le=365, alias="JWT_REMEMBER_ME_EXPIRE_DAYS")
     # Whether anyone who reaches the API may create an account (POST /api/v1/auth/register).
     # Off: people join only when an administrator adds them to an organization.
     allow_signup: bool = Field(default=True, alias="ALLOW_SIGNUP")

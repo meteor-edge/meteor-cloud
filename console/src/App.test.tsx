@@ -102,6 +102,7 @@ describe("App shell and auth", () => {
       expect(authApi.loginUser).toHaveBeenCalledWith({
         email: "owner@example.com",
         password: "strong-password",
+        remember_me: false,
       });
       expect(localStorage.getItem("edge_platform_access_token")).toBe("token-123");
     });

@@ -23,6 +23,7 @@ export type RegisterPayload = {
 export type LoginPayload = {
   email: string;
   password: string;
+  remember_me?: boolean;
 };
 
 export function registerUser(payload: RegisterPayload): Promise<User> {

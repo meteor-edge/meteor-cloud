@@ -15,12 +15,14 @@ const DEVICE = "10f0e853-69bd-4633-ae65-f04bec028bdd";
 const COMMANDS = `devices/${DEVICE}/commands`;
 const SENT = '{"message": "hello from console"}';
 
-function renderTester(canPublish = true) {
-  return render(
+function renderTester(canPublish = true, start = true) {
+  const view = render(
     <QueryClientProvider client={new QueryClient()}>
       <DeviceMqttTester token="t" organizationId="org" deviceId={DEVICE} canPublish={canPublish} />
     </QueryClientProvider>,
   );
+  if (start) fireEvent.click(screen.getByRole("button", { name: "Start listening" }));
+  return view;
 }
 
 function lastOnEvent() {
@@ -37,7 +39,16 @@ describe("DeviceMqttTester", () => {
     publish.mockReset().mockResolvedValue({ topic: COMMANDS, payload: SENT });
   });
 
-  it("listens on the device's events right away and shows what arrives once", async () => {
+  it("starts paused, so a busy device does not flood the list", () => {
+    renderTester(true, false);
+    expect(listen).not.toHaveBeenCalled();
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start listening" }));
+    expect(listen).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Listening")).toBeInTheDocument();
+  });
+
+  it("listens on the device's events once started and shows what arrives once", async () => {
     renderTester();
     expect(listen).toHaveBeenCalledWith(
       "t",
@@ -86,7 +97,7 @@ describe("DeviceMqttTester", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     expect(stop).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Paused")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Listen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start listening" }));
     emit(`devices/${DEVICE}/events`, "one");
     expect(screen.getAllByText("↓ From device")).toHaveLength(1);
   });

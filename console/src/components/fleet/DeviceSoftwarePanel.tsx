@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpCircle, Clock, ExternalLink, RefreshCw, Rocket } from "lucide-react";
+import { AlertTriangle, Clock, ExternalLink, RefreshCw } from "lucide-react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
@@ -25,6 +25,7 @@ import { PublicUrlLink } from "@/components/fleet/PublicUrlLink";
 import { HealthBadge, StoppedBadge } from "@/components/fleet/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/loading";
+import { Menu, type MenuItem } from "@/components/ui/menu";
 import { deviceLogsHref } from "@/lib/logSources";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { shortVersion, versionLabel } from "@/lib/versions";
@@ -401,6 +402,28 @@ export function DeviceSoftwarePanel({
                     }
                   : null;
               const needsLogs = canViewLogs && (row.health === "unhealthy" || row.last_error);
+              const menuTitle = hubApp?.title ?? row.workload_key;
+              // Every row action sits in the "..." menu, before the app's own Settings, Roll back and Uninstall.
+              const rowItems: MenuItem[] = [];
+              if (canUpdate) {
+                rowItems.push({
+                  label:
+                    row.newer!.version === row.desired?.version
+                      ? "Update to the newer build"
+                      : `Update to ${shortVersion(row.newer!.version)}`,
+                  to: updateHref(row),
+                });
+              }
+              if (fromGroup && !groupInstall.isPending) rowItems.push(fromGroup);
+              if (needsLogs) {
+                rowItems.push({
+                  label: "View logs",
+                  to: deviceLogsHref(organizationId, deviceId, {
+                    kind: row.kind,
+                    workloadKey: row.workload_key,
+                  }),
+                });
+              }
               return (
                 <tr key={row.id} className="border-b border-border last:border-0 hover:bg-muted/20">
                   <td className="max-w-0 px-4 py-2.5">
@@ -445,8 +468,9 @@ export function DeviceSoftwarePanel({
                   </td>
                   <td className="max-w-0 px-4 py-2.5">
                     {row.desired ? (
-                      <span
-                        className="block truncate font-mono text-xs"
+                      <Link
+                        to={deploymentPath(organizationId, row.desired.deployment_id)}
+                        className="block truncate font-mono text-xs text-link hover:underline"
                         title={`${row.desired.name} ${row.desired.version}${
                           runsOther ? ` (device runs ${running})` : ""
                         }`}
@@ -455,7 +479,15 @@ export function DeviceSoftwarePanel({
                         {runsOther && (
                           <span className="text-muted-foreground"> · runs {runningLabel}</span>
                         )}
-                      </span>
+                      </Link>
+                    ) : running && row.installed ? (
+                      <Link
+                        to={deploymentPath(organizationId, row.installed.deployment_id)}
+                        className="block truncate font-mono text-xs text-link hover:underline"
+                        title={running}
+                      >
+                        {versionLabel(running)}
+                      </Link>
                     ) : running ? (
                       <span className="block truncate font-mono text-xs" title={running}>
                         {versionLabel(running)}
@@ -481,75 +513,22 @@ export function DeviceSoftwarePanel({
                     />
                   </td>
                   <td className="px-4 py-2.5">
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                      {needsLogs && (
-                        <Link
-                          to={deviceLogsHref(organizationId, deviceId, {
-                            kind: row.kind,
-                            workloadKey: row.workload_key,
-                          })}
-                          className="text-xs text-link hover:underline"
-                        >
-                          View logs
-                        </Link>
-                      )}
-                      {(row.desired ?? row.installed) && (
-                        <Link
-                          to={deploymentPath(
-                            organizationId,
-                            (row.desired ?? row.installed)!.deployment_id,
-                          )}
-                          aria-label={`Deploy of ${hubApp?.title ?? row.workload_key}`}
-                          title="Open the Deploy it came with"
-                          className="rounded p-1 text-muted-foreground hover:text-link"
-                        >
-                          <Rocket aria-hidden className="h-4 w-4" />
-                        </Link>
-                      )}
-                      {canUpdate && (
-                        <Button type="button" size="sm" asChild>
-                          <Link
-                            to={updateHref(row)}
-                            aria-label={`Update ${row.workload_key} to ${row.newer!.version}`}
-                            title={
-                              row.newer!.version === row.desired?.version
-                                ? `A newer ${row.newer!.version} was pushed`
-                                : `Version ${row.newer!.version} is available`
-                            }
-                          >
-                            <ArrowUpCircle className="mr-1 h-3.5 w-3.5" />
-                            {row.newer!.version === row.desired?.version
-                              ? "Update"
-                              : `Update to ${shortVersion(row.newer!.version)}`}
-                          </Link>
-                        </Button>
-                      )}
-                      {fromGroup && !canUpdate && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={groupInstall.isPending}
-                          onClick={fromGroup.onSelect}
-                        >
-                          {fromGroup.label}
-                        </Button>
-                      )}
-                      {hubApp ? (
-                        hubApps.data &&
-                        !helpers.has(hubApp.app) && (
-                          <HubAppActions
-                            token={token}
-                            organizationId={organizationId}
-                            item={hubApp}
-                            titles={hubTitles}
-                            canInstall={canInstallHub}
-                            canRollback={canInstallHub && canRollback}
-                            canUninstall={canInstallHub && canUninstall}
-                            onDone={changed}
-                          />
-                        )
-                      ) : isHubApp(row) && !hubInstalledQuery.isSuccess ? null : (
+                    <div className="flex items-center justify-end">
+                      {hubApp && hubApps.data && !helpers.has(hubApp.app) ? (
+                        <HubAppActions
+                          token={token}
+                          organizationId={organizationId}
+                          item={hubApp}
+                          titles={hubTitles}
+                          canInstall={canInstallHub}
+                          canRollback={canInstallHub && canRollback}
+                          canUninstall={canInstallHub && canUninstall}
+                          extraItems={rowItems}
+                          onDone={changed}
+                        />
+                      ) : hubApp || (isHubApp(row) && !hubInstalledQuery.isSuccess) ? (
+                        <Menu label={`More actions for ${menuTitle}`} items={rowItems} />
+                      ) : (
                         <DeployedAppActions
                           token={token}
                           organizationId={organizationId}
@@ -558,7 +537,7 @@ export function DeviceSoftwarePanel({
                           canDeploy={canDeploy && !isHubApp(row)}
                           canRollback={canRollback}
                           canUninstall={canUninstall}
-                          extraItems={fromGroup && canUpdate ? [fromGroup] : []}
+                          extraItems={rowItems}
                           onDone={changed}
                         />
                       )}

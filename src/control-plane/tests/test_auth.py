@@ -71,6 +71,32 @@ def test_login_success(client: TestClient, db_session: Session) -> None:
     assert payload["expires_in"] > 0
 
 
+def test_login_remember_me_issues_a_longer_token(client: TestClient, db_session: Session) -> None:
+    create_user(db_session, email="owner@example.com")
+    short = client.post("/api/v1/auth/login", json={"email": "owner@example.com", "password": "strong-password"})
+    long = client.post(
+        "/api/v1/auth/login",
+        json={"email": "owner@example.com", "password": "strong-password", "remember_me": True},
+    )
+    settings = get_settings()
+    assert short.json()["expires_in"] == settings.jwt_access_token_expire_minutes * 60
+    assert long.json()["expires_in"] == settings.jwt_remember_me_expire_days * 24 * 3600 > short.json()["expires_in"]
+    me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {long.json()['access_token']}"})
+    assert me.status_code == 200
+
+
+def test_login_remember_me_off_keeps_the_short_token(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "jwt_remember_me_expire_days", 0)
+    create_user(db_session, email="owner@example.com")
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": "owner@example.com", "password": "strong-password", "remember_me": True},
+    )
+    assert response.json()["expires_in"] == get_settings().jwt_access_token_expire_minutes * 60
+
+
 def test_login_invalid_password(client: TestClient, db_session: Session) -> None:
     create_user(db_session, email="owner@example.com")
     response = client.post(

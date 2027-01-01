@@ -46,7 +46,8 @@ export function DeviceMqttTester({ token, organizationId, deviceId, canPublish }
   const commandsTopic = `${prefix}commands`;
   const [payload, setPayload] = useState(DEFAULT_PAYLOAD);
   const [receiveSuffix, setReceiveSuffix] = useState<string>("events");
-  const [live, setLive] = useState(true);
+  // Paused until asked: a busy device would fill the list before anyone looks at it.
+  const [live, setLive] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState<string | null>(null);
   const seenRef = useRef(new Set<string>());
@@ -142,8 +143,13 @@ export function DeviceMqttTester({ token, organizationId, deviceId, canPublish }
                 {live ? "Listening" : "Paused"}
               </p>
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={() => setLive(!live)}>
-              {live ? "Pause" : "Listen"}
+            <Button
+              type="button"
+              variant={live ? "outline" : "default"}
+              size="sm"
+              onClick={() => setLive(!live)}
+            >
+              {live ? "Pause" : "Start listening"}
             </Button>
           </div>
           <div className="space-y-2">
@@ -183,7 +189,9 @@ export function DeviceMqttTester({ token, organizationId, deviceId, canPublish }
         </div>
         {messages.length === 0 ? (
           <p className="mt-2 text-sm text-muted-foreground">
-            Nothing yet. Send a message, or run a command on the device.
+            {live
+              ? "Nothing yet. Send a message, or run a command on the device."
+              : "Paused. Press Start listening to see what the device sends."}
           </p>
         ) : (
           <ol className="mt-2 divide-y divide-border rounded-md border border-border">

@@ -20,7 +20,7 @@ type Props = {
   onDone: (notice: string) => void;
 };
 
-/** Settings, Roll back and Uninstall of an own app, on this device only. */
+/** The "..." menu of an own app on this device: ``extraItems``, then Settings, Roll back and Uninstall. */
 export function DeployedAppActions({
   token,
   organizationId,
@@ -64,7 +64,9 @@ export function DeployedAppActions({
     },
   });
 
-  if (!deploymentId || row.sync_status === "uninstalling") return null;
+  if (!deploymentId || row.sync_status === "uninstalling") {
+    return <Menu label={`More actions for ${row.workload_key}`} items={extraItems} />;
+  }
   const deployment = { id: deploymentId, kind: row.kind };
   const error = (value: unknown, fallback: string) =>
     value ? (value instanceof ApiError ? value.message : fallback) : null;

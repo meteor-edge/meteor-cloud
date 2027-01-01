@@ -54,7 +54,8 @@ stores MQTT credentials in `mqtt.json` (`0600`) and `mqtt-ca.crt`. Start
 and answers ping.
 
 On the device detail page: **Test Connection** (ping), latest CPU/memory/disk
-snapshot, topics, and meteorcli examples. The organization MQTT test page
+snapshot, topics, and meteorcli examples. The device's **MQTT test** starts paused, so a
+busy device does not fill the list: press **Start listening** to see what it sends. The organization MQTT test page
 (`/organizations/{id}/mqtt`) is still available by URL for a free-form
 topic/payload console (platform credentials; any topic).
 
