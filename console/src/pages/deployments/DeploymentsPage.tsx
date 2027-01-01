@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   getArtifact,
@@ -64,6 +64,8 @@ export function DeploymentsPage() {
   const { organizationId = "" } = useParams();
   const { token } = useAuth();
   const navigate = useNavigate();
+  // The page that sent the user here may say why, such as "Saved version 4".
+  const notice: string | null = useLocation().state?.notice ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [showWizard, setShowWizard] = useState(searchParams.get("deploy") === "1");
@@ -380,6 +382,7 @@ export function DeploymentsPage() {
           initialArtifactId={initialArtifactId}
           initialDeviceId={initialDeviceId}
           fromDeploymentId={fromDeploymentId}
+          notice={notice}
           onClose={closeWizard}
           onCreated={(deploymentId) => {
             closeWizard();

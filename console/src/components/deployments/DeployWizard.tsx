@@ -135,6 +135,8 @@ type DeployWizardProps = {
   initialDeviceId?: string | null;
   /** Start from an earlier Deploy: its artifact version, settings, secrets and targets ("Deploy again"). */
   fromDeploymentId?: string | null;
+  /** Said above the steps, such as "Saved version 4": where the user came from. */
+  notice?: string | null;
   onClose: () => void;
   onCreated: (deploymentId: string) => void;
 };
@@ -145,6 +147,7 @@ export function DeployWizard({
   initialArtifactId = null,
   initialDeviceId = null,
   fromDeploymentId = null,
+  notice = null,
   onClose,
   onCreated,
 }: DeployWizardProps) {
@@ -854,6 +857,12 @@ export function DeployWizard({
             Close
           </Button>
         </div>
+
+        {notice && (
+          <p role="status" className="mt-3 rounded-md border border-border px-3 py-2 text-sm">
+            {notice}
+          </p>
+        )}
 
         <div className="mt-4 flex gap-2">
           <Button

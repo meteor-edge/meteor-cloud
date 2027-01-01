@@ -92,6 +92,8 @@ describe("StackUpdateOffers", () => {
       expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ version: "4" })),
     );
     expect(vi.mocked(saveStack).mock.calls[0][2].services[0].image_digest).toBe(D);
+    // Saved, not deployed: the offer is taken and is not shown again.
+    expect(screen.queryByText("web:1.4")).not.toBeInTheDocument();
   });
 
   it("shows nothing without offers, and no button for viewers", async () => {

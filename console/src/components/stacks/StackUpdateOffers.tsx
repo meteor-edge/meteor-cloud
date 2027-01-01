@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { type Artifact, getStackUpdates, saveStack } from "@/api/fleet";
 import { ApiError } from "@/api/http";
@@ -24,8 +24,10 @@ type Props = {
 export function StackUpdateOffers({ token, organizationId, latest, canManage, onSaved }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const queryKey = ["stack-updates", organizationId, latest.id, token];
   const query = useQuery({
-    queryKey: ["stack-updates", organizationId, latest.id, token],
+    queryKey,
     queryFn: () => getStackUpdates(token, organizationId, latest.id),
   });
   const offers = query.data ?? [];
@@ -36,6 +38,8 @@ export function StackUpdateOffers({ token, organizationId, latest, canManage, on
     setError(null);
     try {
       const result = await saveStack(token, organizationId, nextStackVersion(latest, offers));
+      // The new version has these images: nothing is offered any more, deployed or not.
+      queryClient.setQueryData(queryKey, []);
       await onSaved(result.artifact);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save the new version.");
@@ -81,7 +85,7 @@ export function StackUpdateOffers({ token, organizationId, latest, canManage, on
         </Button>
       )}
       <p className="text-xs text-muted-foreground">
-        Saves the next version; devices change when you deploy it.
+        Saves the next version. Devices change only when you deploy it.
       </p>
       {error && (
         <p role="alert" className="rounded-md bg-ember px-2 py-1 font-medium text-midnight">
