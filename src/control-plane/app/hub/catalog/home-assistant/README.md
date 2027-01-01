@@ -1,0 +1,27 @@
+# Home Assistant
+
+Home and building automation on the device: dashboards, automations, scenes and thousands of integrations (lights, climate, energy meters, cameras).
+
+## What you need
+
+- A 64-bit device (amd64 or arm64) with at least 1 GB of memory for Home Assistant and 2 GB of disk.
+- The owner password, set in the install form.
+
+## First sign-in
+
+Open the app's web page from Installed apps (give it a web address when you install it) and sign in as `admin` with the password from the install form. MeteorHub creates this owner account before the web page opens, so nobody on the device's network can claim it first. Home Assistant then asks for the rest of its setup: home location, units and analytics.
+
+Changing the password in the app's settings in MeteorHub changes it in Home Assistant and signs out every session of `admin`. A password changed on Home Assistant's own page is kept until you change the one in MeteorHub.
+
+## What is tested
+
+- In CI: the app renders and passes the catalog checks.
+- The image is run with these settings: the owner account exists before the web page opens, the page refuses to create another first account, the form's password signs in through a proxy, the old one does not after a change, a password changed in the app survives a restart, and a first start cut short recovers.
+- On real devices: not yet. The app stays **beta** until it is.
+
+## Notes
+
+- Runs on the stack's own network, not the device's: integrations that discover devices on the local network by broadcast (mDNS, UPnP) do not find them. Add those devices by address.
+- The web address reaches Home Assistant through a proxy, so MeteorHub adds an `http:` block that trusts private addresses (`use_x_forwarded_for`, `trusted_proxies`) to `configuration.yaml`, unless the file already has one. If you write your own `http:` block, keep those two settings.
+- USB sticks for Zigbee or Z-Wave belong to the Zigbee2MQTT and Z-Wave JS UI apps, not to Home Assistant here.
+- Its configuration, history and integrations stay in the app's data on the device. Uninstalling with data deleted removes them.

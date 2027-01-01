@@ -34,6 +34,13 @@ Each Zigbee device becomes the thing `zigbee:<IEEE address>` and each Z-Wave nod
 
 **Node-RED** gets a login for the user `admin` with the password from the install form, and its own login on the local broker: in an MQTT node use server `mosquitto`, user `${LOCAL_MQTT_USER}` and password `${LOCAL_MQTT_PASSWORD}`. Flows can read every app's topics and write under `nodered/`.
 
+## Home Assistant and Uptime Kuma
+
+Both normally let their first visitor create the owner account. MeteorHub makes that account, `admin`, from the install form before the web page opens, so nobody on the device's network can claim it. Changing the password in the app's settings changes it in the app and signs out its sessions; a password changed on the app's own page is kept until you change the one in MeteorHub. Passwords are limited to 72 bytes (bcrypt), so accents and emoji count for more than one character.
+
+- **Home Assistant**: sign in, then finish its own setup (location, units). MeteorHub adds an `http:` block trusting the web address proxy to `configuration.yaml` unless it has one. It runs on the stack's network, so integrations that discover devices by broadcast need the device's address instead.
+- **Uptime Kuma**: uses its own SQLite database. A password change signs everyone out.
+
 ## What an install does
 
 1. Checks the device: its architecture, Docker Compose, and an agent new enough for the local network (`local_bus`) and secrets. Update meteorcli when it is too old.

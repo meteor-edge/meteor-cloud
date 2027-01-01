@@ -77,12 +77,17 @@ def _number(field_name: str, raw: Any, *, integer: bool, low: float | None, high
     return value
 
 
-def _string(field_name: str, raw: Any, *, max_length: int, pattern: str | None) -> str:
+def _string(
+    field_name: str, raw: Any, *, max_length: int, pattern: str | None, password: bool = False
+) -> str:
     if not isinstance(raw, str):
         raise FormError(field_name, "must be text")
     value = raw.strip()
     if len(value) > max_length:
         raise FormError(field_name, f"must be at most {max_length} characters")
+    # Apps hash passwords with bcrypt and the like, which count bytes, not characters.
+    if password and len(value.encode()) > max_length:
+        raise FormError(field_name, f"must be at most {max_length} bytes (accents and emoji take more than one)")
     if any(ord(char) < 32 for char in value):
         raise FormError(field_name, "must be one line")
     if pattern and value and not re.fullmatch(pattern, value):
@@ -109,7 +114,9 @@ def clean_values(app: HubApp, raw: dict[str, Any]) -> tuple[dict[str, Any], dict
                 raise FormError(f.name, "is required")
             continue
         if f.type == "password":
-            secrets[f.name.upper()] = _string(f.name, given, max_length=f.max_length, pattern=f.pattern)
+            secrets[f.name.upper()] = _string(
+                f.name, given, max_length=f.max_length, pattern=f.pattern, password=True
+            )
             continue
         values[f.name] = _clean(f, given)
     return values, secrets
