@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { getMyAccess } from "@/api/access";
 import { getDevice } from "@/api/fleet";
+import { getOrganization } from "@/api/organizations";
 import type { Device } from "@/api/fleet/types";
 import { DeviceDetailPage } from "@/pages/fleet/DeviceDetailPage";
 
@@ -91,7 +92,8 @@ vi.mock("@/components/fleet/DeviceUplinkPanel", () => ({
   DeviceUplinkPanel: () => <p>uplink panel</p>,
 }));
 vi.mock("@/components/fleet/DeviceStorageCard", () => ({
-  DeviceStorageCard: () => <p>storage card</p>,
+  DeviceStorageCard: ({ metrics }: { metrics: Record<string, number> | null }) =>
+    metrics ? <p>storage card</p> : null,
 }));
 vi.mock("@/components/fleet/DeviceWifiPanel", () => ({ DeviceWifiPanel: () => <p>wifi panel</p> }));
 vi.mock("@/components/fleet/DeviceMqttTester", () => ({ DeviceMqttTester: () => null }));
@@ -211,14 +213,34 @@ describe("DeviceDetailPage network", () => {
 });
 
 describe("DeviceDetailPage storage", () => {
-  it("shows storage on Settings, not on the overview, also for a read-only user", async () => {
+  function asViewer() {
+    vi.mocked(getOrganization).mockResolvedValueOnce({
+      id: "org-1",
+      name: "Acme",
+      current_user_role: "viewer",
+    } as Awaited<ReturnType<typeof getOrganization>>);
     vi.mocked(getMyAccess).mockResolvedValueOnce({
       organizations: [{ organization_id: "org-1", permissions: [] as string[] }],
     } as Awaited<ReturnType<typeof getMyAccess>>);
+  }
+
+  it("shows storage on Settings, not on the overview, also for a viewer", async () => {
+    asViewer();
+    vi.mocked(getDevice).mockResolvedValueOnce({
+      ...device,
+      mqtt_metrics: { disk_total_bytes: 100, disk_used_bytes: 40, storage_images_bytes: 10 },
+    });
     renderPage();
     expect(await screen.findByText("telemetry history")).toBeInTheDocument();
     expect(screen.queryByText("storage card")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
     expect(await screen.findByText("storage card")).toBeInTheDocument();
+  });
+
+  it("hides Settings from a viewer when the device reports no storage", async () => {
+    asViewer();
+    renderPage();
+    expect(await screen.findByText("telemetry history")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Settings" })).not.toBeInTheDocument();
   });
 });

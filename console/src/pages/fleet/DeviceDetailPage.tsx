@@ -68,6 +68,7 @@ import {
 } from "@/lib/permissions";
 import { agentCapabilities, supportsAction } from "@/lib/agentCapabilities";
 import { isWorkloadKind, matchesWorkloadLogs } from "@/lib/logSources";
+import { deviceStorage } from "@/lib/deviceStorage";
 import { deviceUnsupported } from "@/lib/deviceSupport";
 import { osUpdateSupport } from "@/lib/osUpdate";
 import { formatDateTime } from "@/lib/utils";
@@ -252,8 +253,15 @@ export function DeviceDetailPage() {
     { id: "network", label: "Network" },
     { id: "mqtt", label: "MQTT" },
     ...(canShell || canLogs ? [{ id: "access" as const, label: "Access" }] : []),
-    // Everyone who can see the device can see Settings: it holds the Storage card.
-    { id: "settings", label: "Settings" },
+    // Settings also holds the Storage card, so a viewer sees it once the device reports storage.
+    ...(canManage ||
+    canUpdateAgent ||
+    canPower ||
+    canUsers ||
+    canWifi ||
+    deviceStorage(device.mqtt_metrics).length > 0
+      ? [{ id: "settings" as const, label: "Settings" }]
+      : []),
   ];
 
   async function onSave() {
