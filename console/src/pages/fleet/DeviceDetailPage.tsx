@@ -602,17 +602,6 @@ export function DeviceDetailPage() {
             onRefresh={() => void refresh()}
           />
           {token ? (
-            <DeviceStorageCard
-              token={token}
-              organizationId={organizationId}
-              deviceId={deviceId}
-              metrics={device.mqtt_metrics}
-              canFreeSpace={
-                canUpdateAgent && supportsAction(agentCapabilities(device), "free_space")
-              }
-            />
-          ) : null}
-          {token ? (
             <DeviceTelemetryCharts
               token={token}
               organizationId={organizationId}
@@ -737,6 +726,16 @@ export function DeviceDetailPage() {
             </Button>
           </div>
         </div>
+      )}
+
+      {activeTab === "settings" && token && (
+        <DeviceStorageCard
+          token={token}
+          organizationId={organizationId}
+          deviceId={deviceId}
+          metrics={device.mqtt_metrics}
+          canFreeSpace={canUpdateAgent && supportsAction(agentCapabilities(device), "free_space")}
+        />
       )}
 
       {activeTab === "settings" && canUpdateAgent && token && (

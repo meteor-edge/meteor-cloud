@@ -91,6 +91,9 @@ vi.mock("@/components/fleet/DeviceUplinkPanel", () => ({
   DeviceUplinkPanel: () => <p>uplink panel</p>,
 }));
 vi.mock("@/components/fleet/DeviceWifiPanel", () => ({ DeviceWifiPanel: () => <p>wifi panel</p> }));
+vi.mock("@/components/fleet/DeviceStorageCard", () => ({
+  DeviceStorageCard: () => <p>storage card</p>,
+}));
 vi.mock("@/components/fleet/DeviceMqttTester", () => ({ DeviceMqttTester: () => null }));
 vi.mock("@/components/fleet/DeviceLogs", () => ({
   DeviceLogs: ({
@@ -204,5 +207,16 @@ describe("DeviceDetailPage network", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
     expect(await screen.findByText("uplink panel")).toBeInTheDocument();
     expect(screen.getByText("wifi panel")).toBeInTheDocument();
+  });
+
+  it("shows the Storage card under Settings, not on the overview", async () => {
+    vi.mocked(getMyAccess).mockResolvedValueOnce({
+      organizations: [{ organization_id: "org-1", permissions: ["device.network"] }],
+    } as Awaited<ReturnType<typeof getMyAccess>>);
+    renderPage();
+    expect(await screen.findByText("device apps")).toBeInTheDocument();
+    expect(screen.queryByText("storage card")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(await screen.findByText("storage card")).toBeInTheDocument();
   });
 });

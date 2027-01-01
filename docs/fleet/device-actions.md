@@ -66,7 +66,7 @@ instead of the list.
 
 ## Storage
 
-The **Storage** card on the **Overview** tab shows what uses the disk: Docker images, app data, logs and
+The **Storage** card on the device's **Settings** tab shows what uses the disk: Docker images, app data, logs and
 the rest, and the same for each app. The device measures it every 30 minutes. Docker's data on a disk of
 its own (an NVMe drive, for example) gets its own bar.
 
