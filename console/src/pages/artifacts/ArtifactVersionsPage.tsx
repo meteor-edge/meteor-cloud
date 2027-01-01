@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Rocket } from "lucide-react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   listArtifactPackages,
@@ -52,6 +52,7 @@ export function ArtifactVersionsPage() {
     ? (kindParam as ArtifactKind)
     : undefined;
   const { token } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const version = searchParams.get("version") ?? "";
   const [page, setPage] = useState(1);
@@ -271,10 +272,19 @@ export function ArtifactVersionsPage() {
           latest={latest}
           canManage={canManage}
           onSaved={async (saved) => {
+            await refresh();
+            // Straight on to deploying it: saving alone changes no device.
+            if (canDeploy && !hubSlugOf(saved)) {
+              void navigate(installPath(organizationId, saved), {
+                state: {
+                  notice: `Saved version ${saved.version} of ${saved.name} with the new images. Deploy it to update devices.`,
+                },
+              });
+              return;
+            }
             setNotice(
               `Saved version ${saved.version} with the new images. Deploy it to update devices.`,
             );
-            await refresh();
           }}
         />
       )}
