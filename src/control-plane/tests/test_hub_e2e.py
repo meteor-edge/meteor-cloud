@@ -70,10 +70,16 @@ def device_host(tmp_path: Path):
         check=True,
     )
     projects: list[tuple[str, Path]] = []
+    extra: list[str] = []
 
     def clean() -> None:
-        docker("rm", "-f", f"{run}-sim", f"{run}-api", check=False)
+        docker("rm", "-f", f"{run}-sim", f"{run}-api", *extra, check=False)
         docker("network", "rm", NETWORK, check=False)
+
+    def start(name: str, *args: str) -> None:
+        """Another container on the device's local network (a simulator), removed after the test."""
+        extra.append(f"{run}-{name}")
+        docker("run", "-d", "--name", f"{run}-{name}", "--network", NETWORK, *args)
 
     clean()
     try:
@@ -90,23 +96,20 @@ def device_host(tmp_path: Path):
     except BaseException:
         clean()
         raise
-    yield projects, out / "messages.jsonl"
+    yield projects, out / "messages.jsonl", start
     for name, folder in reversed(projects):
+        if os.environ.get("HUB_E2E_LOGS"):
+            for container in extra:
+                print(docker("logs", "--tail", "40", container, check=False).stdout)
         if os.environ.get("HUB_E2E_LOGS"):
             print(docker("compose", "-p", name, "logs", "--no-color", "--tail", "80", cwd=folder, check=False).stdout)
         docker("compose", "-p", name, "down", "-v", "--remove-orphans", cwd=folder, check=False)
     clean()
 
 
-def test_modbus_values_reach_meteorcloud(
-    client: TestClient,
-    db_session: Session,
-    object_storage: InMemoryObjectStorage,
-    device_host,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    projects, messages_file = device_host
+def _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, slug, values) -> None:
+    """Install an app through the API, then do for each Deploy what the agent does: unpack the
+    bundle, write .env and the app token override, compose up."""
     settings = get_settings()
     prefix = os.environ.get("HUB_E2E_IMAGE_PREFIX", "meteorcloud-test/")
     monkeypatch.setattr(settings, "hub_platform_image_prefix", prefix)
@@ -118,17 +121,15 @@ def test_modbus_values_reach_meteorcloud(
     db_session.add(device)
     db_session.commit()
 
-    sample = json.loads((CATALOG_DIR / "thingsboard-gateway" / "test" / "sample-config.json").read_text())
     response = client.post(
-        f"/api/v1/organizations/{org.id}/hub/apps/thingsboard-gateway/install",
+        f"/api/v1/organizations/{org.id}/hub/apps/{slug}/install",
         headers=headers,
-        json={"device_id": str(device.id), "values": sample},
+        json={"device_id": str(device.id), "values": values},
     )
     assert response.status_code == 201, response.text
     steps = response.json()["steps"]
-    assert [step["app"] for step in steps] == ["mosquitto", "meteor-bridge", "thingsboard-gateway"]
+    assert [step["app"] for step in steps] == ["mosquitto", "meteor-bridge", slug]
 
-    # What the agent does for each Deploy: unpack the bundle, write .env and the app token override, compose up.
     secrets = DeploymentSecrets(db_session, settings)
     token = tmp_path / "token"
     token.write_text("mca_e2e")
@@ -159,22 +160,89 @@ def test_modbus_values_reach_meteorcloud(
             (folder / "override.json").write_text(json.dumps({"services": dict.fromkeys(services, bound)}))
             files += ["-f", "override.json"]
         projects.append((artifact.name, folder))
+        # Files of the bundle are read by the containers' own users (ChirpStack runs as nobody).
+        for path in folder.rglob("*"):
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        (folder / ".env").chmod(0o600)
         docker("compose", "-p", artifact.name, *files, "up", "-d", "--quiet-pull", cwd=folder)
 
-    # The machine's stream: things.modbus.<segment of "Boiler 1">, its two values scaled as configured.
-    deadline = time.monotonic() + 240
-    telemetry: list[dict] = []
+
+def _telemetry(messages_file: Path, stream: str, seconds: int = 240) -> list[dict]:
+    """The telemetry messages of one stream that reached the stand-in data API."""
+    deadline = time.monotonic() + seconds
+    found: list[dict] = []
     while time.monotonic() < deadline:
         if messages_file.exists():
             # Only whole lines: the stand-in API may be writing the last one.
             text = messages_file.read_text()
             lines = [json.loads(line) for line in text[: text.rfind("\n") + 1].splitlines() if line.strip()]
-            telemetry = [m for m in lines if m.get("kind") == "telemetry" and m.get("stream", "").startswith("things.")]
-            if telemetry:
-                break
+            found = [m for m in lines if m.get("kind") == "telemetry" and m.get("stream") == stream]
+            if found:
+                return found
         time.sleep(3)
+    return found
+
+
+def test_modbus_values_reach_meteorcloud(
+    client: TestClient,
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    device_host,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    projects, messages_file, _ = device_host
+    sample = json.loads((CATALOG_DIR / "thingsboard-gateway" / "test" / "sample-config.json").read_text())
+    _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, "thingsboard-gateway", sample)
+
+    # The machine's stream: things.modbus.<segment of "Boiler 1">, its two values scaled as configured.
+    telemetry = _telemetry(messages_file, "things.modbus.boiler-1-e493ff66")
     assert telemetry, "no Modbus values arrived at the data API"
-    message = telemetry[-1]
-    assert message["stream"] == "things.modbus.boiler-1-e493ff66"
-    payload = json.dumps(message)
+    payload = json.dumps(telemetry[-1])
     assert "21.5" in payload and "1200" in payload
+
+
+def test_lorawan_sensor_values_reach_meteorcloud(
+    client: TestClient,
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    device_host,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ChirpStack from MeteorHub with a simulated gateway and ABP sensor sending real LoRaWAN frames."""
+    projects, messages_file, start = device_host
+    sample = json.loads((CATALOG_DIR / "chirpstack" / "test" / "sample-config.json").read_text())
+    _install_and_run(client, db_session, object_storage, projects, tmp_path, monkeypatch, "chirpstack", sample)
+
+    wheels = tmp_path / "lorawan-wheels"
+    subprocess.run(
+        ["python", "-m", "pip", "download", "-q", "--no-deps", "--only-binary=:all:", "--require-hashes",
+         "--platform", "any", "--implementation", "py", "--python-version", "3.13",
+         "-r", str(ASSETS / "requirements-lorawan.txt"), "-d", str(wheels)],
+        check=True,
+    )
+    start(
+        "lorawan",
+        "-e", f"CHIRPSTACK_PASSWORD={sample['web_password']}", "-e", "UPLINKS=8",
+        "-v", f"{wheels}:/wheels:ro", "-v", f"{ASSETS / 'lorawan_sim.py'}:/sim.py:ro", PYTHON,
+        "sh", "-c", "pip install -q --no-index --no-deps --find-links /wheels chirpstack-api protobuf "
+        "googleapis-common-protos && exec python -W ignore /sim.py",
+    )
+
+    # The sensor's stream: things.lorawan.<DevEUI>, with what its decoder returned and the radio details.
+    telemetry = _telemetry(messages_file, "things.lorawan.70b3d57ed0000001", seconds=360)
+    assert telemetry, "no LoRaWAN readings arrived at the data API"
+    data = telemetry[-1]["data"]
+    assert data["thing"]["key"] == "lorawan:70b3d57ed0000001" and data["thing"]["name"] == "cold-room-1"
+    assert set(data["values"]) == {"temperature", "humidity"} and 4 < data["values"]["temperature"] < 5
+    assert data["link"]["rssi"] == -57 and data["link"]["gateway_id"] == "0016c001ff10a001"
+    # Healthy only once the admin password is set and the API is open (files/start.sh).
+    deadline = time.monotonic() + 60
+    health = ""
+    while time.monotonic() < deadline and health != "healthy":
+        health = docker(
+            "inspect", "-f", "{{.State.Health.Status}}", "hub-chirpstack-chirpstack-1", check=False
+        ).stdout.strip()
+        time.sleep(2)
+    assert health == "healthy"

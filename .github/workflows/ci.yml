@@ -166,7 +166,7 @@ jobs:
         run: python3 -m unittest discover -s scripts/hub -p 'test_*.py'
 
   hub-e2e:
-    name: MeteorHub end to end (Docker, simulated Modbus device)
+    name: MeteorHub end to end (Docker, simulated Modbus and LoRaWAN devices)
     runs-on: ubuntu-latest
     defaults:
       run:

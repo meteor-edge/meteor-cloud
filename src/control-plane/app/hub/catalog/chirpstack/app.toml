@@ -1,0 +1,156 @@
+schema = 1
+slug = "chirpstack"
+title = "ChirpStack (LoRaWAN)"
+summary = "A LoRaWAN network server on the device: your gateways send to it, and each sensor's readings go to MeteorCloud."
+categories = ["connectivity", "wireless", "lorawan"]
+version = "4.20.2-1"
+maturity = "beta"
+license = { spdx = "MIT", file = "LICENSE.md", notes = "Runs with PostgreSQL (PostgreSQL License) and Valkey (BSD-3-Clause)." }
+homepage = "https://www.chirpstack.io/"
+architectures = ["amd64", "arm64", "armv7"]
+requires = { apps = ["mosquitto", "meteor-bridge"], memory_mb = 512, disk_mb = 1000 }
+# ChirpStack and its gateway bridge share one login: the gateway topics of every region, and the application events.
+local_bus = { user = "chirpstack", password_env = "CHIRPSTACK_MQTT_PASSWORD", acl = ["topic readwrite +/gateway/#", "topic readwrite application/#"] }
+data = { profile = "chirpstack" }
+web = { service = "chirpstack", port = 8090, label = "Open ChirpStack", login = "app" }
+upstream = { registry = "docker.io", repository = "chirpstack/chirpstack", tag_pattern = '^\d+\.\d+\.\d+$', track = "minor", notes = "https://github.com/chirpstack/chirpstack/releases" }
+
+[[form]]
+name = "region"
+label = "LoRaWAN region"
+help = "The frequency plan of your gateways and sensors. It must be the one allowed where the device is."
+type = "select"
+default = "eu868"
+options = [
+  { value = "eu868", label = "EU868 (Europe)" },
+  { value = "us915_0", label = "US915, channels 0-7 (North America)" },
+  { value = "us915_1", label = "US915, channels 8-15 (North America)" },
+  { value = "au915_0", label = "AU915, channels 0-7 (Australia)" },
+  { value = "as923", label = "AS923 (parts of Asia)" },
+  { value = "in865", label = "IN865 (India)" },
+  { value = "kr920", label = "KR920 (Korea)" },
+]
+
+[[form]]
+name = "web_password"
+label = "Web page password"
+help = "For the user admin on ChirpStack's web page, where you add gateways and sensors. Changing it here changes it there."
+type = "password"
+required = true
+max_length = 128
+
+[stack]
+local_bus = true
+health_check = { timeout_seconds = 300, stable_seconds = 30, rollback = true }
+
+# Official images, unmodified. Passwords are environment values (Deploy secrets) that
+# ChirpStack fills into its configuration files; the database password is the stack's
+# generated broker password, since the database is only on the stack's own network.
+[[stack.services]]
+name = "postgres"
+image = "postgres:17.12-alpine"
+image_digest = "sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
+environment = { POSTGRES_USER = "chirpstack", POSTGRES_DB = "chirpstack", POSTGRES_PASSWORD = "${CHIRPSTACK_MQTT_PASSWORD}" }
+volumes = ["chirpstack-postgres:/var/lib/postgresql/data"]
+files = ["./init-extensions.sql:/docker-entrypoint-initdb.d/init-extensions.sql:ro"]
+healthcheck = { test = ["CMD-SHELL", "pg_isready -U chirpstack -d chirpstack"], interval_seconds = 5, timeout_seconds = 5, retries = 30 }
+resources = { memory_mb = 192 }
+
+[[stack.services]]
+name = "valkey"
+image = "valkey/valkey:9.2.2-alpine"
+image_digest = "sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c"
+command = ["valkey-server", "--save", "300", "1", "--appendonly", "no"]
+volumes = ["chirpstack-valkey:/data"]
+resources = { memory_mb = 128 }
+
+[[stack.services]]
+name = "chirpstack"
+image = "chirpstack/chirpstack:4.20.2"
+image_digest = "sha256:8dc272e14f323c1cbc437a3fda2eff6a130bea060db9eb906d3a5bbdba772f74"
+# The image's entrypoint is the chirpstack program itself.
+entrypoint = ["sh"]
+command = ["/meteor/start.sh"]
+networks = ["meteor-local", "default"]
+ports = ["8090:8080"]
+depends_on = { postgres = "service_healthy", valkey = "service_started" }
+files = [
+  "./start.sh:/meteor/start.sh:ro",
+  "./chirpstack.toml:/etc/chirpstack/chirpstack.toml:ro",
+  "./region_eu868.toml:/etc/chirpstack/region_eu868.toml:ro",
+  "./region_us915_0.toml:/etc/chirpstack/region_us915_0.toml:ro",
+  "./region_us915_1.toml:/etc/chirpstack/region_us915_1.toml:ro",
+  "./region_au915_0.toml:/etc/chirpstack/region_au915_0.toml:ro",
+  "./region_as923.toml:/etc/chirpstack/region_as923.toml:ro",
+  "./region_in865.toml:/etc/chirpstack/region_in865.toml:ro",
+  "./region_kr920.toml:/etc/chirpstack/region_kr920.toml:ro",
+]
+secret_env = ["CHIRPSTACK_MQTT_PASSWORD", "WEB_PASSWORD"]
+# The API port opens only after the admin password is set (files/start.sh).
+healthcheck = { test = ["CMD-SHELL", "test -f /tmp/meteorhub-ready && nc -z 127.0.0.1 8080"], interval_seconds = 10, timeout_seconds = 5, retries = 3, start_period_seconds = 120 }
+resources = { memory_mb = 256 }
+
+# Semtech UDP packet forwarders on your gateways send to the device's port 1700.
+[[stack.services]]
+name = "gateway-bridge"
+image = "chirpstack/chirpstack-gateway-bridge:4.1.2"
+image_digest = "sha256:cc820a195e739fa653c6d7fd403abe73b9b0c79b5dd4ab0f4bf9c6443470121b"
+networks = ["meteor-local", "default"]
+ports = ["1700:1700/udp"]
+resources = { memory_mb = 64 }
+
+[stack.services.environment]
+INTEGRATION__MQTT__EVENT_TOPIC_TEMPLATE = "${region}/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+INTEGRATION__MQTT__STATE_TOPIC_TEMPLATE = "${region}/gateway/{{ .GatewayID }}/state/{{ .StateType }}"
+INTEGRATION__MQTT__COMMAND_TOPIC_TEMPLATE = "${region}/gateway/{{ .GatewayID }}/command/#"
+INTEGRATION__MQTT__AUTH__GENERIC__SERVERS = "tcp://mosquitto:1883"
+INTEGRATION__MQTT__AUTH__GENERIC__USERNAME = "chirpstack"
+INTEGRATION__MQTT__AUTH__GENERIC__PASSWORD = "${CHIRPSTACK_MQTT_PASSWORD}"
+
+[[stack.bundle]]
+path = "start.sh"
+source = "files/start.sh"
+
+[[stack.bundle]]
+path = "chirpstack.toml"
+source = "files/chirpstack.toml"
+template = true
+
+[[stack.bundle]]
+path = "init-extensions.sql"
+source = "files/init-extensions.sql"
+
+[[stack.bundle]]
+path = "region_eu868.toml"
+source = "files/region_eu868.toml"
+show_if = { region = "eu868" }
+
+[[stack.bundle]]
+path = "region_us915_0.toml"
+source = "files/region_us915_0.toml"
+show_if = { region = "us915_0" }
+
+[[stack.bundle]]
+path = "region_us915_1.toml"
+source = "files/region_us915_1.toml"
+show_if = { region = "us915_1" }
+
+[[stack.bundle]]
+path = "region_au915_0.toml"
+source = "files/region_au915_0.toml"
+show_if = { region = "au915_0" }
+
+[[stack.bundle]]
+path = "region_as923.toml"
+source = "files/region_as923.toml"
+show_if = { region = "as923" }
+
+[[stack.bundle]]
+path = "region_in865.toml"
+source = "files/region_in865.toml"
+show_if = { region = "in865" }
+
+[[stack.bundle]]
+path = "region_kr920.toml"
+source = "files/region_kr920.toml"
+show_if = { region = "kr920" }

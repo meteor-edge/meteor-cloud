@@ -480,6 +480,8 @@ class StackService(BaseModel):
     image: str = Field(min_length=1, max_length=512, pattern=r"^[^\s]+$")
     # sha256 manifest digest; set when the stack is saved.
     image_digest: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
+    # Replaces the image's entrypoint ("sh" for an image whose entrypoint is its program).
+    entrypoint: list[str] | None = Field(default=None, max_length=64)
     command: list[str] | None = Field(default=None, max_length=64)
     environment: dict[str, str] = Field(default_factory=dict, max_length=200)
     # Published on the device ("8080:80"). Other services in the stack need no published port.
@@ -800,8 +802,8 @@ def _compact(value: dict[str, Any]) -> dict[str, Any]:
     for key, item in value.items():
         if isinstance(item, dict):
             item = _compact(item) if key != "environment" and key != "depends_on" else item
-        # command: [] is kept: it turns the image's default command off.
-        if item is None or item is False or (item == [] and key != "command") or item == {}:
+        # command: [] and entrypoint: [] are kept: they turn the image's default off.
+        if item is None or item is False or (item == [] and key not in ("command", "entrypoint")) or item == {}:
             continue
         out[key] = item
     return out

@@ -47,7 +47,8 @@ def _render(slug: str, values: dict | None = None):
 
 
 def test_initial_apps_are_in_the_catalog() -> None:
-    assert {"mosquitto", "meteor-bridge", "thingsboard-gateway", "zigbee2mqtt", "zwave-js-ui"} <= set(APPS)
+    shipped = {"mosquitto", "meteor-bridge", "thingsboard-gateway", "zigbee2mqtt", "zwave-js-ui", "chirpstack"}
+    assert shipped <= set(APPS)
 
 
 @pytest.mark.parametrize("slug", sorted(APPS))
@@ -134,7 +135,7 @@ def test_mosquitto_password_hash_format() -> None:
 def test_bridge_is_bound_and_reads_every_profile() -> None:
     rendered = _render("meteor-bridge")
     assert rendered.spec["meteorcloud"] == {"application": "hub-bridge"}
-    assert 'BRIDGE_PROFILES: "thingsboard-gateway,zigbee2mqtt,zwave-js-ui"' in rendered.compose
+    assert 'BRIDGE_PROFILES: "chirpstack,thingsboard-gateway,zigbee2mqtt,zwave-js-ui"' in rendered.compose
     with pytest.raises(ValueError):
         render(APPS["meteor-bridge"], {}, platform=platform_values(APPS, PASSWORDS), platform_image=_image,
                local_bus_password="x")
@@ -263,3 +264,18 @@ def test_web_password_is_required_for_stick_apps() -> None:
         with pytest.raises(FormError) as caught:
             _render(slug, {"serial_port": "/dev/ttyACM0"})
         assert caught.value.field == "web_password"
+
+
+def test_chirpstack_gets_only_its_regions_file_and_topics() -> None:
+    rendered = _render("chirpstack", {"region": "us915_1", "web_password": "lora-pass-1"})
+    assert sorted(rendered.files) == ["chirpstack.toml", "init-extensions.sql", "region_us915_1.toml", "start.sh"]
+    assert 'enabled_regions=["us915_1"]' in rendered.files["chirpstack.toml"].decode()
+    services = {service["name"]: service for service in rendered.spec["services"]}
+    assert services["chirpstack"]["files"][-1] == "./region_us915_1.toml:/etc/chirpstack/region_us915_1.toml:ro"
+    bridge_env = services["gateway-bridge"]["environment"]
+    assert bridge_env["INTEGRATION__MQTT__EVENT_TOPIC_TEMPLATE"].startswith("us915_1/gateway/")
+    # Passwords are Compose values from the Deploy secrets, never in the files.
+    for content in rendered.files.values():
+        assert b"lora-pass-1" not in content and b"chirpstack-password" not in content
+    assert services["postgres"]["environment"]["POSTGRES_PASSWORD"] == "${CHIRPSTACK_MQTT_PASSWORD}"
+    assert services["chirpstack"]["entrypoint"] == ["sh"]
