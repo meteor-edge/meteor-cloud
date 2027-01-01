@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.audit.models import AuditEvent
 from app.audit.schemas import AuditEventResponse
+from app.authorization.models import MembershipStatus
 from app.core.audit_context import current_request_context
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.core.request_id import current_request_id
@@ -129,7 +130,7 @@ class AuditRecorder:
             organization_id=organization_id,
             user_id=actor.id,
         )
-        if result is None:
+        if result is None or result[1].status != MembershipStatus.ACTIVE.value:
             raise NotFoundError("organization_not_found", "Organization not found.")
         membership = result[1]
         if membership.role not in {OrganizationRole.OWNER, OrganizationRole.ADMIN}:

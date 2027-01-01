@@ -246,7 +246,7 @@ func (f files) commit(e api.Enrollment) error {
 		dev = &config.Device{} // a damaged device.json was moved aside
 	}
 	if dev.DeviceID != e.DeviceID {
-		dev.PublicID = "" // the old device's; the next heartbeat brings the new one
+		dev.PublicID = "" // the old device's local name; the next heartbeat brings the new one
 	}
 	dev.DeviceID, dev.OrganizationID, dev.Name = e.DeviceID, e.OrganizationID, e.Name
 	dev.HeartbeatIntervalSeconds = e.HeartbeatIntervalSeconds

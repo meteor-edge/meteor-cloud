@@ -1,7 +1,6 @@
 package landns
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -101,23 +100,6 @@ func TestZoneApexAnswersSOAAndNS(t *testing.T) {
 	ns := unpack(t, s.Answer(ask(t, "lan.example.com.", dnsmessage.TypeNS)))
 	if len(ns.Answers) != 1 || ns.Answers[0].Body.(*dnsmessage.NSResource).NS.String() != "ns1.example.com." {
 		t.Fatalf("NS: %+v", ns)
-	}
-}
-
-func TestTooLongForUDPAsksForTCP(t *testing.T) {
-	s := server()
-	if out := s.Answer(ask(t, "lan.example.com.", dnsmessage.TypeNS)); !bytes.Equal(truncate(out), out) {
-		t.Error("a short reply changed")
-	}
-	long := strings.Repeat(strings.Repeat("a", 60)+".", 3)
-	s.NS = []string{"b." + long + "example.com", "c." + long + "example.net", "d." + long + "example.org"}
-	out := s.Answer(ask(t, "lan.example.com.", dnsmessage.TypeNS))
-	if len(out) <= maxUDP {
-		t.Fatalf("the reply is only %d bytes", len(out))
-	}
-	m := unpack(t, truncate(out))
-	if !m.Truncated || m.ID != 99 || len(m.Questions) != 1 || len(m.Answers) != 0 {
-		t.Errorf("%+v", m)
 	}
 }
 
@@ -242,6 +224,71 @@ func TestServesOverUDPAndTCPFromTheControlPlane(t *testing.T) {
 	m := unpack(t, msg)
 	if len(m.Answers) != 1 || netip.AddrFrom4(m.Answers[0].Body.(*dnsmessage.AResource).A).String() != "10.1.2.3" {
 		t.Fatalf("tcp: %+v", m)
+	}
+}
+
+func TestStoppingClosesOpenTCPConnections(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- server().ServeTCP(ctx, l, slog.New(slog.DiscardHandler)) }()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	q := ask(t, "k7m2x.lan.example.com.", dnsmessage.TypeA)
+	_, _ = c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(q))), q...))
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadFull(c, make([]byte, 2)); err != nil { // accepted and answered
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second): // less than tcpIdle
+		t.Fatal("still waiting for an open connection")
+	}
+}
+
+func TestLongUDPAnswersAreTruncated(t *testing.T) {
+	part := func(c string, n int) string { return strings.Repeat(c, n) }
+	zone := part("a", 63) + "." + part("b", 63) + "." + part("c", 63) + "." + part("d", 44)
+	s := &Server{NS: []string{part("e", 63) + "." + part("f", 63) + "." + part("g", 63) + "." + part("h", 32) + ".example.net"}, TTL: 60}
+	s.Load(&Snapshot{Version: "v1", Zone: zone})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = s.ServeUDP(ctx, pc, slog.New(slog.DiscardHandler)) }()
+	c, err := net.Dial("udp", pc.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	q := ask(t, "k7m2x."+zone+".", dnsmessage.TypeA)
+	if full := s.Answer(q); len(full) <= maxUDP {
+		t.Fatalf("the full answer has only %d bytes", len(full))
+	}
+	_, _ = c.Write(q)
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 1500)
+	n, err := c.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := unpack(t, buf[:n])
+	if n > maxUDP || !m.Truncated || m.ID != 99 || m.RCode != dnsmessage.RCodeNameError || len(m.Questions) != 1 || len(m.Authorities) != 0 {
+		t.Fatalf("%d bytes: %+v", n, m)
 	}
 }
 

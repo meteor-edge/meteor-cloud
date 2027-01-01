@@ -141,7 +141,7 @@ def test_time_is_checked_between_tools(chat: Chat, monkeypatch: pytest.MonkeyPat
 
     def slow(*_args) -> str:
         ran.append(1)
-        # Only the chat's clock: the event loop reads the real one, and would cancel the app's lifespan.
+        # Only this module's clock: the server's event loop runs on time.monotonic too.
         monkeypatch.setattr(chat_module, "time", SimpleNamespace(monotonic=lambda: float("inf")))
         return "{}"
 
