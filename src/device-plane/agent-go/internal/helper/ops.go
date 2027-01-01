@@ -241,7 +241,8 @@ func Ops(h Host) map[string]localrpc.Handler {
 		// Keeping the disk from filling up (storage.go).
 		"storage.disk":        {Timeout: 30 * time.Second, Run: h.storageDisk},
 		"storage.cap_journal": {Timeout: time.Minute, Run: h.storageCapJournal},
-		"storage.clean":       {Timeout: 5 * time.Minute, Run: h.storageClean},
+		"storage.clean":       {Timeout: 5 * time.Minute, Run: h.storageClean, Audit: auditStorageClean},
+		"storage.usage":       {Timeout: 2 * time.Minute, Run: h.storageUsage},
 		"image.remove":        {Timeout: 5 * time.Minute, Run: h.imageRemove, Audit: auditImageRemove},
 		// Logs for `meteorcli logs` and the console (internal/helper/logsources.go).
 		"logs.list": {Timeout: time.Minute, Run: h.logsList},

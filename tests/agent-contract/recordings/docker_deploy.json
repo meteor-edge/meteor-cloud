@@ -117,7 +117,8 @@
               "workload_stop",
               "workload_start",
               "workload_snapshot",
-              "workload_uninstall"
+              "workload_uninstall",
+              "free_space"
             ],
             "deploy_kinds": [
               "systemd",

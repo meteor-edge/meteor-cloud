@@ -408,6 +408,8 @@ export type DeviceSoftware = {
   progress_percent: number;
   /** OS updates: downloading, installing, rebooting, verifying or rolling_back while the update runs. */
   phase?: string | null;
+  /** What it takes on the device's disk; null until measured, absent from older servers. */
+  disk?: { images: number; data: number; logs: number } | null;
   attempt_count: number;
   last_error: string | null;
   /** A user stopped it from the console; absent from older servers. */

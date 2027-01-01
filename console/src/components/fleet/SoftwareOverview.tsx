@@ -362,6 +362,9 @@ function ContainerCard({
         <Fact label="Started" value={time(container.started_at)} />
         <Fact label="Restarts" value={String(container.restarts)} />
         {container.size_rw != null && <Fact label="Disk" value={formatBytes(container.size_rw)} />}
+        {container.log_size != null && (
+          <Fact label="Logs" value={formatBytes(container.log_size)} />
+        )}
         {!container.running && (
           <Fact
             label="Last exit"

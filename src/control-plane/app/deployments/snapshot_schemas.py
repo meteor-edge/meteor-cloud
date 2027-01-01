@@ -75,6 +75,8 @@ class SnapshotContainer(BaseModel):
     nano_cpus: int = 0
     # What it wrote in its own filesystem; None until measured.
     size_rw: int | None = None
+    # What its logs take on the disk; None until measured.
+    log_size: int | None = None
     stats: SnapshotStats | None = None
 
 

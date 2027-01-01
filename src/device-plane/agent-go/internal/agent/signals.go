@@ -38,6 +38,12 @@ type WorkloadsChanged struct{}
 // Key implements Signal.
 func (WorkloadsChanged) Key() string { return "workloads_changed" }
 
+// StorageFreed says a user's cleanup removed images and logs.
+type StorageFreed struct{}
+
+// Key implements Signal.
+func (StorageFreed) Key() string { return "storage_freed" }
+
 // RestartModule asks the supervisor to restart one module, or run it again
 // when the crash-loop breaker parked it (the restart_module action). Each
 // module name coalesces on its own.

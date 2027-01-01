@@ -36,6 +36,16 @@ class NewerVersion(BaseModel):
     version: str
 
 
+class SoftwareDisk(BaseModel):
+    """What a workload takes on the device's disk, in bytes."""
+
+    # Images that several workloads share count for each of them.
+    images: int
+    # Volumes, and what its containers wrote in their own filesystems.
+    data: int
+    logs: int
+
+
 class DeviceSoftwareResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -65,6 +75,8 @@ class DeviceSoftwareResponse(BaseModel):
     stopped_by_user: bool = False
     # OS updates: the A/B update phase while one runs.
     phase: str | None = None
+    # From the last snapshot; None without one, and for systemd units.
+    disk: SoftwareDisk | None = None
     reported_at: datetime | None
     created_at: datetime
     updated_at: datetime

@@ -25,6 +25,7 @@ from app.deployments.software_schemas import (
     DeviceSoftwareDetailResponse,
     DeviceSoftwareResponse,
     NewerVersion,
+    SoftwareDisk,
     SoftwareReportItem,
 )
 from app.deployments.uninstall import uninstall_owners
@@ -65,6 +66,20 @@ def signed_desired_payload(device_id: uuid.UUID, item: DesiredSoftwareItem) -> d
         "revision": item.revision,
         "spec": item.spec,
     }
+
+
+def _disk(snapshot: dict[str, Any] | None) -> SoftwareDisk | None:
+    if not snapshot or snapshot["kind"] == "systemd":
+        return None
+    containers, volumes = snapshot["containers"], snapshot["volumes"]
+    if all(c.get("size_rw") is None for c in containers) and all(v["size"] is None for v in volumes):
+        return None  # not measured yet
+    return SoftwareDisk(
+        images=sum(image["size"] for image in snapshot["images"]),
+        data=sum(volume["size"] or 0 for volume in volumes)
+        + sum(container.get("size_rw") or 0 for container in containers),
+        logs=sum(container.get("log_size") or 0 for container in containers),
+    )
 
 
 class DeviceSoftwareService:
@@ -155,6 +170,7 @@ class DeviceSoftwareService:
             last_error=row.last_error,
             stopped_by_user=row.stopped_by_user,
             phase=row.phase,
+            disk=_disk(row.snapshot),
             reported_at=row.reported_at,
             created_at=row.created_at,
             updated_at=row.updated_at,

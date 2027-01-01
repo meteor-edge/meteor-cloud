@@ -261,7 +261,7 @@ containers with images, ports, mount paths and networks, or its systemd unit. On
 `truncated` is set. The agent sends one when something changed (it looks every minute), every 5 minutes,
 and for `workload_snapshot`. Environment variables, commands and labels that are not MeteorCloud's are
 never read. `managed: false` means the device would refuse restart, stop and start, because the workload
-was deployed by an older agent. `stats`, volume `size`, container `size_rw` and `disk` are readings: they
+was deployed by an older agent. `stats`, volume `size`, container `size_rw` and `log_size` (new in v1, additive) and `disk` are readings: they
 do not cause a snapshot by themselves. `disk` is Docker's space on the whole device in totals, without names.
 
 ### One-off actions
@@ -275,6 +275,8 @@ secrets, at most 16000 characters). `restart_module` and `run_diagnostics` are n
 (additive); an agent that does not know them reports them `failed: Unsupported…`.
 `workload_restart`, `workload_stop`, `workload_start` and `workload_snapshot` (new in v1, additive) act on
 one installed workload, `workload_key`; the first three may name one `service` of a compose workload.
+`free_space` (new in v1, additive) removes Docker's build cache, old system logs and every image no container
+uses, and reports how much that freed as `output`.
 `workload_uninstall` (new in v1, additive) removes one workload for good: its containers and the images
 no other container uses, its compose project and directory, or its systemd unit and the files of its bundle;
 with `delete_data` also its volumes, or for a unit what `systemctl clean --what=all` removes (its
@@ -327,7 +329,9 @@ always. Only these topics; anything else is denied by the broker policy.
   fetches `GET /software` anyway). `{"type": "sync_actions"}` (new in v1, additive) is the same hint for
   `GET /actions`. Unknown types and unparsable messages are ignored.
 - **metrics:** best-effort readings (`cpu_percent`, `memory_percent`, `disk_percent`, `temperature_c`,
-  load, network rates, `wifi_signal_dbm`, `agent_errors`) plus flat app keys `app.<name>.<field>`.
+  load, network rates, `wifi_signal_dbm`, `agent_errors`) plus flat app keys `app.<name>.<field>`. What uses the disk (`storage_*_bytes`, and
+  `docker_disk_used_bytes` / `docker_disk_total_bytes` when Docker's data is on a disk of its own; new in
+  v1, additive) is measured every 30 minutes and repeated in between.
 - **events:** `{"type", "timestamp", ...}`: app lifecycle (`app.started`, `app.exited`,
   `app.restarted`, `app.oom_killed`, `app.healthy`, `app.unhealthy`, `app.crash_loop`,
   `app.removed`, all with `app`, and `workload_key` for a container MeteorCloud deployed) and journal warnings (`log`, with `message`).

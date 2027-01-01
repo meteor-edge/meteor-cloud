@@ -37,7 +37,7 @@
               "null"
             ],
             "maxLength": 16000,
-            "description": "run_diagnostics: the agent's doctor report as plain text, never a secret. Added in v1 (additive)."
+            "description": "run_diagnostics: the agent's doctor report as plain text, never a secret. free_space: how much it freed. Added in v1 (additive)."
           }
         }
       }

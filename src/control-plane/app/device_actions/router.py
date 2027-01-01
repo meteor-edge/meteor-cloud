@@ -93,6 +93,14 @@ def run_device_diagnostics(
     return service.run_diagnostics(actor=current_user, organization_id=organization_id, device_id=device_id)
 
 
+@router.post(f"{_DEVICE}/free-space", response_model=DeviceActionsResponse)
+def free_device_space(
+    organization_id: uuid.UUID, device_id: uuid.UUID, current_user: CurrentUser, service: ActionSvc
+) -> DeviceActionsResponse:
+    """Remove unused images, Docker's build cache and old system logs on the device's next heartbeat."""
+    return service.free_space(actor=current_user, organization_id=organization_id, device_id=device_id)
+
+
 @router.post(f"{_DEVICE}/set-password", response_model=DeviceActionsResponse)
 def set_device_password(
     organization_id: uuid.UUID,

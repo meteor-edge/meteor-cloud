@@ -37,6 +37,30 @@
     "disk_total_bytes": {
       "type": "integer"
     },
+    "docker_disk_used_bytes": {
+      "type": "integer"
+    },
+    "docker_disk_total_bytes": {
+      "type": "integer"
+    },
+    "storage_images_bytes": {
+      "type": "integer"
+    },
+    "storage_volumes_bytes": {
+      "type": "integer"
+    },
+    "storage_containers_bytes": {
+      "type": "integer"
+    },
+    "storage_build_cache_bytes": {
+      "type": "integer"
+    },
+    "storage_container_logs_bytes": {
+      "type": "integer"
+    },
+    "storage_system_logs_bytes": {
+      "type": "integer"
+    },
     "load_1m": {
       "type": "number"
     },

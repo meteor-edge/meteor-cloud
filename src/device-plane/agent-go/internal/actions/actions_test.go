@@ -16,6 +16,7 @@ import (
 	"meteorcloud/meteorcli/internal/agenttest"
 	"meteorcloud/meteorcli/internal/api"
 	"meteorcloud/meteorcli/internal/fakecp"
+	"meteorcloud/meteorcli/internal/helper"
 )
 
 const (
@@ -29,11 +30,13 @@ type fakeHelper struct {
 	ops   []string
 	parms []string
 	fail  map[string]error
+	// freed is the answer of storage.clean.
+	freed uint64
 	// onCall runs before answering (to look at what was reported meanwhile).
 	onCall func(op string)
 }
 
-func (f *fakeHelper) Call(_ context.Context, op string, params, _ any) error {
+func (f *fakeHelper) Call(_ context.Context, op string, params, out any) error {
 	if f.onCall != nil {
 		f.onCall(op)
 	}
@@ -42,6 +45,9 @@ func (f *fakeHelper) Call(_ context.Context, op string, params, _ any) error {
 	b, _ := json.Marshal(params)
 	f.ops = append(f.ops, op)
 	f.parms = append(f.parms, string(b))
+	if reply, ok := out.(*helper.StorageCleanReply); ok {
+		reply.Freed = f.freed
+	}
 	return f.fail[op]
 }
 
@@ -248,9 +254,26 @@ func TestModuleCollectsOnSignal(t *testing.T) {
 	}
 }
 
+func TestFreeSpaceSaysHowMuch(t *testing.T) {
+	cp := fakecp.New(t)
+	cp.On("GET", listRoute, fakecp.OK(map[string]any{"actions": []map[string]any{{"id": "f1", "kind": "free_space"}}}))
+	cp.On("POST", reportRoute, fakecp.OK(map[string]any{"accepted": 1}))
+	h := &fakeHelper{freed: 2.5e9}
+	r := &runner{d: agenttest.Deps(t, cp, nil, nil), helper: h, backoff: api.NewBackoff()}
+	r.collect(context.Background())
+	r.flush(context.Background())
+	got := results(t, cp.Calls("POST", reportRoute)[0])
+	if len(got) != 1 || got[0].State != "done" || got[0].Output != "Freed 2500 MB." {
+		t.Errorf("results = %+v", got)
+	}
+	if h.parms[0] != `{"images":true}` {
+		t.Errorf("storage.clean params = %s", h.parms[0])
+	}
+}
+
 func TestKinds(t *testing.T) {
 	want := []string{"reboot", "shutdown", "set_password", "add_user", "update_agent", "restart_module", "run_diagnostics",
-		"workload_restart", "workload_stop", "workload_start", "workload_snapshot", "workload_uninstall"}
+		"workload_restart", "workload_stop", "workload_start", "workload_snapshot", "workload_uninstall", "free_space"}
 	if got := Kinds(); !slices.Equal(got, want) {
 		t.Errorf("Kinds = %v", got)
 	}

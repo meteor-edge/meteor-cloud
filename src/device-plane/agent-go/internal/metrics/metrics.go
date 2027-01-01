@@ -72,6 +72,9 @@ func (m *Module) Run(ctx context.Context, d agent.Deps) error {
 		o.helper, o.apps = m.helper, newApps(m.helper)
 		o.apps.composeDir = composeDir(d)
 	}
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go o.storage.run(sctx, d, o.helper)
 	every := m.interval()
 	for {
 		select {
@@ -113,6 +116,8 @@ type observer struct {
 	netRx, netTx   uint64
 	cursor         string
 	warningsFailed bool
+	// storage is what uses the disk.
+	storage *storage
 	// pending are events collected but not published yet (the session was
 	// down), sent first in the next round.
 	pending []map[string]any
@@ -128,7 +133,7 @@ func newObserver(d agent.Deps) *observer {
 	if d.Helper == nil {
 		h = noHelper{}
 	}
-	o := &observer{d: d, helper: h, tools: &telemetry.Tools{Host: d.Host}, apps: newApps(h), now: time.Now}
+	o := &observer{d: d, helper: h, tools: &telemetry.Tools{Host: d.Host}, apps: newApps(h), storage: &storage{}, now: time.Now}
 	o.apps.composeDir = composeDir(d)
 	return o
 }
@@ -230,6 +235,9 @@ func (o *observer) collect(ctx context.Context) (map[string]any, []map[string]an
 		events = append(events, appEvents...)
 	}
 	events = append(events, o.warnings(ctx)...)
+	for k, v := range o.storage.get() {
+		body[k] = v
+	}
 	if o.d.Errors != nil {
 		body["agent_errors"] = o.d.Errors.Take()
 	} else {

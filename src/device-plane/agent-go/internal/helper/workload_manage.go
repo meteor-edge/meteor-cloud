@@ -153,6 +153,8 @@ type WorkloadContainer struct {
 	// SizeRW is what the container wrote in its own filesystem; set by the
 	// agent, nil until it was measured.
 	SizeRW *int64 `json:"size_rw"`
+	// LogSize is what its logs take on the disk, measured with SizeRW.
+	LogSize *int64 `json:"log_size"`
 }
 
 // WorkloadImage, WorkloadVolume and WorkloadNetwork are objects the workload's

@@ -167,6 +167,32 @@ def test_snapshot_readings(client: TestClient, db_session: Session) -> None:
     assert snapshot["disk"]["items"][0]["reclaimable"] == 7
 
 
+def test_disk_use_of_a_workload(client: TestClient, db_session: Session) -> None:
+    d = _Device(client, db_session)
+
+    def disk() -> dict | None:
+        return client.get(d.base, headers=d.headers).json()[0]["disk"]
+
+    assert disk() is None
+    unmeasured = _snapshot(
+        kind="docker", unit=None, containers=[{"name": "web", "state": "running"}], volumes=[{"name": "data"}]
+    )
+    client.post("/api/v1/agent/software/snapshots", headers=d.agent, json=unmeasured)
+    assert disk() is None
+    sent = _snapshot(
+        kind="docker_compose",
+        unit=None,
+        containers=[
+            {"name": "web", "state": "running", "size_rw": 5, "log_size": 100},
+            {"name": "db", "state": "running"},  # not measured
+        ],
+        images=[{"id": "sha256:aa", "size": 1000}],
+        volumes=[{"name": "data", "size": 42}, {"name": "new"}],
+    )
+    assert client.post("/api/v1/agent/software/snapshots", headers=d.agent, json=sent).json() == {"accepted": True}
+    assert disk() == {"images": 1000, "data": 47, "logs": 100}
+
+
 # ------------------------------------------------------------------ access
 
 
