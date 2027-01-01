@@ -261,6 +261,9 @@ def test_values_equal_to_a_labelled_default_stay_own_settings(client: TestClient
     second.spec = {**second.spec, "env": {**env, "NEW_URL": "http://a", "PIN": "1"}}
     carried = with_new_variables({"env": {"OWN": "1"}}, row, second, {"PIN": "secret"})
     assert carried == {"env": {"OWN": "1", "NEW_URL": "http://a"}}
+    # A setting without a default that the old version asked for already is not new.
+    row.app_page = {**row.app_page, "settings": [*row.app_page["settings"], {"name": "NEW_URL", "label": "URL"}]}
+    assert with_new_variables({"env": {"OWN": "1"}}, row, second, {"PIN": "secret"}) == {"env": {"OWN": "1"}}
     db_session.rollback()
     # An empty default is none, as in the Deploy form.
     url = f"/api/v1/organizations/{org.id}/artifacts/{saved['id']}/page"

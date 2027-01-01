@@ -144,7 +144,9 @@ Publishing = Annotated[HubPublishing, Depends(get_publishing)]
 
 
 @platform_router.get("", response_model=HubListingResponse)
-def hub_listing(artifact_id: uuid.UUID, current_user: CurrentUser, publishing: Publishing):
+def hub_listing(
+    artifact_id: uuid.UUID, current_user: CurrentUser, publishing: Publishing
+) -> HubListingResponse:
     """Whether MeteorHub offers this artifact version, and what is missing before it can."""
     return publishing.show(current_user, artifact_id)
 
@@ -152,12 +154,14 @@ def hub_listing(artifact_id: uuid.UUID, current_user: CurrentUser, publishing: P
 @platform_router.put("", response_model=HubListingResponse)
 def show_in_hub(
     artifact_id: uuid.UUID, payload: HubListingRequest, current_user: CurrentUser, publishing: Publishing
-):
+) -> HubListingResponse:
     """Offer this version to every organization, in place of the one before it."""
     return publishing.publish(current_user, artifact_id, payload)
 
 
 @platform_router.delete("", response_model=HubListingResponse)
-def hide_from_hub(artifact_id: uuid.UUID, current_user: CurrentUser, publishing: Publishing):
+def hide_from_hub(
+    artifact_id: uuid.UUID, current_user: CurrentUser, publishing: Publishing
+) -> HubListingResponse:
     """No new installs; devices that have the app keep it."""
     return publishing.unpublish(current_user, artifact_id)

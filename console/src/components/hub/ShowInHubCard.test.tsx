@@ -123,6 +123,16 @@ describe("ShowInHubCard", () => {
     expect(screen.queryByLabelText("Category")).not.toBeInTheDocument();
   });
 
+  it("says that it loads, and holds the form while it saves", async () => {
+    vi.mocked(getHubListing).mockResolvedValue(SHOWN);
+    vi.mocked(showInHub).mockReturnValue(new Promise(() => {}));
+    card();
+    expect(screen.getByText(/Loading what MeteorHub shows/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByLabelText("License")).toBeDisabled());
+    expect(screen.getByLabelText("Category")).toBeDisabled();
+  });
+
   it("lists the parts the form cannot change", async () => {
     vi.mocked(getHubListing).mockResolvedValue({ ...SHOWN, special_parts: ["A USB stick."] });
     card();
@@ -145,6 +155,24 @@ describe("useKeepInHub", () => {
     );
     vi.mocked(showInHub).mockRejectedValue(new ApiError(422, "x", "Add a README."));
     expect(await result.current.keep("art-2")).toMatch(/still shows 1.0-1: Add a README/);
+  });
+
+  it("shows nothing nobody decided on when the save is faster, and says so", async () => {
+    let answer: (listing: HubListing) => void = () => {};
+    vi.mocked(getHubListing).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { result } = renderHook(() => useKeepInHub(tokenFor(true), "art-1"), { wrapper });
+    const kept = result.current.keep("art-2");
+    answer(SHOWN);
+    expect(await kept).toMatch(/MeteorHub still shows 1.0-1/);
+    expect(showInHub).not.toHaveBeenCalled();
+
+    vi.mocked(getHubListing).mockRejectedValue(new ApiError(500, "x", "Broken."));
+    const failed = renderHook(() => useKeepInHub(tokenFor(true), "art-1"), { wrapper });
+    expect(await failed.result.current.keep("art-2")).toMatch(/is not known.*Broken/);
+
+    vi.mocked(getHubListing).mockRejectedValue(new ApiError(403, "hub_not_a_member", "No."));
+    const stranger = renderHook(() => useKeepInHub(tokenFor(true), "art-1"), { wrapper });
+    expect(await stranger.result.current.keep("art-2")).toBeNull();
   });
 
   it("shows no box to others, nor for an app MeteorHub does not show", async () => {

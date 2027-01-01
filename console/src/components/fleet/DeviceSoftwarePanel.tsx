@@ -394,7 +394,11 @@ export function DeviceSoftwarePanel({
                       deviceOnline={deviceOnline}
                       detailHref={detailHref}
                       install={
-                        hubApp && isInstalling(hubApp) && row.sync_status !== "in_sync"
+                        hubApp &&
+                        isInstalling(hubApp) &&
+                        // The two lists load apart: only when both speak of the same install.
+                        (row.sync_status === "pending" || row.sync_status === "updating") &&
+                        hubApp.deployment_id === row.desired_deployment_id
                           ? installState(hubApp, hubInstalledQuery.dataUpdatedAt)
                           : undefined
                       }

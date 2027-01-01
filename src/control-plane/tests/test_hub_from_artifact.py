@@ -234,6 +234,73 @@ def test_an_optional_setting_keeps_the_default(tmp_path: Path) -> None:
     assert asked["LEVEL"] == "high"
 
 
+@pytest.mark.parametrize(
+    ("name", "value", "secret"),
+    [
+        ("API_TOKEN", "12345678", True),
+        ("CREDENTIAL", "12345678", True),
+        ("TOKEN_A", "1", True),
+        ("API_KEY", "1234", True),
+        ("MAX_TOKENS", "4096", False),
+        ("TOKEN_TTL", "30m", False),
+        ("ACCESS_TOKEN_EXPIRE_MINUTES", "60", False),
+        ("MAX_TOKENS", "ghp_abcdef", True),
+        ("USE_TOKEN", "true", False),
+    ],
+)
+def test_only_limits_are_no_secrets(tmp_path: Path, name: str, value: str, secret: bool) -> None:
+    artifact = _stack([{"name": "web", "image": "nginx:1", "image_digest": DIGEST, "environment": {name: value}}])
+    if not secret:
+        assert _app(artifact, _page(), tmp_path).stack.services[0].environment == {name: value}
+        return
+    with pytest.raises(NotReadyError, match=f"{name} looks like a password"):
+        _app(artifact, _page(), tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "problem"),
+    [
+        ("${HOST:-db}", "${HOST:-cache}", "HOST has different fallbacks"),
+        ("${HOST}", "${HOST:+enabled}", "MeteorHub cannot fill in"),
+        ("x ${DB_PASSWORD:-changeme}", "", "fallback for the password DB_PASSWORD"),
+    ],
+)
+def test_what_a_setting_cannot_say_is_refused(tmp_path: Path, first: str, second: str, problem: str) -> None:
+    settings = [AppSetting(name="HOST", label="Host"), AppSetting(name="DB_PASSWORD", label="P", type="password")]
+    services = [
+        {"name": name, "image": "nginx:1", "image_digest": DIGEST, "environment": {"URL": value}}
+        for name, value in (("web", first), ("worker", second))
+    ]
+    with pytest.raises(NotReadyError, match=problem):
+        _app(_stack(services), _page(settings=settings), tmp_path)
+
+
+def test_known_values_are_read_as_compose_does(tmp_path: Path) -> None:
+    environment = {"A": "${ZONE:+on}", "B": "${NONE:+on}", "C": "${NONE:-north}", "D": "${ZONE:-south}"}
+    service = {"name": "web", "image": "nginx:1", "image_digest": DIGEST, "environment": environment}
+    app = _app(_stack([service], env={"ZONE": "east", "NONE": ""}), _page(), tmp_path)
+    assert app.stack.services[0].environment == {"A": "on", "B": "", "C": "north", "D": "east"}
+
+
+def test_a_password_in_a_command_is_filled_in_on_the_device(tmp_path: Path) -> None:
+    service = {
+        "name": "db",
+        "image": "valkey/valkey:8",
+        "image_digest": DIGEST,
+        "environment": {"DB_PASSWORD": "${DB_PASSWORD}"},
+        "command": ["valkey-server", "--requirepass", "${DB_PASSWORD}"],
+    }
+    page = _page(settings=[AppSetting(name="DB_PASSWORD", label="Password", type="password", required=True)])
+    readable = {**service, "command": ["valkey-server", "--requirepass", "${DB_PASSWORD:-changeme}"]}
+    with pytest.raises(NotReadyError, match="fallback for the password DB_PASSWORD"):
+        _app(_stack([readable]), page, tmp_path)
+    app = _app(_stack([service]), page, tmp_path)
+    quiet = {"platform": {}, "platform_image": lambda name: name}
+    rendered = render(app, {"db_password": "s3cret-word"}, folder=tmp_path / "door-counter", **quiet)
+    assert "${DB_PASSWORD}" in rendered.compose.split("--requirepass", 1)[1].split("\n")[1]
+    assert "s3cret-word" not in rendered.compose and rendered.secrets == {"DB_PASSWORD": "s3cret-word"}
+
+
 def test_a_new_version_drops_the_health_check_and_changes_the_memory(tmp_path: Path) -> None:
     service = {"name": "web", "image": "nginx:1", "image_digest": DIGEST, "resources": {"memory_mb": 64}}
     check = {"http_url": "http://127.0.0.1:8088/health"}

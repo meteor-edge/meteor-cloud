@@ -14,19 +14,25 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sqlalchemy import text as sql_text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.artifacts.app_page import AppPage
 from app.artifacts.image_check import ImageFacts
 from app.artifacts.image_digest import DigestResolutionError
 from app.artifacts.kinds import ArtifactKind, ArtifactSource
-from app.artifacts.models import Artifact
+from app.artifacts.models import HUB_SHIPPED, Artifact
+from app.artifacts.service import ArtifactService
 from app.audit.models import AuditEvent
 from app.core.config import get_settings
+from app.core.exceptions import ValidationAppError
 from app.deployments.service import DeploymentService
 from app.devices.models import DeviceType
+from app.hub import home as hub_home_module
 from app.hub.archive import check_files, pack, read_archive
-from app.hub.catalog import CATALOG_DIR, CatalogError, catalog
-from app.hub.home import ensure_home, hub_home, sync_shipped_apps
+from app.hub.catalog import CATALOG_DIR, CatalogError, app_folder, catalog
+from app.hub.home import ensure_home, hub_home, is_built_in, kept_for_hub, sync_shipped_apps
 from app.hub.models import HubPublishedApp
 from app.hub.published import check_upload
 from app.hub.publishing import HubPublishing
@@ -247,25 +253,58 @@ def test_only_platform_admins_decide(client: TestClient, db_session: Session, or
 
 
 def test_apps_from_before_become_artifacts(
-    db_session: Session, object_storage: InMemoryObjectStorage, home: Organization, client: TestClient, admin
+    db_session: Session,
+    object_storage: InMemoryObjectStorage,
+    home: Organization,
+    client: TestClient,
+    admin,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Uploads of the earlier publish page, unlisted ones too; one that does not fit stops no other."""
     artifact_id = _save(client, home, admin)
     assert _tick(client, admin, artifact_id).status_code == 200
     row = _row(db_session, "door-counter")
     files = read_archive(row.archive)
+    # Older than what MeteorCloud ships by now: kept as an artifact, and the shipped one is offered.
+    kuma = _row(db_session, "uptime-kuma")
+    old = app_folder("uptime-kuma")
+    own = {str(path.relative_to(old)): path.read_bytes() for path in old.rglob("*") if path.is_file()}
+    shipped = catalog()["uptime-kuma"].version
+    own["app.toml"] = own["app.toml"].replace(shipped.encode(), b"1.0.0-1", 1)
+    kuma.archive, kuma.version, kuma.from_upload = pack(own), "1.0.0-1", True
+    kuma.checksum_sha256 = hashlib.sha256(kuma.archive).hexdigest()
+    kuma.artifact_id = kuma.shipped_version = None
     for slug, readme in (("a-big-one", b"x" * 150_000), ("z-hidden", b"# Hi")):
         text = files["app.toml"].decode().replace('"door-counter"', f'"{slug}"').replace('"Door counter"', f'"{slug}"')
         data = pack({**files, "app.toml": text.encode(), "README.md": readme})
         checksum = hashlib.sha256(data).hexdigest()
         more = {"archive": data, "checksum_sha256": checksum, "listed": False, "from_upload": True}
         db_session.add(HubPublishedApp(slug=slug, title=slug, version=row.version, **more))
+    # One that an artifact cannot hold: two containers on one port, of which an install has only one.
+    text = files["app.toml"].decode().replace('"door-counter"', '"a-clash"').replace('"Door counter"', '"a-clash"')
+    data = pack({**files, "app.toml": text.encode()})
+    checksum = hashlib.sha256(data).hexdigest()
+    more = {"archive": data, "checksum_sha256": checksum, "from_upload": True}
+    db_session.add(HubPublishedApp(slug="a-clash", title="a-clash", version=row.version, **more))
+    real = hub_home_module.artifact_spec
+
+    def refuses(settings, parts):
+        if "a-clash" in parts.spec["project_name"]:
+            raise ValidationAppError("invalid_artifact_spec", "both publish host port 8088")
+        return real(settings, parts)
+
+    monkeypatch.setattr(hub_home_module, "artifact_spec", refuses)
     # An older upload of an app that comes with MeteorCloud: the newer one took over.
     _row(db_session, "telegraf").from_upload = True
     db_session.commit()
     sync_shipped_apps(db_session, object_storage, get_settings())
     assert _row(db_session, "telegraf").from_upload is False
+    kuma = _row(db_session, "uptime-kuma")
+    assert (kuma.version, kuma.archive, kuma.from_upload) == (shipped, None, False)
+    versions = db_session.scalars(select(Artifact.version).where(Artifact.name == catalog()["uptime-kuma"].title))
+    assert "1.0.0-1" in set(versions)
     assert _row(db_session, "a-big-one").artifact_id is None
+    assert _row(db_session, "a-clash").archive is not None and _row(db_session, "a-clash").artifact_id is None
     made = _row(db_session, "z-hidden")
     assert made.artifact_id is not None and made.listed is False
     assert _tick(client, admin, made.artifact_id).json()["shown"] is True
@@ -476,6 +515,20 @@ def test_an_app_of_another_organization_is_copied_with_its_images(
         Artifact.organization_id == home.id, Artifact.name == "Door counter"
     )
     assert db_session.scalar(copies) == 1
+    # New words on its page reach the hub; what would change the containers needs a new version.
+    artifact.app_page = {**artifact.app_page, "summary": "Counts everybody at the door."}
+    db_session.commit()
+    assert _tick(client, admin, artifact.id).status_code == 200
+    db_session.refresh(copy)
+    assert copy.app_page["summary"] == "Counts everybody at the door."
+    words = artifact.app_page
+    artifact.app_page = {**words, "settings": [{"name": "ZONE", "label": "Zone", "type": "text"}]}
+    db_session.commit()
+    assert _code(_tick(client, admin, artifact.id)) == (409, "hub_app_changed")
+    db_session.refresh(copy)
+    assert copy.app_page["summary"] == "Counts everybody at the door." and not copy.app_page.get("settings")
+    artifact.app_page = words
+    db_session.commit()
     # A version made from the copy takes over: the first one no longer counts as shown.
     newer = client.post(
         f"/api/v1/organizations/{home.id}/artifacts/{copy.id}/versions", headers=admin, json={"version": "1.0.1"}
@@ -543,6 +596,40 @@ def test_an_app_cannot_break_the_hub(tmp_path: Path, source, slug, changes, prob
         check_upload(check_files(files), {}, tmp_path / "out")
     for text in problems:
         assert text in str(caught.value)
+
+
+def test_only_the_version_shipped_now_is_kept(db_session: Session, home: Organization) -> None:
+    artifact = _named(db_session, home, catalog()["uptime-kuma"].title)
+    assert is_built_in(artifact, "uptime-kuma")
+    # Another app ships this number, this one no longer does.
+    other = next(app.version for slug, app in catalog().items() if app.version != catalog()["uptime-kuma"].version)
+    _row(db_session, "uptime-kuma").listed = False
+    artifact.metadata_ = {**artifact.metadata_, HUB_SHIPPED: other}
+    db_session.flush()
+    assert kept_for_hub(db_session, [artifact]) == set()
+
+
+@pytest.mark.parametrize("call", ["page", "delete", "delete all", "prune"])
+def test_changes_wait_for_a_publish(client: TestClient, db_session: Session, home, admin, engine, call: str) -> None:
+    """Show in MeteorHub and a change of the same version: the second one sees what the first did."""
+    member = create_user(db_session, email="maker@example.com")
+    add_member(db_session, home, member, OrganizationRole.ADMIN)
+    artifact_id = uuid.UUID(_save(client, home, admin))
+    _save(client, home, admin, "2.0")
+    artifacts = ArtifactService(db_session, InMemoryObjectStorage(), settings=get_settings())
+    given = {"actor": member, "organization_id": home.id, "artifact_id": artifact_id}
+    calls = {
+        "page": lambda: artifacts.set_page(**given, page=AppPage(summary="Something else.")),
+        "delete": lambda: artifacts.delete_artifact(**given),
+        "delete all": lambda: artifacts.delete_all_versions(**given),
+        "prune": lambda: artifacts.prune_versions(**given, keep=1, dry_run=False),
+    }
+    with engine.connect() as publishing:
+        publishing.execute(select(func.pg_advisory_xact_lock(func.hashtextextended("hub-publish", 0))))
+        db_session.execute(sql_text("SET LOCAL lock_timeout = '200ms'"))
+        with pytest.raises(OperationalError, match="lock timeout"):
+            calls[call]()
+        db_session.rollback()
 
 
 def test_a_stored_app_is_read_back(client: TestClient, db_session: Session, home: Organization, admin) -> None:

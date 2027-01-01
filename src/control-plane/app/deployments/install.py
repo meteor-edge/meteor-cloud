@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.artifacts.app_page import required_secrets, setting_defaults
+from app.artifacts.app_page import read_page, required_secrets, setting_defaults
 from app.artifacts.kinds import ArtifactSource
 from app.artifacts.models import Artifact
 from app.core.exceptions import ValidationAppError
@@ -138,7 +138,9 @@ def with_new_variables(own: dict[str, Any], was: Artifact, now: Artifact, secret
     if "env" not in own:
         return own
     env = own["env"] or {}
-    known = {*_default_env(was), *env, *secrets}
+    # Also a setting without a default: left empty, it was a choice too.
+    asked = {setting.name for setting in read_page(was).settings}
+    known = {*_default_env(was), *asked, *env, *secrets}
     added = {name: value for name, value in _default_env(now).items() if name not in known}
     return {**own, "env": {**env, **added}}
 

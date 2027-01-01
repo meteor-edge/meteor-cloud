@@ -14,6 +14,7 @@ import { message } from "@/components/hub/HubAppDialogs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Loading } from "@/components/ui/loading";
 
 type Props = { token: string; artifact: Artifact };
 
@@ -78,7 +79,7 @@ export function ShowInHubCard({ token, artifact }: Props) {
       </section>
     );
   }
-  if (!listing) return null;
+  if (!listing) return <Loading label="Loading what MeteorHub shows…" />;
 
   const set = (change: Partial<HubListingFields>) => setTyped({ ...typed, ...change });
   const blocked = !listing.shown && listing.problems.length > 0;
@@ -157,104 +158,106 @@ export function ShowInHubCard({ token, artifact }: Props) {
 
       {(listing.shown || asking) && !listing.helper && !listing.built_in && (
         <form
-          className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
             show.mutate();
           }}
         >
-          {!listing.shown && (
-            <p className="text-sm font-medium">
-              Pick a category and type the license. Then it can be shown.
-            </p>
-          )}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <Label htmlFor="hub-category">Category</Label>
-              <select
-                id="hub-category"
-                className="h-10 w-full rounded-md border border-input bg-field px-3 text-sm"
-                value={fields.category}
-                onChange={(event) => set({ category: event.target.value })}
-              >
-                <option value="">Pick one</option>
-                {listing.categories.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <Label htmlFor="hub-license">License</Label>
-              <Input
-                id="hub-license"
-                placeholder="For example Apache-2.0"
-                value={fields.license}
-                onChange={(event) => set({ license: event.target.value })}
-              />
-            </div>
-            <div>
-              <Label htmlFor="hub-homepage">Home page</Label>
-              <Input
-                id="hub-homepage"
-                placeholder="https:// (optional)"
-                value={fields.homepage}
-                onChange={(event) => set({ homepage: event.target.value.trim() })}
-              />
-            </div>
-          </div>
-          {listing.has_web && (
-            <label className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={fields.web_login}
-                onChange={(event) => set({ web_login: event.target.checked })}
-              />
-              <span>
-                Its web page asks for a login
-                <span className="block text-xs text-muted-foreground">
-                  If not, the page gets no web address unless someone asks for one: everyone who
-                  knows the address could use it.
-                </span>
-              </span>
-            </label>
-          )}
-          <details>
-            <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
-            <div className="mt-3 space-y-4">
+          {/* While it saves, nothing typed could be lost. */}
+          <fieldset disabled={busy} className="space-y-4">
+            {!listing.shown && (
+              <p className="text-sm font-medium">
+                Pick a category and type the license. Then it can be shown.
+              </p>
+            )}
+            <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <Label htmlFor="hub-license-text">Text of the license</Label>
-                <textarea
-                  id="hub-license-text"
-                  className="min-h-24 w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-xs"
-                  placeholder="Optional: the name of the license is shown without it."
-                  value={fields.license_text}
-                  onChange={(event) => set({ license_text: event.target.value })}
+                <Label htmlFor="hub-category">Category</Label>
+                <select
+                  id="hub-category"
+                  className="h-10 w-full rounded-md border border-input bg-field px-3 text-sm"
+                  value={fields.category}
+                  onChange={(event) => set({ category: event.target.value })}
+                >
+                  <option value="">Pick one</option>
+                  {listing.categories.map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label htmlFor="hub-license">License</Label>
+                <Input
+                  id="hub-license"
+                  placeholder="For example Apache-2.0"
+                  value={fields.license}
+                  onChange={(event) => set({ license: event.target.value })}
                 />
               </div>
-              <SpecialParts parts={listing.special_parts} />
+              <div>
+                <Label htmlFor="hub-homepage">Home page</Label>
+                <Input
+                  id="hub-homepage"
+                  placeholder="https:// (optional)"
+                  value={fields.homepage}
+                  onChange={(event) => set({ homepage: event.target.value.trim() })}
+                />
+              </div>
             </div>
-          </details>
-          <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={busy || !complete}>
-              {show.isPending ? "Checking…" : listing.shown ? "Save" : "Show in MeteorHub"}
-            </Button>
-            {(asking || Object.keys(typed).length > 0) && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => {
-                  setTyped({});
-                  setAsking(false);
-                  setError(null);
-                }}
-              >
-                Cancel
+            {listing.has_web && (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={fields.web_login}
+                  onChange={(event) => set({ web_login: event.target.checked })}
+                />
+                <span>
+                  Its web page asks for a login
+                  <span className="block text-xs text-muted-foreground">
+                    If not, the page gets no web address unless someone asks for one: everyone who
+                    knows the address could use it.
+                  </span>
+                </span>
+              </label>
+            )}
+            <details>
+              <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
+              <div className="mt-3 space-y-4">
+                <div>
+                  <Label htmlFor="hub-license-text">Text of the license</Label>
+                  <textarea
+                    id="hub-license-text"
+                    className="min-h-24 w-full rounded-md border border-input bg-field px-3 py-2 font-mono text-xs"
+                    placeholder="Optional: the name of the license is shown without it."
+                    value={fields.license_text}
+                    onChange={(event) => set({ license_text: event.target.value })}
+                  />
+                </div>
+                <SpecialParts parts={listing.special_parts} />
+              </div>
+            </details>
+            <div className="flex gap-2">
+              <Button type="submit" size="sm" disabled={busy || !complete}>
+                {show.isPending ? "Checking…" : listing.shown ? "Save" : "Show in MeteorHub"}
               </Button>
-            )}{" "}
-          </div>
+              {(asking || Object.keys(typed).length > 0) && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setTyped({});
+                    setAsking(false);
+                    setError(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </fieldset>
         </form>
       )}
 

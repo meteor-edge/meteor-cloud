@@ -162,6 +162,23 @@ describe("AppPageCard", () => {
     ]);
   });
 
+  it("keeps two options that read the same", async () => {
+    const options = [
+      { value: "a = b", label: "" },
+      { value: "a", label: "b" },
+    ];
+    vi.mocked(getAppPage).mockResolvedValue({
+      ...PAGE,
+      settings: [{ ...PAGE.settings[0], type: "choice", default: null, options }],
+    });
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveAppPage).toHaveBeenCalled());
+    expect(vi.mocked(saveAppPage).mock.calls[0][3].settings[0].options).toEqual(options);
+  });
+
   it("does not split option values that have an equals sign", async () => {
     const options = [{ value: "--log=debug", label: "" }];
     vi.mocked(getAppPage).mockResolvedValue({

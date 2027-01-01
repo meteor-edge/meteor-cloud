@@ -24,7 +24,7 @@ from app.artifacts.app_page import read_page
 from app.artifacts.image_check import ImageFacts, check_images, no_linux_build, platform_architectures
 from app.artifacts.image_digest import DigestResolutionError, resolve_image_digest
 from app.artifacts.kinds import ArtifactKind
-from app.artifacts.models import HUB_SHIPPED, HUB_SLUG, Artifact
+from app.artifacts.models import HUB_SLUG, Artifact
 from app.artifacts.service import ArtifactService
 from app.audit.service import AuditRecorder
 from app.authorization.platform import is_platform_admin, is_virtual
@@ -44,7 +44,7 @@ from app.hub.from_artifact import (
     slug_of,
     special_parts,
 )
-from app.hub.home import HOME_NAME, hub_home, lock_hub, save_artifact
+from app.hub.home import HOME_NAME, artifact_spec, hub_home, is_built_in, lock_hub, save_artifact
 from app.hub.models import HubPublishedApp
 from app.hub.published import Entry, HubCatalog, check_upload, version_key
 from app.identity.models import User
@@ -111,11 +111,6 @@ class _Images:
     problems: list[str] = field(default_factory=list)
 
 
-def _is_built_in(artifact: Artifact, slug: str) -> bool:
-    shipped = catalog().get(slug)
-    return shipped is not None and (artifact.metadata_ or {}).get(HUB_SHIPPED) == shipped.version
-
-
 class HubPublishing:
     def __init__(self, session: Session, storage: ObjectStorage, settings: Settings) -> None:
         self.session = session
@@ -134,8 +129,7 @@ class HubPublishing:
         return self._response(artifact)
 
     def publish(self, actor: User, artifact_id: uuid.UUID, payload: HubListingRequest) -> HubListingResponse:
-        artifact = self._artifact(actor, artifact_id)
-        lock_hub(self.session)
+        artifact = self._artifact(actor, artifact_id, lock=True)
         home = self._home()
         slug = self._slug(artifact, home)
         entry = HubCatalog(self.session).entries.get(slug)
@@ -146,7 +140,7 @@ class HubPublishing:
         if row is None:
             row = HubPublishedApp(slug=slug)
         shipped = catalog().get(slug)
-        if shipped is not None and _is_built_in(artifact, slug):
+        if shipped is not None and is_built_in(artifact, slug):
             # As it comes with MeteorCloud: read from the catalog, also when a version of ours was in use.
             row.version, row.title = shipped.version, shipped.title
             row.archive = row.checksum_sha256 = None
@@ -180,11 +174,21 @@ class HubPublishing:
         return self._response(artifact)
 
     # ------------------------------------------------------------------ helpers
-    def _artifact(self, actor: User, artifact_id: uuid.UUID) -> Artifact:
-        """An artifact version of an organization the platform admin belongs to, or of the hub's own."""
+    def _artifact(self, actor: User, artifact_id: uuid.UUID, *, lock: bool = False) -> Artifact:
+        """An artifact version of an organization the platform admin belongs to, or of the hub's own.
+
+        ``lock``: nobody deletes it, or changes what the hub offers, until the commit.
+        """
         if not is_platform_admin(self.session, actor.id):
             raise ForbiddenError("platform_admin_required", "Only platform admins decide what MeteorHub shows.")
-        artifact = self.session.get(Artifact, artifact_id)
+        if lock:
+            lock_hub(self.session)
+        artifact = self.session.get(
+            Artifact,
+            artifact_id,
+            populate_existing=lock,
+            with_for_update={"read": True, "key_share": True} if lock else None,
+        )
         if artifact is None or artifact.hub_app is not None:
             raise NotFoundError("artifact_not_found", "Artifact was not found.")
         membership = self.authz.require_membership(user_id=actor.id, organization_id=artifact.organization_id)
@@ -251,7 +255,7 @@ class HubPublishing:
         base = entry.app if entry is not None else None
         again = artifact.id in (row.artifact_id, row.source_artifact_id)
         page = read_page(artifact)
-        images = self._images(artifact, slug, base)
+        images = self._images(artifact, slug, base, again)
         artifacts = ArtifactService(self.session, self.storage, settings=self.settings)
         try:
             files = artifacts._read_stack_bundle(artifact) if artifact.kind == ArtifactKind.DOCKER_COMPOSE else {}
@@ -301,8 +305,15 @@ class HubPublishing:
     ) -> None:
         copy = self.session.get(Artifact, row.artifact_id) if again and row.artifact_id else None
         if copy is not None:
-            # The same content: only what the page says may have changed.
-            copy.app_page = artifact_parts(app, folder).page.stored()
+            parts = artifact_parts(app, folder)
+            if artifact_spec(self.settings, parts) != copy.spec:
+                # A version's content never changes: devices may run it.
+                raise ConflictError(
+                    "hub_app_changed",
+                    f"The settings of {artifact.name} {artifact.version} changed what devices run since MeteorHub "
+                    "shows it. Make a new version and show that one.",
+                )
+            copy.app_page = parts.page.stored()
             return
         if self._at_home(home, artifact.name, artifact.version) is not None:
             raise ConflictError(
@@ -342,8 +353,11 @@ class HubPublishing:
         return sorted(keys)
 
     # ------------------------------------------------------------------ images
-    def _images(self, artifact: Artifact, slug: str, base: HubApp | None) -> _Images:
-        """Where devices of every organization get the app's images, and the CPUs they are built for."""
+    def _images(self, artifact: Artifact, slug: str, base: HubApp | None, again: bool) -> _Images:
+        """Where devices of every organization get the app's images, and the CPUs they are built for.
+
+        ``again``: the hub has this version already, and it keeps the exact images it has.
+        """
         out = _Images()
         spec = artifact.spec or {}
         if artifact.kind == ArtifactKind.DOCKER:
@@ -354,6 +368,7 @@ class HubPublishing:
         # What the version in the hub uses already was checked with it.
         known = {(s.image, s.image_digest) for s in base.stack.services} if base is not None else set()
         own = {s.image for s in base.stack.services if s.platform_image} if base is not None else set()
+        pinned = {s.image: s.image_digest for s in base.stack.services} if base is not None and again else {}
         host = f"{self.settings.registry_public_host}/"
         cpus: list[set[str]] = []
         public: list[tuple[str, str]] = []
@@ -362,7 +377,8 @@ class HubPublishing:
                 cpus.append(set(base.architectures) if base else set())
             elif self.settings.registry_public_host and name.startswith(host):
                 cpus.append(self._own_image(artifact, slug, name, digest, out))
-            elif (name, digest) in known:
+            elif (name, digest or pinned.get(name)) in known:
+                out.names[(name, digest)] = (name, digest or pinned.get(name))
                 cpus.append(set(base.architectures) if base else set())
             else:
                 try:
@@ -456,7 +472,7 @@ class HubPublishing:
         if entry is not None and row is not None and not same:
             version = hub_version(artifact.version)
             newer = version is None or version_key(version) > version_key(entry.app.version)
-            if not newer and not _is_built_in(artifact, slug):
+            if not newer and not is_built_in(artifact, slug):
                 problems.append(f"MeteorHub has {entry.app.version}. Only a newer version can replace it.")
         return HubListingResponse(
             **asdict(listing),
@@ -464,7 +480,7 @@ class HubPublishing:
             offered_version=entry.app.version if offered and entry is not None else None,
             offered_artifact_id=row.artifact_id if offered and row is not None else None,
             helper=helper,
-            built_in=_is_built_in(artifact, slug),
+            built_in=is_built_in(artifact, slug),
             problems=[] if helper else problems,
             special_parts=special_parts(entry.app) if entry is not None else [],
             copies=artifact.organization_id != home.id,

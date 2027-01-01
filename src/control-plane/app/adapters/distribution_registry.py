@@ -183,7 +183,12 @@ class DistributionRegistry:
         status, headers, body = self._request("GET", f"{path}/{digest}", access, accept=_ACCEPT)
         if status == 404:
             raise RegistryUnavailableError("The image is gone.")
-        self._request("PUT", f"{path}/{tag}", access, body=body, content_type=headers.get("content-type", ""))
+        self._put_manifest(f"{path}/{tag}", access, body, headers)
+
+    def _put_manifest(self, path: str, access: Access, body: bytes, headers: dict[str, str]) -> None:
+        status, _, _ = self._request("PUT", path, access, body=body, content_type=headers.get("content-type", ""))
+        if status != 201:
+            raise RegistryUnavailableError("The registry did not store the image.")
 
     def copy(self, source: str, digest: str, target: str, tag: str) -> None:
         """Nothing is sent twice: the registry stores each layer once and only links it to ``target``."""
@@ -214,13 +219,7 @@ class DistributionRegistry:
                 status, _, _ = self._request("POST", f"/v2/{target}/blobs/uploads/?{query}", access)
                 if status != 201:
                     raise RegistryUnavailableError("The registry could not copy a part of the image.")
-            self._request(
-                "PUT",
-                f"/v2/{target}/manifests/{reference}",
-                access,
-                body=body,
-                content_type=headers.get("content-type", ""),
-            )
+            self._put_manifest(f"/v2/{target}/manifests/{reference}", access, body, headers)
 
         put(tag, digest, False)
 

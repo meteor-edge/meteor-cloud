@@ -35,8 +35,13 @@ _HUB_VERSION = re.compile(r"[0-9][0-9A-Za-z.+_-]*-[0-9]+")
 # "${NAME}", "${NAME:-default}", "${NAME-default}", "${NAME:?message}" and "$NAME" of a Compose file.
 _REFERENCE = re.compile(r"\$(?:\{([A-Za-z_]\w*)(?:(:?[-?+])([^{}]*))?\}|([A-Za-z_]\w*))")
 _NUMBER = r"^-?\d+(\.\d+)?$"
-_PLAIN_VALUE = re.compile(r"\d+[a-zA-Z]{0,2}|true|false")
-_PASSWORD_NAME = re.compile(r"PASS|PWD|SECRET|PIN|KEY")
+# Names of limits and times, whose number is no secret: MAX_TOKENS, TOKEN_TTL, ACCESS_TOKEN_EXPIRE_MINUTES.
+_LIMIT_NAME = re.compile(
+    r"(?:^|_)(?:MAX|MIN)_(?:\w+_)?TOKENS$"
+    r"|(?:^|_)TOKENS?_(?:TTL|LIMIT|LIFETIME|TIMEOUT|EXPIRY|EXPIRATION|EXPIRES?|DURATION|LENGTH|COUNT)"
+    r"(?:_(?:IN|MS|SECONDS|MINUTES|HOURS|DAYS))?$"
+)
+_LIMIT_VALUE = re.compile(r"\d+[a-zA-Z]{0,2}")
 # The hub form's types that a setting of the app page can stand for.
 _TYPES = {
     "text": ("string", ("string",)),
@@ -223,10 +228,9 @@ def app_files(
         for name, value in (service.get("environment") or {}).items()
         if name in passwords and value.strip() == "${" + name + "}"
     }
-    fields = {item["name"]: item for item in form}
+    _inline_defaults(services, answers, {item["name"]: item for item in form}, problems)
     out_services = []
     for service in services:
-        _inline_defaults(service, answers, fields)
         old = before.get(service["name"])
         out = _service(service, old, answers, passwords, given, fixed, problems)
         if artifact.kind == ArtifactKind.DOCKER:
@@ -361,8 +365,10 @@ def _check_secrets(
     for warning in secret_warnings({"env": env, "services": services}):
         name = (warning.field or "").rpartition(".")[2]
         value = next((s["environment"].get(name) for s in services if s["name"] == warning.service), None)
-        if value is not None and _PLAIN_VALUE.fullmatch(value) and not _PASSWORD_NAME.search(name.upper()):
-            continue  # MAX_TOKENS=4096, TOKEN_TTL=30m
+        if value in ("true", "false"):
+            continue
+        if value is not None and _LIMIT_VALUE.fullmatch(value) and _LIMIT_NAME.search(name.upper()):
+            continue
         if value is None or known.get((warning.service, name)) != value:
             problems.append(f"{name} looks like a password everyone could read. Make it a setting of type password.")
 
@@ -431,7 +437,14 @@ def _service(
 
     def fill(match: re.Match[str]) -> str:
         name = match.group(1) or match.group(4)
+        operator, text = match.group(2) or "", match.group(3)
+        if "+" in operator and (name in passwords or name in answers):
+            problems.append(
+                f"{service['name']} uses {match.group(0)}. MeteorHub cannot fill in {operator}: use ${{{name}}}."
+            )
+            return ""
         if name in passwords:
+            _refuse_fallback(service["name"], match, problems)
             if name not in given:
                 secrets.add(name)  # the install knows a password by the container that gets it
             return "${" + name + "}"
@@ -440,9 +453,9 @@ def _service(
         if name.startswith("hub_") and old is not None:
             return match.group(0)
         if name in fixed:
-            return fixed[name].replace("$", "$$")
-        if match.group(2) in (":-", "-"):
-            return match.group(3)
+            return _filled(match, fixed[name])
+        if "-" in operator:
+            return text
         problems.append(f"{service['name']} uses ${{{name}}}, which is no setting. Add it to the settings.")
         return ""
 
@@ -457,7 +470,7 @@ def _service(
         out["secret_env"] = sorted(secrets)
     for name, value in out.items():
         if name not in ("environment", "secret_env"):
-            out[name] = _outside_environment(service["name"], name, value, answers, fixed, problems)
+            out[name] = _outside_environment(service["name"], name, value, answers, passwords, fixed, problems)
     if old is not None:
         if old.host_devices:
             out["host_devices"] = [device.model_dump() for device in old.host_devices]
@@ -473,39 +486,77 @@ def _service(
 
 
 def _outside_environment(
-    service: str, where: str, value: Any, answers: dict[str, str], fixed: dict[str, str], problems: list[str]
+    service: str,
+    where: str,
+    value: Any,
+    answers: dict[str, str],
+    passwords: set[str],
+    fixed: dict[str, str],
+    problems: list[str],
 ) -> Any:
     """Commands, ports and the like, with the app's own values. MeteorHub fills in settings in variables only."""
     if isinstance(value, dict):
-        return {k: _outside_environment(service, where, v, answers, fixed, problems) for k, v in value.items()}
+        return {
+            k: _outside_environment(service, where, v, answers, passwords, fixed, problems) for k, v in value.items()
+        }
     if isinstance(value, list):
-        return [_outside_environment(service, where, item, answers, fixed, problems) for item in value]
+        return [_outside_environment(service, where, item, answers, passwords, fixed, problems) for item in value]
     if not isinstance(value, str):
         return value
 
     def fill(match: re.Match[str]) -> str:
         name = match.group(1) or match.group(4)
+        if name in passwords:
+            _refuse_fallback(service, match, problems)
+            return match.group(0)  # Compose fills it in on the device
         if name in fixed and name not in answers:
-            return fixed[name].replace("$", "$$")
+            return _filled(match, fixed[name])
         if name in answers:
             problems.append(
                 f"{service} uses the setting {name} in its {where}. MeteorHub fills in settings only in a container's "
                 "environment: use the variable there."
             )
-        return match.group(0)  # a password, or Compose's own default
+        return match.group(0)  # Compose's own default
 
     return "$$".join(_REFERENCE.sub(fill, part) for part in value.split("$$"))
 
 
-def _inline_defaults(service: dict[str, Any], answers: dict[str, str], fields: dict[str, dict[str, Any]]) -> None:
-    """"${HOST:-db}" is a setting with the default db."""
-    for value in (service.get("environment") or {}).values():
-        for part in value.split("$$"):
-            for match in _REFERENCE.finditer(part):
-                field_name = answers.get(match.group(1) or "")
-                if field_name and match.group(2) in (":-", "-") and match.group(3):
-                    asked = fields[field_name]
-                    asked.setdefault("default", _default(asked["type"], match.group(3)))
+def _refuse_fallback(service: str, match: re.Match[str], problems: list[str]) -> None:
+    """A password left empty would be this one on every device."""
+    if "-" in (match.group(2) or "") and match.group(3):
+        name = match.group(1)
+        problems.append(f"{service} has a fallback for the password {name} that everyone could read.")
+
+
+def _filled(match: re.Match[str], value: str) -> str:
+    """A reference with a value that is known already, as Compose reads it."""
+    operator, text = match.group(2) or "", match.group(3)
+    there = bool(value) or not operator.startswith(":")
+    if "+" in operator:
+        return text if there else ""
+    if "-" in operator and not there:
+        return text
+    return value.replace("$", "$$")
+
+
+def _inline_defaults(
+    services: list[dict[str, Any]], answers: dict[str, str], fields: dict[str, dict[str, Any]], problems: list[str]
+) -> None:
+    """A setting used as "${HOST:-db}" has the default db, if the page gives none."""
+    found: dict[str, str] = {}
+    for value in (value for service in services for value in (service.get("environment") or {}).values()):
+        for match in (match for part in value.split("$$") for match in _REFERENCE.finditer(part)):
+            name, text = match.group(1) or "", match.group(3)
+            if name not in answers or match.group(2) not in (":-", "-") or not text:
+                continue
+            asked = fields[answers[name]]
+            if "default" not in asked:
+                asked["default"], found[name] = _default(asked["type"], text), text
+            elif found.get(name, text) != text:
+                problems.append(
+                    f"{name} has different fallbacks ({found[name]} and {text}), and a setting has one default. "
+                    "Use one fallback, or two settings."
+                )
 
 
 def _single_container(

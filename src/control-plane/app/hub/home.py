@@ -15,6 +15,7 @@ import logging
 import uuid
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -28,13 +29,13 @@ from app.artifacts.stacks import COMPOSE_CONTENT_TYPE, COMPOSE_FILE_NAME, render
 from app.audit.service import AuditRecorder
 from app.authorization.models import MembershipStatus
 from app.core.config import Settings, get_settings
-from app.core.exceptions import ConflictError
+from app.core.exceptions import AppError, ConflictError
 from app.devices.catalog import install_catalog
 from app.devices.models import DeviceType
-from app.hub.catalog import HubApp, app_folder, catalog
-from app.hub.from_artifact import artifact_parts
+from app.hub.catalog import CatalogError, HubApp, app_folder, catalog
+from app.hub.from_artifact import Parts, artifact_parts
 from app.hub.models import HubPublishedApp
-from app.hub.published import HubCatalog, version_key
+from app.hub.published import stored_app, version_key
 from app.identity.models import User
 from app.ports.storage import ObjectStorage
 from app.tenancy.models import Organization, OrganizationMembership, OrganizationRole
@@ -47,7 +48,7 @@ _RETRY_SECONDS = 60
 
 
 def lock_hub(session: Session) -> None:
-    """One change of what the hub offers at a time, until the next commit."""
+    """One change of what the hub offers at a time, until the next commit. Taken before any other lock."""
     session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended("hub-publish", 0))))
 
 
@@ -69,10 +70,15 @@ def shown_in_hub(session: Session, artifact_ids: Iterable[uuid.UUID]) -> set[uui
 def kept_for_hub(session: Session, artifacts: Iterable[Artifact]) -> set[uuid.UUID]:
     """The versions that cannot be deleted: offered now, or the way back to what MeteorCloud ships."""
     artifacts = list(artifacts)
-    shipped = {app.version for app in catalog().values()}
     return shown_in_hub(session, [artifact.id for artifact in artifacts]) | {
-        artifact.id for artifact in artifacts if (artifact.metadata_ or {}).get(HUB_SHIPPED) in shipped
+        artifact.id for artifact in artifacts if is_built_in(artifact, (artifact.metadata_ or {}).get(HUB_SLUG))
     }
+
+
+def is_built_in(artifact: Artifact, slug: str | None) -> bool:
+    """The artifact is this app as this MeteorCloud ships it."""
+    shipped = catalog().get(slug or "")
+    return shipped is not None and (artifact.metadata_ or {}).get(HUB_SHIPPED) == shipped.version
 
 
 def ensure_home(session: Session) -> Organization | None:
@@ -137,6 +143,18 @@ def _owned_by_platform_admin(session: Session, organization: Organization) -> bo
     return any(membership.role_key == OrganizationRole.OWNER.value for membership in memberships)
 
 
+def artifact_spec(settings: Settings, parts: Parts) -> dict[str, Any]:
+    host = f"{settings.registry_public_host}/"
+    own = {
+        f"{service['image']}@{service['image_digest']}"
+        for service in parts.spec["services"]
+        if settings.registry_public_host and service["image"].startswith(host) and service.get("image_digest")
+    }
+    spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, {**parts.spec, "registry_images": sorted(own)})
+    assert spec is not None
+    return spec
+
+
 def save_artifact(
     session: Session,
     storage: ObjectStorage,
@@ -153,14 +171,7 @@ def save_artifact(
     """The app as an artifact of the hub's organization. Flushes; the caller commits."""
     device_types = _device_types(session, organization_id, app.device_types)
     parts = artifact_parts(app, folder)
-    host = f"{settings.registry_public_host}/"
-    own = {
-        f"{service['image']}@{service['image_digest']}"
-        for service in parts.spec["services"]
-        if settings.registry_public_host and service["image"].startswith(host) and service.get("image_digest")
-    }
-    spec = validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, {**parts.spec, "registry_images": sorted(own)})
-    assert spec is not None
+    spec = artifact_spec(settings, parts)
     compose = render_compose(spec)
     if parts.files:
         data, file_name, content_type = build_bundle(compose, parts.files), BUNDLE_FILE_NAME, BUNDLE_CONTENT_TYPE
@@ -222,6 +233,8 @@ def sync_shipped_apps(session: Session, storage: ObjectStorage, settings: Settin
     session.commit()
     if home is None:
         return False
+    # First: a shipped version may take the place of one of them.
+    _add_older_apps(session, storage, settings, home.id)
     for slug, app in catalog().items():
         lock_hub(session)
         row = session.scalar(select(HubPublishedApp).where(HubPublishedApp.slug == slug))
@@ -242,27 +255,34 @@ def sync_shipped_apps(session: Session, storage: ObjectStorage, settings: Settin
             # An unticked app stays unticked.
             row.title, row.version, row.artifact_id = app.title, app.version, artifact.id
             row.source_artifact_id = None
-            row.archive = row.checksum_sha256 = None
+            if not row.from_upload:  # else its files are nowhere else yet
+                row.archive = row.checksum_sha256 = None
         row.shipped_version = app.version
         session.commit()
-    _add_older_apps(session, storage, settings, home.id)
     return True
 
 
 def _add_older_apps(session: Session, storage: ObjectStorage, settings: Settings, home_id: uuid.UUID) -> None:
     """Artifacts of the apps that were published before they came from artifacts, unlisted ones too."""
-    hub = HubCatalog(session)
-    for slug, entry in hub.entries.items():
+    for slug in session.scalars(select(HubPublishedApp.slug).where(HubPublishedApp.from_upload)).all():
         lock_hub(session)
-        row = session.scalar(select(HubPublishedApp).where(HubPublishedApp.slug == slug))
-        if row is not None and row.archive is None:
-            row.from_upload = False  # the one that comes with MeteorCloud took over
+        row = session.scalar(
+            select(HubPublishedApp).where(HubPublishedApp.slug == slug).execution_options(populate_existing=True)
+        )
         if row is not None and row.from_upload:
             try:
-                row.artifact_id = _add(session, storage, settings, home_id, entry.app, entry.folder).id
+                if row.archive is not None:
+                    # Its own files: the hub may offer the version that comes with MeteorCloud by now.
+                    made = _add(session, storage, settings, home_id, *stored_app(row))
+                    if row.artifact_id is None:
+                        row.artifact_id = made.id
+                    else:
+                        row.archive = row.checksum_sha256 = None  # a shipped version took over
                 row.from_upload = False  # once: somebody may delete the artifact
-            except ConflictError as exc:
+            except AppError as exc:
                 logger.warning("MeteorHub app %s is not added as an artifact: %s", slug, exc.message)
+            except CatalogError as exc:
+                logger.warning("MeteorHub app %s is not added as an artifact: %s", slug, exc)
             except ValidationError:
                 logger.warning("MeteorHub app %s has a README or settings too large for an artifact; skipped", slug)
         session.commit()

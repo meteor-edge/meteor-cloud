@@ -33,15 +33,19 @@ function optionsText(options: AppSetting["options"]): string {
   return options.map(optionText).join("\n");
 }
 
-/** The options as typed; a line that did not change stays the option it was ("a = b" can be a value). */
+/**
+ * The options as typed; a line that did not change stays the option it was ("a = b" can be a value).
+ * Two options can read the same: each one stands for one line, in order.
+ */
 function readOptions(text: string, before: AppSetting["options"]): AppSetting["options"] {
+  const left = [...before];
   return text
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const same = before.find((option) => optionText(option).trim() === line);
-      if (same) return same;
+      const same = left.findIndex((option) => optionText(option).trim() === line);
+      if (same >= 0) return left.splice(same, 1)[0];
       const at = line.indexOf(" = ");
       return at < 0
         ? { value: line, label: "" }

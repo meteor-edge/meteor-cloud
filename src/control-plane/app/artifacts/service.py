@@ -902,6 +902,17 @@ class ArtifactService:
                 "Save a new version instead.",
             )
 
+    def _lock_hub(self, organization_id: uuid.UUID) -> None:
+        """What MeteorHub shows stays as it is until the commit; before any other lock.
+
+        Every version it shows is in its own organization, so the others need not wait.
+        """
+        from app.hub.home import hub_home, lock_hub
+
+        home = hub_home(self.session)
+        if home is not None and home.id == organization_id:
+            lock_hub(self.session)
+
     def _refuse_shown_in_hub(self, artifacts: list[Artifact]) -> None:
         shown = self._shown_in_hub(artifacts)
         if shown:
@@ -971,6 +982,7 @@ class ArtifactService:
         """Replace the app page of a version. Its content and its Deploys stay as they are."""
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.update")
+        self._lock_hub(organization_id)
         artifact = self._require_artifact(organization_id, artifact_id)
         self._require_hub_page_access(actor, artifact)
         page = require_fit(page, artifact.kind, artifact.spec, hub=HUB_SLUG in artifact.metadata_)
@@ -1551,10 +1563,11 @@ class ArtifactService:
         """
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.delete")
-        artifact = self._require_artifact(organization_id, artifact_id)
         # Other versions made with a changed spec may still use the same object; the lock
         # keeps a new one from being made from this artifact until the delete commits.
+        self._lock_hub(organization_id)
         self.artifacts.lock_names(organization_id=organization_id)
+        artifact = self._require_artifact(organization_id, artifact_id)
         self._refuse_shown_in_hub([artifact])
         key = None if self.artifacts.others_share_content(artifact) else artifact.storage_key
         self.audit.record(
@@ -1596,6 +1609,7 @@ class ArtifactService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "artifact.delete")
         # Before anything is read, as in prune: no version can be added meanwhile.
+        self._lock_hub(organization_id)
         self.artifacts.lock_names(organization_id=organization_id)
         artifact = self._require_artifact(organization_id, artifact_id)
         versions = self._package_versions(artifact)
@@ -1719,6 +1733,7 @@ class ArtifactService:
         if not dry_run:
             # Before anything is read: uploads and publishing take this lock too, so the versions
             # and their published flags below are the committed ones and stay so until commit.
+            self._lock_hub(organization_id)
             self.artifacts.lock_names(organization_id=organization_id)
         artifact = self._require_artifact(organization_id, artifact_id)
         older = self._package_versions(artifact)[keep:]

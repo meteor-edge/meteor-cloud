@@ -182,7 +182,7 @@ class HubCatalog:
             if builtin is not None and version_key(builtin.app.version) >= version_key(row.version):
                 continue  # MeteorCloud ships this version or a newer one by now
             try:
-                app, folder = _cached(row)
+                app, folder = stored_app(row)
             except CatalogError:
                 continue  # checked on publish; unreadable now only after a format change
             if builtin is not None and (builtin.app.hidden or _bus_user(builtin.app) != _bus_user(app)):
@@ -209,7 +209,7 @@ class HubCatalog:
         return self.entries[slug].folder
 
 
-def _cached(row: HubPublishedApp) -> tuple[HubApp, Path]:
+def stored_app(row: HubPublishedApp) -> tuple[HubApp, Path]:
     """The row's app, unpacked once per process into a folder named by its checksum."""
     cache = _cache()
     assert row.checksum_sha256 is not None
