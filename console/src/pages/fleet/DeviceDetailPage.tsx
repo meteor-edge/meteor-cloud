@@ -252,9 +252,8 @@ export function DeviceDetailPage() {
     { id: "network", label: "Network" },
     { id: "mqtt", label: "MQTT" },
     ...(canShell || canLogs ? [{ id: "access" as const, label: "Access" }] : []),
-    ...(canManage || canUpdateAgent || canPower || canUsers || canWifi
-      ? [{ id: "settings" as const, label: "Settings" }]
-      : []),
+    // Everyone who can see the device can see Settings: it holds the Storage card.
+    { id: "settings", label: "Settings" },
   ];
 
   async function onSave() {
@@ -602,17 +601,6 @@ export function DeviceDetailPage() {
             onRefresh={() => void refresh()}
           />
           {token ? (
-            <DeviceStorageCard
-              token={token}
-              organizationId={organizationId}
-              deviceId={deviceId}
-              metrics={device.mqtt_metrics}
-              canFreeSpace={
-                canUpdateAgent && supportsAction(agentCapabilities(device), "free_space")
-              }
-            />
-          ) : null}
-          {token ? (
             <DeviceTelemetryCharts
               token={token}
               organizationId={organizationId}
@@ -757,6 +745,16 @@ export function DeviceDetailPage() {
           canPower={canPower}
           canUsers={canUsers}
           supportedActions={agentCapabilities(device).actions}
+        />
+      )}
+
+      {activeTab === "settings" && token && (
+        <DeviceStorageCard
+          token={token}
+          organizationId={organizationId}
+          deviceId={deviceId}
+          metrics={device.mqtt_metrics}
+          canFreeSpace={canUpdateAgent && supportsAction(agentCapabilities(device), "free_space")}
         />
       )}
 
