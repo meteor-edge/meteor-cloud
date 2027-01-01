@@ -147,7 +147,7 @@ type Device struct {
 	HeartbeatIntervalSeconds int    `json:"heartbeat_interval_seconds"`
 	// PublicID is the device's short public ID (k7m2x) from the heartbeat
 	// answer: its local name is meteor-<public id>.local.
-	PublicID string `json:"public_id,omitempty"`
+	PublicID string `json:"public_id"`
 
 	extra Object
 }

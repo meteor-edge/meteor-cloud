@@ -1,7 +1,13 @@
 import type { Artifact, ArtifactKind } from "@/api/fleet";
 
 /** Display order: what you deploy first; OS images last (flashed or updated, not deployed). */
-export const ARTIFACT_KINDS: ArtifactKind[] = ["docker", "docker_compose", "systemd", "os_update", "os_image"];
+export const ARTIFACT_KINDS: ArtifactKind[] = [
+  "docker",
+  "docker_compose",
+  "systemd",
+  "os_update",
+  "os_image",
+];
 
 /** Kinds made by uploading a file. Docker images come from registry pushes (or the API). */
 // Stacks are built in the stack builder, not uploaded.
@@ -10,16 +16,16 @@ export const UPLOAD_KINDS: ArtifactKind[] = ["systemd", "os_update", "os_image"]
 export const ARTIFACT_KIND_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Image",
   os_update: "OS update",
-  docker: "Docker image",
-  docker_compose: "Stack",
+  docker: "Container",
+  docker_compose: "Multi-container",
   systemd: "systemd",
 };
 
 export const ARTIFACT_KIND_SECTION_LABELS: Record<ArtifactKind, string> = {
   os_image: "OS Images",
   os_update: "OS updates",
-  docker: "Docker images",
-  docker_compose: "Stacks",
+  docker: "Containers",
+  docker_compose: "Multi-container",
   systemd: "systemd Units",
 };
 

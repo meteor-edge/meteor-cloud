@@ -36,7 +36,7 @@ export function DeviceLocalNamesPanel({ device }: DeviceLocalNamesPanelProps) {
         value={device.lan_dns_name}
         hint={
           device.lan_dns_name
-            ? "Public DNS name that answers with the device's LAN address, for sensors without .local support."
+            ? "Public DNS name for sensors without .local support. With the zone set up in DNS, it answers while the device is enabled, was seen lately and has a private LAN address."
             : "Off on this server (LAN_DNS_ZONE is not set)."
         }
       />

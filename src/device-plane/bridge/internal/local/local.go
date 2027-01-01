@@ -38,6 +38,8 @@ type Settings struct {
 	Password string
 	ClientID string
 	Filters  []string
+	// StateTopics are read again (their retained message) at every connect.
+	StateTopics []string
 	// SessionExpiry is how long the broker keeps the session and its queue while the bridge is away.
 	SessionExpiry time.Duration
 	// OnSessionEnd is called when a connection ends (for the bridge's redelivery filter).
@@ -197,7 +199,10 @@ func (r *Reader) session(ctx context.Context) (bool, error) {
 		}
 		return false, fmt.Errorf("connect: %w", err)
 	}
-	subs := make([]paho.SubscribeOptions, 0, len(r.s.Filters))
+	subs := make([]paho.SubscribeOptions, 0, len(r.s.StateTopics)+len(r.s.Filters))
+	for _, topic := range r.s.StateTopics {
+		subs = append(subs, paho.SubscribeOptions{Topic: topic, QoS: 1, RetainHandling: 0})
+	}
 	for _, f := range r.s.Filters {
 		// RetainHandling 1: retained messages only for a new subscription, not on
 		// every reconnect of the persistent session (they would be new readings).

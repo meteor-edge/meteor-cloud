@@ -155,13 +155,27 @@ func (s *Source) SetHeartbeat(seconds int) error {
 	if seconds <= 0 || s.device == nil || s.device.HeartbeatIntervalSeconds == seconds {
 		return nil
 	}
-	// Change a copy: if the write fails, the next answer tries again.
 	dev := *s.device
 	dev.HeartbeatIntervalSeconds = seconds
-	if err := dev.Save(s.files.p.DeviceFile(), config.Owner{}); err != nil {
-		return fmt.Errorf("identity: heartbeat interval: %w", err)
+	return s.saveDeviceLocked(&dev)
+}
+
+// saveDeviceLocked writes the changed copy dev and, only when that worked, uses it (the next
+// heartbeat answer tries again). Not when `meteorcli config` removed or replaced the identity
+// on disk meanwhile: that would bring the old device.json back.
+func (s *Source) saveDeviceLocked(dev *config.Device) error {
+	unlock, err := config.LockIdentity(s.files.p)
+	if err != nil {
+		return err
 	}
-	s.device = &dev
+	defer unlock()
+	if token, err := s.files.readSecret(s.files.p.DeviceTokenFile()); err != nil || token != s.token {
+		return err
+	}
+	if err := dev.Save(s.files.p.DeviceFile(), config.Owner{}); err != nil {
+		return fmt.Errorf("identity: %w", err)
+	}
+	s.device = dev
 	return nil
 }
 
@@ -176,19 +190,17 @@ func (s *Source) PublicID() string {
 }
 
 // SetPublicID stores the public ID a heartbeat answer carried, when it changed.
-func (s *Source) SetPublicID(id string) error {
+// token is the one the heartbeat used: an answer for an identity replaced
+// meanwhile is ignored.
+func (s *Source) SetPublicID(token, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id == "" || s.device == nil || s.device.PublicID == id {
+	if id == "" || s.device == nil || s.token != token || s.device.PublicID == id {
 		return nil
 	}
 	dev := *s.device
 	dev.PublicID = id
-	if err := dev.Save(s.files.p.DeviceFile(), config.Owner{}); err != nil {
-		return fmt.Errorf("identity: public id: %w", err)
-	}
-	s.device = &dev
-	return nil
+	return s.saveDeviceLocked(&dev)
 }
 
 // MQTT returns the broker settings, and false when there are none or the

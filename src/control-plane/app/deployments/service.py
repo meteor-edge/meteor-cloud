@@ -999,9 +999,8 @@ class DeploymentService:
         elif not deploy_ids:
             deployment.status = DeploymentStatus.COMPLETED.value
             deployment.provider_ref = None
-        self.session.commit()
-        self.session.refresh(deployment)
 
+        # In the same commit: an ordered Deploy always has its audit row, and never fails after it.
         self.audit.record(
             actor=actor,
             organization_id=organization_id,
@@ -1026,6 +1025,7 @@ class DeploymentService:
             },
         )
         self.session.commit()
+        self.session.refresh(deployment)
         DEPLOYMENTS_CREATED.labels(strategy=str(rollout.get("strategy") or "immediate")).inc()
         if deployment.status == DeploymentStatus.COMPLETED.value:
             DEPLOYMENTS_FINISHED.labels(status=DeploymentStatus.COMPLETED.value).inc()
@@ -1231,8 +1231,7 @@ class DeploymentService:
         spec: EndpointSpec,
         hostname: str,
     ) -> None:
-        membership = self._require_membership(organization_id, actor.id)
-        self.authz.require(membership, "endpoint.create")
+        # The endpoint service checks the permission, for the device's group.
         from app.endpoints.schemas import EndpointCreate
         from app.endpoints.service import EndpointService
 
@@ -1321,7 +1320,9 @@ class DeploymentService:
         membership = self._require_membership(organization_id, actor.id)
         self.authz.require(membership, "deployment.cancel")
         provider = self._provider_or_404()
-        deployment = self._require_deployment(organization_id, deployment_id)
+        self._require_deployment(organization_id, deployment_id)
+        deployment = self._lock_deployment(deployment_id)
+        assert deployment is not None
         if deployment.status not in _CANCELLABLE_STATUSES:
             raise ConflictError(
                 "deployment_not_cancellable",
@@ -1542,6 +1543,9 @@ class DeploymentService:
                             name=name[:255],
                             target=DeployTarget(device_ids=device_ids),
                             rollout=DeployRollout(strategy="immediate"),
+                            # The earlier one may differ in its passwords only, which the check
+                            # for an app that is already installed does not see.
+                            force=True,
                         ),
                         rollback_of_deployment_id=original.id,
                         restore=previous[key],
@@ -1668,29 +1672,53 @@ class DeploymentService:
     def _rollback_target(self, original: Deployment, row: DeploymentDevice) -> uuid.UUID | None:
         """The last earlier Deploy that worked on this device and installed something else.
 
-        A first install has none. Earlier attempts that failed on the device, were cancelled or timed
-        out there, or installed the very same version with the same settings are passed over: going back to them
-        restores nothing. An Uninstall ends the history: the device had no app after it.
+        A first install has none. Earlier attempts that failed on the device, were cancelled or timed out
+        there, or installed the very same version with the same settings and passwords are passed over: going
+        back to them restores nothing. One without a result (replaced before the device reported on it) is
+        taken only when it is what the device has, or when the device reported none as installed.
+        An Uninstall ends the history: the device had no app after it.
         """
         candidate = row.previous_deployment_id
+        any_worked = False
+        unreported: uuid.UUID | None = None
         seen: set[uuid.UUID] = {original.id}
         while candidate is not None and candidate not in seen and len(seen) <= _ROLLBACK_HISTORY_DEPTH:
             seen.add(candidate)
             previous = self.session.get(Deployment, candidate)
             if previous is None or previous.uninstalled_at is not None:
-                return None
+                break
             on_device = self.session.scalar(
                 select(DeploymentDevice).where(
                     DeploymentDevice.deployment_id == candidate, DeploymentDevice.device_id == row.device_id
                 )
             )
             # Older Deploys may have no row for the device (it was set some other way): trust them.
-            worked = on_device is None or on_device.status not in _NOT_INSTALLED_RESULTS
-            same = previous.artifact_id == original.artifact_id and (previous.spec or {}) == (original.spec or {})
-            if worked and not same:
-                return candidate
+            status = on_device.status if on_device is not None else DeploymentDeviceStatus.SUCCEEDED.value
+            failed = status in _NOT_INSTALLED_RESULTS
+            worked = status == DeploymentDeviceStatus.SUCCEEDED.value
+            if not worked and not failed:
+                software = self.software_rows.get_by_workload(
+                    device_id=row.device_id, workload_key=original.workload_key
+                )
+                worked = software is not None and software.installed_deployment_id == candidate
+            any_worked = any_worked or worked
+            if not failed and not self._installs_the_same(previous, original):
+                if worked:
+                    return candidate
+                unreported = unreported or candidate
             candidate = on_device.previous_deployment_id if on_device is not None else None
-        return None
+        return None if any_worked else unreported
+
+    def _installs_the_same(self, one: Deployment, other: Deployment) -> bool:
+        if one.artifact_id != other.artifact_id or (one.spec or {}) != (other.spec or {}):
+            return False
+        if not (one.spec or {}).get("secret_env"):
+            return True
+        secrets = DeploymentSecrets(self.session, _settings())
+        try:
+            return secrets.values(one.id) == secrets.values(other.id)
+        except AppError:  # Not readable any more, so not a Deploy to go back to either.
+            return True
 
     def _rollback_blocked(self, original: Deployment) -> AppError | None:
         """Why this Deploy cannot be rolled back now, or None."""
@@ -1765,11 +1793,12 @@ class DeploymentService:
         )
 
     def _lock_deployment(self, deployment_id: uuid.UUID) -> Deployment | None:
-        """Re-load the row with SELECT ... FOR UPDATE so concurrent ticks serialize."""
+        """Re-load the row locked, so concurrent ticks serialize. FOR NO KEY UPDATE: another
+        workload row may still come to point at this Deploy, or the two could deadlock."""
         return self.session.scalar(
             select(Deployment)
             .where(Deployment.id == deployment_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
 

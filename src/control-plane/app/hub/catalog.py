@@ -14,11 +14,13 @@ from __future__ import annotations
 import re
 import tomllib
 from functools import lru_cache
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from app.artifacts.app_page import is_plain_svg
 from app.artifacts.kinds import HealthCheck, StackService, docker_host_ports
 
 CATALOG_DIR = Path(__file__).parent / "catalog"
@@ -33,8 +35,9 @@ _DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
 _PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 # Values the platform fills in; form fields may not use the prefix.
 PLATFORM_PREFIX = "hub_"
+# The values render.platform_values gives.
+PLATFORM_VALUES = {"hub_passwd", "hub_acl", "hub_bridge_profiles"}
 ARCHITECTURES = ("amd64", "arm64", "armv7")
-MAX_ICON_BYTES = 50 * 1024
 
 
 class CatalogError(ValueError):
@@ -185,6 +188,8 @@ class HubService(StackService):
     platform_image: bool = False
     secret_env: list[str] = Field(default_factory=list)
     host_devices: list[HostDevice] = Field(default_factory=list, max_length=4)
+    # Left out of the stack, with its ports, unless these selects have these values.
+    show_if: dict[str, str] = Field(default_factory=dict)
 
 
 class Stack(_Strict):
@@ -222,7 +227,8 @@ class HubApp(_Strict):
     title: str = Field(min_length=2, max_length=80)
     summary: str = Field(min_length=10, max_length=200)
     categories: list[str] = Field(min_length=1)
-    version: str = Field(pattern=r"^[0-9][0-9A-Za-z.+_-]*-[0-9]+$")
+    # An install stores it with "+" and a 10 character hash, in 64 characters.
+    version: str = Field(pattern=r"^[0-9][0-9A-Za-z.+_-]*-[0-9]+$", max_length=50)
     maturity: Literal["stable", "beta"] = "beta"
     # Shown in the hub but installed only with another app (the broker, the bridge).
     hidden: bool = False
@@ -284,20 +290,54 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
     icon = folder / "icon.svg"
     if icon.is_file():
         data = icon.read_bytes()
-        if len(data) > MAX_ICON_BYTES or b"<svg" not in data[:2048] or b"<script" in data.lower():
+        if not is_plain_svg(data):
             problem("icon.svg must be an SVG under 50 KB without scripts")
     names = [field.name for field in app.form]
     if len(set(names)) != len(names):
         problem("form field names repeat")
     fields = {field.name: field for field in app.form}
-    for field in app.form:
-        for other, value in field.show_if.items():
+
+    def check_show_if(where: str, show_if: dict[str, str]) -> None:
+        for other, value in show_if.items():
             target = fields.get(other)
             if target is None or target.type != "select" or value not in {o.value for o in target.options}:
-                problem(f"{field.name}: show_if {other}={value} names no select option")
+                problem(f"{where}: show_if {other}={value} names no select option")
+
+    for field in app.form:
+        check_show_if(field.name, field.show_if)
+    try:
+        TopologicalSorter({field.name: field.show_if for field in app.form}).prepare()
+    except CycleError:
+        problem("show_if goes in a circle")
+
+    def check_placeholders(where: str, text: str, *, environment: bool = True) -> None:
+        if environment:
+            text = text.replace("$$", "")  # Compose's own way to write a plain "$"
+        for name in _PLACEHOLDER.findall(text):
+            if name.startswith(PLATFORM_PREFIX):
+                if name not in PLATFORM_VALUES:
+                    problem(f"{where}: ${{{name}}} is no platform value")
+                continue
+            if environment and not name.islower():
+                # Compose fills it from the Deploy secrets, and one that is not there is just empty.
+                if not any(name in service.secret_env for service in app.stack.services):
+                    problem(f"{where}: ${{{name}}} is in no service's secret_env")
+                continue
+            field = fields.get(name)
+            if field is None:
+                problem(f"{where}: ${{{name}}} is no form field")
+            elif field.type == "password":
+                problem(f"{where}: ${{{name}}} is a password; passwords are secrets, given by secret_env")
+
     services = {service.name: service for service in app.stack.services}
     secret_envs: set[str] = set()
+    if all(service.show_if for service in app.stack.services):
+        problem("at least one service must always be there")
     for service in app.stack.services:
+        check_show_if(service.name, service.show_if)
+        for other in service.depends_on:
+            if other in services and not services[other].show_if.items() <= service.show_if.items():
+                problem(f"{service.name}: depends on {other}, which is not always there with it (show_if)")
         if service.privileged:
             problem(f"{service.name}: privileged containers are not allowed in the hub")
         if service.platform_image:
@@ -316,6 +356,8 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
                 problem(
                     f"{service.name}: host device field {host_device.field} needs a string field with a ^/dev/ pattern"
                 )
+        for name, value in service.environment.items():
+            check_placeholders(f"{service.name}: {name}", value)
         for env in service.secret_env:
             secret_envs.add(env)
             if env in service.environment:
@@ -341,6 +383,8 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
             for binding in docker_host_ports({"ports": web_service.ports})
         ):
             problem(f"web.port {app.web.port} is not a device port that {app.web.service} publishes")
+        if web_service is not None and web_service.show_if:
+            problem(f"web.service {app.web.service} must always be there (it has a show_if)")
     if app.data is not None and "meteor-bridge" not in app.requires.apps:
         problem("data needs the meteor-bridge app in requires.apps")
     for entry in app.stack.bundle:
@@ -348,19 +392,9 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
         if not source.is_file() or folder.resolve() not in source.parents:
             problem(f"bundle {entry.path}: {entry.source} is not a file of the app")
             continue
-        for other, value in entry.show_if.items():
-            target = fields.get(other)
-            if target is None or target.type != "select" or value not in {o.value for o in target.options}:
-                problem(f"bundle {entry.path}: show_if {other}={value} names no select option")
+        check_show_if(f"bundle {entry.path}", entry.show_if)
         if entry.template:
-            for name in _PLACEHOLDER.findall(source.read_text(encoding="utf-8")):
-                if name.startswith(PLATFORM_PREFIX):
-                    continue
-                field = fields.get(name)
-                if field is None:
-                    problem(f"{entry.source}: ${{{name}}} is no form field")
-                elif field.type == "password":
-                    problem(f"{entry.source}: ${{{name}}} is a password; passwords are secrets, never file content")
+            check_placeholders(entry.source, source.read_text(encoding="utf-8"), environment=False)
     mounted = {mount.split(":", 1)[0].removeprefix("./") for s in app.stack.services for mount in s.files}
     for path in mounted:
         if path not in {entry.path for entry in app.stack.bundle}:
@@ -374,9 +408,11 @@ def check_app(app: HubApp, folder: Path) -> list[str]:
                     problem(f"variant {variant.key}: no service {variant.image.service}")
                 if not _DIGEST.fullmatch(variant.image.digest):
                     problem(f"variant {variant.key}: image needs a sha256 digest")
-            for service in variant.environment:
+            for service, environment in variant.environment.items():
                 if service not in services:
                     problem(f"variant {variant.key}: no service {service}")
+                for name, value in environment.items():
+                    check_placeholders(f"variant {variant.key}: {name}", value)
     return problems
 
 
@@ -401,6 +437,8 @@ def load(directory: Path = CATALOG_DIR) -> dict[str, HubApp]:
     folders: dict[str, Path] = {}
     for folder in sorted(path for path in directory.iterdir() if path.is_dir() and not path.name.startswith(".")):
         app = _read_app(folder)
+        if app.slug in apps:
+            raise CatalogError(f"{folder.name}: slug {app.slug} is also {folders[app.slug].name}'s")
         apps[app.slug] = app
         folders[app.slug] = folder
     problems = check_catalog(apps, folders)

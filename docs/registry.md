@@ -123,7 +123,7 @@ meteorcli stack push                           # builds both, pushes one multi-p
   one platform of an image locally.
 ## Images page
 
-Console → **Software → Artifacts → Docker images → Registry images** lists the organization's images with tags, digest, platforms, size,
+Console → **Software → Artifacts → Containers → Registry images** lists the organization's images with tags, digest, platforms, size,
 who pushed them, and the pull command. Owners and admins can delete a tag or a whole image. The same
 is in the API under `/api/v1/organizations/{id}/registry/images`.
 
@@ -230,7 +230,7 @@ Stacks can use registry images too: see
 | For | A person's laptop | CI |
 | Acts as | That member, with their **current** role | The organization |
 | Who creates it | Members with `image.read` (`image.push` for push) | Owners and admins |
-| Stops working | Revoked, expired, member removed or account disabled | Revoked or expired |
+| Stops working | Revoked, expired, member removed (unless they are a [platform admin](authorization/rbac.md#platform-admins-whole-installation)) or account disabled | Revoked or expired |
 | Limit to a path | No | Optional: `ci` allows `ci` and `ci/*` |
 
 A client that already has an access token keeps its access until that expires (5 minutes by
@@ -252,18 +252,22 @@ Permissions: `image.read` (every role), `image.push` (owner, admin, developer), 
 
 It needs a host name, normally `registry.<domain>` ([DNS](dns.md); the `*` record covers it), and HTTPS.
 
-**AWS (`make aws-up`)**: on when `platform.domain` (HTTPS) or an `https://` `platform.public_url` is set.
+**AWS (`make aws-up`)**: on with `cloud_app` when the platform has HTTPS and the registry a host name:
+`platform.domain` gives both (unless `network.allow_https` is false). With only an `https://`
+`platform.public_url`, set `services.registry.public_host` too.
 `services.registry.enabled: false` in `installation.yaml` turns it off.
 
 **Ansible / `make up`**: on when `platform_domain` is set and `platform_public_url` is `https://` (what
-`make up PLATFORM_DOMAIN=…` does). `registry_enabled: false` turns it off; set `registry_public_host` when
-your own proxy ends TLS. Run the install again after a change.
+`make up PLATFORM_DOMAIN=…` does). `registry_enabled: false` turns it off. When your own proxy ends TLS
+and `platform_domain` is empty, set `registry_enabled: true`, `registry_public_host` and an `https://`
+`platform_public_url`. Run the install again after a change.
 
-**Helm**: on once `registry.host` is set (with `ingress.enabled` and `config.publicUrl`);
+**Helm**: on once `registry.host` is set (with `ingress.enabled` and `config.publicUrl`). Serve both over
+HTTPS (`registry.ingress.tls`, or TLS at the ingress controller): logins go over them.
 `registry.enabled: false` turns it off.
 
 **Compose** (`make dev`): `.env.example` has `registry` in `COMPOSE_PROFILES` and the laptop values below
-(`localhost:5001`). Remove both to turn it off. The variables:
+(`localhost:5001`). To turn it off, run `make stop`, remove both and start again. The variables:
 
 | Variable | Example | Meaning |
 | --- | --- | --- |
@@ -278,7 +282,7 @@ your own proxy ends TLS. Run the install again after a change.
 | `REGISTRY_TOKEN_TTL_SECONDS` | `300` | Lifetime of access tokens |
 | `REGISTRY_TOKEN_RATE_LIMIT_REQUESTS` | `600` | Token requests per source IP per minute |
 
-On a laptop use `REGISTRY_PUBLIC_HOST=localhost:5001` and
+On a laptop use `REGISTRY_PUBLIC_HOST=localhost:5001`, `REGISTRY_PORT=5001` and
 `REGISTRY_TOKEN_REALM=http://localhost:8000/api/v1/registry/token`; Docker accepts plain HTTP on
 `localhost` only. A registry on a private address (such as `192.168.1.20:5000`) needs that address
 in Docker's `insecure-registries`. `meteorcli stack push` builds in BuildKit, which does not read
@@ -327,8 +331,8 @@ not count. Settings → Registry shows the usage.
 
 **Garbage collection:** deleting an image or a tag frees no storage by itself. On Compose, run
 `scripts/registry-gc.sh` from `deploy/compose` (`--dry-run` first); the registry is stopped meanwhile.
-Images that an artifact version or a Deploy uses are kept by hidden `meteorcloud-pin-…` tags, so
-rollbacks keep working after a tag moved or was deleted. To free an image, delete its tags **and** its
+Images that an artifact version or a Deploy uses are kept by hidden `meteorcloud-pin-…` tags (a `hub/`
+image: while any organization uses it), so rollbacks keep working after a tag moved or was deleted. To free an image, delete its tags **and** its
 artifact versions; the next comparison removes the pin. On Kubernetes, run
 `kubectl exec deploy/<release>-backend -c backend -- python -m app.cli registry-reconcile`, make sure
 nobody pushes, and run `registry garbage-collect --delete-untagged /etc/distribution/config.yml` in the

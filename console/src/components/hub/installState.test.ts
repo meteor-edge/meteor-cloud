@@ -35,6 +35,8 @@ describe("installState", () => {
     [{ sync_status: "pending", device_online: false }, "Waiting for the device"],
     [{ sync_status: "in_sync", health: "healthy", device_online: false }, "Running"],
     [{ sync_status: "in_sync", health: "unknown", stopped_by_user: true }, "Stopped"],
+    [{ sync_status: "pending", stopped_by_user: true }, "Queued"],
+    [{ sync_status: "uninstalling", stopped_by_user: true }, "Removing"],
   ])("%j is %s", (item, label) => {
     expect(state(item).label).toBe(label);
   });

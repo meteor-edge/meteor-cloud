@@ -1,4 +1,4 @@
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
@@ -29,6 +29,10 @@ type Props = {
   installed?: HubInstalledDetail;
   onClose: () => void;
 };
+
+/** The request was lost: the server may have ordered the install all the same. */
+const NO_ANSWER =
+  "No answer from the server. Look under “On your devices” on the MeteorHub page before you try again.";
 
 /** What one device's install gave: its steps, or why it failed. */
 type Outcome = { target: HubTarget; install?: HubInstall; error?: string };
@@ -62,7 +66,7 @@ function Steps({
                 Installing
               </Link>
             ) : (
-              <span className="text-muted-foreground">Already on the device</span>
+              <span className="text-muted-foreground">Already installed or installing</span>
             )}
           </li>
         ))}
@@ -72,6 +76,11 @@ function Steps({
           {warning}
         </p>
       ))}
+      {install.url && (
+        <p className="break-all text-sm">
+          Web address, once the app runs: <span className="font-medium">{install.url}</span>
+        </p>
+      )}
     </>
   );
 }
@@ -80,11 +89,14 @@ function Result({
   organizationId,
   outcomes,
   titles,
+  onRetry,
   onClose,
 }: {
   organizationId: string;
   outcomes: Outcome[];
   titles: Record<string, string>;
+  /** Back to the filled-in form, for the devices that did not accept. */
+  onRetry: (targets: HubTarget[]) => void;
   onClose: () => void;
 }) {
   const failed = outcomes.filter((outcome) => outcome.error);
@@ -102,8 +114,8 @@ function Result({
   return (
     <div className="space-y-4">
       <p className="text-sm">
-        {outcomes.length - failed.length} of {outcomes.length} devices are installing the app.
-        {failed.length > 0 ? " The others refused; the reason is under each." : ""}
+        {outcomes.length - failed.length} of {outcomes.length} devices accepted the install.
+        {failed.length > 0 ? " What happened is under each of the others." : ""}
       </p>
       <ul className="space-y-3">
         {outcomes.map((outcome) => (
@@ -119,7 +131,14 @@ function Result({
           </li>
         ))}
       </ul>
-      <Button onClick={onClose}>Done</Button>
+      <div className="flex gap-2">
+        <Button onClick={onClose}>Done</Button>
+        {failed.length > 0 && (
+          <Button variant="secondary" onClick={() => onRetry(failed.map(({ target }) => target))}>
+            Try the {failed.length === 1 ? "other one" : `other ${failed.length}`} again
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -147,6 +166,9 @@ export function HubInstallSheet({
   const [web, setWeb] = useState(() =>
     installed ? Boolean(installed.url) : Boolean(app.web && !app.web.default_off),
   );
+  const [webChosen, setWebChosen] = useState(false);
+  // Devices without a working address that the user wants one on.
+  const [turnedOn, setTurnedOn] = useState<string[]>([]);
   // Only the name part of the address; null until the user types (then the server's default).
   const [name, setName] = useState<string | null>(null);
 
@@ -173,11 +195,19 @@ export function HubInstallSheet({
 
   // Set at once on the first click, before isPending re-renders: a double click sends one install.
   const sending = useRef(false);
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
   const mutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>): Promise<Outcome[]> => {
       const outcomes: Outcome[] = [];
       // One device after another: each install checks its own device and orders its own Deploys.
       for (const device of ready) {
+        if (closed.current) break; // Closed: no more devices, their results would not be seen.
         const target = { id: device.device_id, name: device.device_name };
         try {
           const install = await installHubApp(
@@ -186,24 +216,27 @@ export function HubInstallSheet({
             app.slug,
             device.device_id,
             payload,
-            app.web ? { enabled: web, name: web && name !== null ? name : undefined } : undefined,
+            // A ticked box nobody touched is left to the server: it keeps an address that is
+            // on, gives a new app its default one, and never turns one back on.
+            app.web && (webChosen || !web || name?.trim() || turnedOn.includes(device.device_id))
+              ? { enabled: web, name: web && name !== null ? name : undefined }
+              : undefined,
           );
           outcomes.push({ target, install });
         } catch (error) {
           if (ready.length === 1) throw error;
           outcomes.push({
             target,
-            error: error instanceof ApiError ? error.message : "The install failed.",
+            error: error instanceof ApiError ? error.message : NO_ANSWER,
           });
         }
       }
       return outcomes;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
-    },
     onSettled: () => {
       sending.current = false;
+      // After an error too: some steps may be ordered already.
+      void queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] });
     },
   });
 
@@ -229,12 +262,15 @@ export function HubInstallSheet({
     (mutation.error instanceof ApiError
       ? mutation.error.message
       : mutation.error
-        ? "The install failed."
+        ? NO_ANSWER
         : null);
   const needed = app.requires_apps.map((slug) => titles[slug] ?? slug);
   const publicId = suggestion.data?.device_public_id;
-  // The device already runs the app: left empty, its current address stays.
-  const keeping = Boolean(installed?.url) || (single !== null && reinstalled.length > 0);
+  const off = ready.filter((device) => device.web_address_off);
+  const staysOff =
+    webChosen || name?.trim() ? [] : off.filter((device) => !turnedOn.includes(device.device_id));
+  // A device already has the app or an address for it: left empty, that address stays.
+  const keeping = Boolean(installed?.url) || reinstalled.length > 0 || off.length > 0;
   const shownName = name ?? (keeping ? "" : (suggestion.data?.name ?? app.slug));
   const suffix = `-${single && publicId ? publicId : "<device ID>"}.${suggestion.data?.apps_domain ?? "…"}`;
   const deviceTitle = installed?.device_name ?? (single ? nameOfDevice(single) : "");
@@ -261,6 +297,11 @@ export function HubInstallSheet({
             organizationId={organizationId}
             outcomes={mutation.data}
             titles={titles}
+            onRetry={(devices) => {
+              setTargets(devices);
+              mutation.reset();
+              void queryClient.invalidateQueries({ queryKey: ["hub-preview", organizationId] });
+            }}
             onClose={onClose}
           />
         ) : (
@@ -272,6 +313,15 @@ export function HubInstallSheet({
                 selected={targets}
                 onChange={setTargets}
               />
+            )}
+            {installed?.sync_status === "rolled_back" && (
+              <p
+                role="alert"
+                className="rounded-md bg-ember px-2 py-1 text-sm font-medium text-midnight"
+              >
+                These settings did not start, so {installed.device_name} still runs the app with the
+                earlier ones.
+              </p>
             )}
             {fit.isError && (
               <div
@@ -320,8 +370,8 @@ export function HubInstallSheet({
             {!installed &&
               reinstalled.map((device) => (
                 <p key={device.device_id} className="text-sm text-muted-foreground">
-                  {device.device_name} runs version {device.installed_version}. Installing again
-                  replaces its settings.
+                  {device.device_name} already has version {device.installed_version}. Installing
+                  again replaces its settings.
                 </p>
               ))}
             {needed.length > 0 && !installed && (
@@ -338,7 +388,10 @@ export function HubInstallSheet({
                   <input
                     type="checkbox"
                     checked={web}
-                    onChange={(event) => setWeb(event.target.checked)}
+                    onChange={(event) => {
+                      setWeb(event.target.checked);
+                      setWebChosen(true);
+                    }}
                   />
                   Give it a web address
                 </label>
@@ -351,6 +404,25 @@ export function HubInstallSheet({
                     ? " The current address stays; remove it on the Endpoints page."
                     : ""}
                 </p>
+                {web && staysOff.length > 0 && (
+                  <p
+                    className="text-xs"
+                    title={staysOff.map((device) => device.device_name).join(", ")}
+                  >
+                    No address now on{" "}
+                    {staysOff.length > 3
+                      ? `${staysOff.length} devices`
+                      : staysOff.map((device) => device.device_name).join(", ")}
+                    , and it stays that way.{" "}
+                    <button
+                      type="button"
+                      className="text-primary underline"
+                      onClick={() => setTurnedOn(off.map((device) => device.device_id))}
+                    >
+                      Turn it on
+                    </button>
+                  </p>
+                )}
                 {web && (
                   <div className="space-y-1">
                     <Label htmlFor="hub-web-name">Address</Label>
@@ -360,15 +432,18 @@ export function HubInstallSheet({
                         id="hub-web-name"
                         className="max-w-56"
                         value={shownName}
-                        placeholder={keeping ? "Unchanged" : undefined}
+                        placeholder={keeping ? (single ? "Unchanged" : "Automatic") : undefined}
                         onChange={(event) => setName(event.target.value)}
                       />
                       <span className="break-all text-muted-foreground">{suffix}</span>
                     </div>
                     <p className="text-xs text-muted-foreground">
                       Type only the name.{" "}
-                      {keeping
+                      {keeping && single
                         ? `Left empty, it keeps ${installed?.url ?? "its current address"}. `
+                        : ""}
+                      {keeping && !single
+                        ? `Left empty, a device keeps the address it has, and a new one starts with ${app.slug}. `
                         : ""}
                       {targets.length > 1 ? "Each device adds its own ID. " : ""}
                       The address forwards to port {app.web.port} on the device, through its tunnel:
@@ -406,6 +481,11 @@ export function HubInstallSheet({
             </div>
             {deviceTitle && !installed && ready.length === 1 && (
               <p className="text-xs text-muted-foreground">Installs on {deviceTitle}.</p>
+            )}
+            {mutation.isPending && ready.length > 1 && (
+              <p className="text-xs text-muted-foreground">
+                One device after another. Closing this stops before the next one.
+              </p>
             )}
           </form>
         )}

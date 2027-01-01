@@ -12,7 +12,7 @@ Home and building automation on the device: dashboards, automations, scenes and 
 
 Open the app's web page from Installed apps (give it a web address when you install it) and sign in as `admin` with the password from the install form. MeteorHub creates this owner account before the web page opens, so nobody on the device's network can claim it first. Home Assistant then asks for the rest of its setup: home location, units and analytics.
 
-Changing the password in the app's settings in MeteorHub changes it in Home Assistant and signs out every session of `admin`. A password changed on Home Assistant's own page is kept until you change the one in MeteorHub.
+Changing the password in the app's settings in MeteorHub changes it in Home Assistant and signs out every session of `admin`. A password changed on Home Assistant's own page is kept until you change the one in MeteorHub. If you rename the account `admin`, MeteorHub no longer changes its password; the app's log says so.
 
 ## What is tested
 
@@ -28,4 +28,4 @@ Changing the password in the app's settings in MeteorHub changes it in Home Assi
 - Port 8123 of the device must be free.
 - The web address reaches Home Assistant through a proxy, so at each start MeteorHub turns on `use_x_forwarded_for` and trusts private addresses (`trusted_proxies`) in Home Assistant's web settings (`.storage/http`), unless they are set already. Home Assistant no longer reads them from `configuration.yaml`. If you change them on its page, keep those two settings.
 - USB sticks for Zigbee or Z-Wave belong to the Zigbee2MQTT and Z-Wave JS UI apps, not to Home Assistant here.
-- Its configuration, history and integrations stay in the app's data on the device. Uninstalling with data deleted removes them.
+- Its configuration, history and integrations stay in the app's data on the device. Uninstalling with data deleted removes them. They hold its login for the local broker too, so treat a copy as a secret.

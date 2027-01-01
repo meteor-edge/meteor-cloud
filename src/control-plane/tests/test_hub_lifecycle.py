@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 import app.hub.catalog as hub_catalog
@@ -21,6 +23,8 @@ from app.deployments.models import Deployment, DeploymentDevice
 from app.deployments.secrets import DeploymentSecrets
 from app.deployments.service import DeploymentService
 from app.deployments.software_models import DeviceSoftware
+from app.deployments.software_schemas import SoftwareReportItem
+from app.deployments.software_service import DeviceSoftwareService
 from app.device_actions.models import DeviceAction
 from app.devices.models import Device
 from app.tenancy.models import OrganizationRole
@@ -136,6 +140,32 @@ def test_update_installs_the_new_version_with_the_same_settings(
     assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_settings_needed")
 
 
+def test_an_update_keeps_the_defaults_it_was_installed_with(
+    client: TestClient, db_session: Session, org, test_catalog
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    reading = {"tag": "level", "address": 1}
+    values = {"device_name": "Tank", "modbus_host": "plc", "registers": [reading]}
+    assert _install(client, organization, headers, device, values).status_code == 201
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}")
+    before = client.get(url, headers=headers).json()["values"]
+    port = next(f for f in hub_catalog.catalog()[GATEWAY].form if f.name == "modbus_port").default
+    assert before["modbus_port"] == port and before["registers"][0].items() > reading.items()
+
+    shipped = hub_catalog.catalog()[GATEWAY].version
+    test_catalog(f'version = "{shipped}"', 'version = "9.9.9-1"')
+    test_catalog(f"default = {port}", "default = 1502")
+    # A column that is gone is no new setting to ask for.
+    divider = '  { name = "divider", label = "Divide by", type = "number", min = 0.000001, default = 1 },\n'
+    test_catalog(divider, "")
+    test_catalog(", divider = 10 }", " }")
+    del before["registers"][0]["divider"]
+    assert client.post(f"{url}/update", headers=headers).status_code == 201
+    after = client.get(url, headers=headers).json()
+    assert after["version"] == "9.9.9-1" and after["values"] == before
+
+
 @pytest.mark.deploys_running
 def test_uninstall_removes_the_broker_and_bridge_only_when_unused(
     client: TestClient,
@@ -156,6 +186,9 @@ def test_uninstall_removes_the_broker_and_bridge_only_when_unused(
     removed = client.post(url, headers=headers, json={})
     assert removed.status_code == 202, removed.text
     assert removed.json()["removed"] == [GATEWAY, "meteor-bridge", "mosquitto"]
+    # The device gets the orders in that order.
+    orders = db_session.scalars(select(DeviceAction.workload_key).order_by(DeviceAction.created_at)).all()
+    assert orders == ["hub-thingsboard-gateway", "hub-meteor-bridge", "hub-mosquitto"]
     rows = db_session.scalars(select(DeviceSoftware).where(DeviceSoftware.device_id == device.id)).all()
     assert {row.sync_status for row in rows} == {"uninstalling"}
     assert client.get(_url(organization, "/installed"), headers=headers).json() == []
@@ -186,6 +219,13 @@ def test_uninstall_keeps_what_another_app_needs(
     second = _install(client, organization, headers, device, slug="second-gateway")
     assert second.status_code == 201, second.text
 
+    # A newer version that needs no bridge says nothing about the version that runs.
+    needs = 'apps = ["mosquitto", "meteor-bridge"]'
+    assert needs in text
+    text = text.replace(needs, 'apps = ["mosquitto"]', 1)
+    manifest.write_text("".join(line for line in text.splitlines(True) if not line.startswith("data = ")))
+    hub_catalog.catalog.cache_clear()
+
     _finish(db_session)
     url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/uninstall")
     removed = client.post(url, headers=headers, json={})
@@ -193,6 +233,53 @@ def test_uninstall_keeps_what_another_app_needs(
     assert removed.json()["removed"] == [GATEWAY]
     left = {item["app"] for item in client.get(_url(organization, "/installed"), headers=headers).json()}
     assert left == {"second-gateway", "meteor-bridge", "mosquitto"}
+
+    # This version needs no bridge. One that is being installed is for an app to come: the broker stays for it.
+    again = _install(client, organization, headers, device, slug="second-gateway")
+    assert again.status_code == 201, again.text
+    _finish(db_session)
+    bridge = db_session.get(Deployment, _software(db_session, device, "hub-meteor-bridge").desired_deployment_id)
+    bridge.status = "in_progress"
+    db_session.commit()
+    url = _url(organization, f"/devices/{device.id}/apps/second-gateway/uninstall")
+    removed = client.post(url, headers=headers, json={})
+    assert removed.status_code == 202, removed.text
+    assert removed.json()["removed"] == ["second-gateway"]
+
+
+@pytest.mark.parametrize("gone", ["hub-mosquitto", "hub-thingsboard-gateway"])
+def test_an_install_notices_an_uninstall_that_came_between(
+    client: TestClient, db_session: Session, org, test_catalog, monkeypatch: pytest.MonkeyPatch, gone: str
+) -> None:
+    """Each Deploy of an install commits, so an uninstall can take the broker, or the app, before it is ordered."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    if gone != "hub-mosquitto":
+        assert _install(client, organization, headers, device).status_code == 201
+        _finish(db_session)
+        bridge = _software(db_session, device, "hub-meteor-bridge")
+        bridge.sync_status, bridge.health = "in_sync", "unhealthy"  # So it is deployed again.
+        db_session.commit()
+    real = DeploymentService.create_deployment
+
+    def broker_goes(self, **kwargs):
+        result = real(self, **kwargs)
+        if "MeteorCloud Bridge" in kwargs["payload"].name:
+            # In a session of its own, as another request has.
+            with Session(db_session.get_bind()) as other:
+                row = _software(other, device, gone)
+                row.desired_deployment_id, row.sync_status = None, "uninstalling"
+                other.commit()
+        return result
+
+    monkeypatch.setattr(DeploymentService, "create_deployment", broker_goes)
+    refused = _install(client, organization, headers, device)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "hub_install_in_progress")
+    db_session.expire_all()
+    row = _software(db_session, device)
+    assert row is None or row.desired_deployment_id is None
+    monkeypatch.setattr(DeploymentService, "create_deployment", real)
+    assert _install(client, organization, headers, device).status_code == 201
 
 
 def test_only_owners_and_admins_uninstall(client: TestClient, db_session: Session, org, test_catalog) -> None:
@@ -365,6 +452,149 @@ def test_roll_back_to_the_version_before(
     # The passwords the old version had come back with it.
     assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"
     assert "hub.rollback" in [e.action for e in db_session.scalars(select(AuditEvent))]
+
+
+def _reported(db_session: Session, device, status: str) -> str:
+    """The device reported on the gateway's newest Deploy; its id."""
+    _finish(db_session)
+    row = _software(db_session, device)
+    db_session.scalar(
+        select(DeploymentDevice).where(
+            DeploymentDevice.deployment_id == row.desired_deployment_id, DeploymentDevice.device_id == device.id
+        )
+    ).status = status
+    row.sync_status = "in_sync" if status == "succeeded" else "failed"
+    if status == "succeeded":
+        row.installed_deployment_id = row.desired_deployment_id
+    db_session.commit()
+    return str(row.desired_deployment_id)
+
+
+def test_roll_back_goes_to_what_the_device_ran(client: TestClient, db_session: Session, org, test_catalog) -> None:
+    """A changed password counts as an earlier state; a Deploy the device never got to does not."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/rollback")
+
+    def shown() -> dict:
+        items = client.get(_url(organization, "/installed"), headers=headers).json()
+        return next(item for item in items if item["app"] == GATEWAY)
+
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-1"}).status_code == 201
+    _reported(db_session, device, "succeeded")
+    # Replaced before the device got to it.
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-2"}).status_code == 201
+    _finish(db_session)
+    seen = shown()["deployment_id"]
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-3"}).status_code == 201
+    _reported(db_session, device, "failed")
+    # Not "went back": the device only said that it failed.
+    assert shown()["running_version"] is None and shown()["previous_version"] == shown()["version"]
+
+    stale = client.post(url, headers=headers, json={"deployment_id": seen})
+    assert (stale.status_code, stale.json()["error"]["code"]) == (409, "hub_app_changed")
+    done = client.post(url, headers=headers, json={"deployment_id": shown()["deployment_id"]})
+    assert done.status_code == 201, done.text
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"
+
+    # It runs k-1 again, as before k-2 and k-3: nothing else ever worked here.
+    _reported(db_session, device, "succeeded")
+    assert shown()["previous_version"] is None
+    # A healthy device goes back too when only the password differs.
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-4"}).status_code == 201
+    _reported(db_session, device, "succeeded")
+    _software(db_session, device).health = "healthy"
+    db_session.commit()
+    healthy = client.post(url, headers=headers)
+    assert healthy.status_code == 201, healthy.text
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"
+
+
+def test_roll_back_to_a_version_that_was_replaced_while_it_was_installed(
+    client: TestClient, db_session: Session, org, test_catalog
+) -> None:
+    """The device finished it after the next one was ordered: it runs it, but its Deploy has no result."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    for key, status in (("k-1", "succeeded"), ("k-2", "updating"), ("k-3", "failed")):
+        assert _install(client, organization, headers, device, {**SAMPLE, "api_key": key}).status_code == 201
+        deployment = _reported(db_session, device, status)
+        if key == "k-2":
+            _software(db_session, device).installed_deployment_id = _software(db_session, device).desired_deployment_id
+            db_session.commit()
+    done = client.post(
+        _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/rollback"),
+        headers=headers,
+        json={"deployment_id": deployment},
+    )
+    assert done.status_code == 201, done.text
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-2"
+
+
+def test_roll_back_waits_for_an_uninstall_from_the_deployments_page(
+    client: TestClient, db_session: Session, org, test_catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An uninstall locks the Deploy, then the device's row: a rollback must not hold the row by then."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    for key in ("k-1", "k-2"):
+        assert _install(client, organization, headers, device, {**SAMPLE, "api_key": key}).status_code == 201
+        _reported(db_session, device, "succeeded")
+    real = DeploymentService._lock_deployment
+
+    def uninstall_first(self, deployment_id):
+        with Session(db_session.get_bind()) as other:
+            other.execute(text("SET lock_timeout = '2s'"))
+            assert real(DeploymentService(other), deployment_id) is not None
+            rows = DeploymentService(other).software_rows
+            row = rows.get_by_workload(device_id=device.id, workload_key="hub-thingsboard-gateway", for_update=True)
+            row.desired_deployment_id, row.sync_status = None, "uninstalling"
+            other.commit()
+        return real(self, deployment_id)
+
+    monkeypatch.setattr(DeploymentService, "_lock_deployment", uninstall_first)
+    refused = client.post(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}/rollback"), headers=headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "hub_app_changed")
+    db_session.expire_all()
+    assert _software(db_session, device).desired_deployment_id is None
+
+
+@pytest.mark.deploys_running
+def test_a_report_waits_for_a_cancel(client: TestClient, db_session: Session, org, test_catalog) -> None:
+    """A cancel locks the Deploy, then the device's row: a report must not hold the row by then."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    workload = "hub-thingsboard-gateway"
+    report = SoftwareReportItem(workload_key=workload, sync_status="updating", health="unknown", progress_percent=40)
+    engine, organization_id, device_id = db_session.get_bind(), organization.id, device.id
+    deployment_id = _software(db_session, device).desired_deployment_id
+    db_session.commit()
+
+    def send() -> None:
+        with Session(engine) as session:
+            DeviceSoftwareService(session).apply_software_reports(
+                organization_id=organization_id, device_id=device_id, reports=[report]
+            )
+
+    with ThreadPoolExecutor(max_workers=1) as pool, Session(engine) as cancel:
+        cancel.execute(text("SET LOCAL lock_timeout = '2s'"))
+        service = DeploymentService(cancel)
+        assert service._lock_deployment(deployment_id) is not None
+        with Session(engine) as other:  # a foreign key to the Deploy, as an install writes
+            other.execute(text("SELECT id FROM deployments FOR KEY SHARE NOWAIT"))
+        sent = pool.submit(send)
+        blocked = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+        for _ in range(100):
+            if cancel.scalar(blocked):
+                break
+            time.sleep(0.05)
+        assert cancel.scalar(blocked)
+        assert service.software_rows.get_by_workload(device_id=device_id, workload_key=workload, for_update=True)
+        cancel.commit()
+        sent.result(timeout=10)
+    db_session.expire_all()
+    assert _software(db_session, device).progress_percent == 40
 
 
 def test_roll_back_needs_install_rights(client: TestClient, db_session: Session, org, test_catalog) -> None:

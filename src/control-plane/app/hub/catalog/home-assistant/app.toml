@@ -3,7 +3,7 @@ slug = "home-assistant"
 title = "Home Assistant"
 summary = "Home and building automation on the device: dashboards, automations and thousands of integrations."
 categories = ["automation", "home"]
-version = "2026.12.3-4"
+version = "2026.12.3-5"
 maturity = "beta"
 license = { spdx = "Apache-2.0", file = "LICENSE.md" }
 homepage = "https://www.home-assistant.io/"
@@ -17,7 +17,7 @@ upstream = { registry = "docker.io", repository = "homeassistant/home-assistant"
 [[form]]
 name = "web_password"
 label = "Owner password"
-help = "For the owner account admin on Home Assistant's web page. Changing it here changes it there. 8 to 72 characters."
+help = "For the owner account admin on Home Assistant's web page. Changing it here changes it there. 8 to 72 characters (accents and emoji count for more)."
 type = "password"
 required = true
 pattern = "^.{8,}$"

@@ -1,6 +1,6 @@
 // Command lan-dns is the authoritative DNS server of the devices' LAN lookup
 // names (<public id>.<LAN_DNS_ZONE> -> the device's private LAN address). See
-// docs/fleet/local-names.md. The zone comes from the control plane; this
+// docs/fleet/connectivity.md. The zone comes from the control plane; this
 // server only needs the internal token to read it.
 package main
 
@@ -43,6 +43,7 @@ func run() error {
 	ns := e.List("LAN_DNS_NAMESERVERS", nil)
 	perSecond := e.Int("LAN_DNS_RATE_PER_SOURCE", 50)
 	maxTCP := e.Int("LAN_DNS_MAX_TCP", 256)
+	maxStale := e.Duration("LAN_DNS_MAX_STALE", time.Hour)
 	if e.Err != nil {
 		return e.Err
 	}
@@ -52,10 +53,13 @@ func run() error {
 	if ttl < time.Second || ttl > time.Hour {
 		return errors.New("LAN_DNS_TTL must be between 1s and 1h")
 	}
+	if maxStale < 2*interval {
+		return errors.New("LAN_DNS_MAX_STALE must be at least twice LAN_DNS_INTERVAL")
+	}
 
 	ctx, stop := service.SignalContext()
 	defer stop()
-	srv := &landns.Server{NS: ns, TTL: uint32(ttl.Seconds()), MaxTCP: maxTCP,
+	srv := &landns.Server{NS: ns, TTL: uint32(ttl.Seconds()), MaxTCP: maxTCP, MaxStale: maxStale,
 		Limit: &landns.Limiter{PerSecond: float64(perSecond), Burst: 2 * perSecond, MaxSources: 100_000}}
 	src := &landns.HTTPSource{URL: controlPlane, Token: token, Client: &http.Client{Timeout: 30 * time.Second}}
 	go landns.Sync(ctx, srv, src, interval, log)

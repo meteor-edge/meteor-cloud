@@ -362,6 +362,25 @@ func TestHealthGateFailsAfterApplyAndRollbackFails(t *testing.T) {
 	}
 }
 
+func TestARefusedTokenIsNotUsedDuringTheHealthGate(t *testing.T) {
+	e := newEnv(t)
+	e.cp.On("POST", "/api/v1/agent/heartbeat", fakecp.OK(map[string]any{"device_id": agenttest.DeviceID, "status": "online",
+		"heartbeat_interval_seconds": 60}), fakecp.Fail(401, "invalid_token"))
+	gate := map[string]any{"timeout_seconds": 6, "stable_seconds": 2}
+	e.desire(dockerItem(rel1, "1.0", 1, map[string]any{"image": "demo:1", "health_check": gate}))
+	if got := e.cycle(); len(got) != 0 {
+		t.Fatalf("reports %v", got)
+	}
+	// Refused when it said that it verifies: it does not also say that the app is healthy.
+	if got, want := e.phases(), []string{"1 installing/unknown", "1 verifying/unknown"}; !slices.Equal(got, want) {
+		t.Errorf("phases %v, want %v", got, want)
+	}
+	// The app runs: the device has to know it, to uninstall it later.
+	if known, err := e.m.applied.load(); err != nil || known["demo-app"].ReleaseID != rel1 {
+		t.Errorf("recorded %v %v", known, err)
+	}
+}
+
 func TestNoRollbackWhenTheGateSaysSo(t *testing.T) {
 	e := newEnv(t)
 	gate := map[string]any{"timeout_seconds": 2, "rollback": false}

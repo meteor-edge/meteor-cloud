@@ -11,6 +11,7 @@ import { HealthPage } from "@/pages/HealthPage";
 import { LandingPage } from "@/pages/LandingPage";
 import { ArtifactsPage } from "@/pages/artifacts/ArtifactsPage";
 import { ArtifactVersionsPage } from "@/pages/artifacts/ArtifactVersionsPage";
+import { NewAppPage } from "@/pages/artifacts/NewAppPage";
 import { StackBuilderPage } from "@/pages/artifacts/StackBuilderPage";
 import { DashboardPage } from "@/pages/dashboards/DashboardPage";
 import { DashboardsPage } from "@/pages/dashboards/DashboardsPage";
@@ -262,6 +263,14 @@ export function App() {
           element={
             <ProtectedRoute>
               <ArtifactsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="organizations/:organizationId/artifacts/new"
+          element={
+            <ProtectedRoute>
+              <NewAppPage />
             </ProtectedRoute>
           }
         />

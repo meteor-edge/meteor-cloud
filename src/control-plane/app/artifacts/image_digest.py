@@ -11,11 +11,13 @@ pulls only; a private registry is skipped and the release keeps its tag.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import logging
 import re
 import socket
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,6 +35,8 @@ _ACCEPT = ", ".join(
     ]
 )
 _TIMEOUT_SECONDS = 5.0
+# The timeout above is for one read; this is for the whole answer.
+_TOTAL_SECONDS = 15.0
 _DOCKER_HUB = "registry-1.docker.io"
 
 
@@ -101,19 +105,61 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_opener = urllib.request.build_opener(_NoRedirect)
+class _CuttableHandler(urllib.request.HTTPSHandler):
+    """HTTPS whose connection can be cut from outside: a host that sends one byte every few
+    seconds never runs into a read timeout and would hold its thread for good."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._sockets: list[socket.socket] = []
+
+    def https_open(self, req):  # noqa: ANN001, ANN201
+        return self.do_open(self._connection, req)
+
+    def _connection(self, host: str, **options):  # noqa: ANN003, ANN202
+        connection = http.client.HTTPSConnection(host, **options)
+        create = connection._create_connection
+
+        def connect(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            opened = create(*args, **kwargs)
+            # The TLS layer takes the socket over; the copy still reaches the same connection.
+            self._sockets.append(opened.dup())
+            return opened
+
+        connection._create_connection = connect
+        return connection
+
+    def cut(self) -> None:
+        for copy in self._sockets:
+            try:
+                copy.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # Already closed.
+
+    def close(self) -> None:
+        for copy in self._sockets:
+            copy.close()
 
 
-def _request(url: str, *, method: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
+def _request(
+    url: str, *, method: str, headers: dict[str, str], limit: int = 65536
+) -> tuple[int, dict[str, str], bytes]:
     _require_public_host(url)
     request = urllib.request.Request(url, method=method, headers={"User-Agent": "meteorcloud", **headers})
+    connection = _CuttableHandler()
+    limiter = threading.Timer(_TOTAL_SECONDS, connection.cut)
+    limiter.daemon = True
+    limiter.start()
     try:
-        with _opener.open(request, timeout=_TIMEOUT_SECONDS) as response:
-            return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read(65536)
+        with urllib.request.build_opener(_NoRedirect, connection).open(request, timeout=_TIMEOUT_SECONDS) as response:
+            return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read(limit)
     except urllib.error.HTTPError as exc:
         return exc.code, {k.lower(): v for k, v in exc.headers.items()}, b""
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise DigestResolutionError(f"Registry unreachable: {exc}") from exc
+    finally:
+        limiter.cancel()
+        connection.close()
 
 
 def _bearer_token(challenge: str, scope_default: str) -> str:

@@ -444,10 +444,11 @@ helm-lint: ## Lint the Helm chart and render it with every values file
 		| grep -q 'name: meteorcloud-registry'
 	helm template meteorcloud $(CHART) -f $(CHART)/values-production.yaml \
 		--set registry.host=registry.example.com,registry.replicaCount=2 > /dev/null
-	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml | grep -q 'name: meteorcloud-registry'
-	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml \
-		--set registry.enabled=false,registry.host=registry.example.com,config.publicUrl=https://example.com,ingress.enabled=true \
-		| grep -q 'name: meteorcloud-registry'
+	out=$$(helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml) \
+		&& ! echo "$$out" | grep -q 'name: meteorcloud-registry'
+	out=$$(helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml \
+		--set registry.enabled=false,registry.host=registry.example.com,config.publicUrl=https://example.com,ingress.enabled=true) \
+		&& ! echo "$$out" | grep -q 'name: meteorcloud-registry'
 	! helm template meteorcloud $(CHART) -f $(CHART)/values-ci.yaml \
 		--set registry.host=registry.example.com,ingress.enabled=false > /dev/null 2>&1
 	@# Application data API: off (defaults), MQTT bus with EMQX direct MQTT, and fail-closed cases.

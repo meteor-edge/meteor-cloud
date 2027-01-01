@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import shutil
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -15,7 +18,7 @@ import yaml
 from app.artifacts.kinds import DockerComposeSpec
 from app.deployments.service import DeploymentService
 from app.devices.models import Device
-from app.hub.catalog import CATALOG_DIR, CatalogError, Variant, catalog, load
+from app.hub.catalog import CATALOG_DIR, CatalogError, FormField, Variant, catalog, load
 from app.hub.render import (
     DEFAULT_HEALTH_CHECK,
     FormError,
@@ -160,6 +163,29 @@ def test_bridge_is_bound_and_reads_every_profile() -> None:
                local_bus_password="x")
 
 
+def test_a_hidden_select_counts_as_its_default() -> None:
+    def pick(name: str, *values: str, **show_if: str) -> FormField:
+        options = [{"value": value} for value in values]
+        return FormField(
+            name=name, label=name, type="select", default=values[0], options=options, show_if=show_if
+        )
+
+    app = APPS["node-red"].model_copy(
+        update={
+            "form": [
+                FormField(name="host", label="Host", type="string", show_if={"transport": "tcp"}),
+                pick("transport", "serial", "tcp", mode="on"),
+                pick("mode", "off", "on"),
+            ]
+        }
+    )
+    given = {"mode": "off", "transport": "tcp", "host": "plc"}
+    values, _ = clean_values(app, given)
+    # What is kept gives the same again.
+    assert values == {"mode": "off"} == clean_values(app, values)[0]
+    assert clean_values(app, {**given, "mode": "on"})[0] == {**given, "mode": "on"}
+
+
 def test_variants_pick_the_first_match_and_fall_back_to_the_default() -> None:
     app = APPS["thingsboard-gateway"].model_copy(deep=True)
     app.variants = [
@@ -213,12 +239,43 @@ def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
             ),
             "Redis",
         ),
+        ("thingsboard-gateway", lambda t: t.replace('TB_GW_HOST = "mosquitto"', 'TB_GW_HOST = "${typo}"'), "${typo}"),
+        ("meteor-bridge", lambda t: t.replace("hub_bridge_profiles", "hub_bridge_profile"), "no platform value"),
+        ("meteor-bridge", lambda t: t.replace("hub_bridge_profiles", "hub_BRIDGE_profiles"), "no platform value"),
+        (
+            "zigbee2mqtt",
+            lambda t: t + "".join(
+                f'\n[[form]]\nname = "{a}"\nlabel = "{a}"\ntype = "select"\n'
+                f'options = [{{ value = "on" }}]\nshow_if = {{ {b} = "on" }}\n'
+                for a, b in (("first", "second"), ("second", "first"))
+            ),
+            "in a circle",
+        ),
+        ("thingsboard-gateway", lambda t: t.replace('TB_GW_HOST = "mosquitto"', 'TB_GW_HOST = "${NO}"'), "secret_env"),
         # A stick path must come from a form field that only takes /dev paths.
         ("zigbee2mqtt", lambda t: t.replace('field = "serial_port"', 'field = "adapter"'), "host device field"),
         (
             "zigbee2mqtt",
             lambda t: t.replace("pattern = '^/dev/", "pattern = '^/"),
             "host device field",
+        ),
+        (
+            "zigbee2mqtt",
+            lambda t: t.replace('name = "open-mqtt"\nshow_if = { open_mqtt = "on" }',
+                                'name = "open-mqtt"\nshow_if = { open_mqtt = "yes" }'),
+            "open-mqtt: show_if open_mqtt=yes names no select option",
+        ),
+        (
+            "zigbee2mqtt",
+            lambda t: t.replace("[stack.services.environment]",
+                                '[stack.services.depends_on]\nopen-mqtt = "service_started"\n'
+                                "\n[stack.services.environment]"),
+            "zigbee2mqtt: depends on open-mqtt, which is not always there",
+        ),
+        (
+            "zigbee2mqtt",
+            lambda t: t.replace('service = "zigbee2mqtt", port = 8080', 'service = "open-mqtt", port = 1883'),
+            "web.service open-mqtt must always be there",
         ),
     ],
 )
@@ -228,17 +285,47 @@ def test_catalog_check_refuses_broken_apps(tmp_path: Path, slug: str, edit, prob
     assert problem in str(caught.value)
 
 
+def test_two_folders_may_not_have_the_same_slug(tmp_path: Path) -> None:
+    root = _broken_copy(tmp_path, "mosquitto", lambda t: t)
+    shutil.copytree(root / "mosquitto", root / "a-mosquitto")
+    with pytest.raises(CatalogError, match="slug mosquitto is also a-mosquitto's"):
+        load(root)
+
+
+def test_a_blank_value_is_not_filled_in() -> None:
+    with pytest.raises(FormError, match="modbus_host: is required"):
+        _render("thingsboard-gateway", {"modbus_host": "   "})
+    for slug in ("zigbee2mqtt", "zwave-js-ui"):
+        with pytest.raises(FormError, match="web_password: is required"):
+            _render(slug, {"web_password": "   "})
+
+
+def test_a_variants_environment_is_filled_in() -> None:
+    app = APPS["thingsboard-gateway"]
+    variant = Variant(key="standard", environment={"gateway": {"MACHINE": "${device_name} $${device_name}"}})
+    stack = render(
+        app,
+        {"modbus_host": "plc", "device_name": "Tank A"},
+        platform=platform_values(APPS, PASSWORDS),
+        platform_image=_image,
+        local_bus_password="secret",
+        variant=variant,
+    )
+    assert stack.spec["services"][0]["environment"]["MACHINE"] == "Tank A $${device_name}"  # "$$": Compose's "$"
+
+
 def test_template_may_not_use_a_password(tmp_path: Path) -> None:
     root = _broken_copy(
         tmp_path,
         "thingsboard-gateway",
-        lambda t: t + '\n[[form]]\nname = "plc_password"\nlabel = "PLC password"\ntype = "password"\n',
+        lambda t: t.replace('secret_env = ["TB_GW_PASSWORD"]', 'secret_env = ["TB_GW_PASSWORD", "PLC_PASSWORD"]')
+        + '\n[[form]]\nname = "plc_password"\nlabel = "PLC password"\ntype = "password"\n',
     )
     template = root / "thingsboard-gateway" / "files" / "modbus.json"
     template.write_text(template.read_text().replace('"type": "tcp"', '"type": "tcp", "pw": ${plc_password}'))
     with pytest.raises(CatalogError) as caught:
         load(root)
-    assert "plc_password" in str(caught.value)
+    assert "${plc_password} is a password" in str(caught.value)
 
 
 def test_broker_files_are_the_same_on_every_render() -> None:
@@ -278,6 +365,26 @@ def test_stick_path_must_be_a_device(path: str) -> None:
     assert caught.value.field == "serial_port"
 
 
+def test_zigbee2mqtt_opens_mqtt_only_when_asked() -> None:
+    values = {"serial_port": "/dev/ttyACM0", "web_password": "secret-1"}
+    # Also what an update of an install from before the choice gets.
+    closed = _render("zigbee2mqtt", values)
+    assert [service["name"] for service in closed.spec["services"]] == ["zigbee2mqtt"] and not closed.files
+    opened = _render("zigbee2mqtt", values | {"open_mqtt": "on"})
+    assert opened.spec["services"][1]["ports"] == ["1883:1883", "9001:9001"]
+    # The update job looks at each app's own image: move this pin together with the broker's.
+    [broker] = _render("mosquitto").spec["services"]
+    for key in ("image", "image_digest"):
+        assert opened.spec["services"][1][key] == broker[key]
+    assert "show_if" not in opened.spec["services"][1]
+    rules = opened.files["open-mqtt.acl"].decode().splitlines()
+    # Without a login nobody pairs devices, saves extensions (code), or reads backups with the network key.
+    assert not [rule for rule in rules if rule.startswith("topic write") and "bridge" in rule]
+    assert not [rule for rule in rules if "write" in rule and rule.endswith("/#")]
+    assert "topic deny zigbee2mqtt/bridge/response/#" in rules
+    assert "allow_anonymous false" in _render("mosquitto").files["mosquitto.conf"].decode()
+
+
 def test_web_password_is_required_for_stick_apps() -> None:
     for slug in ("zigbee2mqtt", "zwave-js-ui"):
         with pytest.raises(FormError) as caught:
@@ -298,6 +405,9 @@ def test_chirpstack_gets_only_its_regions_file_and_topics() -> None:
         assert b"lora-pass-1" not in content and b"chirpstack-password" not in content
     assert services["postgres"]["environment"]["POSTGRES_PASSWORD"] == "${CHIRPSTACK_MQTT_PASSWORD}"
     assert services["chirpstack"]["entrypoint"] == ["sh"]
+    # ChirpStack refuses shorter ones only after the install has begun.
+    with pytest.raises(FormError):
+        _render("chirpstack", {"web_password": "lora-12"})
 
 
 def test_node_red_gets_its_login_from_the_environment_only() -> None:
@@ -337,6 +447,8 @@ def test_a_password_is_limited_in_bytes_for_bcrypt() -> None:
     clean_values(app, {"web_password": "ü" * 36})  # 72 bytes
     with pytest.raises(FormError, match="bytes"):
         clean_values(app, {"web_password": "ü" * 37})
+    # Apps with a longer limit do not use bcrypt: a password they accepted keeps working.
+    clean_values(APPS["zwave-js-ui"], {"serial_port": "/dev/ttyACM0", "web_password": "ü" * 128})
 
 
 def test_toml_templates_get_toml_tables() -> None:
@@ -376,6 +488,8 @@ def test_influxdb_takes_its_token_from_the_form() -> None:
         {"name": "ok", "identifier": ""},
         {"name": "ok", "namespace": "abc", "identifier": "a"},
         {"name": "ok", "identifier": "$LOCAL_MQTT_PASSWORD"},
+        {"name": "ok", "identifier": "a\x7fb"},  # not allowed in TOML
+        {"name": "Quality", "identifier": "a"},  # Telegraf's own field
     ],
 )
 def test_telegraf_refuses_nodes_it_cannot_read(row: dict) -> None:
@@ -454,6 +568,16 @@ def _home_assistant_owner_script():
     return module
 
 
+def test_home_assistants_files_are_replaced_whole(tmp_path: Path) -> None:
+    script = _home_assistant_owner_script()
+    real, link = tmp_path / "real.yaml", tmp_path / "configuration.yaml"
+    real.write_text("old")
+    link.symlink_to(real)
+    script.replace_file(link, b"new", 0o600)
+    assert link.is_symlink() and real.read_text() == "new" and real.stat().st_mode & 0o777 == 0o600
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["configuration.yaml", "real.yaml"]
+
+
 def test_home_assistant_trusts_the_web_address_proxy() -> None:
     script = _home_assistant_owner_script()
     trusted = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.1/32", "::1/128"]
@@ -483,6 +607,13 @@ def test_home_assistant_trusts_the_web_address_proxy() -> None:
     # Lines the owner added under it: the file is left alone rather than broken.
     extended = "default_config:\n" + script.OLD_HTTP_BLOCK + "    - 10.8.0.1\n"
     assert script.without_old_block(extended) == extended
+    # A comment between them does not end the block, a new section after it does.
+    commented = "scene: !include scenes.yaml\n" + script.OLD_HTTP_BLOCK + "# mine\n\n  ip_ban_enabled: true\n"
+    assert script.without_old_block(commented) == commented
+    indented = "a:\n  b: >\n    text\n" + script.OLD_HTTP_BLOCK + "    # - 10.8.0.1\nlogger:\n"
+    assert script.without_old_block(indented) == indented
+    section = script.without_old_block(script.OLD_HTTP_BLOCK + "# mine\nlogger:\n  default: info\n")
+    assert "# mine" in section and yaml.safe_load(section) == {"logger": {"default": "info"}}
     own_yaml = "http:\n  server_port: 8123\n"
     assert script.without_old_block(own_yaml) == own_yaml
 
@@ -509,3 +640,29 @@ def test_home_assistant_gets_the_local_broker_once_and_keeps_the_owners_choice()
     assert script.with_local_broker([], "one", True, now)[0] == []  # the owner removed ours
     moved = [{**entries[0], "data": {**entries[0]["data"], "broker": "10.0.0.9"}}]
     assert script.with_local_broker(moved, "two", True, now)[0] == moved
+
+
+def test_home_assistant_does_not_bring_back_a_removed_broker_after_a_cut_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first start saved the entry and was stopped before it left its marker."""
+    script = _home_assistant_owner_script()
+    saved = {"entries": script.with_local_broker([], "one", False, "2026-12-24T17:00:00+00:00")[0]}
+
+    class FakeStore:
+        def __init__(self, hass: object) -> None: ...
+
+        async def async_load(self) -> dict:
+            return dict(saved)
+
+        async def async_save(self, data: dict) -> None:
+            saved.update(data)
+
+    monkeypatch.setattr(script, "ConfigEntryStore", FakeStore)
+    monkeypatch.setattr(script, "dt_util", SimpleNamespace(utcnow=lambda: datetime.now(UTC)))
+    monkeypatch.setattr(script, "MQTT_MARKER", tmp_path / "meteorhub_mqtt")
+    asyncio.run(script.use_local_broker(object(), "one"))
+    assert len(saved["entries"]) == 1
+    saved["entries"] = []  # removed on Home Assistant's page
+    asyncio.run(script.use_local_broker(object(), "one"))
+    assert saved["entries"] == []

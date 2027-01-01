@@ -1,14 +1,17 @@
 package landns
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -101,6 +104,23 @@ func TestZoneApexAnswersSOAAndNS(t *testing.T) {
 	}
 }
 
+func TestTooLongForUDPAsksForTCP(t *testing.T) {
+	s := server()
+	if out := s.Answer(ask(t, "lan.example.com.", dnsmessage.TypeNS)); !bytes.Equal(truncate(out), out) {
+		t.Error("a short reply changed")
+	}
+	long := strings.Repeat(strings.Repeat("a", 60)+".", 3)
+	s.NS = []string{"b." + long + "example.com", "c." + long + "example.net", "d." + long + "example.org"}
+	out := s.Answer(ask(t, "lan.example.com.", dnsmessage.TypeNS))
+	if len(out) <= maxUDP {
+		t.Fatalf("the reply is only %d bytes", len(out))
+	}
+	m := unpack(t, truncate(out))
+	if !m.Truncated || m.ID != 99 || len(m.Questions) != 1 || len(m.Answers) != 0 {
+		t.Errorf("%+v", m)
+	}
+}
+
 func TestNothingLoadedOrZoneOffRefuses(t *testing.T) {
 	s := &Server{TTL: 60}
 	if m := unpack(t, s.Answer(ask(t, "k7m2x.lan.example.com.", dnsmessage.TypeA))); m.RCode != dnsmessage.RCodeRefused {
@@ -112,6 +132,34 @@ func TestNothingLoadedOrZoneOffRefuses(t *testing.T) {
 	}
 	if s.Answer([]byte{0, 1}) != nil {
 		t.Fatal("garbage got a reply")
+	}
+}
+
+type sourceFunc func() (*Snapshot, error)
+
+func (f sourceFunc) Fetch(context.Context, string) (*Snapshot, error) { return f() }
+
+func TestStopsServingAnUnconfirmedSnapshot(t *testing.T) {
+	s := server()
+	s.MaxStale = time.Hour
+	question := ask(t, "k7m2x.lan.example.com.", dnsmessage.TypeA)
+	s.confirmed.Store(time.Now().Add(-2 * time.Hour).UnixNano())
+	if m := unpack(t, s.Answer(question)); m.RCode != dnsmessage.RCodeServerFailure || len(m.Answers) != 0 || s.Ready() == nil {
+		t.Fatalf("old snapshot served: %+v, ready %v", m, s.Ready())
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sync := func(f sourceFunc) {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		Sync(ctx, s, f, time.Hour, log)
+	}
+	sync(func() (*Snapshot, error) { return nil, errors.New("down") })
+	if s.Ready() == nil {
+		t.Fatal("a failed refresh confirmed the snapshot")
+	}
+	sync(func() (*Snapshot, error) { return nil, nil }) // still current
+	if m := unpack(t, s.Answer(question)); len(m.Answers) != 1 || s.Ready() != nil {
+		t.Fatalf("confirmed snapshot not served: %+v", m)
 	}
 }
 

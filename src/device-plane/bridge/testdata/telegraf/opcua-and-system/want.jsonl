@@ -7,4 +7,5 @@
 {"line":7,"message":{"id":"tg-3afd4140ec6b9a23fbfc9b220d2dc0c4667d8553","kind":"telemetry","stream":"things.system.device","time":"2026-12-23T16:33:06Z","data":{"schema":"meteor.thing/v1","thing":{"key":"system:device","protocol":"system","source":"telegraf","name":"device"},"values":{"cpu_usage_idle":91.34253450445482,"cpu_usage_iowait":0.37641154328728677,"cpu_usage_system":3.011292346298294,"cpu_usage_user":4.893350062732945}}}}
 {"line":8,"ignored":true}
 {"line":9,"message":{"id":"tg-9eabb1d5af43250d8441e8e7d1e30ddba260dee9","kind":"telemetry","stream":"things.telegraf.disk","time":"2026-12-23T16:33:10Z","data":{"schema":"meteor.thing/v1","thing":{"key":"telegraf:disk","protocol":"telegraf","source":"telegraf","name":"disk"},"values":{"disk_used_percent":41.5}}}}
-{"line":10,"error":true}
+{"line":10,"message":{"id":"tg-81d2bd4290f29a5fa724d7a66596da91ebe96fd5","kind":"telemetry","stream":"things.telegraf.air","time":"2026-12-23T16:33:10Z","data":{"schema":"meteor.thing/v1","thing":{"key":"telegraf:air","protocol":"telegraf","source":"telegraf","name":"air"},"values":{"air_Quality":"high","air_value":1}}}}
+{"line":11,"error":true}

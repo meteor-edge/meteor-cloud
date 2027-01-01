@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Literal
 
@@ -25,6 +26,8 @@ KNOWN_DEFAULT_SECRETS = frozenset(
 )
 # Shortest secret production accepts. The installers generate 32+ characters.
 MIN_SECRET_LENGTH = 16
+
+_DNS_LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?")
 
 
 class Settings(BaseSettings):
@@ -63,7 +66,7 @@ class Settings(BaseSettings):
         alias="DATABASE_URL",
     )
     # Connection pool per API worker process (docs/capacity.md). Keep
-    # (pool_size + max_overflow) x workers x replicas below Postgres max_connections.
+    # (pool_size + max_overflow + 1) x workers x replicas below Postgres max_connections.
     db_pool_size: int = Field(default=5, ge=1, le=200, alias="DB_POOL_SIZE")
     db_max_overflow: int = Field(default=10, ge=0, le=200, alias="DB_MAX_OVERFLOW")
     db_pool_timeout_seconds: int = Field(default=30, ge=1, le=300, alias="DB_POOL_TIMEOUT_SECONDS")
@@ -450,6 +453,15 @@ class Settings(BaseSettings):
                 "(timescale and clickhouse are reserved)"
             )
         return provider
+
+    @field_validator("lan_dns_zone")
+    @classmethod
+    def lan_dns_zone_fits_a_name(cls, value: str) -> str:
+        zone = value.strip().strip(".").lower()
+        # 253 characters for the whole name, less the longest public ID (16) and its dot.
+        if zone and (len(zone) > 236 or not all(_DNS_LABEL.fullmatch(label) for label in zone.split("."))):
+            raise ValueError("LAN_DNS_ZONE must be a DNS zone name of at most 236 characters")
+        return zone
 
     @field_validator("access_log", mode="before")
     @classmethod

@@ -396,7 +396,7 @@ describe("Artifacts", () => {
     expect(within(row).getByText("3")).toBeInTheDocument();
     expect(within(row).getByText("7 devices")).toBeInTheDocument();
 
-    expect(screen.getByRole("tab", { name: "Docker images" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Containers" })).toBeInTheDocument();
     for (const removed of ["Firmware", "Configuration", "Other"]) {
       expect(screen.queryByRole("tab", { name: removed })).not.toBeInTheDocument();
     }

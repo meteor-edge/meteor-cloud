@@ -17,12 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loading } from "@/components/ui/loading";
-import {
-  assignableRoles,
-  canManageMembers,
-  roleDescription,
-  roleLabel,
-} from "@/lib/permissions";
+import { assignableRoles, canManageMembers, roleDescription, roleLabel } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
 
 export function OrganizationMembersPage() {
@@ -58,7 +53,8 @@ export function OrganizationMembersPage() {
   });
 
   const actorRole = orgQuery.data?.current_user_role;
-  const canManage = canManageMembers(actorRole);
+  // People stay with the organization: a platform admin who is no member cannot change them.
+  const canManage = canManageMembers(actorRole) && orgQuery.data?.access !== "platform_admin";
   const roles = useMemo(() => assignableRoles(actorRole), [actorRole]);
 
   const invalidate = async () => {
@@ -142,7 +138,10 @@ export function OrganizationMembersPage() {
           <p className="mt-2 max-w-xl text-muted-foreground">
             People in {orgQuery.data.name}. A role decides what they can do. Device groups decide
             which devices they see. Use{" "}
-            <Link to={`/organizations/${organizationId}/teams`} className="text-link hover:underline">
+            <Link
+              to={`/organizations/${organizationId}/teams`}
+              className="text-link hover:underline"
+            >
               Teams
             </Link>{" "}
             to group them.

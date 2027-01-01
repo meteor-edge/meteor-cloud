@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"meteorcloud/meteorcli/internal/agent"
@@ -18,12 +19,16 @@ import (
 )
 
 // fakeHelper serves the helper's real operations on the agent's helper socket,
-// over fake tools: a unit list and a journal.
-func fakeHelper(t *testing.T, root string) *[]string {
+// over fake tools: a unit list and a journal. It returns the commands run so
+// far; the agent also asks for the Wi-Fi status meanwhile.
+func fakeHelper(t *testing.T, root string) func() []string {
 	t.Helper()
+	var mu sync.Mutex
 	var ran []string
 	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		mu.Lock()
 		ran = append(ran, strings.Join(append([]string{name}, args...), " "))
+		mu.Unlock()
 		switch name {
 		case "systemctl":
 			return []byte("nginx.service loaded active running Web\n"), nil
@@ -54,7 +59,11 @@ func fakeHelper(t *testing.T, root string) *[]string {
 	s := &helper.Server{AllowedUID: uint32(os.Getuid()), Host: h, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	go func() { _ = s.Serve(ctx, l); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return &ran
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(ran)
+	}
 }
 
 func TestLogsThroughTheAgent(t *testing.T) {
@@ -80,8 +89,8 @@ func TestLogsThroughTheAgent(t *testing.T) {
 	if r.code != 0 || r.stdout != "first line\nERROR second\n" {
 		t.Fatalf("show (helper syntax) = %+v", r)
 	}
-	if !slices.ContainsFunc(*ran, func(c string) bool { return strings.Contains(c, "--lines=7 --unit=nginx.service --since=-1h") }) {
-		t.Errorf("journalctl runs %q", *ran)
+	if !slices.ContainsFunc(ran(), func(c string) bool { return strings.Contains(c, "--lines=7 --unit=nginx.service --since=-1h") }) {
+		t.Errorf("journalctl runs %q", ran())
 	}
 	if r := meteorcli(t, root, nil, "logs", "systemd:ssh.service"); r.code != 2 || !strings.Contains(r.stderr, "not") {
 		t.Errorf("unlisted unit = %+v", r)

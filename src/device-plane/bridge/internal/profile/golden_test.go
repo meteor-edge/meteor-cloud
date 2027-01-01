@@ -106,6 +106,9 @@ func runCase(t *testing.T, name, dir string) {
 			t.Fatalf("input line %d: topic %q is not under the profile's filters %v", n, in.Topic, p.Filters())
 		}
 		msgs, err := p.Map(Input{Topic: in.Topic, Payload: payload, Received: in.Received})
+		if k, ok := p.(Keeper); ok {
+			k.Kept()
+		}
 		var partial *PartialError
 		switch {
 		case errors.As(err, &partial):
@@ -221,6 +224,10 @@ func TestZigbeeButtonPressAsTextIsIgnored(t *testing.T) {
 		t.Fatalf("got %v, want ErrIgnored", err)
 	}
 	if _, err := p.Map(Input{Topic: "zigbee2mqtt/Remote", Payload: []byte("single")}); err == nil || errors.Is(err, ErrIgnored) {
+		t.Fatalf("got %v, want an error about the output format", err)
+	}
+	// A device that is itself named action.
+	if _, err := p.Map(Input{Topic: "zigbee2mqtt/action", Payload: []byte("single")}); err == nil || errors.Is(err, ErrIgnored) {
 		t.Fatalf("got %v, want an error about the output format", err)
 	}
 }

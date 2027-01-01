@@ -139,6 +139,7 @@ func run(log *slog.Logger) error {
 		Password:     os.Getenv("BRIDGE_MQTT_PASSWORD"),
 		ClientID:     env("BRIDGE_MQTT_CLIENT_ID", "meteor-bridge"),
 		Filters:      b.Filters(),
+		StateTopics:  b.StateTopics(),
 		OnSessionEnd: func(at time.Time) { b.SessionEnded(at, local.AckWindow) },
 	}, b.Delivery, log)
 	if err != nil {

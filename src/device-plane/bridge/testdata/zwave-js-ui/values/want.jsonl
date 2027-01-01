@@ -13,3 +13,5 @@
 {"line":13,"ignored":true}
 {"line":14,"error":true}
 {"line":15,"ignored":true}
+{"line":16,"message":{"id":"zw-d4dbefb069966cd8fcf0f9cd3e338f393eacbee5","kind":"event","type":"thing.connected","stream":"things.zwave.9","time":"2026-12-23T10:05:00Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:9","protocol":"zwave","source":"zwave-js-ui"},"type":"thing.connected","values":{"connected":true,"status":"alive"}}}}
+{"line":17,"message":{"id":"zw-f203cd6e90e74f656d68430f47b8ca5e3850d3aa","kind":"event","type":"thing.disconnected","stream":"things.zwave.9","time":"2026-12-23T10:06:00Z","data":{"schema":"meteor.thing/v1","thing":{"key":"zwave:9","protocol":"zwave","source":"zwave-js-ui"},"type":"thing.disconnected","values":{"connected":false,"status":"dead"}}}}

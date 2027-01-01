@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
 
+import jwt
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session
 
+from app.artifacts.service import DOWNLOAD_TICKET_TYPE, ArtifactService
 from app.audit.models import AuditEvent
-from app.authorization.platform import ACCESS_ACTION, PLATFORM_ADMIN_PERMISSIONS
+from app.authorization.platform import ACCESS_ACTION, PLATFORM_ADMIN_PERMISSIONS, virtual_membership
 from app.cli.main import platform_admin
+from app.core.config import get_settings
+from app.core.exceptions import NotFoundError, UnauthorizedError
 from app.devices.models import Device
 from app.identity.models import User
 from app.tenancy.models import OrganizationMembership, OrganizationRole
@@ -112,6 +119,22 @@ def test_a_disabled_membership_is_not_lifted(client: TestClient, db_session: Ses
     assert client.get("/api/v1/organizations", headers=headers).json() == []
 
 
+def test_a_disabled_membership_ends_open_download_links(db_session: Session) -> None:
+    org, _ = _setup(db_session)
+    admin = db_session.scalar(select(User).where(User.email == "root@example.com"))
+    assert admin is not None
+    service, artifact_id = ArtifactService(db_session, Mock()), uuid.uuid4()
+    ticket = {"organization_id": org.id, "artifact_id": artifact_id}
+    claims = {"typ": DOWNLOAD_TICKET_TYPE, "oid": str(org.id), "aid": str(artifact_id), "uid": str(admin.id)}
+    ticket["ticket"] = jwt.encode(claims, get_settings().jwt_secret_key, algorithm=get_settings().jwt_algorithm)
+    with pytest.raises(NotFoundError):  # the link is good, there is just no such artifact
+        service.open_download_with_ticket(**ticket)
+    add_member(db_session, org, admin, OrganizationRole.VIEWER).status = "disabled"
+    db_session.commit()
+    with pytest.raises(UnauthorizedError):
+        service.open_download_with_ticket(**ticket)
+
+
 def test_platform_admin_cannot_delete_or_manage_people(client: TestClient, db_session: Session) -> None:
     org, _device = _setup(db_session)
     member = create_user(db_session, email="member@example.com")
@@ -179,3 +202,36 @@ def test_cli_grants_and_revokes(db_session: Session, monkeypatch, capsys) -> Non
     actions = db_session.scalars(select(AuditEvent.action).where(AuditEvent.resource_id == str(user.id))).all()
     assert {"platform_admin.granted", "platform_admin.revoked"} <= set(actions)
     assert uuid.UUID(str(user.id))
+
+
+def test_recording_an_access_needs_no_second_pool_connection_and_writes_once(db_session: Session) -> None:
+    org, _device = _setup(db_session)
+    org_id = org.id
+    admin_id = db_session.scalar(select(User.id).where(User.email == "root@example.com"))
+
+    def request(_: int) -> bool:
+        # As many requests at once as the pool has connections.
+        with Session(engine) as session:
+            return virtual_membership(session, user_id=admin_id, organization_id=org_id) is not None
+
+    engine = create_engine(get_settings().database_url, pool_size=4, max_overflow=0, pool_timeout=2)
+    try:
+        with ThreadPoolExecutor(4) as threads:
+            assert all(threads.map(request, range(4)))
+    finally:
+        engine.dispose()
+    rows = db_session.scalars(select(AuditEvent.id).where(AuditEvent.action == ACCESS_ACTION)).all()
+    assert len(rows) == 1
+
+
+def test_a_grant_never_lowers_the_token_version(db_session: Session, monkeypatch) -> None:
+    user = create_user(db_session, email="ops@example.com")
+    monkeypatch.setattr("app.cli.main.SessionLocal", lambda: db_session)
+    monkeypatch.setattr(db_session, "close", lambda: None)
+    assert user.token_version == 0  # what this session knows
+    with Session(db_session.get_bind()) as other:  # signed out everywhere twice meanwhile
+        other.execute(update(User).where(User.id == user.id).values(token_version=2))
+        other.commit()
+    assert platform_admin("add", "ops@example.com") == 0
+    db_session.refresh(user)
+    assert user.token_version == 3

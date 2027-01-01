@@ -79,7 +79,8 @@ The console's Deploy wizard asks for the name, filled in with the app's. Left as
 already publish the app keep their address. It shows each device's address in the review, and lists
 the ports the app maps on the device (and, for a container that maps none, offers to map one).
 
-The URL is not marked `ready` until that workload is in-sync and healthy. If
+The URL is marked `ready` when the device reports that workload healthy. That can be while it still
+watches the app, before the Deploy finishes. If
 the process stops after install, the Deploy stays Succeeded but the URL is no
 longer `ready` (Traefik stops routing it) until the agent reports it healthy again.
 

@@ -83,6 +83,10 @@ class Artifact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Like the content, it does not change after creation: a change is a new version.
     spec: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
+    # What people read and fill in: README, icon, labelled settings (app.artifacts.app_page). Not
+    # content, so it can change. Loaded only where it is used: a list does not need every README.
+    app_page: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+
     # source "file": the stored bytes.
     file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -87,10 +87,6 @@ def main() -> None:
             print("meteorhub: admin password set", flush=True)
             ready()
             return
-        if status == 404:
-            print("meteorhub: no user admin (deleted?), password left as it is", flush=True)
-            ready()
-            return
         tries += 1
         if tries % 12 == 0:
             # Constant words only: the status comes from a request that carries the password.

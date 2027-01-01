@@ -32,6 +32,10 @@ type Props = {
   lockStoredSecrets?: boolean;
   /** Secret names a stack's Compose file needs. */
   requiredSecrets?: string[];
+  /** Variables asked for elsewhere on the page (the app's labelled settings). */
+  askedElsewhere?: string[];
+  /** False when the page has its own fields for the variables. */
+  showEnvironment?: boolean;
 };
 
 /**
@@ -48,6 +52,8 @@ export function WorkloadSettingsFields({
   hostAccessProblem = null,
   lockStoredSecrets = false,
   requiredSecrets = [],
+  askedElsewhere = [],
+  showEnvironment = true,
 }: Props) {
   const options = workloadOptions(kind);
   const problems = workloadProblems(value, options, knownPorts);
@@ -57,6 +63,8 @@ export function WorkloadSettingsFields({
   const advancedProblem = Boolean(
     problems.devices || problems.binds || problems.limits || hostAccessProblem,
   );
+  // A variable whose name is being typed stays, also while the text is one asked for elsewhere.
+  const [renaming, setRenaming] = useState<number | null>(null);
   const id = (field: string) => `${idPrefix}-${field}`;
   const set = (patch: Partial<WorkloadSettings>) => onChange({ ...value, ...patch });
   const setPort = (index: number, change: Partial<PortRow>) =>
@@ -109,7 +117,7 @@ export function WorkloadSettingsFields({
         </fieldset>
       )}
 
-      {options.env && (
+      {options.env && showEnvironment && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Environment</legend>
           {kind === "docker_compose" && (
@@ -120,6 +128,7 @@ export function WorkloadSettingsFields({
             </p>
           )}
           {value.env.map((row, index) => {
+            if (askedElsewhere.includes(row.key) && renaming !== index) return null;
             const locked = lockStoredSecrets && row.stored === true;
             return (
               <div key={index} className="flex items-center gap-2">
@@ -128,6 +137,8 @@ export function WorkloadSettingsFields({
                   placeholder="NAME"
                   value={row.key}
                   disabled={locked}
+                  onFocus={() => setRenaming(index)}
+                  onBlur={() => setRenaming(null)}
                   onChange={(event) => setEnvRow(index, { key: event.target.value.trim() })}
                 />
                 <Input
@@ -214,7 +225,7 @@ export function WorkloadSettingsFields({
             const { open } = event.currentTarget;
             // React would not set open again (its value did not change): reopen here.
             if (!open && advancedProblem) event.currentTarget.open = true;
-            setAdvancedOpen(open);
+            else setAdvancedOpen(open);
           }}
         >
           <summary className="cursor-pointer text-sm font-medium">Advanced</summary>

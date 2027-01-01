@@ -75,6 +75,8 @@ export type HubDeviceFit = {
   reason: string | null;
   variant: string | null;
   installed_version: string | null;
+  /** Its web address there was turned off or it has none: an install that asks for none keeps that. */
+  web_address_off?: boolean;
 };
 
 export type HubInstallStep = {
@@ -89,6 +91,8 @@ export type HubInstall = {
   app: string;
   device_id: string;
   steps: HubInstallStep[];
+  /** The app's web address, when it has one. */
+  url?: string | null;
   warnings: string[];
 };
 
@@ -112,6 +116,8 @@ export type HubInstalledApp = {
   variant: string | null;
   /** The app's web address, when it has one. */
   url: string | null;
+  /** Of the web address; null when this installation does not check it. */
+  certificate_status?: "ready" | "pending" | "delayed" | null;
   /** What the device runs now, when it went back after a failed update; and its reason. */
   running_version?: string | null;
   last_error?: string | null;
@@ -238,10 +244,12 @@ export function rollbackHubApp(
   organizationId: string,
   deviceId: string,
   slug: string,
+  /** The deployment the user saw: refused when the app got another one since. */
+  deploymentId: string,
 ): Promise<HubRollback> {
   return apiRequest<HubRollback>(`${deviceApp(organizationId, deviceId, slug)}/rollback`, {
-    method: "POST",
     token,
+    body: { deployment_id: deploymentId },
   });
 }
 
@@ -296,8 +304,10 @@ export function setPublishedHubAppListed(
   });
 }
 
-export function removePublishedHubApp(token: string, slug: string): Promise<void> {
-  return apiRequest<void>(`${platformBase}/${encodeURIComponent(slug)}`, {
+/** Removes the version the admin saw, not one that was published since. */
+export function removePublishedHubApp(token: string, slug: string, version: string): Promise<void> {
+  const query = new URLSearchParams({ version });
+  return apiRequest<void>(`${platformBase}/${encodeURIComponent(slug)}?${query}`, {
     token,
     method: "DELETE",
   });
