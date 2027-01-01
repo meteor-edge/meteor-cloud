@@ -87,6 +87,23 @@ Every catalog image is pinned by digest, so installs and rollbacks are exact. Th
 
 To set it up, turn on **Settings → Actions → Allow GitHub Actions to create and approve pull requests**. PRs opened with the default token do not start CI, so add the secret `HUB_UPDATE_TOKEN` (a token with contents and pull requests write) to have the checks run by themselves.
 
+## Publishing your own apps (platform admins)
+
+[Platform admins](../authorization/rbac.md#platform-admins-whole-installation) can add apps to the hub of their installation, for every organization, without a new MeteorCloud release.
+
+1. Make the app folder the same way as a shipped one ([catalog README](../../src/control-plane/app/hub/catalog/README.md)): `app.toml`, `README.md` (the guide users read), `LICENSE.md`, `icon.svg`, `files/`. Pin every image by digest. Put your own images in the registry's `hub/` namespace ([Registry](../registry.md#meteorhub-images-hub)).
+2. Pack it: `tar czf my-app.tar.gz my-app/` (at most 5 MB, 20 MB unpacked, 300 files).
+3. Upload it on **MeteorHub → Published here → Publish app**, or with the API:
+   `curl -H "Authorization: Bearer $TOKEN" -F file=@my-app.tar.gz https://cloud.example.com/api/v1/platform/hub/apps`
+
+The upload gets the same checks as the shipped catalog. It is refused when the slug or the local broker login is a shipped app's, when it needs an app that is not shipped, when it is `hidden`, or when it uses an image built with MeteorCloud. Errors list every problem.
+
+- **New version:** upload it again with a higher `version`. Devices keep what they run; the hub shows **Update**.
+- **Unlist:** no new installs. Devices that run it keep it, and its settings and updates still work.
+- **Remove:** only when no device of any organization runs it.
+
+Users see published apps with a **Published here** label and install them like the others. Publishing, unlisting and removing are audited (`hub_app.publish`, `hub_app.unlist`, `hub_app.list`, `hub_app.remove`). API: `GET`/`POST /api/v1/platform/hub/apps`, `PATCH /api/v1/platform/hub/apps/{slug}` (`{"listed": false}`), `DELETE /api/v1/platform/hub/apps/{slug}`.
+
 ## Testing without hardware
 
 `make hub-e2e` (CI job `hub-e2e`) installs apps through the API and runs the stacks the device gets on Docker, next to a stand-in data API: the ThingsBoard gateway with a simulated Modbus device, ChirpStack with a simulated LoRaWAN gateway and sensor, and Telegraf with a simulated OPC UA PLC. It passes when their values arrive on `things.modbus.<machine>`, `things.lorawan.<DevEUI>` and `things.opcua.<machine>` ([details](../../tests/hub-e2e/README.md)).

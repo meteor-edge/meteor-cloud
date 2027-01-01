@@ -37,6 +37,8 @@ class HubAppSummary(BaseModel):
     web: Web | None = None
     # data:image/svg+xml;base64,... so the console needs no second, authenticated request.
     icon: str
+    # Published on this installation by a platform admin (not shipped with MeteorCloud).
+    published: bool = False
 
 
 class HubAppDetail(HubAppSummary):

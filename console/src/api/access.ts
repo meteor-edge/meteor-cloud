@@ -63,7 +63,11 @@ export function getAuthzCatalog(token: string): Promise<AuthzCatalog> {
 }
 
 export function getMyAccess(token: string) {
-  return apiRequest<{ organizations: Omit<MemberAccess, "membership_id" | "user_id" | "email" | "full_name" | "permissions_detail">[] }>(
+  return apiRequest<{
+    organizations: Omit<MemberAccess, "membership_id" | "user_id" | "email" | "full_name" | "permissions_detail">[];
+    /** A platform admin of this installation (sees every organization, publishes hub apps). */
+    platform_admin?: boolean;
+  }>(
     "/api/v1/me/access",
     { token },
   );
