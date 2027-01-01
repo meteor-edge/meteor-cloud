@@ -213,7 +213,10 @@ export function WorkloadSettingsFields({
           onToggle={(event) => {
             const { open } = event.currentTarget;
             // React would not set open again (its value did not change): reopen here.
-            if (!open && advancedProblem) event.currentTarget.open = true;
+            if (!open && advancedProblem) {
+              event.currentTarget.open = true;
+              return;
+            }
             setAdvancedOpen(open);
           }}
         >

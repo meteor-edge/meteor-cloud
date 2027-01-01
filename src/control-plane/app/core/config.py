@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import Literal
 
@@ -25,6 +26,8 @@ KNOWN_DEFAULT_SECRETS = frozenset(
 )
 # Shortest secret production accepts. The installers generate 32+ characters.
 MIN_SECRET_LENGTH = 16
+
+_DNS_LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?")
 
 
 class Settings(BaseSettings):
@@ -203,6 +206,11 @@ class Settings(BaseSettings):
     data_plane_public_url: str = Field(default="", alias="DATA_PLANE_PUBLIC_URL")
     # Shared secret for /internal/data-plane/* (policy snapshot) and data-plane /internal/v1/*.
     data_plane_internal_token: str = Field(default="", alias="DATA_PLANE_INTERNAL_TOKEN")
+    # DNS zone of the devices' LAN lookup names: <public ID>.<zone> answers with the device's
+    # private LAN address (served by lan-dns, delegated to it with an NS record). Empty: off.
+    lan_dns_zone: str = Field(default="", alias="LAN_DNS_ZONE")
+    # A device not seen for this long gets no LAN lookup answer (its address may be someone else's).
+    lan_dns_max_age_seconds: int = Field(default=7 * 24 * 3600, ge=60, alias="LAN_DNS_MAX_AGE_SECONDS")
     # Internal API of the rule processor (rule tests, evaluation status). Empty: those routes answer 503.
     rules_engine_url: str = Field(default="", alias="RULES_ENGINE_URL")
     # Internal API of the data plane's export-worker (destination tests). Empty: data export is
@@ -438,6 +446,15 @@ class Settings(BaseSettings):
                 "(timescale and clickhouse are reserved)"
             )
         return provider
+
+    @field_validator("lan_dns_zone")
+    @classmethod
+    def lan_dns_zone_fits_a_name(cls, value: str) -> str:
+        zone = value.strip().strip(".").lower()
+        # 253 characters for the whole name, less the longest public ID (16) and its dot.
+        if zone and (len(zone) > 236 or not all(_DNS_LABEL.fullmatch(label) for label in zone.split("."))):
+            raise ValueError("LAN_DNS_ZONE must be a DNS zone name of at most 236 characters")
+        return zone
 
     @field_validator("access_log", mode="before")
     @classmethod

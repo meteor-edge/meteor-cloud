@@ -523,6 +523,10 @@ export type Device = {
   cpu_cores: number | null;
   memory_mb: number | null;
   local_ip: string | null;
+  /** meteor-<public ID>.local; older servers leave it out. */
+  local_name?: string | null;
+  /** <public ID>.<LAN_DNS_ZONE>, or null when the server has no zone. */
+  lan_dns_name?: string | null;
   agent_version: string | null;
   labels: Record<string, unknown>;
   metadata: Record<string, unknown>;

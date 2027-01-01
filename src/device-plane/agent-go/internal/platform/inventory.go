@@ -127,6 +127,14 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 	return false
 }
 
+// notLANPrefixes are the interfaces that do not face the device's own network:
+// containers and their bridges, VPNs, cellular and PPP uplinks.
+var notLANPrefixes = []string{"lo", "docker", "veth", "br-", "virbr", "wg", "tun", "tap", "cni", "flannel", "zt", "tailscale", "ppp", "wwan", "rmnet"}
+
+// IsLAN reports whether an interface of this name faces the device's own
+// network. A bridge that carries the LAN (br0, OpenWrt's br-lan) does.
+func IsLAN(iface string) bool { return iface == "br-lan" || !hasAnyPrefix(iface, notLANPrefixes) }
+
 func isVirtual(iface string) bool { return iface == "lo" || hasAnyPrefix(iface, virtualPrefixes) }
 
 // preference orders interfaces: wired, then Wi-Fi, then the rest.
@@ -141,15 +149,15 @@ func preference(iface string) int {
 	}
 }
 
-// physicalInterfaces lists non-virtual interfaces in preference order.
-func (h *Host) physicalInterfaces() []string {
+// interfaces lists the wanted interfaces in preference order.
+func (h *Host) interfaces(want func(string) bool) []string {
 	entries, err := os.ReadDir(h.path("/sys/class/net"))
 	if err != nil {
 		return nil
 	}
 	var names []string
 	for _, e := range entries {
-		if !isVirtual(e.Name()) {
+		if want(e.Name()) {
 			names = append(names, e.Name())
 		}
 	}
@@ -167,7 +175,7 @@ func (h *Host) physicalInterfaces() []string {
 // this MAC identifies the device, so it must not change when traffic moves from
 // Ethernet to Wi-Fi.
 func (h *Host) MACAddresses() []string {
-	for _, iface := range h.physicalInterfaces() {
+	for _, iface := range h.interfaces(func(name string) bool { return !isVirtual(name) }) {
 		mac := h.readText("/sys/class/net/" + iface + "/address")
 		if mac != "" && mac != "00:00:00:00:00:00" {
 			return []string{mac}
@@ -176,10 +184,10 @@ func (h *Host) MACAddresses() []string {
 	return []string{}
 }
 
-// LocalIPv4 returns the LAN address of the primary physical interface (wired,
-// then Wi-Fi). Loopback, link-local, containers, bridges and WireGuard are skipped.
+// LocalIPv4 returns the LAN address of the primary LAN interface (wired,
+// then Wi-Fi), see IsLAN. Loopback and link-local addresses are skipped.
 func (h *Host) LocalIPv4() string {
-	for _, iface := range h.physicalInterfaces() {
+	for _, iface := range h.interfaces(IsLAN) {
 		for _, ip := range h.IPv4(iface) {
 			if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
 				continue

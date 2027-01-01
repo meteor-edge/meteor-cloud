@@ -117,7 +117,10 @@ def device_heartbeat(
     device: CurrentDevice,
     service: RegistrationSvc,
 ) -> AgentHeartbeatResponse:
-    if payload.local_ip is None:
+    # An agent that does not report its address gets the one it calls from. Not when it says it
+    # has none (null), nor on the progress reports of a deployment, which carry no inventory.
+    reports_only = payload.model_fields_set == {"software_report"}
+    if payload.local_ip is None and not payload.clears_local_ip and not reports_only:
         observed = _observed_lan_ip(request)
         if observed is not None:
             payload = payload.model_copy(update={"local_ip": observed})

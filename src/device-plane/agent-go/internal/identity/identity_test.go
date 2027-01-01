@@ -600,6 +600,39 @@ func TestSetHeartbeatPersists(t *testing.T) {
 	}
 }
 
+// A heartbeat answer that arrives after the device was enrolled again belongs to the old one.
+func TestSetPublicIDIgnoresTheAnswerOfAReplacedIdentity(t *testing.T) {
+	r := newRig(t, true)
+	enroll(t, r, "dev_1", nil)
+	src := r.svc.Source
+	if err := src.SetPublicID("dev_0", "older"); err != nil || src.PublicID() != "" {
+		t.Errorf("old answer stored: %q, %v", src.PublicID(), err)
+	}
+	if err := src.SetPublicID("dev_1", "k7m2x"); err != nil || src.PublicID() != "k7m2x" {
+		t.Errorf("public id %q, %v", src.PublicID(), err)
+	}
+	// Enrolled again as the same device it keeps its name, as another one it does not.
+	for id, want := range map[string]string{"d-1": "k7m2x", "d-2": ""} {
+		if err := src.files.commit(registeredEnrollment("d-1", "dev_1")); err != nil {
+			t.Fatal(err)
+		}
+		dev, err := src.files.loadDevice()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dev.PublicID = "k7m2x"
+		if err := dev.Save(r.p.DeviceFile(), config.Owner{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := src.files.commit(registeredEnrollment(id, "dev_2")); err != nil {
+			t.Fatal(err)
+		}
+		if dev, err = src.files.loadDevice(); err != nil || dev.PublicID != want {
+			t.Errorf("enrolled as %s: public id %q, %v", id, dev.PublicID, err)
+		}
+	}
+}
+
 func TestTest(t *testing.T) {
 	r := newRig(t, true)
 	r.cp.On("GET", "/api/v1/health", fakecp.OK(map[string]any{"status": "ok"}))
