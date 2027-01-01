@@ -204,9 +204,11 @@ def test_new_version_with_changed_or_cleared_spec(client: TestClient, db_session
     source = _upload(client, org.id, headers)
     url = f"/api/v1/organizations/{org.id}/artifacts/{source['id']}/versions"
 
-    changed = client.post(url, headers=headers, json={"version": "1.1", "spec": {"artifact_name": "camera-2"}})
+    # The name stays: it is the one inside the file.
+    spec = {"artifact_name": "camera-1", "commit_timeout_seconds": 900}
+    changed = client.post(url, headers=headers, json={"version": "1.1", "spec": spec})
     assert changed.status_code == 201, changed.text
-    assert changed.json()["spec"]["artifact_name"] == "camera-2"
+    assert changed.json()["spec"] == {**source["spec"], **spec}
 
     cleared = client.post(url, headers=headers, json={"version": "1.2", "spec": None})
     assert cleared.status_code == 201, cleared.text

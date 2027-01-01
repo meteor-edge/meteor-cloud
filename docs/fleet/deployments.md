@@ -327,7 +327,9 @@ not uninstall) removes a Deploy's software from its devices for good.
   `failed`, with `uninstall_error`). On `done` the device's software row is deleted; on `failed` it
   shows the error and **Uninstall** can be run again.
 - After an Uninstall (`uninstalled_at` on the Deploy), **Rollback**, **Resume** and
-  **Retry failed** return `409 deployment_uninstalled`. Deploy again (a new Deploy) to reinstall.
+  **Retry failed** return `409 deployment_uninstalled`. Deploy again (a new Deploy) to reinstall an
+  app. An [old systemd service](artifacts.md#systemd-services) cannot be installed again: move the
+  program into a container first.
 
 ### Compared with Balena and Mender
 
