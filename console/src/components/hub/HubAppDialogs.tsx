@@ -202,17 +202,24 @@ export function HubRollbackDialog({ token, organizationId, item, onDone, onClose
       onDone(`Putting ${item.title} ${result.version} back on ${item.device_name}.`),
     onError: (error) => onDone(message(error, "The rollback failed.")),
   });
+  // The last change was one of settings only.
+  const settingsOnly = item.previous_version === item.version;
   return (
     <ConfirmDialog
       label="Roll back"
-      title={`Put ${item.title} ${item.previous_version} back on ${item.device_name}?`}
+      title={
+        settingsOnly
+          ? `Put the earlier settings of ${item.title} back on ${item.device_name}?`
+          : `Put ${item.title} ${item.previous_version} back on ${item.device_name}?`
+      }
       busy={rollback.isPending}
       onConfirm={() => rollback.mutate()}
       onClose={onClose}
     >
       <p className="mt-1 text-muted-foreground">
-        The device installs the earlier version again, with the settings and passwords it had then.
-        Its data stays. An app that changed its data for the newer version may not read it any more.
+        {settingsOnly
+          ? `The version stays ${item.version}. The app gets the settings and passwords it had before the last change. Its data stays.`
+          : "The device installs the earlier version again, with the settings and passwords it had then. Its data stays. An app that changed its data for the newer version may not read it any more."}
       </p>
     </ConfirmDialog>
   );
