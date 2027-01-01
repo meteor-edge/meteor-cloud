@@ -104,6 +104,25 @@ def test_one_version_for_two_device_types_counts_as_one(client: TestClient, db_s
     assert (app["artifact_id"], app["devices"], app["other_versions"]) == (jetson["id"], 5, 3)
 
 
+def test_each_earlier_content_of_a_tag_is_its_own_version(client: TestClient, db_session: Session) -> None:
+    org, headers, base, ids = _setup(client, db_session, 4)
+    group = client.post(f"{base}/device-groups", headers=headers, json={"name": "Plant A"}).json()
+    for device_id in ids:
+        client.patch(f"{base}/devices/{device_id}", headers=headers, json={"device_group_id": group["id"]})
+    first, second, now = (_image(client, org, headers, "camera", f"1.{index}") for index in range(3))
+    deploy(client, org.id, headers, now, ids[2:])
+    deploy(client, org.id, headers, first, ids[:1])
+    deploy(client, org.id, headers, second, ids[1:2])
+    for artifact in (first, second, now):
+        db_session.get(Artifact, uuid.UUID(artifact["id"])).version = "latest"
+    db_session.flush()
+    for artifact in (first, second):
+        db_session.get(Artifact, uuid.UUID(artifact["id"])).tag_moved_at = datetime.now(UTC)
+    db_session.commit()
+    (app,) = client.get(f"{base}/device-groups/{group['id']}/apps", headers=headers).json()
+    assert (app["artifact_id"], app["devices"], app["other_versions"]) == (now["id"], 4, 2)
+
+
 def test_group_apps_stay_in_the_organization(client: TestClient, db_session: Session) -> None:
     _, headers, base, _ = _setup(client, db_session, 0)
     group = client.post(f"{base}/device-groups", headers=headers, json={"name": "Plant A"}).json()
