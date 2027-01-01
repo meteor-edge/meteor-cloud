@@ -83,6 +83,12 @@ class Settings(BaseSettings):
     )
     # Console sign-in with "Remember me" ticked. 0 turns the option off (short sign-in only).
     jwt_remember_me_expire_days: int = Field(default=30, ge=0, le=365, alias="JWT_REMEMBER_ME_EXPIRE_DAYS")
+    # Where devices update meteorcli from (the folder of meteorcli-release.json). The console reads the
+    # latest version there to show whether a device is up to date. Empty: never looked up.
+    agent_release_url: str = Field(
+        default="https://github.com/meteor-edge/meteor-cloud/releases/latest/download",
+        alias="AGENT_RELEASE_URL",
+    )
     # Whether anyone who reaches the API may create an account (POST /api/v1/auth/register).
     # Off: people join only when an administrator adds them to an organization.
     allow_signup: bool = Field(default=True, alias="ALLOW_SIGNUP")

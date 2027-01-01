@@ -159,6 +159,8 @@ class DeviceActionResponse(BaseModel):
 class DeviceActionsResponse(BaseModel):
     # Only the kinds the caller may order (power, users, update_agent and repair).
     actions: list[DeviceActionResponse]
+    # The newest published meteorcli, for whoever may update the agent; None when not known.
+    latest_agent_version: str | None = None
 
 
 # ------------------------------------------------------------------ agent side

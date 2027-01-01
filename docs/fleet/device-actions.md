@@ -28,6 +28,13 @@ into the device.
 An action the device never collects is cancelled after
 `DEVICE_ACTION_TTL_SECONDS` (default 1 hour).
 
+**Agent update** (device **Settings**) shows the latest release next to the
+installed version and turns its button off when the device already runs it. The
+control plane reads the version from `meteorcli-release.json` at
+`AGENT_RELEASE_URL` (default: the latest GitHub release devices update from),
+at most every 10 minutes. Set it to your own mirror, or empty to never look it up;
+the button then stays on.
+
 The Settings panel lists recent actions and polls every 5 seconds while one is
 waiting or in progress (otherwise every 30 seconds). Use the refresh control to
 reload immediately; the device overview status is refreshed too. No websocket —
@@ -110,7 +117,7 @@ Needs meteorcli **0.3.3** or newer (`ActionSync` in `meteorcli run` plus the
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `GET` | `/api/v1/organizations/{org}/devices/{id}/actions` | recent actions; never a password |
+| `GET` | `/api/v1/organizations/{org}/devices/{id}/actions` | recent actions; never a password; `latest_agent_version` for who may update the agent (`null` when not known) |
 | `POST` | `…/actions/reboot` | |
 | `POST` | `…/actions/shutdown` | |
 | `POST` | `…/actions/set-password` | body: `{username, password}` |

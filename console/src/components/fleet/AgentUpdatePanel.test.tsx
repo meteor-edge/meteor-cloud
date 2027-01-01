@@ -3,11 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  listDeviceActions,
-  updateDeviceAgent,
-  type DeviceActions,
-} from "@/api/fleet";
+import { listDeviceActions, updateDeviceAgent, type DeviceActions } from "@/api/fleet";
 import { AgentUpdatePanel } from "@/components/fleet/AgentUpdatePanel";
 import { explainUpdateError } from "@/lib/agentUpdateErrors";
 
@@ -22,7 +18,7 @@ vi.mock("@/api/fleet", async () => {
 
 const empty: DeviceActions = { actions: [] };
 
-function setup() {
+function setup(agentVersion = "0.3.3") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -32,7 +28,7 @@ function setup() {
         token="token"
         organizationId="org-1"
         deviceId="dev-1"
-        agentVersion="0.3.3"
+        agentVersion={agentVersion}
       />
     </QueryClientProvider>,
   );
@@ -45,6 +41,22 @@ beforeEach(() => {
 });
 
 describe("AgentUpdatePanel", () => {
+  it("turns the button off when the device already runs the latest release", async () => {
+    vi.mocked(listDeviceActions).mockResolvedValue({ actions: [], latest_agent_version: "0.5.22" });
+    setup("0.5.22");
+    const button = await screen.findByRole("button", { name: "Up to date" });
+    expect(button).toBeDisabled();
+    expect(screen.getByText(/Latest release/)).toBeInTheDocument();
+  });
+
+  it("names the newer release when there is one", async () => {
+    vi.mocked(listDeviceActions).mockResolvedValue({ actions: [], latest_agent_version: "0.5.22" });
+    const user = userEvent.setup();
+    setup("0.5.17-dev.2");
+    await user.click(await screen.findByRole("button", { name: "Update to 0.5.22" }));
+    await waitFor(() => expect(updateDeviceAgent).toHaveBeenCalled());
+  });
+
   it("shows the installed version and orders an update", async () => {
     const user = userEvent.setup();
     setup();
@@ -88,9 +100,13 @@ describe("AgentUpdatePanel", () => {
     const user = userEvent.setup();
     setup();
     await user.click(screen.getByRole("button", { name: "Update to latest" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Updating…" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Updating…" })).toBeInTheDocument(),
+    );
     resolveList?.(empty);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Updating…" })).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Updating…" })).toBeInTheDocument(),
+    );
   });
 
   it("explains a release server without a Go release and keeps the device's text", async () => {
@@ -124,8 +140,14 @@ describe("explainUpdateError", () => {
       "No meteorcli release to install",
     ],
     ["release is unsigned", "The release is not signed"],
-    ["meteorcli 1.0 was not healthy; rolled back to 0.9", "The new version did not start; the previous one is back"],
-    ['Get "https://x": dial tcp: lookup x: no such host', "The device could not reach the release server"],
+    [
+      "meteorcli 1.0 was not healthy; rolled back to 0.9",
+      "The new version did not start; the previous one is back",
+    ],
+    [
+      'Get "https://x": dial tcp: lookup x: no such host',
+      "The device could not reach the release server",
+    ],
     ["something odd", "The device could not update meteorcli"],
   ])("%s", (raw, title) => {
     expect(explainUpdateError(raw).title).toBe(title);

@@ -27,6 +27,7 @@ import { DeviceNetworkPanel } from "@/components/fleet/DeviceNetworkPanel";
 import { DeviceUplinkPanel } from "@/components/fleet/DeviceUplinkPanel";
 import { DeviceResourceMeters } from "@/components/fleet/DeviceResourceMeters";
 import { DeviceStorageCard } from "@/components/fleet/DeviceStorageCard";
+import { deviceStorage } from "@/lib/deviceStorage";
 import { DeviceSoftwarePanel } from "@/components/fleet/DeviceSoftwarePanel";
 import { AppTelemetryCharts } from "@/components/fleet/AppTelemetryCharts";
 import { DeviceTelemetryCharts } from "@/components/fleet/DeviceTelemetryCharts";
@@ -245,6 +246,7 @@ export function DeviceDetailPage() {
   }
   const device = deviceQuery.data;
   const currentName = name ?? device.name;
+  const hasStorage = deviceStorage(device.mqtt_metrics).length > 0;
   const tabs: TabItem<DeviceTab>[] = [
     { id: "overview", label: "Overview" },
     { id: "software", label: "Software" },
@@ -252,7 +254,8 @@ export function DeviceDetailPage() {
     { id: "network", label: "Network" },
     { id: "mqtt", label: "MQTT" },
     ...(canShell || canLogs ? [{ id: "access" as const, label: "Access" }] : []),
-    ...(canManage || canUpdateAgent || canPower || canUsers || canWifi
+    // Anyone sees Storage there, so the tab is there whenever the device measures its disk.
+    ...(canManage || canUpdateAgent || canPower || canUsers || canWifi || hasStorage
       ? [{ id: "settings" as const, label: "Settings" }]
       : []),
   ];

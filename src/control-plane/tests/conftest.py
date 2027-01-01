@@ -13,6 +13,8 @@ os.environ["DEPLOY_TICK_INTERVAL_SECONDS"] = "0"
 os.environ["SERVICE_MONITOR_INTERVAL_SECONDS"] = "0"
 # No registry lookups from tests; test_image_digest.py enables them with a fake.
 os.environ.setdefault("RELEASE_RESOLVE_IMAGE_DIGESTS", "false")
+# Never ask GitHub for the latest meteorcli from tests.
+os.environ.setdefault("AGENT_RELEASE_URL", "")
 os.environ.setdefault("CONNECTIVITY_PROVIDER", "wireguard")
 os.environ.setdefault("SHELL_PROVIDER", "echo")
 os.environ.setdefault(

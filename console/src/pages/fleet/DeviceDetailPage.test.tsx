@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { getMyAccess } from "@/api/access";
 import { getDevice } from "@/api/fleet";
+import { getOrganization } from "@/api/organizations";
 import type { Device } from "@/api/fleet/types";
 import { DeviceDetailPage } from "@/pages/fleet/DeviceDetailPage";
 
@@ -110,6 +111,9 @@ vi.mock("@/components/fleet/DeviceLogs", () => ({
   ),
 }));
 
+const asOperator = { id: "org-1", name: "Acme", current_user_role: "operator" } as never;
+const asViewer = { id: "org-1", name: "Acme", current_user_role: "viewer" } as never;
+
 function renderPage(path = "/organizations/org-1/devices/dev-1") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -209,14 +213,32 @@ describe("DeviceDetailPage network", () => {
     expect(screen.getByText("wifi panel")).toBeInTheDocument();
   });
 
-  it("shows the Storage card under Settings, not on the overview", async () => {
-    vi.mocked(getMyAccess).mockResolvedValueOnce({
-      organizations: [{ organization_id: "org-1", permissions: ["device.network"] }],
-    } as Awaited<ReturnType<typeof getMyAccess>>);
-    renderPage();
-    expect(await screen.findByText("device apps")).toBeInTheDocument();
-    expect(screen.queryByText("storage card")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-    expect(await screen.findByText("storage card")).toBeInTheDocument();
+  it("shows the Storage card under Settings, not on the overview, also to viewers", async () => {
+    vi.mocked(getOrganization).mockResolvedValue(asViewer);
+    vi.mocked(getDevice).mockResolvedValue({
+      ...device,
+      mqtt_metrics: { disk_total_bytes: 100, disk_used_bytes: 40, storage_images_bytes: 10 },
+    });
+    try {
+      renderPage();
+      expect(await screen.findByText("device apps")).toBeInTheDocument();
+      expect(screen.queryByText("storage card")).not.toBeInTheDocument();
+      fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
+      expect(await screen.findByText("storage card")).toBeInTheDocument();
+    } finally {
+      vi.mocked(getDevice).mockResolvedValue(device);
+      vi.mocked(getOrganization).mockResolvedValue(asOperator);
+    }
+  });
+
+  it("gives a viewer no Settings tab when the device does not measure its disk", async () => {
+    vi.mocked(getOrganization).mockResolvedValue(asViewer);
+    try {
+      renderPage();
+      expect(await screen.findByText("device apps")).toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Settings" })).not.toBeInTheDocument();
+    } finally {
+      vi.mocked(getOrganization).mockResolvedValue(asOperator);
+    }
   });
 });
