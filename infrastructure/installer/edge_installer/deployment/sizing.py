@@ -84,7 +84,7 @@ def workload_units(config: InstallationConfig) -> list[str]:
         units.append("postgres")
     if config.components.redis.enabled:
         units.append("redis")
-    if config.services.registry.enabled:
+    if config.registry_enabled():
         units.append("registry")
     if config.services.mqtt.enabled and config.services.mqtt.broker == "bundled":
         units.extend(["data_plane", "mosquitto"])
@@ -110,7 +110,7 @@ def estimate_disk_gb(config: InstallationConfig) -> int:
         disk += 10
     if config.deployment.image_source == "git":
         disk += 10
-    if config.services.registry.enabled:
+    if config.registry_enabled():
         disk += 10
     if config.services.cloud_app.enabled and config.services.mqtt.enabled:
         disk += 15  # ClickHouse data and the JetStream file store

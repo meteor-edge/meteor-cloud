@@ -171,7 +171,9 @@ class RegistryServiceSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = False
+    # Left out: on when the platform has HTTPS (a domain with allow_https, or an https public_url)
+    # and cloud_app is on, since Docker only pushes over HTTPS. false turns it off.
+    enabled: bool | None = None
     # Empty: registry.<platform.domain>. Set this when TLS ends at another proxy.
     public_host: str = ""
     storage_bucket: str = ""
@@ -244,6 +246,20 @@ class InstallationConfig(BaseModel):
 
     def enabled_service_names(self) -> list[str]:
         return self.services.enabled_names()
+
+    def registry_enabled(self) -> bool:
+        """``services.registry.enabled``; left out: on with cloud_app, a domain (or public_host) and HTTPS.
+
+        Decided when asked, not at load time, so a domain given later (PLATFORM_DOMAIN, the prompt) counts.
+        """
+        registry = self.services.registry
+        if registry.enabled is not None:
+            return registry.enabled
+        public = (self.platform.public_url or "").strip()
+        domain = (self.platform.domain or "").strip()
+        https = public.startswith("https://") or (bool(domain) and self.network.allow_https)
+        named = bool(domain) or bool(registry.public_host.strip())
+        return self.services.cloud_app.enabled and https and named
 
     @model_validator(mode="after")
     def require_provider_settings(self) -> InstallationConfig:

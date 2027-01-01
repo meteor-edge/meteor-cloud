@@ -1,4 +1,4 @@
-{{- if .Values.registry.enabled }}
+{{- if and .Values.registry.enabled .Values.registry.host }}
 {{- $fullname := include "meteorcloud.fullname" . }}
 {{- $secretName := include "meteorcloud.secretName" . }}
 {{- $filesystem := eq .Values.objectStorage.provider "filesystem" }}

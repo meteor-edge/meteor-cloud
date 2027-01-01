@@ -53,7 +53,8 @@ services:
 - At least one service must be enabled
 
 The container registry runs on the same host as `cloud_app` (Traefik, TCP 443).
-It is off until `services.registry.enabled` is true. With a domain, clients use
+It is on by default when the platform has HTTPS (a `platform.domain`, or an `https://`
+`platform.public_url`); `services.registry.enabled: false` turns it off. With a domain, clients use
 `registry.<domain>` (the `*.<domain>` record already points there).
 
 ```yaml
