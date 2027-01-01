@@ -85,7 +85,7 @@ def test_settings_show_values_and_keep_passwords(
     body = detail.json()
     assert body["values"]["modbus_host"] == "modbus-sim" and "api_key" not in body["values"]
     assert body["passwords_set"] == ["api_key"]
-    assert body["version"] == body["latest_version"] == "3.8.6-1"
+    assert body["version"] == body["latest_version"] == hub_catalog.catalog()[GATEWAY].version
 
     # New settings, the API key left empty: the device keeps its key.
     changed = _install(client, organization, headers, device, {**body["values"], "modbus_host": "10.0.0.8"})
@@ -110,22 +110,23 @@ def test_update_installs_the_new_version_with_the_same_settings(
     organization, headers = org
     device = _device(db_session, organization)
     assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-1"}).status_code == 201
-    test_catalog('version = "3.8.6-1"', 'version = "3.8.6-2"')
+    shipped = hub_catalog.catalog()[GATEWAY].version
+    test_catalog(f'version = "{shipped}"', 'version = "9.9.9-1"')
     installed = client.get(_url(organization, "/installed"), headers=headers).json()
     gateway = next(item for item in installed if item["app"] == GATEWAY)
-    assert (gateway["version"], gateway["latest_version"]) == ("3.8.6-1", "3.8.6-2")
+    assert (gateway["version"], gateway["latest_version"]) == (shipped, "9.9.9-1")
 
     updated = client.post(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update"), headers=headers)
     assert updated.status_code == 201, updated.text
     assert [(s["app"], s["status"]) for s in updated.json()["steps"]][-1] == (GATEWAY, "installing")
     detail = client.get(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}"), headers=headers).json()
-    assert detail["version"] == "3.8.6-2" and detail["values"]["modbus_host"] == "modbus-sim"
+    assert detail["version"] == "9.9.9-1" and detail["values"]["modbus_host"] == "modbus-sim"
     assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"
     actions = [e.action for e in db_session.scalars(select(AuditEvent))]
     assert "hub.update" in actions
 
     # A new required field without a default: the update asks for settings.
-    test_catalog('version = "3.8.6-2"', 'version = "3.8.6-3"')
+    test_catalog('version = "9.9.9-1"', 'version = "9.9.9-2"')
     test_catalog(
         '[[form]]\nname = "api_key"',
         '[[form]]\nname = "site"\nlabel = "Site"\ntype = "string"\nrequired = true\n\n[[form]]\nname = "api_key"',
