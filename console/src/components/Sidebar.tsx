@@ -67,6 +67,7 @@ function NavSection({
   icon: Icon,
   label,
   active,
+  startClosed = false,
   collapsed = false,
   onExpand = () => {},
   children,
@@ -74,11 +75,16 @@ function NavSection({
   icon: LucideIcon;
   label: string;
   active: boolean;
+  /** Closed until someone opens it, or opens a page in it. */
+  startClosed?: boolean;
   collapsed?: boolean;
   onExpand?: () => void;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(!startClosed || active);
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active]);
   return (
     <div>
       <button
@@ -292,6 +298,7 @@ export function Sidebar() {
                 <NavSection
                   icon={BellRing}
                   label="Monitoring"
+                  startClosed
                   active={["dashboards", "device-health", "alerts", "rules", "channels"].some(
                     isPage,
                   )}
@@ -326,6 +333,7 @@ export function Sidebar() {
                   <NavSection
                     icon={Users}
                     label="People"
+                    startClosed
                     active={["members", "teams", "audit-log"].some(isPage)}
                     collapsed={collapsed}
                     onExpand={() => setCollapsed(false)}

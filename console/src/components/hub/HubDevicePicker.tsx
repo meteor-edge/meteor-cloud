@@ -5,7 +5,12 @@ import { listDeviceGroups, listDevices } from "@/api/fleet";
 import { DevicePicker } from "@/components/fleet/DevicePicker";
 
 /** A device chosen for an install, by id, with its name to show. */
-export type HubTarget = { id: string; name: string };
+export type HubTarget = {
+  id: string;
+  name: string;
+  /** The group it was added with ("Add all devices of a group"). */
+  groupId?: string;
+};
 
 /** How many devices one install can go to (the preview takes at most this many). */
 export const MAX_TARGETS = 200;
@@ -42,8 +47,13 @@ export function HubDevicePicker({ token, organizationId, selected, onChange }: P
   }
 
   function pick(ids: string[], loaded: HubTarget[]) {
-    const names = new Map([...selected, ...loaded].map((target) => [target.id, target.name]));
-    choose(ids.map((id) => ({ id, name: names.get(id) ?? "" })));
+    const known = new Map([...loaded, ...selected].map((target) => [target.id, target]));
+    choose(
+      ids.map((id) => {
+        const { name = "", groupId } = known.get(id) ?? {};
+        return { id, name, ...(groupId ? { groupId } : {}) };
+      }),
+    );
   }
 
   async function addGroup(groupId: string) {
@@ -61,7 +71,7 @@ export function HubDevicePicker({ token, organizationId, selected, onChange }: P
           sort: "name",
           order: "asc",
         });
-        for (const { id, name } of result.items) found.set(id, { id, name });
+        for (const { id, name } of result.items) found.set(id, { id, name, groupId });
         total = result.total;
         if (page * 100 >= total || result.items.length === 0) break;
       }
@@ -72,7 +82,11 @@ export function HubDevicePicker({ token, organizationId, selected, onChange }: P
       } else {
         const now = chosenNow.current;
         const chosen = new Set(now.map((target) => target.id));
-        choose([...now, ...[...found.values()].filter((target) => !chosen.has(target.id))]);
+        choose([
+          // Ticked before: they count as devices of the group too.
+          ...now.map((target) => found.get(target.id) ?? target),
+          ...[...found.values()].filter((target) => !chosen.has(target.id)),
+        ]);
       }
     } catch {
       setProblem("The group's devices could not be loaded.");

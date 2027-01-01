@@ -247,8 +247,8 @@ export function DeviceDetailPage() {
   const currentName = name ?? device.name;
   const tabs: TabItem<DeviceTab>[] = [
     { id: "overview", label: "Overview" },
+    { id: "software", label: "Software" },
     ...(canAppData ? [{ id: "appdata" as const, label: "Data" }] : []),
-    { id: "software", label: "Installed" },
     { id: "network", label: "Network" },
     { id: "mqtt", label: "MQTT" },
     ...(canShell || canLogs ? [{ id: "access" as const, label: "Access" }] : []),
@@ -379,9 +379,9 @@ export function DeviceDetailPage() {
             canViewLogs={canLogs}
             header={
               <>
-                <h2 className="text-lg font-semibold">Installed software</h2>
+                <h2 className="text-lg font-semibold">Software</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  What this device should run, and what it reports running.
+                  What this device runs, and what its group should have.
                 </p>
               </>
             }

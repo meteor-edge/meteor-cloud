@@ -105,6 +105,9 @@ have, and a person installs them.
   (`save_to_groups: false` leaves the list alone). Cancelling or rolling back that Deploy puts the
   earlier version back (one that was not called off itself); uninstalling it takes the app off. OS updates
   are never on the list.
+- **Groups → a group → Apps** shows the list. **Install on … missing** shows the devices without the app
+  and installs it on them after you confirm. On a device, the apps it misses are in its
+  [Software](software.md#apps-on-a-device) tab.
 - An app that the devices already have can be added by hand, and any app removed. Removing it
   uninstalls nothing.
 - A device that leaves the group keeps its apps.

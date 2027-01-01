@@ -43,6 +43,8 @@ type Props = {
   canCreate: boolean;
   /** Slugs of the MeteorHub apps the device has: those are changed on their row. */
   installedHubApps: string[];
+  /** Goes straight to the form of this MeteorHub app. */
+  hubApp?: string;
   onClose: () => void;
 };
 
@@ -54,11 +56,12 @@ export function DeployAppSheet({
   canInstallHub,
   canCreate,
   installedHubApps,
+  hubApp,
   onClose,
 }: Props) {
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
-  const [slug, setSlug] = useState<string | null>(null);
+  const [slug, setSlug] = useState<string | null>(hubApp ?? null);
   const search = useDebounced(text.trim(), 250);
 
   const own = useQuery({
@@ -117,6 +120,14 @@ export function DeployAppSheet({
           onClose();
         }}
       />
+    );
+  }
+
+  if (hubApp && chosen.isLoading) {
+    return (
+      <Sheet title="Install app" onClose={onClose} className="max-w-xl">
+        <Loading size="sm" label="Loading the app…" />
+      </Sheet>
     );
   }
 

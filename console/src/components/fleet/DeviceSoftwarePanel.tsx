@@ -1,10 +1,18 @@
 import { useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpCircle, Clock, ExternalLink, RefreshCw, Rocket } from "lucide-react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
-import { listDeviceSoftware, listEndpoints, type DeviceSoftware } from "@/api/fleet";
+import {
+  getGroupAppsOfDevice,
+  installDeviceGroupApp,
+  listDeviceSoftware,
+  listEndpoints,
+  type DeviceGroupApp,
+  type DeviceSoftware,
+} from "@/api/fleet";
+import { ApiError } from "@/api/http";
 import { listHubApps, listHubInstalled } from "@/api/hub";
 import { installState, isInstalling } from "@/components/hub/installState";
 import { DeployAppSheet } from "@/components/apps/DeployAppSheet";
@@ -160,6 +168,8 @@ export function DeviceSoftwarePanel({
     queryKey: ["device-software", organizationId, deviceId, token],
     queryFn: () => listDeviceSoftware(token, organizationId, deviceId),
     enabled: Boolean(token && organizationId && deviceId),
+    // Together with the group's apps below: an install moves an app from that list to this one.
+    refetchInterval: 30_000,
   });
 
   // A failure here only hides the links; the software list still works without them.
@@ -172,6 +182,28 @@ export function DeviceSoftwarePanel({
   });
 
   const [picking, setPicking] = useState(false);
+  // What the device's group should have. A failure only hides that part.
+  const groupQuery = useQuery({
+    queryKey: ["device-group-apps-of", organizationId, deviceId, token],
+    queryFn: () => getGroupAppsOfDevice(token, organizationId, deviceId),
+    refetchInterval: 30_000,
+    enabled: Boolean(token && organizationId && deviceId),
+  });
+  const [hubInstall, setHubInstall] = useState<string | null>(null);
+  const groupInstall = useMutation({
+    mutationFn: (app: DeviceGroupApp) =>
+      installDeviceGroupApp(token, organizationId, groupQuery.data!.group_id, app.workload_key, [
+        deviceId,
+      ]),
+    onSuccess: (result, app) =>
+      changed(
+        result.skipped[0]?.reason ?? `Installing ${titleOf(app)} ${versionLabel(app.version)}.`,
+      ),
+    onError: (error) =>
+      changed(error instanceof ApiError ? error.message : "Could not install the app."),
+  });
+  const install = (app: DeviceGroupApp) =>
+    app.hub_app ? setHubInstall(app.hub_app) : groupInstall.mutate(app);
   const [notice, setNotice] = useState<string | null>(null);
   // A failure of either only means that MeteorHub apps get no actions here.
   const hubInstalledQuery = useQuery({
@@ -183,7 +215,9 @@ export function DeviceSoftwarePanel({
   const hubApps = useQuery({
     queryKey: ["hub-apps", organizationId, token],
     queryFn: () => listHubApps(token, organizationId),
-    enabled: Boolean(hubInstalledQuery.data?.length),
+    enabled: Boolean(
+      hubInstalledQuery.data?.length || groupQuery.data?.apps.some((app) => app.hub_app),
+    ),
   });
   const hubTitles = Object.fromEntries((hubApps.data ?? []).map((app) => [app.slug, app.title]));
   const helpers = new Set((hubApps.data ?? []).filter((app) => app.hidden).map((app) => app.slug));
@@ -193,6 +227,15 @@ export function DeviceSoftwarePanel({
     (a, b) =>
       deployedAt(b).localeCompare(deployedAt(a)) || a.workload_key.localeCompare(b.workload_key),
   );
+  const group = groupQuery.data;
+  const groupByKey = new Map((group?.apps ?? []).map((app) => [app.workload_key, app]));
+  const titleOf = (app: DeviceGroupApp) =>
+    (app.hub_app && hubTitles[app.hub_app]) || app.workload_key;
+  const listed = new Set(items.map((row) => row.workload_key));
+  // Only once both lists are there: until then an app could look missing that is not.
+  const missing = softwareQuery.isSuccess
+    ? (group?.apps ?? []).filter((app) => !listed.has(app.workload_key))
+    : [];
   const availableEndpoints = (endpointsQuery.data ?? []).filter(
     (endpoint) => endpoint.enabled && endpoint.availability === "ready",
   );
@@ -208,6 +251,7 @@ export function DeviceSoftwarePanel({
     void Promise.all([
       softwareQuery.refetch(),
       endpointsQuery.refetch(),
+      groupQuery.refetch(),
       queryClient.invalidateQueries({ queryKey: ["hub-installed", organizationId] }),
     ]);
   const changed = (text?: string) => {
@@ -221,7 +265,7 @@ export function DeviceSoftwarePanel({
     </Button>
   );
   const sheet =
-    picking &&
+    (picking || hubInstall) &&
     // On the page itself: inside the blurred card it would cover only the card.
     createPortal(
       <DeployAppSheet
@@ -231,12 +275,16 @@ export function DeviceSoftwarePanel({
         canInstallHub={canInstallHub}
         canCreate={canCreateApp}
         installedHubApps={(hubInstalledQuery.data ?? []).map((item) => item.app)}
+        hubApp={hubInstall ?? undefined}
         onClose={() => {
           setPicking(false);
+          setHubInstall(null);
           refresh();
         }}
       />,
       document.body,
+      // Keeps an open form when the first app arrives and the page changes below it.
+      "deploy-sheet",
     );
 
   const toolbar = (
@@ -244,7 +292,7 @@ export function DeviceSoftwarePanel({
       <div className="min-w-0">{header}</div>
       <div className="flex flex-wrap items-center gap-2">
         <RefreshSoftwareButton fetching={softwareQuery.isFetching} onClick={refresh} />
-        {canDeploy && items.length > 0 && deployButton}
+        {canDeploy && items.length + missing.length > 0 && deployButton}
       </div>
     </div>
   );
@@ -258,7 +306,7 @@ export function DeviceSoftwarePanel({
     );
   }
 
-  if (softwareQuery.isError) {
+  if (softwareQuery.isLoadingError) {
     return (
       <div className="space-y-4">
         {toolbar}
@@ -267,7 +315,7 @@ export function DeviceSoftwarePanel({
     );
   }
 
-  if (items.length === 0) {
+  if (items.length === 0 && missing.length === 0) {
     return (
       <div className="space-y-4">
         {header}
@@ -332,6 +380,26 @@ export function DeviceSoftwarePanel({
                   ? running
                   : running && versionLabel(running);
               const detailHref = `/organizations/${organizationId}/devices/${deviceId}/software/${row.id}`;
+              const groupApp = groupByKey.get(row.workload_key);
+              // The group asks for another version, or its install did not work out here.
+              const fromGroup =
+                canDeploy &&
+                groupApp &&
+                // A MeteorHub app that is there has its own actions; a cancelled install has none.
+                (!groupApp.hub_app || (canInstallHub && hubInstalledQuery.isSuccess && !hubApp)) &&
+                !groupApp.reason &&
+                (groupApp.state === "other_version" ||
+                  groupApp.state === "failed" ||
+                  groupApp.state === "missing") &&
+                !["pending", "updating", "uninstalling"].includes(row.sync_status)
+                  ? {
+                      label:
+                        groupApp.state === "other_version"
+                          ? `Use the group's ${versionLabel(groupApp.version)}`
+                          : `Install ${versionLabel(groupApp.version)}`,
+                      onSelect: () => install(groupApp),
+                    }
+                  : null;
               const needsLogs = canViewLogs && (row.health === "unhealthy" || row.last_error);
               return (
                 <tr key={row.id} className="border-b border-border last:border-0 hover:bg-muted/20">
@@ -344,6 +412,14 @@ export function DeviceSoftwarePanel({
                       >
                         {hubApp?.title ?? row.workload_key}
                       </Link>
+                      {groupApp && group && (
+                        <span
+                          className="max-w-[7rem] shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+                          title={`The group ${group.group_name} should have ${versionLabel(groupApp.version)}`}
+                        >
+                          {group.group_name}
+                        </span>
+                      )}
                       {endpoints.map((endpoint) =>
                         httpsPending(endpoint) ? (
                           <span
@@ -448,6 +524,17 @@ export function DeviceSoftwarePanel({
                           </Link>
                         </Button>
                       )}
+                      {fromGroup && !canUpdate && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={groupInstall.isPending}
+                          onClick={fromGroup.onSelect}
+                        >
+                          {fromGroup.label}
+                        </Button>
+                      )}
                       {hubApp ? (
                         hubApps.data &&
                         !helpers.has(hubApp.app) && (
@@ -471,6 +558,7 @@ export function DeviceSoftwarePanel({
                           canDeploy={canDeploy && !isHubApp(row)}
                           canRollback={canRollback}
                           canUninstall={canUninstall}
+                          extraItems={fromGroup && canUpdate ? [fromGroup] : []}
                           onDone={changed}
                         />
                       )}
@@ -479,6 +567,71 @@ export function DeviceSoftwarePanel({
                 </tr>
               );
             })}
+            {group && missing.length > 0 && (
+              <>
+                <tr className="border-b border-border bg-muted/40">
+                  <th
+                    colSpan={4}
+                    scope="colgroup"
+                    className="max-w-0 truncate px-4 py-2 text-left text-xs font-medium text-muted-foreground"
+                    title={group.group_name}
+                  >
+                    From group {group.group_name}, not on this device yet
+                  </th>
+                </tr>
+                {missing.map((app) => {
+                  const canInstall =
+                    canDeploy &&
+                    !app.reason &&
+                    app.state !== "queued" &&
+                    app.state !== "installed" &&
+                    (!app.hub_app || canInstallHub);
+                  // MeteorHub always installs its current version, which can be a later one.
+                  const offered = hubApps.data?.find((item) => item.slug === app.hub_app)?.version;
+                  const newer = offered !== app.version ? offered : undefined;
+                  return (
+                    <tr key={app.workload_key} className="border-b border-border last:border-0">
+                      <td className="max-w-0 truncate px-4 py-2.5 font-medium" title={app.name}>
+                        {titleOf(app)}
+                      </td>
+                      <td
+                        className="max-w-0 truncate px-4 py-2.5 font-mono text-xs"
+                        title={`${app.name} ${app.version}`}
+                      >
+                        {versionLabel(app.version)}
+                      </td>
+                      <td
+                        className="max-w-0 truncate px-4 py-2.5 text-xs text-muted-foreground"
+                        title={app.reason ?? undefined}
+                      >
+                        {app.reason
+                          ? `Cannot run here: ${app.reason}`
+                          : app.state === "queued"
+                            ? "Waiting for its turn in the rollout"
+                            : app.state === "installed"
+                              ? "Installing"
+                              : newer
+                                ? `Not installed. MeteorHub installs ${versionLabel(newer)}`
+                                : "Not installed"}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        {canInstall && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            aria-label={`Install ${titleOf(app)}`}
+                            disabled={groupInstall.isPending}
+                            onClick={() => install(app)}
+                          >
+                            Install
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </>
+            )}
           </tbody>
         </table>
       </div>

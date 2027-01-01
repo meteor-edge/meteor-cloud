@@ -11,6 +11,8 @@ vi.mock("@/api/fleet", async () => {
   return {
     ...actual,
     listDeviceSoftware: vi.fn(),
+    getGroupAppsOfDevice: vi.fn(),
+    installDeviceGroupApp: vi.fn(),
     listEndpoints: vi.fn(),
     listArtifactPackages: vi.fn(),
     previewRollback: vi.fn(),
@@ -28,6 +30,8 @@ vi.mock("@/api/hub", async () => ({
 }));
 
 import {
+  getGroupAppsOfDevice,
+  installDeviceGroupApp,
   listArtifactPackages,
   listDeviceSoftware,
   listEndpoints,
@@ -118,6 +122,8 @@ describe("DeviceSoftwarePanel", () => {
     listMock.mockReset();
     endpointsMock.mockReset();
     endpointsMock.mockResolvedValue([]);
+    vi.mocked(getGroupAppsOfDevice).mockResolvedValue(null);
+    vi.mocked(installDeviceGroupApp).mockReset();
     vi.mocked(listHubInstalled).mockResolvedValue([]);
     vi.mocked(listHubApps).mockResolvedValue([
       { slug: "nodered", title: "Node-RED", summary: "Flows", version: "5.0-2", icon: "data:," },
@@ -673,5 +679,71 @@ describe("DeviceSoftwarePanel", () => {
       .map((link) => link.textContent)
       .filter((text) => ["alpha", "mike", "zulu"].includes(text ?? ""));
     expect(names).toEqual(["zulu", "mike", "alpha"]);
+  });
+
+  const groupApp = {
+    workload_key: "camera",
+    kind: "docker" as const,
+    deployment_id: "dep-9",
+    name: "camera",
+    version: "1.0",
+    hub_app: null,
+    state: "missing" as const,
+    reason: null,
+  };
+  const inGroup = (...apps: object[]) =>
+    vi.mocked(getGroupAppsOfDevice).mockResolvedValue({
+      group_id: "g-1",
+      group_name: "Plant A",
+      apps: apps as never,
+    });
+
+  it("shows the apps of the group on a device without any, and installs one on request", async () => {
+    listMock.mockResolvedValue([]);
+    inGroup(
+      groupApp,
+      { ...groupApp, workload_key: "gpu-app", reason: "edge-1 is a Pi" },
+      { ...groupApp, workload_key: "later", state: "queued" },
+    );
+    vi.mocked(installDeviceGroupApp).mockResolvedValue({ deployment_ids: ["d"], skipped: [] });
+    renderPanel({ canDeploy: true });
+    expect(
+      await screen.findByText("From group Plant A, not on this device yet"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Cannot run here: edge-1 is a Pi")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install gpu-app" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install later" })).not.toBeInTheDocument();
+    expect(installDeviceGroupApp).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Install camera" }));
+    expect(await screen.findByText("Installing camera v1.0.")).toBeInTheDocument();
+    expect(installDeviceGroupApp).toHaveBeenCalledWith("t", "org-1", "g-1", "camera", ["dev-1"]);
+  });
+
+  it("keeps showing an app of the group while its install starts", async () => {
+    listMock.mockResolvedValue([]);
+    inGroup({ ...groupApp, state: "installed" });
+    renderPanel({ canDeploy: true });
+    expect(await screen.findByText("Installing")).toBeInTheDocument();
+    expect(screen.queryByText("No apps on this device yet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install camera" })).not.toBeInTheDocument();
+  });
+
+  it("offers the version of the group on an app that runs another one", async () => {
+    listMock.mockResolvedValue([inSyncRow()]);
+    inGroup({ ...groupApp, workload_key: "app", version: "3.0", state: "other_version" });
+    vi.mocked(installDeviceGroupApp).mockResolvedValue({ deployment_ids: ["d"], skipped: [] });
+    renderPanel({ canDeploy: true });
+    expect(await screen.findByTitle("The group Plant A should have v3.0")).toBeInTheDocument();
+    expect(screen.queryByText(/not on this device yet/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use the group's v3.0" }));
+    await waitFor(() => expect(installDeviceGroupApp).toHaveBeenCalled());
+  });
+
+  it("does not offer installs to someone who cannot deploy", async () => {
+    listMock.mockResolvedValue([]);
+    inGroup(groupApp);
+    renderPanel();
+    expect(await screen.findByText("camera")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install camera" })).not.toBeInTheDocument();
   });
 });
