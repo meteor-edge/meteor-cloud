@@ -3,7 +3,7 @@ slug = "home-assistant"
 title = "Home Assistant"
 summary = "Home and building automation on the device: dashboards, automations and thousands of integrations."
 categories = ["automation", "home"]
-version = "2026.12.3-2"
+version = "2026.12.3-3"
 maturity = "beta"
 license = { spdx = "Apache-2.0", file = "LICENSE.md" }
 homepage = "https://www.home-assistant.io/"

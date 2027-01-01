@@ -421,7 +421,8 @@ def _home_assistant_owner_script():
         "homeassistant.auth.const",
         "homeassistant.auth.providers",
         "homeassistant.auth.providers.homeassistant",
-        "homeassistant.config",
+        "homeassistant.components",
+        "homeassistant.components.http",
         "homeassistant.core",
         "homeassistant.helpers",
         "homeassistant.helpers.device_registry",
@@ -450,39 +451,32 @@ def _home_assistant_owner_script():
 
 def test_home_assistant_trusts_the_web_address_proxy() -> None:
     script = _home_assistant_owner_script()
-    trusted = {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.1", "::1"}
+    trusted = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.1/32", "::1/128"]
+    # Home Assistant's default web settings, as kept in .storage/http.
+    default = {"server_port": 8123, "ip_ban_enabled": True, "created_at": "2026-12-24T17:00:00+00:00"}
 
-    def http(text: str) -> dict:
-        return yaml.safe_load(text)["http"]
-
-    # No http: section: the whole block is added.
-    text, done = script.with_proxy_trust("default_config:\n")
-    assert http(text)["use_x_forwarded_for"] is True and set(http(text)["trusted_proxies"]) == trusted
-    assert "trusts" in done
+    settings, done = script.with_proxy_trust(default)
+    assert settings == {**default, "use_x_forwarded_for": True, "trusted_proxies": trusted}
+    assert done == "added use_x_forwarded_for and trusted_proxies to the web settings"
+    assert "use_x_forwarded_for" not in default  # the store's own dict is not changed in place
     # Running again changes nothing.
-    assert script.with_proxy_trust(text)[0] == text
+    assert script.with_proxy_trust(settings)[0] == settings
 
-    # The owner's own http: section (from an earlier install) gets the two missing settings, the rest stays.
-    own = (
-        "default_config:\n\nhttp:\n    server_port: 8123\n    # a comment\n    ip_ban_enabled: true\n\n"
-        "logger:\n  default: info\n"
-    )
-    text, done = script.with_proxy_trust(own)
-    section = http(text)
-    assert section["server_port"] == 8123 and section["ip_ban_enabled"] is True
-    assert section["use_x_forwarded_for"] is True and set(section["trusted_proxies"]) == trusted
-    assert yaml.safe_load(text)["logger"] == {"default": "info"}
-    assert done == "added use_x_forwarded_for and trusted_proxies to the http: section of configuration.yaml"
-    assert script.with_proxy_trust(text)[0] == text
+    # Only the missing one is added; the owner's own list, or their choice to turn it off, is kept.
+    own, done = script.with_proxy_trust({**default, "trusted_proxies": ["10.8.0.1/32"]})
+    assert own["trusted_proxies"] == ["10.8.0.1/32"] and own["use_x_forwarded_for"] is True
+    assert done == "added use_x_forwarded_for to the web settings"
+    off = {**default, "use_x_forwarded_for": False, "trusted_proxies": []}
+    settings, done = script.with_proxy_trust(off)
+    assert settings == off and "left as they are" in done
 
-    # The keys' own indent, not a comment's.
-    text, _ = script.with_proxy_trust("http:\n  # mine\n    server_port: 8123\n")
-    assert http(text)["server_port"] == 8123 and http(text)["use_x_forwarded_for"] is True
-    # Only the missing one is added; the owner's own list is never changed.
-    text, _ = script.with_proxy_trust("http:\n  trusted_proxies:\n    - 10.8.0.1\n")
-    assert http(text) == {"use_x_forwarded_for": True, "trusted_proxies": ["10.8.0.1"]}
-    # An empty http: section and one from another file.
-    assert http(script.with_proxy_trust("http:\nlogger:\n")[0])["use_x_forwarded_for"] is True
-    included = "http: !include http.yaml\n"
-    text, done = script.with_proxy_trust(included)
-    assert text == included and "left as it is" in done
+    # The block earlier versions put in configuration.yaml is taken out; anything else stays.
+    yaml_text = "default_config:\n" + script.OLD_HTTP_BLOCK + "\nlogger:\n  default: info\n"
+    cleaned = script.without_old_block(yaml_text)
+    assert "http:" not in cleaned
+    assert yaml.safe_load(cleaned) == {"default_config": None, "logger": {"default": "info"}}
+    # Lines the owner added under it: the file is left alone rather than broken.
+    extended = "default_config:\n" + script.OLD_HTTP_BLOCK + "    - 10.8.0.1\n"
+    assert script.without_old_block(extended) == extended
+    own_yaml = "http:\n  server_port: 8123\n"
+    assert script.without_old_block(own_yaml) == own_yaml
