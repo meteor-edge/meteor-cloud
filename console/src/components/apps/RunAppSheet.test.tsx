@@ -407,10 +407,20 @@ describe("RunAppSheet", () => {
       expect(await within(advanced).findByRole("alert")).toHaveTextContent(
         "/dev/video0 is not allowed",
       );
+      // Once nothing blocks Run, it closes like any section, even when that
+      // happens right as it opens again (before the browser reports that).
+      const reopened = new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (!advanced.open) return;
+          observer.disconnect();
+          fireEvent.change(screen.getByLabelText("Devices"), { target: { value: "" } });
+          resolve();
+        });
+        observer.observe(advanced, { attributes: true });
+      });
       fireEvent.click(screen.getByText("Advanced"));
+      await reopened;
       await waitFor(() => expect(advanced).toHaveAttribute("open"));
-      // Once nothing blocks Run, it closes like any section.
-      fireEvent.change(screen.getByLabelText("Devices"), { target: { value: "" } });
       fireEvent.click(screen.getByText("Advanced"));
       await waitFor(() => expect(advanced).not.toHaveAttribute("open"));
     });
