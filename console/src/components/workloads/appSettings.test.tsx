@@ -1,10 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AppSetting } from "@/api/fleet";
 import { suggestedEndpointPort } from "@/components/deployments/ports";
+import { AppSettingsFields } from "@/components/workloads/AppSettingsFields";
 import {
   setSettingValue,
   settingsProblem,
@@ -69,6 +70,24 @@ describe("labelled settings", () => {
       env: { TZ: "Europe/Berlin", A: "1" },
       secret_env: ["KEY", "OTHER"],
     });
+  });
+
+  it("let an optional stored password be removed", async () => {
+    const changed = vi.fn();
+    const value = workloadSettingsFrom({}, ["PIN", "KEY"]);
+    render(
+      <AppSettingsFields
+        settings={[
+          setting("PIN", { type: "password" }),
+          setting("KEY", { type: "password", required: true }),
+        ]}
+        idPrefix="t"
+        value={value}
+        onChange={changed}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /^Remove the stored value/ }));
+    expect(changed.mock.calls[0][0].env.map((row: { key: string }) => row.key)).toEqual(["KEY"]);
   });
 
   it("keep a variable that is set twice in view", () => {

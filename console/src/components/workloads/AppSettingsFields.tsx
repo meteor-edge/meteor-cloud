@@ -88,6 +88,18 @@ export function AppSettingsFields({
               />
             )}
             {help}
+            {isStored(value, setting.name) && !setting.required && (
+              <button
+                type="button"
+                className="text-xs text-link hover:underline"
+                aria-label={`Remove the stored value of ${setting.label}`}
+                onClick={() =>
+                  onChange({ ...value, env: value.env.filter((row) => row.key !== setting.name) })
+                }
+              >
+                Remove the stored value
+              </button>
+            )}
           </div>
         );
       })}

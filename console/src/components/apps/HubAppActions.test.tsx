@@ -197,7 +197,8 @@ describe("HubAppActions", () => {
     });
     renderActions();
     pick("Settings");
-    const dialog = await screen.findByRole("dialog", { name: /on pi-1/ });
+    expect(await screen.findByLabelText(/Address of the PLC/)).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: /on pi-1/ });
     expect(within(dialog).getByLabelText(/Address of the PLC/)).toHaveValue("10.0.0.5");
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
       "These settings did not start, so pi-1 still runs the app with the earlier ones.",
@@ -222,6 +223,32 @@ describe("HubAppActions", () => {
         undefined,
       ),
     );
+  });
+
+  it("moves the keyboard into the settings and back", async () => {
+    vi.mocked(getHubApp).mockResolvedValue(DETAIL);
+    vi.mocked(getHubInstalled).mockResolvedValue({
+      app: "thingsboard-gateway",
+      version: "3.8.5-1",
+      latest_version: "3.8.6-1",
+      device_id: "d1",
+      device_name: "pi-1",
+      deployment_id: "dep1",
+      sync_status: "in_sync",
+      values: {},
+      passwords_set: [],
+      url: null,
+    });
+    renderActions();
+    const more = screen.getByRole("button", { name: /^More actions/ });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    expect(await screen.findByLabelText(/Address of the PLC/)).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(more).toHaveFocus();
   });
 
   it("uninstalls, optionally with its data, and names what went with it", async () => {

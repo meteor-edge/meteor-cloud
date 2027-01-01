@@ -777,6 +777,11 @@ describe("DeployWizard", () => {
     expect(screen.getByLabelText("Variable 1 value")).toHaveAttribute("placeholder", "unchanged");
     expect(screen.getByLabelText("Variable 1 is secret")).toBeDisabled();
     await user.click(screen.getByLabelText("Remove variable 1"));
+    // Also when a plain value takes its place.
+    await user.click(screen.getByRole("button", { name: "Add variable" }));
+    await user.type(screen.getByLabelText("Variable 1 name"), "TOKEN");
+    await user.type(screen.getByLabelText("Variable 1 value"), "plain");
+    await user.click(screen.getByLabelText("Variable 1 is secret"));
     await user.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("option", { name: "edge-01" })).toHaveAttribute(
       "aria-selected",
@@ -786,7 +791,7 @@ describe("DeployWizard", () => {
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
     expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
       artifact_id: "rel-1",
-      overrides: { ports: ["9090:80"], command: "serve" },
+      overrides: { ports: ["9090:80"], command: "serve", env: { TOKEN: "plain" } },
       secrets_from_deployment_id: "dep-0",
       drop_secrets: ["TOKEN"],
       target: { device_ids: ["dev-1"] },

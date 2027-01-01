@@ -97,12 +97,13 @@ describe("ImagesPage", () => {
   });
 
   it("deploys the artifact version of what the tag holds now", async () => {
-    vi.mocked(listArtifacts).mockResolvedValue({
-      items: [
-        { id: "art-old", image_digest: `sha256:${"b".repeat(64)}` },
-        { id: "art-new", image_digest: `sha256:${"a".repeat(64)}` },
-      ],
-    } as never);
+    // An old content that was pushed again is not on the first page.
+    const old = { id: "art-old", image_digest: `sha256:${"b".repeat(64)}` };
+    const now = { id: "art-new", image_digest: `sha256:${"a".repeat(64)}` };
+    vi.mocked(listArtifacts).mockImplementation(
+      async (_token, _org, params) =>
+        ({ items: params?.page === 2 ? [now] : [old], total: 101 }) as never,
+    );
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "web" }));
     fireEvent.click(await screen.findByRole("button", { name: "Deploy web:1.0" }));

@@ -307,6 +307,18 @@ describe("DeviceSoftwarePanel", () => {
     expect(screen.queryByText(/Deploy again to reinstall/)).not.toBeInTheDocument();
   });
 
+  it("keeps the actions of an own app whose name starts with hub-", async () => {
+    listMock.mockResolvedValue([inSyncRow({ workload_key: "hub-worker" })]);
+    vi.mocked(listHubInstalled).mockResolvedValue([]);
+    renderPanel({ canDeploy: true, canInstallHub: true, canUninstall: true });
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for hub-worker" }));
+    expect(screen.getAllByRole("menuitem").map((entry) => entry.textContent)).toContain("Settings");
+    // Tab leaves the menu from the row, not from the end of the page.
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More actions for hub-worker" })).toHaveFocus();
+  });
+
   it("changes a MeteorHub app through MeteorHub, and leaves its helpers alone", async () => {
     listMock.mockResolvedValue([
       inSyncRow({

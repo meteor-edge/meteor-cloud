@@ -48,7 +48,8 @@ function RefreshSoftwareButton({ fetching, onClick }: { fetching: boolean; onCli
 }
 
 /** MeteorHub apps run under this name; what is still unknown about them is not guessed. */
-const isHubKey = (row: DeviceSoftware) => row.workload_key.startsWith("hub-");
+/** Installed from MeteorHub; a name that starts with "hub-" says nothing. */
+const isHubApp = (row: DeviceSoftware) => Boolean((row.desired ?? row.installed)?.hub_app);
 
 /** When the workload was last deployed (ISO, sorts as text); the newest Deploy is listed first. */
 function deployedAt(row: DeviceSoftware): string {
@@ -457,13 +458,13 @@ export function DeviceSoftwarePanel({
                             onDone={changed}
                           />
                         )
-                      ) : isHubKey(row) && !hubInstalledQuery.isSuccess ? null : (
+                      ) : isHubApp(row) && !hubInstalledQuery.isSuccess ? null : (
                         <DeployedAppActions
                           token={token}
                           organizationId={organizationId}
                           row={row}
                           // A cancelled MeteorHub install: its settings are asked by the hub form.
-                          canDeploy={canDeploy && !isHubKey(row)}
+                          canDeploy={canDeploy && !isHubApp(row)}
                           canRollback={canRollback}
                           canUninstall={canUninstall}
                           onDone={changed}

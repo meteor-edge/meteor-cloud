@@ -1,7 +1,8 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { createPortal } from "react-dom";
 
+import { useModal } from "@/components/ui/useModal";
 import { cn } from "@/lib/utils";
 
 /** A modal: Escape and the close button leave it, and focus returns to where it was. */
@@ -18,34 +19,7 @@ export function Dialog({
   className?: string;
   children: ReactNode;
 }) {
-  const box = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  useEffect(() => {
-    close.current = onClose;
-  });
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    box.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close.current();
-      if (event.key !== "Tab" || !box.current) return;
-      const stops = box.current.querySelectorAll<HTMLElement>(
-        "a[href], button:not(:disabled), input:not(:disabled), select, summary, [tabindex='0']",
-      );
-      const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
-      const at = document.activeElement;
-      // At first the box itself has the focus, before its first stop.
-      if (stops.length && (at === edge || at === box.current || !box.current.contains(at))) {
-        event.preventDefault();
-        (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      before?.focus();
-    };
-  }, []);
+  const box = useModal(onClose);
 
   // On the body: a card's backdrop-filter would confine a fixed overlay to the card.
   return createPortal(

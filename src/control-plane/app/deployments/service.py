@@ -1488,9 +1488,12 @@ class DeploymentService:
             for row in self.deployments.list_devices(deployment_id=deployment.id)
             if row.status == DeploymentDeviceStatus.FAILED.value
         ]
-        moved_on = self._moved_on(deployment, [row.device_id for row in failed])
-        failed = [row for row in failed if row.device_id not in moved_on]
-        if not failed:
+        if failed:
+            moved_on = self._moved_on(deployment, [row.device_id for row in failed])
+            failed = [row for row in failed if row.device_id not in moved_on]
+            if not failed:
+                raise ConflictError("deployment_replaced", _MOVED_ON_REASON)
+        else:
             raise ValidationAppError(
                 "no_failed_devices",
                 "This deployment has no failed devices to retry.",
@@ -1844,6 +1847,12 @@ class DeploymentService:
                 else "No device of this deployment had another working version before it, so there is nothing "
                 "to roll back to. To remove the app from the devices, use Uninstall.",
             )
+        if device_id is not None:
+            # Its rollback would be a Deploy that skips its only device.
+            device = self.session.get(Device, device_id)
+            reason = self.unsupported_reason(device, original.kind) if device is not None else None
+            if reason is not None:
+                return ValidationAppError("device_not_supported", reason)
         return None
 
     def preview_rollback(

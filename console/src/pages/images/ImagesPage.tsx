@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { listArtifacts } from "@/api/fleet";
+import { listArtifacts, type Artifact } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import {
@@ -218,16 +218,21 @@ export function ImagesPage() {
   async function onDeploy(image: ImageTag) {
     setError(null);
     try {
-      const { items } = await listArtifacts(token!, organizationId, {
-        kind: "docker",
-        source: "registry_image",
-        name: image.repository,
-        version: image.tag,
-        version_exact: true,
-        page_size: 100,
-      });
-      // A tag pushed again has one version for each content.
-      const artifact = items.find((item) => item.image_digest === image.digest);
+      // A tag pushed again has one version for each content, the newest first.
+      let artifact: Artifact | undefined;
+      for (let at = 1, more = true; more && !artifact; at += 1) {
+        const found = await listArtifacts(token!, organizationId, {
+          kind: "docker",
+          source: "registry_image",
+          name: image.repository,
+          version: image.tag,
+          version_exact: true,
+          page: at,
+          page_size: 100,
+        });
+        artifact = found.items.find((item) => item.image_digest === image.digest);
+        more = found.items.length > 0 && at * 100 < found.total;
+      }
       if (artifact) navigate(deployArtifactPath(organizationId, artifact.id));
       else
         setError(

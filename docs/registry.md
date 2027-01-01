@@ -162,7 +162,8 @@ with [New app](fleet/artifacts.md).
 Devices, host paths and privileged mode follow the same rules as a [stack's](fleet/artifacts.md#stacks):
 the device's type must allow each of them in its **Host access** settings
 ([`capabilities.stack`](fleet/device-types.md#host-access)). A device without a type allows none of it.
-Otherwise the Deploy is refused (`422 host_access_not_allowed`) and the message names what is missing.
+A Deploy skips the devices that do not allow it. It is refused (`422 host_access_not_allowed`) when none of
+its devices does. Both name what is missing.
 This applies to every Deploy of a `docker` artifact with these settings.
 
 An agent too old for the registry or for these settings is refused (`agent_update_needed`; devices,

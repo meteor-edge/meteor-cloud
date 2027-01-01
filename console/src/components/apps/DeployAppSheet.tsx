@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Box } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -9,8 +9,10 @@ import { ARTIFACT_KIND_LABELS } from "@/components/artifacts/artifactTypes";
 import { deployArtifactPath, hubSlugOf } from "@/components/deployments/deployLinks";
 import { HubIcon } from "@/components/hub/HubIcon";
 import { HubInstallSheet } from "@/components/hub/HubInstallSheet";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Loading } from "@/components/ui/loading";
+import { Sheet } from "@/components/ui/sheet";
+import { versionLabel } from "@/lib/versions";
 
 /**
  * Containers only; the API lists one kind at a time. OS updates replace the whole system and reboot
@@ -58,7 +60,6 @@ export function DeployAppSheet({
   const [text, setText] = useState("");
   const [slug, setSlug] = useState<string | null>(null);
   const search = useDebounced(text.trim(), 250);
-  const dialog = useRef<HTMLDivElement>(null);
 
   const own = useQuery({
     queryKey: ["artifact-packages", organizationId, "deploy-app", deviceId, search, token],
@@ -93,12 +94,6 @@ export function DeployAppSheet({
     enabled: slug !== null,
   });
 
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    dialog.current?.querySelector("input")?.focus();
-    return () => opener?.focus?.();
-  }, []);
-
   const hubApps = (hub.data ?? []).filter(
     (app) =>
       !app.hidden &&
@@ -126,29 +121,11 @@ export function DeployAppSheet({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/40"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") onClose();
-      }}
-    >
-      <div
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="deploy-app-title"
-        className="h-full w-full max-w-xl space-y-5 overflow-y-auto border-l border-border bg-card p-6 shadow-lg"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <h2 id="deploy-app-title" className="text-xl font-semibold">
-            Deploy app
-          </h2>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
-            ✕
-          </Button>
-        </div>
+    <Sheet title="Deploy app" onClose={onClose} className="max-w-xl">
+      <div className="space-y-5">
         <Input
           type="search"
+          data-autofocus
           placeholder="Search apps"
           aria-label="Search apps"
           value={text}
@@ -160,7 +137,7 @@ export function DeployAppSheet({
           </p>
         )}
         {(own.isLoading || (canInstallHub && hub.isLoading)) && (
-          <p className="text-sm text-muted-foreground">Loading apps…</p>
+          <Loading size="sm" label="Loading apps…" />
         )}
 
         {ownApps.length > 0 && (
@@ -212,7 +189,7 @@ export function DeployAppSheet({
           </p>
         )}
       </div>
-    </div>
+    </Sheet>
   );
 }
 
@@ -235,13 +212,18 @@ function OwnApp({ app, to }: { app: ArtifactPackage; to: string }) {
           <Box className="h-5 w-5 text-muted-foreground" aria-hidden />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{app.name}</span>
+          <span className="block truncate text-sm font-medium" title={app.name}>
+            {app.name}
+          </span>
           <span className="block truncate text-xs text-muted-foreground">
             {ARTIFACT_KIND_LABELS[app.kind]}
           </span>
         </span>
-        <span className="max-w-[9rem] shrink-0 truncate font-mono text-xs text-muted-foreground">
-          {app.latest.version}
+        <span
+          className="max-w-[9rem] shrink-0 truncate font-mono text-xs text-muted-foreground"
+          title={app.latest.version}
+        >
+          {versionLabel(app.latest.version)}
         </span>
       </Link>
     </li>
@@ -264,13 +246,18 @@ function HubRow({
       <button type="button" className={ROW} disabled={installed || busy} onClick={onPick}>
         <HubIcon src={app.icon} className="h-9 w-9 p-1.5" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{app.title}</span>
+          <span className="block truncate text-sm font-medium" title={app.title}>
+            {app.title}
+          </span>
           <span className="block truncate text-xs text-muted-foreground" title={app.summary}>
             {app.summary}
           </span>
         </span>
-        <span className="max-w-[9rem] shrink-0 truncate font-mono text-xs text-muted-foreground">
-          {installed ? "Installed" : busy ? "Opening…" : app.version}
+        <span
+          className="max-w-[9rem] shrink-0 truncate font-mono text-xs text-muted-foreground"
+          title={app.version}
+        >
+          {installed ? "Installed" : busy ? "Opening…" : versionLabel(app.version)}
         </span>
       </button>
     </li>

@@ -630,9 +630,9 @@ export function DeployWizard({
     return { strategy: "immediate" };
   }
 
-  // Secrets of the earlier Deploy whose row was removed.
+  // Secrets of the earlier Deploy whose row was removed, or is a plain value now.
   const droppedSecrets = (secretsFrom?.names ?? []).filter(
-    (secret) => !settings.workload.env.some((row) => row.key === secret),
+    (secret) => !settings.workload.env.some((row) => row.secret && row.key === secret),
   );
 
   function buildPayload(): DeploymentCreatePayload {
