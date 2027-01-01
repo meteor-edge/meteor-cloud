@@ -128,6 +128,9 @@ export type SoftwareHistory = {
 const base = (organizationId: string, deviceId: string) =>
   `/api/v1/organizations/${organizationId}/devices/${deviceId}/software`;
 
+const groupApps = (organizationId: string, groupId: string) =>
+  `/api/v1/organizations/${organizationId}/device-groups/${groupId}/apps`;
+
 export function listDeviceSoftware(
   token: string,
   organizationId: string,
@@ -136,7 +139,10 @@ export function listDeviceSoftware(
   return apiRequest<DeviceSoftware[]>(base(organizationId, deviceId), { token });
 }
 
-/** An app on a group's devices, in the version most of them have, with the newest Deploy of it. */
+/**
+ * An app of a group: on its list (``saved``), in the version it asks for, or only on some of its
+ * devices, in the version most of them have. With the newest Deploy of that version.
+ */
 export type GroupApp = {
   workload_key: string;
   kind: WorkloadKind;
@@ -152,17 +158,98 @@ export type GroupApp = {
   problems: number;
   stopped: number;
   healthy: number;
+  saved: boolean;
+  /** Devices that could run it and were never sent it. Only for an app on the list. */
+  missing: number;
+  /** The MeteorHub app it is. */
+  hub_app: string | null;
 };
+
+/** An app on the list of a device's group, and whether that device has it. */
+export type DeviceGroupApp = {
+  workload_key: string;
+  kind: WorkloadKind;
+  deployment_id: string;
+  name: string;
+  version: string;
+  hub_app: string | null;
+  state: "installed" | "other_version" | "missing" | "queued" | "failed";
+  /** Why it cannot be installed on the device; null when it can. */
+  reason: string | null;
+};
+
+/** Apps and devices of a group, for an install from its list. */
+export type GroupAppDevice = { device_id: string; device_name: string; reason: string | null };
 
 export function listDeviceGroupApps(
   token: string,
   organizationId: string,
   groupId: string,
 ): Promise<GroupApp[]> {
-  return apiRequest<GroupApp[]>(
-    `/api/v1/organizations/${organizationId}/device-groups/${groupId}/apps`,
+  return apiRequest<GroupApp[]>(groupApps(organizationId, groupId), { token });
+}
+
+/** Put the app of a Deploy that a device of the group got on the group's list. */
+export function addDeviceGroupApp(
+  token: string,
+  organizationId: string,
+  groupId: string,
+  deploymentId: string,
+): Promise<GroupApp[]> {
+  return apiRequest<GroupApp[]>(groupApps(organizationId, groupId), {
+    token,
+    body: { deployment_id: deploymentId },
+  });
+}
+
+/** Take an app off the group's list; the devices keep it. */
+export function removeDeviceGroupApp(
+  token: string,
+  organizationId: string,
+  groupId: string,
+  workloadKey: string,
+): Promise<void> {
+  return apiRequest<void>(
+    `${groupApps(organizationId, groupId)}/${encodeURIComponent(workloadKey)}`,
+    { token, method: "DELETE" },
+  );
+}
+
+export function listDevicesWithoutApp(
+  token: string,
+  organizationId: string,
+  groupId: string,
+  workloadKey: string,
+): Promise<GroupAppDevice[]> {
+  return apiRequest<GroupAppDevice[]>(
+    `${groupApps(organizationId, groupId)}/${encodeURIComponent(workloadKey)}/missing`,
     { token },
   );
+}
+
+/** Deploy the group's version and settings of an app to these devices of the group. */
+export function installDeviceGroupApp(
+  token: string,
+  organizationId: string,
+  groupId: string,
+  workloadKey: string,
+  deviceIds: string[],
+): Promise<{ deployment_ids: string[]; skipped: GroupAppDevice[] }> {
+  return apiRequest(
+    `${groupApps(organizationId, groupId)}/${encodeURIComponent(workloadKey)}/install`,
+    { token, body: { device_ids: deviceIds } },
+  );
+}
+
+/** What the device's group should have; null when the device has no group. */
+export function getGroupAppsOfDevice(
+  token: string,
+  organizationId: string,
+  deviceId: string,
+): Promise<{ group_id: string; group_name: string; apps: DeviceGroupApp[] } | null> {
+  return apiRequest(`/api/v1/organizations/${organizationId}/devices/${deviceId}/group-apps`, {
+    token,
+  });
 }
 
 export function getDeviceSoftware(

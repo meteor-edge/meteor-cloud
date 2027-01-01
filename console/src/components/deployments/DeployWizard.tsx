@@ -169,6 +169,7 @@ export function DeployWizard({
   const [maxConcurrent, setMaxConcurrent] = useState(DEFAULT_MAX_CONCURRENT);
   const [pendingTimeout, setPendingTimeout] = useState("86400");
   const [force, setForce] = useState(false);
+  const [saveToGroups, setSaveToGroups] = useState(true);
   const [publish, setPublish] = useState(false);
   // The workload whose existing address already ticked Publish (once, so a user's untick stays).
   const [publishFollowed, setPublishFollowed] = useState<string | null>(null);
@@ -635,6 +636,9 @@ export function DeployWizard({
     (secret) => !settings.workload.env.some((row) => row.secret && row.key === secret),
   );
 
+  // An OS update is not an app of the group.
+  const canSaveToGroups = groupIds.length > 0 && selected?.kind !== "os_update";
+
   function buildPayload(): DeploymentCreatePayload {
     const rollout = buildRollout();
     const port = endpointPort.trim() ? Number(endpointPort) : null;
@@ -667,6 +671,7 @@ export function DeployWizard({
             ? { hostname: groupAddress.hostname, port, protocol: "http" }
             : null,
       force,
+      ...(canSaveToGroups && !saveToGroups ? { save_to_groups: false } : {}),
     };
   }
 
@@ -798,6 +803,7 @@ export function DeployWizard({
         },
         endpoint: (raw.endpoint as DeploymentCreatePayload["endpoint"]) ?? null,
         force: raw.force === true,
+        ...(raw.save_to_groups === false ? { save_to_groups: false } : {}),
       };
       if (!payload.artifact_id) {
         setError("YAML must include artifact_id.");
@@ -1141,6 +1147,23 @@ export function DeployWizard({
                       </label>
                     ))}
                   </div>
+                  {canSaveToGroups && (
+                    <label className="mt-2 flex items-start gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={saveToGroups}
+                        onChange={(event) => setSaveToGroups(event.target.checked)}
+                      />
+                      <span>
+                        Add to the group's apps
+                        <span className="block text-xs text-muted-foreground">
+                          A device that joins later shows this app as not installed, with a button
+                          to install it.
+                        </span>
+                      </span>
+                    </label>
+                  )}
                 </div>
                 <div>
                   <p className="text-sm font-medium">Devices</p>

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 
@@ -21,6 +21,9 @@ const app: fleetApi.GroupApp = {
   problems: 0,
   stopped: 0,
   healthy: 3,
+  saved: true,
+  missing: 0,
+  hub_app: null,
 };
 
 function renderApps(deviceCount = 5, canDeploy = true) {
@@ -35,6 +38,7 @@ function renderApps(deviceCount = 5, canDeploy = true) {
           groupId="g-1"
           deviceCount={deviceCount}
           canDeploy={canDeploy}
+          canInstallHub
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -79,7 +83,7 @@ it("lists the group's apps with a link to each Deploy", async () => {
     "href",
     "/organizations/org-1/deployments/dep-2",
   );
-  expect(own).toHaveTextContent("v2.0 (1 on another version)");
+  expect(own).toHaveTextContent("v2.0 (1 on another)");
   expect(own).toHaveTextContent("3 of 5");
   expect(own).toHaveTextContent("Healthy");
 
@@ -101,4 +105,54 @@ it("says when the group has no apps", async () => {
   vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([]);
   renderApps();
   expect(await screen.findByText(/no apps on the devices of this group/i)).toBeInTheDocument();
+});
+
+it("installs a missing app on the devices it shows", async () => {
+  vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([{ ...app, missing: 3 }]);
+  vi.spyOn(fleetApi, "listDevicesWithoutApp").mockResolvedValue([
+    { device_id: "d-1", device_name: "edge-1", reason: null },
+    { device_id: "d-2", device_name: "edge-2", reason: null },
+    { device_id: "d-3", device_name: "edge-3", reason: "edge-3 is a Jetson" },
+  ]);
+  const install = vi
+    .spyOn(fleetApi, "installDeviceGroupApp")
+    .mockResolvedValue({ deployment_ids: ["dep-5"], skipped: [] });
+  renderApps();
+  fireEvent.click(await screen.findByRole("button", { name: "Install kidapp on 3 missing" }));
+  const dialog = await screen.findByRole("dialog", { name: "Install kidapp v2.0" });
+  expect(await within(dialog).findByText("edge-1")).toBeInTheDocument();
+  expect(within(dialog).getByText("edge-3: edge-3 is a Jetson")).toBeInTheDocument();
+  expect(install).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Install on 2 devices" }));
+  expect(await screen.findByText("Installing kidapp on 2 devices.")).toBeInTheDocument();
+  expect(install).toHaveBeenCalledWith("t", "org-1", "g-1", "kidapp", ["d-1", "d-2"]);
+});
+
+it("keeps the group's list and the other apps apart, and moves an app between them", async () => {
+  vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([
+    { ...app, devices: 0, healthy: 0 },
+    { ...app, workload_key: "sensor", deployment_id: "dep-7", saved: false },
+  ]);
+  const add = vi.spyOn(fleetApi, "addDeviceGroupApp").mockResolvedValue([]);
+  const remove = vi.spyOn(fleetApi, "removeDeviceGroupApp").mockResolvedValue();
+  renderApps();
+  expect(await screen.findByText("On some devices, not on the group's list")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "kidapp" }).closest("tr")).toHaveTextContent(
+    "Not installed",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "More actions for sensor" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Add to the group's list" }));
+  expect(await screen.findByText("sensor is on the group's list now.")).toBeInTheDocument();
+  expect(add).toHaveBeenCalledWith("t", "org-1", "g-1", "dep-7");
+  fireEvent.click(screen.getByRole("button", { name: "More actions for kidapp" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove from the group's list" }));
+  expect(await screen.findByText(/kidapp is off the group's list/)).toBeInTheDocument();
+  expect(remove).toHaveBeenCalledWith("t", "org-1", "g-1", "kidapp");
+});
+
+it("only shows the list to someone who cannot deploy", async () => {
+  vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([{ ...app, missing: 2 }]);
+  renderApps(5, false);
+  await screen.findByRole("link", { name: "kidapp" });
+  expect(screen.queryByRole("button", { name: /kidapp/ })).not.toBeInTheDocument();
 });

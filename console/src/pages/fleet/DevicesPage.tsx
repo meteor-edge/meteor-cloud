@@ -20,6 +20,7 @@ import { ApiError } from "@/api/http";
 import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { DeviceEditDialog } from "@/components/fleet/DeviceEditDialog";
+import { GroupAppsNote } from "@/components/fleet/GroupAppsNote";
 import { DevicesNav } from "@/components/fleet/DevicesNav";
 import { OneTimeSecretDialog } from "@/components/fleet/OneTimeSecretDialog";
 import { PendingEnrollmentRequests } from "@/components/fleet/PendingEnrollmentRequests";
@@ -317,6 +318,9 @@ export function DevicesPage() {
                 </option>
               ))}
             </select>
+            {token && newGroupId && (
+              <GroupAppsNote token={token} organizationId={organizationId} groupId={newGroupId} />
+            )}
           </div>
           <div className="flex items-end">
             <Button type="submit" disabled={createMutation.isPending}>

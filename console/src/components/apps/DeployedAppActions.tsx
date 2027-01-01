@@ -15,6 +15,8 @@ type Props = {
   canDeploy: boolean;
   canRollback: boolean;
   canUninstall: boolean;
+  /** Shown first in the menu. */
+  extraItems?: MenuItem[];
   onDone: (notice: string) => void;
 };
 
@@ -26,6 +28,7 @@ export function DeployedAppActions({
   canDeploy,
   canRollback,
   canUninstall,
+  extraItems = [],
   onDone,
 }: Props) {
   const [asking, setAsking] = useState<"rollback" | "uninstall" | null>(null);
@@ -66,7 +69,7 @@ export function DeployedAppActions({
   const error = (value: unknown, fallback: string) =>
     value ? (value instanceof ApiError ? value.message : fallback) : null;
 
-  const items: MenuItem[] = [];
+  const items: MenuItem[] = [...extraItems];
   if (canDeploy && row.desired && row.kind !== "os_update" && !isRemovedKind(row.kind)) {
     items.push({
       label: "Settings",

@@ -3,7 +3,13 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getDevice, listDeviceGroups, listDevices, suggestHostname } from "@/api/fleet";
+import {
+  addDeviceGroupApp,
+  getDevice,
+  listDeviceGroups,
+  listDevices,
+  suggestHostname,
+} from "@/api/fleet";
 import {
   getHubApp,
   installHubApp,
@@ -21,6 +27,7 @@ import { HubPage } from "@/pages/hub/HubPage";
 vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ token: "test-token" }) }));
 vi.mock("@/api/organizations", () => ({ getOrganization: vi.fn() }));
 vi.mock("@/api/fleet", () => ({
+  addDeviceGroupApp: vi.fn(async () => []),
   listDevices: vi.fn(),
   getDevice: vi.fn(async (_token: string, _org: string, id: string) => ({ id, name: id })),
   listDeviceGroups: vi.fn(),
@@ -389,7 +396,8 @@ describe("MeteorHub app page", () => {
     });
     vi.mocked(installHubApp).mockImplementation(async (_t, _o, _s, deviceId) => {
       if (deviceId === "d2") throw new ApiError(422, "x", "pi-2 is offline.");
-      return { app: "thingsboard-gateway", device_id: deviceId, warnings: [], steps: [] };
+      const step = { app: "thingsboard-gateway", deployment: { id: `dep-${deviceId}` } };
+      return { app: step.app, device_id: deviceId, warnings: [], steps: [step] } as never;
     });
     renderAt("/organizations/o1/hub/thingsboard-gateway");
     fireEvent.click(await screen.findByRole("button", { name: "Install" }));
@@ -398,6 +406,7 @@ describe("MeteorHub app page", () => {
       target: { value: "g1" },
     });
     expect(await within(dialog).findByText(/3 chosen/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/Add to the group's apps/)).toBeChecked();
     // The group's names are known: no request per device.
     expect(within(dialog).getByRole("button", { name: "Remove pi-3" })).toBeInTheDocument();
     expect(getDevice).not.toHaveBeenCalled();
@@ -409,6 +418,12 @@ describe("MeteorHub app page", () => {
     expect(within(dialog).getByText("pi-2 is offline.")).toBeInTheDocument();
     expect(installHubApp).toHaveBeenCalledTimes(2);
     expect(vi.mocked(installHubApp).mock.calls.map((call) => call[3])).toEqual(["d1", "d2"]);
+    expect(addDeviceGroupApp).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      "o1",
+      "g1",
+      "dep-d1",
+    );
 
     // Again for the one that refused, from the same form.
     vi.mocked(previewHubApp).mockResolvedValue({

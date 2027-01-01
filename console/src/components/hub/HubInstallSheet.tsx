@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 
-import { suggestHostname } from "@/api/fleet";
+import { addDeviceGroupApp, suggestHostname } from "@/api/fleet";
 import { ApiError } from "@/api/http";
 import {
   installHubApp,
@@ -26,6 +26,8 @@ type Props = {
   /** Titles of the catalog apps by slug, to name the required apps. */
   titles: Record<string, string>;
   deviceId?: string;
+  /** Devices chosen at the start; they can be changed. */
+  initialTargets?: HubTarget[];
   /** Change an installed app's settings: the form starts from them, on its device. */
   installed?: HubInstalledDetail;
   onClose: () => void;
@@ -150,6 +152,7 @@ export function HubInstallSheet({
   app,
   titles,
   deviceId: chosenDevice,
+  initialTargets = [],
   installed,
   onClose,
 }: Props) {
@@ -157,7 +160,7 @@ export function HubInstallSheet({
   const kept = installed?.passwords_set ?? [];
   const queryClient = useQueryClient();
   const [targets, setTargets] = useState<HubTarget[]>(() =>
-    fixedDevice ? [{ id: fixedDevice, name: installed?.device_name ?? "" }] : [],
+    fixedDevice ? [{ id: fixedDevice, name: installed?.device_name ?? "" }] : initialTargets,
   );
   const [values, setValues] = useState<FormValues>(() =>
     initialValues(app.form, installed?.values),
@@ -172,6 +175,11 @@ export function HubInstallSheet({
   const [turnedOn, setTurnedOn] = useState<string[]>([]);
   // Only the name part of the address; null until the user types (then the server's default).
   const [name, setName] = useState<string | null>(null);
+
+  // Groups whose devices were added: their list of apps gets this one too.
+  const [saveToGroups, setSaveToGroups] = useState(true);
+  const [notSaved, setNotSaved] = useState(false);
+  const groupsAdded = new Set(targets.flatMap((target) => target.groupId ?? []));
 
   const ids = targets.map((target) => target.id);
   const single = targets.length === 1 ? targets[0].id : null;
@@ -203,13 +211,32 @@ export function HubInstallSheet({
       closed.current = true;
     };
   }, []);
+  /** Put the app on the list of each added group, from a device of it that got the app. */
+  async function saveForGroups(outcomes: Outcome[]) {
+    const saved = new Map<string, string>();
+    for (const { target, install } of outcomes) {
+      const deployment = install?.steps.find((step) => step.app === app.slug)?.deployment;
+      if (target.groupId && deployment) saved.set(target.groupId, deployment.id);
+    }
+    const results = await Promise.allSettled(
+      [...saved].map(([groupId, deploymentId]) =>
+        addDeviceGroupApp(token, organizationId, groupId, deploymentId),
+      ),
+    );
+    setNotSaved(results.some((result) => result.status === "rejected"));
+  }
+
   const mutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>): Promise<Outcome[]> => {
       const outcomes: Outcome[] = [];
       // One device after another: each install checks its own device and orders its own Deploys.
       for (const device of ready) {
         if (closed.current) break; // Closed: no more devices, their results would not be seen.
-        const target = { id: device.device_id, name: device.device_name };
+        const target: HubTarget = {
+          id: device.device_id,
+          name: device.device_name,
+          groupId: targets.find((item) => item.id === device.device_id)?.groupId,
+        };
         try {
           const install = await installHubApp(
             token,
@@ -232,6 +259,7 @@ export function HubInstallSheet({
           });
         }
       }
+      if (saveToGroups) await saveForGroups(outcomes);
       return outcomes;
     },
     onSettled: () => {
@@ -283,17 +311,24 @@ export function HubInstallSheet({
       onClose={onClose}
     >
       {mutation.data ? (
-        <Result
-          organizationId={organizationId}
-          outcomes={mutation.data}
-          titles={titles}
-          onRetry={(devices) => {
-            setTargets(devices);
-            mutation.reset();
-            void queryClient.invalidateQueries({ queryKey: ["hub-preview", organizationId] });
-          }}
-          onClose={onClose}
-        />
+        <div className="space-y-4">
+          {notSaved && (
+            <p role="alert" className="text-sm text-destructive">
+              The app could not be added to the group's apps. Add it on the Apps tab of the group.
+            </p>
+          )}
+          <Result
+            organizationId={organizationId}
+            outcomes={mutation.data}
+            titles={titles}
+            onRetry={(devices) => {
+              setTargets(devices);
+              mutation.reset();
+              void queryClient.invalidateQueries({ queryKey: ["hub-preview", organizationId] });
+            }}
+            onClose={onClose}
+          />
+        </div>
       ) : (
         <form className="space-y-5" onSubmit={onSubmit}>
           {!fixedDevice && (
@@ -303,6 +338,23 @@ export function HubInstallSheet({
               selected={targets}
               onChange={setTargets}
             />
+          )}
+          {groupsAdded.size > 0 && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={saveToGroups}
+                onChange={(event) => setSaveToGroups(event.target.checked)}
+              />
+              <span>
+                Add to the group's apps
+                <span className="block text-xs text-muted-foreground">
+                  A device that joins later shows this app as not installed, with a button to
+                  install it.
+                </span>
+              </span>
+            </label>
           )}
           {installed?.sync_status === "rolled_back" && (
             <p

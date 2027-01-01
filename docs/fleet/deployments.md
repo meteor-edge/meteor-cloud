@@ -35,7 +35,8 @@ device’s current desired software. The agent verifies `X-Checksum-SHA256`.
 1. The software must be an [artifact](artifacts.md) first: an app (one or several containers), under **Software → Artifacts**.
 2. Click **Deploy** on the artifact version, or open **Deployments → Deploy** and choose it.
 3. **Settings**: ports, environment values and secrets. The artifact's defaults are filled in. Docker and Compose apps get SDK credentials automatically (`METEORCLOUD_*` and a token file). Stream limits are set [with the API](../data-plane/applications.md#permissions).
-4. **Targets**: devices or groups.
+4. **Targets**: devices or groups. For a group, **Add to the group's apps** keeps the app on the
+   [group's list](device-types.md#apps-of-a-group), so devices that join later show it.
 5. **Review** shows what each device will do. Choose **Immediate**, **Batched** or **Phased**
    ([Rollout strategies](#rollout-strategies)), then click **Deploy**.
 
@@ -403,7 +404,7 @@ same by itself: it copies the settings and secrets of the newest Deploy of that 
 chosen devices, if any) and, when no target is chosen yet, its devices, so a new version only
 needs **Next**. The first step says what was copied.
 
-**Update to {version}** on a device's **Installed software** shows when a newer version of the
+**Update to {version}** on a device's **Software** tab shows when a newer version of the
 artifact a workload runs was uploaded (the newest one for the device's type; `newer` in
 `GET …/devices/{id}/software`). It opens the wizard with that version, that device only, and the
 settings and secrets of the workload's current Deploy. Each workload also shows its version.
@@ -459,7 +460,7 @@ The page refreshes every 5 s while the Deploy runs or is paused and every 30 s a
 **Retry failed** is for install failures only. If the software crashes after a
 successful install, the agent does not reinstall it (unless the container or
 compose project was removed entirely): the device shows
-**Unhealthy** with a short error. On the device's Installed software list, **View logs**
+**Unhealthy** with a short error. On the device's **Software** tab, **View logs**
 opens the Access tab with that app's logs already selected. **Refresh** reloads
 desired and installed software. The Logs window on Access does the same for any source.
 

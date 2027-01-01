@@ -2,7 +2,7 @@
 
 ## Apps on a device
 
-**Device → Installed** lists what the device should run and what it reports.
+**Device → Software** lists what the device should run and what it reports.
 
 - **Deploy app** opens a searchable list of your container [apps](artifacts.md) and the [MeteorHub](meteorhub.md)
   apps. An app of yours goes on in the [Deploy](deployments.md) with its newest version and this device
@@ -12,6 +12,9 @@
 - **Update** is on a row when a newer version is there. The menu next to it has **Settings** (deploy the
   same version with other settings), **Roll back** (to what this device ran before) and **Uninstall**.
   They act on this device only, also when the app was deployed to several.
+- **From group …, not on this device yet** lists the [apps of the device's group](device-types.md#apps-of-a-group)
+  that it does not have. Nothing is installed until you click **Install**. An app on another version than the
+  group's shows **Use the group's v…**.
 
 | Action | Permission |
 | --- | --- |
@@ -21,7 +24,7 @@
 
 ## One app
 
-Open a device, then **Installed**, then a workload. The page shows one workload that MeteorCloud
+Open a device, then **Software**, then a workload. The page shows one workload that MeteorCloud
 deployed to that device. Containers and services you run yourself are not shown and cannot be touched.
 
 | Tab | What you see |

@@ -283,6 +283,8 @@ export type DeploymentCreatePayload = {
   } | null;
   /** Reinstall on devices that already run this version with these settings, instead of skipping them. */
   force?: boolean;
+  /** False: leave the targeted groups' lists of apps as they are (they get this app by default). */
+  save_to_groups?: boolean;
 };
 
 export type ApplicationEndpoint = {

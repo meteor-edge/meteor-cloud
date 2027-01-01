@@ -144,7 +144,7 @@ version does not delete the tag, and the version does not come back until the ta
 ## Deploy an image
 
 **Images → Deploy** on a tag opens the [Deploy](fleet/deployments.md) of that image's artifact version.
-On a device, **Installed → Deploy app** lists it with your other apps
+On a device, **Software → Deploy app** lists it with your other apps
 ([Apps on a device](fleet/software.md#apps-on-a-device)). For a public image, make an app of it first
 with [New app](fleet/artifacts.md).
 

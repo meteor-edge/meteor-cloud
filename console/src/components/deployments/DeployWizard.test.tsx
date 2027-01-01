@@ -1044,6 +1044,40 @@ describe("DeployWizard", () => {
     });
   });
 
+  it("adds the app to the group's apps, unless that is unticked", async () => {
+    useDockerArtifact(["8080:80"]);
+    vi.mocked(listDeviceGroups).mockResolvedValue([
+      { id: "grp-1", name: "Plant A", device_count: 2 } as never,
+    ]);
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DeployWizard
+          token="t"
+          organizationId="org-1"
+          initialArtifactId="rel-1"
+          onClose={vi.fn()}
+          onCreated={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("option", { name: /camera-agent 1.2.0/ });
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    expect(screen.queryByLabelText(/Add to the group's apps/)).not.toBeInTheDocument();
+    await user.click(await screen.findByLabelText(/Plant A/));
+    const save = screen.getByLabelText(/Add to the group's apps/);
+    expect(save).toBeChecked();
+    await user.click(save);
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+    expect(vi.mocked(createDeployment).mock.calls[0][2]).toMatchObject({
+      target: { group_ids: ["grp-1"] },
+      save_to_groups: false,
+    });
+  });
+
   it("updates one device from its current Deploy: the new version on that device only", async () => {
     useDockerArtifact(["8080:80"]);
     vi.mocked(listDevices).mockResolvedValue({
