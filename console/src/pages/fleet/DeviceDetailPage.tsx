@@ -246,8 +246,8 @@ export function DeviceDetailPage() {
   const currentName = name ?? device.name;
   const tabs: TabItem<DeviceTab>[] = [
     { id: "overview", label: "Overview" },
-    ...(canAppData ? [{ id: "appdata" as const, label: "Data" }] : []),
     { id: "software", label: "Software" },
+    ...(canAppData ? [{ id: "appdata" as const, label: "Data" }] : []),
     { id: "network", label: "Network" },
     { id: "mqtt", label: "MQTT" },
     ...(canShell || canLogs ? [{ id: "access" as const, label: "Access" }] : []),
