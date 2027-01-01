@@ -82,7 +82,11 @@ export function HubDevicePicker({ token, organizationId, selected, onChange }: P
       } else {
         const now = chosenNow.current;
         const chosen = new Set(now.map((target) => target.id));
-        choose([...now, ...[...found.values()].filter((target) => !chosen.has(target.id))]);
+        choose([
+          // Ticked before: they count as devices of the group too.
+          ...now.map((target) => found.get(target.id) ?? target),
+          ...[...found.values()].filter((target) => !chosen.has(target.id)),
+        ]);
       }
     } catch {
       setProblem("The group's devices could not be loaded.");

@@ -37,6 +37,8 @@ export function GroupAppInstall({
     queryFn: () => listDevicesWithoutApp(token, organizationId, groupId, app.workload_key),
     // What is confirmed is what is there now.
     gcTime: 0,
+    // An open form keeps its devices, also once they have the app.
+    refetchOnReconnect: false,
   });
   const hubApp = useQuery({
     queryKey: ["hub-app", organizationId, app.hub_app, token],
@@ -64,10 +66,13 @@ export function GroupAppInstall({
         `Installing ${title} on ${devices(ready.length - skipped.length)}.` +
           (skipped.length ? ` Skipped ${skipped.length}: ${skipped[0].reason}` : ""),
       ),
+    // The group may have changed: show who misses the app now.
+    onError: () => void missing.refetch(),
   });
 
   if (app.hub_app && hubApp.data && ready.length > 0) {
-    // A MeteorHub app asks for its settings.
+    // A MeteorHub app asks for its settings. It comes in the version MeteorHub has now, so the
+    // group's list moves to that one too, unless the user unticks it.
     return (
       <HubInstallSheet
         token={token}
@@ -76,7 +81,7 @@ export function GroupAppInstall({
         titles={Object.fromEntries((catalog.data ?? []).map((item) => [item.slug, item.title]))}
         initialTargets={ready
           .slice(0, MAX_TARGETS)
-          .map((device) => ({ id: device.device_id, name: device.device_name }))}
+          .map((device) => ({ id: device.device_id, name: device.device_name, groupId }))}
         onClose={onClose}
       />
     );

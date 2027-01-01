@@ -719,6 +719,15 @@ describe("DeviceSoftwarePanel", () => {
     expect(installDeviceGroupApp).toHaveBeenCalledWith("t", "org-1", "g-1", "camera", ["dev-1"]);
   });
 
+  it("keeps showing an app of the group while its install starts", async () => {
+    listMock.mockResolvedValue([]);
+    inGroup({ ...groupApp, state: "installed" });
+    renderPanel({ canDeploy: true });
+    expect(await screen.findByText("Installing")).toBeInTheDocument();
+    expect(screen.queryByText("No apps on this device yet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install camera" })).not.toBeInTheDocument();
+  });
+
   it("offers the version of the group on an app that runs another one", async () => {
     listMock.mockResolvedValue([inSyncRow()]);
     inGroup({ ...groupApp, workload_key: "app", version: "3.0", state: "other_version" });

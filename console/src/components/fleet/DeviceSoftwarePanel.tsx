@@ -168,6 +168,8 @@ export function DeviceSoftwarePanel({
     queryKey: ["device-software", organizationId, deviceId, token],
     queryFn: () => listDeviceSoftware(token, organizationId, deviceId),
     enabled: Boolean(token && organizationId && deviceId),
+    // Together with the group's apps below: an install moves an app from that list to this one.
+    refetchInterval: 30_000,
   });
 
   // A failure here only hides the links; the software list still works without them.
@@ -200,6 +202,8 @@ export function DeviceSoftwarePanel({
     onError: (error) =>
       changed(error instanceof ApiError ? error.message : "Could not install the app."),
   });
+  const install = (app: DeviceGroupApp) =>
+    app.hub_app ? setHubInstall(app.hub_app) : groupInstall.mutate(app);
   const [notice, setNotice] = useState<string | null>(null);
   // A failure of either only means that MeteorHub apps get no actions here.
   const hubInstalledQuery = useQuery({
@@ -230,9 +234,7 @@ export function DeviceSoftwarePanel({
   const listed = new Set(items.map((row) => row.workload_key));
   // Only once both lists are there: until then an app could look missing that is not.
   const missing = softwareQuery.isSuccess
-    ? (group?.apps ?? []).filter(
-        (app) => app.state !== "installed" && !listed.has(app.workload_key),
-      )
+    ? (group?.apps ?? []).filter((app) => !listed.has(app.workload_key))
     : [];
   const availableEndpoints = (endpointsQuery.data ?? []).filter(
     (endpoint) => endpoint.enabled && endpoint.availability === "ready",
@@ -281,6 +283,8 @@ export function DeviceSoftwarePanel({
         }}
       />,
       document.body,
+      // Keeps an open form when the first app arrives and the page changes below it.
+      "deploy-sheet",
     );
 
   const toolbar = (
@@ -302,7 +306,7 @@ export function DeviceSoftwarePanel({
     );
   }
 
-  if (softwareQuery.isError) {
+  if (softwareQuery.isLoadingError) {
     return (
       <div className="space-y-4">
         {toolbar}
@@ -381,7 +385,8 @@ export function DeviceSoftwarePanel({
               const fromGroup =
                 canDeploy &&
                 groupApp &&
-                !groupApp.hub_app &&
+                // A MeteorHub app that is there has its own actions; a cancelled install has none.
+                (!groupApp.hub_app || (canInstallHub && hubInstalledQuery.isSuccess && !hubApp)) &&
                 !groupApp.reason &&
                 (groupApp.state === "other_version" ||
                   groupApp.state === "failed" ||
@@ -392,7 +397,7 @@ export function DeviceSoftwarePanel({
                         groupApp.state === "other_version"
                           ? `Use the group's ${versionLabel(groupApp.version)}`
                           : `Install ${versionLabel(groupApp.version)}`,
-                      onSelect: () => groupInstall.mutate(groupApp),
+                      onSelect: () => install(groupApp),
                     }
                   : null;
               const needsLogs = canViewLogs && (row.health === "unhealthy" || row.last_error);
@@ -579,7 +584,11 @@ export function DeviceSoftwarePanel({
                     canDeploy &&
                     !app.reason &&
                     app.state !== "queued" &&
+                    app.state !== "installed" &&
                     (!app.hub_app || canInstallHub);
+                  // MeteorHub always installs its current version, which can be a later one.
+                  const offered = hubApps.data?.find((item) => item.slug === app.hub_app)?.version;
+                  const newer = offered !== app.version ? offered : undefined;
                   return (
                     <tr key={app.workload_key} className="border-b border-border last:border-0">
                       <td className="max-w-0 truncate px-4 py-2.5 font-medium" title={app.name}>
@@ -599,7 +608,11 @@ export function DeviceSoftwarePanel({
                           ? `Cannot run here: ${app.reason}`
                           : app.state === "queued"
                             ? "Waiting for its turn in the rollout"
-                            : "Not installed"}
+                            : app.state === "installed"
+                              ? "Installing"
+                              : newer
+                                ? `Not installed. MeteorHub installs ${versionLabel(newer)}`
+                                : "Not installed"}
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         {canInstall && (
@@ -608,9 +621,7 @@ export function DeviceSoftwarePanel({
                             size="sm"
                             aria-label={`Install ${titleOf(app)}`}
                             disabled={groupInstall.isPending}
-                            onClick={() =>
-                              app.hub_app ? setHubInstall(app.hub_app) : groupInstall.mutate(app)
-                            }
+                            onClick={() => install(app)}
                           >
                             Install
                           </Button>

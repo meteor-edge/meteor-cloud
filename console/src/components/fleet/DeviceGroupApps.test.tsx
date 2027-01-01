@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 
 import * as fleetApi from "@/api/fleet";
 import * as hubApi from "@/api/hub";
+import { ApiError } from "@/api/http";
 import { DeviceGroupApps } from "@/components/fleet/DeviceGroupApps";
 
 const app: fleetApi.GroupApp = {
@@ -126,6 +127,22 @@ it("installs a missing app on the devices it shows", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: "Install on 2 devices" }));
   expect(await screen.findByText("Installing kidapp on 2 devices.")).toBeInTheDocument();
   expect(install).toHaveBeenCalledWith("t", "org-1", "g-1", "kidapp", ["d-1", "d-2"]);
+});
+
+it("shows who misses the app now when the group changed under the dialog", async () => {
+  vi.spyOn(fleetApi, "listDeviceGroupApps").mockResolvedValue([{ ...app, missing: 2 }]);
+  const edge1 = { device_id: "d-1", device_name: "edge-1", reason: null };
+  vi.spyOn(fleetApi, "listDevicesWithoutApp")
+    .mockResolvedValueOnce([edge1, { device_id: "d-2", device_name: "edge-2", reason: null }])
+    .mockResolvedValue([edge1]);
+  vi.spyOn(fleetApi, "installDeviceGroupApp").mockRejectedValue(
+    new ApiError(409, "group_devices_changed", "Some of these devices are no longer in the group."),
+  );
+  renderApps();
+  fireEvent.click(await screen.findByRole("button", { name: "Install kidapp on 2 missing" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Install on 2 devices" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("no longer in the group");
+  expect(await screen.findByRole("button", { name: "Install on 1 device" })).toBeEnabled();
 });
 
 it("keeps the group's list and the other apps apart, and moves an app between them", async () => {
