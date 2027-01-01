@@ -17,7 +17,10 @@ import { Label } from "@/components/ui/label";
 
 type Props = { token: string; artifact: Artifact };
 
-/** Show in MeteorHub, for platform admins: offers this version to every organization. */
+/**
+ * Show in MeteorHub, for platform admins: offers this version to every organization. The box is
+ * ticked only while MeteorHub shows this version: it saves at once, both ways.
+ */
 export function ShowInHubCard({ token, artifact }: Props) {
   const queryClient = useQueryClient();
   // The app page may have changed what is missing: always asked again.
@@ -28,7 +31,7 @@ export function ShowInHubCard({ token, artifact }: Props) {
     retry: (count, error) => !(error instanceof ApiError) && count < 2,
   });
   const [typed, setTyped] = useState<Partial<HubListingFields>>({});
-  const [filling, setFilling] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,7 +43,7 @@ export function ShowInHubCard({ token, artifact }: Props) {
     void queryClient.invalidateQueries({ queryKey: ["hub-apps"] });
     void queryClient.invalidateQueries({ queryKey: ["hub-app"] });
     setTyped({});
-    setFilling(false);
+    setAsking(false);
     setError(null);
     setNotice(text);
   };
@@ -79,7 +82,6 @@ export function ShowInHubCard({ token, artifact }: Props) {
 
   const set = (change: Partial<HubListingFields>) => setTyped({ ...typed, ...change });
   const blocked = !listing.shown && listing.problems.length > 0;
-  const open = listing.shown || filling;
   const complete = Boolean(fields.category && fields.license.trim().length > 1);
   const other = !listing.shown && listing.offered_version;
 
@@ -100,18 +102,19 @@ export function ShowInHubCard({ token, artifact }: Props) {
             <label className="mt-2 flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
-                checked={open}
+                checked={listing.shown}
                 disabled={busy || blocked}
                 onChange={() => {
                   if (listing.shown) hide.mutate();
-                  else if (listing.built_in) show.mutate();
+                  else if (listing.built_in || complete) show.mutate();
                   else {
-                    setFilling(!filling);
-                    setError(null);
+                    setAsking(true);
+                    setNotice(null);
                   }
                 }}
               />
               Show in MeteorHub
+              {busy && <span className="text-muted-foreground">Saving…</span>}
             </label>
             <p className="mt-1 text-sm text-muted-foreground">
               {listing.shown
@@ -125,6 +128,18 @@ export function ShowInHubCard({ token, artifact }: Props) {
               {listing.built_in &&
                 " It is as it comes with MeteorCloud. To change it, make a new version."}
             </p>
+            {other && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="mt-2"
+                disabled={busy}
+                onClick={() => hide.mutate()}
+              >
+                Remove {other} from MeteorHub
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -140,7 +155,7 @@ export function ShowInHubCard({ token, artifact }: Props) {
         </div>
       )}
 
-      {open && !listing.helper && !listing.built_in && (
+      {(listing.shown || asking) && !listing.helper && !listing.built_in && (
         <form
           className="space-y-4"
           onSubmit={(event) => {
@@ -148,6 +163,11 @@ export function ShowInHubCard({ token, artifact }: Props) {
             show.mutate();
           }}
         >
+          {!listing.shown && (
+            <p className="text-sm font-medium">
+              Pick a category and type the license. Then it can be shown.
+            </p>
+          )}
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <Label htmlFor="hub-category">Category</Label>
@@ -167,7 +187,7 @@ export function ShowInHubCard({ token, artifact }: Props) {
               <Label htmlFor="hub-license">License</Label>
               <Input
                 id="hub-license"
-                placeholder="Apache-2.0"
+                placeholder="For example Apache-2.0"
                 value={fields.license}
                 onChange={(event) => set({ license: event.target.value })}
               />
@@ -219,7 +239,7 @@ export function ShowInHubCard({ token, artifact }: Props) {
             <Button type="submit" size="sm" disabled={busy || !complete}>
               {show.isPending ? "Checking…" : listing.shown ? "Save" : "Show in MeteorHub"}
             </Button>
-            {(filling || Object.keys(typed).length > 0) && (
+            {(asking || Object.keys(typed).length > 0) && (
               <Button
                 type="button"
                 size="sm"
@@ -227,7 +247,7 @@ export function ShowInHubCard({ token, artifact }: Props) {
                 disabled={busy}
                 onClick={() => {
                   setTyped({});
-                  setFilling(false);
+                  setAsking(false);
                   setError(null);
                 }}
               >

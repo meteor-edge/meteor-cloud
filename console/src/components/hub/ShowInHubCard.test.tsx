@@ -63,6 +63,8 @@ describe("ShowInHubCard", () => {
     );
     card();
     fireEvent.click(await box());
+    // Not saved yet, so not ticked.
+    expect(await box()).not.toBeChecked();
     expect(screen.getByText(/copied with its images/)).toBeInTheDocument();
     const show = screen.getByRole("button", { name: "Show in MeteorHub" });
     expect(show).toBeDisabled();
@@ -84,17 +86,31 @@ describe("ShowInHubCard", () => {
   });
 
   it("takes an app back, and keeps the helpers", async () => {
-    vi.mocked(getHubListing).mockResolvedValueOnce(SHOWN).mockResolvedValue(NEW);
-    vi.mocked(hideFromHub).mockResolvedValue(NEW);
+    const hidden = { ...SHOWN, shown: false, offered_version: null, offered_artifact_id: null };
+    vi.mocked(getHubListing).mockResolvedValueOnce(SHOWN).mockResolvedValue(hidden);
+    vi.mocked(hideFromHub).mockResolvedValue(hidden);
     const { unmount } = card();
     fireEvent.click(await box());
     expect(await screen.findByRole("status")).toHaveTextContent("Devices that have it keep it");
     expect(hideFromHub).toHaveBeenCalledWith("t", "art-1");
+    expect(await box()).not.toBeChecked();
+    // Ticked again: everything is known, so it is saved at once.
+    vi.mocked(showInHub).mockResolvedValue(SHOWN);
+    fireEvent.click(await box());
+    await waitFor(() => expect(showInHub).toHaveBeenCalled());
     unmount();
     vi.mocked(getHubListing).mockResolvedValue({ ...SHOWN, helper: true });
     card();
     expect(await screen.findByText(/Other apps need it/)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
+  it("takes another version of the app out of MeteorHub", async () => {
+    vi.mocked(getHubListing).mockResolvedValue({ ...SHOWN, shown: false });
+    vi.mocked(hideFromHub).mockResolvedValue({ ...SHOWN, shown: false, offered_version: null });
+    card();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove 1.0-1 from MeteorHub" }));
+    await waitFor(() => expect(hideFromHub).toHaveBeenCalledWith("t", "art-1"));
   });
 
   it("shows a version that comes with MeteorCloud again without asking", async () => {
