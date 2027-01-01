@@ -608,6 +608,17 @@ describe("Navigation", () => {
     renderApp(["/organizations/org-1/devices"]);
     const nav = await screen.findByRole("navigation", { name: /main/i });
     await within(nav).findByText("Acme Energy");
+    // Monitoring and People open on a click; the other sections are open from the start.
+    for (const [section, page] of [
+      ["Monitoring", "Dashboards"],
+      ["People", "Members"],
+    ]) {
+      const button = within(nav).getByRole("button", { name: section });
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      expect(within(nav).queryByRole("link", { name: page })).not.toBeInTheDocument();
+      await userEvent.click(button);
+      expect(within(nav).getByRole("link", { name: page })).toBeInTheDocument();
+    }
     for (const label of [
       "Overview",
       "All Devices",
@@ -651,6 +662,19 @@ describe("Navigation", () => {
     expect(within(nav).getByRole("link", { name: "Teams" })).toHaveAttribute(
       "href",
       "/organizations/org-1/teams",
+    );
+  });
+
+  it("opens the menu section of the page that is shown", async () => {
+    renderApp(["/organizations/org-1/teams"]);
+    const nav = await screen.findByRole("navigation", { name: /main/i });
+    expect(await within(nav).findByRole("link", { name: "Teams" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(within(nav).getByRole("button", { name: "Monitoring" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
     );
   });
 
