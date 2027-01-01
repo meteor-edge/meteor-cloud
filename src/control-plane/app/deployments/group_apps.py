@@ -9,15 +9,18 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.artifacts.models import Artifact
 from app.deployments.group_app_models import DeviceGroupApp
-from app.deployments.models import Deployment
+from app.deployments.models import Deployment, DeploymentStatus
 from app.deployments.software_models import DeviceSoftware, SoftwareSyncStatus
-from app.devices.models import Device
+from app.devices.models import DeviceGroup
+
+# How many earlier Deploys of an app a list remembers.
+_HISTORY = 20
 
 
 def save(
@@ -26,87 +29,107 @@ def save(
     """Put the Deploy's app on these groups' lists, in place of the version that was there."""
     # Sorted: two Deploys to the same groups lock the rows in one order.
     for group_id in sorted(set(group_ids), key=str):
-        statement = insert(DeviceGroupApp).values(
-            id=uuid.uuid4(),
-            organization_id=deployment.organization_id,
-            device_group_id=group_id,
-            workload_key=deployment.workload_key,
-            deployment_id=deployment.id,
-            added_by_user_id=user_id,
-        )
-        same = DeviceGroupApp.deployment_id == deployment.id
         session.execute(
-            statement.on_conflict_do_update(
-                constraint="uq_device_group_apps_group_workload",
-                set_={
-                    "deployment_id": deployment.id,
-                    "previous_deployment_id": case(
-                        (same, DeviceGroupApp.previous_deployment_id), else_=DeviceGroupApp.deployment_id
-                    ),
-                    "added_by_user_id": user_id,
-                    "updated_at": func.now(),
-                },
+            insert(DeviceGroupApp)
+            .values(
+                id=uuid.uuid4(),
+                organization_id=deployment.organization_id,
+                device_group_id=group_id,
+                workload_key=deployment.workload_key,
+                deployment_id=deployment.id,
+                added_by_user_id=user_id,
             )
+            .on_conflict_do_nothing(constraint="uq_device_group_apps_group_workload")
         )
+        row = _locked(session, group_id, deployment.workload_key)
+        if row is not None and row.deployment_id != deployment.id:
+            row.earlier_deployment_ids = [str(row.deployment_id), *row.earlier_deployment_ids][:_HISTORY]
+            row.deployment_id = deployment.id
+            row.added_by_user_id = user_id
+    session.flush()
 
 
 def go_back(session: Session, deployment: Deployment) -> None:
-    """The Deploy was called off: each list that has it gets what it had before, or loses the app."""
-    for row in _rows_of(session, deployment):
-        before = session.get(Deployment, row.previous_deployment_id) if row.previous_deployment_id else None
-        if before is None or before.uninstalled_at is not None:
-            session.delete(row)
+    """The Deploy was called off: each list it was put on gets the version before, or loses the app.
+
+    Versions that were called off too, failed on every device or were uninstalled are passed over.
+    """
+    for group_id in _saved_to(deployment):
+        row = _locked(session, group_id, deployment.workload_key)
+        if row is None or row.deployment_id != deployment.id:
+            continue
+        earlier = list(row.earlier_deployment_ids)
+        while earlier:
+            before = session.get(Deployment, uuid.UUID(earlier.pop(0)))
+            if before is not None and not _called_off(session, before):
+                row.deployment_id = before.id
+                row.earlier_deployment_ids = earlier
+                break
         else:
-            row.deployment_id = before.id
-            row.previous_deployment_id = None
+            session.delete(row)
     session.flush()
 
 
-def forget_uninstalled(session: Session, deployment: Deployment, device_ids: Collection[uuid.UUID]) -> None:
-    """The Deploy was uninstalled everywhere: its app leaves the lists it came from, and those of
-    groups where no device has the app any more."""
-    for row in _rows_of(session, deployment):
-        session.delete(row)
+def rollback_cancelled(session: Session, rollback: Deployment, user_id: uuid.UUID | None) -> None:
+    """A rollback was cancelled: its devices keep the version it took away, so the lists ask for that
+    one again. Not while another part of the rollback stands, or when the list got a newer Deploy."""
+    original_id = rollback.rollback_of_deployment_id
+    original = session.get(Deployment, original_id) if original_id is not None else None
+    if original is None or _called_off(session, original):
+        return
+    groups = []
+    for group_id in _saved_to(original):
+        row = _locked(session, group_id, original.workload_key)
+        current = session.get(Deployment, row.deployment_id) if row is not None else None
+        if session.get(DeviceGroup, group_id) is not None and (
+            current is None or current.created_at < original.created_at
+        ):
+            groups.append(group_id)
+    save(session, deployment=original, group_ids=groups, user_id=user_id)
+
+
+def forget(session: Session, deployment: Deployment) -> None:
+    """The Deploy was uninstalled: its app leaves the lists it was put on."""
+    for group_id in _saved_to(deployment):
+        row = _locked(session, group_id, deployment.workload_key)
+        if row is not None and row.deployment_id == deployment.id:
+            session.delete(row)
     session.flush()
-    groups = select(Device.device_group_id).where(Device.id.in_(device_ids), Device.device_group_id.is_not(None))
-    left = (
-        select(DeviceSoftware.id)
-        .join(Device, Device.id == DeviceSoftware.device_id)
-        .where(
-            Device.device_group_id == DeviceGroupApp.device_group_id,
-            DeviceSoftware.workload_key == DeviceGroupApp.workload_key,
-            has_app(),
-            DeviceSoftware.sync_status != SoftwareSyncStatus.UNINSTALLING.value,
-        )
+
+
+def _saved_to(deployment: Deployment) -> list[uuid.UUID]:
+    """The groups this Deploy was sent to and saved for. An entry that someone added from one
+    device's Deploy is not among them: it stays when that device goes its own way."""
+    return sorted((uuid.UUID(value) for value in (deployment.target or {}).get("saved_group_ids") or []), key=str)
+
+
+def _locked(session: Session, group_id: uuid.UUID, workload_key: str) -> DeviceGroupApp | None:
+    return session.scalar(
+        select(DeviceGroupApp)
+        .where(DeviceGroupApp.device_group_id == group_id, DeviceGroupApp.workload_key == workload_key)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    for row in session.scalars(
-        select(DeviceGroupApp).where(
-            DeviceGroupApp.workload_key == deployment.workload_key,
-            DeviceGroupApp.device_group_id.in_(groups),
-            ~left.exists(),
-        )
-    ).all():
-        session.delete(row)
-    session.flush()
 
 
-def _rows_of(session: Session, deployment: Deployment) -> list[DeviceGroupApp]:
-    """The list entries of the groups this Deploy was sent to. An entry added from one device's
-    Deploy stays when that device goes its own way."""
-    sent_to = [uuid.UUID(value) for value in (deployment.target or {}).get("group_ids") or []]
-    return list(
-        session.scalars(
-            select(DeviceGroupApp)
-            .where(DeviceGroupApp.deployment_id == deployment.id, DeviceGroupApp.device_group_id.in_(sent_to))
-            .order_by(DeviceGroupApp.device_group_id)
-            .with_for_update()
-        ).all()
+def _called_off(session: Session, deployment: Deployment) -> bool:
+    if deployment.uninstalled_at is not None:
+        return True
+    # "failed" means on every device.
+    if deployment.status in {DeploymentStatus.CANCELLED.value, DeploymentStatus.FAILED.value}:
+        return True
+    rolled_back = select(Deployment.id).where(
+        Deployment.rollback_of_deployment_id == deployment.id, Deployment.status != DeploymentStatus.CANCELLED.value
     )
+    return session.scalar(rolled_back.limit(1)) is not None
 
 
 def has_app():
-    """The device has the app or is getting it (not so after a cancelled first install)."""
-    return or_(DeviceSoftware.desired_deployment_id.is_not(None), DeviceSoftware.installed_deployment_id.is_not(None))
+    """The device has the app or is getting it: not after a cancelled first install or an uninstall."""
+    return and_(
+        or_(DeviceSoftware.desired_deployment_id.is_not(None), DeviceSoftware.installed_deployment_id.is_not(None)),
+        DeviceSoftware.sync_status != SoftwareSyncStatus.UNINSTALLING.value,
+    )
 
 
 def same_version(wanted: Artifact, other: Artifact) -> bool:

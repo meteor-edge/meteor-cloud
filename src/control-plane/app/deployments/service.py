@@ -975,9 +975,6 @@ class DeploymentService:
             )
         self.session.flush()
 
-        saved_groups = self._groups_to_save(membership, deployment, payload)
-        group_apps.save(self.session, deployment=deployment, group_ids=saved_groups, user_id=actor.id)
-
         now = datetime.now(UTC)
         rows = self.deployments.list_devices(deployment_id=deployment.id)
         state: dict[str, Any] | None = None
@@ -1031,6 +1028,12 @@ class DeploymentService:
         elif not deploy_ids:
             deployment.status = DeploymentStatus.COMPLETED.value
             deployment.provider_ref = None
+
+        # After the devices' software rows: cancel, rollback and uninstall lock them in this order too.
+        saved_groups = self._groups_to_save(membership, deployment, payload)
+        if saved_groups:
+            deployment.target = {**deployment.target, "saved_group_ids": [str(value) for value in saved_groups]}
+            group_apps.save(self.session, deployment=deployment, group_ids=saved_groups, user_id=actor.id)
 
         # In the same commit: an ordered Deploy always has its audit row, and never fails after it.
         self.audit.record(
@@ -1392,6 +1395,7 @@ class DeploymentService:
             deployment.status = DeploymentStatus.CANCELLED.value
             self.session.flush()
         group_apps.go_back(self.session, deployment)
+        group_apps.rollback_cancelled(self.session, deployment, actor.id)
         self.audit.record(
             actor=actor,
             organization_id=organization_id,
@@ -1642,7 +1646,7 @@ class DeploymentService:
                 )
         # Group creates already committed; keep returning them if the audit write fails.
         try:
-            if device_id is None:
+            if whole:
                 group_apps.go_back(self.session, original)
             self.audit.record(
                 actor=actor,

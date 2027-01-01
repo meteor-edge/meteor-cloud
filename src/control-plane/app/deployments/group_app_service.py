@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -19,7 +20,7 @@ from app.deployments.kinds import WorkloadKind
 from app.deployments.models import Deployment, DeploymentDevice, DeploymentDeviceStatus
 from app.deployments.schemas import DeploymentCreate, DeployTarget
 from app.deployments.service import DeploymentService
-from app.deployments.software_models import DeviceSoftware
+from app.deployments.software_models import DeviceSoftware, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.deployments.software_schemas import (
     DeviceGroupApps,
@@ -157,8 +158,17 @@ class GroupAppService:
             statement = statement.where(DeploymentDevice.device_id == device_id)
         return set(self.session.scalars(statement))
 
+    def _platforms(self, deployment: Deployment) -> dict[str, list[dict[str, Any]]]:
+        """What the app's images are built for. May ask the registry: once for all devices."""
+        return RegistryImages(self.session).platforms(deployment.organization_id, dict(deployment.spec or {}))
+
     def _reason(
-        self, device: Device, deployment: Deployment, artifact: Artifact, variants: list[Artifact]
+        self,
+        device: Device,
+        deployment: Deployment,
+        artifact: Artifact,
+        variants: list[Artifact],
+        platforms: dict[str, list[dict[str, Any]]],
     ) -> str | None:
         """Why the app cannot be installed on the device. MeteorHub's install form checks its own apps."""
         if artifact.hub_app is not None:
@@ -174,12 +184,8 @@ class GroupAppService:
             self.deployments.unsupported_reason(device, deployment.kind)
             or self.deployments.missing_feature(device, spec)
             or (self.deployments._host_access_mismatch(device, uses_device) if uses_device else None)
-            or (self._platform_mismatch(device, spec) if build.id == artifact.id else None)
+            or (RegistryImages.platform_mismatch(platforms, device) if build.id == artifact.id else None)
         )
-
-    def _platform_mismatch(self, device: Device, spec: dict) -> str | None:
-        images = RegistryImages(self.session)
-        return images.platform_mismatch(images.platforms(device.organization_id, spec), device)
 
     def list_for_device(
         self, *, actor: User, organization_id: uuid.UUID, device_id: uuid.UUID
@@ -202,7 +208,13 @@ class GroupAppService:
                 if self._queued(deployment, device.id):
                     state = GroupAppState.QUEUED
                 else:
-                    reason = self._reason(device, deployment, artifact, group_apps.variants(self.session, artifact))
+                    reason = self._reason(
+                        device,
+                        deployment,
+                        artifact,
+                        group_apps.variants(self.session, artifact),
+                        self._platforms(deployment),
+                    )
             apps.append(
                 DeviceGroupAppStatus(
                     workload_key=row.workload_key,
@@ -218,7 +230,14 @@ class GroupAppService:
         return DeviceGroupApps(group_id=group.id, group_name=group.name, apps=apps)
 
     def _state(self, row: DeviceSoftware | None, wanted: Artifact) -> GroupAppState:
-        current = (row.desired_deployment_id or row.installed_deployment_id) if row is not None else None
+        if row is None or row.sync_status == SoftwareSyncStatus.UNINSTALLING.value:
+            return GroupAppState.MISSING
+        current = row.desired_deployment_id or row.installed_deployment_id
+        if row.sync_status in {SoftwareSyncStatus.FAILED.value, SoftwareSyncStatus.ROLLED_BACK.value}:
+            # After a failed update the device still runs what it had.
+            if current is not None and row.installed_deployment_id is None:
+                return GroupAppState.FAILED
+            current = row.installed_deployment_id
         if current is None:
             return GroupAppState.MISSING
         deployment = self.session.get(Deployment, current)
@@ -234,11 +253,12 @@ class GroupAppService:
         group = self._group(actor, organization_id, group_id, "device.read")
         _, deployment, artifact = self._one(group, workload_key)
         variants = group_apps.variants(self.session, artifact)
+        platforms = self._platforms(deployment)
         return [
             GroupAppDevice(
                 device_id=device.id,
                 device_name=device.name,
-                reason=self._reason(device, deployment, artifact, variants),
+                reason=self._reason(device, deployment, artifact, variants, platforms),
             )
             for device in self._without(group.id, {workload_key: (deployment, artifact)})[workload_key]
         ]
@@ -297,7 +317,10 @@ class GroupAppService:
                 "install_from_hub", f"{artifact.name} is a MeteorHub app. Install it from MeteorHub."
             )
         # Plain values: each Deploy below commits.
-        source_id, overrides, name = source.id, dict(source.overrides or {}), f"{artifact.name} from {group.name}"
+        source_id, own_build, name = source.id, artifact.id, f"{artifact.name} from {group.name}"
+        # The container or project name can be another one in another build: it stays the same app.
+        named = "container_name" if source.kind == WorkloadKind.DOCKER.value else "project_name"
+        overrides = {**(source.overrides or {}), named: workload_key}
         devices = self.session.scalars(
             select(Device)
             .where(Device.device_group_id == group.id, Device.id.in_(device_ids), Device.is_enabled.is_(True))
@@ -333,6 +356,8 @@ class GroupAppService:
                         overrides=overrides,
                         secrets_from_deployment_id=source_id,
                     ),
+                    # Exactly what the group got, also when the app's defaults changed since.
+                    restore=self.session.get(Deployment, source_id) if artifact_id == own_build else None,
                 )
             except AppError as exc:
                 self.session.rollback()

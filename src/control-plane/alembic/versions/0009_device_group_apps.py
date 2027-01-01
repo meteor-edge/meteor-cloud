@@ -29,7 +29,7 @@ def upgrade() -> None:
         sa.Column("device_group_id", uuid, sa.ForeignKey("device_groups.id", ondelete="CASCADE"), nullable=False),
         sa.Column("workload_key", sa.String(255), nullable=False),
         sa.Column("deployment_id", uuid, sa.ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("previous_deployment_id", uuid, sa.ForeignKey("deployments.id", ondelete="SET NULL"), nullable=True),
+        sa.Column("earlier_deployment_ids", postgresql.JSONB(), server_default="[]", nullable=False),
         sa.Column("added_by_user_id", uuid, sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=now, nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=now, nullable=False),

@@ -99,7 +99,7 @@ class GroupApp(BaseModel):
     problems: int
     stopped: int
     healthy: int
-    # On the group's list of apps, and how many devices that could run it do not have it.
+    # On the group's list of apps, and how many devices that could run it were never sent it.
     saved: bool = False
     missing: int = 0
     hub_app: str | None = None
@@ -162,6 +162,8 @@ class GroupAppState(enum.StrEnum):
     MISSING = "missing"
     # A phased or batched Deploy brings it; the device's turn has not come.
     QUEUED = "queued"
+    # An install was tried and failed, and the device runs no version of it.
+    FAILED = "failed"
 
 
 class DeviceGroupAppStatus(BaseModel):

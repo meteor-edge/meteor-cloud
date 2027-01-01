@@ -163,6 +163,60 @@ def test_a_cancelled_first_deploy_leaves_the_list(fleet: Fleet) -> None:
     assert fleet.states(fleet.ids[0]) == {}
 
 
+def _versions(fleet: Fleet) -> list[str]:
+    return [app["version"] for app in fleet.apps() if app["saved"]]
+
+
+def _finish(fleet: Fleet, deployment: dict, status: str = "completed") -> None:
+    fleet.session.expire_all()
+    fleet.session.get(Deployment, uuid.UUID(deployment["id"])).status = status
+    if status == "completed":
+        for row in fleet.session.query(DeviceSoftware).all():
+            row.installed_deployment_id, row.sync_status, row.health = row.desired_deployment_id, "in_sync", "healthy"
+    fleet.session.commit()
+
+
+def test_versions_that_were_called_off_or_failed_are_passed_over(fleet: Fleet) -> None:
+    _finish(fleet, fleet.to_group(fleet.image("1.0")))
+    _finish(fleet, fleet.to_group(fleet.image("2.0")), "failed")
+    third = fleet.to_group(fleet.image("3.0"))
+    fourth = fleet.to_group(fleet.image("4.0"))
+    fleet.post(f"/deployments/{fourth['id']}/cancel", status=200)
+    assert _versions(fleet) == ["3.0"]
+    fleet.post(f"/deployments/{third['id']}/cancel", status=200)
+    assert _versions(fleet) == ["1.0"]
+
+
+def test_cancelling_a_rollback_asks_for_the_newer_version_again(fleet: Fleet) -> None:
+    _finish(fleet, fleet.to_group(fleet.image("1.0")))
+    second = fleet.to_group(fleet.image("2.0"))
+    _finish(fleet, second)
+    (rollback,) = fleet.post(f"/deployments/{second['id']}/rollback")["deployments"]
+    assert _versions(fleet) == ["1.0"]
+    fleet.post(f"/deployments/{rollback['id']}/cancel", status=200)
+    assert _versions(fleet) == ["2.0"]
+    assert fleet.states(fleet.ids[0]) == {"camera": ("installed", "2.0")}
+
+
+def test_failed_installs_and_uninstalls_do_not_count_as_having_the_app(fleet: Fleet) -> None:
+    first = fleet.to_group(fleet.image("1.0"))
+    rows = {str(row.device_id): row for row in fleet.session.query(DeviceSoftware).all()}
+    rows[fleet.ids[0]].sync_status = "failed"
+    rows[fleet.ids[1]].sync_status = "uninstalling"
+    fleet.session.commit()
+    assert fleet.states(fleet.ids[0]) == {"camera": ("failed", "1.0")}
+    assert fleet.states(fleet.ids[1]) == {"camera": ("missing", "1.0")}
+    (app,) = fleet.apps()
+    assert (app["devices"], app["missing"]) == (1, 1)
+
+    _finish(fleet, first)
+    fleet.to_group(fleet.image("2.0"))
+    for row in fleet.session.query(DeviceSoftware).all():
+        row.sync_status = "rolled_back"
+    fleet.session.commit()
+    assert fleet.states(fleet.ids[0]) == {"camera": ("other_version", "2.0")}
+
+
 def _can_uninstall(fleet: Fleet) -> None:
     for device in fleet.session.query(Device).all():
         device.metadata_ = {**(device.metadata_ or {}), "capabilities": {"actions": ["workload_uninstall"]}}
@@ -194,6 +248,9 @@ def test_each_device_type_gets_its_own_build(client: TestClient, db_session: Ses
     for device_id, type_id in zip(fleet.ids, (pi, pi, jetson, other), strict=True):
         fleet.call("PATCH", f"/devices/{device_id}", {"device_type_id": type_id})
     for_pi, for_jetson = fleet.image("2.0"), fleet.image("2.0-jetson")
+    # Its own container name: on the group's list it is still the same app.
+    renamed = {**db_session.get(Artifact, uuid.UUID(for_jetson["id"])).spec, "container_name": "camera-jetson"}
+    db_session.get(Artifact, uuid.UUID(for_jetson["id"])).spec = renamed
     for artifact, type_id in ((for_pi, pi), (for_jetson, jetson)):
         fleet.call("PATCH", f"/artifacts/{artifact['id']}", {"device_type_ids": [type_id]})
     db_session.get(Artifact, uuid.UUID(for_jetson["id"])).version = "2.0"

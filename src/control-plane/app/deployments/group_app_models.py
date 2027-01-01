@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 
 from sqlalchemy import ForeignKey, Index, String, UniqueConstraint
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.models import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -36,9 +36,9 @@ class DeviceGroupApp(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     deployment_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("deployments.id", ondelete="CASCADE"), nullable=False
     )
-    # What the list had before: it goes back to this when the Deploy is cancelled or rolled back.
-    previous_deployment_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("deployments.id", ondelete="SET NULL"), nullable=True
+    # What the list had before, newest first: it goes back when the Deploy is cancelled or rolled back.
+    earlier_deployment_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
     )
     added_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True

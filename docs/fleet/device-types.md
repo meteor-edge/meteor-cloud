@@ -103,7 +103,8 @@ have, and a person installs them.
 
 - A [Deploy](deployments.md) to the group puts its app on the list, or moves it to the new version
   (`save_to_groups: false` leaves the list alone). Cancelling or rolling back that Deploy puts the
-  earlier version back; uninstalling it takes the app off. OS updates are never on the list.
+  earlier version back (one that was not called off itself); uninstalling it takes the app off. OS updates
+  are never on the list.
 - An app that the devices already have can be added by hand, and any app removed. Removing it
   uninstalls nothing.
 - A device that leaves the group keeps its apps.
@@ -116,7 +117,7 @@ have, and a person installs them.
 | `DELETE` | `/device-groups/{id}/apps/{workload_key}` | Take it off the list |
 | `GET` | `/device-groups/{id}/apps/{workload_key}/missing` | The devices without it, and why one cannot get it |
 | `POST` | `/device-groups/{id}/apps/{workload_key}/install` | Deploy the group's version and settings to `device_ids` of the group. One Deploy for each build when device types need different ones. Public addresses are not copied. MeteorHub apps are installed from MeteorHub |
-| `GET` | `/devices/{id}/group-apps` | The group's apps for one device: `installed`, `other_version`, `missing` or `queued` (a phased Deploy brings it) |
+| `GET` | `/devices/{id}/group-apps` | The group's apps for one device: `installed`, `other_version`, `missing`, `failed` (the install was tried) or `queued` (a phased Deploy brings it) |
 
 Reading needs `device.read`, changing and installing `deployment.create`, both for that group.
 

@@ -279,8 +279,7 @@ def uninstall_deployment(
         raise _nothing_to_uninstall(skipped)
     if device_id is None or service._only_device(deployment, device_id):
         deployment.uninstalled_at = now
-    if device_id is None:
-        group_apps.forget_uninstalled(service.session, deployment, [item.device_id for item in ordered])
+        group_apps.forget(service.session, deployment)
     service.session.flush()
     for item in ordered:
         _sync_endpoints(service.session, organization_id, item.device_id, deployment.workload_key)
