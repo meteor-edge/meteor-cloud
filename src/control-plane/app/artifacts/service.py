@@ -919,7 +919,9 @@ class ArtifactService:
                     own = RegistryImages(self.session, self.settings, self.container_registry)
                 try:
                     # The token's repositories are checked before the pin tag is written.
-                    full, digest = own.pin_image(organization_id, image, service.get("image_digest"), reaches)
+                    full, digest = own.pin_image(
+                        organization_id, image, service.get("image_digest"), reaches, allow_hub=True
+                    )
                 except ForbiddenError as exc:
                     raise ForbiddenError(exc.code, f"{service['name']}: {exc.message}") from exc
                 if registry_images.setdefault(full, digest) != digest:

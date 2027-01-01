@@ -21,9 +21,9 @@ from app.devices.models import Device
 from app.ports.registry import ContainerRegistry, RegistryUnavailableError
 from app.registry.access import sign_pull_password, verify_pull_password
 from app.registry.catalog import pin_tag, registry_client
-from app.registry.models import ContainerImage, RegistryNamespace
+from app.registry.models import HUB_NAMESPACE, ContainerImage, RegistryNamespace
 from app.registry.schemas import PULL_PASSWORD_SECONDS, REFERENCE_RE, AgentPullTokenResponse
-from app.registry.service import namespace_for
+from app.registry.service import hub_namespace_free, namespace_for
 from app.tenancy.models import Organization
 
 logger = logging.getLogger(__name__)
@@ -102,7 +102,7 @@ class RegistryImages:
         kept = dict(entry.split("@", 1) for entry in (previous or {}).get("registry_images") or [])
         pinned: dict[str, str] = {}
         for entry in spec["registry_images"]:
-            image, digest = self._resolve(organization_id, entry, None, kept)
+            image, digest = self._resolve(organization_id, entry, None, kept, allow_hub=True)
             if pinned.setdefault(image, digest) != digest:
                 raise ValidationAppError("invalid_deploy_spec", f"{image} is listed with two digests.")
         return {**spec, "registry_images": [f"{image}@{digest}" for image, digest in sorted(pinned.items())]}
@@ -113,14 +113,16 @@ class RegistryImages:
         name: str,
         given_digest: str | None = None,
         reaches: Callable[[str], bool] | None = None,
+        allow_hub: bool = False,
     ) -> tuple[str, str]:
         """Full name (``host/namespace/repo:tag``) and digest of one of the organization's images.
 
+        With ``allow_hub`` also of a MeteorHub image, which every organization may use.
         ValidationAppError when it is not the organization's or not in the registry, ForbiddenError
         (``image_not_allowed``) when ``reaches`` refuses its repository, AppError (503) when the
         registry cannot be reached. The image is kept from garbage collection.
         """
-        return self._resolve(organization_id, name, given_digest, None, reaches)
+        return self._resolve(organization_id, name, given_digest, None, reaches, allow_hub)
 
     def _resolve(
         self,
@@ -129,11 +131,23 @@ class RegistryImages:
         given_digest: str | None,
         kept: dict[str, str] | None,
         reaches: Callable[[str], bool] | None = None,
+        allow_hub: bool = False,
     ) -> tuple[str, str]:
         if self.registry is None:
             raise ValidationAppError("registry_disabled", "The container registry is not enabled on this platform.")
         name = name.strip()
         namespace = namespace_for(self.session, self.session.get(Organization, organization_id))
+        hub_prefix = f"{self.settings.registry_public_host}/{HUB_NAMESPACE}/"
+        # Compose workloads only for now: a single-image app names its artifact by the bare repository.
+        hub = (
+            allow_hub
+            and name.startswith(hub_prefix)
+            and namespace != HUB_NAMESPACE
+            and hub_namespace_free(self.session)
+        )
+        if hub:
+            # A MeteorHub image (by its full name): every organization may deploy it.
+            namespace = HUB_NAMESPACE
         prefix = f"{self.settings.registry_public_host}/{namespace}/"
         match = REFERENCE_RE.fullmatch(name.removeprefix(prefix))
         if match is None or name.startswith(f"{self.settings.registry_public_host}/") != name.startswith(prefix):
@@ -143,7 +157,7 @@ class RegistryImages:
             )
         repository, tag, digest = match["repository"], match["tag"] or "latest", match["digest"]
         # Before anything is written to the registry (the hidden pin tag).
-        if reaches is not None and not reaches(repository):
+        if reaches is not None and not hub and not reaches(repository):
             raise ForbiddenError(
                 "image_not_allowed", f"This registry token cannot use {repository} (outside its repositories)."
             )
@@ -156,7 +170,8 @@ class RegistryImages:
         except RegistryUnavailableError as exc:
             raise AppError("registry_unavailable", str(exc), status_code=503) from exc
         if resolved is None:
-            raise ValidationAppError("image_not_found", f"{repository}:{tag} is not in this organization's registry.")
+            where = "MeteorHub's" if hub else "this organization's"
+            raise ValidationAppError("image_not_found", f"{repository}:{tag} is not in {where} registry.")
         self._keep(f"{namespace}/{repository}", resolved)
         return image, resolved
 
@@ -181,8 +196,12 @@ class RegistryImages:
             return platforms
         # Its tag moved or was deleted since the Deploy: the catalog only lists current tags.
         repository = image.removeprefix(f"{self.settings.registry_public_host}/")
-        owner = self.session.get(RegistryNamespace, repository.partition("/")[0])
-        if self.registry is None or owner is None or owner.organization_id != organization_id:
+        name = repository.partition("/")[0]
+        owner = self.session.get(RegistryNamespace, name)
+        readable = (owner is not None and owner.organization_id == organization_id) or (
+            owner is None and name == HUB_NAMESPACE
+        )
+        if self.registry is None or not readable:
             return []
         try:
             manifest = self.registry.manifest(repository.rpartition(":")[0], digest)
@@ -241,10 +260,13 @@ class RegistryImages:
         found = set()
         for image, _ in (pair for spec in specs for pair in registry_images(spec)):
             repository = image.removeprefix(host).rpartition(":")[0]
-            namespace = self.session.get(RegistryNamespace, repository.partition("/")[0])
+            name = repository.partition("/")[0]
+            namespace = self.session.get(RegistryNamespace, name)
             # Specs are written by us, but the namespace decides whose images a device can read.
             if image.startswith(host) and namespace and namespace.organization_id == device.organization_id:
                 found.add(repository)
+            elif image.startswith(host) and name == HUB_NAMESPACE and namespace is None:
+                found.add(repository)  # MeteorHub images: every organization may pull them
         return found
 
     def issue_pull_token(self, *, device: Device, workload_key: str) -> AgentPullTokenResponse:
