@@ -166,4 +166,24 @@ describe("hub install form", () => {
     const named = [field({ name: "host", pattern: "(?P<host>[a-z]+)" })];
     expect(formPayload(named, { host: "plc" })).toEqual({ values: { host: "plc" } });
   });
+
+  it("starts from an installed app's settings, with passwords empty", () => {
+    const values = initialValues(FORM, {
+      host: "plc.local",
+      mode: "rtu",
+      secret: "never shown",
+      registers: [{ tag: "pressure", address: 7 }],
+    });
+    expect(values.host).toBe("plc.local");
+    expect(values.port).toBe("502");
+    expect(values.mode).toBe("rtu");
+    expect(values.secret).toBe("");
+    expect(values.registers).toEqual([{ tag: "pressure", address: "7", divider: "1" }]);
+  });
+
+  it("lets a password the device has stay empty", () => {
+    const form = [field({ name: "key", label: "Key", type: "password", required: true })];
+    expect(formPayload(form, { key: "" })).toEqual({ problem: "Key: required." });
+    expect(formPayload(form, { key: "" }, ["key"])).toEqual({ values: {} });
+  });
 });

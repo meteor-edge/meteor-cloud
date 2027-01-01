@@ -1625,6 +1625,7 @@ class DeploymentService:
         deployment_id: uuid.UUID,
         delete_data: bool,
         device_ids: list[uuid.UUID] | None = None,
+        commit: bool = True,
     ) -> UninstallResponse:
         """Remove this Deploy's software from the devices where it is current (see uninstall.py)."""
         return uninstall.uninstall_deployment(
@@ -1634,6 +1635,7 @@ class DeploymentService:
             deployment_id=deployment_id,
             delete_data=delete_data,
             device_ids=device_ids,
+            commit=commit,
         )
 
     def preview_uninstall(

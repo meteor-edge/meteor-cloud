@@ -4,7 +4,13 @@ import { Link } from "react-router-dom";
 
 import { listDevices } from "@/api/fleet";
 import { ApiError } from "@/api/http";
-import { installHubApp, previewHubApp, type HubAppDetail, type HubInstall } from "@/api/hub";
+import {
+  installHubApp,
+  previewHubApp,
+  type HubAppDetail,
+  type HubInstall,
+  type HubInstalledDetail,
+} from "@/api/hub";
 import { HubFormFields } from "@/components/hub/HubFormFields";
 import { formPayload, initialValues, type FormValues } from "@/components/hub/hubForm";
 import { Button } from "@/components/ui/button";
@@ -20,6 +26,8 @@ type Props = {
   /** Titles of the catalog apps by slug, to name the required apps. */
   titles: Record<string, string>;
   deviceId?: string;
+  /** Change an installed app's settings: the form starts from them, on its device. */
+  installed?: HubInstalledDetail;
   onClose: () => void;
 };
 
@@ -77,12 +85,17 @@ export function HubInstallSheet({
   organizationId,
   app,
   titles,
-  deviceId: fixedDevice,
+  deviceId: chosenDevice,
+  installed,
   onClose,
 }: Props) {
+  const fixedDevice = installed?.device_id ?? chosenDevice;
+  const kept = installed?.passwords_set ?? [];
   const queryClient = useQueryClient();
   const [deviceId, setDeviceId] = useState(fixedDevice ?? "");
-  const [values, setValues] = useState<FormValues>(() => initialValues(app.form));
+  const [values, setValues] = useState<FormValues>(() =>
+    initialValues(app.form, installed?.values),
+  );
   const [problem, setProblem] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
@@ -113,7 +126,7 @@ export function HubInstallSheet({
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    const result = formPayload(app.form, values);
+    const result = formPayload(app.form, values, kept);
     if ("problem" in result) {
       setProblem(result.problem);
       return;
@@ -141,7 +154,7 @@ export function HubInstallSheet({
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <h2 id="hub-install-title" className="text-xl font-semibold">
-            Install {app.title}
+            {installed ? `${app.title} on ${installed.device_name}` : `Install ${app.title}`}
           </h2>
           <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
             ✕
@@ -195,19 +208,19 @@ export function HubInstallSheet({
                 {device.reason}
               </p>
             )}
-            {device?.installed_version && (
+            {device?.installed_version && !installed && (
               <p className="text-sm text-muted-foreground">
                 {device.device_name} runs version {device.installed_version}. Installing again
                 replaces its settings.
               </p>
             )}
-            {needed.length > 0 && (
+            {needed.length > 0 && !installed && (
               <p className="text-sm text-muted-foreground">
                 Also installs {needed.join(" and ")} on the device, when it does not have them.
               </p>
             )}
 
-            <HubFormFields form={app.form} values={values} onChange={setValues} />
+            <HubFormFields form={app.form} values={values} onChange={setValues} kept={kept} />
 
             {error && (
               <p
@@ -222,7 +235,7 @@ export function HubInstallSheet({
                 type="submit"
                 disabled={!deviceId || mutation.isPending || device?.can_install === false}
               >
-                {mutation.isPending ? "Installing..." : "Install"}
+                {mutation.isPending ? "Installing..." : installed ? "Save and install" : "Install"}
               </Button>
               <Button type="button" variant="secondary" onClick={onClose}>
                 Cancel

@@ -155,3 +155,54 @@ export function listHubInstalled(
   const query = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
   return apiRequest<HubInstalledApp[]>(`${base(organizationId)}/installed${query}`, { token });
 }
+
+export type HubInstalledDetail = {
+  app: string;
+  version: string;
+  latest_version: string;
+  device_id: string;
+  device_name: string;
+  deployment_id: string;
+  sync_status: string;
+  /** The install form as last given, without passwords. */
+  values: Record<string, unknown>;
+  /** Password fields with a value on the device; left empty, they keep it. */
+  passwords_set: string[];
+};
+
+const deviceApp = (organizationId: string, deviceId: string, slug: string) =>
+  `${base(organizationId)}/devices/${encodeURIComponent(deviceId)}/apps/${encodeURIComponent(slug)}`;
+
+export function getHubInstalled(
+  token: string,
+  organizationId: string,
+  deviceId: string,
+  slug: string,
+): Promise<HubInstalledDetail> {
+  return apiRequest<HubInstalledDetail>(deviceApp(organizationId, deviceId, slug), { token });
+}
+
+export function updateHubApp(
+  token: string,
+  organizationId: string,
+  deviceId: string,
+  slug: string,
+): Promise<HubInstall> {
+  return apiRequest<HubInstall>(`${deviceApp(organizationId, deviceId, slug)}/update`, {
+    method: "POST",
+    token,
+  });
+}
+
+export function uninstallHubApp(
+  token: string,
+  organizationId: string,
+  deviceId: string,
+  slug: string,
+  deleteData: boolean,
+): Promise<{ app: string; device_id: string; removed: string[] }> {
+  return apiRequest(`${deviceApp(organizationId, deviceId, slug)}/uninstall`, {
+    token,
+    body: { delete_data: deleteData },
+  });
+}

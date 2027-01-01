@@ -11,10 +11,13 @@ from app.hub.schemas import (
     HubAppDetail,
     HubAppSummary,
     HubInstalledApp,
+    HubInstalledDetail,
     HubInstallRequest,
     HubInstallResponse,
     HubPreviewRequest,
     HubPreviewResponse,
+    HubUninstallRequest,
+    HubUninstallResponse,
 )
 from app.identity.dependencies import CurrentUser
 
@@ -59,3 +62,35 @@ def list_installed(
     organization_id: uuid.UUID, current_user: CurrentUser, service: HubSvc, device_id: uuid.UUID | None = None
 ):
     return service.list_installed(actor=current_user, organization_id=organization_id, device_id=device_id)
+
+
+@router.get("/devices/{device_id}/apps/{slug}", response_model=HubInstalledDetail)
+def installed_app(
+    organization_id: uuid.UUID, device_id: uuid.UUID, slug: str, current_user: CurrentUser, service: HubSvc
+):
+    """An installed app's settings, to change them (install again) or update it."""
+    return service.installed_app(actor=current_user, organization_id=organization_id, device_id=device_id, slug=slug)
+
+
+@router.post("/devices/{device_id}/apps/{slug}/update", response_model=HubInstallResponse, status_code=201)
+def update(organization_id: uuid.UUID, device_id: uuid.UUID, slug: str, current_user: CurrentUser, service: HubSvc):
+    """Install the catalog's current version with the app's settings and passwords."""
+    return service.update(actor=current_user, organization_id=organization_id, device_id=device_id, slug=slug)
+
+
+@router.post("/devices/{device_id}/apps/{slug}/uninstall", response_model=HubUninstallResponse, status_code=202)
+def uninstall(
+    organization_id: uuid.UUID,
+    device_id: uuid.UUID,
+    slug: str,
+    payload: HubUninstallRequest,
+    current_user: CurrentUser,
+    service: HubSvc,
+):
+    return service.uninstall(
+        actor=current_user,
+        organization_id=organization_id,
+        device_id=device_id,
+        slug=slug,
+        delete_data=payload.delete_data,
+    )

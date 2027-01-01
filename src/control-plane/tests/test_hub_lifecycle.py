@@ -1,0 +1,290 @@
+# ruff: noqa: F811  (pytest fixtures imported from test_hub_api)
+"""MeteorHub after the install: settings, passwords kept, update to a new catalog version, uninstall."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+import app.hub.catalog as hub_catalog
+from app.artifacts.models import Artifact
+from app.audit.models import AuditEvent
+from app.core.config import get_settings
+from app.core.exceptions import ConflictError
+from app.deployments.models import Deployment
+from app.deployments.secrets import DeploymentSecrets
+from app.deployments.service import DeploymentService
+from app.deployments.software_models import DeviceSoftware
+from app.device_actions.models import DeviceAction
+from app.devices.models import Device
+from app.tenancy.models import OrganizationRole
+from tests.conftest import add_member, auth_header, create_user
+from tests.test_hub_api import SAMPLE, _device, _install, _url, org, platform_tag  # noqa: F401
+
+GATEWAY = "thingsboard-gateway"
+
+
+@pytest.fixture
+def test_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The shipped catalog, with an API key (a password field) on the gateway; edit() changes its manifest."""
+    folder = tmp_path / "catalog"
+    shutil.copytree(hub_catalog.CATALOG_DIR, folder)
+    manifest = folder / GATEWAY / "app.toml"
+
+    def edit(old: str, new: str) -> None:
+        text = manifest.read_text()
+        assert old in text
+        manifest.write_text(text.replace(old, new, 1))
+        hub_catalog.catalog.cache_clear()
+
+    edit('secret_env = ["TB_GW_PASSWORD"]', 'secret_env = ["TB_GW_PASSWORD", "API_KEY"]')
+    edit("[[form]]\n", '[[form]]\nname = "api_key"\nlabel = "API key"\ntype = "password"\n\n[[form]]\n')
+    monkeypatch.setattr(hub_catalog, "CATALOG_DIR", folder)
+    hub_catalog.catalog.cache_clear()
+    yield edit
+    hub_catalog.catalog.cache_clear()
+
+
+def _can_uninstall(db_session: Session) -> None:
+    for device in db_session.scalars(select(Device)):
+        device.metadata_ = {"capabilities": {**device.metadata_["capabilities"], "actions": ["workload_uninstall"]}}
+    db_session.commit()
+
+
+def _finish(db_session: Session) -> None:
+    """The device finished every Deploy (uninstall waits for that), and its agent can uninstall."""
+    _can_uninstall(db_session)
+    for deployment in db_session.scalars(select(Deployment)):
+        deployment.status = "completed"
+    db_session.commit()
+
+
+def _secrets(db_session: Session, device, workload: str) -> dict[str, str]:
+    row = db_session.scalar(
+        select(DeviceSoftware).where(DeviceSoftware.device_id == device.id, DeviceSoftware.workload_key == workload)
+    )
+    return DeploymentSecrets(db_session, get_settings()).values(row.desired_deployment_id)
+
+
+def test_settings_show_values_and_keep_passwords(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-1"}).status_code == 201
+    detail = client.get(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}"), headers=headers)
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["values"]["modbus_host"] == "modbus-sim" and "api_key" not in body["values"]
+    assert body["passwords_set"] == ["api_key"]
+    assert body["version"] == body["latest_version"] == "3.8.6-1"
+
+    # New settings, the API key left empty: the device keeps its key.
+    changed = _install(client, organization, headers, device, {**body["values"], "modbus_host": "10.0.0.8"})
+    assert changed.status_code == 201, changed.text
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"
+    again = client.get(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}"), headers=headers).json()
+    assert again["values"]["modbus_host"] == "10.0.0.8"
+    # A new key replaces it.
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-2"}).status_code == 201
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-2"
+
+    missing = client.get(_url(organization, f"/devices/{device.id}/apps/node-red"), headers=headers)
+    assert missing.status_code == 404
+
+
+def test_update_installs_the_new_version_with_the_same_settings(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-1"}).status_code == 201
+    test_catalog('version = "3.8.6-1"', 'version = "3.8.6-2"')
+    installed = client.get(_url(organization, "/installed"), headers=headers).json()
+    gateway = next(item for item in installed if item["app"] == GATEWAY)
+    assert (gateway["version"], gateway["latest_version"]) == ("3.8.6-1", "3.8.6-2")
+
+    updated = client.post(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update"), headers=headers)
+    assert updated.status_code == 201, updated.text
+    assert [(s["app"], s["status"]) for s in updated.json()["steps"]][-1] == (GATEWAY, "installing")
+    detail = client.get(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}"), headers=headers).json()
+    assert detail["version"] == "3.8.6-2" and detail["values"]["modbus_host"] == "modbus-sim"
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"
+    actions = [e.action for e in db_session.scalars(select(AuditEvent))]
+    assert "hub.update" in actions
+
+    # A new required field without a default: the update asks for settings.
+    test_catalog('version = "3.8.6-2"', 'version = "3.8.6-3"')
+    test_catalog(
+        '[[form]]\nname = "api_key"',
+        '[[form]]\nname = "site"\nlabel = "Site"\ntype = "string"\nrequired = true\n\n[[form]]\nname = "api_key"',
+    )
+    refused = client.post(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update"), headers=headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_settings_needed")
+
+
+def test_uninstall_removes_the_broker_and_bridge_only_when_unused(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/uninstall")
+    old_agent = client.post(url, headers=headers, json={})
+    assert (old_agent.status_code, old_agent.json()["error"]["code"]) == (422, "agent_update_needed")
+    _can_uninstall(db_session)
+    busy = client.post(url, headers=headers, json={})
+    assert (busy.status_code, busy.json()["error"]["code"]) == (409, "hub_install_in_progress")
+    _finish(db_session)
+    removed = client.post(url, headers=headers, json={})
+    assert removed.status_code == 202, removed.text
+    assert removed.json()["removed"] == [GATEWAY, "meteor-bridge", "mosquitto"]
+    rows = db_session.scalars(select(DeviceSoftware).where(DeviceSoftware.device_id == device.id)).all()
+    assert {row.sync_status for row in rows} == {"uninstalling"}
+    assert client.get(_url(organization, "/installed"), headers=headers).json() == []
+    again = client.post(url, headers=headers, json={})
+    assert again.json()["error"]["code"] == "hub_app_not_installed"
+    hidden = client.post(_url(organization, f"/devices/{device.id}/apps/mosquitto/uninstall"), headers=headers, json={})
+    assert hidden.json()["error"]["code"] == "hub_app_not_installable"
+    assert "hub.uninstall" in [e.action for e in db_session.scalars(select(AuditEvent))]
+
+
+def test_uninstall_keeps_what_another_app_needs(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    # A second app that needs the broker and the bridge: a copy of the gateway under another name.
+    folder = hub_catalog.CATALOG_DIR / "second-gateway"
+    shutil.copytree(hub_catalog.CATALOG_DIR / GATEWAY, folder)
+    manifest = folder / "app.toml"
+    text = manifest.read_text().replace('slug = "thingsboard-gateway"', 'slug = "second-gateway"', 1)
+    text = text.replace('user = "tbgw"', 'user = "tbgw2"', 1)
+    manifest.write_text(text)
+    hub_catalog.catalog.cache_clear()
+    assert _install(client, organization, headers, device).status_code == 201
+    second = _install(client, organization, headers, device, slug="second-gateway")
+    assert second.status_code == 201, second.text
+
+    _finish(db_session)
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/uninstall")
+    removed = client.post(url, headers=headers, json={})
+    assert removed.status_code == 202, removed.text
+    assert removed.json()["removed"] == [GATEWAY]
+    left = {item["app"] for item in client.get(_url(organization, "/installed"), headers=headers).json()}
+    assert left == {"second-gateway", "meteor-bridge", "mosquitto"}
+
+
+def test_only_owners_and_admins_uninstall(client: TestClient, db_session: Session, org, test_catalog) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    add_member(db_session, organization, create_user(db_session, email="op@example.com"), OrganizationRole.OPERATOR)
+    operator = auth_header(client, "op@example.com")
+    _finish(db_session)
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/uninstall")
+    assert client.post(url, headers=operator, json={}).status_code == 403
+    # An operator may update (a deploy).
+    update = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update")
+    assert client.post(update, headers=operator).status_code == 201
+    assert len(db_session.scalars(select(Deployment)).all()) == 4
+
+
+def test_update_needs_settings_it_does_not_know(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+) -> None:
+    """An install from before settings were kept: no update with defaults, until installed again."""
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    artifact = db_session.scalar(select(Artifact).where(Artifact.hub_app == GATEWAY))
+    artifact.metadata_ = {key: value for key, value in artifact.metadata_.items() if key != "hub_values"}
+    db_session.commit()
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update")
+    refused = client.post(url, headers=headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_settings_needed")
+
+    # The same settings again render the same stack: the stored artifact now keeps them.
+    assert _install(client, organization, headers, device).status_code == 201
+    db_session.expire_all()
+    assert len(db_session.scalars(select(Artifact).where(Artifact.hub_app == GATEWAY)).all()) == 1
+    assert client.post(url, headers=headers).status_code == 201
+
+
+def test_uninstall_keeps_the_broker_for_an_app_gone_from_the_catalog(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    folder = hub_catalog.CATALOG_DIR / "old-gateway"
+    shutil.copytree(hub_catalog.CATALOG_DIR / GATEWAY, folder)
+    manifest = folder / "app.toml"
+    text = manifest.read_text().replace('slug = "thingsboard-gateway"', 'slug = "old-gateway"', 1)
+    manifest.write_text(text.replace('user = "tbgw"', 'user = "tbgw-old"', 1))
+    hub_catalog.catalog.cache_clear()
+    assert _install(client, organization, headers, device).status_code == 201
+    assert _install(client, organization, headers, device, slug="old-gateway").status_code == 201
+    shutil.rmtree(folder)
+    hub_catalog.catalog.cache_clear()
+
+    _finish(db_session)
+    removed = client.post(
+        _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/uninstall"), headers=headers, json={}
+    )
+    assert removed.status_code == 202, removed.text
+    assert removed.json()["removed"] == [GATEWAY]
+
+
+def test_uninstall_is_all_or_nothing(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    _finish(db_session)
+    real = DeploymentService.uninstall_deployment
+    calls = []
+
+    def second_fails(self, **kwargs):
+        calls.append(kwargs["deployment_id"])
+        if len(calls) == 2:
+            raise ConflictError("uninstall_devices_changed", "The devices changed.")
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(DeploymentService, "uninstall_deployment", second_fails)
+    url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/uninstall")
+    failed = client.post(url, headers=headers, json={})
+    assert (failed.status_code, failed.json()["error"]["code"]) == (409, "uninstall_devices_changed")
+    db_session.expire_all()
+    rows = db_session.scalars(select(DeviceSoftware).where(DeviceSoftware.device_id == device.id)).all()
+    assert "uninstalling" not in {row.sync_status for row in rows}
+    assert db_session.scalars(select(DeviceAction)).all() == []
+    monkeypatch.setattr(DeploymentService, "uninstall_deployment", real)
+    assert client.post(url, headers=headers, json={}).json()["removed"] == [GATEWAY, "meteor-bridge", "mosquitto"]
