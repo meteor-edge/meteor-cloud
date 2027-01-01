@@ -62,7 +62,7 @@ Prefix: `/api/v1/organizations/{organization_id}`
 | Resource | Paths (typical) |
 | --- | --- |
 | Device types | `/device-types`, `/device-types/{type_id}` |
-| Device groups | `/device-groups`, `/device-groups/{group_id}`, `/device-groups/{group_id}/apps` |
+| Device groups | `/device-groups`, `/device-groups/{group_id}`, `/device-groups/{group_id}/apps`, `/devices/{device_id}/group-apps` ([apps of a group](fleet/device-types.md#apps-of-a-group)) |
 | Registration tokens | `/registration-tokens` (+ revoke) |
 | Enrollment keys | `/enrollment-keys` (+ revoke, `/auto-approve` rule) |
 | Enrollment requests | list / approve / reject under enrollment request routes, plus bulk `/enrollment-requests/approve` and `/reject` |

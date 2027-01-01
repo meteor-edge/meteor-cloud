@@ -119,6 +119,10 @@ Devices beyond the batch stay **queued** until the current batch is terminal.
 Phased example: see [Phased body](#phased-body).
 
 At least one of `device_ids`, `group_ids`, or `device_type_ids` is required.
+
+A Deploy goes to the devices a group has now. It also puts the app on the group's
+[list of apps](device-types.md#apps-of-a-group), so a device that joins later shows it as missing;
+`"save_to_groups": false` leaves the list alone.
 Disabled devices are skipped, and so are devices whose type the artifact is not for
 ([device types](artifacts.md)); when that is all of them the answer is `422 device_type_mismatch`.
 A rollback does not check the types. Empty expansion after filters returns `422`.

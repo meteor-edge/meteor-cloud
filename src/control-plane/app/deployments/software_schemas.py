@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -78,7 +79,8 @@ class DeviceSoftwareDetailResponse(DeviceSoftwareResponse):
 
 
 class GroupApp(BaseModel):
-    """One app on the devices of a group, in the version that most of them have."""
+    """One app of a group: on its list, in the version it asks for, or only on some of its
+    devices, in the version that most of them have."""
 
     workload_key: str
     kind: WorkloadKind
@@ -97,6 +99,10 @@ class GroupApp(BaseModel):
     problems: int
     stopped: int
     healthy: int
+    # On the group's list of apps, and how many devices that could run it do not have it.
+    saved: bool = False
+    missing: int = 0
+    hub_app: str | None = None
 
 
 class DesiredSoftwareItem(BaseModel):
@@ -146,3 +152,61 @@ class SoftwareReportItem(BaseModel):
         if value is None:
             return None
         return value.strip() or None
+
+
+class GroupAppState(enum.StrEnum):
+    """How a device compares to one app on its group's list."""
+
+    INSTALLED = "installed"
+    OTHER_VERSION = "other_version"
+    MISSING = "missing"
+    # A phased or batched Deploy brings it; the device's turn has not come.
+    QUEUED = "queued"
+
+
+class DeviceGroupAppStatus(BaseModel):
+    """An app on the list of a device's group, and whether the device has it."""
+
+    workload_key: str
+    kind: WorkloadKind
+    deployment_id: uuid.UUID
+    name: str
+    version: str
+    hub_app: str | None = None
+    state: GroupAppState
+    # Why it cannot be installed on this device; None when it can.
+    reason: str | None = None
+
+
+class DeviceGroupApps(BaseModel):
+    group_id: uuid.UUID
+    group_name: str
+    apps: list[DeviceGroupAppStatus]
+
+
+class GroupAppAdd(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # A Deploy that a device of the group got: its version and settings go on the list.
+    deployment_id: uuid.UUID
+
+
+class GroupAppDevice(BaseModel):
+    """A device of the group that does not have the app."""
+
+    device_id: uuid.UUID
+    device_name: str
+    reason: str | None = None
+
+
+class GroupAppInstall(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_ids: list[uuid.UUID] = Field(min_length=1, max_length=10_000)
+
+
+class GroupAppInstallResponse(BaseModel):
+    # One for each build: a version can be another artifact for another device type.
+    deployment_ids: list[uuid.UUID]
+    # Devices that got nothing, and why.
+    skipped: list[GroupAppDevice]

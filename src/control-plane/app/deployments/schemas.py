@@ -148,6 +148,9 @@ class DeploymentCreate(BaseModel):
     endpoint: EndpointSpec | None = None
     # Reinstall on devices that already run this artifact with these settings, instead of skipping them.
     force: bool = False
+    # Put the app on the list of each group in ``target.group_ids``, so a device that joins one later
+    # shows what it does not have. The list installs nothing by itself.
+    save_to_groups: bool = True
 
     _lines = field_validator("secrets")(_one_line)
 

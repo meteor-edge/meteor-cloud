@@ -34,7 +34,7 @@ from app.core.metrics import (
     DEPLOYMENTS_FINISHED,
     inc_after_commit,
 )
-from app.deployments import uninstall
+from app.deployments import group_apps, uninstall
 from app.deployments.install import (
     Install,
     effective_spec,
@@ -85,7 +85,7 @@ from app.deployments.software_models import DeviceSoftware, SoftwareHealth, Soft
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.deployments.software_service import DeviceSoftwareService
 from app.deployments.uninstall import uninstall_states
-from app.devices.models import Device, DeviceType
+from app.devices.models import Device, DeviceGroup, DeviceType
 from app.devices.repository import DeviceRepository
 from app.devices.schemas import Page
 from app.endpoints.models import ApplicationEndpoint
@@ -975,6 +975,9 @@ class DeploymentService:
             )
         self.session.flush()
 
+        saved_groups = self._groups_to_save(membership, deployment, payload)
+        group_apps.save(self.session, deployment=deployment, group_ids=saved_groups, user_id=actor.id)
+
         now = datetime.now(UTC)
         rows = self.deployments.list_devices(deployment_id=deployment.id)
         state: dict[str, Any] | None = None
@@ -1051,6 +1054,7 @@ class DeploymentService:
                 "provider": deployment.provider,
                 "provider_ref": deployment.provider_ref,
                 "rollout": rollout.get("strategy"),
+                **({"saved_to_groups": [str(value) for value in saved_groups]} if saved_groups else {}),
             },
         )
         self.session.commit()
@@ -1059,6 +1063,22 @@ class DeploymentService:
         if deployment.status == DeploymentStatus.COMPLETED.value:
             DEPLOYMENTS_FINISHED.labels(status=DeploymentStatus.COMPLETED.value).inc()
         return self._to_response(deployment, include_devices=True)
+
+    def _groups_to_save(
+        self, membership: OrganizationMembership, deployment: Deployment, payload: DeploymentCreate
+    ) -> list[uuid.UUID]:
+        """The targeted groups whose list of apps gets this Deploy. An OS is not an app."""
+        if not payload.save_to_groups or not payload.target.group_ids:
+            return []
+        if deployment.kind == WorkloadKind.OS_UPDATE.value:
+            return []
+        found = self.session.scalars(
+            select(DeviceGroup.id).where(
+                DeviceGroup.organization_id == deployment.organization_id,
+                DeviceGroup.id.in_(payload.target.group_ids),
+            )
+        ).all()
+        return [group_id for group_id in found if self.authz.allows_device_group(membership, group_id)]
 
     def _reject_kind_change(self, *, install: Install, devices: list[Device]) -> None:
         """Refuse replacing a workload with one of another kind under the same name.
@@ -1371,6 +1391,7 @@ class DeploymentService:
                     row.status = DeploymentDeviceStatus.CANCELLED.value
             deployment.status = DeploymentStatus.CANCELLED.value
             self.session.flush()
+        group_apps.go_back(self.session, deployment)
         self.audit.record(
             actor=actor,
             organization_id=organization_id,
@@ -1621,6 +1642,8 @@ class DeploymentService:
                 )
         # Group creates already committed; keep returning them if the audit write fails.
         try:
+            if device_id is None:
+                group_apps.go_back(self.session, original)
             self.audit.record(
                 actor=actor,
                 organization_id=organization_id,
