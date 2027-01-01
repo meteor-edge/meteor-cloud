@@ -56,7 +56,7 @@ func TestWorkloadUninstallDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ran(calls)
-	for _, want := range []string{"docker rm -f -v c1", "docker image rm -f sha256:img1", "docker volume rm shopdata"} {
+	for _, want := range []string{"docker rm -f -v c1", "docker image rm -f --no-prune sha256:img1", "docker volume rm shopdata"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("did not run %q: %v", want, got)
 		}
@@ -136,7 +136,7 @@ func TestWorkloadUninstallCompose(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := ran(calls); !slices.Contains(got, "docker compose -p shop down --remove-orphans --volumes") ||
-		!slices.Contains(got, "docker image rm -f sha256:img1") {
+		!slices.Contains(got, "docker image rm -f --no-prune sha256:img1") {
 		t.Errorf("ran %v", got)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

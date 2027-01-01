@@ -181,8 +181,13 @@ func (h Host) storageCapJournal(ctx context.Context, _ localrpc.Peer, raw json.R
 	if err := decode(raw, &struct{}{}); err != nil {
 		return nil, err
 	}
+	path := filepath.Join(h.JournalConfDir, journalConf)
 	if h.operatorCapsJournal() {
-		return nil, nil
+		if os.Remove(path) != nil { // never written, or gone already
+			return nil, nil
+		}
+		_, err := h.Run(ctx, "systemctl", "try-restart", "systemd-journald.service")
+		return nil, err
 	}
 	disk, err := diskOf("/var/log")
 	if err != nil {
@@ -190,7 +195,6 @@ func (h Host) storageCapJournal(ctx context.Context, _ localrpc.Peer, raw json.R
 	}
 	want := "# Written by meteorcli. To change it, add a file that sorts after this one.\n" +
 		"[Journal]\nSystemMaxUse=" + capsFor(disk.Total).journal + "\nMaxRetentionSec=14day\n"
-	path := filepath.Join(h.JournalConfDir, journalConf)
 	if have, err := os.ReadFile(path); err == nil && string(have) == want {
 		return nil, nil
 	}
@@ -243,12 +247,13 @@ func (h Host) imageRemove(ctx context.Context, _ localrpc.Peer, raw json.RawMess
 }
 
 // removeImage deletes an image no container uses, or says why it stays. An
-// image that is gone already is fine.
+// image that is gone already is fine. An untagged image it was built on stays
+// too: it may be the one kept for a rollback.
 func (h Host) removeImage(ctx context.Context, id string) (why string) {
 	if why := h.inUse(ctx, "ancestor="+id, "another container uses it"); why != "" {
 		return why
 	}
-	out, err := h.engineRun(ctx, "image", "rm", "-f", id)
+	out, err := h.engineRun(ctx, "image", "rm", "-f", "--no-prune", id)
 	if err != nil && !strings.Contains(strings.ToLower(string(out)), "no such image") {
 		return firstLine(string(out) + " " + err.Error())
 	}
