@@ -47,12 +47,12 @@ export function variablesToSave(variables: Variable[]): {
   env: Record<string, string>;
   settings: AppSetting[];
 } {
-  const env: Record<string, string> = {};
+  const env: [string, string][] = [];
   const settings: AppSetting[] = [];
   for (const { name, value, asked } of variables) {
     if (!name) continue;
     if (!asked) {
-      env[name] = value;
+      env.push([name, value]);
       continue;
     }
     const secret = looksSecret(name);
@@ -66,7 +66,8 @@ export function variablesToSave(variables: Variable[]): {
       options: [],
     });
   }
-  return { env, settings };
+  // Not by assignment: "__proto__" is a name like any other.
+  return { env: Object.fromEntries(env), settings };
 }
 
 export function variablesProblem(variables: Variable[]): string | null {

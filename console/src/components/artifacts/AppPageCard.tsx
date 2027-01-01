@@ -6,6 +6,7 @@ import { AppPageEditor } from "@/components/artifacts/AppPageEditor";
 import { Markdown } from "@/components/assistant/Markdown";
 import { HubIcon } from "@/components/hub/HubIcon";
 import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/loading";
 import { iconAddress, isEmptyPage, webText } from "@/components/workloads/appSettings";
 
 /** What an app is: icon, summary, README, the settings a Deploy asks for, and its files. */
@@ -47,7 +48,7 @@ export function AppPageCard({
       </p>
     );
   }
-  if (!page) return null;
+  if (!page) return <Loading size="sm" label="Loading the README and settings…" />;
   if (editing) {
     return (
       <AppPageEditor
@@ -67,7 +68,7 @@ export function AppPageCard({
   }
 
   const empty = isEmptyPage(page);
-  if (empty && files.length === 0 && !canManage) return null;
+  if (empty && files.length === 0 && !filesQuery.isError && !canManage) return null;
   return (
     <section
       aria-label="About this app"
@@ -116,6 +117,14 @@ export function AppPageCard({
           </ul>
         </details>
       )}
+      {filesQuery.isError && !filesQuery.data && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not load the files of this version.{" "}
+          <button type="button" className="underline" onClick={() => void filesQuery.refetch()}>
+            Try again
+          </button>
+        </p>
+      )}
       {files.length > 0 && (
         <details>
           <summary className="cursor-pointer text-sm font-medium">Files ({files.length})</summary>
@@ -123,10 +132,12 @@ export function AppPageCard({
             {files.map((file) => (
               <li key={file.path}>
                 {file.text === null ? (
-                  <code>{file.path}</code>
+                  <code className="block truncate" title={file.path}>
+                    {file.path}
+                  </code>
                 ) : (
                   <details>
-                    <summary className="cursor-pointer">
+                    <summary className="cursor-pointer truncate" title={file.path}>
                       <code>{file.path}</code>
                     </summary>
                     <pre className="mt-1 max-h-72 overflow-auto rounded-md border border-border bg-field p-3 text-xs">

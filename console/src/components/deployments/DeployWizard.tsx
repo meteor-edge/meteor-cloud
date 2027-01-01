@@ -32,7 +32,11 @@ import {
   type SettingsForm,
 } from "@/components/deployments/deploySettings";
 import { AppSettingsFields } from "@/components/workloads/AppSettingsFields";
-import { settingsProblem, withSettingDefaults } from "@/components/workloads/appSettings";
+import {
+  settingsProblem,
+  withPageDefaults,
+  withSettingDefaults,
+} from "@/components/workloads/appSettings";
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
 import {
   hasVersionNumber,
@@ -290,7 +294,30 @@ export function DeployWizard({
   // Going on without them would leave out required values.
   const pageMissing = pageQuery.isError && !pageQuery.data;
   const appSettings = pageQuery.data?.settings ?? NO_SETTINGS;
+  // What the form was last filled for, until the user changes something in it.
+  const filledFor = useRef<unknown[]>([]);
+  const edited = useRef(false);
+  const asked = useRef<AppSetting[]>([]);
+  function editSettings(next: SettingsForm) {
+    edited.current = true;
+    setSettings(next);
+  }
   useEffect(() => {
+    const source = [selectedId, baseOverrides, secretsFrom];
+    const before = asked.current;
+    asked.current = appSettings;
+    if (edited.current && source.every((part, at) => part === filledFor.current[at])) {
+      // The app page was loaded again and has other settings: what was typed stays, and only the
+      // new ones start with their defaults.
+      setSettings((current) => {
+        const names = [...current.workload.env.map((row) => row.key), ...before.map((s) => s.name)];
+        const known = Object.fromEntries(names.map((name) => [name, true]));
+        return { ...current, workload: withSettingDefaults(current.workload, appSettings, known) };
+      });
+      return;
+    }
+    edited.current = false;
+    filledFor.current = source;
     if (selected) {
       const form = settingsForm(
         selected.kind,
@@ -458,7 +485,15 @@ export function DeployWizard({
     try {
       const problem = settingsProblem(settings.workload, appSettings);
       if (problem) throw new Error(problem);
-      return { ...buildSettings(selected.kind, selected.spec, settings), error: null };
+      return {
+        ...buildSettings(
+          selected.kind,
+          withPageDefaults(selected.spec, appSettings),
+          settings,
+          appSettings.some((setting) => setting.default),
+        ),
+        error: null,
+      };
     } catch (err) {
       return {
         overrides: {},
@@ -479,7 +514,7 @@ export function DeployWizard({
       kind={selected.kind}
       idPrefix="deploy"
       value={settings.workload}
-      onChange={(workload) => setSettings({ ...settings, workload })}
+      onChange={(workload) => editSettings({ ...settings, workload })}
       knownPorts={Array.isArray(selected.spec.ports) ? selected.spec.ports.map(String) : []}
       lockStoredSecrets
       requiredSecrets={unlabelledSecrets}
@@ -562,7 +597,7 @@ export function DeployWizard({
 
   /** Add "device port:container port" to the container's settings, and publish that device port. */
   function mapPort(hostPort: string, containerPort: string) {
-    setSettings({
+    editSettings({
       ...settings,
       workload: {
         ...settings.workload,
@@ -1019,7 +1054,7 @@ export function DeployWizard({
                       settings={appSettings}
                       idPrefix="deploy"
                       value={settings.workload}
-                      onChange={(workload) => setSettings({ ...settings, workload })}
+                      onChange={(workload) => editSettings({ ...settings, workload })}
                     />
                     <details
                       key={selected.id}

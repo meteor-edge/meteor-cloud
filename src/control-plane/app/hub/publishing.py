@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.artifacts.app_page import read_page
-from app.artifacts.image_check import ImageFacts, check_images, platform_architectures
+from app.artifacts.image_check import ImageFacts, check_images, no_linux_build, platform_architectures
 from app.artifacts.image_digest import DigestResolutionError, resolve_image_digest
 from app.artifacts.kinds import ArtifactKind
 from app.artifacts.models import HUB_SHIPPED, HUB_SLUG, Artifact
@@ -399,7 +399,10 @@ class HubPublishing:
         if digest is None:
             out.problems.append(f"{name} is not pinned to its exact version. Save a new version of the app.")
             return set()
-        cpus = self._cpus(platform_architectures(images._platforms(artifact.organization_id, name, digest)))
+        platforms = images._platforms(artifact.organization_id, name, digest)
+        if problem := no_linux_build(name, platforms):
+            out.problems.append(problem)
+        cpus = self._cpus(platform_architectures(platforms))
         if namespace == HUB_NAMESPACE and owner is None:
             return cpus
         if owner is None or owner.organization_id != artifact.organization_id:

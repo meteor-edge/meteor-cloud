@@ -116,7 +116,7 @@ before it.
 - **Settings** (containers and stacks) are the questions a Deploy asks: a label, help and an answer
   (`text`, `number`, `switch`, `choice`, `password`) for one variable. For a container that is an
   environment variable, for a stack a `${NAME}` that a service uses. The other variables are under
-  **More settings** in the Deploy wizard. The wizard checks **required** answers; a password is
+  **More settings** in the Deploy wizard. The wizard checks **required** answers, and no Deploy, also through the API, starts without a required password; a password is
   stored encrypted, as a [secret](deployments.md) of the Deploy.
 - **Web page port** is the port inside the container (and the service of a stack). **Publish on the
   internet** suggests the device port that leads to it.

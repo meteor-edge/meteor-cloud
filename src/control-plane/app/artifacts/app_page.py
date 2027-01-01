@@ -64,6 +64,12 @@ class AppSetting(BaseModel):
     default: Text | None = Field(default=None, max_length=2000)
     options: list[AppSettingOption] = Field(default_factory=list, max_length=50)
 
+    @field_validator("default")
+    @classmethod
+    def _empty_is_none(cls, value: str | None) -> str | None:
+        # As in the Deploy form, where an emptied setting is left out.
+        return value or None
+
     @model_validator(mode="after")
     def _type_fits(self) -> AppSetting:
         if (self.type == "choice") != bool(self.options):
@@ -140,7 +146,17 @@ def read_page(artifact: Artifact) -> AppPage:
 def setting_defaults(artifact: Artifact) -> dict[str, str]:
     """The values a Deploy starts with, by variable."""
     settings = (artifact.app_page or {}).get("settings") or []
-    return {setting["name"]: setting["default"] for setting in settings if setting.get("default") is not None}
+    return {setting["name"]: setting["default"] for setting in settings if setting.get("default")}
+
+
+def required_secrets(artifact: Artifact) -> list[str]:
+    """The secrets a Deploy must give: those a stack names, and the page's word on its passwords."""
+    settings = (artifact.app_page or {}).get("settings") or []
+    passwords = {item["name"]: bool(item.get("required")) for item in settings if item.get("type") == "password"}
+    # A container only lists its secrets: one without a value is left out.
+    named = (artifact.spec or {}).get("secret_env") or [] if artifact.kind == ArtifactKind.DOCKER_COMPOSE else []
+    names = {*named, *passwords}
+    return sorted(name for name in names if passwords.get(name, True))
 
 
 def previous_page(session: Session, organization_id: uuid.UUID, kind: ArtifactKind, name: str) -> AppPage:

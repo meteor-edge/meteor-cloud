@@ -13,7 +13,8 @@ from app.artifacts.app_page import AppPage
 from app.artifacts.models import Artifact
 from app.artifacts.registry_images import sync_registry_artifact
 from app.audit.models import AuditEvent
-from app.deployments.install import effective_spec
+from app.core.exceptions import ValidationAppError
+from app.deployments.install import effective_spec, own_settings, with_new_variables
 from tests.conftest import auth_header, create_org_with_owner, create_user
 from tests.test_stacks import _save, _setup, fake_registry, stacks  # noqa: F401 (fixtures)
 
@@ -215,3 +216,95 @@ def test_a_pushed_version_and_a_copy_keep_the_page(client: TestClient, db_sessio
     copy = client.post(f"{base}/{second.id}/versions", headers=headers, json={"version": "1.2"})
     assert copy.status_code == 201, copy.text
     assert _page(client, org, headers, copy.json()["id"])["settings"][0]["label"] == "Greeting"
+
+
+@pytest.mark.usefixtures("stacks")
+def test_a_password_made_required_or_optional_later_counts_for_the_next_deploy(
+    client: TestClient, db_session: Session
+) -> None:
+    org, headers = _setup(client, db_session)
+    optional = {**PASSWORD, "required": False}
+    saved = _save(client, org.id, headers, DATABASE, page={"settings": [optional]}).json()["artifact"]
+    url = f"/api/v1/organizations/{org.id}/artifacts/{saved['id']}/page"
+    row = db_session.get(Artifact, saved["id"])
+    assert row is not None
+    assert "secret_env" not in effective_spec(row, {}, [])
+    assert client.put(url, headers=headers, json={"settings": [PASSWORD]}).status_code == 200
+    db_session.refresh(row)
+    with pytest.raises(ValidationAppError, match="DB_PASSWORD"):
+        effective_spec(row, {}, [])
+    # And the other way, for a stack saved while it was required.
+    second = _save(client, org.id, headers, DATABASE, page={"settings": [PASSWORD]}).json()["artifact"]
+    url = f"/api/v1/organizations/{org.id}/artifacts/{second['id']}/page"
+    assert client.put(url, headers=headers, json={"settings": [optional]}).status_code == 200
+    row = db_session.get(Artifact, second["id"])
+    assert row is not None
+    db_session.refresh(row)
+    assert "secret_env" not in effective_spec(row, {}, [])
+
+
+@pytest.mark.usefixtures("stacks")
+def test_values_equal_to_a_labelled_default_stay_own_settings(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    env = {"TIMEZONE": "UTC"}
+    saved = _save(client, org.id, headers, DATABASE, env=env, page={"settings": [TIMEZONE]}).json()["artifact"]
+    row = db_session.get(Artifact, saved["id"])
+    assert row is not None
+    # The label's default may have become this value only after somebody chose it.
+    for chosen in ({"TIMEZONE": "Europe/Berlin"}, env, {}):
+        assert own_settings(row, {"env": chosen}) == {"env": chosen}
+    # Also when the label's default is the artifact's own value.
+    same = _save(client, org.id, headers, DATABASE, env=env, page={"settings": [{**TIMEZONE, "default": "UTC"}]})
+    second = db_session.get(Artifact, same.json()["artifact"]["id"])
+    assert second is not None and own_settings(second, {"env": env}) == {"env": env}
+    # Another version still brings the variables that are new in it, and no others.
+    second.spec = {**second.spec, "env": {**env, "NEW_URL": "http://a", "PIN": "1"}}
+    carried = with_new_variables({"env": {"OWN": "1"}}, row, second, {"PIN": "secret"})
+    assert carried == {"env": {"OWN": "1", "NEW_URL": "http://a"}}
+    db_session.rollback()
+    # An empty default is none, as in the Deploy form.
+    url = f"/api/v1/organizations/{org.id}/artifacts/{saved['id']}/page"
+    empty = {"settings": [{**TIMEZONE, "default": ""}]}
+    assert client.put(url, headers=headers, json=empty).json()["settings"][0]["default"] is None
+    db_session.refresh(row)
+    assert effective_spec(row, {}, [])["env"] == env and own_settings(row, {"env": env}) == {}
+
+
+@pytest.mark.usefixtures("stacks")
+def test_a_moved_web_page_does_not_refuse_an_old_setting(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    _save(client, org.id, headers, DATABASE, page={"settings": [TIMEZONE]})
+    services = [{"name": "site", "image": "nginx:1.27"}]
+    web = {"web": {"port": 80, "service": "site"}}
+    saved = _save(client, org.id, headers, DATABASE, services=services, page=web)
+    assert saved.status_code == 201, saved.text
+    assert any("TIMEZONE" in warning["message"] for warning in saved.json()["warnings"])
+    page = _page(client, org, headers, saved.json()["artifact"]["id"])
+    assert page["settings"] == [] and page["web"] == {"port": 80, "service": "site"}
+    refused = _save(client, org.id, headers, DATABASE, services=services, page={"settings": [TIMEZONE]})
+    assert refused.status_code == 422
+
+
+@pytest.mark.usefixtures("stacks")
+def test_a_kept_readme_that_is_no_longer_mounted_leaves_the_bundle(client: TestClient, db_session: Session) -> None:
+    org, headers = _setup(client, db_session)
+    mounted = [{"name": "web", "image": "nginx:1.27", "files": ["./README.md:/srv/README.md:ro"]}]
+    stack = {"name": "web", "services": mounted}
+    first = _save(client, org.id, headers, stack, files=[_file("README.md", "hi")]).json()["artifact"]
+    url = f"/api/v1/organizations/{org.id}/artifacts/{first['id']}/page"
+    assert client.put(url, headers=headers, json={"readme": "edited"}).status_code == 200
+    plain = [{"name": "web", "image": "nginx:1.27"}]
+    kept = [{"path": "README.md", "keep": True}]
+    second = _save(client, org.id, headers, stack, services=plain, files=kept, files_from=first["id"])
+    assert second.status_code == 201, second.text
+    assert not second.json()["artifact"]["spec"].get("files")
+    assert _page(client, org, headers, second.json()["artifact"]["id"])["readme"] == "edited"
+
+
+def test_a_container_needs_its_required_passwords_too() -> None:
+    row = Artifact(name="shop", version="1", kind="docker", source="external_image", image_ref="acme/shop:1")
+    row.spec = {"secret_env": ["LISTED"]}
+    row.app_page = {"settings": [PASSWORD]}
+    with pytest.raises(ValidationAppError, match="DB_PASSWORD"):
+        effective_spec(row, {}, [])
+    assert effective_spec(row, {}, ["DB_PASSWORD"])["secret_env"] == ["DB_PASSWORD"]

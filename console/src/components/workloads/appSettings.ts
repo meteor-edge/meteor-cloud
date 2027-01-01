@@ -69,6 +69,28 @@ export function withSettingDefaults(
   return next;
 }
 
+/**
+ * What a Deploy without own values gets on the server (required_secrets and setting_defaults):
+ * the spec with the page's defaults, and without passwords the page says are optional.
+ */
+export function withPageDefaults(
+  spec: Record<string, unknown>,
+  questions: AppSetting[],
+): Record<string, unknown> {
+  if (questions.length === 0) return spec;
+  const defaults = questions.flatMap(({ name, default: value }) => (value ? [[name, value]] : []));
+  const optional = new Set(
+    questions.filter((item) => item.type === "password" && !item.required).map((item) => item.name),
+  );
+  return {
+    ...spec,
+    secret_env: Array.isArray(spec.secret_env)
+      ? spec.secret_env.filter((name) => !optional.has(name))
+      : spec.secret_env,
+    env: { ...(spec.env as Record<string, string> | undefined), ...Object.fromEntries(defaults) },
+  };
+}
+
 /** The first answer that is missing or not a number, in words. */
 export function settingsProblem(
   settings: WorkloadSettings,

@@ -62,13 +62,22 @@ export function isWholeApp(files: FolderFile[]): boolean {
   );
 }
 
+/** Why this is too much to read into the browser, in words, or null. */
+export function sizeProblem(count: number, bytes: number): string | null {
+  if (count > MAX_FILES)
+    return `The folder has more than ${MAX_FILES} files. Pick the folder that has only the app's compose.yaml and its files.`;
+  if (bytes > MAX_BYTES) return "The folder is too large. Put big files into an image or a volume.";
+  return null;
+}
+
 /** Why these files are not an app yet, in words, or null. */
 export function folderProblem(files: FolderFile[]): string | null {
   if (files.length === 0) return "The folder is empty.";
-  if (files.length > MAX_FILES)
-    return `The folder has more than ${MAX_FILES} files. Pick the folder that has only the app's compose.yaml and its files.`;
-  if (files.reduce((sum, item) => sum + item.file.size, 0) > MAX_BYTES)
-    return "The folder is too large. Put big files into an image or a volume.";
+  const tooMuch = sizeProblem(
+    files.length,
+    files.reduce((sum, item) => sum + item.file.size, 0),
+  );
+  if (tooMuch) return tooMuch;
   const names = files.map((item) => item.path.split("/").pop() ?? "");
   if (names.some((name) => COMPOSE.test(name))) return null;
   if (names.includes("Dockerfile"))

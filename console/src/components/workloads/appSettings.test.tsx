@@ -8,6 +8,7 @@ import { suggestedEndpointPort } from "@/components/deployments/ports";
 import {
   setSettingValue,
   settingsProblem,
+  withPageDefaults,
   withSettingDefaults,
 } from "@/components/workloads/appSettings";
 import { WorkloadSettingsFields } from "@/components/workloads/WorkloadSettingsFields";
@@ -55,6 +56,33 @@ describe("labelled settings", () => {
     const typed = setSettingValue(workloadSettingsFrom({}), port, "8o");
     expect(settingsProblem(typed, [port])).toBe("PORT: enter a number.");
     expect(setSettingValue(typed, port, "").env).toEqual([]);
+  });
+
+  it("give the spec their defaults, without passwords that are optional", () => {
+    const spec = { env: { TZ: "UTC", A: "1" }, secret_env: ["PIN", "KEY", "OTHER"] };
+    const questions = [
+      setting("TZ", { default: "Europe/Berlin" }),
+      setting("PIN", { type: "password" }),
+      setting("KEY", { type: "password", required: true }),
+    ];
+    expect(withPageDefaults(spec, questions)).toEqual({
+      env: { TZ: "Europe/Berlin", A: "1" },
+      secret_env: ["KEY", "OTHER"],
+    });
+  });
+
+  it("keep a variable that is set twice in view", () => {
+    const value = workloadSettingsFrom({ env: { DB: "x" } });
+    render(
+      <WorkloadSettingsFields
+        kind="docker"
+        idPrefix="t"
+        value={{ ...value, env: [...value.env, { ...value.env[0], value: "y" }] }}
+        onChange={() => {}}
+        askedElsewhere={["DB"]}
+      />,
+    );
+    expect(screen.getAllByDisplayValue("DB")).toHaveLength(2);
   });
 
   it("do not take away a variable whose name is still being typed", async () => {

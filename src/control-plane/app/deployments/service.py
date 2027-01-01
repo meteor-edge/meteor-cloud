@@ -35,7 +35,14 @@ from app.core.metrics import (
     inc_after_commit,
 )
 from app.deployments import uninstall
-from app.deployments.install import Install, effective_spec, install_of, own_settings, workload_kind
+from app.deployments.install import (
+    Install,
+    effective_spec,
+    install_of,
+    own_settings,
+    with_new_variables,
+    workload_kind,
+)
 from app.deployments.kinds import WorkloadKind, docker_host_ports, version_tuple
 from app.deployments.models import (
     Deployment,
@@ -866,7 +873,8 @@ class DeploymentService:
         for _, deployment, was in rows:
             if deployment.id not in settings:
                 secrets = DeploymentSecrets(self.session, _settings()).values(deployment.id)
-                settings[deployment.id] = (own_settings(was, deployment.overrides or {}), secrets)
+                own = own_settings(was, deployment.overrides or {})
+                settings[deployment.id] = (with_new_variables(own, was, artifact, secrets), secrets)
         return [
             SettingsInUse(device_id, deployment, f"{was.name} {was.version}", *settings[deployment.id])
             for device_id, deployment, was in rows

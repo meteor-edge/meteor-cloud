@@ -35,6 +35,21 @@ export function shellWords(line: string): string[] {
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 const RESTARTS = ["no", "always", "on-failure", "unless-stopped"];
 
+/** The ${NAME} of each secret; db.key and db-key do not become the same one. */
+function secretReferences(secrets: string[], others: string[]): Map<string, string> {
+  const taken = new Set([...others, ...secrets]);
+  const references = new Map<string, string>();
+  for (const secret of secrets) {
+    const base = referenceName(secret);
+    let reference = base;
+    if (base !== secret)
+      for (let number = 2; taken.has(reference); number += 1) reference = `${base}_${number}`;
+    taken.add(reference);
+    references.set(secret, reference);
+  }
+  return references;
+}
+
 /**
  * An app of one container as the first service of a multi-container app, so another container or
  * files can be added. What a Deploy asks for stays asked: the service reads it as ${NAME}.
@@ -53,7 +68,10 @@ export function containerToStack(
   const name = defaultWorkloadName(artifact.name)
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^[^a-z0-9]+/, "");
-  const secrets = strings(spec.secret_env);
+  const secrets = secretReferences(
+    strings(spec.secret_env),
+    page.settings.map((setting) => setting.name),
+  );
   const given = (spec.env ?? {}) as Record<string, unknown>;
   const env: Record<string, string> = {};
   const environment: Record<string, string> = {};
@@ -65,7 +83,7 @@ export function containerToStack(
     environment[key] = `\${${key}}`;
     if (type !== "password" && given[key] !== undefined) env[key] = String(given[key]);
   }
-  for (const key of secrets) environment[key] = `\${${referenceName(key)}}`;
+  for (const [key, reference] of secrets) environment[key] = `\${${reference}}`;
   const command = typeof spec.command === "string" ? shellWords(spec.command) : [];
   const service: StackService = { name: name || "app", image: artifact.image_ref ?? "" };
   if (Object.keys(environment).length) service.environment = environment;
@@ -84,7 +102,7 @@ export function containerToStack(
   return {
     service,
     page: { ...page, web: page.web ? { ...page.web, service: service.name } : null },
-    secretEnv: secrets.map(referenceName),
+    secretEnv: [...secrets.values()],
     env,
   };
 }

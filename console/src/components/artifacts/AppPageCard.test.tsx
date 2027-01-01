@@ -133,6 +133,35 @@ describe("AppPageCard", () => {
     expect(screen.getByLabelText("README")).toHaveValue("Hello");
   });
 
+  it("says that it loads, and keeps the page when the files cannot be read", async () => {
+    vi.mocked(getStackFiles).mockRejectedValueOnce(new Error("offline"));
+    const user = userEvent.setup();
+    renderCard();
+    expect(screen.getByText(/Loading the README/)).toBeInTheDocument();
+    expect(await screen.findByText("Keeps the readings")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the files");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Files (1)")).toBeInTheDocument();
+  });
+
+  it("keeps an option whose value has an equals sign when another one is added", async () => {
+    const options = [{ value: "a = b", label: "" }];
+    vi.mocked(getAppPage).mockResolvedValue({
+      ...PAGE,
+      settings: [{ ...PAGE.settings[0], type: "choice", default: null, options }],
+    });
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Options"), "\nc");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saveAppPage).toHaveBeenCalled());
+    expect(vi.mocked(saveAppPage).mock.calls[0][3].settings[0].options).toEqual([
+      ...options,
+      { value: "c", label: "" },
+    ]);
+  });
+
   it("does not split option values that have an equals sign", async () => {
     const options = [{ value: "--log=debug", label: "" }];
     vi.mocked(getAppPage).mockResolvedValue({

@@ -33,7 +33,14 @@ from app.artifacts.app_page import (
     read_page,
     require_fit,
 )
-from app.artifacts.image_check import ImageFacts, architecture, check_images, platform_architectures, runs_on
+from app.artifacts.image_check import (
+    ImageFacts,
+    architecture,
+    check_images,
+    no_linux_build,
+    platform_architectures,
+    runs_on,
+)
 from app.artifacts.image_digest import DigestResolutionError, parse_reference, resolve_image_digest
 from app.artifacts.kinds import (
     ArtifactKind,
@@ -657,6 +664,8 @@ class ArtifactService:
         )
         if platforms is None:
             return ImageFacts("missing", f"{repository}:{tag or 'latest'} is not in your registry. Push it first.")
+        if problem := no_linux_build(f"{repository}:{tag or 'latest'}", platforms):
+            return ImageFacts("missing", problem)
         return ImageFacts("ok", architectures=platform_architectures(platforms))
 
     def create_version(
@@ -925,11 +934,17 @@ class ArtifactService:
             passwords = {setting.name for setting in page.settings if setting.type == "password"}
             spec["env"] = {name: value for name, value in (spec.get("env") or {}).items() if name not in passwords}
         hub = self._hub_slug(organization_id, payload.name) is not None
+        # Only what this save gives is refused; what an older version gave and does not fit is left out.
+        strict = AppPage.model_validate({name: getattr(page, name) for name in given.keys() & {"settings", "web"}})
+        require_fit(strict, ArtifactKind.DOCKER_COMPOSE, spec, hub=hub)
         page, unfit = fit_page(page, ArtifactKind.DOCKER_COMPOSE, spec, hub=hub)
-        if unfit and given.keys() & {"settings", "web"}:
-            raise ValidationAppError("invalid_app_page", " ".join(unfit))
-        only_page = {path for field, path in (("readme", README_FILE), ("icon", ICON_FILE)) if field in fields}
-        only_page &= set(unmounted_files(services, set(files)))
+        unmounted = set(unmounted_files(services, set(files)))
+        # Also a kept file that no service mounts any more, once the page has its text.
+        only_page = {
+            path
+            for field, path in (("readme", README_FILE), ("icon", ICON_FILE))
+            if path in unmounted and (field in fields or (path not in sent and getattr(page, field)))
+        }
         files = {path: data for path, data in files.items() if path not in only_page}
         # Every Deploy of the stack must give them, through the API too.
         secrets = {setting.name for setting in page.settings if setting.type == "password" and setting.required}

@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.artifacts.app_page import setting_defaults
+from app.artifacts.app_page import required_secrets, setting_defaults
 from app.artifacts.kinds import ArtifactSource
 from app.artifacts.models import Artifact
 from app.core.exceptions import ValidationAppError
@@ -96,15 +96,13 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
         _os_update_source(artifact, spec)
     if kind in (WorkloadKind.DOCKER, WorkloadKind.DOCKER_COMPOSE) and "env" not in overrides:
         # The defaults of the labelled settings. A Deploy with its own env gives all of it.
-        defaults = {name: value for name, value in setting_defaults(artifact).items() if name not in secret_names}
-        if defaults:
+        if defaults := {name: value for name, value in setting_defaults(artifact).items() if name not in secret_names}:
             spec["env"] = {**(spec.get("env") or {}), **defaults}
-    # A stack names the secrets its file needs; a Deploy must give each of them.
-    declared = sorted((artifact.spec or {}).get("secret_env") or []) if kind == WorkloadKind.DOCKER_COMPOSE else []
-    missing = sorted(set(declared) - set(secret_names))
+    # A stack names the secrets its file needs, a page its required passwords; a Deploy must give each.
+    missing = sorted(set(required_secrets(artifact)) - set(secret_names))
     if missing:
         raise ValidationAppError(
-            "secrets_missing", f"This stack needs secret values for {', '.join(missing)}. Give them in secrets."
+            "secrets_missing", f"This app needs secret values for {', '.join(missing)}. Give them in secrets."
         )
     if secret_names:
         if kind == WorkloadKind.OS_UPDATE:
@@ -121,11 +119,32 @@ def effective_spec(artifact: Artifact, overrides: dict[str, Any], secret_names: 
 def own_settings(artifact: Artifact, overrides: dict[str, Any]) -> dict[str, Any]:
     """The overrides that differ from the artifact's defaults. Redeploying an app stores all its settings."""
     try:
-        defaults = effective_spec(artifact, {}, sorted((artifact.spec or {}).get("secret_env") or []))
+        defaults = effective_spec(artifact, {}, required_secrets(artifact))
     except ValidationAppError:
         return dict(overrides)
+    # Labelled settings give defaults that can change at any time: env equal to them now is no proof
+    # that nobody chose these values.
+    labelled = bool(setting_defaults(artifact))
     # An empty setting and one that is not there are the same.
-    return {name: value for name, value in overrides.items() if (value or None) != (defaults.get(name) or None)}
+    return {
+        name: value
+        for name, value in overrides.items()
+        if (name == "env" and labelled) or (value or None) != (defaults.get(name) or None)
+    }
+
+
+def with_new_variables(own: dict[str, Any], was: Artifact, now: Artifact, secrets: dict[str, str]) -> dict[str, Any]:
+    """``own`` settings for another version: its env, which is all of it, gets the variables that version adds."""
+    if "env" not in own:
+        return own
+    env = own["env"] or {}
+    known = {*_default_env(was), *env, *secrets}
+    added = {name: value for name, value in _default_env(now).items() if name not in known}
+    return {**own, "env": {**env, **added}}
+
+
+def _default_env(artifact: Artifact) -> dict[str, Any]:
+    return {**((artifact.spec or {}).get("env") or {}), **setting_defaults(artifact)}
 
 
 def _os_update_source(artifact: Artifact, spec: dict[str, Any]) -> None:
