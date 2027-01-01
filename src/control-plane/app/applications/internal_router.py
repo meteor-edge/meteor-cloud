@@ -95,7 +95,7 @@ def lan_names(
     response: Response,
     _: Annotated[None, Depends(_require_internal_token)],
     if_none_match: Annotated[str | None, Header()] = None,
-):
+) -> LanNames | Response:
     """``<public ID>.<LAN_DNS_ZONE>`` to private LAN address, for devices seen lately.
 
     Empty when ``LAN_DNS_ZONE`` is not set. ``If-None-Match`` on the version gives 304.

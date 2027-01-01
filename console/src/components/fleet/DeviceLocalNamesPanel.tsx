@@ -14,9 +14,11 @@ function Name({
   hint: string;
 }) {
   return (
-    <div>
+    <div className="min-w-0">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="mt-1 select-all font-mono text-sm">{value || "—"}</p>
+      <p className="mt-1 select-all truncate font-mono text-sm" title={value || undefined}>
+        {value || "—"}
+      </p>
       <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
     </div>
   );
@@ -29,7 +31,7 @@ export function DeviceLocalNamesPanel({ device }: DeviceLocalNamesPanelProps) {
       <Name
         label="Local name"
         value={device.local_name}
-        hint="Answered by the device itself on its network (mDNS), whatever IP it has."
+        hint="Answered by the device itself on its network (mDNS), whatever IP it has. Needs a current agent with local_name on (the default)."
       />
       <Name
         label="Lookup name"

@@ -53,6 +53,9 @@ func run() error {
 	if ttl < time.Second || ttl > time.Hour {
 		return errors.New("LAN_DNS_TTL must be between 1s and 1h")
 	}
+	if interval < time.Second {
+		return errors.New("LAN_DNS_INTERVAL must be at least 1s")
+	}
 	if maxStale < 2*interval {
 		return errors.New("LAN_DNS_MAX_STALE must be at least twice LAN_DNS_INTERVAL")
 	}
