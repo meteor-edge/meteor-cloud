@@ -95,8 +95,9 @@ class DeviceSoftwareRepository:
             .subquery()
         )
         by_age = rows.c.created_at.desc()
-        # One version can be several artifacts, one for each device type. The earlier content of a tag
-        # that was pushed again is another version.
+        # One version can be several artifacts, one for each device type. Each earlier content of a tag
+        # that was pushed again is a version of its own.
+        earlier_content = case((Artifact.tag_moved_at.is_not(None), Artifact.id))
         devices, deployed_at = func.count(), func.max(rows.c.created_at)
         statement = (
             select(
@@ -114,9 +115,7 @@ class DeviceSoftwareRepository:
                 func.count().filter(rows.c.state == "healthy").label("healthy"),
             )
             .join(Artifact, Artifact.id == rows.c.artifact_id)
-            .group_by(
-                rows.c.workload_key, rows.c.kind, Artifact.name, Artifact.version, Artifact.tag_moved_at.is_(None)
-            )
+            .group_by(rows.c.workload_key, rows.c.kind, Artifact.name, Artifact.version, earlier_content)
             .order_by(rows.c.workload_key, devices.desc(), deployed_at.desc())
         )
         return list(self.session.execute(statement).all())
