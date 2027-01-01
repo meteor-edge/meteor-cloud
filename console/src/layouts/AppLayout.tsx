@@ -62,7 +62,7 @@ export function AppLayout() {
         </main>
         <footer className="border-t border-border px-4 py-4 text-sm text-muted-foreground sm:px-6">
           <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center sm:gap-4">
-            <span>MeteorCloud · operator console</span>
+            <span>MeteorEdge · operator console</span>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <a
                 href={resolveDocsBaseUrl()}
