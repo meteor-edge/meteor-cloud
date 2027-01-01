@@ -1,0 +1,234 @@
+"""MeteorHub catalog: every shipped app loads, passes its checks and renders (no database)."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from app.artifacts.kinds import DockerComposeSpec
+from app.deployments.service import DeploymentService
+from app.devices.models import Device
+from app.hub.catalog import CATALOG_DIR, CatalogError, Variant, catalog, load
+from app.hub.render import (
+    FormError,
+    clean_values,
+    mosquitto_passwd,
+    pick_variant,
+    platform_values,
+    render,
+)
+
+APPS = catalog()
+PASSWORDS = {user: f"{user}-password" for user in ("bridge", "tbgw")}
+
+
+def _image(name: str) -> str:
+    return f"ghcr.io/meteor-edge/meteorcloud-{name}:1.2.3"
+
+
+def _render(slug: str, values: dict | None = None):
+    app = APPS[slug]
+    sample = CATALOG_DIR / slug / "test" / "sample-config.json"
+    if values is None:
+        values = json.loads(sample.read_text()) if sample.exists() else {}
+    return render(
+        app,
+        values,
+        platform=platform_values(APPS, PASSWORDS),
+        platform_image=_image,
+        local_bus_password=PASSWORDS.get(app.local_bus.user) if app.local_bus else None,
+        application="hub-bridge" if app.stack.meteorcloud else None,
+    )
+
+
+def test_initial_apps_are_in_the_catalog() -> None:
+    assert {"mosquitto", "meteor-bridge", "thingsboard-gateway"} <= set(APPS)
+
+
+@pytest.mark.parametrize("slug", sorted(APPS))
+def test_every_app_renders_a_valid_stack(slug: str) -> None:
+    rendered = _render(slug)
+    spec = DockerComposeSpec.model_validate(rendered.spec)
+    assert spec.project_name == f"hub-{slug}"
+    assert set(rendered.secrets) == set(spec.secret_env)
+    # Every image is pinned: by digest, or a platform image with the platform's tag.
+    for service in rendered.spec["services"]:
+        assert service.get("image_digest") or service["image"].startswith("ghcr.io/meteor-edge/meteorcloud-")
+    # No secret value is in the files or the Compose file.
+    blob = rendered.compose + "".join(data.decode() for data in rendered.files.values())
+    for value in rendered.secrets.values():
+        if value:
+            assert value not in blob
+    if APPS[slug].stack.local_bus:
+        assert rendered.spec["local_bus"] is True
+        assert '    external: true\n    name: "meteor-local"' in rendered.compose
+
+
+def test_thingsboard_gateway_renders_the_modbus_config() -> None:
+    rendered = _render("thingsboard-gateway")
+    modbus = json.loads(rendered.files["modbus.json"])
+    slave = modbus["master"]["slaves"][0]
+    assert slave["host"] == "modbus-sim" and slave["port"] == 5020 and slave["deviceName"] == "Boiler 1"
+    assert slave["timeseries"][0] == {
+        "tag": "temperature", "address": 0, "type": "16int", "functionCode": 3, "objectsCount": 1, "divider": 10,
+    }
+    assert rendered.secrets == {"TB_GW_PASSWORD": "tbgw-password"}
+    assert "ghcr.io/meteor-edge/meteorcloud-hub-tb-gateway:1.2.3" in rendered.compose
+
+
+def test_a_value_cannot_break_out_of_its_place_in_a_file() -> None:
+    hostile = 'x", "host": "evil'
+    with pytest.raises(FormError):  # the host pattern refuses it
+        _render("thingsboard-gateway", {"modbus_host": hostile})
+    rendered = _render("thingsboard-gateway", {"modbus_host": "plc", "device_name": "Tank A"})
+    modbus = json.loads(rendered.files["modbus.json"])
+    assert modbus["master"]["slaves"][0]["deviceName"] == "Tank A"
+    rows = [{"tag": '"}], "rpc": [{"x', "address": 1}]
+    rendered = _render("thingsboard-gateway", {"modbus_host": "plc", "registers": rows})
+    assert json.loads(rendered.files["modbus.json"])["master"]["slaves"][0]["timeseries"][0]["tag"] == rows[0]["tag"]
+
+
+def test_form_values_are_checked() -> None:
+    app = APPS["thingsboard-gateway"]
+    for values, field in [
+        ({}, "modbus_host"),
+        ({"modbus_host": "plc", "modbus_port": 70000}, "modbus_port"),
+        ({"modbus_host": "plc", "poll_ms": "often"}, "poll_ms"),
+        ({"modbus_host": "plc", "registers": [{"tag": "t", "address": 1, "type": "float128"}]}, "registers[1].type"),
+        ({"modbus_host": "plc", "registers": [{"tag": "t", "address": 1, "colour": "red"}]}, "registers"),
+        ({"modbus_host": "plc", "nope": 1}, "nope"),
+        ({"modbus_host": "plc\nx"}, "modbus_host"),
+    ]:
+        with pytest.raises(FormError) as caught:
+            clean_values(app, values)
+        assert caught.value.field == field, values
+    values, secrets = clean_values(app, {"modbus_host": "plc"})
+    assert values["modbus_port"] == 502 and values["poll_ms"] == 5000 and secrets == {}
+
+
+def test_broker_gets_every_apps_login_and_acl() -> None:
+    rendered = _render("mosquitto")
+    acl = rendered.files["acl"].decode()
+    assert "user tbgw\ntopic readwrite v1/#" in acl
+    assert "user bridge\ntopic read #" in acl
+    passwd = rendered.files["passwd"].decode().splitlines()
+    assert sorted(line.split(":")[0] for line in passwd) == ["bridge", "tbgw"]
+    for line in passwd:
+        assert "-password" not in line
+
+
+def test_mosquitto_password_hash_format() -> None:
+    line = mosquitto_passwd({"bridge": "secret"}, salt=lambda _user: b"0123456789ab").strip()
+    user, rest = line.split(":", 1)
+    _, scheme, iterations, salt, digest = rest.split("$")
+    assert (user, scheme, iterations) == ("bridge", "7", "101")
+    assert base64.b64decode(salt) == b"0123456789ab"
+    assert base64.b64decode(digest) == hashlib.pbkdf2_hmac("sha512", b"secret", b"0123456789ab", 101, 64)
+
+
+def test_bridge_is_bound_and_reads_every_profile() -> None:
+    rendered = _render("meteor-bridge")
+    assert rendered.spec["meteorcloud"] == {"application": "hub-bridge"}
+    assert 'BRIDGE_PROFILES: "thingsboard-gateway"' in rendered.compose
+    with pytest.raises(ValueError):
+        render(APPS["meteor-bridge"], {}, platform=platform_values(APPS, PASSWORDS), platform_image=_image,
+               local_bus_password="x")
+
+
+def test_variants_pick_the_first_match_and_fall_back_to_the_default() -> None:
+    app = APPS["thingsboard-gateway"].model_copy(deep=True)
+    app.variants = [
+        Variant(key="jetson", match={"families": ["jetson"]}, environment={"gateway": {"X": "1"}}),
+        Variant(key="standard"),
+    ]
+    assert pick_variant(app, family="jetson", board=None, architecture="arm64").key == "jetson"
+    assert pick_variant(app, family="raspberry-pi", board=None, architecture="arm64").key == "standard"
+
+
+def test_old_agents_are_skipped_for_hub_apps() -> None:
+    spec = _render("mosquitto").spec
+    old = Device(name="old", metadata_={"capabilities": {"deploy_kinds": ["docker_compose"], "deploy_features": []}})
+    assert "too old" in DeploymentService.missing_feature(old, spec)
+    unknown = Device(name="unknown", metadata_={})
+    assert "MeteorHub" in DeploymentService.missing_feature(unknown, spec)
+    new = Device(name="new", metadata_={"capabilities": {"deploy_kinds": ["docker_compose"],
+                                                         "deploy_features": ["local_bus"]}})
+    assert DeploymentService.missing_feature(new, spec) is None
+
+
+def _broken_copy(tmp_path: Path, slug: str, edit) -> Path:
+    root = tmp_path / "catalog"
+    shutil.copytree(CATALOG_DIR, root)
+    manifest = root / slug / "app.toml"
+    manifest.write_text(edit(manifest.read_text()))
+    return root
+
+
+@pytest.mark.parametrize(
+    ("slug", "edit", "problem"),
+    [
+        ("mosquitto", lambda t: t.replace('image_digest = "sha256:fa1', 'image_digest = "sha256:xa1'), "image_digest"),
+        (
+            "mosquitto",
+            lambda t: t.replace('networks = ["meteor-local"]', 'networks = ["meteor-local"]\nprivileged = true'),
+            "privileged",
+        ),
+        ("mosquitto", lambda t: t.replace('slug = "mosquitto"', 'slug = "broker"'), "folder"),
+        ("thingsboard-gateway", lambda t: t.replace('secret_env = ["TB_GW_PASSWORD"]', "secret_env = []"),
+         "password_env"),
+        ("thingsboard-gateway", lambda t: t.replace('acl = ["topic readwrite v1/#"]', 'acl = ["topic readwrite"]'),
+         "ACL"),
+        ("thingsboard-gateway", lambda t: t.replace('requires = { apps = ["mosquitto", "meteor-bridge"]',
+                                                    'requires = { apps = ["mosquitto"]'), "meteor-bridge"),
+        (
+            "thingsboard-gateway",
+            lambda t: t.replace(
+                'image = "hub-tb-gateway"\nplatform_image = true',
+                'image = "redis:7-alpine"\nimage_digest = "sha256:' + "a" * 64 + '"',
+            ),
+            "Redis",
+        ),
+    ],
+)
+def test_catalog_check_refuses_broken_apps(tmp_path: Path, slug: str, edit, problem: str) -> None:
+    with pytest.raises(CatalogError) as caught:
+        load(_broken_copy(tmp_path, slug, edit))
+    assert problem in str(caught.value)
+
+
+def test_template_may_not_use_a_password(tmp_path: Path) -> None:
+    root = _broken_copy(
+        tmp_path,
+        "thingsboard-gateway",
+        lambda t: t + '\n[[form]]\nname = "plc_password"\nlabel = "PLC password"\ntype = "password"\n',
+    )
+    template = root / "thingsboard-gateway" / "files" / "modbus.json"
+    template.write_text(template.read_text().replace('"type": "tcp"', '"type": "tcp", "pw": ${plc_password}'))
+    with pytest.raises(CatalogError) as caught:
+        load(root)
+    assert "plc_password" in str(caught.value)
+
+
+def test_broker_files_are_the_same_on_every_render() -> None:
+    first, second = _render("mosquitto"), _render("mosquitto")
+    assert first.files == second.files and first.spec == second.spec
+
+
+def test_a_typed_dollar_is_not_expanded_by_compose() -> None:
+    from app.hub.render import _env_value
+
+    assert _env_value("${BRIDGE_MQTT_PASSWORD}") == "$${BRIDGE_MQTT_PASSWORD}"
+
+
+def test_local_bus_is_content_and_left_out_when_off() -> None:
+    from app.artifacts.kinds import ArtifactKind, validate_artifact_spec
+    from app.deployments.install import CONTENT_FIELDS
+
+    assert "local_bus" in CONTENT_FIELDS  # a Deploy cannot turn it on or off
+    assert "local_bus" not in validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, {"project_name": "x"})
+    assert validate_artifact_spec(ArtifactKind.DOCKER_COMPOSE, {"project_name": "x", "local_bus": True})["local_bus"]

@@ -151,6 +151,17 @@ jobs:
       - name: Fuzz the profiles (30 s)
         run: go test -run '^$' -fuzz FuzzProfiles -fuzztime 30s ./internal/profile
 
+  hub-catalog:
+    name: MeteorHub catalog images (registries)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Every pinned digest exists and has the architectures its app lists.
+      - name: Check images
+        run: python3 scripts/hub/check-images.py
+
   sdk:
     name: Python SDK (pytest against the data API)
     runs-on: ubuntu-latest
@@ -378,6 +389,14 @@ jobs:
           push: false
           cache-from: type=gha,scope=meteor-bridge
           cache-to: type=gha,mode=max,scope=meteor-bridge,ignore-error=true
+      - name: Build MeteorHub ThingsBoard gateway image
+        uses: docker/build-push-action@v7
+        with:
+          context: src/device-plane/hub-images/tb-gateway
+          tags: meteorcloud/hub-tb-gateway:ci
+          push: false
+          cache-from: type=gha,scope=hub-tb-gateway
+          cache-to: type=gha,mode=max,scope=hub-tb-gateway,ignore-error=true
       - name: Build console
         uses: docker/build-push-action@v7
         with:

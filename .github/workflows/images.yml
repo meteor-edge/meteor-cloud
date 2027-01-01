@@ -65,6 +65,8 @@ jobs:
           - { name: console, context: console, build_contexts: docs=docs }
           # Runs on devices (MeteorHub app), so it also builds for 32-bit Raspberry Pi.
           - { name: meteor-bridge, context: src/device-plane/bridge, platforms: "linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6" }
+          # MeteorHub's build of the ThingsBoard IoT gateway (its upstream image has no arm/v6).
+          - { name: hub-tb-gateway, context: src/device-plane/hub-images/tb-gateway, platforms: "linux/amd64,linux/arm64,linux/arm/v7" }
     steps:
       - uses: actions/checkout@v7
         with:

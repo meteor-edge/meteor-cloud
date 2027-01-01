@@ -635,6 +635,9 @@ class DockerComposeSpec(BaseModel):
     secret_env: list[str] = Field(default_factory=list, max_length=100)
     # A stack bundle: files shipped next to compose.yaml in the artifact's zip (app/artifacts/stack_bundles.py).
     files: list[BundleFile] = Field(default_factory=list, max_length=1000)
+    # The compose file uses the device's shared local network "meteor-local" (external), which the
+    # agent creates before up (deploy feature local_bus; MeteorHub apps, app/hub).
+    local_bus: bool = False
 
     @field_validator("files")
     @classmethod
@@ -772,6 +775,8 @@ def normalize_spec(model: type[BaseModel], spec: dict[str, Any]) -> dict[str, An
     ):
         if not validated.get(optional):
             validated.pop(optional, None)
+    if validated.get("local_bus") is False:
+        validated.pop("local_bus", None)
     if validated.get("privileged") is False:
         validated.pop("privileged")
     if "services" in validated:
