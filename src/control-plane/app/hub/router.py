@@ -22,6 +22,7 @@ from app.hub.schemas import (
     HubInstallResponse,
     HubPreviewRequest,
     HubPreviewResponse,
+    HubRollbackResponse,
     HubUninstallRequest,
     HubUninstallResponse,
 )
@@ -85,6 +86,12 @@ def installed_app(
 def update(organization_id: uuid.UUID, device_id: uuid.UUID, slug: str, current_user: CurrentUser, service: HubSvc):
     """Install the catalog's current version with the app's settings and passwords."""
     return service.update(actor=current_user, organization_id=organization_id, device_id=device_id, slug=slug)
+
+
+@router.post("/devices/{device_id}/apps/{slug}/rollback", response_model=HubRollbackResponse, status_code=201)
+def rollback(organization_id: uuid.UUID, device_id: uuid.UUID, slug: str, current_user: CurrentUser, service: HubSvc):
+    """Install the earlier version that worked on the device again, with its settings and passwords."""
+    return service.rollback(actor=current_user, organization_id=organization_id, device_id=device_id, slug=slug)
 
 
 @router.post("/devices/{device_id}/apps/{slug}/uninstall", response_model=HubUninstallResponse, status_code=202)

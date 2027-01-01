@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from app.artifacts.models import Artifact
 from app.audit.models import AuditEvent
 from app.core.config import get_settings
 from app.core.exceptions import ConflictError
-from app.deployments.models import Deployment
+from app.deployments.models import Deployment, DeploymentDevice
 from app.deployments.secrets import DeploymentSecrets
 from app.deployments.service import DeploymentService
 from app.deployments.software_models import DeviceSoftware
@@ -289,3 +290,91 @@ def test_uninstall_is_all_or_nothing(
     assert db_session.scalars(select(DeviceAction)).all() == []
     monkeypatch.setattr(DeploymentService, "uninstall_deployment", real)
     assert client.post(url, headers=headers, json={}).json()["removed"] == [GATEWAY, "meteor-bridge", "mosquitto"]
+
+
+def _software(db_session: Session, device, workload: str = "hub-thingsboard-gateway") -> DeviceSoftware:
+    return db_session.scalar(
+        select(DeviceSoftware).where(DeviceSoftware.device_id == device.id, DeviceSoftware.workload_key == workload)
+    )
+
+
+def test_roll_back_to_the_version_before(
+    client: TestClient,
+    db_session: Session,
+    org,
+    test_catalog,
+) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device, {**SAMPLE, "api_key": "k-1"}).status_code == 201
+    rollback_url = _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/rollback")
+    # A first install has nothing to go back to.
+    first = client.post(rollback_url, headers=headers)
+    assert (first.status_code, first.json()["error"]["code"]) == (422, "hub_no_previous_version")
+
+    _finish(db_session)
+    row = _software(db_session, device)
+    first_deployment = row.desired_deployment_id
+    row.installed_deployment_id, row.sync_status = first_deployment, "in_sync"
+    db_session.commit()
+    shipped = hub_catalog.catalog()[GATEWAY].version
+    test_catalog(f'version = "{shipped}"', 'version = "9.9.9-1"')
+    updated = client.post(_url(organization, f"/devices/{device.id}/apps/{GATEWAY}/update"), headers=headers)
+    assert updated.status_code == 201
+    # Still installing: the device runs the old version, which is no failure yet.
+    installing = client.get(_url(organization, "/installed"), headers=headers).json()
+    assert next(i for i in installing if i["app"] == GATEWAY)["running_version"] is None
+    busy = client.post(rollback_url, headers=headers)
+    assert (busy.status_code, busy.json()["error"]["code"]) == (409, "hub_install_in_progress")
+    _finish(db_session)
+    # The new version failed its health check: the device went back on its own.
+    row = _software(db_session, device)
+    failed_deployment = row.desired_deployment_id
+    row.installed_deployment_id, row.sync_status = first_deployment, "rolled_back"
+    row.last_error = f"Rolled back to {shipped}: Health check failed"
+    db_session.commit()
+
+    installed = client.get(_url(organization, "/installed"), headers=headers).json()
+    gateway = next(item for item in installed if item["app"] == GATEWAY)
+    assert gateway["version"] == "9.9.9-1"
+    assert gateway["running_version"] == gateway["previous_version"] == shipped
+    assert gateway["last_error"].startswith("Rolled back to")
+
+    # The same Deploy also reached another device: only its deployment page rolls it back.
+    other = _device(db_session, organization, "pi-2")
+    shared = DeploymentDevice(
+        deployment_id=failed_deployment, device_id=other.id, status="succeeded", activated_at=datetime.now(UTC)
+    )
+    db_session.add(shared)
+    db_session.commit()
+    refused = client.post(rollback_url, headers=headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (422, "hub_rollback_shared")
+    # A device the Deploy skipped is not moved by a rollback, so it does not count.
+    shared.status = "skipped"
+    db_session.commit()
+
+    done = client.post(rollback_url, headers=headers)
+    assert done.status_code == 201, done.text
+    assert done.json()["version"] == shipped
+    row = _software(db_session, device)
+    assert str(row.desired_deployment_id) == done.json()["deployment_id"] != str(failed_deployment)
+    restored = db_session.get(Deployment, row.desired_deployment_id)
+    assert db_session.get(Artifact, restored.artifact_id).hub_version == shipped
+    # The passwords the old version had come back with it.
+    assert _secrets(db_session, device, "hub-thingsboard-gateway")["API_KEY"] == "k-1"
+    assert "hub.rollback" in [e.action for e in db_session.scalars(select(AuditEvent))]
+
+
+def test_roll_back_needs_install_rights(client: TestClient, db_session: Session, org, test_catalog) -> None:
+    organization, headers = org
+    device = _device(db_session, organization)
+    assert _install(client, organization, headers, device).status_code == 201
+    viewer = create_user(db_session, email="viewer@example.com")
+    add_member(db_session, organization, viewer, OrganizationRole.VIEWER)
+    refused = client.post(
+        _url(organization, f"/devices/{device.id}/apps/{GATEWAY}/rollback"),
+        headers=auth_header(client, "viewer@example.com"),
+    )
+    assert refused.status_code == 403
+    hidden = client.post(_url(organization, f"/devices/{device.id}/apps/mosquitto/rollback"), headers=headers)
+    assert (hidden.status_code, hidden.json()["error"]["code"]) == (422, "hub_app_not_installable")

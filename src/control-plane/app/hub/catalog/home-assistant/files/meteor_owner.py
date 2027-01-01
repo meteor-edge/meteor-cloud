@@ -11,14 +11,16 @@ Runs with Home Assistant's own Python before it starts.
   again and signs out every session of admin. A password changed on Home
   Assistant's own page is kept until the form's password changes.
 - Web address: the app's address reaches it through a reverse proxy, which Home
-  Assistant refuses unless configuration.yaml trusts it. Adds that http: block
-  unless the file already has one.
+  Assistant refuses (400 Bad Request) unless configuration.yaml trusts it. Adds
+  that http: block, or the two settings missing from an http: section the file
+  already has. Settings the owner wrote there are left as they are.
 
 The other setup steps (location, analytics) are left for the owner on the web page.
 """
 
 import asyncio
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -51,13 +53,51 @@ http:
 """
 
 
+PROXIES = HTTP_BLOCK.split("trusted_proxies:\n", 1)[1].rstrip("\n").splitlines()
+
+
+def with_proxy_trust(text: str) -> tuple[str, str]:
+    """configuration.yaml trusting the web address proxy, and what was done (for the log)."""
+    lines = text.splitlines()
+    start = next((n for n, line in enumerate(lines) if re.match(r"http:(\s|#|$)", line)), None)
+    if start is None:
+        return text.rstrip("\n") + "\n" + HTTP_BLOCK, "configuration.yaml trusts the web address proxy"
+    if lines[start].split("#", 1)[0].strip() != "http:":
+        return text, (
+            "http: in configuration.yaml comes from elsewhere, left as it is. For the web address it needs "
+            "use_x_forwarded_for: true and trusted_proxies with 10.0.0.0/8 and 172.16.0.0/12"
+        )
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or lines[end][:1] in " \t#"):
+        end += 1
+    body = lines[start + 1 : end]
+    key = re.compile(r"([ \t]+)[a-z_]+\s*:")
+    indent = next((match.group(1) for line in body if (match := key.match(line))), "  ")
+    keys = {match.group(1) for line in body if (match := re.match(r"[ \t]+([a-z_]+)\s*:", line))}
+    added = []
+    if "use_x_forwarded_for" not in keys:
+        added.append(f"{indent}use_x_forwarded_for: true")
+    if "trusted_proxies" not in keys:
+        added += [f"{indent}trusted_proxies:"] + [indent + line.strip().replace("- ", "  - ", 1) for line in PROXIES]
+    if not added:
+        return text, (
+            "configuration.yaml sets use_x_forwarded_for and trusted_proxies, left as they are. The web "
+            "address needs use_x_forwarded_for: true, and 10.0.0.0/8 and 172.16.0.0/12 trusted"
+        )
+    note = f"{indent}# Added by MeteorHub: the app's web address reaches Home Assistant through a proxy."
+    lines[start + 1 : start + 1] = [note, *added]
+    names = " and ".join(key for key in ("use_x_forwarded_for", "trusted_proxies") if key not in keys)
+    return "\n".join(lines) + "\n", f"added {names} to the http: section of configuration.yaml"
+
+
 async def trust_the_proxy(hass: HomeAssistant) -> None:
     await async_ensure_config_exists(hass)  # Home Assistant's default configuration.yaml
     path = Path(CONFIG, "configuration.yaml")
     text = path.read_text(encoding="utf-8")
-    if not any(line.startswith("http:") for line in text.splitlines()):
-        path.write_text(text.rstrip("\n") + "\n" + HTTP_BLOCK, encoding="utf-8")
-        print("meteorhub: configuration.yaml trusts the web address proxy", flush=True)
+    changed, done = with_proxy_trust(text)
+    if changed != text:
+        path.write_text(changed, encoding="utf-8")
+    print(f"meteorhub: {done}", flush=True)
 
 
 def form_password_changed(password: bytes) -> bool:

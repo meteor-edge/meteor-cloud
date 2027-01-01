@@ -10,7 +10,7 @@ import { HubIcon } from "@/components/hub/HubIcon";
 import { InstalledHubApps } from "@/components/hub/InstalledHubApps";
 import { PublishedHubApps } from "@/components/hub/PublishedHubApps";
 import { Input } from "@/components/ui/input";
-import { canInstallHubApps, canUninstallHubApps } from "@/lib/permissions";
+import { canInstallHubApps, canRollbackDeployments, canUninstallHubApps } from "@/lib/permissions";
 
 /** MeteorHub: the ready-made apps, apart from the organization's own artifacts. */
 export function HubPage() {
@@ -149,6 +149,7 @@ export function HubPage() {
             apps={apps.data ?? []}
             canInstall={canInstallHubApps(role)}
             canUninstall={canUninstallHubApps(role)}
+            canRollback={canInstallHubApps(role) && canRollbackDeployments(role)}
           />
         )}
       </div>

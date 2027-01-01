@@ -14,6 +14,7 @@ import {
   listPublishedHubApps,
   previewHubApp,
   publishHubApp,
+  rollbackHubApp,
   uninstallHubApp,
   updateHubApp,
   type HubApp,
@@ -40,6 +41,7 @@ vi.mock("@/api/hub", () => ({
   listHubInstalled: vi.fn(),
   getHubInstalled: vi.fn(),
   updateHubApp: vi.fn(),
+  rollbackHubApp: vi.fn(),
   uninstallHubApp: vi.fn(),
   listPublishedHubApps: vi.fn(),
   publishHubApp: vi.fn(),
@@ -184,6 +186,57 @@ describe("MeteorHub page", () => {
 });
 
 describe("MeteorHub installed apps", () => {
+  it("shows a failed update and rolls back to the version before", async () => {
+    vi.mocked(listHubInstalled).mockResolvedValue([
+      {
+        app: "thingsboard-gateway",
+        title: "ThingsBoard IoT Gateway",
+        version: "3.8.6-1",
+        latest_version: "3.8.6-1",
+        device_id: "d1",
+        device_name: "pi-1",
+        workload_key: "hub-thingsboard-gateway",
+        deployment_id: "dep2",
+        sync_status: "rolled_back",
+        variant: null,
+        url: null,
+        running_version: "3.8.5-1",
+        last_error: "Rolled back to 3.8.5-1: Health check failed",
+        previous_version: "3.8.5-1",
+      },
+    ]);
+    vi.mocked(rollbackHubApp).mockResolvedValue({
+      app: "thingsboard-gateway",
+      device_id: "d1",
+      version: "3.8.5-1",
+      deployment_id: "dep3",
+    });
+    renderAt("/organizations/o1/hub");
+    const row = (await screen.findByRole("link", { name: "pi-1" })).closest("tr")!;
+    expect(within(row).getByText("3.8.6-1 did not start")).toBeInTheDocument();
+    expect(within(row).getByText(/Health check failed/)).toBeInTheDocument();
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Roll back ThingsBoard IoT Gateway on pi-1" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Roll back" });
+    expect(dialog).toHaveTextContent("Put ThingsBoard IoT Gateway 3.8.5-1 back on pi-1?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Roll back" }));
+    await waitFor(() =>
+      expect(rollbackHubApp).toHaveBeenCalledWith("test-token", "o1", "d1", "thingsboard-gateway"),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Putting ThingsBoard IoT Gateway 3.8.5-1 back on pi-1.",
+    );
+  });
+
+  it("offers no rollback for a first install", async () => {
+    renderAt("/organizations/o1/hub");
+    await screen.findByRole("button", { name: "Update ThingsBoard IoT Gateway on pi-1" });
+    expect(
+      screen.queryByRole("button", { name: "Roll back ThingsBoard IoT Gateway on pi-1" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("updates an app to the newest version", async () => {
     vi.mocked(updateHubApp).mockResolvedValue({} as never);
     renderAt("/organizations/o1/hub");

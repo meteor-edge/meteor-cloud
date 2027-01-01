@@ -18,6 +18,7 @@ Each folder is one app that users install from MeteorHub. The control plane load
 - `[stack]` is a stack builder stack (`StackService` fields) plus:
   - `local_bus = true`: the services may join the device's internal network `meteor-local`, where the local Mosquitto is `mosquitto:1883`.
   - `meteorcloud = true`: the stack gets an app token (the bridge).
+  - `health_check = { timeout_seconds, stable_seconds, rollback }`: how long the app has to come up after an install or update before the device goes back to the version before ([automatic rollback](../../../../../docs/fleet/rollback.md)). Default: 180 s, then 30 s healthy. Give slow starters more.
   - `platform_image = true` on a service: an image built with MeteorCloud (`meteor-bridge`, `hub-tb-gateway`); its tag comes from the platform.
   - `secret_env`: environment variables filled in from Deploy secrets (passwords), never written into files.
   - `host_devices = [{ field, target }]` on a service: a USB stick whose path the user types in a form field (a `string` with a `^/dev/` pattern), mapped to `target` in the container. The device type's host access must allow the path.
