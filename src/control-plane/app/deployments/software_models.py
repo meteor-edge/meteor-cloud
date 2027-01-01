@@ -88,7 +88,7 @@ class DeviceSoftware(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     progress_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # OS updates: where the A/B update is (downloading … verifying); None when idle.
+    # Where the install or OS update is (downloading … verifying); None when idle.
     phase: Mapped[str | None] = mapped_column(String(32), nullable=True)
     reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # A user stopped it (or a service of it) from the console; it stays so until Start or a new deploy.

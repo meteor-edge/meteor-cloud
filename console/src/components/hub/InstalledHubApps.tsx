@@ -13,16 +13,8 @@ import {
   type HubInstalledApp,
 } from "@/api/hub";
 import { HubInstallSheet } from "@/components/hub/HubInstallSheet";
+import { installState } from "@/components/hub/installState";
 import { Button } from "@/components/ui/button";
-
-const SYNC_LABEL: Record<string, string> = {
-  in_sync: "Running",
-  pending: "Installing",
-  updating: "Installing",
-  failed: "Failed",
-  rolled_back: "Rolled back",
-  uninstalling: "Removing",
-};
 
 function message(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
@@ -88,6 +80,7 @@ export function InstalledHubApps({
   token,
   organizationId,
   items,
+  now,
   apps,
   canInstall,
   canUninstall,
@@ -96,6 +89,8 @@ export function InstalledHubApps({
   token: string;
   organizationId: string;
   items: HubInstalledApp[];
+  /** When items were read: also re-renders the elapsed time when nothing else changed. */
+  now: number;
   apps: HubApp[];
   canInstall: boolean;
   canUninstall: boolean;
@@ -178,6 +173,7 @@ export function InstalledHubApps({
           {items.map((item) => {
             const own = !hidden.has(item.app);
             const outdated = item.latest_version !== item.version;
+            const state = installState(item, now);
             return (
               <tr key={`${item.device_id}-${item.app}`} className="border-t border-border">
                 <td className="py-2">{item.title}</td>
@@ -215,8 +211,11 @@ export function InstalledHubApps({
                     className="underline"
                     to={`/organizations/${organizationId}/deployments/${item.deployment_id}`}
                   >
-                    {SYNC_LABEL[item.sync_status] ?? item.sync_status}
+                    {state.label}
                   </Link>
+                  {state.detail && (
+                    <p className="mt-1 max-w-xs text-xs text-muted-foreground">{state.detail}</p>
+                  )}
                   {item.last_error && (
                     <p className="mt-1 max-w-xs text-xs text-muted-foreground">{item.last_error}</p>
                   )}

@@ -72,7 +72,7 @@ function RowStatus({
   deviceOnline: boolean;
   detailHref: string;
 }) {
-  const phase = osPhaseLabel(row.phase);
+  const phase = row.kind === "os_update" ? osPhaseLabel(row.phase) : null;
   const details = [
     row.last_error,
     row.reported_at ? `Reported ${formatRelativeTime(row.reported_at)}` : null,

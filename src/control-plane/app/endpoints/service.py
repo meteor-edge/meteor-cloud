@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -14,10 +15,11 @@ from app.connectivity.repository import ConnectivityRepository
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConflictError, NotFoundError, ValidationAppError
 from app.deployments.repository import DeploymentRepository
-from app.deployments.software_models import SoftwareHealth, SoftwareSyncStatus
+from app.deployments.software_models import DeviceSoftware, SoftwareHealth, SoftwareSyncStatus
 from app.deployments.software_repository import DeviceSoftwareRepository
 from app.devices.models import Device
 from app.devices.repository import DeviceRepository
+from app.devices.status import offline_cutoff
 from app.endpoints import certificates
 from app.endpoints.models import ApplicationEndpoint, EndpointAvailability
 from app.endpoints.repository import EndpointRepository
@@ -41,6 +43,9 @@ from app.identity.models import User
 from app.tenancy.models import OrganizationMembership
 
 MAX_SUGGESTION_ATTEMPTS = 50
+
+# A Deploy the device has not finished.
+INSTALLING = (SoftwareSyncStatus.PENDING.value, SoftwareSyncStatus.UPDATING.value)
 
 
 class EndpointService:
@@ -400,10 +405,12 @@ class EndpointService:
         software = self.software.get_by_workload(device_id=row.device_id, workload_key=row.workload_key or "")
         row.deployment_id = deployment_id
         row.device_software_id = software.id if software is not None else row.device_software_id
+        if (row.port, row.protocol, row.enabled) != (port, protocol, True):
+            row.availability = EndpointAvailability.UNKNOWN.value
+        # Else the version that runs keeps the address until the device replaces it.
         row.port = port
         row.protocol = protocol
         row.enabled = True
-        row.availability = EndpointAvailability.UNKNOWN.value
         self.audit.record(
             actor=actor,
             organization_id=organization_id,
@@ -463,11 +470,21 @@ class EndpointService:
             if software is None:
                 continue
             if (
-                # rolled_back: the previous version is running.
-                software.sync_status in {SoftwareSyncStatus.IN_SYNC.value, SoftwareSyncStatus.ROLLED_BACK.value}
+                # rolled_back: the previous version is running. updating: the new one answers and the
+                # device still watches it.
+                software.sync_status
+                in {
+                    SoftwareSyncStatus.IN_SYNC.value,
+                    SoftwareSyncStatus.ROLLED_BACK.value,
+                    SoftwareSyncStatus.UPDATING.value,
+                }
                 and software.health == SoftwareHealth.HEALTHY.value
             ):
                 row.availability = EndpointAvailability.READY.value
+            elif software.sync_status in INSTALLING:
+                if software.health == SoftwareHealth.UNHEALTHY.value:
+                    row.availability = EndpointAvailability.UNKNOWN.value
+                # Else the version before, if there is one, runs on while the device downloads the new one.
             elif software.sync_status == SoftwareSyncStatus.FAILED.value:
                 row.availability = EndpointAvailability.UNHEALTHY.value
             else:
@@ -487,6 +504,28 @@ class EndpointService:
                 continue
             result.append((row, self._upstream(row, cidr) if row.enabled and row.availability == "ready" else None))
         return result
+
+    def installing(self) -> set[uuid.UUID]:
+        """The app addresses whose app is being installed or updated on a device that is online."""
+        cutoff = offline_cutoff(offline_threshold_seconds=self.settings.device_offline_threshold_seconds)
+        return set(
+            self.session.scalars(
+                select(ApplicationEndpoint.id)
+                .join(
+                    DeviceSoftware,
+                    and_(
+                        DeviceSoftware.device_id == ApplicationEndpoint.device_id,
+                        DeviceSoftware.workload_key == ApplicationEndpoint.workload_key,
+                    ),
+                )
+                .join(Device, Device.id == ApplicationEndpoint.device_id)
+                .where(
+                    ApplicationEndpoint.enabled.is_(True),
+                    DeviceSoftware.sync_status.in_(INSTALLING),
+                    Device.last_seen_at >= cutoff,
+                )
+            )
+        )
 
     def certificate_requests(self) -> list[tuple[str, int]]:
         """Wildcards to route for their certificate alone, with how often each was asked for again."""

@@ -8,6 +8,7 @@ import { getOrganization } from "@/api/organizations";
 import { useAuth } from "@/auth/AuthContext";
 import { HubIcon } from "@/components/hub/HubIcon";
 import { InstalledHubApps } from "@/components/hub/InstalledHubApps";
+import { isInstalling } from "@/components/hub/installState";
 import { PublishedHubApps } from "@/components/hub/PublishedHubApps";
 import { Input } from "@/components/ui/input";
 import { canInstallHubApps, canRollbackDeployments, canUninstallHubApps } from "@/lib/permissions";
@@ -35,7 +36,7 @@ export function HubPage() {
     queryKey: ["hub-installed", organizationId, token],
     queryFn: () => listHubInstalled(token!, organizationId),
     enabled,
-    refetchInterval: 15_000,
+    refetchInterval: (query) => (query.state.data?.some(isInstalling) ? 5_000 : 15_000),
   });
 
   const access = useQuery({
@@ -146,6 +147,7 @@ export function HubPage() {
             token={token}
             organizationId={organizationId}
             items={installed.data}
+            now={installed.dataUpdatedAt}
             apps={apps.data ?? []}
             canInstall={canInstallHubApps(role)}
             canUninstall={canUninstallHubApps(role)}
